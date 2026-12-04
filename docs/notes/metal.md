@@ -52,11 +52,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device)`; with `DeviceFeatures.CoherentDeviceMemory` (macOS 15+,
   also in known-family profiles from driver 15) the lowering sets `SL_METAL_COHERENT`, and common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_FENCE`
   become those. Split-K `decode` uses them on Metal (the last key range of a row merges the partials, no `decode_combine` launch). splitk.slang's
-  `splitk_arrive` and gemm_kq.slang hand off with `XWG_FENCE` too (#1232, same code on SPIR-V / CUDA), but none of their users runs on Metal:
-  fused split-K / multi-GEMM are gemm_cm2 (`MatrixF16`, 16x16 fragments), FP8 split-K is gemm_fp8 (`MatrixFp8`), gemm_kq needs `MatrixMmaLayout`,
-  so their gates still require `CrossWorkgroupFences`. Metal's split-K GEMMs are the SIMT `gemm_sg` + a `splitk_reduce` launch (Llama-3.2-3B
-  Q4_K_M at 64 rows: 140 reduce launches, 1.7 of 170 ms profiled; benchmarks/1232.md); a fused form would include splitk.slang's
-  `SPLITK_FINISH` (Metal has no `XWG_STORE_MATRIX`, scalar `XWG_STORE` only). A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
+  `splitk_arrive` and gemm_kq.slang hand off with `XWG_FENCE` too (#1232, same code on SPIR-V / CUDA). Their cooperative-matrix users don't
+  run on Metal (fused split-K / multi-GEMM are gemm_cm2 with `MatrixF16` 16x16 fragments, FP8 split-K is gemm_fp8 with `MatrixFp8`, gemm_kq
+  needs `MatrixMmaLayout`), so those gates still require `CrossWorkgroupFences`. The SIMT `gemm_sg` has a fused split-K form (#1436,
+  `SmallMatrixSplitKFusedUsable`: `SPLITK_FINISH` with scalar `XWG_STORE` partials, Metal has no `XWG_STORE_MATRIX`; bit-identical to
+  `splitk_reduce`), on by default only on the simdgroup-matrix form (M6 with `SHARPLIGHT_GEMM_TM=0`: 0.2-1.7 % faster steps); the
+  tensor-operation form keeps the `splitk_reduce` launch (fused 0.2-4 % slower: coherent scalar stores replace the tensor store, 128 x 64
+  tiles; benchmarks/1436.md). A/B: `SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1|0`. A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
   form; `coherent(device)` stores fenced only by `threadgroup_barrier` failed massively, so never mix the two. A/B: `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory`.
 
 - Profiles vs steps (#908, benchmarks §344): a Metal segment encodes its launches in a concurrent compute encoder with barriers only where
@@ -160,7 +162,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #910 (benchmarks §348): `FMT_KVDEV` reads K / V from device memory (f16 caches; quantized ones through `fm_kv16`'s f16 copy by key position;
   #1218: a region of `FM_SLOT_ROWS` rows per run, found by counting the converted runs before it in the runs table (`fmt_conv_slot`; the mixed
   form counts only runs of `MIX_RUN` rows), so the converted `fm` variants, the pass and `Frag8ConvertWhen` / `Frag8MixedConvertWhen` must agree on
-  which runs convert; paged f16 caches in blocks smaller than a tile are copied too, but not in window layers, where the copy lost), `FM_TQD=2` an f16 query copy at head size
+  which runs convert; paged f16 caches in blocks smaller than a tile are copied too; in window layers (#1431) only in steps of at least window / 4 query rows per run, `Frag8WindowCopyWhen`, since the copy repeats each run's window), `FM_TQD=2` an f16 query copy at head size
   512. Pitfalls met: without the K / V staging loop the staged queries need a barrier of their own before the first product; a 32-key score
   product with both operands in device memory ran 1.4x slower than two 16-key ones (`sl_fmt_qk_dd` splits it), while splitting P·V into
   16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16).

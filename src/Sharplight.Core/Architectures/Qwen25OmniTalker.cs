@@ -93,6 +93,34 @@ internal sealed class Qwen25OmniTalker : ITaskClient
     /// <summary>The talker decoder's width.</summary>
     public int Width { get; }
 
+    /// <summary>
+    /// <paramref name="sampling"/> restricted to the codes a decoder with <paramref name="codebookSize"/> codes takes, plus the ends (<see cref="CodecPad"/>,
+    /// <see cref="CodecEnd"/>): the talker's head is wider than token2wav's codebook (8448 vs 8192 in the releases), and a code in between would fail the
+    /// decoder (#1503: random-weight models pick them; the releases' own talkers practically never do).
+    /// </summary>
+    /// <param name="sampling">The sampling settings.</param>
+    /// <param name="codebookSize">The decoder's codebook size (<see cref="Qwen25OmniToken2Wav.CodebookSize"/>).</param>
+    public SamplingOptions DecodableOnly(SamplingOptions sampling, int codebookSize)
+    {
+        ArgumentNullException.ThrowIfNull(sampling);
+        long vocabulary = _model.Definition.Weights[Qwen25OmniTalkerAdapter.Prefix + "codec_embedding.weight"].Shape[0].Fixed;
+        if (codebookSize >= vocabulary)
+        {
+            return sampling;
+        }
+
+        var bias = new Dictionary<int, float>(sampling.LogitBias ?? new Dictionary<int, float>());
+        for (int code = Math.Max(codebookSize, 0); code < vocabulary; code++)
+        {
+            if (code != CodecPad && code != CodecEnd)
+            {
+                bias[code] = float.NegativeInfinity;
+            }
+        }
+
+        return sampling with { LogitBias = bias };
+    }
+
     /// <summary>Whether <paramref name="model"/> is a Qwen2.5-Omni talker.</summary>
     /// <param name="model">A loaded model.</param>
     public static bool Handles(TaskModel model)

@@ -35,6 +35,11 @@ internal static unsafe class NativeChat
     private const uint PartText = 1;
     private const uint PartImage = 2;
     private const uint PartAudio = 3;
+    private const uint PartVideo = 4;
+    private const uint VideoNoAudio = 1;
+
+    /// <summary>Frames of one video part at most.</summary>
+    private const nuint MaxVideoFrames = 1 << 14;
     private const uint ToolStrict = 1;
 
     /// <summary>Checks every value of <paramref name="read"/> and builds the request.</summary>
@@ -254,9 +259,91 @@ internal static unsafe class NativeChat
                 }
 
                 return ChatPart.FromAudio(new AudioData(Data(part, name), Utf8.Read(part.Format, $"{name}.format")));
+            case PartVideo:
+                return ChatPart.FromVideo(Video(part, name));
             default:
                 throw NativeApiException.InvalidArgument($"{name}.type {part.Type} is not a SHARPLIGHT_PART_* kind this library knows.");
         }
+    }
+
+    /// <summary>
+    /// A video part (#1500): <c>data</c> points to a <c>sharplight_chat_video</c> with the decoded frames (this library decodes no video files), and the
+    /// part's <c>samples</c> may carry the video's audio track.
+    /// </summary>
+    private static VideoData Video(in NativeChatPart part, string name)
+    {
+        if (part.Text != null || part.Format != null || part.DataSize != 0)
+        {
+            throw NativeApiException.InvalidArgument(
+                $"{name} is a video part with text, format or data_size: its data points to a sharplight_chat_video of decoded frames (video files are not decoded here).");
+        }
+
+        if (part.Data == null)
+        {
+            throw NativeApiException.InvalidArgument($"{name}.data is NULL: a video part points to a sharplight_chat_video.");
+        }
+
+        uint size = *(uint*)part.Data;
+        if (size < 2 * sizeof(uint) || size > 1 << 20)
+        {
+            throw NativeApiException.InvalidArgument($"{name}.data->struct_size {size} is not valid.");
+        }
+
+        NativeChatVideo read = default;
+        var bytes = new ReadOnlySpan<byte>(part.Data, (int)size);
+        var known = bytes[..Math.Min(sizeof(NativeChatVideo), bytes.Length)];
+        known.CopyTo(new Span<byte>(&read, sizeof(NativeChatVideo)));
+        if (bytes[known.Length..].ContainsAnyExcept((byte)0))
+        {
+            throw NativeApiException.InvalidArgument(
+                $"{name}.data (sharplight_chat_video) has fields this library (Sharplight {NativeVersion.Text}) does not know; it is older than the host's header.");
+        }
+
+        if ((read.Flags & ~VideoNoAudio) != 0)
+        {
+            throw NativeApiException.InvalidArgument($"{name}.data->flags 0x{read.Flags:x} has unknown flags.");
+        }
+
+        if (read.FrameCount == 0 || read.Frames == null || read.FrameCount > MaxVideoFrames)
+        {
+            throw NativeApiException.InvalidArgument(read.FrameCount == 0 || read.Frames == null
+                ? $"{name}.data has no frames."
+                : $"{name}.data->frame_count {read.FrameCount} is more than {MaxVideoFrames}.");
+        }
+
+        if (!double.IsFinite(read.FramesPerSecond) || read.FramesPerSecond <= 0)
+        {
+            throw NativeApiException.InvalidArgument($"{name}.data->frames_per_second {read.FramesPerSecond} must be positive.");
+        }
+
+        var frames = Exports.ReadImages(read.Frames, read.FrameCount, $"{name}.data->frames");
+        for (int i = 1; i < frames.Length; i++)
+        {
+            if (frames[i].Width != frames[0].Width || frames[i].Height != frames[0].Height)
+            {
+                throw NativeApiException.InvalidArgument(
+                    $"{name}.data->frames[{i}] is {frames[i].Width} x {frames[i].Height}, frames[0] {frames[0].Width} x {frames[0].Height}: all frames must be of one size.");
+            }
+        }
+
+        Audio.AudioBuffer? track = null;
+        if (part.Samples != null || part.Frames > 0 || part.SampleRate > 0 || part.Channels > 0)
+        {
+            float[] samples;
+            try
+            {
+                samples = Exports.ReadAudio(part.Samples, part.Frames, part.SampleRate, part.Channels);
+            }
+            catch (NativeApiException e)
+            {
+                throw NativeApiException.InvalidArgument($"{name} (audio track): {e.Message}");
+            }
+
+            track = samples.Length == 0 ? null : new Audio.AudioBuffer(samples, (int)part.SampleRate, (int)part.Channels);
+        }
+
+        var clip = new Video.VideoClip(frames, read.FramesPerSecond) { Audio = track };
+        return VideoData.FromFrames(clip) with { UseAudio = (read.Flags & VideoNoAudio) == 0 };
     }
 
     /// <summary>A copy of the part's encoded file (the host's buffer is only valid during the call).</summary>
@@ -492,50 +579,160 @@ internal static unsafe class NativeChat
         };
     }
 
+    /// <summary>
+    /// The host's spoken-answer request (#1500): with <c>on_audio</c> the answer is spoken in the chat model's own voice
+    /// (<see cref="ModelServiceOptions.SpeechOutput"/>), <c>voice</c> one of its voices; null without <c>on_audio</c>.
+    /// </summary>
+    public static (nint OnAudio, string? Voice)? SpokenAnswer(in NativeChatRequest read)
+    {
+        var voice = Utf8.Read(read.Voice, "request.voice");
+        if (read.OnAudio == null)
+        {
+            return voice is null ? null : throw NativeApiException.InvalidArgument("request.voice is set without request.on_audio (a spoken answer).");
+        }
+
+        return ((nint)read.OnAudio, string.IsNullOrWhiteSpace(voice) ? null : voice);
+    }
+
+    /// <summary>Starts the spoken answer of a request on <paramref name="service"/>: the model must have a voice of its own.</summary>
+    public static ChatSpokenAnswer BeginAnswer(ModelService service, string? voice, CancellationToken cancellationToken)
+    {
+        if (service.Options.SpeechOutput is not { } own)
+        {
+            throw new NativeApiException(NativeStatus.ModelUnsupported,
+                "The model has no voice of its own (request.on_audio): spoken answers need a chat model that speaks (MiniCPM-o, Qwen2.5-Omni) with its speech models beside it.");
+        }
+
+        try
+        {
+            return own.BeginAnswerAsync(voice, null, cancellationToken).AsTask().GetAwaiter().GetResult();
+        }
+        catch (ArgumentException e)
+        {
+            throw NativeApiException.InvalidArgument($"request.voice: {e.Message}");
+        }
+    }
+
     /// <summary>Runs <paramref name="request"/> to its end on the calling thread, streaming its text to <paramref name="sink"/>.</summary>
     /// <param name="service">The model's chat layer (a lease is held by the caller).</param>
     /// <param name="request">The request.</param>
     /// <param name="sink">Receives the text as it comes; null = none.</param>
     /// <param name="cancellationToken">The host's cancellation, linked with the engine's (a request cut off without it was cut off by an unload).</param>
-    public static nint Run(ModelService service, ChatRequest request, TextSink? sink, CancellationToken cancellationToken)
+    /// <param name="onAudio">With <see cref="ChatRequest.Speech"/>: receives the spoken answer's audio on the calling thread, between the text pieces.</param>
+    /// <param name="userData">The host's <c>user_data</c> for <paramref name="onAudio"/>.</param>
+    public static nint Run(ModelService service, ChatRequest request, TextSink? sink, CancellationToken cancellationToken,
+        delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio = null, void* userData = null)
     {
+        var answer = request.Speech;
         var run = service.Submit(request, cancellationToken);
         var text = new StringBuilder();
         var reasoning = new StringBuilder();
         var calls = new List<ToolCall>();
         ChatEvent? final = null;
+        Exception? audioFailure = null;
+        double audioMs = 0;
         var events = run.ReadAllAsync(CancellationToken.None).GetAsyncEnumerator(CancellationToken.None);
+        var audio = answer?.ReadAudioAsync(CancellationToken.None).GetAsyncEnumerator(CancellationToken.None);
+
+        // The host's cancellation also stops the speech that follows a complete text.
+        using var stopSpeech = answer is null ? default : cancellationToken.Register(answer.Dispose);
+        Task<bool>? nextEvent = null;
+        Task<bool>? nextAudio = null;
         try
         {
-            while (events.MoveNextAsync().AsTask().GetAwaiter().GetResult())
+            // Text events and audio chunks come from two streams; both are passed to the host on this thread, in the order they arrive.
+            nextEvent = events.MoveNextAsync().AsTask();
+            nextAudio = audio?.MoveNextAsync().AsTask();
+            while (nextEvent is not null || nextAudio is not null)
             {
-                var e = events.Current;
-                if (e.Text is { Length: > 0 } content)
+                var done = nextEvent is null ? nextAudio! : nextAudio is null ? nextEvent : Task.WhenAny(nextEvent, nextAudio).GetAwaiter().GetResult();
+                if (done == nextEvent)
                 {
-                    text.Append(content);
-                    sink?.Send(content);
+                    if (!nextEvent.GetAwaiter().GetResult())
+                    {
+                        nextEvent = null;
+                        if (final?.Finish is not (FinishReason.Stop or FinishReason.Length or FinishReason.ToolCalls))
+                        {
+                            // The audio ends without (more) speech: stop waiting for it.
+                            answer?.Dispose();
+                        }
+
+                        continue;
+                    }
+
+                    var e = events.Current;
+                    if (e.Text is { Length: > 0 } content)
+                    {
+                        text.Append(content);
+                        sink?.Send(content);
+                    }
+
+                    if (e.Reasoning is { Length: > 0 } thought)
+                    {
+                        reasoning.Append(thought);
+                    }
+
+                    if (e.ToolCall is { } call)
+                    {
+                        calls.Add(call);
+                    }
+
+                    if (e.Finish is not null)
+                    {
+                        final = e;
+                    }
+
+                    nextEvent = events.MoveNextAsync().AsTask();
+                    continue;
                 }
 
-                if (e.Reasoning is { Length: > 0 } thought)
+                bool more;
+                try
                 {
-                    reasoning.Append(thought);
+                    more = nextAudio!.GetAwaiter().GetResult();
+                }
+                catch (Exception error)
+                {
+                    audioFailure = error;
+                    more = false;
                 }
 
-                if (e.ToolCall is { } call)
+                if (!more)
                 {
-                    calls.Add(call);
+                    nextAudio = null;
+                    continue;
                 }
 
-                if (e.Finish is not null)
+                var chunk = audio!.Current;
+                if (chunk.FrameCount > 0 && onAudio != null)
                 {
-                    final = e;
+                    NativeSpeechSynthesis.Send(onAudio, userData, chunk, audioMs);
                 }
+
+                audioMs += chunk.Duration.TotalMilliseconds;
+                nextAudio = audio.MoveNextAsync().AsTask();
             }
         }
         finally
         {
             run.Cancel();
+            answer?.Dispose();
+
+            // Reads still pending after a failure end now (the run is cancelled, the answer's audio completed); an enumerator is disposed only when idle.
+            foreach (var pending in new[] { nextEvent, nextAudio })
+            {
+                try
+                {
+                    pending?.GetAwaiter().GetResult();
+                }
+                catch (Exception)
+                {
+                    // Reported by the loop, or superseded by its failure.
+                }
+            }
+
             events.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            audio?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 
         int reason = final?.Finish switch
@@ -551,6 +748,18 @@ internal static unsafe class NativeChat
             FinishReason.Error => throw new NativeApiException(NativeStatus.Internal, "The generation failed: " + (final.Failure?.Message ?? "unknown error")),
             _ => throw new NativeApiException(NativeStatus.Internal, "The request ended without a result."),
         };
+
+        if (answer is not null)
+        {
+            // A cancellation while the complete text was spoken cut the audio off.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (audioFailure is not null)
+            {
+                throw DeviceLostException.Find(audioFailure) is { } lost
+                    ? lost.Again()
+                    : new NativeApiException(NativeStatus.Internal, "The spoken answer failed: " + audioFailure.Message);
+            }
+        }
 
         var usage = final!.Usage ?? default;
         var timings = final.Timings ?? default;

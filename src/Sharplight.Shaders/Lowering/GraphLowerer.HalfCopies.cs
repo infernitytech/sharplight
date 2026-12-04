@@ -316,7 +316,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private (int Index, long Group)? AddFp8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count, List<Value> prefill)
     {
-        if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32)
+        // Batch-invariant serving (#1472): the E4M3 rows come from quantize_fp8 at every row count, not from the norm's own coding
+        // from NormCopyPrefillMinRows rows.
+        if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32 || BatchInvariantGemmForms)
         {
             return null;
         }

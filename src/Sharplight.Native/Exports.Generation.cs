@@ -438,7 +438,7 @@ internal static unsafe partial class Exports
     /// Copies <paramref name="count"/> images of a host array: the elements are <c>sharplight_image</c> of the host's header, so the first one's
     /// <c>struct_size</c> is the array's stride.
     /// </summary>
-    private static RgbImage[] ReadImages(void* images, nuint count, string name)
+    internal static RgbImage[] ReadImages(void* images, nuint count, string name)
     {
         if (count > MaxImages)
         {

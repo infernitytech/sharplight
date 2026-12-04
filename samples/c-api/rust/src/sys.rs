@@ -164,6 +164,19 @@ pub struct sharplight_logit_bias {
     pub bias: f32,
 }
 
+#[repr(C)]
+pub struct sharplight_audio_chunk {
+    pub struct_size: u32,
+    pub channels: u32,
+    pub frames: usize,
+    pub start_ms: f64,
+    pub samples: *const f32,
+    pub sample_rate: u32,
+    pub reserved: u32,
+}
+
+pub type sharplight_audio_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, chunk: *const sharplight_audio_chunk)>;
+
 pub type sharplight_text_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, text: *const c_char)>;
 
 #[repr(C)]
@@ -195,6 +208,9 @@ pub struct sharplight_chat_request {
     pub frequency_penalty: f32,
     pub logit_bias: *const sharplight_logit_bias,
     pub logit_bias_count: usize,
+    /// A spoken answer in the model's own voice (#1500); None = text only.
+    pub on_audio: sharplight_audio_callback,
+    pub voice: *const c_char,
 }
 
 #[repr(C)]

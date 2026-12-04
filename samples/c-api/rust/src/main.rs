@@ -115,6 +115,8 @@ fn chat_request(messages: &[sharplight_chat_message]) -> sharplight_chat_request
         frequency_penalty: 0.0,
         logit_bias: ptr::null(),
         logit_bias_count: 0,
+        on_audio: None,
+        voice: std::ptr::null(),
         seed: 0,
         cancellation: ptr::null_mut(),
         on_text: None,

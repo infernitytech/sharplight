@@ -20,7 +20,8 @@ public sealed class AudioFileCodecTests
         var audio = new AudioBuffer(new[] { 0.25f, -0.5f, 0.75f, 0f }, 8000, 2);
 
         Assert.True(encoder.SupportsFormat(format));
-        byte[] bytes = encoder.Encode(audio, new AudioEncodeOptions { Format = format });
+        using var encoded = encoder.Encode(audio, new AudioEncodeOptions { Format = format });
+        byte[] bytes = encoded.ToArray();
         Assert.Equal(bits, BitConverter.ToUInt16(bytes, 34));
         var read = decoder.Decode(bytes);
         Assert.Equal(2, read.Channels);

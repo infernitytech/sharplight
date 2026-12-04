@@ -1045,9 +1045,10 @@ internal sealed partial class GraphLowerer
     /// whole key tiles), and with <paramref name="convert"/> (the variant of prompt steps whose runs fit the copy, see <see cref="Frag8ConvertWhen"/>)
     /// the f16 copy that <c>fm_kv16</c> writes first (<c>FMT_KVCONV</c>, unless <c>SHARPLIGHT_ATTN_FM_TM_KVCONV=0</c>) of any other cache, and
     /// (#1218, unless <c>SHARPLIGHT_ATTN_FM_TM_KVCONV_F16=0</c>) of paged f16 caches whose blocks don't hold a whole tile (the serving default
-    /// of 16 rows) in attention without a sliding window, which otherwise read 16-key tiles from the cache. With a window the copy (the window's
-    /// rows again in every pass) cost more than the 32-key tiles gained (docs/benchmarks/1218.md: Gemma 4 12B's window layers, 4 x 4,096-token
-    /// prompts, 1,483 → 1,599 ms of attention; its global layers 1,828 → 1,136, Llama-3.1-8B's 4,229 → 3,013).
+    /// of 16 rows), which otherwise read 16-key tiles from the cache (docs/benchmarks/1218.md: Gemma 4 12B's global layers, 4 x 4,096-token
+    /// prompts, 1,828 → 1,136 ms of attention, Llama-3.1-8B's 4,229 → 3,013). With a sliding window the copy covers the window's rows again in
+    /// every pass, so (#1431) those steps copy only where their runs are long against the window (<see cref="Frag8WindowCopyWhen"/>; #1218's
+    /// window layers, 4 x 4,096-token prompts, 1,483 → 1,599 ms where every step copied).
     /// </summary>
     private Frag8TensorTile Frag8WithDeviceKv(AttentionPlan plan, Frag8TensorTile t, bool convert)
     {
@@ -1060,7 +1061,8 @@ internal sealed partial class GraphLowerer
         if (plan.K.Type == DataType.F16 && plan.V.Type == DataType.F16)
         {
             bool wholeTiles = plan.Pages is null || plan.Node.Attributes.Get("block_size", 0L) % t.Keys == 0;
-            convert = convert && !wholeTiles && DiagnosticSwitches.AttentionFrag8FlashTensorConvertF16 && plan.Macros.GetValueOrDefault("WINDOW", "0") == "0";
+            convert = convert && !wholeTiles && DiagnosticSwitches.AttentionFrag8FlashTensorConvertF16
+                && (plan.Macros.GetValueOrDefault("WINDOW", "0") == "0" || Frag8F16WindowCopyShare(plan) > 0);
             return t with { DeviceKv = wholeTiles || convert, ConvertKv = convert };
         }
 
@@ -1236,11 +1238,41 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private Func<Bindings, bool> Frag8ConvertWhen(AttentionPlan plan)
     {
-        var when = FlashWhen(plan);
+        var when = Frag8WindowCopyWhen(plan, FlashWhen(plan));
         var runs = plan.Runs;
         long regions = Frag8KvRuns(plan);
         return runs is null ? when : b => when(b) && Rows(b, runs) <= regions;
     }
+
+    /// <summary>
+    /// <paramref name="when"/>, for the f16 copy of an f16 cache with a sliding window (#1431) only in steps whose runs are long against the
+    /// window: at least window / <see cref="Frag8F16WindowCopyShare"/> query rows per run. The copy covers each run's window again (its cost
+    /// scales with runs × (window + run rows)), what it gains (32-key tiles instead of the cache's 16-row blocks) with the query rows. Apple M6,
+    /// Gemma 4 12B window layers (window 1,024): one 512-row run per pass 3.35 → 2.42 ms per layer plus 0.44 ms of copy (docs/benchmarks/1431.md),
+    /// four runs of ~128 rows (#1218's serving bench) 1,483 → 1,193 ms plus 406 ms of copy, a break-even near window / 5 rows per run.
+    /// Unchanged for every other plan.
+    /// </summary>
+    private Func<Bindings, bool> Frag8WindowCopyWhen(AttentionPlan plan, Func<Bindings, bool> when)
+    {
+        long window = long.Parse(plan.Macros.GetValueOrDefault("WINDOW", "0"), CultureInfo.InvariantCulture);
+        if (window == 0 || plan.K.Type != DataType.F16 || plan.V.Type != DataType.F16)
+        {
+            return when;
+        }
+
+        var q = plan.Q;
+        var runs = plan.Runs;
+        long share = Frag8F16WindowCopyShare(plan);
+        return b => when(b) && Rows(b, q) * share >= (runs is null ? 1 : Rows(b, runs)) * window;
+    }
+
+    /// <summary>
+    /// The window share of <see cref="Frag8WindowCopyWhen"/>: f16 caches with a sliding window copy their rows where the step has at least
+    /// window / this many query rows per run (<c>SHARPLIGHT_ATTN_FM_TM_KVCONV_F16_WINDOW</c>, default 4; 0 never copies them, as before #1431).
+    /// Per-row windows (ROW_WINDOW) never copy.
+    /// </summary>
+    private static long Frag8F16WindowCopyShare(AttentionPlan plan)
+        => plan.Macros.ContainsKey("ROW_WINDOW") ? 0 : Math.Max(0, DiagnosticSwitches.AttentionFrag8FlashTensorConvertF16WindowShare ?? 4);
 
     /// <summary>
     /// When the converted variant of the mixed form's flash half (decode rows next to prompt chunks, <paramref name="mixedWhen"/>) and its
@@ -1251,7 +1283,8 @@ internal sealed partial class GraphLowerer
     {
         var q = plan.Q;
         long regions = Frag8KvRuns(plan);
-        return b => mixedWhen(b) && Rows(b, q) / MixedFlashMinRunRows <= regions;
+        var when = Frag8WindowCopyWhen(plan, mixedWhen);
+        return b => when(b) && Rows(b, q) / MixedFlashMinRunRows <= regions;
     }
 
     /// <summary>Queries per <c>fm</c> workgroup in either form.</summary>

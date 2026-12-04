@@ -23,6 +23,9 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
     /// <inheritdoc/>
     public bool CanDetectLanguage => inner.CanDetectLanguage;
 
+    /// <inheritdoc/>
+    public bool CanTranslate => inner.CanTranslate;
+
     /// <inheritdoc />
     public object? GetService(Type serviceType, object? serviceKey = null)
     {

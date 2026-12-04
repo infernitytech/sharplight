@@ -93,6 +93,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   <out.slm>`; ~2-7 s each on CPU) — answerai-colbert-small-v1, splade-ettin-encoder-17m-gooaq, DeBERTa-v3-base-mnli-fever-anli,
   wikineural-multilingual-ner, gliner/gliner_small-v2.1, timeseries/chronos-bolt-tiny; span scoring has a GGUF
   (~/models/gguf/tiny-random-vllm-decision2-f32.gguf). Smoke: `SHARPLIGHT_SMOKE_{COLBERT,SPLADE,ZERO_SHOT,NER,GLINER,DECISION,FORECAST}_MODEL`.
+  Span scoring with images and typed decisions (#1497): `SHARPLIGHT_SMOKE_DECISION_IMAGE_MODEL` = tiny-random-clef-vl (artifact
+  `models/tiny-random-clef-vl-issue-1249.tar.gz`) converted to `.slm`; `SHARPLIGHT_SMOKE_DECISION_MODEL` also runs `sharplight_model_decide`.
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
   model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and
   use ordinal / invariant string APIs. CI step "Tokenizers without ICU" reruns the tokenizer tests with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.

@@ -22,6 +22,9 @@ public sealed class ModelPuller
     /// <summary>The folder under <c>source/</c> that holds a catalog install's companions.</summary>
     private const string CompanionDirectoryName = "companions";
 
+    /// <summary>The roles of the paired packages a conversion may write beside the package (<see cref="ConversionOptions.PairedModels"/>).</summary>
+    private static readonly string[] PairedRoles = [AuxiliaryRoles.SpeechGenerator, AuxiliaryRoles.SpeechDecoder];
+
     private readonly HubClient _hub;
     private readonly FileDownloader _downloader;
     private readonly ModelStore _store;
@@ -74,7 +77,7 @@ public sealed class ModelPuller
 
         using var pullLock = ModelStore.Lock(directory, name);
         var existing = ModelStore.ReadManifest(directory);
-        if (existing is not null && existing.Commit == repository.Commit && !options.Force && File.Exists(existing.PackagePath))
+        if (existing is not null && existing.Commit == repository.Commit && !options.Force && existing.PackagesExist)
         {
             logger?.LogInformation("{Name} is up to date (commit {Commit}).", name, Short(repository.Commit));
             return new PullResult(existing, true, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
@@ -149,7 +152,7 @@ public sealed class ModelPuller
 
         using var pullLock = ModelStore.Lock(directory, name);
         var existing = ModelStore.ReadManifest(directory);
-        if (existing is not null && plan.IsInstalledAs(existing) && !options.Force && File.Exists(existing.PackagePath))
+        if (existing is not null && plan.IsInstalledAs(existing) && !options.Force && existing.PackagesExist)
         {
             logger?.LogInformation("{Name} ({Variant}) is installed (commit {Commit}).", plan.Entry.Name, variant.Label, Short(variant.Revision));
             return new PullResult(existing, true, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
@@ -210,9 +213,10 @@ public sealed class ModelPuller
             Size = file.File.Size,
             Sha256 = file.File.Sha256,
         });
-        var manifest = Register(directory, pending, packageBytes => new ModelManifest
+        var manifest = Register(directory, pending, conversion, (packageBytes, paired) => new ModelManifest
         {
             PackageBytes = packageBytes,
+            PairedPackages = paired,
             Repository = variant.Repository,
             Tag = plan.StoreTag,
             Alias = ModelManifest.AliasFor(variant.Repository),
@@ -274,7 +278,7 @@ public sealed class ModelPuller
 
         Directory.CreateDirectory(sourceDirectory);
         File.WriteAllText(commitFile, commit);
-        File.Delete(Path.Combine(directory, ModelStore.PendingPackageFileName));
+        DeletePackages(Path.Combine(directory, ModelStore.PendingPackageFileName));
         return sourceDirectory;
     }
 
@@ -348,9 +352,10 @@ public sealed class ModelPuller
     private static ModelManifest Register(string directory, string pending, HubRepository repository, ModelSelection selection,
         ConversionResult conversion, IReadOnlyList<string> precompiled, PullOptions options)
     {
-        return Register(directory, pending, packageBytes => new ModelManifest
+        return Register(directory, pending, conversion, (packageBytes, paired) => new ModelManifest
         {
             PackageBytes = packageBytes,
+            PairedPackages = paired,
             Repository = repository.Id,
             Tag = selection.Tag,
             Alias = ModelManifest.AliasFor(repository.Id),
@@ -367,20 +372,52 @@ public sealed class ModelPuller
         });
     }
 
-    /// <summary>Moves the pending package into place and writes the manifest last (the model counts as stored only then).</summary>
-    private static ModelManifest Register(string directory, string pending, Func<long, ModelManifest> manifest)
+    /// <summary>
+    /// Moves the pending package and its paired packages (<see cref="ConversionResult.PairedPackages"/>: <c>model.slm.pending</c>'s
+    /// <c>model.slm.speech-generator.slm</c> becomes <c>model.speech-generator.slm</c>, which the package importer pairs with <c>model.slm</c> by name) into
+    /// place, deletes paired packages an earlier pull left that this conversion did not write, and writes the manifest last (the model counts as stored only then).
+    /// </summary>
+    private static ModelManifest Register(string directory, string pending, ConversionResult conversion,
+        Func<long, IReadOnlyDictionary<string, string>, ModelManifest> manifest)
     {
         var packagePath = Path.Combine(directory, ModelStore.PackageFileName);
         File.Delete(Path.Combine(directory, ModelStore.ManifestFileName));
         File.Move(pending, packagePath, overwrite: true);
-        var stored = manifest(new FileInfo(packagePath).Length);
+        long bytes = new FileInfo(packagePath).Length;
+        var paired = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var role in PairedRoles)
+        {
+            var target = ModelPackageImporter.PairedPackagePath(packagePath, role);
+            if (conversion.PairedPackages.TryGetValue(role, out var written))
+            {
+                File.Move(written.PackagePath, target, overwrite: true);
+                bytes += new FileInfo(target).Length;
+                paired[role] = Path.GetFileName(target);
+            }
+            else
+            {
+                File.Delete(target);
+            }
+        }
+
+        var stored = manifest(bytes, paired);
         ModelStore.WriteManifest(stored);
         return stored;
     }
 
+    /// <summary>Deletes a package and the paired packages named after it (<see cref="ModelPackageImporter.PairedPackagePath"/>).</summary>
+    private static void DeletePackages(string package)
+    {
+        File.Delete(package);
+        foreach (var role in PairedRoles)
+        {
+            File.Delete(ModelPackageImporter.PairedPackagePath(package, role));
+        }
+    }
+
     private ConversionResult ConvertAndVerify(string primary, string? projector, string? audio, string destination, Action<string>? log)
     {
-        var options = new ConversionOptions();
+        var options = new ConversionOptions { PairedModels = true };
         ConversionResult result;
         try
         {
@@ -393,7 +430,7 @@ public sealed class ModelPuller
             throw new HubException($"Cannot convert the model: {error.Message}", inner: error);
         }
 
-        Verify(destination);
+        Verify(destination, result);
         return result;
     }
 
@@ -402,14 +439,14 @@ public sealed class ModelPuller
         ConversionResult result;
         try
         {
-            result = _converter.Convert(primary, destination, new ConversionOptions(), auxiliary.Count == 0 ? null : auxiliary, PackageLogProgress.For(log));
+            result = _converter.Convert(primary, destination, new ConversionOptions { PairedModels = true }, auxiliary.Count == 0 ? null : auxiliary, PackageLogProgress.For(log));
         }
         catch (NotSupportedException error)
         {
             throw new HubException($"Cannot convert the model: {error.Message}", inner: error);
         }
 
-        Verify(destination);
+        Verify(destination, result);
         return result;
     }
 
@@ -446,6 +483,24 @@ public sealed class ModelPuller
         }
 
         return _converter.Convert(primary, destination, options, progress: PackageLogProgress.For(log));
+    }
+
+    /// <summary>Checks that the package and its paired packages open and hold at least one graph; deletes them all when one does not.</summary>
+    private static void Verify(string package, ConversionResult conversion)
+    {
+        try
+        {
+            Verify(package);
+            foreach (var paired in conversion.PairedPackages.Values)
+            {
+                Verify(paired.PackagePath);
+            }
+        }
+        catch (HubException)
+        {
+            DeletePackages(package);
+            throw;
+        }
     }
 
     /// <summary>Checks that the package opens and holds at least one graph.</summary>

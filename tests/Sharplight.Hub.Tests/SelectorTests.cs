@@ -117,6 +117,55 @@ public sealed class SelectorTests
         Assert.Equal("Q4_K_M", selection.Tag);
     }
 
+    private static readonly string[] s_token2Wav =
+    [
+        "token2wav-gguf/encoder.gguf", "token2wav-gguf/flow_extra.gguf", "token2wav-gguf/flow_matching.gguf", "token2wav-gguf/hifigan2.gguf",
+        "token2wav-gguf/prompt_cache.gguf",
+    ];
+
+    [Fact]
+    public void MiniCpmoSpeechModelsArePulledWithTheModelAndAreNotVariants()
+    {
+        // openbmb/MiniCPM-o-4_5-gguf (#1520): tts/ (TTS GGUF quantizations plus the projector that the TTS GGUF already holds) and token2wav-gguf/ beside the model.
+        var repository = Repository([
+            "MiniCPM-o-4_5-Q4_K_M.gguf", "MiniCPM-o-4_5-Q8_0.gguf", "MiniCPM-o-4_5-F16.gguf", "audio/MiniCPM-o-4_5-audio-F16.gguf", "mmproj-MiniCPM-o-4_5-F16.gguf",
+            "tts/MiniCPM-o-4_5-projector-F16.gguf", "tts/MiniCPM-o-4_5-tts-Q8_0.gguf", "tts/MiniCPM-o-4_5-tts-F16.gguf", .. s_token2Wav]);
+
+        var variants = ModelFileSelector.ListVariants(repository.Files.Select(file => file.Path));
+        var selection = ModelFileSelector.Select(repository, "Q8_0");
+
+        Assert.Equal(["F16", "Q4_K_M", "Q8_0"], variants.Order(StringComparer.Ordinal));
+        Assert.Equal("MiniCPM-o-4_5-Q8_0.gguf", selection.PrimaryPath);
+        Assert.Equal(
+            ["MiniCPM-o-4_5-Q8_0.gguf", "mmproj-MiniCPM-o-4_5-F16.gguf", "audio/MiniCPM-o-4_5-audio-F16.gguf", "tts/MiniCPM-o-4_5-tts-F16.gguf", .. s_token2Wav],
+            selection.Files.Select(file => file.Path));
+    }
+
+    [Fact]
+    public void SpeechModelsBesideAModelInASubdirectoryArePulled()
+    {
+        var repository = Repository(["Q4_K_M/model-Q4_K_M.gguf", "Q4_K_M/tts/model-tts-Q8_0.gguf", .. s_token2Wav.Select(path => "Q4_K_M/" + path)]);
+
+        var selection = ModelFileSelector.Select(repository, null);
+
+        Assert.Equal(["Q4_K_M/model-Q4_K_M.gguf", "Q4_K_M/tts/model-tts-Q8_0.gguf", .. s_token2Wav.Select(path => "Q4_K_M/" + path)],
+            selection.Files.Select(file => file.Path));
+    }
+
+    [Theory]
+    [InlineData("token2wav-gguf/hifigan2.gguf")]
+    [InlineData("tts/MiniCPM-o-4_5-tts-F16.gguf")]
+    public void AnIncompleteSpeechSetIsNotPulled(string missing)
+    {
+        var repository = Repository([.. new[] { "MiniCPM-o-4_5-Q4_K_M.gguf", "tts/MiniCPM-o-4_5-projector-F16.gguf", "tts/MiniCPM-o-4_5-tts-F16.gguf" }
+            .Concat(s_token2Wav).Where(path => path != missing)]);
+
+        var selection = ModelFileSelector.Select(repository, null);
+
+        Assert.Equal(["MiniCPM-o-4_5-Q4_K_M.gguf"], selection.Files.Select(file => file.Path));
+        Assert.Equal(["Q4_K_M"], ModelFileSelector.ListVariants(repository.Files.Select(file => file.Path)));
+    }
+
     [Fact]
     public void AudioNamedModelsAreModelsWhenTheRepositoryHasNoOthers()
     {

@@ -12,7 +12,8 @@ internal sealed class ConvertRunner(SampleRuntime runtime, TextWriter output)
 
     public void Run(ConvertSettings settings)
     {
-        if (!File.Exists(settings.SourcePath) && !Directory.Exists(settings.SourcePath))
+        // Some importers claim a path without a file of its own (a Qwen2.5-Omni folder's talker).
+        if (!File.Exists(settings.SourcePath) && !Directory.Exists(settings.SourcePath) && !runtime.Loader.Importers.TryFind(settings.SourcePath, out _))
         {
             throw new SampleException($"Source '{settings.SourcePath}' does not exist.", ExitCodes.InvalidInput);
         }
@@ -23,6 +24,7 @@ internal sealed class ConvertRunner(SampleRuntime runtime, TextWriter output)
             ContextLength = settings.ContextLength,
             KeepArtifacts = settings.KeepArtifacts,
             KvCacheType = settings.KvCacheType,
+            PairedModels = settings.PairedModels,
         };
 
         try
@@ -32,6 +34,11 @@ internal sealed class ConvertRunner(SampleRuntime runtime, TextWriter output)
                 + $"{result.WeightCount} weights [{result.BuildTime.TotalMilliseconds:F0} ms]");
             output.WriteLine($"Saved {result.PackagePath}: {ByteSize.Format(result.PackageBytes)}, {result.KeptArtifactSets} artifact set(s) "
                 + $"[{result.SaveTime.TotalMilliseconds:F0} ms]");
+            foreach (var (role, paired) in result.PairedPackages)
+            {
+                output.WriteLine($"Saved the {role} {paired.ModelName} ({paired.SourceArchitecture ?? paired.Architecture}) as {paired.PackagePath}: "
+                    + $"{paired.GraphCount} graph(s), {paired.WeightCount} weights, {ByteSize.Format(paired.PackageBytes)}");
+            }
         }
         catch (NotSupportedException error)
         {
@@ -39,10 +46,21 @@ internal sealed class ConvertRunner(SampleRuntime runtime, TextWriter output)
         }
     }
 
+    /// <summary>
+    /// Opens the source. <c>--shape</c> options are generic ONNX import options, so an <c>.onnx</c> source with them goes straight to
+    /// <see cref="OnnxImporter"/>; every other source (an <c>.onnx</c> file without them too) goes through the registered importers, so a
+    /// model family's own ONNX importer (e.g. Silero VAD, whose graph has a dynamic sequence dimension) takes precedence over the
+    /// generic one.
+    /// </summary>
     private ModelSourceSet Open(ConvertSettings settings)
     {
-        if (string.Equals(Path.GetExtension(settings.SourcePath), OnnxExtension, StringComparison.OrdinalIgnoreCase))
+        if (settings.InputShapes.Count > 0)
         {
+            if (!string.Equals(Path.GetExtension(settings.SourcePath), OnnxExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new SampleException("--shape applies to .onnx sources only.", ExitCodes.InvalidInput);
+            }
+
             var onnxOptions = new OnnxImportOptions();
             foreach (var (name, shape) in settings.InputShapes)
             {

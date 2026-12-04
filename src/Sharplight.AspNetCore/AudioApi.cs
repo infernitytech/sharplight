@@ -292,10 +292,10 @@ internal static class AudioApi
 
             var result = await synthesizer.SynthesizeAsync(input, options, http.RequestAborted);
             usage?.AddOutputAudio(result.Audio.Duration);
-            byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
+            using var wav = ServerAudioFiles.Wav(http, result.Audio);
             http.Response.ContentType = "audio/wav";
             http.Response.ContentLength = wav.Length;
-            await http.Response.Body.WriteAsync(wav, http.RequestAborted);
+            await http.Response.Body.WriteAsync(wav.Memory, http.RequestAborted);
         }
     }
 

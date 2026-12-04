@@ -727,7 +727,8 @@ float nvfp4p_g(uint8_t* table, uint64_t rowBytes, uint row)
 // On Metal (SL_METAL_COHERENT, #934), plain device accesses and threadgroup_barrier(mem_device) only order memory within a threadgroup:
 // MSL 3.2's coherent(device) accesses and device-scope fences (atomic_thread_fence, thread_scope_device) hand data across threadgroups.
 // XWG_FENCE is the device-scope fence of a hand-off (publish before counting an arrival, acquire after the last one).
-// Metal has no XWG_STORE_MATRIX: the cooperative-matrix GEMMs that store partials with it (gemm_cm2, gemm_fp8) don't run there (#1232).
+// Metal has no XWG_STORE_MATRIX: the cooperative-matrix GEMMs that store partials with it (gemm_cm2, gemm_fp8) don't run there (#1232);
+// the fused split-K gemm_sg stores its partials with scalar XWG_STORE (#1436).
 #ifndef SL_METAL_COHERENT
 #define SL_METAL_COHERENT 0
 #endif

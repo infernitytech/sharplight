@@ -15,16 +15,28 @@
 #   SHARPLIGHT_SMOKE_RERANK_MODEL=<model>            reranking, text classification and speech synthesis (SHARPLIGHT_SMOKE_TTS_PROJECTOR: its
 #   SHARPLIGHT_SMOKE_CLASSIFY_MODEL=<model>          projector, e.g. Qwen3-TTS's gen mmproj; SHARPLIGHT_SMOKE_TTS_VOICE: a voice name)
 #   SHARPLIGHT_SMOKE_TTS_MODEL=<model>
+#   SHARPLIGHT_SMOKE_IMAGE_CLASSIFY_MODEL=<model>    vision models (#1487) on SHARPLIGHT_SMOKE_TASK_DEVICE, run on SHARPLIGHT_SMOKE_VISION_IMAGE (PPM;
+#   SHARPLIGHT_SMOKE_IMAGE_EMBED_MODEL=<model>       default a synthetic picture): image classification, image embedding, object detection,
+#   SHARPLIGHT_SMOKE_DETECT_MODEL=<model>            depth, promptable / semantic segmentation, OCR (SHARPLIGHT_SMOKE_OCR_EXPECT=<text>
+#   SHARPLIGHT_SMOKE_DEPTH_MODEL=<model>             must be in its text) and upscaling
+#   SHARPLIGHT_SMOKE_SEGMENT_MODEL=<model>  SHARPLIGHT_SMOKE_SEMANTIC_MODEL=<model>  SHARPLIGHT_SMOKE_OCR_MODEL=<model>  SHARPLIGHT_SMOKE_UPSCALE_MODEL=<model>
 #   SHARPLIGHT_SMOKE_VL_MODEL=<GGUF> SHARPLIGHT_SMOKE_VL_PROJECTOR=<mmproj> SHARPLIGHT_SMOKE_IMAGE=<PNG/JPEG>   image parts in chat
 #                                                    messages (#1492, on SHARPLIGHT_SMOKE_TASK_DEVICE; tiny-random-gemma3-vl is enough)
 #   SHARPLIGHT_SMOKE_OMNI_MODEL=<GGUF/.slm> [SHARPLIGHT_SMOKE_OMNI_PROJECTOR=<audio mmproj>] SHARPLIGHT_SMOKE_OMNI_WAV=<WAV>   audio parts
-#                                                    (WAV bytes and decoded samples; tiny-random-qwen2_5-omni converted to .slm is enough)
+#                                                    (WAV bytes and decoded samples; tiny-random-qwen2_5-omni converted to .slm is enough);
+#                                                    SHARPLIGHT_SMOKE_OMNI_VIDEO=1 also sends a video part of synthetic frames (#1500)
+#   SHARPLIGHT_SMOKE_S2S_MODEL=<model> SHARPLIGHT_SMOKE_S2S_WAV=<WAV>   speech conversations (#1500) on a "speech-to-speech" model
+#                                                    (Moshi; tiny-moshi converted to .slm is enough), on SHARPLIGHT_SMOKE_TASK_DEVICE
+#   SHARPLIGHT_SMOKE_SPEAKING_MODEL=<model> [SHARPLIGHT_SMOKE_SPEAKING_PROJECTOR=<mmproj>]   a chat model with its own voice (#1500):
+#                                                    spoken answers (on_audio), and with SHARPLIGHT_SMOKE_S2S_WAV a conversation on it
 #   SHARPLIGHT_SMOKE_COLBERT_MODEL=<model>           text and retrieval task models (#1490), same device: multi-vector ("multi-vector-embedding"),
 #   SHARPLIGHT_SMOKE_SPLADE_MODEL=<model>            sparse ("sparse-embedding"), zero-shot (an NLI model), token classification (NER),
 #   SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL=<model>         entity extraction (GLiNER; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights), span
 #   SHARPLIGHT_SMOKE_NER_MODEL=<model>               scoring (a decision model) and time series forecasting
 #   SHARPLIGHT_SMOKE_GLINER_MODEL=<model>
-#   SHARPLIGHT_SMOKE_DECISION_MODEL=<model>
+#   SHARPLIGHT_SMOKE_DECISION_MODEL=<model>          (and typed decisions, #1497)
+#   SHARPLIGHT_SMOKE_DECISION_IMAGE_MODEL=<model>    a decision model with a vision tower (Clef-Flash; tiny-random-clef-vl converted to .slm):
+#                                                    span scoring and decisions with images (#1497)
 #   SHARPLIGHT_SMOKE_FORECAST_MODEL=<model>
 #   SHARPLIGHT_SMOKE_IMAGE_MODEL=<model>             generation models (#1488) on SHARPLIGHT_SMOKE_GENERATION_DEVICE (default auto): image
 #   SHARPLIGHT_SMOKE_VIDEO_MODEL=<model>             generation (tiny FLUX / SD as .slm), video generation, video enhancement,
@@ -130,17 +142,25 @@ fi
 header="$(realpath tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Instruct-Q4_0_4_4.header.gguf)"
 model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
+# Vision models (#1487) and the test image: absolute paths as well (the host runs in another folder).
+for vision in SHARPLIGHT_SMOKE_VISION_IMAGE SHARPLIGHT_SMOKE_IMAGE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_IMAGE_EMBED_MODEL SHARPLIGHT_SMOKE_DETECT_MODEL \
+    SHARPLIGHT_SMOKE_DEPTH_MODEL SHARPLIGHT_SMOKE_SEGMENT_MODEL SHARPLIGHT_SMOKE_SEMANTIC_MODEL SHARPLIGHT_SMOKE_OCR_MODEL SHARPLIGHT_SMOKE_UPSCALE_MODEL; do
+    if [[ -n "${!vision:-}" ]]; then export "$vision=$(native_path "$(realpath "${!vision}")")"; fi
+done
 # The host runs in another folder: absolute paths.
 for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV SHARPLIGHT_SMOKE_EMBED_MODEL SHARPLIGHT_SMOKE_RERANK_MODEL \
     SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR SHARPLIGHT_SMOKE_COLBERT_MODEL \
     SHARPLIGHT_SMOKE_SPLADE_MODEL SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL SHARPLIGHT_SMOKE_NER_MODEL SHARPLIGHT_SMOKE_GLINER_MODEL \
-    SHARPLIGHT_SMOKE_DECISION_MODEL SHARPLIGHT_SMOKE_FORECAST_MODEL SHARPLIGHT_SMOKE_VAD_MODEL \
+    SHARPLIGHT_SMOKE_DECISION_MODEL SHARPLIGHT_SMOKE_DECISION_IMAGE_MODEL SHARPLIGHT_SMOKE_FORECAST_MODEL SHARPLIGHT_SMOKE_VAD_MODEL \
     SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL SHARPLIGHT_SMOKE_SEPARATION_MODEL SHARPLIGHT_SMOKE_CODEC_MODEL SHARPLIGHT_SMOKE_MUSIC_MODEL \
     SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL SHARPLIGHT_SMOKE_AUDIO_WAV; do
     if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
 done
 for generation in SHARPLIGHT_SMOKE_IMAGE_MODEL SHARPLIGHT_SMOKE_VIDEO_MODEL SHARPLIGHT_SMOKE_ENHANCE_MODEL SHARPLIGHT_SMOKE_MESH_MODEL; do
     if [[ -n "${!generation:-}" ]]; then export "$generation=$(native_path "$(realpath "${!generation}")")"; fi
+done
+for conversation in SHARPLIGHT_SMOKE_S2S_MODEL SHARPLIGHT_SMOKE_S2S_WAV SHARPLIGHT_SMOKE_SPEAKING_MODEL SHARPLIGHT_SMOKE_SPEAKING_PROJECTOR; do
+    if [[ -n "${!conversation:-}" ]]; then export "$conversation=$(native_path "$(realpath "${!conversation}")")"; fi
 done
 read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
 if [[ ${#devices[@]} -eq 0 ]]; then devices=(""); fi

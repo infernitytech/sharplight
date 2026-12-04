@@ -74,7 +74,8 @@ internal sealed partial class GraphLowerer
     private long DeltaOutputBf16MinRows(Node delta, TensorRef o)
     {
         var y = delta.Output;
-        if (!DiagnosticSwitches.DeltaOutputBf16 || !DiagnosticSwitches.NormGroupedCopy || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+        // Batch-invariant serving (#1472): no bf16 store that only steps from NormCopyPrefillMinRows rows take.
+        if (!DiagnosticSwitches.DeltaOutputBf16 || !DiagnosticSwitches.NormGroupedCopy || _opt.Compile.BatchInvariant || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
             || o.Type != DataType.F32 || !o.IsDense || o.Buffer != _arena || o.Rank != 3 || _segmentOutputs.Contains(y) || _opt.MatMulInputStatistics is not null)
         {
             return 0;
@@ -144,7 +145,8 @@ internal sealed partial class GraphLowerer
     private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin)
     {
         var y = p.Node.Output;
-        if (!DiagnosticSwitches.GemmOutputBf16 || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+        // Batch-invariant serving (#1472): a bf16 store from storeMin rows rounds those steps' outputs, not the smaller steps'.
+        if (!DiagnosticSwitches.GemmOutputBf16 || (_opt.Compile.BatchInvariant && storeMin > 1) || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
             || p.Y.Type != DataType.F32 || !p.Y.IsDense || p.Y.Buffer != _arena || p.RowsPerLead != 1 || p.Y.Rank != 2 || p.Y.Shape[1] != p.N
             || _segmentOutputs.Contains(y) || _columnSlices.Contains(y) || _opt.MatMulInputStatistics is not null || _bf16Planes.ContainsKey(y)
             || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture)

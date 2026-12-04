@@ -18,8 +18,11 @@ namespace Sharplight.Families.Tests;
 /// together; the decode key splits followed the step's rows) and so did the row norm's reduction order above the SM count: Qwen3-8B-FP4 moved
 /// by 2.84 (2 sequences) / 1.55 (16). Then the output head's forms chosen by the row count (bf16: the f32 matvec for one row, the skinny GEMM,
 /// gemm_cm2; Q8_0: the f32 matvec, the integer-dot matvec for 2-8, the int8 GEMM above) moved it by 2-4e-3 (bf16) / 0.2 (Q8_0), until its
-/// products took gemm_cm2 from one row (#1471): now bit-identical. Qwen3-8B-FP8's FP8 products still change form with the row count (the skinny
-/// GEMM below 9 rows, E4M3 activations above; 0.3-0.5, #1472), so the FP8 checkpoint is not checked here yet. Skips when the checkpoint is absent.
+/// products took gemm_cm2 from one row (#1471): now bit-identical. Qwen3-8B-FP8's FP8 products changed form with the row count (the skinny
+/// GEMM / matvec below 9 rows, the register-streaming decode GEMM, the tensor-copy 128-row tiles, norm-written E4M3 rows from 17 rows; prompt
+/// 0.3-0.5, 40 decode rows 1.3) until they took gemm_fp8_native from one row (#1472), and the row norm's 1024- and 256-thread forms (steps up to
+/// and above the SM count) contracted the sum of squares differently (0.44): now bit-identical; the 40-sequence case runs every prompt in one
+/// 2,040-row step and 40 decode rows. Skips when the checkpoint is absent.
 /// </summary>
 public class ServingBatchInvarianceTests(ITestOutputHelper output)
 {
@@ -41,6 +44,11 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
         { "Qwen3-8B-FP4", 16, true },
         { "Qwen3.5-0.8B", 2, false },
         { "Qwen3.5-0.8B", 16, false },
+        { "Qwen3-8B-FP8", 2, false },
+        { "Qwen3-8B-FP8", 5, false },
+        { "Qwen3-8B-FP8", 16, false },
+        { "Qwen3-8B-FP8", 16, true },
+        { "Qwen3-8B-FP8", 40, false },
     };
 
     [Theory]
@@ -67,7 +75,8 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
             ModelPath = path,
             Devices = [new DeviceSlot { Device = device }],
             ContextLength = 256,
-            MaxBatchTokens = 512,
+            // Every prompt in one step (40 sequences: 2,040 tokens).
+            MaxBatchTokens = Math.Max(512, sequences * 12 + sequences * (sequences - 1)),
             DeviceSampling = false,
             BatchInvariant = true,
         }, cancellationToken: ct));
