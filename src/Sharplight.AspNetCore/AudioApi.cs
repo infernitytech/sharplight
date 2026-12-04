@@ -123,13 +123,7 @@ internal static class AudioApi
             throw ApiException.BadRequest("'response_format' must be json, text, srt, vtt or verbose_json.", "response_format");
         }
 
-        AudioBuffer audio;
-        await using (var upload = file.OpenReadStream())
-        {
-            var buffer = new MemoryStream();
-            await upload.CopyToAsync(buffer, http.RequestAborted);
-            audio = ServerAudioFiles.Decode(http, buffer);
-        }
+        AudioBuffer audio = await ServerBuffers.DecodeAudioAsync(http, file);
 
         // Metered as the uploaded recording's length (the response's 'duration'), also when the recognition fails or the client goes away.
         SharplightRequestFeature.Of(http)?.AddInputAudio(audio.Duration);
@@ -282,9 +276,7 @@ internal static class AudioApi
                 await foreach (var chunk in synthesizer.SynthesizeStreamingAsync(input, options, http.RequestAborted))
                 {
                     usage?.AddOutputAudio(chunk.Duration);
-                    var bytes = Pcm16(chunk.Samples.Span);
-                    await http.Response.Body.WriteAsync(bytes, http.RequestAborted);
-                    await http.Response.Body.FlushAsync(http.RequestAborted);
+                    await ServerBuffers.WritePcm16Async(http.Response, chunk.Samples, http.RequestAborted);
                 }
 
                 return;
@@ -292,10 +284,7 @@ internal static class AudioApi
 
             var result = await synthesizer.SynthesizeAsync(input, options, http.RequestAborted);
             usage?.AddOutputAudio(result.Audio.Duration);
-            using var wav = ServerAudioFiles.Wav(http, result.Audio);
-            http.Response.ContentType = "audio/wav";
-            http.Response.ContentLength = wav.Length;
-            await http.Response.Body.WriteAsync(wav.Memory, http.RequestAborted);
+            await ServerBuffers.WriteWavAsync(http, result.Audio);
         }
     }
 
@@ -457,18 +446,4 @@ internal static class AudioApi
         => string.Create(CultureInfo.InvariantCulture, $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}{(vtt ? '.' : ',')}{time.Milliseconds:000}");
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
-
-    // Little-endian 16-bit PCM of float samples in [-1, 1] (clamped).
-    internal static byte[] Pcm16(ReadOnlySpan<float> samples)
-    {
-        var bytes = new byte[samples.Length * 2];
-        for (int i = 0; i < samples.Length; i++)
-        {
-            short sample = (short)Math.Clamp((int)MathF.Round(samples[i] * short.MaxValue), short.MinValue, short.MaxValue);
-            bytes[2 * i] = (byte)sample;
-            bytes[2 * i + 1] = (byte)(sample >> 8);
-        }
-
-        return bytes;
-    }
 }

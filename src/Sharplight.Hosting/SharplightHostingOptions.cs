@@ -81,6 +81,16 @@ public sealed class SharplightHostingOptions
     public List<HostedModelOptions> Models { get; set; } = [];
 
     /// <summary>
+    /// Wipe pooled buffers when they go back to the pool (#1517, docs/api/buffers.md): <c>AddSharplightHosting</c> registers a <see cref="BufferPool"/>
+    /// (unless the application registered its own) that hosted models (<see cref="TaskLoadOptions.BufferPool"/>), the audio file encoders and the
+    /// server's per-request buffers rent from. True makes it an <see cref="ArrayBufferPool"/> with <see cref="ArrayBufferPool.ClearOnReturn"/>, so one
+    /// request's audio, images or embeddings do not stay in memory handed to the next tenant (results are always overwritten whole, so this guards
+    /// against memory dumps, not against other requests); false (default) uses <see cref="BufferPool.Shared"/>. JSON / configuration:
+    /// <c>"clearBuffersOnReturn": true</c>.
+    /// </summary>
+    public bool ClearBuffersOnReturn { get; set; }
+
+    /// <summary>
     /// Exit the process with this code once a device loss needs a process restart (<see cref="ModelHost.RestartRequired"/>, #744: CUDA after a
     /// sticky error), so that systemd (<c>Restart=on-failure</c>) or Kubernetes starts it again; null (default) keeps serving, with the models of
     /// that device failing every request (HTTP 503 <c>device_lost</c>) and the health endpoints reporting <c>restart_required</c>. The exit

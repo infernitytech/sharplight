@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Embeddings;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
@@ -60,6 +61,7 @@ internal sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             options.WarmUp = settings.WarmUp;
             options.ContextLength = settings.ContextLength;
             options.Auxiliary = new Dictionary<string, string>(settings.Auxiliary, StringComparer.Ordinal);
+            options.BufferPool = context.Services.GetService<BufferPool>();   // the host's pool (SharplightHostingOptions.ClearBuffersOnReturn, #1517)
             if (settings.BatchTokens > 0)
             {
                 options.MaxBatchTokens = settings.BatchTokens;
