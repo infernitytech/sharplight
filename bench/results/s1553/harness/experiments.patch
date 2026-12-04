@@ -1,0 +1,309 @@
+--- /tmp/sharplight/1553/main_kernel.cu	2026-12-04 23:28:15.405983181 +0000
+--- a/gemm_fp4_native.experiments.cu	2026-12-04 23:28:10.000936457 +0000
+@@ -146,6 +146,28 @@
+ #ifndef F4_WP
+ #define F4_WP 0
+ #endif
++// F4_SPLIT (the dense tensor-copy form; #1553): when the persistent blocks' last round is at most half full (tiles % gridDim.x = rem,
++// 0 < 2 rem <= gridDim.x), its rem tiles are split into two halves of F4_BM / 2 rows each, computed by 2 rem blocks: the warps of the
++// other half (wm < F4_WM / 2 or not) wait for the stages and release them without loading fragments, multiplying or storing. A tile
++// otherwise costs a whole extra round on rem SMs while the others idle: [4096 -> 4096] at 8,192 rows in 256 x 128 tiles is 1,024
++// tiles on the RTX 5090's 170 SMs, 6 rounds and 4 tiles. Every output is the same products of the same warp in the same order: the
++// same results bit for bit, whatever the split.
++#ifndef F4_SPLIT
++#define F4_SPLIT 0
++#endif
++// F4_ESTAGE (the dense tensor-copy form with planar weights and f32 outputs; #1553): the store goes through shared memory after the
++// stages and their barriers (8 rows of the warp's outputs per pass, F4_CWARPS x 8 x F4_EOUT floats), so each warp writes whole 128- or
++// 256-byte row segments by 16-byte stores instead of 8-byte pieces of 8 rows, and the rows' activation scales are loaded before the
++// first pass. The same values in the same places.
++#ifndef F4_ESTAGE
++#define F4_ESTAGE 0
++#endif
++#ifndef F4_RELMMA
++#define F4_RELMMA 0
++#endif
++#if F4_SPLIT && (!F4_TMA || F4_MOE || F4_WM % 2 != 0)
++#error "gemm_fp4_native: F4_SPLIT needs the dense tensor-copy form and an even F4_WM"
++#endif
+ // The cp.async form's activation scales by 16-byte copies of two adjacent rows' (#1268; the dense forms, whose tiles are adjacent rows of
+ // one group; the grouped form gathers its rows and copies 8 bytes per row). 0 keeps the 8-byte copies (A/B in the harness).
+ #ifndef F4_XS16
+@@ -241,6 +263,14 @@
+ #else
+ #define F4_BOUT F4_BN
+ #endif
++// F4_ESTAGE: outputs per warp row (the dual form stores one per gate / up pair), their 32-byte chunks, lanes per row in the reads.
++#define F4_EOUT (DUAL ? F4_TN / 2 : F4_TN)
++#define F4_ECH (F4_EOUT / 8)
++#define F4_ELANES (F4_EOUT / 4)
++#define F4_EROWS (32 / F4_ELANES)
++#if F4_ESTAGE && (!F4_TMA || F4_MOE || F4_QOUT || Y_BF16 || !F4_WP || defined(NM_EPI1) || F4_EOUT < 8 || F4_EOUT > 128 || (F4_ECH & (F4_ECH - 1)) != 0)
++#error "gemm_fp4_native: F4_ESTAGE needs the dense tensor-copy form with planar weights, f32 outputs and 8-128 outputs per warp row"
++#endif
+ #if F4_QOUT && (!DUAL || F4_TN != 32 || N % 256 != 0)
+ #error "gemm_fp4_native: F4_QOUT needs DUAL, 32 weight rows per warp and N % 256 == 0"
+ #endif
+@@ -249,6 +279,11 @@
+ #endif
+ 
+ #if F4_TMA
++// Bytes of the stages' full and empty barriers after the stages (GraphLowerer.NativeFp4BarrierBytes), and the dynamic shared memory:
++// the stages, the barriers and F4_ESTAGE's staging area.
++#define F4_BAR_BYTES 64
++#define F4_SMEM_BYTES (F4_STAGES * F4_STAGE_BYTES + F4_BAR_BYTES + (F4_ESTAGE ? F4_CWARPS * 8 * F4_EOUT * 4 : 0))
++
+ struct __align__(64) F4nTensorMap
+ {
+     f4n_u64 opaque[16];
+@@ -370,6 +405,14 @@
+                  :: "l"(a), "f"(v0), "f"(v1), "r"((f4n_u32)live) : "memory");
+ }
+ 
++#if F4_ESTAGE
++static __device__ __forceinline__ void f4n_st4(float* a, float4 v, bool live)
++{
++    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %5, 0;\n @q st.global.v4.f32 [%0], {%1, %2, %3, %4};\n}\n"
++                 :: "l"(a), "f"(v.x), "f"(v.y), "f"(v.z), "f"(v.w), "r"((f4n_u32)live) : "memory");
++}
++#endif
++
+ static __device__ __forceinline__ void f4n_st1(float* a, float v, bool live)
+ {
+     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f4n_u32)live) : "memory");
+@@ -520,6 +563,10 @@
+ struct F4nTile
+ {
+     f4n_u32 t0, n0, nb, ys;
++#if F4_SPLIT
++    // 0: the whole tile; 1 / 2: only its first / second F4_BM / 2 rows (F4_SPLIT's last round).
++    f4n_u32 half;
++#endif
+ #if F4_MOE
+     // The routing tile's expert, first sorted position and rows (moe_route).
+     f4n_u32 expert, offset, rows;
+@@ -561,8 +608,19 @@
+ #if !F4_MOE
+ // Tile id of gx token tiles x gy weight tiles: groups of 16 token tiles walk all weight tiles, so the group's activations stay in L2
+ // while the weights stream.
+-static __device__ __forceinline__ F4nTile f4n_tile(const F4nParams& p, f4n_u32 id, f4n_u32 gx, f4n_u32 gy)
++static __device__ __forceinline__ F4nTile f4n_tile(const F4nParams& p, f4n_u32 id, f4n_u32 gx, f4n_u32 gy, f4n_u32 split = ~0u)
+ {
++#if F4_SPLIT
++    // Items from split (the first tile of the last round) on are halves: item split + i is half i % 2 + 1 of tile split + i / 2.
++    f4n_u32 half = 0;
++    if (id >= split)
++    {
++        half = (id - split) % 2 + 1;
++        id = split + (id - split) / 2;
++    }
++#else
++    (void)split;
++#endif
+     const f4n_u32 groupBlocks = 16 * gy;
+     const f4n_u32 first = id / groupBlocks * 16, groupRows = min(gx - first, 16u);
+     F4nTile t;
+@@ -604,10 +662,21 @@
+     t.wb2 = wb;
+ #endif
+     t.yb = yb;
++#if F4_SPLIT
++    t.half = half;
++#endif
+     return t;
+ }
+ #endif
+ 
++#if F4_SPLIT
++// True when warp row wm computes rows of tile t (all of a whole tile; F4_SPLIT's halves: the first or last F4_WM / 2 warp rows).
++static __device__ __forceinline__ bool f4n_mine(const F4nTile& t, f4n_u32 wm)
++{
++    return t.half == 0 || (wm < F4_WM / 2) == (t.half == 1);
++}
++#endif
++
+ #if F4_TMA
+ #define F4_PARAM const __grid_constant__ F4nParams
+ #define F4_SMEM_ALIGN 1024
+@@ -682,7 +751,14 @@
+ #if F4_PERSIST
+     // Persistent blocks (a 1-D grid of at most the tile count) walk the tiles blockIdx.x, + gridDim.x, ...; the copies of a block's
+     // next tile run under the current tile's last step and its store.
+-    const f4n_u32 gx = (p.T + F4_BM - 1) / F4_BM, gy = (N + F4_BOUT - 1) / F4_BOUT, tiles = gx * gy, stride = gridDim.x;
++    const f4n_u32 gx = (p.T + F4_BM - 1) / F4_BM, gy = (N + F4_BOUT - 1) / F4_BOUT, stride = gridDim.x;
++#if F4_SPLIT
++    // Work items: the whole tiles of the full rounds, then (a last round at most half full) two halves per remaining tile.
++    const f4n_u32 grid = gx * gy, rem = grid % stride, split = rem > 0 && 2 * rem <= stride ? grid - rem : grid;
++    const f4n_u32 tiles = grid + (grid - split);
++#else
++    const f4n_u32 tiles = gx * gy, split = ~0u;
++#endif
+     f4n_u32 cid = blockIdx.x;
+     if (cid >= tiles)
+     {
+@@ -692,7 +768,11 @@
+     // Grid x = token tiles, y = weight tiles; one tile per block.
+     const f4n_u32 gx = gridDim.x, gy = gridDim.y, cid = blockIdx.y * gridDim.x + blockIdx.x;
+ #endif
++#if F4_PERSIST
++    ct = f4n_tile(p, cid, gx, gy, split);
++#else
+     ct = f4n_tile(p, cid, gx, gy);
++#endif
+     auto xrow = [&](const F4nTile& t, f4n_u32 r) { return min(t.t0 + r, p.T - 1); };
+     // Rows past T are not copied (#1176): their products are never stored (each output row depends on its own A row only), and every
+     // block copying the clamped last row makes its bytes an L2 hot spot (dual [4096 -> 12288] x 2 in 16-row tiles of 32 weight rows,
+@@ -828,7 +908,7 @@
+ #elif !F4_MOE
+             if (lid < tiles)
+             {
+-                lt = f4n_tile(p, lid, gx, gy);
++                lt = f4n_tile(p, lid, gx, gy, split);
+             }
+ #endif
+         }
+@@ -859,6 +939,7 @@
+     // (cp.async.mbarrier.arrive.noinc: 32 arrivals besides the weight copies' one); the weights' tensor copies start after the wait
+     // (the expert comes from the routing words).
+     const f4n_u32 ring = f4n_smem(smem), full = ring + F4_STAGES * F4_STAGE_BYTES, empty = full + F4_STAGES * 8;
++    static_assert(F4_STAGES * 16 <= F4_BAR_BYTES, "gemm_fp4_native: the stages' barriers exceed F4_BAR_BYTES");
+     if (tid == 0)
+     {
+         for (int s = 0; s < F4_STAGES; s++)
+@@ -1088,6 +1169,18 @@
+     const f4n_u32 g = lane >> 2, c4 = lane & 3;
+     // The products of step ckb of the current tile ct from stage it % F4_STAGES.
+     auto products = [&](f4n_u32 it, f4n_u32 ckb) {
++#if F4_SPLIT
++        if (!f4n_mine(ct, wm))
++        {
++            // The other half's stage: release it at once.
++            __syncwarp();
++            if (lane == 0)
++            {
++                asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + (it % F4_STAGES) * 8) : "memory");
++            }
++            return;
++        }
++#endif
+         const f4n_u32 sa = f4n_smem(smem + (it % F4_STAGES) * F4_STAGE_BYTES);
+         const f4n_u32 sx = sa + F4_BM * F4_XCODES, sb = sa + F4_XBYTES;
+         // Shared-memory offsets of this lane's B rows within the stage's B tile (the NVFP4 shift is the same in every step of a row when
+@@ -1187,7 +1280,7 @@
+                 scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 16 + kk * 4);
+ #endif
+             }
+-#if F4_TMA
++#if F4_TMA && !F4_RELMMA
+             if (kk == F4_KS / 64 - 1)
+             {
+                 // The warp holds its last fragments of the stage. Its reads (generic proxy) are ordered before the copy thread's next
+@@ -1210,11 +1303,32 @@
+                     f4n_mma(acc[i][j], a[i], b[j][0], b[j][1], scaleA[i], b[j][2]);
+                 }
+             }
++#if F4_TMA && F4_RELMMA
++            if (kk == F4_KS / 64 - 1)
++            {
++                // RELMMA: release after the MMAs that consume the stage's last fragments.
++                __syncwarp();
++                if (lane == 0)
++                {
++                    if (F4_RELMMA == 2)
++                    {
++                        asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++                    }
++                    asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + (it % F4_STAGES) * 8) : "memory");
++                }
++            }
++#endif
+         }
+ 
+     };
+     // The store of the current tile ct.
+     auto store = [&]() {
++#if F4_SPLIT
++        if (!f4n_mine(ct, wm))
++        {
++            return;
++        }
++#endif
+         // The weight rows' second-level scales of this thread's outputs.
+         float ws[F4_FN][2];
+ #pragma unroll
+@@ -1306,6 +1420,66 @@
+                 }
+             }
+         }
++#elif F4_ESTAGE
++        // The rows' activation scales first (their loads in flight together), then per 8 rows of the warp: the scaled products into the
++        // warp's part of the staging area (row g at g x F4_EOUT floats, its 32-byte chunks XOR-swizzled by the row), and back as 16-byte
++        // pieces of whole rows (F4_ELANES lanes per row), stored where rows are live (columns: N % 128 == 0, tiles of whole rows).
++        float gxs[F4_FM][2];
++#pragma unroll
++        for (int i = 0; i < F4_FM; i++)
++        {
++#pragma unroll
++            for (int h = 0; h < 2; h++)
++            {
++                gxs[i][h] = f4n_xscale(p.x, xrow(ct, wm * F4_TM + i * 16 + g + h * 8));
++            }
++        }
++        const f4n_u32 stage = ring + F4_STAGES * F4_STAGE_BYTES + F4_BAR_BYTES + warp * (8 * F4_EOUT * 4);
++#if DUAL
++        const f4n_u32 nw = ct.n0 + (wn * F4_TN) / 2;
++#else
++        const f4n_u32 nw = ct.n0 + wn * F4_TN;
++#endif
++#pragma unroll
++        for (int i = 0; i < F4_FM; i++)
++        {
++#pragma unroll
++            for (int h = 0; h < 2; h++)
++            {
++                const float gx = gxs[i][h];
++                __syncwarp();
++#if DUAL
++#pragma unroll
++                for (int j = 0; j < F4_FN; j += 2)
++                {
++                    const float v0 = F4N_EPI2(acc[i][j][h * 2] * (gx * ws[j][0]), acc[i][j + 1][h * 2] * (gx * ws[j + 1][0]));
++                    const float v1 = F4N_EPI2(acc[i][j][h * 2 + 1] * (gx * ws[j][1]), acc[i][j + 1][h * 2 + 1] * (gx * ws[j + 1][1]));
++                    const f4n_u32 chunk = j / 2;
++#else
++#pragma unroll
++                for (int j = 0; j < F4_FN; j++)
++                {
++                    const float v0 = acc[i][j][h * 2] * (gx * ws[j][0]), v1 = acc[i][j][h * 2 + 1] * (gx * ws[j][1]);
++                    const f4n_u32 chunk = j;
++#endif
++                    asm volatile("st.shared.v2.f32 [%0], {%1, %2};\n"
++                                 :: "r"(stage + g * (F4_EOUT * 4) + ((chunk ^ (g & (F4_ECH - 1))) << 5) + c4 * 8), "f"(v0), "f"(v1) : "memory");
++                }
++                __syncwarp();
++#pragma unroll
++                for (int q = 0; q < 8 / F4_EROWS; q++)
++                {
++                    const f4n_u32 rr = q * F4_EROWS + lane / F4_ELANES, c16 = lane % F4_ELANES;
++                    float4 v;
++                    asm volatile("ld.shared.v4.f32 {%0, %1, %2, %3}, [%4];\n" : "=f"(v.x), "=f"(v.y), "=f"(v.z), "=f"(v.w)
++                                 : "r"(stage + rr * (F4_EOUT * 4) + (((c16 >> 1) ^ (rr & (F4_ECH - 1))) << 5) + (c16 & 1) * 16) : "memory");
++                    f4n_u32 t = yrow(ct, wm * F4_TM + i * 16 + h * 8 + rr);
++                    const bool live = t != ~0u;
++                    t = live ? t : 0u;
++                    f4n_st4(ct.yb + (f4n_u64)t * ct.ys + nw + c16 * 4, v, live);
++                }
++            }
++        }
+ #else
+ #pragma unroll
+         for (int i = 0; i < F4_FM; i++)
+@@ -1407,7 +1581,7 @@
+ #elif !F4_MOE
+         if (cid < tiles)
+         {
+-            ct = f4n_tile(p, cid, gx, gy);
++            ct = f4n_tile(p, cid, gx, gy, split);
+         }
+ #endif
+     }

@@ -70,7 +70,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   registers) and above 256 rows a 256 x 128 tile where it takes fewer rounds of the persistent blocks (`NativeFp4WideRows`; 3/4 of the
   copies per output): down 440 → 372 µs sustained, dual gate / up 858 → 828 µs, bit for bit (`SHARPLIGHT_NATIVE_FP4_WG` / `_WIDE`).
   Measure energy with the NVML counter over thousands of back-to-back launches (the harness prints it); NVML's sampled clock and power
-  readings are unreliable at kernel scale. Compare with FlashInfer's CUTLASS sm120 FP4 GEMM by its tuned tactic (`fi_tactics.py`):
+  readings are unreliable at kernel scale. #1553 (docs/benchmarks/1553.md, `bench/results/s1553/harness`): the 256 x 128 tile runs 4 x 2
+  warps (64 x 64 per warp, as CUTLASS's sm120 cooperative kernel; `F4_QOUT` keeps 2 x 4). `fence.proxy.async` compiles to `MEMBAR.ALL.CTA`
+  (it waits for the warp's outstanding stores too): keep it, but after the stage's MMAs. vLLM's CUTLASS kernel has our tile and grid, so
+  wave quantization is not the gap; the f32 output is about half of it (bf16 is a format decision, #1554 / #1483). Long prompt steps
+  (8,192 rows) run at the 5090's 575 W cap, so in-model A/Bs need several interleaved runs (±3 % per run).
+  Compare with FlashInfer's CUTLASS sm120 FP4 GEMM by its tuned tactic (`fi_tactics.py`):
   untuned it runs 128 x 128 x 256, vLLM's warm-up tunes it to 256 x 128 or 128 x 128 x 128 (15-17 % less energy). Copy rules measured on the RTX 5090 (`bench/results/s1106/micro/`): TMA box rows of 16 / 32 / 80 bytes copy at
   1.8 / 3.7 / 4.2 TB/s against 7.3 for 64-, 128- or 160-byte rows on 32-byte boundaries (keep boxes record-wide, never a separate 16-byte
   scale box); `cp.async` of one 16-byte half of each 32-byte sector moves 1.9 TB/s of useful bytes against 7.0 for whole sectors. Without
