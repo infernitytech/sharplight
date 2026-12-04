@@ -15,6 +15,10 @@
 #   SHARPLIGHT_SMOKE_RERANK_MODEL=<model>            reranking, text classification and speech synthesis (SHARPLIGHT_SMOKE_TTS_PROJECTOR: its
 #   SHARPLIGHT_SMOKE_CLASSIFY_MODEL=<model>          projector, e.g. Qwen3-TTS's gen mmproj; SHARPLIGHT_SMOKE_TTS_VOICE: a voice name)
 #   SHARPLIGHT_SMOKE_TTS_MODEL=<model>
+#   SHARPLIGHT_SMOKE_VL_MODEL=<GGUF> SHARPLIGHT_SMOKE_VL_PROJECTOR=<mmproj> SHARPLIGHT_SMOKE_IMAGE=<PNG/JPEG>   image parts in chat
+#                                                    messages (#1492, on SHARPLIGHT_SMOKE_TASK_DEVICE; tiny-random-gemma3-vl is enough)
+#   SHARPLIGHT_SMOKE_OMNI_MODEL=<GGUF/.slm> [SHARPLIGHT_SMOKE_OMNI_PROJECTOR=<audio mmproj>] SHARPLIGHT_SMOKE_OMNI_WAV=<WAV>   audio parts
+#                                                    (WAV bytes and decoded samples; tiny-random-qwen2_5-omni converted to .slm is enough)
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
@@ -174,6 +178,6 @@ case "$rid" in
             exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
         fi ;;
 esac
-diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at)$') \
+diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at|chat_tool_call_at)$') \
     <(echo "$exports" | grep '^sharplight_' | sort -u)
 echo "c-api-check: passed ($rid, $run run(s))"

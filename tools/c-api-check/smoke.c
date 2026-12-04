@@ -14,6 +14,9 @@
  * Task models (#1485) on SHARPLIGHT_SMOKE_TASK_DEVICE (default auto): SHARPLIGHT_SMOKE_EMBED_MODEL (task "text-embedding"),
  * SHARPLIGHT_SMOKE_RERANK_MODEL ("text-reranking"), SHARPLIGHT_SMOKE_CLASSIFY_MODEL ("text-classification"), SHARPLIGHT_SMOKE_TTS_MODEL
  * ("speech-synthesis", with SHARPLIGHT_SMOKE_TTS_PROJECTOR as its projector and SHARPLIGHT_SMOKE_TTS_VOICE as its voice when set).
+ * Chat requests also check tool calls, stop strings, penalties and the pre-#1492 request layout (#1492); SHARPLIGHT_SMOKE_VL_MODEL (with
+ * SHARPLIGHT_SMOKE_VL_PROJECTOR and SHARPLIGHT_SMOKE_IMAGE) and SHARPLIGHT_SMOKE_OMNI_MODEL (with SHARPLIGHT_SMOKE_OMNI_PROJECTOR when it
+ * has one and SHARPLIGHT_SMOKE_OMNI_WAV) send image and audio parts.
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -21,6 +24,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <math.h>
+#include <stddef.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -516,7 +520,7 @@ static void *load_model(void *argument) {
 static const char *const schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"},\"confidence\":{\"type\":\"integer\"}},"
                                   "\"required\":[\"answer\",\"confidence\"]}";
 static const sharplight_chat_message prefix_messages[] = {
-    {"system", "You are a terse assistant of a hardware store. Answer every question in one short sentence. Prices are in euros. "
+    {.role = "system", .content = "You are a terse assistant of a hardware store. Answer every question in one short sentence. Prices are in euros. "
                "The store opens at eight and closes at six, Monday to Saturday. It sells tools, paint, garden supplies and wood."},
 };
 
@@ -577,7 +581,7 @@ static void *run_chat(void *argument) {
 static void check_chat(sharplight_model *model) {
     char *error;
     sharplight_chat_result *result;
-    const sharplight_chat_message messages[] = {prefix_messages[0], {"user", "When does the store open on Saturday?"}};
+    const sharplight_chat_message messages[] = {prefix_messages[0], {.role = "user", .content = "When does the store open on Saturday?"}};
 
     /* Refused requests. */
     EXPECT(sharplight_model_chat(model, NULL, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
@@ -593,8 +597,51 @@ static void check_chat(sharplight_model *model) {
     request = question(messages, 2);
     request.json_schema = "{\"type\": 17}";
     EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    const sharplight_chat_message no_role[] = {{NULL, "Hi"}};
+    const sharplight_chat_message no_role[] = {{.content = "Hi"}};
     request = question(no_role, 1);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    /* #1492: message_size missing in a current request, content and parts both, unknown part kinds, a tool message without its call id,
+       a forced tool call without tools, an unknown tool choice, empty stop strings, NaN penalties. */
+    request = question(messages, 2);
+    request.message_size = 0;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request.message_size = 3;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    const sharplight_chat_part text_part = {.type = SHARPLIGHT_PART_TEXT, .text = "Hi"};
+    const sharplight_chat_part unknown_part = {.type = 99, .text = "Hi"};
+    const sharplight_chat_part empty_image = {.type = SHARPLIGHT_PART_IMAGE};
+    static const float silence[1] = {0};
+    const sharplight_chat_part audio_both = {.type = SHARPLIGHT_PART_AUDIO, .channels = 1, .data = "RIFF", .data_size = 4, .samples = silence, .frames = 1, .sample_rate = 16000};
+    const sharplight_chat_message bad_messages[][1] = {
+        {{.role = "user", .content = "Hi", .parts = &text_part, .part_count = 1}},
+        {{.role = "user", .parts = &unknown_part, .part_count = 1}},
+        {{.role = "user", .parts = &empty_image, .part_count = 1}},
+        {{.role = "user", .parts = &audio_both, .part_count = 1}},
+        {{.role = "user", .parts = &text_part}},
+        {{.role = "tool", .content = "42"}},
+        {{.role = "user", .part_count = 1}},
+    };
+    for (size_t i = 0; i < sizeof(bad_messages) / sizeof(bad_messages[0]); i++) {
+        request = question(bad_messages[i], 1);
+        EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    }
+    request = question(messages, 2);
+    request.tool_choice = SHARPLIGHT_TOOL_CHOICE_REQUIRED;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request.tool_choice = 7;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    const char *const empty_stop[] = {""};
+    request = question(messages, 2);
+    request.stop = empty_stop;
+    request.stop_count = 1;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request = question(messages, 2);
+    request.presence_penalty = NAN;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    const sharplight_tool bad_tool = {.name = "lookup", .parameters = "[1, 2]"};
+    request = question(messages, 2);
+    request.tools = &bad_tool;
+    request.tool_count = 1;
     EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     /* Warm-up of the system message with the schema: nothing generated; a second one finds it cached. */
@@ -687,10 +734,120 @@ static void check_chat(sharplight_model *model) {
     }
 }
 
+/* ---- Chat gaps (#1492): hosts before #1492, stop strings, penalties and logit bias, tool calling ---- */
+
+static const sharplight_tool weather_tool = {
+    .name = "get_weather",
+    .description = "The current weather of a city.",
+    .parameters = "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}",
+    .flags = SHARPLIGHT_TOOL_STRICT};
+
+static void check_chat_extras(sharplight_model *model) {
+    char *error;
+    sharplight_chat_result *result;
+
+    /* A host built before #1492: its request ends before message_size, its messages are two pointers. */
+    typedef struct legacy_message {
+        const char *role;
+        const char *content;
+    } legacy_message;
+    const legacy_message legacy[] = {{"system", prefix_messages[0].content}, {"user", "When does the store open on Saturday?"}};
+    sharplight_chat_request request = question((const sharplight_chat_message *)legacy, 2);
+    request.struct_size = (uint32_t)offsetof(sharplight_chat_request, message_size);
+    request.message_size = 0;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("chat (pre-#1492 layout)", result);
+    CHECK(result->generated_tokens > 0 && result->struct_size >= sizeof(sharplight_chat_result) && result->tool_calls == NULL);
+    char legacy_text[8192];
+    snprintf(legacy_text, sizeof(legacy_text), "%s", result->text);
+    sharplight_free(result);
+
+    /* The same question in the current layout gives the same greedy answer (from the cache now, so a near tie may flip). */
+    const sharplight_chat_message current[] = {prefix_messages[0], {.role = "user", .content = "When does the store open on Saturday?"}};
+    request = question(current, 2);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    printf("same text as the pre-#1492 layout: %s\n", strcmp(result->text, legacy_text) == 0 ? "yes" : "no");
+    sharplight_free(result);
+
+    /* Stop strings: the answer ends before the first stop string, which is not part of it. */
+    if (strlen(legacy_text) > 4) {
+        char stop_at[3] = {legacy_text[2], legacy_text[3], 0};
+        const char *const stops[] = {"never appears in it", stop_at};
+        request = question(current, 2);
+        request.stop = stops;
+        request.stop_count = 2;
+        EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+        print_result("chat with stop strings", result);
+        CHECK(result->finish_reason == SHARPLIGHT_FINISH_STOP && strstr(result->text, stop_at) == NULL && strlen(result->text) < strlen(legacy_text));
+        sharplight_free(result);
+    }
+
+    /* Penalties and a logit bias that bans nothing in particular are accepted; sampled with a seed. */
+    const sharplight_logit_bias biases[] = {{0, -100.0f}, {1, 2.5f}};
+    request = question(current, 2);
+    request.presence_penalty = 0.5f;
+    request.frequency_penalty = 0.3f;
+    request.logit_bias = biases;
+    request.logit_bias_count = 2;
+    request.temperature = 0.7f;
+    request.flags = SHARPLIGHT_CHAT_SEED;
+    request.seed = 7;
+    request.max_tokens = 8;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->generated_tokens > 0);
+    sharplight_free(result);
+
+    /* A forced tool call: the call's syntax and arguments are enforced, so even a small model makes one. */
+    const sharplight_chat_message ask[] = {{.role = "user", .content = "What is the weather in Vienna right now?"}};
+    request = question(ask, 1);
+    request.tools = &weather_tool;
+    request.tool_count = 1;
+    request.tool_choice = SHARPLIGHT_TOOL_CHOICE_FUNCTION;
+    request.tool_choice_function = "get_weather";
+    request.max_tokens = 64;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("forced tool call", result);
+    CHECK(result->finish_reason == SHARPLIGHT_FINISH_TOOL_CALLS && result->tool_call_count >= 1 && result->tool_calls != NULL);
+    CHECK(result->tool_call_size >= sizeof(sharplight_tool_call));
+    for (size_t i = 0; i < result->tool_call_count; i++) {
+        const sharplight_tool_call *made = sharplight_chat_tool_call_at(result, i);
+        printf("  tool call %s: %s(%s)\n", made->id, made->name, made->arguments);
+    }
+    const sharplight_tool_call *first_call = sharplight_chat_tool_call_at(result, 0);
+    CHECK(strcmp(first_call->name, "get_weather") == 0 && first_call->arguments[0] == '{');
+    CHECK(strstr(first_call->arguments, "\"city\"") != NULL && first_call->id != NULL);
+    request.tool_choice_function = "no_such_tool";
+    sharplight_chat_result *refused;
+    EXPECT(sharplight_model_chat(model, &request, &refused, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* The call and its result go back as history; the model answers in text (tools not offered). */
+    const sharplight_tool_call call = {first_call->id, first_call->name, first_call->arguments};
+    const sharplight_chat_message history[] = {
+        ask[0],
+        {.role = "assistant", .tool_calls = &call, .tool_call_count = 1},
+        {.role = "tool", .content = "{\"temperature_celsius\": 21, \"sky\": \"sunny\"}", .tool_call_id = call.id, .name = "get_weather"},
+    };
+    request = question(history, 3);
+    request.tools = &weather_tool;
+    request.tool_count = 1;
+    request.tool_choice = SHARPLIGHT_TOOL_CHOICE_NONE;
+    request.max_tokens = 32;
+    EXPECT(sharplight_model_chat(model, &request, &refused, &error), SHARPLIGHT_OK);
+    print_result("answer from the tool result", refused);
+    CHECK(refused->finish_reason != SHARPLIGHT_FINISH_TOOL_CALLS && refused->tool_call_count == 0 && refused->generated_tokens > 0);
+    sharplight_free(refused);
+    sharplight_free(result);
+
+    /* Tool calls on a user message are refused. */
+    const sharplight_chat_message wrong[] = {{.role = "user", .tool_calls = &call, .tool_call_count = 1}};
+    request = question(wrong, 1);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+}
+
 /* A request running while the model is unloaded is cut off after the drain time. */
 static void check_unload_during_chat(sharplight_model *model) {
     char *error;
-    const sharplight_chat_message messages[] = {{"user", "Count from one to two hundred, in words."}};
+    const sharplight_chat_message messages[] = {{.role = "user", .content = "Count from one to two hundred, in words."}};
     chat_job job = {model, question(messages, 1), -1, NULL};
     job.request.max_tokens = 400;
     job.request.json_schema = "{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":300}"; /* cannot end early */
@@ -802,7 +959,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     sharplight_model *model;
     EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
     expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
-    const sharplight_chat_message hello[] = {{"user", "Hi"}};
+    const sharplight_chat_message hello[] = {{.role = "user", .content = "Hi"}};
     sharplight_chat_request hi = question(hello, 1);
     sharplight_chat_result *answer;
     EXPECT(sharplight_model_chat(model, &hi, &answer, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded: no lazy load */
@@ -872,6 +1029,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     EXPECT(sharplight_model_destroy(other, &error), SHARPLIGHT_OK);
 
     check_chat(model);
+    check_chat_extras(model);
     check_unload_during_chat(model);
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
 
@@ -1174,7 +1332,7 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
     printf("speech model loaded in %.0f ms\n", now_ms() - started);
 
     /* A speech model answers no chat. */
-    sharplight_chat_message hello = {"user", "hello"};
+    sharplight_chat_message hello = {.role = "user", .content = "hello"};
     sharplight_chat_request request = SHARPLIGHT_CHAT_REQUEST_INIT;
     request.messages = &hello;
     request.message_count = 1;
@@ -1342,7 +1500,7 @@ static sharplight_model *load_task_model(sharplight_engine *engine, const char *
     printf("%s model loaded in %.0f ms: %s\n", task, now_ms() - started, path);
 
     /* A task model answers no chat. */
-    sharplight_chat_message hello = {"user", "hello"};
+    sharplight_chat_message hello = {.role = "user", .content = "hello"};
     sharplight_chat_request request = SHARPLIGHT_CHAT_REQUEST_INIT;
     request.messages = &hello;
     request.message_count = 1;
@@ -1484,6 +1642,98 @@ static void check_speech(sharplight_engine *engine, const char *path, const char
     CHECK(log.chunks > 0 && log.frames == result->frames);
     sharplight_free(result);
     EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* ---- Images and audio in messages (#1492) ---- */
+
+static unsigned char *read_file(const char *path, size_t *size) {
+    FILE *file = fopen(path, "rb");
+    CHECK(file != NULL);
+    CHECK(fseek(file, 0, SEEK_END) == 0);
+    long length = ftell(file);
+    CHECK(length > 0 && fseek(file, 0, SEEK_SET) == 0);
+    unsigned char *bytes = malloc((size_t)length);
+    CHECK(bytes != NULL && fread(bytes, 1, (size_t)length, file) == (size_t)length);
+    fclose(file);
+    *size = (size_t)length;
+    return bytes;
+}
+
+static sharplight_model *load_chat_model(sharplight_engine *engine, const char *path, const char *projector) {
+    char *error;
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = path;
+    options.projector = projector;
+    options.device = getenv("SHARPLIGHT_SMOKE_TASK_DEVICE");
+    options.context_length = 2048;
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    double started = now_ms();
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    printf("multimodal chat model loaded in %.0f ms: %s\n", now_ms() - started, path);
+    return model;
+}
+
+/* Asks about `media` (an image or audio part) and checks that it added prompt tokens over the text alone. */
+static void ask_with_part(sharplight_model *model, const char *what, const sharplight_chat_part *media, const char *question_text) {
+    char *error;
+    sharplight_chat_result *result;
+    const sharplight_chat_message text_only[] = {{.role = "user", .content = question_text}};
+    sharplight_chat_request request = question(text_only, 1);
+    request.max_tokens = 8;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    uint32_t text_tokens = result->prompt_tokens;
+    sharplight_free(result);
+
+    const sharplight_chat_part parts[] = {*media, {.type = SHARPLIGHT_PART_TEXT, .text = question_text}};
+    const sharplight_chat_message messages[] = {{.role = "user", .parts = parts, .part_count = 2}};
+    request = question(messages, 1);
+    request.max_tokens = 8;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result(what, result);
+    printf("  prompt tokens: %u with the %s, %u without\n", result->prompt_tokens, what, text_tokens);
+    CHECK(result->prompt_tokens > text_tokens + 4 && result->generated_tokens > 0);
+    sharplight_free(result);
+}
+
+static void check_multimodal(sharplight_engine *engine) {
+    char *error;
+    const char *vl = getenv("SHARPLIGHT_SMOKE_VL_MODEL");
+    const char *image_path = getenv("SHARPLIGHT_SMOKE_IMAGE");
+    if (vl != NULL && image_path != NULL) {
+        sharplight_model *model = load_chat_model(engine, vl, getenv("SHARPLIGHT_SMOKE_VL_PROJECTOR"));
+        size_t size;
+        unsigned char *image = read_file(image_path, &size);
+        const sharplight_chat_part part = {.type = SHARPLIGHT_PART_IMAGE, .data = image, .data_size = size};
+        ask_with_part(model, "image", &part, "What is in this picture?");
+        /* Not an image: the decoder's failure is an error. */
+        const sharplight_chat_part garbage = {.type = SHARPLIGHT_PART_IMAGE, .data = "not a picture", .data_size = 13, .format = "image/png"};
+        const sharplight_chat_message messages[] = {{.role = "user", .parts = &garbage, .part_count = 1}};
+        sharplight_chat_request request = question(messages, 1);
+        sharplight_chat_result *result;
+        sharplight_status status = sharplight_model_chat(model, &request, &result, &error);
+        printf("garbage image: status %d: %s\n", (int)status, status == SHARPLIGHT_OK ? "" : error);
+        CHECK(status != SHARPLIGHT_OK);
+        sharplight_free(error);
+        free(image);
+        EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    }
+
+    const char *omni = getenv("SHARPLIGHT_SMOKE_OMNI_MODEL");
+    const char *wav_path = getenv("SHARPLIGHT_SMOKE_OMNI_WAV");
+    if (omni != NULL && wav_path != NULL) {
+        sharplight_model *model = load_chat_model(engine, omni, getenv("SHARPLIGHT_SMOKE_OMNI_PROJECTOR"));
+        size_t size;
+        unsigned char *file = read_file(wav_path, &size);
+        const sharplight_chat_part encoded = {.type = SHARPLIGHT_PART_AUDIO, .data = file, .data_size = size, .format = "wav"};
+        ask_with_part(model, "audio (WAV file)", &encoded, "What is said in this recording?");
+        wav audio = read_wav(wav_path);
+        const sharplight_chat_part decoded = {.type = SHARPLIGHT_PART_AUDIO, .channels = audio.channels, .samples = audio.samples, .frames = audio.frames, .sample_rate = audio.sample_rate};
+        ask_with_part(model, "audio (samples)", &decoded, "What is said in this recording?");
+        free(audio.samples);
+        free(file);
+        EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    }
 }
 
 static void check_tasks(sharplight_engine *engine) {
@@ -1678,6 +1928,7 @@ int main(int argc, char **argv) {
                                  getenv("SHARPLIGHT_SMOKE_SPEECH_DEVICE"));
     }
     check_tasks(engine);
+    check_multimodal(engine);
 
     CHECK(atomic_load(&messages) > 0);
     EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_OK);
