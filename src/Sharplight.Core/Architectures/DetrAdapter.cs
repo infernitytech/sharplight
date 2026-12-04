@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Imaging;
 using Sharplight.Models;
@@ -89,7 +88,7 @@ internal sealed class DetrAdapter : IModelAdapter
                 memory = b.Contiguous(b.Permute(b.Reshape(projected, d, n), 1, 0));
             }
 
-            var pos = b.Constant("position_embedding", DataType.F32, new Shape(n, d), Bytes(SinePositionEmbedding.Create(grid, grid, d / 2)));
+            var pos = b.Constant("position_embedding", new Shape(n, d), SinePositionEmbedding.Create(grid, grid, d / 2));
             for (int il = 0; il < encoderLayers; il++)
             {
                 using var _ = b.Group($"encoder.layers.{il}");
@@ -171,8 +170,7 @@ internal sealed class DetrAdapter : IModelAdapter
         Value Ffn(GraphBuilder b, Value x, string p)
             => b.Linear(TowerBlocks.Activation(b, b.Linear(x, p + "ffn.up.weight", p + "ffn.up.bias"), act), p + "ffn.down.weight", p + "ffn.down.bias");
 
-        Value LayerNorm(GraphBuilder b, Value x, string name) => TowerBlocks.LayerNorm(b, x, name, 1e-5f);
+        Value LayerNorm(GraphBuilder b, Value x, string name) => b.LayerNormModule(x, name, 1e-5f);
 
-        static byte[] Bytes(float[] values) => MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
     }
 }

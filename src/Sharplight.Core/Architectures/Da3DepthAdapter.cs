@@ -124,7 +124,7 @@ internal sealed class Da3DepthAdapter : IModelAdapter
 
             if (Array.IndexOf(outLayers, i) >= 0)
             {
-                var normed = LayerNorm(b, x, "backbone.norm", 1e-5f);
+                var normed = b.LayerNormModule(x, "backbone.norm", 1e-5f);
                 var feature = catToken ? b.Concat(1, localX, normed) : normed;
                 features.Add(b.Slice(feature, 0, 1, n));
             }
@@ -136,25 +136,25 @@ internal sealed class Da3DepthAdapter : IModelAdapter
         for (int s = 0; s < 4; s++)
         {
             using var _ = b.Group($"head.reassemble.{s}");
-            var normed = LayerNorm(b, features[s], "head.norm", 1e-5f);
+            var normed = b.LayerNormModule(features[s], "head.norm", 1e-5f);
             var map = b.Reshape(b.Contiguous(b.Permute(normed, 1, 0)), 1, c, grid, grid);
-            map = Conv(b, map, $"head.projects.{s}", 1, 0);
+            map = b.Conv2dModule(map, $"head.projects.{s}", 1, 0);
             map = AddPositionEmbedding(b, map, outChannels[s], grid, grid);
             switch (s)
             {
                 case 0:
-                    map = ConvTranspose(b, map, $"head.resize_layers.{s}", 4);
+                    map = b.ConvTranspose2dModule(map, $"head.resize_layers.{s}", 4);
                     sizes[s] = (grid * 4, grid * 4);
                     break;
                 case 1:
-                    map = ConvTranspose(b, map, $"head.resize_layers.{s}", 2);
+                    map = b.ConvTranspose2dModule(map, $"head.resize_layers.{s}", 2);
                     sizes[s] = (grid * 2, grid * 2);
                     break;
                 case 2:
                     sizes[s] = (grid, grid);
                     break;
                 default:
-                    map = Conv(b, map, $"head.resize_layers.{s}", 2, 1);
+                    map = b.Conv2dModule(map, $"head.resize_layers.{s}", 2, 1);
                     sizes[s] = ((grid - 1) / 2 + 1, (grid - 1) / 2 + 1);
                     break;
             }
@@ -175,11 +175,11 @@ internal sealed class Da3DepthAdapter : IModelAdapter
         {
             int side = grid * patch;
             int half = (int)b.Weight("head.scratch.output_conv1.weight").Shape[0].Fixed;
-            var y = Conv(b, fused, "head.scratch.output_conv1", 1, 1);
+            var y = b.Conv2dModule(fused, "head.scratch.output_conv1", 1, 1);
             y = Resize(b, y, (side, side));
             y = AddPositionEmbedding(b, y, half, side, side);
-            y = b.Unary("Relu", Conv(b, y, "head.scratch.output_conv2.0", 1, 1));
-            y = Conv(b, y, "head.scratch.output_conv2.2", 1, 0);
+            y = b.Unary("Relu", b.Conv2dModule(y, "head.scratch.output_conv2.0", 1, 1));
+            y = b.Conv2dModule(y, "head.scratch.output_conv2.2", 1, 0);
             b.Output(WellKnown.DepthOutput, b.Unary("Exp", b.Slice(y, 1, 0, 1)));
         }
 
@@ -188,15 +188,15 @@ internal sealed class Da3DepthAdapter : IModelAdapter
 
     private static Value Block(GraphBuilder b, Value x, string p, int rows, int heads, int headDim, int hidden, float scale, bool qkNorm, Value? cos, Value? sinSigned)
     {
-        var h = LayerNorm(b, x, p + "norm1", 1e-6f);
+        var h = b.LayerNormModule(x, p + "norm1", 1e-6f);
         var qkv = b.Linear(h, p + "attn.qkv.weight", p + "attn.qkv.bias");
         var q = b.Reshape(b.Contiguous(b.Slice(qkv, 1, 0, hidden)), rows, heads, headDim);
         var k = b.Reshape(b.Contiguous(b.Slice(qkv, 1, hidden, hidden)), rows, heads, headDim);
         var v = b.Reshape(b.Contiguous(b.Slice(qkv, 1, 2L * hidden, hidden)), rows, heads, headDim);
         if (qkNorm)
         {
-            q = LayerNorm(b, q, p + "attn.q_norm", 1e-5f);
-            k = LayerNorm(b, k, p + "attn.k_norm", 1e-5f);
+            q = b.LayerNormModule(q, p + "attn.q_norm", 1e-5f);
+            k = b.LayerNormModule(k, p + "attn.k_norm", 1e-5f);
         }
 
         if (cos is not null)
@@ -208,13 +208,10 @@ internal sealed class Da3DepthAdapter : IModelAdapter
         var attn = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", scale), ("causal", false)), $"{p}attn");
         var o = b.Linear(b.Reshape(attn, rows, hidden), p + "attn.proj.weight", p + "attn.proj.bias");
         x = b.Add(x, b.Mul(o, b.Weight(p + "ls1.gamma")), $"{p}attn_residual");
-        h = LayerNorm(b, x, p + "norm2", 1e-6f);
+        h = b.LayerNormModule(x, p + "norm2", 1e-6f);
         var mlp = b.Linear(b.Unary("Gelu", b.Linear(h, p + "mlp.fc1.weight", p + "mlp.fc1.bias")), p + "mlp.fc2.weight", p + "mlp.fc2.bias");
         return b.Add(x, b.Mul(mlp, b.Weight(p + "ls2.gamma")), $"{p}l_out");
     }
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
 
     // [rows, 1, D] tables over the head: the first half of the features rotates with the row, the second with the column; each half is
     // [x1 | x2] → [-x2 | x1] (rotate_half), so that rotated = x · cos + swap(x) · sinSigned.
@@ -248,7 +245,7 @@ internal sealed class Da3DepthAdapter : IModelAdapter
         }
 
         var shape = new Shape(rows, 1, headDim);
-        return (b.Constant("rope_cos", DataType.F32, shape, Bytes(cos)), b.Constant("rope_sin", DataType.F32, shape, Bytes(sin)));
+        return (b.Constant("rope_cos", shape, cos), b.Constant("rope_sin", shape, sin));
     }
 
     private static Value Rotate(GraphBuilder b, Value x, Value cos, Value sinSigned, int headDim)
@@ -269,13 +266,13 @@ internal sealed class Da3DepthAdapter : IModelAdapter
         }
 
         y = ResidualUnit(b, y, p + ".resConfUnit2.");
-        return Conv(b, Resize(b, y, size), p + ".out_conv", 1, 0);
+        return b.Conv2dModule(Resize(b, y, size), p + ".out_conv", 1, 0);
     }
 
     private static Value ResidualUnit(GraphBuilder b, Value x, string p)
     {
-        var y = Conv(b, b.Unary("Relu", x), p + "conv1", 1, 1);
-        y = Conv(b, b.Unary("Relu", y), p + "conv2", 1, 1);
+        var y = b.Conv2dModule(b.Unary("Relu", x), p + "conv1", 1, 1);
+        y = b.Conv2dModule(b.Unary("Relu", y), p + "conv2", 1, 1);
         return b.Add(y, x);
     }
 
@@ -320,28 +317,13 @@ internal sealed class Da3DepthAdapter : IModelAdapter
             }
         }
 
-        var xs = b.Constant("pos_x", DataType.F32, new Shape(1, half, 1, width), Bytes(px));
-        var ys = b.Constant("pos_y", DataType.F32, new Shape(1, half, height, 1), Bytes(py));
+        var xs = b.Constant("pos_x", new Shape(1, half, 1, width), px);
+        var ys = b.Constant("pos_y", new Shape(1, half, height, 1), py);
         var first = b.Add(b.Contiguous(b.Slice(x, 1, 0, half)), xs);
         var second = b.Add(b.Contiguous(b.Slice(x, 1, half, half)), ys);
         return b.Concat(1, first, second);
     }
 
-    private static Value Conv(GraphBuilder b, Value x, string name, int stride, int pad)
-        => b.Emit1("Conv", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
-
-    private static Value ConvTranspose(GraphBuilder b, Value x, string name, int stride)
-        => b.Emit1("ConvTranspose", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { 0, 0, 0, 0 })));
-
     private static Value Resize(GraphBuilder b, Value x, (int H, int W) size)
         => b.Emit1("Resize", [x], Attributes.From(("size", new long[] { size.H, size.W }), ("mode", "linear"), ("coord", "align_corners")));
-
-    private static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * 4];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
-    }
 }

@@ -121,8 +121,8 @@ internal static class DemucsGraph
             tokens = b.Reshape(b.Permute(b.Reshape(tokens, width, fr, frames), 2, 1, 0), frames * fr, width);
             var tokensTime = resample ? Pointwise(b, xt, prefix + "channel_upsampler_t") : xt;
             tokensTime = b.Permute(b.Reshape(tokensTime, width, current), 1, 0);
-            tokens = TowerBlocks.LayerNorm(b, tokens, prefix + "crosstransformer.norm_in", NormEpsilon);
-            tokensTime = TowerBlocks.LayerNorm(b, tokensTime, prefix + "crosstransformer.norm_in_t", NormEpsilon);
+            tokens = b.LayerNormModule(tokens, prefix + "crosstransformer.norm_in", NormEpsilon);
+            tokensTime = b.LayerNormModule(tokensTime, prefix + "crosstransformer.norm_in_t", NormEpsilon);
             tokens = b.Add(tokens, Constant(b, prefix + "position_2d", Position2D(width, (int)fr, (int)frames, p.MaxPeriod, p.PositionWeight), new Shape(frames * fr, width)));
             tokensTime = b.Add(tokensTime, Constant(b, prefix + "position_1d", Position1D((int)current, width, p.MaxPeriod, p.PositionWeight), new Shape(current, width)));
             for (int layer = 0; layer < p.TransformerLayers; layer++)
@@ -249,14 +249,14 @@ internal static class DemucsGraph
         int heads = p.TransformerHeads;
         int headSize = width / heads;
         string attention = cross ? name + "cross_attn." : name + "self_attn.";
-        var query = TowerBlocks.LayerNorm(b, x, name + "norm1", NormEpsilon);
-        var source = cross ? TowerBlocks.LayerNorm(b, other!, name + "norm2", NormEpsilon) : query;
+        var query = b.LayerNormModule(x, name + "norm1", NormEpsilon);
+        var source = cross ? b.LayerNormModule(other!, name + "norm2", NormEpsilon) : query;
         Value Heads(Value input, string part) => b.Reshape(b.Linear(input, attention + part + ".weight", attention + part + ".bias"), input.Shape[0].Fixed, heads, headSize);
         long rows = x.Shape[0].Fixed;
         var context = b.Emit1("Attention", [Heads(query, "q"), Heads(source, "k"), Heads(source, "v")], Attributes.From(("scale", 1f / MathF.Sqrt(headSize)), ("causal", false)));
         var projected = b.Linear(b.Reshape(context, rows, width), attention + "out_proj.weight", attention + "out_proj.bias");
         x = b.Add(x, b.Mul(projected, b.Weight(name + "gamma_1.scale")));
-        var h = TowerBlocks.LayerNorm(b, x, name + (cross ? "norm3" : "norm2"), NormEpsilon);
+        var h = b.LayerNormModule(x, name + (cross ? "norm3" : "norm2"), NormEpsilon);
         h = b.Linear(b.Unary("Gelu", b.Linear(h, name + "linear1.weight", name + "linear1.bias")), name + "linear2.weight", name + "linear2.bias");
         x = b.Add(x, b.Mul(h, b.Weight(name + "gamma_2.scale")));
         // The group norm over all tokens and channels together (one group).

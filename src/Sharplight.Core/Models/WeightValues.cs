@@ -75,6 +75,16 @@ internal static class WeightValues
     public static float[] Decode(DataType type, ReadOnlySpan<byte> bytes, string? name = null)
         => Decode(name ?? "tensor", type, bytes, type.BlockSize == 1 ? bytes.Length / type.BlockBytes : bytes.Length / type.BlockBytes * (long)type.BlockSize);
 
+    /// <summary>The values of an f32 weight source (raw little-endian floats, e.g. a model attachment) as an array.</summary>
+    /// <param name="source">The source; its byte length is a multiple of 4.</param>
+    public static float[] ReadF32(IWeightSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var values = new float[source.ByteLength / sizeof(float)];
+        source.Read(0, MemoryMarshal.AsBytes(values.AsSpan()));
+        return values;
+    }
+
     /// <summary>The little-endian bytes of <paramref name="values"/> (an f32 weight's storage).</summary>
     /// <param name="values">The values.</param>
     public static byte[] ToBytes(ReadOnlySpan<float> values) => MemoryMarshal.AsBytes(values).ToArray();

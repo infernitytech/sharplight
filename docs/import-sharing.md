@@ -26,6 +26,24 @@ and with the branch were identical (HF: EnCodec 24 kHz, wav2vec2-base-960h, Musi
 tiny Inkling2, tiny Zaya1, tiny Kimi K2.5-VL, tiny DeepSeek-V4, torchao float8wo / int4-f8dyn; Gguf: Parakeet Q8_0;
 Diffusers: tiny Wan 2.x, SD 1.5 Q8_0 GGUF; WhisperCpp: ggml-tiny f16 / q5_1).
 
+## Done in #1534 (graph builders)
+
+The importers build no graphs; the builders they feed in `Sharplight.Core/Architectures` repeated small blocks.
+
+| # | Duplicate | Copies before | Shared home now |
+| --- | --- | --- | --- |
+| G1 | `Linear` / `LayerNorm` / `Conv1d` module wrappers | private `Linear` in AceStep, HiggsAudioCodec, Hunyuan3D, Conformer encoder / ASR, Zapformer, `AudioTowerLayers.Linear`; ~20 LayerNorm wrappers (Da3, Hunyuan3D, Kokoro text, Higgs, SAM / SAM2, Vggt, TripoSR, SwinIR, Wav2Vec2, Stable Audio, Vocos, Chatterbox, MiniCPM-o token2wav, `TowerBlocks` / `DiffusionBlocks` / `SpanScoring.LayerNorm`); Conv1d wrappers in Dac, Higgs, Oobleck, SNAC, `KokoroBlocks.Conv` (Kokoro, Chatterbox), CosyVoice `Causal`, Chatterbox estimator / flow encoder, MiniCPM-o token2wav, Qwen3-TTS codec, Qwen2.5-Omni token2wav; identical 2-D `Conv` / `ConvTranspose` wrappers in Da3, Vggt, SAM2 image encoder, ConvNeXt, RRDBNet | `GraphBuilder` extension members `LinearModule`, `LayerNormModule` (bias when present), `Conv1dModule` (optional bias, symmetric or explicit padding, stride / dilation / groups / pad mode), `Conv2dModule`, `ConvTranspose2dModule` in `Graph/GraphBuilderModules.cs` |
+| G2 | Snake epsilon + wrapper; SnakeBeta | `SnakeEpsilon` + wrapper in Dac, Higgs, AudioVaeV2, SNAC; SnakeBeta in Oobleck, Qwen3-TTS codec, Qwen2.5-Omni token2wav | `SnakeActivation.Apply(b, x, alphaName)` (`SnakeActivation.Epsilon`), `ApplyModule`, `ApplyBeta` |
+| G3 | Snake residual blocks | `KokoroBlocks.SnakeResBlock` (AdaIN), Chatterbox / CosyVoice (causal) HiFT ResBlock1; the DAC residual unit in Dac, Higgs, Oobleck | `VocoderBlocks.SnakeResBlock` (alpha / conv name formats, pre-activation hook, causal flag), `VocoderBlocks.SnakeResidualUnit` |
+| G4 | Hann / Hamming window constants | CosyVoice, Kokoro, Vocos, Chatterbox, WavTokenizer; hand-rolled Hamming in MiniCPM-o token2wav | `VocoderBlocks.HannWindow`, `Window.Hamming` |
+| G5 | float[] → constant bytes | `KokoroBlocks.Bytes` (used by 10 graphs) and private copies in Da3, Conformer, DisentangledPositions, WavTokenizer, DETR, RF-DETR, RT-DETR (+ PP-DocLayout), VisionTower, Zapformer | `b.Constant(name, shape, ReadOnlySpan<float>)`, `WeightValues.ToBytes` |
+| G6 | f32-only weight readers | MiniCpmoToken2WavVoice, Qwen25OmniToken2Wav (`IWeightSource`), SeedVrTransformerGraphBuilder | `WeightValues.ReadF32(IWeightSource)`, `WeightValues.ReadFloats` |
+
+Graphs keep their nodes, inputs, value ids and constant data; Conv1d nodes may now carry their default attributes explicitly
+(`stride` / `dilation` = 1) or drop explicit defaults (`groups` = 1, `pad_mode` = "zeros"), and Qwen2.5-Omni's SnakeBeta multiplies
+`alpha · x` instead of `x · alpha`. Left alone: wrappers with model-specific logic (Chronos / T5 / TimesFM / Moirai f32-activation
+MatMuls, Gemma 4 / vision-tower clamped linears, Mimi / Encodec / AudioVaeV2 streaming convolutions, 2-D convolutions with weight permutes, fused activations or a bias read first).
+
 ## Open (follow-up issues)
 
 Rows are grouped by follow-up issue; each issue lists its files so they can run in parallel.
@@ -43,12 +61,6 @@ Rows are grouped by follow-up issue; each issue lists its files so they can run 
 | P5 | read a torch tensor in logical order | AceStep, Chatterbox, Xtts | `TorchTensorEntry.ReadLogical` | ~30 | #1533 |
 | P6 | tokenizer discovery + translator glue | AceStep, StableAudio, Chatterbox, VoxCpm, PocketTts, Qwen2.5-Omni talker, MiniCPM-o | `HfTokenizerTranslator.TryAddFromDirectory` | 40-60 | #1533 |
 | P7 | ONNX-derived importer probe | SileroVad, Ultralytics | `OnnxProbe.TryProbe` | ~40 | #1533 |
-| G1 | `Linear` / `LayerNorm` / `Conv` module wrappers | >20 private copies in Core/Architectures graph builders | graph-builder extension members | 60-100 | #1534 |
-| G2 | Snake epsilon + wrapper | Dac, HiggsAudioCodec, AudioVaeV2, Qwen3TtsCodec, Qwen2.5-Omni token2wav graphs | `SnakeActivation.Apply(b, x, alphaName)` | 20-25 | #1534 |
-| G3 | Snake residual unit of vocoders | Kokoro, Chatterbox (CosyVoice), AudioVaeV2, Dac | `VocoderBlocks` | 20-30 | #1534 |
-| G4 | Hann / Hamming window constants | CosyVoice, Kokoro, Vocos, Chatterbox, WavTokenizer, MiniCPM-o token2wav | `Window` + one constant helper | 25-30 | #1534 |
-| G5 | float[] → constant bytes | `KokoroBlocks.Bytes` and 5 private copies | `WeightValues.ToBytes` / builder overload | 25-30 | #1534 |
-| G6 | f32-only weight readers in graph builders | MiniCpmoToken2WavVoice, Qwen25OmniToken2Wav, SeedVrTransformerGraphBuilder | `WeightValues.ReadFloats` | ~20 | #1534 |
 | C1 | JSON scalar getters with fallback | ~46 private statics in ~33 HF / VoxCpm / StableAudio files | `JsonElement` extension members in Core `Models/JsonValues.cs` | 150-200 | #1535 |
 | C2 | CLIP / ImageNet / 0.5 normalization constants | ~20 HF vision mappings | `Core/Tasks/Vision/ImageNormalization.cs` | 40-50 | #1535 |
 | C3 | `image_mean` / `image_std` readers | 11 HF vision mappings | `HfImageProcessorConfig` | 30-40 | #1535 |

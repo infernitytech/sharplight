@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sharplight.Graph;
@@ -146,7 +145,7 @@ internal sealed class RfDetrAdapter : IModelAdapter
             {
                 using var g = b.Group($"layers.{i}");
                 string p = $"backbone.layers.{i}.";
-                var h = TowerBlocks.LayerNorm(b, x, p + "norm1", _bbEps);
+                var h = b.LayerNormModule(x, p + "norm1", _bbEps);
                 var q = b.Reshape(b.Linear(h, p + "attn.q.weight", p + "attn.q.bias"), rows, _bbHeads, hd);
                 var k = b.Reshape(b.Linear(h, p + "attn.k.weight", p + "attn.k.bias"), rows, _bbHeads, hd);
                 var v = b.Reshape(b.Linear(h, p + "attn.v.weight", p + "attn.v.bias"), rows, _bbHeads, hd);
@@ -156,12 +155,12 @@ internal sealed class RfDetrAdapter : IModelAdapter
                 var attn = b.Emit1("Attention", [q, k, v], attributes, $"{p}attn");
                 var o = b.Linear(b.Reshape(attn, rows, _bbHidden), p + "attn.o.weight", p + "attn.o.bias");
                 x = b.Add(x, b.Mul(o, b.Weight(p + "ls1.weight")), $"{p}attn_residual");
-                h = TowerBlocks.LayerNorm(b, x, p + "norm2", _bbEps);
+                h = b.LayerNormModule(x, p + "norm2", _bbEps);
                 var mlp = b.Linear(b.Unary("Gelu", b.Linear(h, p + "mlp.up.weight", p + "mlp.up.bias")), p + "mlp.down.weight", p + "mlp.down.bias");
                 x = b.Add(x, b.Mul(mlp, b.Weight(p + "ls2.weight")), $"{p}l_out");
                 if (Array.IndexOf(_outLayers, i + 1) >= 0)
                 {
-                    var normed = TowerBlocks.LayerNorm(b, x, "backbone.norm", _bbEps);
+                    var normed = b.LayerNormModule(x, "backbone.norm", _bbEps);
                     var inWindows = b.Slice(b.Reshape(normed, _windows * _windows, rowsPerWindow, _bbHidden), 1, 1, per * per);
                     var grid = b.Reshape(b.Contiguous(b.Permute(b.Reshape(b.Contiguous(inWindows), _windows, _windows, per, per, _bbHidden), 0, 2, 1, 3, 4)), n, _bbHidden);
                     maps.Add(b.Reshape(b.Contiguous(b.Permute(grid, 1, 0)), 1, _bbHidden, _grid, _grid));
@@ -208,7 +207,7 @@ internal sealed class RfDetrAdapter : IModelAdapter
             long h = x.Shape[2].Fixed;
             long w = x.Shape[3].Fixed;
             var rows = b.Contiguous(b.Permute(b.Reshape(x, c, h * w), 1, 0));
-            var normed = TowerBlocks.LayerNorm(b, rows, name, eps);
+            var normed = b.LayerNormModule(rows, name, eps);
             return b.Reshape(b.Contiguous(b.Permute(normed, 1, 0)), 1, c, h, w);
         }
 
@@ -218,9 +217,9 @@ internal sealed class RfDetrAdapter : IModelAdapter
         {
             var b = _b;
             var (proposals, _) = Proposals();
-            var propXy = b.Constant("proposal_xy", DataType.F32, new Shape(total, 2), Bytes(proposals.SelectMany(p => new[] { p[0], p[1] }).ToArray()));
-            var propWh = b.Constant("proposal_wh", DataType.F32, new Shape(total, 2), Bytes(proposals.SelectMany(p => new[] { p[2], p[3] }).ToArray()));
-            var memory = TowerBlocks.LayerNorm(b, b.Linear(source, "enc_output.weight", "enc_output.bias"), "enc_output_norm", _eps);
+            var propXy = b.Constant("proposal_xy", new Shape(total, 2), proposals.SelectMany(p => new[] { p[0], p[1] }).ToArray());
+            var propWh = b.Constant("proposal_wh", new Shape(total, 2), proposals.SelectMany(p => new[] { p[2], p[3] }).ToArray());
+            var memory = b.LayerNormModule(b.Linear(source, "enc_output.weight", "enc_output.bias"), "enc_output_norm", _eps);
             var scores = b.Linear(memory, "enc_class_head.weight", "enc_class_head.bias");
             var delta = Mlp(memory, "enc_box_head.", 3);
             var coordinates = Refine(propXy, propWh, delta);
@@ -275,7 +274,7 @@ internal sealed class RfDetrAdapter : IModelAdapter
                 frequencies[k] = (float)(2 * Math.PI / Math.Pow(10000.0, 2.0 * k / features));
             }
 
-            var angle = b.Mul(b.Reshape(b.Contiguous(ordered), _queries, 4, 1), b.Constant("sine_frequencies", DataType.F32, new Shape(1, 1, pairs), Bytes(frequencies)));
+            var angle = b.Mul(b.Reshape(b.Contiguous(ordered), _queries, 4, 1), b.Constant("sine_frequencies", new Shape(1, 1, pairs), frequencies));
             var sin = b.Reshape(b.Unary("Sin", angle), _queries, 4, pairs, 1);
             var cos = b.Reshape(b.Unary("Cos", angle), _queries, 4, pairs, 1);
             return b.Reshape(b.Concat(3, sin, cos), _queries, 4 * features);
@@ -329,7 +328,7 @@ internal sealed class RfDetrAdapter : IModelAdapter
             return x;
         }
 
-        private Value LayerNorm(Value x, string name) => TowerBlocks.LayerNorm(_b, x, name, _eps);
+        private Value LayerNorm(Value x, string name) => _b.LayerNormModule(x, name, _eps);
 
         // Anchor boxes of every feature position: ((x + 0.5) / W, (y + 0.5) / H, 0.05, 0.05).
         private (List<float[]> Boxes, bool AllValid) Proposals()
@@ -354,6 +353,5 @@ internal sealed class RfDetrAdapter : IModelAdapter
             return (boxes, valid);
         }
 
-        private static byte[] Bytes(float[] values) => MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
     }
 }

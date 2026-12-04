@@ -23,26 +23,18 @@ internal static class AudioTowerLayers
         {
             using var _ = b.Group($"{P}layers.{il}");
             string l = $"{P}layers.{il}.";
-            var h = TowerBlocks.LayerNorm(b, x, l + "input_norm", p.Eps);
-            var q = b.Reshape(Linear(b, h, l + "attention.q"), rows, p.Heads, headSize);
-            var k = b.Reshape(Linear(b, h, l + "attention.k"), rows, p.Heads, headSize);
-            var v = b.Reshape(Linear(b, h, l + "attention.v"), rows, p.Heads, headSize);
+            var h = b.LayerNormModule(x, l + "input_norm", p.Eps);
+            var q = b.Reshape(b.LinearModule(h, l + "attention.q"), rows, p.Heads, headSize);
+            var k = b.Reshape(b.LinearModule(h, l + "attention.k"), rows, p.Heads, headSize);
+            var v = b.Reshape(b.LinearModule(h, l + "attention.v"), rows, p.Heads, headSize);
             Value[] inputs = spans is null ? [q, k, v] : [q, k, v, spans];
             var attention = b.Emit1("Attention", inputs, Attributes.From(("scale", scale), ("causal", false)), $"{l}attn");
-            x = b.Add(x, Linear(b, b.Reshape(attention, rows, p.Hidden), l + "attention.o"), $"{l}attn_residual");
-            h = TowerBlocks.LayerNorm(b, x, l + "post_attention_norm", p.Eps);
-            var mlp = Linear(b, TowerBlocks.Activation(b, Linear(b, h, l + "mlp.up"), p.Activation), l + "mlp.down");
+            x = b.Add(x, b.LinearModule(b.Reshape(attention, rows, p.Hidden), l + "attention.o"), $"{l}attn_residual");
+            h = b.LayerNormModule(x, l + "post_attention_norm", p.Eps);
+            var mlp = b.LinearModule(TowerBlocks.Activation(b, b.LinearModule(h, l + "mlp.up"), p.Activation), l + "mlp.down");
             x = b.Add(x, mlp, $"{l}out");
         }
 
         return x;
     }
-
-    /// <summary>A linear layer <c>module.weight</c> with <c>module.bias</c> when the checkpoint has one.</summary>
-    /// <param name="b">The graph builder.</param>
-    /// <param name="x">The input rows.</param>
-    /// <param name="module">The module name.</param>
-    /// <param name="name">The output name, or <see langword="null"/>.</param>
-    public static Value Linear(GraphBuilder b, Value x, string module, string? name = null)
-        => b.Linear(x, module + ".weight", b.HasWeight(module + ".bias") ? module + ".bias" : null, name);
 }

@@ -175,7 +175,7 @@ internal sealed class PpDocLayoutAdapter : IModelAdapter
         {
             var b = _b;
             var (_, valid) = Anchors(shapes);
-            var memory = b.Mul(source, b.Constant("valid_mask", DataType.F32, new Shape(total, 1), Bytes(valid)));
+            var memory = b.Mul(source, b.Constant("valid_mask", new Shape(total, 1), valid));
             var outputMemory = LayerNorm(b.Linear(memory, "enc_output.linear.weight", "enc_output.linear.bias"), "enc_output.norm");
             var scores = b.Linear(outputMemory, "enc_score_head.weight", "enc_score_head.bias");
             int queries = _src.Arch<int>("query_count");
@@ -220,8 +220,8 @@ internal sealed class PpDocLayoutAdapter : IModelAdapter
                 }
             }
 
-            var order = b.Add(b.Mul(pointer, b.Constant("order_upper", DataType.F32, new Shape(queries, queries), Bytes(upper))),
-                b.Constant("order_lower", DataType.F32, new Shape(queries, queries), Bytes(lower)));
+            var order = b.Add(b.Mul(pointer, b.Constant("order_upper", new Shape(queries, queries), upper)),
+                b.Constant("order_lower", new Shape(queries, queries), lower));
             b.Output("order_logits", order);
             b.Output("mask_embeddings", Mlp(outQuery, "mask_query.", 3));
             b.Output("mask_features", featureRows);
@@ -245,7 +245,7 @@ internal sealed class PpDocLayoutAdapter : IModelAdapter
 
             var mask = b.Binary("Greater", maskLogits, b.Constant("zero", DataType.F32, new Shape(1), new byte[4]));
             Value Max(Value v) => b.Emit1("Reduce", [v], Attributes.From(("mode", "max"), ("axes", new long[] { 1 }), ("keepdims", true)));
-            Value Row(string name, float[] values) => b.Constant(name, DataType.F32, new Shape(1, cells), Bytes(values));
+            Value Row(string name, float[] values) => b.Constant(name, new Shape(1, cells), values);
             var xMax = b.Scale(Max(b.Mul(mask, Row("mask_x", xs))), 1f, 1f);
             var yMax = b.Scale(Max(b.Mul(mask, Row("mask_y", ys))), 1f, 1f);
             var xMin = b.Scale(Max(b.Mul(mask, Row("mask_x_inverse", [.. xs.Select(x => side - x)]))), -1f, side);

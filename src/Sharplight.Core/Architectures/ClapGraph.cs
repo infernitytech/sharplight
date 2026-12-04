@@ -60,7 +60,7 @@ internal static class ClapGraph
                 x = PatchEmbed(b, x, patch, grid, "audio.patch_embed.weight", "audio.patch_embed.bias");
             }
 
-            x = TowerBlocks.LayerNorm(b, x, "audio.patch_norm", p.AudioEps);
+            x = b.LayerNormModule(x, "audio.patch_norm", p.AudioEps);
         }
 
         long resolution = grid;
@@ -87,7 +87,7 @@ internal static class ClapGraph
         long tokens = resolution * resolution;
         using (b.Group("audio.output"))
         {
-            x = TowerBlocks.LayerNorm(b, x, "audio.norm", p.AudioEps);
+            x = b.LayerNormModule(x, "audio.norm", p.AudioEps);
             var ones = new float[tokens];
             Array.Fill(ones, 1f);
             var mean = b.Emit1("BatchMatMul", [Constant(b, "audio.pool", ones, 1, (int)tokens), x], Attributes.From(("alpha", 1f / tokens)));
@@ -117,7 +117,7 @@ internal static class ClapGraph
         {
             x = b.Add(b.Gather(b.Weight("text.token_embedding.weight"), tokens), b.Gather(b.Weight("text.position_embedding.weight"), positions));
             x = b.Add(x, b.Slice(b.Weight("text.token_type_embedding.weight"), 0, 0, 1));
-            x = TowerBlocks.LayerNorm(b, x, "text.embedding_norm", p.TextEps);
+            x = b.LayerNormModule(x, "text.embedding_norm", p.TextEps);
         }
 
         for (int il = 0; il < p.TextLayers; il++)
@@ -129,9 +129,9 @@ internal static class ClapGraph
             var v = b.Reshape(b.Linear(x, n + "attention.v.weight", n + "attention.v.bias"), 0, p.TextHeads, headSize);
             var attention = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(headSize)), ("causal", false)));
             var o = b.Linear(b.Reshape(attention, 0, hidden), n + "attention.o.weight", n + "attention.o.bias");
-            x = TowerBlocks.LayerNorm(b, b.Add(x, o), n + "attention_norm", p.TextEps);
+            x = b.LayerNormModule(b.Add(x, o), n + "attention_norm", p.TextEps);
             var mlp = b.Linear(b.Unary("Gelu", b.Linear(x, n + "mlp.up.weight", n + "mlp.up.bias")), n + "mlp.down.weight", n + "mlp.down.bias");
-            x = TowerBlocks.LayerNorm(b, b.Add(x, mlp), n + "mlp_norm", p.TextEps);
+            x = b.LayerNormModule(b.Add(x, mlp), n + "mlp_norm", p.TextEps);
         }
 
         using (b.Group("text.output"))
@@ -197,7 +197,7 @@ internal static class ClapGraph
         long cells = window * window;
         int headSize = channels / heads;
         var shortcut = x;
-        var h = TowerBlocks.LayerNorm(b, x, n + "norm1", p.AudioEps);
+        var h = b.LayerNormModule(x, n + "norm1", p.AudioEps);
         h = b.Reshape(h, resolution, resolution, channels);
         if (shift > 0)
         {
@@ -238,7 +238,7 @@ internal static class ClapGraph
         }
 
         x = b.Add(shortcut, b.Reshape(o, resolution * resolution, channels));
-        var m = TowerBlocks.LayerNorm(b, x, n + "norm2", p.AudioEps);
+        var m = b.LayerNormModule(x, n + "norm2", p.AudioEps);
         m = b.Linear(b.Unary("Gelu", b.Linear(m, n + "mlp.up.weight", n + "mlp.up.bias")), n + "mlp.down.weight", n + "mlp.down.bias");
         return b.Add(x, m);
     }
@@ -259,7 +259,7 @@ internal static class ClapGraph
         }
 
         var merged = b.Concat(1, parts);
-        merged = TowerBlocks.LayerNorm(b, merged, n + "merge_norm", p.AudioEps);
+        merged = b.LayerNormModule(merged, n + "merge_norm", p.AudioEps);
         return b.Linear(merged, n + "merge.weight");
     }
 

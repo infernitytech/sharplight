@@ -38,7 +38,7 @@ internal static class XttsVocoderGraph
         var b = new GraphBuilder(GraphName, weights);
         var z = b.Input(LatentsInput, InputRole.Other, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), channels));
         var g = b.Input(SpeakerInput, InputRole.Other, DataType.F32, new Shape(1, speakerWidth));
-        var x = KokoroBlocks.Conv(b, z, P + "conv_pre", 3);
+        var x = b.Conv1dModule(z, P + "conv_pre", 3);
         x = b.Add(x, Project(b, g, P + "cond_layer"));
         long[] resKernels = [3, 7, 11];
         for (int i = 0; i < rates.Length; i++)
@@ -59,7 +59,7 @@ internal static class XttsVocoderGraph
         }
 
         x = KokoroBlocks.LeakyRelu(b, x, 0.01f);
-        x = KokoroBlocks.Conv(b, x, P + "conv_post", 3, bias: false);
+        x = b.Conv1dModule(x, P + "conv_post", 3, bias: false);
         b.Output(AudioOutput, b.Unary("Tanh", x));
         return b.Build();
     }
@@ -78,9 +78,9 @@ internal static class XttsVocoderGraph
         for (int i = 0; i < dilations.Length; i++)
         {
             var xt = KokoroBlocks.LeakyRelu(b, x, Slope);
-            xt = KokoroBlocks.Conv(b, xt, $"{name}.convs1.{i}", ((kernel * dilations[i]) - dilations[i]) / 2, dilations[i]);
+            xt = b.Conv1dModule(xt, $"{name}.convs1.{i}", ((kernel * dilations[i]) - dilations[i]) / 2, dilation: dilations[i]);
             xt = KokoroBlocks.LeakyRelu(b, xt, Slope);
-            xt = KokoroBlocks.Conv(b, xt, $"{name}.convs2.{i}", (kernel - 1) / 2);
+            xt = b.Conv1dModule(xt, $"{name}.convs2.{i}", (kernel - 1) / 2);
             x = b.Add(xt, x);
         }
 

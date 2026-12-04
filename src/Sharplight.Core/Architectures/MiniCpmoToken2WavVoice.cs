@@ -65,12 +65,12 @@ internal sealed class MiniCpmoToken2WavVoice
         _steps = steps;
         ArgumentNullException.ThrowIfNull(part);
         IWeightSource Source(string name) => part(name);
-        Speaker = Floats(Source(MiniCpmoToken2WavAdapter.SpeakerPart));
-        var conformerConv = Floats(Source(MiniCpmoToken2WavAdapter.ConformerConvPart));
+        Speaker = WeightValues.ReadF32(Source(MiniCpmoToken2WavAdapter.SpeakerPart));
+        var conformerConv = WeightValues.ReadF32(Source(MiniCpmoToken2WavAdapter.ConformerConvPart));
         LookaheadCache = conformerConv[..(2 * MiniCpmoToken2WavGraphs.Hidden)];
         UpsampleCache = conformerConv[(2 * MiniCpmoToken2WavGraphs.Hidden)..];
-        _estimatorConv = Floats(Source(MiniCpmoToken2WavAdapter.EstimatorConvPart));
-        var kv = Floats(Source(MiniCpmoToken2WavAdapter.ConformerKvPart));
+        _estimatorConv = WeightValues.ReadF32(Source(MiniCpmoToken2WavAdapter.EstimatorConvPart));
+        var kv = WeightValues.ReadF32(Source(MiniCpmoToken2WavAdapter.ConformerKvPart));
         int doubled = kv.Length / ((layers + upLayers) * heads * width);
         PromptTokens = doubled / 2;
         _layerCaches = new float[layers + upLayers][];
@@ -255,12 +255,5 @@ internal sealed class MiniCpmoToken2WavVoice
     {
         var component = model.Description.Component(MiniCpmoToken2WavAdapter.VocoderRole);
         return part => model.Definition.Attachments[component.Attachments[prefix + part]];
-    }
-
-    private static float[] Floats(IWeightSource source)
-    {
-        var values = new float[source.ByteLength / sizeof(float)];
-        source.Read(0, MemoryMarshal.AsBytes(values.AsSpan()));
-        return values;
     }
 }

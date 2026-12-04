@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Sharplight.Audio;
 using Sharplight.Graph;
 using Sharplight.Models;
@@ -182,7 +181,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
         }
 
         var flow = _model.Description.Component(Qwen25OmniToken2WavAdapter.FlowRole);
-        float[] Part(string part) => Floats(_model.Definition.Attachments[flow.Attachments[$"{Qwen25OmniToken2WavAdapter.VoicePrefix}{voice}/{part}"]]);
+        float[] Part(string part) => WeightValues.ReadF32(_model.Definition.Attachments[flow.Attachments[$"{Qwen25OmniToken2WavAdapter.VoicePrefix}{voice}/{part}"]]);
         var condition = Part(Qwen25OmniToken2WavAdapter.ConditionPart);
         var reference = Part(Qwen25OmniToken2WavAdapter.ReferenceMelPart);
         if (condition.Length != _conditionWidth || reference.Length % _melBins != 0)
@@ -537,13 +536,6 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
         var audio = new float[frames * _samplesPerFrame];
         vocoder.GetOutput<float>(Qwen25OmniToken2WavGraphs.AudioOutput, audio);
         return audio;
-    }
-
-    private static float[] Floats(IWeightSource source)
-    {
-        var bytes = new byte[source.ByteLength];
-        source.Read(0, bytes);
-        return MemoryMarshal.Cast<byte, float>(bytes).ToArray();
     }
 
     private static Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(v => v.Input!.Name == name);

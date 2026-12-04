@@ -618,7 +618,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         bool first = held.Length == 0;
         if (!first)
         {
-            var window = _fade ??= Hamming(2 * overlap);
+            var window = _fade ??= Window.Hamming(2 * overlap);
             int n = Math.Min(overlap, Math.Min(held.Length, speech.Length));
             for (int i = 0; i < n; i++)
             {
@@ -844,18 +844,6 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         }
 
         return span;
-    }
-
-    // numpy's hamming(n): 0.54 − 0.46 · cos(2πi / (n − 1)), in double as the reference's float64 window.
-    private static double[] Hamming(int n)
-    {
-        var window = new double[n];
-        for (int i = 0; i < n; i++)
-        {
-            window[i] = 0.54 - (0.46 * Math.Cos(2 * Math.PI * i / (n - 1)));
-        }
-
-        return window;
     }
 
     // The distance table of a relative-position attention whose T queries sit after P cached keys: row r holds P + (P + T) − 1 − r.

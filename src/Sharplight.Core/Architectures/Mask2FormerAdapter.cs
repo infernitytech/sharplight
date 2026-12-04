@@ -496,7 +496,7 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
         private Value GroupNorm(Value x, string name)
             => _b.Emit1("GroupNorm", [x, _b.Weight(name + ".weight"), _b.Weight(name + ".bias")], Attributes.From(("groups", 32L), ("eps", NormEps)));
 
-        private Value LayerNorm(Value x, string name) => TowerBlocks.LayerNorm(_b, x, name, NormEps);
+        private Value LayerNorm(Value x, string name) => _b.LayerNormModule(x, name, NormEps);
 
         private Value Resize(Value x, int height, int width)
             => _b.Emit1("Resize", [x], Attributes.From(("size", new long[] { height, width }), ("mode", "linear"), ("coord", "half_pixel")));

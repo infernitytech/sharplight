@@ -218,7 +218,7 @@ internal sealed class EncoderDecoderAdapter : IModelAdapter
                 embedded = TowerBlocks.Layers(b, embedded, tower, imageRows, causal: false);
                 using (b.Group("output"))
                 {
-                    b.Output(WellKnown.EncoderOutput, TowerBlocks.LayerNorm(b, embedded, "vision.output_norm", tower.Eps));
+                    b.Output(WellKnown.EncoderOutput, b.LayerNormModule(embedded, "vision.output_norm", tower.Eps));
                 }
 
                 return b.Build();

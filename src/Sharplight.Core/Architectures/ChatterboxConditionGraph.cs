@@ -66,15 +66,12 @@ internal static class ChatterboxConditionGraph
         int headDim = hidden / heads;
         long queryRows = x1.Shape[0].Fixed;
         long keyRows = x2.Shape[0].IsSymbolic ? 0 : x2.Shape[0].Fixed;   // Reshape keeps a 0 dimension only when it is symbolic
-        var n1 = Norm(b, x1, A + "norm");
-        var n2 = Norm(b, x2, A + "norm");
+        var n1 = b.LayerNormModule(x1, A + "norm", 1e-5f);
+        var n2 = b.LayerNormModule(x2, A + "norm", 1e-5f);
         var q = b.Reshape(b.Linear(n1, A + "to_q.weight", A + "to_q.bias"), queryRows, heads, headDim);
         var k = b.Reshape(b.Linear(n2, A + "to_k.weight", A + "to_k.bias"), keyRows, heads, headDim);
         var v = b.Reshape(b.Linear(n2, A + "to_v.weight", A + "to_v.bias"), keyRows, heads, headDim);
         var attention = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(headDim)), ("causal", false)));
         return b.Add(x1, b.Linear(b.Reshape(attention, queryRows, hidden), A + "proj_out.weight", A + "proj_out.bias"));
     }
-
-    private static Value Norm(GraphBuilder b, Value x, string module)
-        => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", 1e-5f)));
 }

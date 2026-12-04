@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -139,7 +138,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
             _languageSlots = (int)embedding.Shape[0].Fixed;
             int embeddingDim = (int)embedding.Shape[1].Fixed;
             weights["encoder.language.embedding.transposed"] = WeightInfo.Derived("encoder.language.embedding.transposed", DataType.F32,
-                new Shape(embeddingDim, _languageSlots), () => Bytes(Transpose(WeightValues.ReadFloats(embedding), _languageSlots, embeddingDim)));
+                new Shape(embeddingDim, _languageSlots), () => WeightValues.ToBytes(Transpose(WeightValues.ReadFloats(embedding), _languageSlots, embeddingDim)));
             foreach (long layer in src.Arch("encoder.language.film_layers", Array.Empty<long>()))
             {
                 var film = Required($"encoder.layers.{layer}.film.weight");
@@ -162,9 +161,9 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
 
                 // The fusion MLP's first layer over [row, embedding] as two products: the rows' columns and the language's.
                 weights["encoder.language.fusion.up.hidden"] = WeightInfo.Derived("encoder.language.fusion.up.hidden", DataType.F32, new Shape(inner, _hidden),
-                    () => Bytes(Columns(WeightValues.ReadFloats(up), inner, _hidden + embeddingDim, 0, _hidden)));
+                    () => WeightValues.ToBytes(Columns(WeightValues.ReadFloats(up), inner, _hidden + embeddingDim, 0, _hidden)));
                 weights["encoder.language.fusion.up.language"] = WeightInfo.Derived("encoder.language.fusion.up.language", DataType.F32,
-                    new Shape(inner, embeddingDim), () => Bytes(Columns(WeightValues.ReadFloats(up), inner, _hidden + embeddingDim, _hidden, embeddingDim)));
+                    new Shape(inner, embeddingDim), () => WeightValues.ToBytes(Columns(WeightValues.ReadFloats(up), inner, _hidden + embeddingDim, _hidden, embeddingDim)));
                 _lateFusion = true;
             }
         }
@@ -227,7 +226,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
             // x + down(relu(up([x, embedding]))).
             const string p = "encoder.language.fusion.";
             var up = b.Add(b.Linear(x, p + "up.hidden", b.HasWeight(p + "up.bias") ? p + "up.bias" : null), b.Linear(language!, p + "up.language", null));
-            return b.Add(x, Linear(b, b.Unary("Relu", up), p + "down"), "fused_out");
+            return b.Add(x, b.LinearModule(b.Unary("Relu", up), p + "down"), "fused_out");
         }
     }
 
@@ -248,7 +247,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         y = Activation(b, Conv(b, y, "encoder.frontend.convnext.pointwise1", [1, 1], [0, 0, 0, 0], 1), left: true);
         x = b.Add(x, Conv(b, y, "encoder.frontend.convnext.pointwise2", [1, 1], [0, 0, 0, 0], 1));
         x = b.Reshape(x, 0, x.Shape[1].Fixed * x.Shape[2].Fixed);
-        return Linear(b, x, "encoder.frontend.out", "frontend_out");
+        return b.LinearModule(x, "encoder.frontend.out", "frontend_out");
     }
 
     private Value RunStack(GraphBuilder b, Value x, Value positions, Value? language, Stack stack)
@@ -270,7 +269,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
             projected = b.Emit1("Conv1d", [x, b.Weight(p + "proj.kernel")], attrs, p + "down");
             float[] pickFirst = new float[ds];
             pickFirst[0] = 1f;
-            var pick = b.Constant(p + "pick_first", DataType.F32, new Shape(1, 1, ds), Bytes(pickFirst));
+            var pick = b.Constant(p + "pick_first", new Shape(1, 1, ds), pickFirst);
             var firsts = b.Emit1("Conv1d", [b.Emit1("Cast", [positions], Attributes.From(("type", "f32"))), pick], attrs);
             stackPositions = b.Emit1("Cast", [b.Scale(firsts, 1f / ds)], Attributes.From(("type", "i32")));
         }
@@ -322,7 +321,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
     private static Value Film(GraphBuilder b, Value h, Value language, int width, string module)
     {
         using var _ = b.Group(module);
-        var film = Linear(b, language, module);
+        var film = b.LinearModule(language, module);
         return b.Add(b.Mul(h, b.Scale(b.Slice(film, 1, 0, width), 1f, 1f)), b.Slice(film, 1, width, width), module + ".out");
     }
 
@@ -330,15 +329,15 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
     {
         int qk = stack.Heads * stack.QueryDim;
         int v = stack.Heads * stack.ValueDim;
-        var qkProj = Linear(b, b.RmsNorm(queryInput, b.Weight(p + "norm.weight"), _eps), p + "qk");
+        var qkProj = b.LinearModule(b.RmsNorm(queryInput, b.Weight(p + "norm.weight"), _eps), p + "qk");
         var q = Rotate(b, b.Reshape(b.Slice(qkProj, 1, 0, qk), 0, stack.Heads, stack.QueryDim), cos, sin, stack);
         var k = Rotate(b, b.Reshape(b.Slice(qkProj, 1, qk, qk), 0, stack.Heads, stack.QueryDim), cos, sin, stack);
-        var vg = Linear(b, valueInput, p + "vg");
+        var vg = b.LinearModule(valueInput, p + "vg");
         var values = b.Mul(b.Slice(vg, 1, 0, v), b.Sigmoid(b.Slice(vg, 1, v, v)));
         var gate = b.Sigmoid(b.Slice(vg, 1, 2 * v, v));
         var attn = b.Emit1("Attention", [q, k, b.Reshape(values, 0, stack.Heads, stack.ValueDim)],
             Attributes.From(("scale", 1f / MathF.Sqrt(stack.QueryDim)), ("causal", false)), p + "attn");
-        return Linear(b, b.Mul(b.Reshape(attn, 0, v), gate), p + "o", p + "attn_out");
+        return b.LinearModule(b.Mul(b.Reshape(attn, 0, v), gate), p + "o", p + "attn_out");
     }
 
     /// <summary>Rotary positions on the pairs (2i, 2i + 1) of every head.</summary>
@@ -363,7 +362,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
 
     private Value Convolution(GraphBuilder b, Value x, int dim, string p)
     {
-        var proj = Linear(b, x, p + "in");
+        var proj = b.LinearModule(x, p + "in");
         var a = b.Slice(proj, 1, 0, dim);
         var gate = b.Sigmoid(b.Slice(proj, 1, dim, dim));
         var mean = b.Mul(b.Emit1("Reduce", [a], Attributes.From(("mode", "mean"), ("axes", new long[] { 0 }), ("keepdims", true))),
@@ -372,10 +371,10 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         long pad = (kernel.Shape[2].Fixed - 1) / 2;
         Value[] inputs = b.HasWeight(p + "depthwise.bias") ? [a, kernel, b.Weight(p + "depthwise.bias")] : [a, kernel];
         var conv = b.Emit1("Conv1d", inputs, Attributes.From(("pad_left", pad), ("pad_right", pad), ("groups", (long)dim)), p + "depthwise");
-        return Linear(b, Activation(b, b.Mul(b.Add(conv, mean), gate), left: false), p + "out");
+        return b.LinearModule(Activation(b, b.Mul(b.Add(conv, mean), gate), left: false), p + "out");
     }
 
-    private Value FeedForward(GraphBuilder b, Value x, string p) => Linear(b, Activation(b, Linear(b, x, p + "up"), left: false), p + "down");
+    private Value FeedForward(GraphBuilder b, Value x, string p) => b.LinearModule(Activation(b, b.LinearModule(x, p + "up"), left: false), p + "down");
 
     private static Value Conv(GraphBuilder b, Value x, string module, long[] strides, long[] pads, long groups)
     {
@@ -396,9 +395,6 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         "swish" => b.Add(b.Silu(b.Scale(x, 0.68320286f, -0.31602f)), b.Scale(x, -0.0128980065f, 0.13324858f)),
         var other => throw new NotSupportedException($"{_src.Architecture}: unknown encoder activation '{other}'."),
     };
-
-    private static Value Linear(GraphBuilder b, Value v, string module, string? name = null)
-        => b.Linear(v, module + ".weight", b.HasWeight(module + ".bias") ? module + ".bias" : null, name);
 
     private WeightInfo Required(string name)
         => _src.Weight(name) ?? throw new NotSupportedException($"{_src.Architecture}: missing '{name}'.");
@@ -426,7 +422,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
 
         if (ds == 1)
         {
-            weights[p + "proj.scaled"] = WeightInfo.Derived(p + "proj.scaled", DataType.F32, new Shape(dim, input), () => Bytes(Scaled()));
+            weights[p + "proj.scaled"] = WeightInfo.Derived(p + "proj.scaled", DataType.F32, new Shape(dim, input), () => WeightValues.ToBytes(Scaled()));
             weights[p + "proj.transposed"] = WeightInfo.Derived(p + "proj.transposed", DataType.F32, new Shape(input, dim), () =>
             {
                 float[] scaled = Scaled();
@@ -439,7 +435,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
                     }
                 }
 
-                return Bytes(transposed);
+                return WeightValues.ToBytes(transposed);
             });
             return;
         }
@@ -459,7 +455,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
                 }
             }
 
-            return Bytes(kernel);
+            return WeightValues.ToBytes(kernel);
         });
     }
 
@@ -491,8 +487,6 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
 
         return part;
     }
-
-    private static byte[] Bytes(float[] values) => MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
 
     /// <summary>One stack of layers at a downsampled rate.</summary>
     private sealed record Stack(int Index, int First, int Layers, int Width, int Downsampling, int Heads, int QueryDim, int ValueDim, int Kernel,
