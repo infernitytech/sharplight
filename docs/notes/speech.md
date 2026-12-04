@@ -3,6 +3,10 @@
 Agent notes moved from CLAUDE.md (#1065). Speech recognition (Whisper, Canary, GigaAM, frame recognizers, live transcription), TTS (Pocket TTS, Qwen3-TTS, Kyutai), speech-to-speech (Moshi), spoken chat answers, audio models beyond speech. Coverage: docs/model-support.md sections 12, 13, 16, 40, 45.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+- Request languages (#1462): every `ISpeechRecognizer` resolves `SpeechRecognitionOptions.Language` at its entry points with
+  `SpeechLanguages.ResolveFor` (BCP-47 / names → the model's own code via `TryMatch`; models with `CanDetectLanguage` false and several
+  `SupportedLanguages` throw without one — `SpeechKeys.DefaultLanguage` now only marks "cannot detect" and is never prompted silently). A new
+  recognizer implements `SupportedLanguages` / `CanDetectLanguage` and calls `ResolveFor`; encoder language prompts go through `SpeechLanguagePrompt`.
 - Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
   as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
   `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
@@ -36,7 +40,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   On NVIDIA GPUs (#271) the f16 GEMMs' activations move the ctc revision's encoder by up to 3 % (ids / text exact, f32 products ≤ 1.1e-4).
   Kept by decision (#455): marking costs up to 45 % of the encoder pass and changes no CER; `MatrixPrecision.Full` gives ≤ 1e-4 on both providers.
   GigaAM-Multilingual-v2 (#270, section 40.1, `~/models/hf/GigaAM-Multilingual-v2`): the language is the encoder's `prompt` input (slot
-  vector, `SpeechRecognitionOptions.Language`, mixes "ru-en"); fixture keys are `clip@language` (`make_gigaam_fixtures.py ... jfk.wav@en`).
+  vector, `SpeechRecognitionOptions.Language`, mixes "ru-en"; `SpeechLanguagePrompt`); fixture keys are `clip@language` (`make_gigaam_fixtures.py ... jfk.wav@en`).
   GigaAM-v3 (#279, section 41): the conformer checkpoints (`pytorch_model.bin`, `cfg.model.cfg`) map to `ConformerEncoder` with
   `encoder.subsampling.type` "conv1d" and `encoder.attention.position` "rotary" (`GigaAmHfMapping.Conformer.cs`); their stored window and
   filter bank are bf16-rounded, so the mapping rounds them too (`feature-extractor/window` attachment). Checkpoints `~/models/hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc}`

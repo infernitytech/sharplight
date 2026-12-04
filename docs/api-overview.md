@@ -376,7 +376,12 @@ probability and no-speech probability. `TemperatureFallback` (`TemperatureFallba
 
 The same recognizer serves the other prompted encoder-decoders: Moonshine (raw-waveform encoder over variable-length windows, start token
 only, no timestamps) and Canary (FastConformer encoder, a prompt template with source and target language; `Translate` targets English,
-requests without `Language` are English). A second built-in implementation, registered by `AddSharplightTasks()` as well, serves models
+requests without `Language` fail unless they translate, since Canary cannot detect the language). Languages (#1462): every recognizer
+maps `Language` through `SpeechLanguages` — BCP-47 tags ("de-DE", "de_DE", "DE"), bare codes and English names ("German") select the
+model's own code, "auto" means none — and lists what it takes as `ISpeechRecognizer.SupportedLanguages` (empty: the model takes no language).
+`CanDetectLanguage` says whether a request may leave the language out; `RequiresLanguage` (cannot detect, several languages: Canary, Cohere
+Transcribe) means a request without one throws `ArgumentException` instead of assuming English. Canary's prompt has no language detection; for audio
+of unknown language, detect it first with a recognizer that can (a multilingual Whisper: `result.Language`) and pass that on. A second built-in implementation, registered by `AddSharplightTasks()` as well, serves models
 whose decoder component configures a frame-aligned decoding (`decoding` "ctc", "rnnt" or "tdt"; Parakeet): per window (up to 30 s, no
 padding) the encoder, then on the host CTC greedy or prefix beam search (`BeamSize`) or greedy RNN-T / TDT over the `predict` and `joint`
 graphs. Both answer through the same `ISpeechRecognizer` with the same options, segments and streaming; the frame-aligned one fills
