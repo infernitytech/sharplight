@@ -566,6 +566,22 @@ static sharplight_chat_request question(const sharplight_chat_message *messages,
     return request;
 }
 
+typedef struct audio_log {
+    size_t frames;
+    int chunks;
+    double next_ms;
+} audio_log;
+
+static void SHARPLIGHT_CALL on_audio(void *user_data, const sharplight_audio_chunk *chunk) {
+    audio_log *log = (audio_log *)user_data;
+    CHECK(chunk->struct_size == sizeof(sharplight_audio_chunk));
+    CHECK(chunk->frames > 0 && chunk->samples != NULL && chunk->sample_rate > 0 && chunk->channels > 0);
+    CHECK(chunk->start_ms >= log->next_ms - 1 && chunk->start_ms <= log->next_ms + 1);
+    log->next_ms = chunk->start_ms + 1000.0 * (double)chunk->frames / chunk->sample_rate;
+    log->frames += chunk->frames;
+    log->chunks++;
+}
+
 static void print_result(const char *what, const sharplight_chat_result *result) {
     printf("%s: finish %d, prompt %u (cached %u), generated %u, queue %.1f ms, prefill %.1f ms, decode %.1f ms, total %.1f ms: %s\n", what,
            (int)result->finish_reason, result->prompt_tokens, result->cached_tokens, result->generated_tokens, result->queue_ms,
@@ -650,6 +666,38 @@ static void check_chat(sharplight_model *model) {
     request.tools = &bad_tool;
     request.tool_count = 1;
     EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    /* #1500: video parts without frames, with a file's bytes or a bad frame rate; a voice without on_audio; a spoken answer from a model
+       without a voice of its own. */
+    static const uint8_t pixel[3] = {0, 0, 0};
+    sharplight_image frame = SHARPLIGHT_IMAGE_INIT;
+    frame.width = 1;
+    frame.height = 1;
+    frame.pixels = pixel;
+    sharplight_chat_video no_frames = SHARPLIGHT_CHAT_VIDEO_INIT;
+    no_frames.frames_per_second = 2;
+    sharplight_chat_video no_rate = SHARPLIGHT_CHAT_VIDEO_INIT;
+    no_rate.frames = &frame;
+    no_rate.frame_count = 1;
+    const sharplight_chat_part video_parts[] = {
+        {.type = SHARPLIGHT_PART_VIDEO},
+        {.type = SHARPLIGHT_PART_VIDEO, .data = &no_frames},
+        {.type = SHARPLIGHT_PART_VIDEO, .data = &no_rate},
+        {.type = SHARPLIGHT_PART_VIDEO, .data = "\0\0\0\0mp4", .data_size = 7, .format = "video/mp4"},
+    };
+    for (size_t i = 0; i < sizeof(video_parts) / sizeof(video_parts[0]); i++) {
+        const sharplight_chat_message video_message[] = {{.role = "user", .parts = &video_parts[i], .part_count = 1}};
+        request = question(video_message, 1);
+        EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    }
+    request = question(messages, 2);
+    request.voice = "default";
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    audio_log spoken;
+    memset(&spoken, 0, sizeof(spoken));
+    request.on_audio = on_audio;
+    request.user_data = &spoken;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    CHECK(spoken.chunks == 0);
 
     /* Warm-up of the system message with the schema: nothing generated; a second one finds it cached. */
     sharplight_chat_request prefix = question(prefix_messages, 1);
@@ -2052,22 +2100,6 @@ static void check_classify(sharplight_engine *engine, const char *path) {
     EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
 }
 
-typedef struct audio_log {
-    size_t frames;
-    int chunks;
-    double next_ms;
-} audio_log;
-
-static void SHARPLIGHT_CALL on_audio(void *user_data, const sharplight_audio_chunk *chunk) {
-    audio_log *log = (audio_log *)user_data;
-    CHECK(chunk->struct_size == sizeof(sharplight_audio_chunk));
-    CHECK(chunk->frames > 0 && chunk->samples != NULL && chunk->sample_rate > 0 && chunk->channels > 0);
-    CHECK(chunk->start_ms >= log->next_ms - 1 && chunk->start_ms <= log->next_ms + 1);
-    log->next_ms = chunk->start_ms + 1000.0 * (double)chunk->frames / chunk->sample_rate;
-    log->frames += chunk->frames;
-    log->chunks++;
-}
-
 static double peak(const float *samples, size_t count) {
     double max = 0;
     for (size_t i = 0; i < count; i++) {
@@ -2159,6 +2191,8 @@ static void ask_with_part(sharplight_model *model, const char *what, const sharp
     sharplight_free(result);
 }
 
+static void check_video_part(sharplight_model *model);
+
 static void check_multimodal(sharplight_engine *engine) {
     char *error;
     const char *vl = getenv("SHARPLIGHT_SMOKE_VL_MODEL");
@@ -2193,10 +2227,214 @@ static void check_multimodal(sharplight_engine *engine) {
         wav audio = read_wav(wav_path);
         const sharplight_chat_part decoded = {.type = SHARPLIGHT_PART_AUDIO, .channels = audio.channels, .samples = audio.samples, .frames = audio.frames, .sample_rate = audio.sample_rate};
         ask_with_part(model, "audio (samples)", &decoded, "What is said in this recording?");
+        if (getenv("SHARPLIGHT_SMOKE_OMNI_VIDEO") != NULL) {
+            check_video_part(model);
+        }
         free(audio.samples);
         free(file);
         EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
     }
+}
+
+/* ---- Speech conversations, spoken answers and video parts (#1500) --------------------------------------------------------- */
+
+typedef struct conversation_log {
+    size_t frames;
+    int chunks;
+    int pieces;
+    double last_ms;
+    char text[4096];
+} conversation_log;
+
+static void SHARPLIGHT_CALL on_conversation_text(void *user_data, const char *text, double time_ms) {
+    conversation_log *log = (conversation_log *)user_data;
+    CHECK(text != NULL && time_ms >= 0);
+    size_t used = strlen(log->text);
+    snprintf(log->text + used, sizeof(log->text) - used, "%s", text);
+    log->pieces++;
+}
+
+static void SHARPLIGHT_CALL on_conversation_audio(void *user_data, const sharplight_audio_chunk *chunk) {
+    conversation_log *log = (conversation_log *)user_data;
+    CHECK(chunk->struct_size == sizeof(sharplight_audio_chunk));
+    CHECK(chunk->frames > 0 && chunk->samples != NULL && chunk->sample_rate > 0 && chunk->channels > 0);
+    CHECK(chunk->start_ms >= log->last_ms - 1); /* in order */
+    log->last_ms = chunk->start_ms + 1000.0 * (double)chunk->frames / chunk->sample_rate;
+    log->frames += chunk->frames;
+    log->chunks++;
+}
+
+/* The conversation functions refuse bad arguments and models that are not loaded, without a model file. */
+static void check_conversation_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    conversation_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_speech_conversation_options options = SHARPLIGHT_SPEECH_CONVERSATION_OPTIONS_INIT;
+    options.on_text = on_conversation_text;
+    options.on_audio = on_conversation_audio;
+    options.user_data = &log;
+    const char *tasks[] = {"speech-to-speech", "chat"};
+    for (int t = 0; t < 2; t++) {
+        sharplight_model_options model_options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+        model_options.path = header;
+        model_options.task = tasks[t];
+        sharplight_model *model;
+        EXPECT(sharplight_model_create(engine, &model_options, &model, &error), SHARPLIGHT_OK);
+        sharplight_speech_conversation *conversation = (sharplight_speech_conversation *)1;
+        EXPECT(sharplight_speech_conversation_start(model, &options, &conversation, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+        CHECK(conversation == NULL);
+        EXPECT(sharplight_speech_conversation_start(model, NULL, &conversation, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        EXPECT(sharplight_speech_conversation_start(model, &options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        sharplight_speech_conversation_options bad = options;
+        bad.on_text = NULL;
+        bad.on_audio = NULL;
+        EXPECT(sharplight_speech_conversation_start(model, &bad, &conversation, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        bad = options;
+        bad.flags = 0x80;
+        EXPECT(sharplight_speech_conversation_start(model, &bad, &conversation, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        bad = options;
+        bad.flags = SHARPLIGHT_CONVERSATION_NO_LISTEN_AFTER;
+        bad.listen_after_ms = 1000;
+        EXPECT(sharplight_speech_conversation_start(model, &bad, &conversation, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        bad = options;
+        bad.audio_temperature = 0.5f; /* without SHARPLIGHT_CONVERSATION_SAMPLING */
+        EXPECT(sharplight_speech_conversation_start(model, &bad, &conversation, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        bad.flags = SHARPLIGHT_CONVERSATION_SAMPLING;
+        bad.text_top_p = 2;
+        EXPECT(sharplight_speech_conversation_start(model, &bad, &conversation, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    }
+    float silence[16] = {0};
+    EXPECT(sharplight_speech_conversation_push(NULL, silence, 16, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_speech_conversation_finish(NULL, &error), SHARPLIGHT_OK);
+    CHECK(log.chunks == 0 && log.pieces == 0);
+}
+
+/* Pushes a recording in pieces of 80 ms. */
+static void push_conversation(sharplight_speech_conversation *conversation, const wav *audio) {
+    char *error;
+    size_t piece = (size_t)audio->sample_rate * 80 / 1000;
+    for (size_t at = 0; at < audio->frames; at += piece) {
+        size_t frames = audio->frames - at < piece ? audio->frames - at : piece;
+        EXPECT(sharplight_speech_conversation_push(conversation, audio->samples + at * audio->channels, frames, audio->sample_rate,
+                                                   audio->channels, &error),
+               SHARPLIGHT_OK);
+    }
+}
+
+/*
+ * A spoken conversation on `path`: a speech-to-speech model (task "speech-to-speech", e.g. Moshi) or a chat model that hears and speaks
+ * (task "chat"); one at a time per model, a cancelled one ends with SHARPLIGHT_ERROR_CANCELLED.
+ */
+static void check_conversation(sharplight_engine *engine, const char *path, const char *task, const char *projector, const char *wav_path) {
+    char *error;
+    sharplight_model_options model_options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    model_options.path = path;
+    model_options.task = task;
+    model_options.projector = projector;
+    model_options.device = getenv("SHARPLIGHT_SMOKE_TASK_DEVICE");
+    model_options.context_length = 2048;
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &model_options, &model, &error), SHARPLIGHT_OK);
+    double started = now_ms();
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    printf("conversation model (%s) loaded in %.0f ms: %s\n", task, now_ms() - started, path);
+    wav audio = read_wav(wav_path);
+
+    conversation_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_speech_conversation_options options = SHARPLIGHT_SPEECH_CONVERSATION_OPTIONS_INIT;
+    options.on_text = on_conversation_text;
+    options.on_audio = on_conversation_audio;
+    options.user_data = &log;
+    options.flags = SHARPLIGHT_CONVERSATION_SEED;
+    options.seed = 7;
+    options.listen_after_ms = 1000;
+    sharplight_speech_conversation *conversation;
+    started = now_ms();
+    EXPECT(sharplight_speech_conversation_start(model, &options, &conversation, &error), SHARPLIGHT_OK);
+    sharplight_speech_conversation *second = (sharplight_speech_conversation *)1;
+    EXPECT(sharplight_speech_conversation_start(model, &options, &second, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* one at a time */
+    CHECK(second == NULL);
+    push_conversation(conversation, &audio);
+    EXPECT(sharplight_speech_conversation_finish(conversation, &error), SHARPLIGHT_OK);
+    printf("conversation: %d audio chunks, %zu frames (%.0f ms of reply), %d text pieces in %.0f ms: \"%s\"\n", log.chunks, log.frames,
+           log.last_ms, log.pieces, now_ms() - started, log.text);
+    CHECK(log.chunks > 0 && log.frames > 0);
+    EXPECT(sharplight_speech_conversation_push(conversation, audio.samples, 16, audio.sample_rate, audio.channels, &error),
+           SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* stale */
+
+    /* Cancelled: finish reports it; the model takes the next conversation. */
+    sharplight_cancellation *cancellation;
+    EXPECT(sharplight_cancellation_create(&cancellation, &error), SHARPLIGHT_OK);
+    options.cancellation = cancellation;
+    EXPECT(sharplight_speech_conversation_start(model, &options, &conversation, &error), SHARPLIGHT_OK);
+    push_conversation(conversation, &audio);
+    EXPECT(sharplight_cancellation_cancel(cancellation, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_speech_conversation_finish(conversation, &error), SHARPLIGHT_ERROR_CANCELLED);
+    EXPECT(sharplight_cancellation_destroy(cancellation, &error), SHARPLIGHT_OK);
+
+    /* A conversation the unload stops: finish reports the unload. */
+    options.cancellation = NULL;
+    EXPECT(sharplight_speech_conversation_start(model, &options, &conversation, &error), SHARPLIGHT_OK);
+    push_conversation(conversation, &audio);
+    EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
+    sharplight_status status = sharplight_speech_conversation_finish(conversation, &error);
+    printf("conversation across an unload: status %d\n", (int)status);
+    CHECK(status == SHARPLIGHT_OK || status == SHARPLIGHT_ERROR_INVALID_STATE);
+    if (status != SHARPLIGHT_OK) {
+        sharplight_free(error);
+    }
+    free(audio.samples);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* A chat model with its own voice speaks its answer: the audio streams while the text does, and a voice it lacks is refused. */
+static void check_spoken_answer(sharplight_engine *engine, const char *path, const char *projector) {
+    char *error;
+    sharplight_model *model = load_chat_model(engine, path, projector);
+    const sharplight_chat_message messages[] = {{.role = "user", .content = "Say hello."}};
+    sharplight_chat_request request = question(messages, 1);
+    request.max_tokens = 16;
+    conversation_log spoken;
+    memset(&spoken, 0, sizeof(spoken));
+    request.on_audio = on_conversation_audio;
+    request.user_data = &spoken;
+    request.voice = "no such voice";
+    sharplight_chat_result *result;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request.voice = NULL;
+    double started = now_ms();
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("spoken answer", result);
+    printf("  %d audio chunks, %zu frames (%.0f ms) in %.0f ms\n", spoken.chunks, spoken.frames, spoken.last_ms, now_ms() - started);
+    CHECK(result->generated_tokens > 0 && spoken.chunks > 0 && spoken.frames > 0);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* A video part of decoded frames (4 synthetic 56 x 56 frames at 2 fps, with a silent track) adds prompt tokens. */
+static void check_video_part(sharplight_model *model) {
+    enum { side = 56, count = 4 };
+    static uint8_t pixels[count][side * side * 3];
+    sharplight_image frames[count];
+    for (int f = 0; f < count; f++) {
+        for (int i = 0; i < side * side * 3; i++) {
+            pixels[f][i] = (uint8_t)((i * 7 + f * 40) & 0xff);
+        }
+        sharplight_image frame = SHARPLIGHT_IMAGE_INIT;
+        frame.width = side;
+        frame.height = side;
+        frame.pixels = pixels[f];
+        frames[f] = frame;
+    }
+    sharplight_chat_video video = SHARPLIGHT_CHAT_VIDEO_INIT;
+    video.frames = frames;
+    video.frame_count = count;
+    video.frames_per_second = 2;
+    static float track[32000];
+    const sharplight_chat_part part = {.type = SHARPLIGHT_PART_VIDEO, .data = &video, .channels = 1, .samples = track, .frames = 32000, .sample_rate = 16000};
+    ask_with_part(model, "video (frames)", &part, "What happens in this video?");
 }
 
 static void check_tasks(sharplight_engine *engine) {
@@ -2796,6 +3034,17 @@ int main(int argc, char **argv) {
     }
     check_tasks(engine);
     check_multimodal(engine);
+    check_conversation_arguments(engine, argv[2]);
+    if (getenv("SHARPLIGHT_SMOKE_S2S_MODEL") != NULL && getenv("SHARPLIGHT_SMOKE_S2S_WAV") != NULL) {
+        check_conversation(engine, getenv("SHARPLIGHT_SMOKE_S2S_MODEL"), "speech-to-speech", NULL, getenv("SHARPLIGHT_SMOKE_S2S_WAV"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_SPEAKING_MODEL") != NULL) {
+        check_spoken_answer(engine, getenv("SHARPLIGHT_SMOKE_SPEAKING_MODEL"), getenv("SHARPLIGHT_SMOKE_SPEAKING_PROJECTOR"));
+        if (getenv("SHARPLIGHT_SMOKE_S2S_WAV") != NULL) {
+            check_conversation(engine, getenv("SHARPLIGHT_SMOKE_SPEAKING_MODEL"), "chat", getenv("SHARPLIGHT_SMOKE_SPEAKING_PROJECTOR"),
+                               getenv("SHARPLIGHT_SMOKE_S2S_WAV"));
+        }
+    }
     check_text_tasks(engine);
 
     CHECK(atomic_load(&messages) > 0);

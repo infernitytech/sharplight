@@ -471,6 +471,27 @@ typedef struct sharplight_image {
 
 #define SHARPLIGHT_IMAGE_INIT { (uint32_t)sizeof(sharplight_image), 0, 0, 0, SHARPLIGHT_PIXEL_RGB8, 0, NULL }
 
+/* ---- Audio chunks (speech synthesis, spoken chat answers, speech conversations) --------------------------------------------- */
+
+/* One piece of generated audio; valid during the callback only. */
+typedef struct sharplight_audio_chunk {
+    uint32_t struct_size;
+    uint32_t channels;
+    size_t frames;        /* frames of `channels` interleaved float samples (-1..1) */
+    double start_ms;      /* from the start of the speech (a conversation: of the conversation) */
+    const float *samples;
+    uint32_t sample_rate;
+    uint32_t reserved;
+} sharplight_audio_chunk;
+
+/*
+ * Receives audio as it is generated, one call at a time, never after the call that produced it returned (a conversation: after
+ * sharplight_speech_conversation_finish() returned). Speech synthesis and spoken chat answers call it on the thread that called
+ * sharplight_model_synthesize_speech() / sharplight_model_chat() (the concatenation equals the synthesis result's audio); a speech conversation
+ * calls it on an engine thread. It may call sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_audio_callback)(void *user_data, const sharplight_audio_chunk *chunk);
+
 /* ---- Chat requests (docs/c-api.md, "Chat requests") ------------------------------------------------------------------------ */
 
 /* Kinds of sharplight_chat_part. */
@@ -478,9 +499,31 @@ typedef uint32_t sharplight_chat_part_type;
 enum {
     SHARPLIGHT_PART_TEXT = 1,  /* `text` */
     SHARPLIGHT_PART_IMAGE = 2, /* `data` / `data_size`: an encoded picture (PNG, JPEG, WebP, ...); needs a vision model (its projector) */
-    SHARPLIGHT_PART_AUDIO = 3  /* `data` / `data_size`: an encoded recording (WAV; `format` "wav"), or `samples` / `frames` / `channels` /
+    SHARPLIGHT_PART_AUDIO = 3, /* `data` / `data_size`: an encoded recording (WAV; `format` "wav"), or `samples` / `frames` / `channels` /
                                   `sample_rate`: decoded float samples (-1..1, interleaved); needs an audio model (Qwen2.5-Omni, MiniCPM-o, ...) */
+    SHARPLIGHT_PART_VIDEO = 4  /* `data`: a sharplight_chat_video of decoded frames (`data_size` 0; video files are not decoded by this
+                                  library), optionally with its audio track in `samples` / `frames` / `channels` / `sample_rate`; needs a
+                                  model that takes video (Qwen2.5-VL, Qwen2.5-Omni, ...; the track is heard by models that take audio in video) */
 };
+
+/* Flags of sharplight_chat_video. */
+enum {
+    SHARPLIGHT_VIDEO_NO_AUDIO = 1u /* do not let the model hear the part's audio track */
+};
+
+/*
+ * The decoded frames of a video part (#1500), sampled the way the model expects them (e.g. 2 frames per second for Qwen2.5-VL / Omni).
+ * The frames are copied during the call. Initialize with SHARPLIGHT_CHAT_VIDEO_INIT or set struct_size.
+ */
+typedef struct sharplight_chat_video {
+    uint32_t struct_size;            /* sizeof(sharplight_chat_video) */
+    uint32_t flags;                  /* SHARPLIGHT_VIDEO_* */
+    const sharplight_image *frames;  /* frame_count images of one size, in display order (any SHARPLIGHT_PIXEL_* format) */
+    size_t frame_count;
+    double frames_per_second;        /* the rate of `frames` (> 0): their timestamps for the model */
+} sharplight_chat_video;
+
+#define SHARPLIGHT_CHAT_VIDEO_INIT { (uint32_t)sizeof(sharplight_chat_video), 0, NULL, 0, 0.0 }
 
 /*
  * One part of a message's content (images and audio for vision and omni models, #1492). The layout is fixed (an array element); new kinds
@@ -493,7 +536,7 @@ typedef struct sharplight_chat_part {
     const void *data;               /* image / audio: the encoded file's bytes */
     size_t data_size;
     const char *format;             /* of `data`: a MIME type ("image/png", "audio/wav") or an audio format ("wav"); NULL = detected */
-    const float *samples;           /* audio: decoded samples instead of `data` */
+    const float *samples;           /* audio: decoded samples instead of `data`; video: its audio track (NULL = none) */
     size_t frames;                  /* frames of `channels` samples */
     uint32_t sample_rate;           /* of `samples`, in Hz */
     uint32_t reserved;              /* 0 */
@@ -586,7 +629,7 @@ typedef struct sharplight_chat_request {
     uint64_t seed;            /* with SHARPLIGHT_CHAT_SEED */
     sharplight_cancellation *cancellation; /* NULL = not cancellable */
     sharplight_text_callback on_text;      /* NULL = no streaming */
-    void *user_data;                       /* passed to on_text */
+    void *user_data;                       /* passed to on_text and on_audio */
     int32_t max_tokens;       /* generated tokens at most; 0 = 1024; never more than fit into the context */
     float temperature;        /* 0 = greedy; default 1.0 (the model's distribution) */
     float top_p;              /* nucleus; 0 or 1 = off (default) */
@@ -608,11 +651,16 @@ typedef struct sharplight_chat_request {
     float frequency_penalty;             /* subtracted per earlier occurrence (OpenAI's); 0 = off (default) */
     const sharplight_logit_bias *logit_bias; /* NULL = none */
     size_t logit_bias_count;
+    /* A spoken answer in the model's own voice (#1500; MiniCPM-o, Qwen2.5-Omni with their speech models beside them; others fail with
+       SHARPLIGHT_ERROR_MODEL_UNSUPPORTED): its audio comes here, on the calling thread between the on_text calls, and the call returns once
+       it is complete. Mono at the voice's rate (24 kHz). NULL = text only. Gets user_data. */
+    sharplight_audio_callback on_audio;
+    const char *voice; /* with on_audio: one of the model's voices (MiniCPM-o: "default" or a saved voice; Qwen2.5-Omni: "Chelsie", "Ethan"); NULL = its default */
 } sharplight_chat_request;
 
 #define SHARPLIGHT_CHAT_REQUEST_INIT                                                                                                     \
     { (uint32_t)sizeof(sharplight_chat_request), 0, NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 1.0f, 1.0f, 0, 0.0f, 1.0f, 0,                \
-      (uint32_t)sizeof(sharplight_chat_message), NULL, 0, 0, 0, NULL, NULL, 0.0f, 0.0f, NULL, 0 }
+      (uint32_t)sizeof(sharplight_chat_message), NULL, 0, 0, 0, NULL, NULL, 0.0f, 0.0f, NULL, 0, NULL, NULL }
 
 typedef int32_t sharplight_finish_reason;
 enum {
@@ -660,7 +708,7 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_chat(sharpligh
  * Prefills the prompt prefix that requests starting with these messages share (e.g. the system message, with the schema's instruction)
  * into the prefix cache, without an answer. Later sharplight_model_chat() calls whose messages start with the same ones, with the same
  * json_schema and flags, reuse it (their cached_tokens). The messages are those before the first user message (or ending with an
- * assistant message); sampling fields, max_tokens and on_text are ignored. The schema's grammar is compiled too.
+ * assistant message); sampling fields, max_tokens, on_text, on_audio and voice are ignored. The schema's grammar is compiled too.
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_warm_up(sharplight_model *model, const sharplight_chat_request *prefix,
                                                                           sharplight_chat_result **result, char **error);
@@ -810,6 +858,83 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_live_transcription_p
  * live transcriptions (their handles become stale).
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_live_transcription_finish(sharplight_live_transcription *live, char **error);
+
+/* ---- Speech conversations (docs/c-api.md, "Speech conversations") -------------------------------------------------------- */
+
+/* A spoken conversation (#1500): the user's audio pushed as it arrives, the model's spoken reply and its text coming back. Opaque. */
+typedef struct sharplight_speech_conversation sharplight_speech_conversation;
+
+/*
+ * Receives a piece of the text the model speaks (with its leading space when it starts a word), `time_ms` from the start of the
+ * conversation. Called on an engine thread like the conversation's on_audio, one call at a time and in order (a chunk's text pieces before
+ * its audio), never after sharplight_speech_conversation_finish() returned. Return quickly. It may call sharplight_cancellation_cancel() and
+ * the functions callbacks may call (see the top of this header), not sharplight_speech_conversation_push().
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_conversation_text_callback)(void *user_data, const char *text, double time_ms);
+
+/* Flags of sharplight_speech_conversation_options. */
+enum {
+    SHARPLIGHT_CONVERSATION_SEED = 1u,            /* `seed` is set: sampling is reproducible */
+    SHARPLIGHT_CONVERSATION_SAMPLING = 2u,        /* the audio_* / text_* sampling fields are set; else the model's own settings */
+    SHARPLIGHT_CONVERSATION_NO_LISTEN_AFTER = 4u  /* stop when the input ends (listen_after_ms must be 0) */
+};
+
+/* Options of sharplight_speech_conversation_start(). Initialize with SHARPLIGHT_SPEECH_CONVERSATION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_speech_conversation_options {
+    uint32_t struct_size; /* sizeof(sharplight_speech_conversation_options) */
+    uint32_t flags;       /* SHARPLIGHT_CONVERSATION_* */
+    const char *voice;    /* one of the model's voices (Qwen2.5-Omni: "Chelsie", "Ethan"); NULL = its default; one-voice models ignore it */
+    sharplight_cancellation *cancellation;         /* NULL = not cancellable */
+    sharplight_conversation_text_callback on_text; /* the model's text; NULL = none */
+    sharplight_audio_callback on_audio;            /* the model's audio (start_ms from the start of the conversation); NULL = none */
+    void *user_data;                               /* passed to on_text and on_audio (one of them is required) */
+    uint64_t seed;                                 /* with SHARPLIGHT_CONVERSATION_SEED */
+    /* How long a full-duplex model (Moshi) keeps listening to silence after the input ended, for its reply, up to 600000; 0 = 5000.
+       Turn-based models (chat models) answer after the input anyway. */
+    uint32_t listen_after_ms;
+    uint32_t chunk_frames; /* full-duplex models: codec frames per audio chunk (Moshi: 80 ms each), 1..1000; 0 = 4 */
+    /* With SHARPLIGHT_CONVERSATION_SAMPLING: selection of the audio codes and of the text tokens (temperature 0 = greedy; top_k 0 and
+       top_p 0 / 1 = off). Without it the model's own settings apply (Moshi: audio 0.8 / top-k 250, text 0.7 / top-k 25; chat models
+       answer greedily). */
+    float audio_temperature;
+    int32_t audio_top_k;
+    float audio_top_p;
+    float text_temperature;
+    int32_t text_top_k;
+    float text_top_p;
+} sharplight_speech_conversation_options;
+
+#define SHARPLIGHT_SPEECH_CONVERSATION_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_speech_conversation_options), 0, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0, 0.0f, 0.0f, 0, 0.0f }
+
+/*
+ * Starts a spoken conversation on a loaded model: a speech-to-speech model (created with task "speech-to-speech": Moshi, full-duplex — it
+ * listens and speaks at once, every 80 ms of input yields 80 ms of reply, silence included) or a chat model that hears recordings and speaks
+ * in its own voice (Qwen2.5-Omni, MiniCPM-o with their speech models; turn-based — the pushed audio is one user turn, the reply follows once
+ * the input is finished). SHARPLIGHT_ERROR_INVALID_STATE when the model is not loaded or holds a conversation already,
+ * SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model. Holds the model (an unload gives it its drain time, then stops it). Every
+ * successful start needs a sharplight_speech_conversation_finish().
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_speech_conversation_start(sharplight_model *model,
+                                                                                     const sharplight_speech_conversation_options *options,
+                                                                                     sharplight_speech_conversation **conversation, char **error);
+
+/*
+ * Pushes the user's audio: `frames` frames of `channels` interleaved float samples (-1..1) at `sample_rate` Hz (copied; any rate and channel
+ * count, converted to the model's). Returns at once. Push from one thread, or keep the order yourself. Once the conversation has failed or
+ * was cancelled, returns its error.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_speech_conversation_push(sharplight_speech_conversation *conversation,
+                                                                                    const float *samples, size_t frames,
+                                                                                    uint32_t sample_rate, uint32_t channels, char **error);
+
+/*
+ * Ends the input, waits until the model's reply is delivered (a full-duplex model also listens for listen_after_ms) and releases the
+ * conversation, also when it fails: the handle is stale afterwards. To stop at once, cancel the options' cancellation first (the result
+ * is then SHARPLIGHT_ERROR_CANCELLED); SHARPLIGHT_ERROR_INVALID_STATE when the model was unloaded meanwhile. NULL is allowed. Destroying
+ * the engine stops and releases its conversations.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_speech_conversation_finish(sharplight_speech_conversation *conversation, char **error);
 
 /* ---- Generation progress (docs/c-api.md, "Generation progress") ----------------------------------------------------------- */
 
@@ -1353,24 +1478,6 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_text(
                                                                                 sharplight_classification_result **result, char **error);
 
 /* ---- Speech synthesis (docs/c-api.md, "Speech synthesis") --------------------------------------------------------------- */
-
-/* One piece of synthesized audio; valid during the callback only. */
-typedef struct sharplight_audio_chunk {
-    uint32_t struct_size;
-    uint32_t channels;
-    size_t frames;        /* frames of `channels` interleaved float samples (-1..1) */
-    double start_ms;      /* from the start of the speech */
-    const float *samples;
-    uint32_t sample_rate;
-    uint32_t reserved;
-} sharplight_audio_chunk;
-
-/*
- * Receives the audio of a synthesis as it is generated (the concatenation equals the result's audio). Called on the thread that called
- * sharplight_model_synthesize_speech(), one call at a time, never after it returned. It may call sharplight_cancellation_cancel() and the
- * functions callbacks may call (see the top of this header).
- */
-typedef void(SHARPLIGHT_CALL *sharplight_audio_callback)(void *user_data, const sharplight_audio_chunk *chunk);
 
 /* Flags of sharplight_speech_options. */
 enum {

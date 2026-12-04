@@ -33,4 +33,6 @@ internal unsafe struct NativeChatRequest
     public float FrequencyPenalty;
     public NativeLogitBias* LogitBias;
     public nuint LogitBiasCount;
+    public delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> OnAudio;
+    public byte* Voice;
 }

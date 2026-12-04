@@ -552,8 +552,21 @@ KV of prompt prefixes it computed before (`cached_tokens`).
   part carries the encoded file (`data` / `data_size`: PNG, JPEG, WebP, ...; `format` an optional MIME type) and needs a vision model
   loaded with its `projector`; an audio part carries an encoded file (WAV; other formats need a decoder the native library does not
   have) or decoded float samples (`samples`, `frames`, `channels`, `sample_rate`) and needs an audio model (Qwen2.5-Omni, MiniCPM-o
-  with its audio projector, ...). The bytes are copied during the call. A picture the decoder cannot read is an error. Video parts
-  are not in the C API yet.
+  with its audio projector, ...). The bytes are copied during the call. A picture the decoder cannot read is an error.
+- **Video** (#1500): a `SHARPLIGHT_PART_VIDEO` part's `data` points to a `sharplight_chat_video` (`SHARPLIGHT_CHAT_VIDEO_INIT`): decoded
+  frames (`sharplight_image`, any `SHARPLIGHT_PIXEL_*` format, all of one size, in display order) and their `frames_per_second`, sampled
+  as the model expects them (Qwen2.5-VL / Omni: 2 frames per second; the frames' rate gives their timestamps). The native library has no
+  video decoder (no FFmpeg): decode files in the host. The part's `samples` / `frames` / `channels` / `sample_rate` may carry the
+  video's audio track, which models that take audio in video (Qwen2.5-Omni) hear interleaved with the frames;
+  `SHARPLIGHT_VIDEO_NO_AUDIO` drops it. A model whose vision tower takes no video refuses the part (`INVALID_ARGUMENT`).
+- **Spoken answers** (#1500): with `on_audio` set, the answer is spoken in the chat model's own voice (`ChatSpokenAnswer`, as the HTTP
+  API's `"modalities": ["text", "audio"]` without `audio.model`): mono float chunks at the voice's rate (24 kHz) come to `on_audio`
+  (`sharplight_audio_chunk`, `start_ms` from the start of the answer) on the calling thread, between the `on_text` calls, and the call
+  returns once the audio is complete. `voice` picks one of the model's voices (MiniCPM-o: `default` or a saved voice; Qwen2.5-Omni:
+  `Chelsie`, `Ethan`; an unknown one is `INVALID_ARGUMENT`), NULL its default. A model has a voice when its speech models lie beside
+  it: through the C API that is a MiniCPM-o 4.5 GGUF with the Hub repo's `tts/` and `token2wav-gguf/` folders (or MiniCPM-o 2.6's
+  `tts/` folder); `.slm` packages carry no voice yet (#1503). Other models fail with `MODEL_UNSUPPORTED`. A cancellation also stops
+  the speech of a complete text (`CANCELLED`); a failed speech after a complete text is `INTERNAL`.
 - **Tool calling** (#1492): `tools` (`sharplight_tool`: `name`, `description`, `parameters` as a JSON schema object,
   `SHARPLIGHT_TOOL_STRICT`) are offered through the chat template; `tool_choice` is `AUTO` (default), `NONE`, `REQUIRED` or `FUNCTION`
   (`tool_choice_function`). Forced calls (and strict tools) are enforced by constrained decoding, so even a small model produces a
@@ -588,6 +601,7 @@ KV of prompt prefixes it computed before (`cached_tokens`).
 
 `sharplight_model_warm_up(model, prefix, &result, &error)` prefills the prompt prefix that requests starting with `prefix`'s messages
 share into the prefix cache, without an answer: typically the system message, with the schema's instruction when `json_schema` is set.
+`on_audio` and `voice` are ignored (a spoken answer's prompt differs: its template variables and the voice's system prompt).
 The prefix is everything the template renders before the text of a following user message (its turn header included), so later
 `sharplight_model_chat` calls with the same leading messages, `json_schema` and flags find it cached (`cached_tokens`). The schema's
 grammar is compiled too. The result has `prompt_tokens` (prefilled), `cached_tokens` (found already) and `prefill_ms`; `text` is "".
@@ -693,6 +707,44 @@ Measured by the smoke test on the Mac mini (M6, CPU): canary-180m-flash Q8_0 on 
 its first final text ("And so") 2 s into the recording, 8 of 10 final texts while the audio still runs and the last 120 ms after the
 finish; the transcript has the whole-file transcription's words (one comma less). Pushes took at most 2 ms.
 
+## Speech conversations
+
+A spoken conversation (#1500, `ISpeechConversation`): the user's audio pushed as it arrives, the model's spoken reply and the text it
+says coming back, as on the HTTP server's `/v1/audio/conversation` WebSocket.
+
+```c
+sharplight_speech_conversation_options options = SHARPLIGHT_SPEECH_CONVERSATION_OPTIONS_INIT;
+options.on_audio = on_audio;  /* (user_data, const sharplight_audio_chunk *): the model's voice */
+options.on_text = on_text;    /* (user_data, const char *piece, double time_ms): what it says */
+sharplight_speech_conversation *conversation;
+sharplight_speech_conversation_start(model, &options, &conversation, &error);
+while (microphone_running)    /* any rate and channel count, interleaved floats */
+    sharplight_speech_conversation_push(conversation, samples, frames, 48000, 2, &error);
+sharplight_speech_conversation_finish(conversation, &error); /* the reply is delivered, then the handle is released */
+```
+
+- **Models**: a `speech-to-speech` model (Kyutai's Moshi) is full-duplex: it listens and speaks at once on one timeline, every 80 ms of
+  input yields 80 ms of model audio (silence included) in chunks of `chunk_frames` codec frames (default 4 = 320 ms), and after the input
+  ends it listens to `listen_after_ms` (default 5000; `SHARPLIGHT_CONVERSATION_NO_LISTEN_AFTER` = none) of silence for its reply. A
+  loaded chat model that hears recordings and speaks in its own voice (Qwen2.5-Omni, MiniCPM-o with their speech models; see "Chat
+  requests", spoken answers) holds a turn-based conversation (`ChatSpeechConversation`): the pushed audio is one user turn, the reply
+  starts once the input is finished, its times count from the end of the input. Any other model is `MODEL_UNSUPPORTED`.
+- **Sampling**: without `SHARPLIGHT_CONVERSATION_SAMPLING` the model's own settings apply (Moshi: audio temperature 0.8 / top-k 250,
+  text 0.7 / top-k 25; chat models answer greedily), with `SHARPLIGHT_CONVERSATION_SEED` reproducibly. With the flag, `audio_*` and
+  `text_*` select the codes and the text tokens (temperature 0 = greedy, which full-duplex models answer badly). `voice` picks one of a
+  model's voices (Qwen2.5-Omni: `Chelsie`, `Ethan`); one-voice models ignore it.
+- **Callbacks** come on an engine thread, one at a time and in order (a chunk's text pieces before its audio), from the start until
+  `sharplight_speech_conversation_finish` returns, never after. Return quickly. They may call `sharplight_cancellation_cancel`, not push.
+  At least one of `on_text` / `on_audio` is required.
+- **Push, finish, one at a time, unload**: as for live transcriptions. Push copies and returns at once; finish ends the input, waits
+  for the reply (and the listening time) and releases the handle, returning the conversation's error (`CANCELLED` after the
+  cancellation, `INVALID_STATE` when the model was unloaded meanwhile). To stop at once, cancel first, then finish. A model holds one
+  conversation at a time (a second start is `INVALID_STATE`); chat requests on a speaking chat model run beside it.
+  `sharplight_model_unload` gives a conversation its `drain_ms`, then stops it; destroying the engine stops and releases its conversations.
+
+Measured by the smoke test on fedora-blackwell (Ryzen 9 9950X, CPU): tiny-moshi (random weights, converted to `.slm`) answering jfk.wav
+(11 s) pushed in 80 ms pieces: 38 audio chunks, 12 s of reply (the input plus 1 s of listening), 150 text pieces in 4.4 s.
+
 ## Tasks
 
 What the engine does, and how a C host reaches it (#1485). `sharplight_model_options.task` takes every task kind of the engine
@@ -703,7 +755,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 
 | Task (`task`) | .NET client | C API | State |
 | --- | --- | --- | --- |
-| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | done (#1492: images / audio parts, tools, stop strings, penalties, logit bias); spoken answers (`ChatSpokenAnswer`) and video parts: #1500 |
+| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | done (#1492: images / audio parts, tools, stop strings, penalties, logit bias; #1500: video parts, spoken answers via `on_audio`); voices from `.slm`: #1503 |
 | `speech-recognition` | `ISpeechRecognizer` | `sharplight_model_transcribe`, `sharplight_live_transcription_*` | done |
 | `text-embedding` | `ITextEmbedder` | `sharplight_model_embed` | done |
 | `text-reranking` | `ITextReranker` | `sharplight_model_rerank` | done |
@@ -719,7 +771,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `entity-extraction` | `IEntityExtractor` | `sharplight_model_extract_entities` | done |
 | `span-scoring` | `ISpanScorer` | `sharplight_model_score_spans` | done; prompts with images, typed decisions: #1497 |
 | `time-series` | `ITimeSeriesForecaster` | `sharplight_model_forecast` | done |
-| `speech-to-speech` | `ISpeechConversation` | loads | #1500 |
+| `speech-to-speech` | `ISpeechConversation` | `sharplight_speech_conversation_*` (also on speaking chat models) | done (#1500) |
 
 All task functions block until their result is complete, hold the model for the call (an unload waits `drain_ms` for it, then cuts
 it off with `INVALID_STATE`), may be called from any number of threads at once (as the HTTP server calls the clients), take a

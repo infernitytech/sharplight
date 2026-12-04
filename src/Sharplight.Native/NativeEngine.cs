@@ -39,6 +39,7 @@ internal sealed class NativeEngine : IDisposable
     private readonly ConcurrentDictionary<nint, bool> _models = new();
     /// <summary>The handles of the engine's live transcriptions (#959).</summary>
     private readonly ConcurrentDictionary<nint, bool> _live = new();
+    private readonly ConcurrentDictionary<nint, bool> _conversations = new();
     /// <summary>Cancels every load and preparation when the engine is destroyed.</summary>
     private readonly CancellationTokenSource _closing = new();
     private readonly DeviceUse _deviceUse;
@@ -362,6 +363,12 @@ internal sealed class NativeEngine : IDisposable
                 live.Abort(new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the live transcription."));
             }
 
+            if (Volatile.Read(ref model.Conversation) is { } conversation)
+            {
+                conversation.WaitForEnd(drain);
+                conversation.Abort(new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the speech conversation."));
+            }
+
             try
             {
                 Manager.UnregisterAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
@@ -427,6 +434,75 @@ internal sealed class NativeEngine : IDisposable
 
         return NativeLiveTranscription.Start(model, lease, recognizer, options, stop, cancellationToken, callback, userData);
     }
+
+    /// <summary>
+    /// Starts a speech conversation (#1500) on a loaded speech-to-speech model, or on a loaded chat model that hears recordings and speaks in its own voice
+    /// (<see cref="Llm.Serving.Chat.ChatSpeechConversation"/>), holding a lease on it until the run ends.
+    /// </summary>
+    public unsafe NativeSpeechConversation StartConversation(NativeModel model, SpeechConversationOptions options, CancellationToken cancellationToken,
+        delegate* unmanaged[Cdecl]<void*, byte*, double, void> onText, delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData)
+    {
+        var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        ModelLease lease;
+        ISpeechConversation client;
+        try
+        {
+            (lease, client) = AcquireConversation(model, stop.Token);
+        }
+        catch
+        {
+            stop.Dispose();
+            throw;
+        }
+
+        return NativeSpeechConversation.Start(model, lease, client, options, stop, cancellationToken, onText, onAudio, userData);
+    }
+
+    /// <summary>A lease on a loaded model and its conversation client: a speech-to-speech model's, or a speaking chat model's.</summary>
+    private (ModelLease Lease, ISpeechConversation Client) AcquireConversation(NativeModel model, CancellationToken cancellationToken)
+    {
+        if (model.Options.Kind != HostedModelKind.Chat)
+        {
+            return AcquireClient<ISpeechConversation>(model, Models.ModelKinds.SpeechToSpeech, cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        ModelLease lease;
+        lock (model.Gate)
+        {
+            var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
+            if (state != ModelState.Loaded)
+            {
+                throw new NativeApiException(NativeStatus.InvalidState,
+                    $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
+            }
+
+            lease = Manager.Host.AcquireAsync(model.Name, HostedModelKind.Chat, cancellationToken).GetAwaiter().GetResult();
+        }
+
+        try
+        {
+            if (lease.Model is not IChatModel chat || !Llm.Serving.Chat.ChatSpeechConversation.Supports(chat.Service))
+            {
+                throw new NativeApiException(NativeStatus.ModelUnsupported,
+                    "The chat model cannot hold a spoken conversation: it needs audio input and a voice of its own (Qwen2.5-Omni, MiniCPM-o with their speech models), "
+                    + "or create a speech-to-speech model (task \"speech-to-speech\", e.g. Moshi).");
+            }
+
+            return (lease, Llm.Serving.Chat.ChatSpeechConversation.For(chat.Service));
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Remembers a speech conversation handle, which the engine's disposal ends.</summary>
+    public void TrackConversation(nint conversation) => _conversations[conversation] = true;
+
+    /// <summary>Forgets a finished speech conversation handle.</summary>
+    public void ForgetConversation(nint conversation) => _conversations.TryRemove(conversation, out _);
 
     /// <summary>
     /// Transcribes a whole recording on a loaded speech recognition model (#982), holding a lease on it for the call. Whole-recording transcriptions of one model
@@ -626,6 +702,19 @@ internal sealed class NativeEngine : IDisposable
             {
                 NativeHandles.LiveTranscriptions.Remove(handle)
                     .Abort(new NativeApiException(NativeStatus.InvalidState, "The engine was destroyed during the live transcription."));
+            }
+            catch (NativeApiException)
+            {
+                // Finished meanwhile.
+            }
+        }
+
+        foreach (var handle in _conversations.Keys)
+        {
+            try
+            {
+                NativeHandles.SpeechConversations.Remove(handle)
+                    .Abort(new NativeApiException(NativeStatus.InvalidState, "The engine was destroyed during the speech conversation."));
             }
             catch (NativeApiException)
             {

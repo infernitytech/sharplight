@@ -11,6 +11,8 @@ internal static class NativeHandles
 
     public static HandleTable<NativeLiveTranscription> LiveTranscriptions { get; } = new("live transcription");
 
+    public static HandleTable<NativeSpeechConversation> SpeechConversations { get; } = new("speech conversation");
+
     public static HandleTable<CancellationTokenSource> Cancellations { get; } = new("cancellation");
 
     /// <summary>A new handle: multiples of 16 look like aligned pointers to the host's tools.</summary>
