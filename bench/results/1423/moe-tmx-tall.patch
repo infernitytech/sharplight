@@ -1,0 +1,338 @@
+diff --git a/src/Sharplight.Shaders/DiagnosticSwitches.cs b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+index 733faa583..920f06cd7 100644
+--- a/src/Sharplight.Shaders/DiagnosticSwitches.cs
++++ b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+@@ -1461,6 +1461,18 @@ internal static class DiagnosticSwitches
+     /// </summary>
+     public static bool MoeSortedStoreCm { get; } = IsNotZero("SHARPLIGHT_MOE_SORTED_STORE_CM");
+ 
++    /// <summary>
++    /// True (<c>SHARPLIGHT_MOE_TMX=1</c>) lets the tensor operation of Metal's <c>moe_gemm_cm</c> read the expert-sorted f16 rows from
++    /// device memory (<c>MOE_TMX</c>, as gemm_sg's form 2) instead of staging them in threadgroup memory (#1423).
++    /// </summary>
++    public static bool MoeTensorOpsDeviceX { get; } = ReadBool("SHARPLIGHT_MOE_TMX") ?? false;
++
++    /// <summary>
++    /// Items per expert (on average) from which Metal's tensor-op <c>moe_gemm_cm</c> runs 128-item tiles (128 x 64 on 4 SIMD-groups;
++    /// <c>SHARPLIGHT_MOE_TM_TALL=n</c>, 0 = off: 64-item tiles at most; #1423).
++    /// </summary>
++    public static int MoeTensorOpsTallItems { get; } = ReadInt("SHARPLIGHT_MOE_TM_TALL") ?? 0;
++
+     /// <summary>
+     /// False (<c>SHARPLIGHT_MOE_TOKEN_ROWS=0</c>) gathers the expert-sorted f16 rows of the gate / up GEMM's activations for the
+     /// hand-written grouped GEMM instead of letting it read its items' token rows from the f16 copy another GEMM (the router) reads.
+diff --git a/src/Sharplight.Shaders/Kernels/moe.slang b/src/Sharplight.Shaders/Kernels/moe.slang
+index b9ad39cf8..603912a15 100644
+--- a/src/Sharplight.Shaders/Kernels/moe.slang
++++ b/src/Sharplight.Shaders/Kernels/moe.slang
+@@ -452,6 +452,14 @@ typealias Acc8 = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.Mat
+ #undef MOE_LAYOUT
+ #define MOE_LAYOUT 0
+ #endif
++// MOE_TMX (MOE_TM over expert-sorted f16 rows, #1423): the tensor operation reads each K step's A operand (the tile's rows of x) from
++// device memory, as gemm_sg's GEMM_TM 2; only the weights are staged.
++#ifndef MOE_TMX
++#define MOE_TMX 0
++#endif
++#if MOE_TMX && !(MOE_TM && X_F16)
++#error "MOE_TMX reads expert-sorted f16 rows (X_F16) on the tensor operations (MOE_TM)"
++#endif
+ #if MOE_LAYOUT == 2
+ #define GA_SIZE (GBM * GBK)
+ #define GB_SIZE (GBN * GBK)
+@@ -468,7 +476,9 @@ typealias Acc8 = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.Mat
+ #else
+ #error "MOE_LAYOUT is 0 or 2"
+ #endif
++#if !MOE_TMX
+ groupshared half gA[2 * GA_SIZE];
++#endif
+ groupshared half gB[2 * GB_SIZE];
+ // 8 packed halves into a half array at `index`.
+ #define PUT8H(arr, index, v) \
+@@ -503,29 +513,85 @@ groupshared float gRowInverse[GBM];
+ // Template arguments of the prelude calls: GBM, GBO, GBK, GAS and the SIMD-group count (string literals: keep them in step).
+ // MTM_STEP2 / MTM_COORD serve the dual form and the epilogue stores (#1141).
+ #if GBM == 32 && GBO == 128 && GTHREADS == 128
++#if MOE_TMX
++#define MTM_STEPX "sl_moe_tmx_step<32, 128, 32, 40, 4>($0, $1, $2, &(*($3))[0] + $4, *($5))"
++#define MTM_STORE "sl_moe_tm_store<32, 128, 32, 40, 4, sl_moe_tm_dx>($0, $1, &(*($2))[0], $3, $4)"
++#define MTM_STORE_RS "sl_moe_tm_store_rs<32, 128, 32, 40, 4, sl_moe_tm_dx>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
++#define MTM_COORD "sl_moe_tm_coord<32, 128, 32, 40, 4, sl_moe_tm_dx>($0)"
++#else
+ #define MTM_STEP "sl_moe_tm_step<32, 128, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
+-#define MTM_STORE "sl_moe_tm_store<32, 128, 32, 40, 4>($0, $1, &(*($2))[0], $3, $4)"
+-#define MTM_STORE_RS "sl_moe_tm_store_rs<32, 128, 32, 40, 4>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
+-#define MTM_COORD "sl_moe_tm_coord<32, 128, 32, 40, 4>($0)"
++#define MTM_STORE "sl_moe_tm_store<32, 128, 32, 40, 4, sl_moe_tm_tile>($0, $1, &(*($2))[0], $3, $4)"
++#define MTM_STORE_RS "sl_moe_tm_store_rs<32, 128, 32, 40, 4, sl_moe_tm_tile>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
++#define MTM_COORD "sl_moe_tm_coord<32, 128, 32, 40, 4, sl_moe_tm_tile>($0)"
++#endif
+ #elif GBM == 64 && GBO == 128 && GTHREADS == 128
++#if MOE_TMX
++#define MTM_STEPX "sl_moe_tmx_step<64, 128, 32, 40, 4>($0, $1, $2, &(*($3))[0] + $4, *($5))"
++#define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 4, sl_moe_tm_dx>($0, $1, &(*($2))[0], $3, $4)"
++#define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 4, sl_moe_tm_dx>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
++#define MTM_COORD "sl_moe_tm_coord<64, 128, 32, 40, 4, sl_moe_tm_dx>($0)"
++#else
+ #define MTM_STEP "sl_moe_tm_step<64, 128, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
+-#define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 4>($0, $1, &(*($2))[0], $3, $4)"
+-#define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 4>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
+-#define MTM_COORD "sl_moe_tm_coord<64, 128, 32, 40, 4>($0)"
++#define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 4, sl_moe_tm_tile>($0, $1, &(*($2))[0], $3, $4)"
++#define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 4, sl_moe_tm_tile>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
++#define MTM_COORD "sl_moe_tm_coord<64, 128, 32, 40, 4, sl_moe_tm_tile>($0)"
++#endif
+ #elif GBM == 64 && GBO == 128 && GTHREADS == 256
++#if MOE_TMX
++#define MTM_STEPX "sl_moe_tmx_step<64, 128, 32, 40, 8>($0, $1, $2, &(*($3))[0] + $4, *($5))"
++#define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 8, sl_moe_tm_dx>($0, $1, &(*($2))[0], $3, $4)"
++#define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 8, sl_moe_tm_dx>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
++#define MTM_COORD "sl_moe_tm_coord<64, 128, 32, 40, 8, sl_moe_tm_dx>($0)"
++#else
+ #define MTM_STEP "sl_moe_tm_step<64, 128, 32, 40, 8>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
+-#define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 8>($0, $1, &(*($2))[0], $3, $4)"
+-#define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 8>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
+-#define MTM_COORD "sl_moe_tm_coord<64, 128, 32, 40, 8>($0)"
++#define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 8, sl_moe_tm_tile>($0, $1, &(*($2))[0], $3, $4)"
++#define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 8, sl_moe_tm_tile>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
++#define MTM_COORD "sl_moe_tm_coord<64, 128, 32, 40, 8, sl_moe_tm_tile>($0)"
++#endif
+ #elif GBM == 32 && GBO == 64 && GTHREADS == 128
++#if MOE_TMX
++#define MTM_STEPX2 "sl_moe_tmx_step2<32, 64, 32, 40, 4>($0, $1, $2, &(*($3))[0] + $4, *($5), *($6))"
++#define MTM_COORD "sl_moe_tm_coord<32, 64, 32, 40, 4, sl_moe_tm_dx>($0)"
++#else
+ #define MTM_STEP2 "sl_moe_tm_step2<32, 64, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4), *($5))"
+-#define MTM_COORD "sl_moe_tm_coord<32, 64, 32, 40, 4>($0)"
++#define MTM_COORD "sl_moe_tm_coord<32, 64, 32, 40, 4, sl_moe_tm_tile>($0)"
++#endif
+ #elif GBM == 64 && GBO == 64 && GTHREADS == 128
++#if MOE_TMX
++#define MTM_STEPX2 "sl_moe_tmx_step2<64, 64, 32, 40, 4>($0, $1, $2, &(*($3))[0] + $4, *($5), *($6))"
++#define MTM_COORD "sl_moe_tm_coord<64, 64, 32, 40, 4, sl_moe_tm_dx>($0)"
++#else
+ #define MTM_STEP2 "sl_moe_tm_step2<64, 64, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4), *($5))"
+-#define MTM_COORD "sl_moe_tm_coord<64, 64, 32, 40, 4>($0)"
++#define MTM_COORD "sl_moe_tm_coord<64, 64, 32, 40, 4, sl_moe_tm_tile>($0)"
++#endif
+ #elif GBM == 64 && GBO == 64 && GTHREADS == 256
++#if MOE_TMX
++#define MTM_STEPX2 "sl_moe_tmx_step2<64, 64, 32, 40, 8>($0, $1, $2, &(*($3))[0] + $4, *($5), *($6))"
++#define MTM_COORD "sl_moe_tm_coord<64, 64, 32, 40, 8, sl_moe_tm_dx>($0)"
++#else
+ #define MTM_STEP2 "sl_moe_tm_step2<64, 64, 32, 40, 8>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4), *($5))"
+-#define MTM_COORD "sl_moe_tm_coord<64, 64, 32, 40, 8>($0)"
++#define MTM_COORD "sl_moe_tm_coord<64, 64, 32, 40, 8, sl_moe_tm_tile>($0)"
++#endif
++#elif GBM == 128 && GBO == 64 && GTHREADS == 128
++#if MOE_TMX
++#define MTM_STEPX "sl_moe_tmx_step<128, 64, 32, 40, 4>($0, $1, $2, &(*($3))[0] + $4, *($5))"
++#define MTM_STORE "sl_moe_tm_store<128, 64, 32, 40, 4, sl_moe_tm_dx>($0, $1, &(*($2))[0], $3, $4)"
++#define MTM_STORE_RS "sl_moe_tm_store_rs<128, 64, 32, 40, 4, sl_moe_tm_dx>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
++#define MTM_COORD "sl_moe_tm_coord<128, 64, 32, 40, 4, sl_moe_tm_dx>($0)"
++#else
++#define MTM_STEP "sl_moe_tm_step<128, 64, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
++#define MTM_STORE "sl_moe_tm_store<128, 64, 32, 40, 4, sl_moe_tm_tile>($0, $1, &(*($2))[0], $3, $4)"
++#define MTM_STORE_RS "sl_moe_tm_store_rs<128, 64, 32, 40, 4, sl_moe_tm_tile>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
++#define MTM_COORD "sl_moe_tm_coord<128, 64, 32, 40, 4, sl_moe_tm_tile>($0)"
++#endif
++#elif GBM == 128 && GBO == 32 && GTHREADS == 128
++#if MOE_TMX
++#define MTM_STEPX2 "sl_moe_tmx_step2<128, 32, 32, 40, 4>($0, $1, $2, &(*($3))[0] + $4, *($5), *($6))"
++#define MTM_COORD "sl_moe_tm_coord<128, 32, 32, 40, 4, sl_moe_tm_dx>($0)"
++#else
++#define MTM_STEP2 "sl_moe_tm_step2<128, 32, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4), *($5))"
++#define MTM_COORD "sl_moe_tm_coord<128, 32, 32, 40, 4, sl_moe_tm_tile>($0)"
++#endif
+ #else
+ #error "MOE_TM: no prelude arguments for this tile"
+ #endif
+@@ -536,6 +602,7 @@ template <int BM, int BN, int BK, int SG>
+ using sl_moe_tm_op = mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(BM, BN, BK, false, true, false,
+     mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate), metal::execution_simdgroups<SG>>;
+ typedef metal::tensor<threadgroup half, metal::dextents<int32_t, 2>, metal::tensor_inline> sl_moe_tm_tile;
++typedef metal::tensor<device half, metal::dextents<int32_t, 2>, metal::tensor_inline> sl_moe_tm_dx;
+ template <int BM, int BN, int BK, int S, int SG, typename A>
+ static inline void sl_moe_tm_step(threadgroup half* sA, threadgroup half* sB, thread A& acc)
+ {
+@@ -555,21 +622,40 @@ static inline void sl_moe_tm_step2(threadgroup half* sA, threadgroup half* sB, t
+     sl_moe_tm_step<BM, BN, BK, S, SG>(sA, sB, acc);
+     sl_moe_tm_step<BM, BN, BK, S, SG>(sA, sB + BN * S, acc2);
+ }
+-// Tile coordinates of a thread's destination element i: row << 16 | column, or ~0 for an element the thread does not hold.
+-template <int BM, int BN, int BK, int S, int SG>
++// MOE_TMX (#1423): the A operand straight from device memory (rows rows of x, row stride xs halves; rows past them read as zeros).
++template <int BM, int BN, int BK, int S, int SG, typename A>
++static inline void sl_moe_tmx_step(device half* x, int rows, int xs, threadgroup half* sB, thread A& acc)
++{
++    sl_moe_tm_op<BM, BN, BK, SG> mm;
++    auto tA = sl_moe_tm_dx(x, metal::dextents<int32_t, 2>(BK, rows), metal::array<int, 2>({1, xs}));
++    auto tB = sl_moe_tm_tile(sB, metal::dextents<int32_t, 2>(BK, BN), metal::array<int, 2>({1, S}));
++    auto c = mm.template get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
++    for (int i = 0; i < c.get_capacity(); i++) c[i] = acc[i];
++    mm.run(tA, tB, c);
++    for (int i = 0; i < c.get_capacity(); i++) acc[i] = c[i];
++}
++template <int BM, int BN, int BK, int S, int SG, typename A>
++static inline void sl_moe_tmx_step2(device half* x, int rows, int xs, threadgroup half* sB, thread A& acc, thread A& acc2)
++{
++    sl_moe_tmx_step<BM, BN, BK, S, SG>(x, rows, xs, sB, acc);
++    sl_moe_tmx_step<BM, BN, BK, S, SG>(x, rows, xs, sB + BN * S, acc2);
++}
++// Tile coordinates of a thread's destination element i: row << 16 | column, or ~0 for an element the thread does not hold. AT: the
++// A operand's tensor type (staged tile or device rows), which the destination's layout is declared for.
++template <int BM, int BN, int BK, int S, int SG, typename AT>
+ static inline uint sl_moe_tm_coord(int i)
+ {
+     sl_moe_tm_op<BM, BN, BK, SG> mm;
+-    auto c = mm.template get_destination_cooperative_tensor<sl_moe_tm_tile, sl_moe_tm_tile, float>();
++    auto c = mm.template get_destination_cooperative_tensor<AT, sl_moe_tm_tile, float>();
+     if (!c.is_valid_element(i)) return 0xFFFFFFFFu;
+     auto at = c.get_multidimensional_index(i);
+     return (uint(at[1]) << 16) | uint(at[0]);
+ }
+-template <int BM, int BN, int BK, int S, int SG, typename A>
++template <int BM, int BN, int BK, int S, int SG, typename AT, typename A>
+ static inline void sl_moe_tm_store_rs(thread A& acc, device float* y, threadgroup uint* items, threadgroup float* inverse, uint n0, uint N)
+ {
+     sl_moe_tm_op<BM, BN, BK, SG> mm;
+-    auto c = mm.template get_destination_cooperative_tensor<sl_moe_tm_tile, sl_moe_tm_tile, float>();
++    auto c = mm.template get_destination_cooperative_tensor<AT, sl_moe_tm_tile, float>();
+     for (int i = 0; i < c.get_capacity(); i++)
+     {
+         if (!c.is_valid_element(i)) continue;
+@@ -579,13 +665,25 @@ static inline void sl_moe_tm_store_rs(thread A& acc, device float* y, threadgrou
+         if (item != 0xFFFFFFFFu && n < N) y[ulong(item) * N + n] = inverse ? acc[i] * inverse[r] : acc[i];
+     }
+ }
+-template <int BM, int BN, int BK, int S, int SG, typename A>
++template <int BM, int BN, int BK, int S, int SG, typename AT, typename A>
+ static inline void sl_moe_tm_store(thread A& acc, device float* y, threadgroup uint* items, uint n0, uint N)
+ {
+-    sl_moe_tm_store_rs<BM, BN, BK, S, SG>(acc, y, items, (threadgroup float*)nullptr, n0, N);
++    sl_moe_tm_store_rs<BM, BN, BK, S, SG, AT>(acc, y, items, (threadgroup float*)nullptr, n0, N);
+ }
+ )"
+-#if !DUAL
++#if MOE_TMX && !DUAL
++// acc += x (rows rows of 32 halves, row stride xs, from device memory) x gB[bo..] (GBN rows x 32)^T.
++void moe_tmx_step<let NB : int>(half* x, int rows, int xs, __constref groupshared half[NB] b, uint bo, inout float acc[MTM_CAP])
++{
++    __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_STEPX; }
++}
++#elif MOE_TMX
++// acc += x x (gB rows bo .. bo + GBO)^T, acc2 += x x (the next GBO rows)^T.
++void moe_tmx_step2<let NB : int>(half* x, int rows, int xs, __constref groupshared half[NB] b, uint bo, inout float acc[MTM_CAP], inout float acc2[MTM_CAP])
++{
++    __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_STEPX2; }
++}
++#elif !DUAL
+ // acc += gA[ao..] (GBM items x 32, row stride GAS) x gB[bo..] (GBN rows x 32)^T.
+ void moe_tm_step<let NA : int, let NB : int>(__constref groupshared half[NA] a, uint ao, __constref groupshared half[NB] b, uint bo, inout float acc[MTM_CAP])
+ {
+@@ -673,7 +771,9 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
+     uint4 xs[GA_PER_T];
+     uint4 ws[GB_PER_T];
+ 
+-#if X_F16
++#if MOE_TMX
++    #define FETCH_X(k0)
++#elif X_F16
+     #define FETCH_X(k0)                                                                                 \
+     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
+     {                                                                                                   \
+@@ -717,13 +817,19 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
+         if (N % GBN == 0 || n0 + r < N) ws[it] = load8h(wbase, n0 + r, (k0) / 8 + q);                   \
+     }
+ #endif
+-#if MOE_FRAG8
+-    #define STAGE(buf)                                                                                  \
++#if MOE_TMX
++    #define STAGE_A(buf)
++#elif MOE_FRAG8
++    #define STAGE_A(buf)                                                                                \
+     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
+     {                                                                                                   \
+         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
+         PUT8H(gA, (buf) * GA_SIZE + GIDX(r, q * 8), xs[it])                                             \
+-    }                                                                                                   \
++    }
++#endif
++#if MOE_FRAG8
++    #define STAGE(buf)                                                                                  \
++    STAGE_A(buf)                                                                                        \
+     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
+     {                                                                                                   \
+         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
+@@ -743,6 +849,9 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
+     }
+ #endif
+ 
++#if MOE_TMX
++    half* xrows = (half*)(uint64_t(p.x) + uint64_t(rowOff) * X_STRIDE * 2);
++#endif
+     FETCH(0u)
+     STAGE(0u)
+     GroupMemoryBarrierWithGroupSync();
+@@ -757,7 +866,11 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
+ #else
+         uint ba = cur * GBM * GAS, bb = cur * GBN * GAS;
+ #endif
+-#if MOE_TM && DUAL
++#if MOE_TMX && DUAL
++        moe_tmx_step2(xrows + k0, int(nrows), int(X_STRIDE), gB, bb, tacc, tacc2);
++#elif MOE_TMX
++        moe_tmx_step(xrows + k0, int(nrows), int(X_STRIDE), gB, bb, tacc);
++#elif MOE_TM && DUAL
+         moe_tm_step2(gA, ba, gB, bb, tacc, tacc2);
+ #elif MOE_TM
+         moe_tm_step(gA, ba, gB, bb, tacc);
+@@ -795,6 +908,7 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform
+     #undef FETCH
+     #undef FETCH_X
+     #undef STAGE
++    #undef STAGE_A
+ 
+ #if MOE_TM && (DUAL || defined(MOE_EPI1))
+     // The epilogue stores (#1141): each element by its tile coordinates, ranged rows unscaled before the group.
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.Moe.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.Moe.cs
+index 7bb6a0543..1a3057774 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.Moe.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.Moe.cs
+@@ -266,7 +266,8 @@ internal sealed partial class GraphLowerer
+     /// The 16x16 form (Vulkan / CUDA without gemm_cm2) runs 32 x 128 and 64 x 128.
+     /// </summary>
+     private (int WarpsM, int WarpsN, int FragM, int FragN) CoopMoeLayout(int tileRows)
+-        => TensorOpsMoe && tileRows == 64 ? (2, 4, 2, 2)
++        => TensorOpsMoe && tileRows == 128 ? (4, 1, 2, 4)
++            : TensorOpsMoe && tileRows == 64 ? (2, 4, 2, 2)
+             : SmallFragments && !TensorOpsMoe && tileRows == 64 ? (2, 2, 2, 2)
+             : (2, 2, tileRows / 32, 4);
+ 
+@@ -774,7 +775,8 @@ internal sealed partial class GraphLowerer
+         // 32 x 128 and 64 x 64 tiles on 4 SIMD-groups (CoopMoeLayout, SmallFragmentMoeTile; #892). Their tensor-op form (MOE_TM) has no
+         // shared output staging, so the 64-row tile's double-buffered tiles fit in 32 KiB; it runs on 8 SIMD-groups (64 x 128 as gemm_sg,
+         // a few % faster than the 32-row tile at OLMoE's 512 and 2048 rows on the M6; on 4 SIMD-groups it was slower; benchmarks §337).
+-        int[] coopTiles = gemm2 ? [32, 64, 128] : [32, 64];
++        bool tallTm = !gemm2 && coop && TensorOpsMoe && DiagnosticSwitches.MoeTensorOpsTallItems > 0;
++        int[] coopTiles = gemm2 || tallTm ? [32, 64, 128] : [32, 64];
+         // Few items per expert (batched decode): 16-row expert tiles on the expert-grouped skinny GEMM, which reads the weights
+         // at the matvec's bandwidth instead of through gemm_cm2's 32-row tiles.
+         // The hand-written grouped MXFP4 GEMM (CUDA, many rows per expert) takes over from the skinny GEMM at nativeMinItems.
+@@ -809,6 +811,7 @@ internal sealed partial class GraphLowerer
+             : isWide(b) ? wideTile
+             : nativeRows(b) ? NativeMoeTileRowsFor(items(b), E, Q4zMoe(w.Type))
+             : items(b) <= 24 * E ? 32
++            : tallTm ? items(b) <= DiagnosticSwitches.MoeTensorOpsTallItems * E ? 64 : 128
+             : !gemm2 || items(b) <= MoeTallTileMinItems * E ? 64 : 128;
+         Func<Bindings, uint> tiles = b => (uint)Math.Max(1, Math.Min(items(b), items(b) / tile(b) + E));
+         var scratchArg = new PointerArg(_moeScratch, 0);
+@@ -1346,6 +1349,7 @@ internal sealed partial class GraphLowerer
+                             ["FRAG_M"] = fragM.ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = fragN.ToString(CultureInfo.InvariantCulture),
+                             ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
+                             ["MOE_TM"] = TensorOpsMoe ? "1" : "0",
++                            ["MOE_TMX"] = TensorOpsMoe && formMacros.ContainsKey("X_F16") && DiagnosticSwitches.MoeTensorOpsDeviceX ? "1" : "0",
+                         };
+                         var kernel = cmSource is null ? Lib("moe.slang", "moe_gemm_cm", macros)
+                             : _compiler.Compile(cmDual ? "moe_dual.slang" : "moe_epi.slang", cmSource, "moe_gemm_cm", _opt.Target,
