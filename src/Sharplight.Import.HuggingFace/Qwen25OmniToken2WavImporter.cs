@@ -51,100 +51,91 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
             : throw new NotSupportedException($"{dir}: config.json has no token2wav_config.");
         var dit = t2w.TryGetProperty("dit_config", out var d) ? d : default;
         var big = t2w.TryGetProperty("bigvgan_config", out var g) ? g : default;
-        var checkpoint = SafetensorsCheckpoint.Open(dir, torch);
-        try
+        using var scope = new ImporterScope();
+        var checkpoint = scope.Own(SafetensorsCheckpoint.Open(dir, torch));
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        foreach (var (name, tensor) in checkpoint.Tensors)
         {
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            foreach (var (name, tensor) in checkpoint.Tensors)
+            string? canonical = name.StartsWith(DitPrefix, StringComparison.Ordinal) ? "dit." + name[DitPrefix.Length..]
+                : name.StartsWith(BigVganPrefix, StringComparison.Ordinal) ? "bigvgan." + name[BigVganPrefix.Length..]
+                : null;
+
+            // The rotary table is a buffer the release happens to store; the graph computes its own.
+            if (canonical is null || canonical.EndsWith(".inv_freq", StringComparison.Ordinal))
             {
-                string? canonical = name.StartsWith(DitPrefix, StringComparison.Ordinal) ? "dit." + name[DitPrefix.Length..]
-                    : name.StartsWith(BigVganPrefix, StringComparison.Ordinal) ? "bigvgan." + name[BigVganPrefix.Length..]
-                    : null;
-
-                // The rotary table is a buffer the release happens to store; the graph computes its own.
-                if (canonical is null || canonical.EndsWith(".inv_freq", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                var info = tensor.ToWeightInfo();
-                weights[canonical] = (info.Type == Tensors.DataType.F32 ? info : WeightValues.ToF32(info, name)).As(canonical);
+                continue;
             }
 
-            foreach (string required in new[] { "dit.proj_out.weight", "dit.text_embed.codec_embed.weight", "dit.input_embed.spk_encoder.fc.weight", "bigvgan.conv_pre.weight", "bigvgan.conv_post.weight" })
-            {
-                if (!weights.ContainsKey(required))
-                {
-                    throw new NotSupportedException($"{dir}: the checkpoint has no token2wav tensor for '{required}' (token2wav.* is missing: a thinker-only copy?).");
-                }
-            }
-
-            string a = Architecture + ".";
-            int hidden = dit.Int("hidden_size", dit.Int("dim", 1024));
-            int heads = dit.Int("num_attention_heads", dit.Int("heads", 16));
-            var md = new Dictionary<string, object>(StringComparer.Ordinal)
-            {
-                [CanonicalKeys.Architecture] = Architecture,
-                [CanonicalKeys.Name] = new DirectoryInfo(dir).Name + " token2wav",
-                [CanonicalKeys.SourceArchitecture] = "qwen2_5_omni",
-                [a + "dit.hidden_size"] = hidden,
-                [a + "dit.layers"] = dit.Int("num_hidden_layers", dit.Int("depth", 22)),
-                [a + "dit.heads"] = heads,
-                [a + "dit.head_dim"] = dit.Int("head_dim", hidden / heads),
-                [a + "dit.ff_mult"] = dit.Int("ff_mult", 2),
-                [a + "dit.block_size"] = dit.Int("block_size", 24),
-                [a + "dit.look_ahead_layers"] = Ints(dit, "look_ahead_layers", [10]),
-                [a + "dit.look_backward_layers"] = Ints(dit, "look_backward_layers", [0, 20]),
-                [a + "dit.repeats"] = dit.Int("repeats", 2),
-                [a + "dit.mel_dim"] = dit.Int("mel_dim", 80),
-                [a + "dit.rope_theta"] = RopeTheta(dit),
-                [a + "dit.max_frames"] = dit.Int("max_position_embeddings", 32768),
-                [a + "speaker.embedding"] = dit.Int("enc_dim", 128),
-                [a + "speaker.channels"] = Ints(dit, "enc_channels", [256, 256, 256, 256, 768]),
-                [a + "speaker.kernels"] = Ints(dit, "enc_kernel_sizes", [5, 3, 3, 3, 1]),
-                [a + "speaker.dilations"] = Ints(dit, "enc_dilations", [1, 2, 3, 4, 1]),
-                [a + "speaker.attention_channels"] = dit.Int("enc_attention_channels", 64),
-                [a + "speaker.res2net_scale"] = dit.Int("enc_res2net_scale", 2),
-                [a + "speaker.se_channels"] = dit.Int("enc_se_channels", 64),
-                [a + "bigvgan.mel_dim"] = big.Int("mel_dim", 80),
-                [a + "bigvgan.upsample_initial_channel"] = big.Int("upsample_initial_channel", 1536),
-                [a + "bigvgan.upsample_rates"] = Ints(big, "upsample_rates", [5, 3, 2, 2, 2, 2]),
-                [a + "bigvgan.upsample_kernel_sizes"] = Ints(big, "upsample_kernel_sizes", [11, 7, 4, 4, 4, 4]),
-                [a + "bigvgan.resblock_kernel_sizes"] = Ints(big, "resblock_kernel_sizes", [3, 7, 11]),
-                [a + "bigvgan.resblock_dilations"] = Dilations(big),
-                [a + "sample_rate"] = 24000,
-
-                // Qwen2_5OmniForConditionalGeneration.generate's token2wav call: DiT.sample's defaults.
-                [a + "flow.steps"] = 10,
-                [a + "flow.guidance"] = 0.5,
-                [a + "flow.sway"] = -1.0,
-            };
-
-            var attachments = ReadSpeakers(Path.Combine(dir, SpeakersFile), dit.Int("mel_dim", 80), torch);
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = Architecture,
-                Metadata = md,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = [checkpoint],
-                Path = path,
-            };
+            var info = tensor.ToWeightInfo();
+            weights[canonical] = (info.Type == Tensors.DataType.F32 ? info : WeightValues.ToF32(info, name)).As(canonical);
         }
-        catch
+
+        foreach (string required in new[] { "dit.proj_out.weight", "dit.text_embed.codec_embed.weight", "dit.input_embed.spk_encoder.fc.weight", "bigvgan.conv_pre.weight", "bigvgan.conv_post.weight" })
         {
-            checkpoint.Dispose();
-            throw;
+            if (!weights.ContainsKey(required))
+            {
+                throw new NotSupportedException($"{dir}: the checkpoint has no token2wav tensor for '{required}' (token2wav.* is missing: a thinker-only copy?).");
+            }
         }
+
+        string a = Architecture + ".";
+        int hidden = dit.Int("hidden_size", dit.Int("dim", 1024));
+        int heads = dit.Int("num_attention_heads", dit.Int("heads", 16));
+        var md = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [CanonicalKeys.Architecture] = Architecture,
+            [CanonicalKeys.Name] = new DirectoryInfo(dir).Name + " token2wav",
+            [CanonicalKeys.SourceArchitecture] = "qwen2_5_omni",
+            [a + "dit.hidden_size"] = hidden,
+            [a + "dit.layers"] = dit.Int("num_hidden_layers", dit.Int("depth", 22)),
+            [a + "dit.heads"] = heads,
+            [a + "dit.head_dim"] = dit.Int("head_dim", hidden / heads),
+            [a + "dit.ff_mult"] = dit.Int("ff_mult", 2),
+            [a + "dit.block_size"] = dit.Int("block_size", 24),
+            [a + "dit.look_ahead_layers"] = Ints(dit, "look_ahead_layers", [10]),
+            [a + "dit.look_backward_layers"] = Ints(dit, "look_backward_layers", [0, 20]),
+            [a + "dit.repeats"] = dit.Int("repeats", 2),
+            [a + "dit.mel_dim"] = dit.Int("mel_dim", 80),
+            [a + "dit.rope_theta"] = RopeTheta(dit),
+            [a + "dit.max_frames"] = dit.Int("max_position_embeddings", 32768),
+            [a + "speaker.embedding"] = dit.Int("enc_dim", 128),
+            [a + "speaker.channels"] = Ints(dit, "enc_channels", [256, 256, 256, 256, 768]),
+            [a + "speaker.kernels"] = Ints(dit, "enc_kernel_sizes", [5, 3, 3, 3, 1]),
+            [a + "speaker.dilations"] = Ints(dit, "enc_dilations", [1, 2, 3, 4, 1]),
+            [a + "speaker.attention_channels"] = dit.Int("enc_attention_channels", 64),
+            [a + "speaker.res2net_scale"] = dit.Int("enc_res2net_scale", 2),
+            [a + "speaker.se_channels"] = dit.Int("enc_se_channels", 64),
+            [a + "bigvgan.mel_dim"] = big.Int("mel_dim", 80),
+            [a + "bigvgan.upsample_initial_channel"] = big.Int("upsample_initial_channel", 1536),
+            [a + "bigvgan.upsample_rates"] = Ints(big, "upsample_rates", [5, 3, 2, 2, 2, 2]),
+            [a + "bigvgan.upsample_kernel_sizes"] = Ints(big, "upsample_kernel_sizes", [11, 7, 4, 4, 4, 4]),
+            [a + "bigvgan.resblock_kernel_sizes"] = Ints(big, "resblock_kernel_sizes", [3, 7, 11]),
+            [a + "bigvgan.resblock_dilations"] = Dilations(big),
+            [a + "sample_rate"] = 24000,
+
+            // Qwen2_5OmniForConditionalGeneration.generate's token2wav call: DiT.sample's defaults.
+            [a + "flow.steps"] = 10,
+            [a + "flow.guidance"] = 0.5,
+            [a + "flow.sway"] = -1.0,
+        };
+
+        var attachments = ReadSpeakers(Path.Combine(dir, SpeakersFile), dit.Int("mel_dim", 80), torch);
+        return new ModelSource
+        {
+            Format = FormatName,
+            Architecture = Architecture,
+            Metadata = md,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     // spk_dict.pt: {name: {"bos_token": int, "cond": f32 [1, enc_emb_dim], "ref_mel": f32 [1, frames, mel]}} → voices/{name}/{condition,reference_mel}.f32.
     private static Dictionary<string, IWeightSource> ReadSpeakers(string path, int melBins, TorchCheckpointOptions? torch)
     {
-        var options = TorchCheckpointOptions.CopyOf(torch);
-        options.AllowPermuted = true;
-        using var file = TorchCheckpointFile.Open(path, options);
+        using var file = TorchCheckpointFile.Open(path, TorchCheckpointOptions.With(torch, allowPermuted: true));
         var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
         foreach (var (name, entry) in file.Tensors)
         {

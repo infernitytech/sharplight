@@ -59,7 +59,7 @@ internal sealed partial class VocosImporter : IModelImporter
             Metadata = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 [CanonicalKeys.Architecture] = Architecture,
-                [CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)),
+                [CanonicalKeys.Name] = ModelSource.NameFromPath(path),
                 [A + "mel_bins"] = Setting(config, "input_channels", 100),
                 [A + "layers"] = Setting(config, "num_layers", 8),
                 [A + "fft_size"] = Setting(config, "n_fft", 1024),
