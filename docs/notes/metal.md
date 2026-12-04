@@ -10,7 +10,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   process holds, and issue scratch dirs older than 24 h; below 40 GB free also bin/obj of idle slots and least-recently-used models; below 15 GB it writes
   `~/Library/Logs/sharplight-disk-guard/warning`. Models an open issue needs go into the keep list `~/.config/sharplight/disk-guard-keep.txt`. Agents must delete
   their own scratch, .slm / GGUF copies and temp files before finishing, check `df -h` before large downloads / conversions (skip them below 20 GB free), and
-  name scratch dirs after the issue so the guard can tell them apart. Deletions are logged in `~/Library/Logs/sharplight-disk-guard/deleted.log`.
+  name scratch dirs after the issue so the guard can tell them apart. Deletions are logged in `~/Library/Logs/sharplight-disk-guard/deleted.log`. The nightly metal run (#1366, docs/nightly-tests.md) keeps its own clone in `~/sharplight-nightly/repo` and its worktree plus builds in
+  `~/scratch/nightly/metal`; the guard treats `~/scratch/nightly` like a workspace root (old `bin/` / `obj/` go below 40 GB free).
 - macOS / Arm64 (docs/macos.md): the fleet's Mac mini (Apple M6, `requires: macos, gpu`) runs Metal work directly; CI (`.github/workflows/macos.yml`) runs on GitHub's `macos-15` and
   `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
   `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
@@ -172,7 +173,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   plain `xcrun -f metal` fails there; `MetalToolchain` then retries with an installed Xcode's `DEVELOPER_DIR` for its child processes (#1235), so no
   export is needed (metallib loads are still unmeasured).
   Language versions per kernel: `MetalToolchain.CompilerArguments` (macOS 13 / Metal 3.0 by default; 3.2 / macOS 15 for #934's coherent accesses,
-  4.0 / macOS 26 for tensor operations; #1233). Parallel device stage and
+  4.0 / macOS 26 for tensor operations; #1233). A compiler that does not know a language version (Xcode 16's `metal` and `-std=metal4.0`, the
+  GitHub macos-15 runner) is noted on the first rejection and its kernels get no metallib from then on (they load from MSL, #1385). Parallel device stage and
   cold-load timings are in docs/macos.md "Measured on the Mac mini (#669)".
   Hosts that store a load's recording (`sharplight --save`) call `CompilationArtifacts.CompletePortableCodeAsync` first (#670,
   `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.

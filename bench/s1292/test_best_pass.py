@@ -71,6 +71,48 @@ class MergeIntoHostFolder(unittest.TestCase):
             self.assertIn("prefill 300.0", read(os.path.join(dest, "sharplight-vulkan_b-nvfp4.txt")))
             self.assertIn("prefill 100.0", read(os.path.join(dest, "sharplight-cuda_a-q8.txt")))
 
+    def test_engines_left_out_of_the_rerun_keep_their_status(self):
+        # #1383: ENGINES=sharplight-cuda into a fresh pass dir writes `skipped / not in ENGINES` for vllm and llama-cuda
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "results", "host")
+            os.makedirs(dest)
+            result(dest, "sharplight-cuda", "q-w4a16", 100, 10)
+            write(os.path.join(dest, "vllm_q-w4a16.json"), "{}")
+            write(os.path.join(dest, "status.tsv"), "q-w4a16\tsharplight-cuda\tok\t2/2\t\nq-w4a16\tvllm\tok\t4/4\t\n")
+            write(os.path.join(dest, "checkpoints.tsv"), "q-w4a16\tsharplight-cuda\torg/q\t-\nq-w4a16\tvllm\torg/q\t-\n")
+            passes = []
+            for i, pp in enumerate([200, 300]):
+                p = os.path.join(tmp, f"pass{i + 1}", "host")
+                os.makedirs(p)
+                result(p, "sharplight-cuda", "q-w4a16", pp, 20)
+                skipped = "" if i else "q-w4a16\tvllm\tskipped\t0\tnot in ENGINES\n"
+                write(os.path.join(p, "status.tsv"), f"q-w4a16\tsharplight-cuda\tok\t2/2\tpass{i + 1}\n{skipped}"
+                      "q-w4a16\tllama-cuda\tskipped\t0\tnot in ENGINES\n")
+                write(os.path.join(p, "checkpoints.tsv"), "q-w4a16\tsharplight-cuda\torg/q2\t-\n")
+                passes.append(p)
+            subprocess.run([sys.executable, os.path.join(HERE, "best_pass.py"), dest] + passes, check=True)
+
+            # vllm keeps its measured line; llama-cuda had none in dest, so the placeholder is recorded as run.sh would
+            self.assertEqual(read(os.path.join(dest, "status.tsv")).splitlines(),
+                             ["q-w4a16\tllama-cuda\tskipped\t0\tnot in ENGINES", "q-w4a16\tsharplight-cuda\tok\t2/2\tpass2",
+                              "q-w4a16\tvllm\tok\t4/4\t"])
+            self.assertEqual(read(os.path.join(dest, "checkpoints.tsv")).splitlines(),
+                             ["q-w4a16\tsharplight-cuda\torg/q2\t-", "q-w4a16\tvllm\torg/q\t-"])
+            self.assertTrue(os.path.exists(os.path.join(dest, "vllm_q-w4a16.json")))
+
+    def test_measured_line_of_one_pass_wins_over_skipped_of_another(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "host")
+            os.makedirs(dest)
+            passes = []
+            for i, line in enumerate(["x\tvllm\tskipped\t0\tnot in ENGINES\n", "x\tvllm\tfail\t0\tout of memory\n"]):
+                p = os.path.join(tmp, f"pass{i + 1}")
+                os.makedirs(p)
+                write(os.path.join(p, "status.tsv"), line)
+                passes.append(p)
+            subprocess.run([sys.executable, os.path.join(HERE, "best_pass.py"), dest] + passes, check=True)
+            self.assertEqual(read(os.path.join(dest, "status.tsv")), "x\tvllm\tfail\t0\tout of memory\n")
+
     def test_new_dest_gets_header(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "passes.tsv")

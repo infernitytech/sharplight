@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="690" height="388" viewBox="0 0 690 388" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13">
+<rect width="690" height="388" fill="#ffffff"/>
+<text x="4" y="18" font-size="15" font-weight="700" fill="#222">Gemma 4 E4B-it, 4-bit: Writing the answer</text>
+<text x="4" y="38" font-size="12" fill="#555">tokens/sec generated, with N (column) tokens already in the context</text>
+<rect x="1" y="52" width="688" height="28" fill="#eeeeee" stroke="#cccccc"/>
+<text x="8" y="70" font-weight="700" fill="#222">Backend</text>
+<text x="158" y="70" font-weight="700" fill="#222">Engine</text>
+<text x="366.0" y="70" text-anchor="middle" font-weight="700" fill="#222">512</text>
+<text x="458.0" y="70" text-anchor="middle" font-weight="700" fill="#222">4K</text>
+<text x="550.0" y="70" text-anchor="middle" font-weight="700" fill="#222">16K</text>
+<text x="642.0" y="70" text-anchor="middle" font-weight="700" fill="#222">32K</text>
+<rect x="1" y="80" width="149" height="102" fill="#f6f6f6" stroke="#cccccc"/>
+<text x="8" y="136.0" font-weight="700" fill="#222">CUDA</text>
+<rect x="150" y="80" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="95" fill="#222">Sharplight</text><text x="158" y="108" font-size="10.5" fill="#777">Q4_K_M GGUF</text>
+<rect x="320" y="80" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="402" y="101" text-anchor="end" font-weight="700" fill="#111">285</text>
+<rect x="412" y="80" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="494" y="101" text-anchor="end" font-weight="700" fill="#111">277</text>
+<rect x="504" y="80" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="586" y="101" text-anchor="end" font-weight="700" fill="#111">258</text>
+<rect x="596" y="80" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="678" y="101" text-anchor="end" font-weight="700" fill="#111">239</text>
+<rect x="150" y="114" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="129" fill="#222">llama.cpp</text><text x="158" y="142" font-size="10.5" fill="#777">Q4_K_M GGUF</text>
+<rect x="320" y="114" width="92" height="34" fill="#e9d883" stroke="#cccccc"/><text x="402" y="135" text-anchor="end" fill="#111">234</text>
+<rect x="412" y="114" width="92" height="34" fill="#e9d684" stroke="#cccccc"/><text x="494" y="135" text-anchor="end" fill="#111">228</text>
+<rect x="504" y="114" width="92" height="34" fill="#e8e77d" stroke="#cccccc"/><text x="586" y="135" text-anchor="end" fill="#111">212</text>
+<rect x="596" y="114" width="92" height="34" fill="#ebc18c" stroke="#cccccc"/><text x="678" y="135" text-anchor="end" fill="#111">199</text>
+<rect x="150" y="148" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="163" fill="#222">vLLM</text><text x="158" y="176" font-size="10.5" fill="#777">W4A16 (QAT)</text>
+<rect x="320" y="148" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="402" y="169" text-anchor="end" fill="#111">197</text>
+<rect x="412" y="148" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="494" y="169" text-anchor="end" fill="#111">195</text>
+<rect x="504" y="148" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="586" y="169" text-anchor="end" fill="#111">168</text>
+<rect x="596" y="148" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="678" y="169" text-anchor="end" fill="#111">183</text>
+<rect x="1" y="182" width="149" height="102" fill="#f6f6f6" stroke="#cccccc"/>
+<text x="8" y="238.0" font-weight="700" fill="#222">Vulkan</text>
+<rect x="150" y="182" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="197" fill="#222">Sharplight</text><text x="158" y="210" font-size="10.5" fill="#777">Q4_K_M GGUF</text>
+<rect x="320" y="182" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="402" y="203" text-anchor="end" font-weight="700" fill="#111">263</text>
+<rect x="412" y="182" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="494" y="203" text-anchor="end" font-weight="700" fill="#111">255</text>
+<rect x="504" y="182" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="586" y="203" text-anchor="end" font-weight="700" fill="#111">228</text>
+<rect x="596" y="182" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="678" y="203" text-anchor="end" font-weight="700" fill="#111">213</text>
+<rect x="150" y="216" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="231" fill="#222">llama.cpp</text><text x="158" y="244" font-size="10.5" fill="#777">Q4_K_M GGUF</text>
+<rect x="320" y="216" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="402" y="237" text-anchor="end" fill="#111">220</text>
+<rect x="412" y="216" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="494" y="237" text-anchor="end" fill="#111">212</text>
+<rect x="504" y="216" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="586" y="237" text-anchor="end" fill="#111">200</text>
+<rect x="596" y="216" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="678" y="237" text-anchor="end" fill="#111">187</text>
+<rect x="150" y="250" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="271" fill="#222">vLLM</text>
+<rect x="320" y="250" width="368" height="34" fill="#e6e6e6" stroke="#cccccc"/><text x="504.0" y="271" text-anchor="middle" fill="#777" font-style="italic">not available</text>
+<rect x="1" y="284" width="149" height="102" fill="#f6f6f6" stroke="#cccccc"/>
+<text x="8" y="340.0" font-weight="700" fill="#222">Metal</text>
+<rect x="150" y="284" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="299" fill="#222">Sharplight</text><text x="158" y="312" font-size="10.5" fill="#777">W4A16 (QAT)</text>
+<rect x="320" y="284" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="402" y="305" text-anchor="end" font-weight="700" fill="#111">44.2</text>
+<rect x="412" y="284" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="494" y="305" text-anchor="end" font-weight="700" fill="#111">42.8</text>
+<rect x="504" y="284" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="586" y="305" text-anchor="end" font-weight="700" fill="#111">38.4</text>
+<rect x="596" y="284" width="92" height="34" fill="#a0eea0" stroke="#cccccc"/><text x="678" y="305" text-anchor="end" font-weight="700" fill="#111">33.7</text>
+<rect x="150" y="318" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="333" fill="#222">llama.cpp</text><text x="158" y="346" font-size="10.5" fill="#777">Q4_K_M GGUF</text>
+<rect x="320" y="318" width="92" height="34" fill="#aeed96" stroke="#cccccc"/><text x="402" y="339" text-anchor="end" fill="#111">42.0</text>
+<rect x="412" y="318" width="92" height="34" fill="#b1ec95" stroke="#cccccc"/><text x="494" y="339" text-anchor="end" fill="#111">40.3</text>
+<rect x="504" y="318" width="92" height="34" fill="#aeec96" stroke="#cccccc"/><text x="586" y="339" text-anchor="end" fill="#111">36.1</text>
+<rect x="596" y="318" width="92" height="34" fill="#aded97" stroke="#cccccc"/><text x="678" y="339" text-anchor="end" fill="#111">31.5</text>
+<rect x="150" y="352" width="170" height="34" fill="#ffffff" stroke="#cccccc"/>
+<text x="158" y="367" fill="#222">vLLM</text><text x="158" y="380" font-size="10.5" fill="#777">MLX 4-bit</text>
+<rect x="320" y="352" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="402" y="373" text-anchor="end" fill="#111">28.3</text>
+<rect x="412" y="352" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="494" y="373" text-anchor="end" fill="#111">27.0</text>
+<rect x="504" y="352" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="586" y="373" text-anchor="end" fill="#111">21.6</text>
+<rect x="596" y="352" width="92" height="34" fill="#eea0a0" stroke="#cccccc"/><text x="678" y="373" text-anchor="end" fill="#111">16.1</text>
+</svg>
