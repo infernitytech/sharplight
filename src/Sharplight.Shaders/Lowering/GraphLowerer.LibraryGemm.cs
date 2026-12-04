@@ -115,10 +115,24 @@ internal sealed partial class GraphLowerer
     /// The library GEMM of <paramref name="p"/> for <see cref="LibraryGemmMinRows"/> rows and more, on the f16 copy of x the
     /// generated GEMMs read (<paramref name="half"/>, else converted here), with the row-range fix-up of that copy.
     /// </summary>
-    private void EmitLibraryGemm(MatMulPlan p, TensorRef? half, MatMulEpilogue? bias = null)
+    private void EmitLibraryGemm(MatMulPlan p, TensorRef? half, MatMulEpilogue? bias = null, MatMulEpilogue? residual = null)
     {
         string label = MatMulLabel(p);
         var x = half ?? QuantizedActivations(label, [p.Node], p.Node.Inputs[0], p.X, p.XStride, 1, p.K, LibraryGemmMinRows, p.X.Shape[0], ActivationCode.F16);
+        if (residual is not null)
+        {
+            // #1149: the hand-written GEMM adds the residual rows in its store (after undoing the rows' range scales) and writes the Add's output.
+            var add = residual.Group[0];
+            var res = Ref(ResidualInput(add, p.Node));
+            var y = Produce(residual.Output);
+            long? residualScales = _rangeScales.TryGetValue(x, out long rrs) ? rrs : null;
+            EmitNativeF16($"{label} native +residual", [p.Node, add],
+                sk => NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: residualScales, streamK: sk, residual: true),
+                [Pointer(x), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X)],
+                [x, p.W, res], [y]);
+            return;
+        }
+
         if (bias is not null)
         {
             // The hand-written GEMM adds the bias row in its store (and undoes the rows' range scales first).

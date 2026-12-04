@@ -79,6 +79,11 @@ internal sealed partial class GraphLowerer
             FoldMatMulEpilogues(units, consumers);
         }
 
+        if (!DiagnosticSwitches.NoMatMulEpilogue && DiagnosticSwitches.ResidualGemm)
+        {
+            FoldResidualMatMuls(units, consumers);
+        }
+
         if (!DiagnosticSwitches.NoGroupMerge)
         {
             MergeSiblingGroups(units, consumers);
