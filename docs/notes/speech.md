@@ -157,7 +157,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Conformer RelativeAttention on GPU (#1123, docs/benchmarks/1123.md): `GraphLowerer.RelativeAttention.cs` is a tiled flash kernel (64 query rows,
   32-key steps, value heads up to 128); `SHARPLIGHT_RELATTN_TILED=0` falls back to the old per-(row, head) kernel. To profile a transcription on Metal,
   `SHARPLIGHT_MTL_PROFILE=1` collects per-launch times, but `sharplight-transcribe` does not print them: read `IProfiledSegment.ProfileReport()` of the
-  task model's compiled segments (a temporary print at process exit works). Next speech GPU gaps: #1419 (f32 cross K/V), #1420 (1x1 subsampling convs), #1421.
+  task model's compiled segments (a temporary print at process exit works; encoder-decoders print it with `SHARPLIGHT_SPEECH_TIMING=1`). Next speech GPU gaps: #1420 (1x1 subsampling convs), #1421.
+- Cached cross-attention states (#1419, docs/benchmarks/1419.md): `decoder.layers.N.cross_k` / `cross_v` of `cross_attention.cached` encoder-decoders take the KV cache's
+  precision (f16 by default, f32 with f32 KV caches, f16 for block-quantized ones); the GPU lowering reads dense f16 K / V of `Attention` in place (`FullAttentionKv`),
+  anything else is copied to dense f32. Dia / Moshi TTS cross states are still f32.
 - Long-form without timestamp tokens (#1461): `EncoderDecoderSpeechRecognizer` cuts recordings longer than the encoder window with
   `WaveformChunking` (metadata `speech.chunk_seconds` / `chunk_search_seconds` / `chunk_overlap_seconds`; Canary mappings set 30 / 5 / 1, models
   with neither timestamps nor chunk keys get `WaveformChunking.ForWindow`). With an overlap, each chunk's text is held back until the next one is
