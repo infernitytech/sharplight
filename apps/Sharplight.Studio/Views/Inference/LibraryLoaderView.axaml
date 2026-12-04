@@ -6,32 +6,38 @@
              x:DataType="inf:LibraryLoaderViewModel">
   <!-- Load from library (#1364): the library models of the page's kinds that are not loaded, most recently used first; Load uses the default
        load settings, Options opens the library's load panel for the chosen model. A DockPanel rather than a StackPanel: in a narrow header
-       the drop-down (the last, filling child) gives up width and trims the model name, so the buttons stay inside the header. -->
-  <DockPanel IsVisible="{Binding IsVisible}">
-    <Button DockPanel.Dock="Right" Classes="ghost small" Content="Dismiss" Command="{Binding DismissCommand}" VerticalAlignment="Center"
-            IsVisible="{Binding HasError}" Margin="8,0,0,0" />
-    <Button DockPanel.Dock="Right" Classes="small" Content="Cancel" Command="{Binding CancelCommand}" VerticalAlignment="Center"
-            IsVisible="{Binding IsLoading}" Margin="8,0,0,0" />
-    <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding Status}" ToolTip.Tip="{Binding Status}" MaxWidth="320" TextTrimming="CharacterEllipsis"
-               VerticalAlignment="Center" IsVisible="{Binding HasStatus}" Margin="8,0,0,0" />
-    <ProgressBar DockPanel.Dock="Right" Classes="thin" Width="100" Minimum="0" Maximum="1" Value="{Binding Progress}" VerticalAlignment="Center"
-                 IsVisible="{Binding IsLoading}" Margin="8,0,0,0" />
-    <Button DockPanel.Dock="Right" x:Name="LoadOptions" Classes="small" Content="Options…" Command="{Binding OptionsCommand}" VerticalAlignment="Center"
-            IsVisible="{Binding HasEntries}" Margin="8,0,0,0" ToolTip.Tip="Choose the device, context, KV cache and other load settings in the library" />
-    <Button DockPanel.Dock="Right" x:Name="LoadFromLibrary" Classes="accent small" Content="Load" Command="{Binding LoadCommand}" VerticalAlignment="Center"
-            IsVisible="{Binding HasEntries}" Margin="8,0,0,0" ToolTip.Tip="Load the chosen model with the default load settings (Settings &gt; Engine)" />
-    <ComboBox x:Name="LibraryModels" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}" MinWidth="120" MaxWidth="320"
-              PlaceholderText="Load from library" IsEnabled="{Binding !IsLoading}" IsVisible="{Binding HasEntries}" VerticalAlignment="Center"
-              ToolTip.Tip="Models in your library that this page runs and that are not loaded">
-      <ComboBox.ItemTemplate>
-        <DataTemplate x:DataType="mvm:LibraryEntryViewModel">
-          <DockPanel ToolTip.Tip="{Binding Name}">
-            <Path DockPanel.Dock="Left" Classes="icon" Data="{StaticResource IconFolder}" Width="14" Height="14" Margin="0,0,10,0" />
-            <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding Size}" VerticalAlignment="Center" Margin="10,0,0,0" />
-            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-          </DockPanel>
-        </DataTemplate>
-      </ComboBox.ItemTemplate>
-    </ComboBox>
-  </DockPanel>
+       the drop-down (the last, filling child) gives up width and trims the model name, so the buttons stay inside the header.
+       The progress, status and Cancel / Dismiss of a running or failed load are a second line below it (#1370): beside the drop-down they need
+       far more than the ~360 px a 900 px chat header leaves, and the status (the filling child there) trims instead of pushing Cancel out. -->
+  <StackPanel IsVisible="{Binding IsVisible}" Spacing="6" VerticalAlignment="Center">
+    <DockPanel x:Name="LibraryLoadRow" IsVisible="{Binding HasEntries}">
+      <Button DockPanel.Dock="Right" x:Name="LoadOptions" Classes="small" Content="Options…" Command="{Binding OptionsCommand}" VerticalAlignment="Center"
+              Margin="8,0,0,0" ToolTip.Tip="Choose the device, context, KV cache and other load settings in the library" />
+      <Button DockPanel.Dock="Right" x:Name="LoadFromLibrary" Classes="accent small" Content="Load" Command="{Binding LoadCommand}" VerticalAlignment="Center"
+              Margin="8,0,0,0" ToolTip.Tip="Load the chosen model with the default load settings (Settings &gt; Engine)" />
+      <ComboBox x:Name="LibraryModels" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}" MinWidth="120" MaxWidth="320"
+                PlaceholderText="Load from library" IsEnabled="{Binding !IsLoading}" VerticalAlignment="Center"
+                ToolTip.Tip="Models in your library that this page runs and that are not loaded">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="mvm:LibraryEntryViewModel">
+            <DockPanel ToolTip.Tip="{Binding Name}">
+              <Path DockPanel.Dock="Left" Classes="icon" Data="{StaticResource IconFolder}" Width="14" Height="14" Margin="0,0,10,0" />
+              <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding Size}" VerticalAlignment="Center" Margin="10,0,0,0" />
+              <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </DockPanel>
+    <DockPanel x:Name="LibraryLoadStatus" IsVisible="{Binding HasStatus}">
+      <Button DockPanel.Dock="Right" x:Name="DismissLoadError" Classes="ghost small" Content="Dismiss" Command="{Binding DismissCommand}" VerticalAlignment="Center"
+              IsVisible="{Binding HasError}" Margin="8,0,0,0" />
+      <Button DockPanel.Dock="Right" x:Name="CancelLibraryLoad" Classes="small" Content="Cancel" Command="{Binding CancelCommand}" VerticalAlignment="Center"
+              IsVisible="{Binding IsLoading}" Margin="8,0,0,0" />
+      <ProgressBar DockPanel.Dock="Left" Classes="thin" Width="100" Minimum="0" Maximum="1" Value="{Binding Progress}" VerticalAlignment="Center"
+                   IsVisible="{Binding IsLoading}" Margin="0,0,8,0" />
+      <TextBlock x:Name="LibraryLoadStatusText" Classes="caption" Text="{Binding Status}" ToolTip.Tip="{Binding Status}" MaxWidth="320" TextTrimming="CharacterEllipsis"
+                 HorizontalAlignment="Left" VerticalAlignment="Center" />
+    </DockPanel>
+  </StackPanel>
 </UserControl>
