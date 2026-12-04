@@ -60,6 +60,43 @@ public class ChatRequestOptionsTests
         Assert.Equal(off, offByContext);
     }
 
+    [Theory]
+    [InlineData("low", "Reasoning effort is set to low.")]
+    [InlineData("xhigh", "Reasoning effort is set to xhigh.")]
+    [InlineData("none", "Reasoning effort is set to off.")]
+    [InlineData(null, "Reasoning effort is set to high.")]
+    public async Task ReasoningEffort_ReachesTheTemplatesReasoningEffort(string? effort, string expected)
+    {
+        await using var h = await ApiHost.Create(template: TemplateFile("Qwen4-35B-A3B.jinja"));
+        var reasoning = effort is null ? ChatReasoning.On : ChatReasoning.WithEffort(effort);
+        string text = h.Model.BuildPrompt(new ChatRequest { Messages = Messages, Reasoning = reasoning }).Text;
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReasoningEffort_FromTheTemplateContextWins()
+    {
+        await using var h = await ApiHost.Create(template: TemplateFile("Qwen4-35B-A3B.jinja"));
+        string text = h.Model.BuildPrompt(new ChatRequest
+        {
+            Messages = Messages, Reasoning = ChatReasoning.WithEffort("xhigh"), TemplateContext = new Dictionary<string, object?> { ["reasoning_effort"] = "low" },
+        }).Text;
+        Assert.Contains("Reasoning effort is set to low.", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Qwen4-35B-A3B.jinja", "medium")]
+    [InlineData("Qwen3.8-27B.jinja", "high")]
+    public async Task ReasoningEffort_TheTemplateRejects_RendersTheTemplatesDefault(string template, string effort)
+    {
+        await using var h = await ApiHost.Create(template: TemplateFile(template));
+        string rejected = h.Model.BuildPrompt(new ChatRequest { Messages = Messages, Reasoning = ChatReasoning.WithEffort(effort) }).Text;
+        string on = h.Model.BuildPrompt(new ChatRequest { Messages = Messages, Reasoning = ChatReasoning.On }).Text;
+        Assert.Equal(on, rejected);
+    }
+
+    private static string TemplateFile(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Templates", name));
+
     [Fact]
     public async Task ToolChoiceFunction_OffersOnlyThatTool()
     {
