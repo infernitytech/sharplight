@@ -56,6 +56,27 @@ public sealed class RowInvarianceTests
         Check(tg, x, k, againstPlain: true, rows: 8);
     }
 
+    /// <summary>
+    /// Gate / up and the down projection reading their product: at one row the dual int-dot matvec writes the q8_1 row of the product
+    /// (mmvq.slang <c>MQ_Y8</c>, #1173), at more rows quantize_q8_1 does; the bytes, and so the down projection's rows, must be the same.
+    /// </summary>
+    [Theory]
+    [InlineData("q8_0", 1024, 4096)]
+    [InlineData("q4_k", 1024, 4096)]
+    [InlineData("q5_k", 2048, 1024)]
+    [InlineData("q6_k", 1024, 2816)]
+    [InlineData("q4_0", 512, 1024)]
+    [InlineData("iq4_xs", 1024, 4096)]
+    public void GateUpDownMatMul(string fmt, int k, int n)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        var g = tg.B.MatMul(x, tg.RandW("wg", DataType.Get(fmt), 0.1f, n, k));
+        var u = tg.B.MatMul(x, tg.RandW("wu", DataType.Get(fmt), 0.1f, n, k));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(g), u), tg.RandW("wd", DataType.Get(fmt), 0.1f, k, n)));
+        Check(tg, x, k, againstPlain: true, rows: 4);
+    }
+
     /// <summary>Shapes for <see cref="SharedInputMatMul"/>: K and the widths of two or three projections of one x.</summary>
     public static IEnumerable<object[]> SharedInputCases()
     {
