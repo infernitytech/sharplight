@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using Sharplight.Import.Safetensors;
 
 namespace Sharplight.Import.PyTorch.Tests;
 
