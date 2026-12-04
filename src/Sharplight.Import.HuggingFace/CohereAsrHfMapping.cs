@@ -238,8 +238,9 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
         metadata[SpeechKeys.EndId] = Token("<|endoftext|>");
         metadata[SpeechKeys.PromptTemplateIds] = (int[])[start, .. s_template.Select(piece => piece switch
         {
-            "{source}" => -1,
-            "{target}" => -2,
+            // The model transcribes only (no translation): the target language is always the source language, so both slots take the
+            // source's token and the template has no target slot, which makes the recognizer report CanTranslate = false (#1504).
+            "{source}" or "{target}" => -1,
             _ => Token(piece),
         })];
         string[] languages = config.Root.TryGetProperty("supported_languages", out var supported) && supported.ValueKind == JsonValueKind.Array

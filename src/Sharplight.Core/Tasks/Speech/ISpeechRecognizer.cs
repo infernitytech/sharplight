@@ -33,6 +33,12 @@ public interface ISpeechRecognizer : ITaskClient
     /// </summary>
     public bool RequiresLanguage => !CanDetectLanguage && SupportedLanguages.Count > 1;
 
+    /// <summary>
+    /// Whether the model translates into English (<see cref="SpeechRecognitionOptions.Translate"/>): Whisper-style models with a translate task
+    /// token, Canary. A request that asks a model without it to translate fails with <see cref="NotSupportedException"/>.
+    /// </summary>
+    public bool CanTranslate => false;
+
     /// <summary>Recognizes a whole recording.</summary>
     /// <param name="audio">The audio, any rate and channel count.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>

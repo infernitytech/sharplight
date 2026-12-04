@@ -565,7 +565,9 @@ KV of prompt prefixes it computed before (`cached_tokens`).
   returns once the audio is complete. `voice` picks one of the model's voices (MiniCPM-o: `default` or a saved voice; Qwen2.5-Omni:
   `Chelsie`, `Ethan`; an unknown one is `INVALID_ARGUMENT`), NULL its default. A model has a voice when its speech models lie beside
   it: through the C API that is a MiniCPM-o 4.5 GGUF with the Hub repo's `tts/` and `token2wav-gguf/` folders (or MiniCPM-o 2.6's
-  `tts/` folder); `.slm` packages carry no voice yet (#1503). Other models fail with `MODEL_UNSUPPORTED`. A cancellation also stops
+  `tts/` folder), or a `.slm` package with its paired packages `<name>.speech-generator.slm` / `<name>.speech-decoder.slm` beside it
+  (#1503: `sharplight-convert convert` writes them for Qwen2.5-Omni; docs/model-format.md "Paired models"). Other models fail with
+  `MODEL_UNSUPPORTED`. A cancellation also stops
   the speech of a complete text (`CANCELLED`); a failed speech after a complete text is `INTERNAL`.
 - **Tool calling** (#1492): `tools` (`sharplight_tool`: `name`, `description`, `parameters` as a JSON schema object,
   `SHARPLIGHT_TOOL_STRICT`) are offered through the chat template; `tool_choice` is `AUTO` (default), `NONE`, `REQUIRED` or `FUNCTION`
@@ -744,6 +746,10 @@ sharplight_speech_conversation_finish(conversation, &error); /* the reply is del
 
 Measured by the smoke test on fedora-blackwell (Ryzen 9 9950X, CPU): tiny-moshi (random weights, converted to `.slm`) answering jfk.wav
 (11 s) pushed in 80 ms pieces: 38 audio chunks, 12 s of reply (the input plus 1 s of listening), 150 text pieces in 4.4 s.
+The turn-based form (#1503, same machine, CPU, `SHARPLIGHT_SMOKE_SPEAKING_MODEL`): tiny-random-qwen2_5-omni-speech converted to
+`omni.slm` + `omni.speech-generator.slm` (talker) + `omni.speech-decoder.slm` (token2wav), random weights: a spoken answer of 16 tokens
+gave 85 audio chunks (81.9 s: the random talker runs to its 4,096-code limit) in 24.3 s; the conversation on jfk.wav 85 audio chunks
+(92.9 s of reply) and 1,024 text pieces in 24.7 s. The durations say nothing about a real model; the run checks the paths end to end.
 
 ## Tasks
 
@@ -755,13 +761,13 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 
 | Task (`task`) | .NET client | C API | State |
 | --- | --- | --- | --- |
-| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | done (#1492: images / audio parts, tools, stop strings, penalties, logit bias; #1500: video parts, spoken answers via `on_audio`); voices from `.slm`: #1503 |
+| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | done (#1492: images / audio parts, tools, stop strings, penalties, logit bias; #1500: video parts, spoken answers via `on_audio`; #1503: voices of `.slm` packages) |
 | `speech-recognition` | `ISpeechRecognizer` | `sharplight_model_transcribe`, `sharplight_live_transcription_*` | done |
 | `text-embedding` | `ITextEmbedder` | `sharplight_model_embed` | done |
 | `text-reranking` | `ITextReranker` | `sharplight_model_rerank` | done |
 | `text-classification` | `ITextClassifier` | `sharplight_model_classify_text` | done |
-| `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voice list query: #1494 |
-| `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | loads | #1487 |
+| `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voices / languages: `sharplight_model_get_task_info` (#1494) |
+| `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | `sharplight_model_classify_image` (also zero-shot with candidates), `sharplight_model_embed_images`, `sharplight_model_embed_image_texts`, `sharplight_model_detect_objects`, `sharplight_model_estimate_depth`, `sharplight_model_segment_image`, `sharplight_model_segment_semantic`, `sharplight_model_recognize_text`, `sharplight_model_upscale_image` ("Vision") | done; encoded-image handle for interactive segmentation: #1499 |
 | `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | `sharplight_model_generate_image`, `sharplight_model_generate_video`, `sharplight_model_enhance_video`, `sharplight_model_generate_mesh` (+ `_get_*_info`) | done (#1488) |
 | `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio` ("Audio tasks") | done; one request at a time per model |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` | `sharplight_model_embed_multi_vector` | done |
@@ -769,7 +775,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `zero-shot-classification` | `IZeroShotTextClassifier` | `sharplight_model_classify_zero_shot` | done |
 | `token-classification` | `ITokenClassifier` | `sharplight_model_classify_tokens` | done |
 | `entity-extraction` | `IEntityExtractor` | `sharplight_model_extract_entities` | done |
-| `span-scoring` | `ISpanScorer` | `sharplight_model_score_spans` | done; prompts with images, typed decisions: #1497 |
+| `span-scoring` | `ISpanScorer` | `sharplight_model_score_spans` (with images: #1497), `sharplight_model_decide` (typed decisions, #1497) | done |
 | `time-series` | `ITimeSeriesForecaster` | `sharplight_model_forecast` | done |
 | `speech-to-speech` | `ISpeechConversation` | `sharplight_speech_conversation_*` (also on speaking chat models) | done (#1500) |
 
@@ -777,6 +783,26 @@ All task functions block until their result is complete, hold the model for the 
 it off with `INVALID_STATE`), may be called from any number of threads at once (as the HTTP server calls the clients), take a
 `cancellation` in their options (`CANCELLED`, no result) and return one allocation released with one `sharplight_free`. Arrays of
 structs lie `*_size` bytes apart: read them through the header's `_at()` helpers.
+
+### Task info
+
+`sharplight_model_get_task_info` (#1494) tells what a loaded model offers for its task, as the .NET clients' properties do, in one
+`sharplight_task_info` allocation: the task it was created with (`"chat"` for a chat model, which gives nothing else), the model's display
+name and architecture, and the fields that apply to the task (the others are 0 / NULL with count 0):
+
+| Field | Filled for (.NET property) |
+| --- | --- |
+| `voices` | speech synthesis (`ISpeechSynthesizer.Voices`: the names for `sharplight_speech_options.voice`), voiced audio codecs |
+| `languages` | speech synthesis (`SupportedLanguages`), speech recognition (`ISpeechRecognizer.SupportedLanguages`; flags `SHARPLIGHT_TASK_INFO_DETECTS_LANGUAGE` = `CanDetectLanguage`, `SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE` = `RequiresLanguage`, `SHARPLIGHT_TASK_INFO_TRANSLATES` = `CanTranslate`: `SHARPLIGHT_TRANSCRIBE_TRANSLATE` works) |
+| `labels` | text / token / image classification and object detection (`Labels`), semantic segmentation (`ClassNames`), audio separation (`Stems`) |
+| `prompt_names`, `prompts` | text embedding (`ITextEmbedder.Prompts`: the names for `sharplight_embedding_options.prompt` and the text each prepends) |
+| `dimensions` | text / image / audio / multi-vector embedding (`Dimensions`), sparse embedding (`VocabularySize`) |
+| `max_sequence_length` | text tasks (`MaxSequenceLength`; multi-vector embedding: `DocumentLength`; span scoring: `MaxPromptTokens`) |
+| `flags` | `SHARPLIGHT_TASK_INFO_SCORES_IMAGES`: span scoring with images (`ISpanScorer.SupportsImages`, #1497) |
+| `sample_rate`, `channels` | speech and audio tasks (`SampleRate`, `Channels`) |
+| `guidance_scales` | speech synthesis (`GuidanceScales`) |
+
+A model that is not loaded is `INVALID_STATE`.
 
 ## Generation progress
 
@@ -1030,8 +1056,58 @@ int best = result->best_options[0];          /* index into scores / probabilitie
 ```
 
 The result holds per option its raw `scores`, `probabilities` (softmax over the options of its question) and `option_questions`, per
-question `best_options`, and the prompt's `token_count`. `SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS` keeps special-token text plain. Prompts
-with images (Clef-Flash with its vision tower) and the typed decision API (`DecisionApi`, `/v1/decide`) are not in the C API yet (#1497).
+question `best_options`, and the prompt's `token_count`. `SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS` keeps special-token text plain.
+
+Prompts with images (#1497, `ScoreWithImagesAsync`): models whose task info has `SHARPLIGHT_TASK_INFO_SCORES_IMAGES` (Clef-Flash loaded
+with its vision tower) take `options.images` / `image_count` (`sharplight_image`, any pixel format, at most 8). A
+`SHARPLIGHT_SEGMENT_MEDIA` segment writes the model's image markers (Clef: `<|vision_start|><|image_pad|><|vision_end|>` per image; its
+special-token text is always parsed), and each image placeholder takes the next image; the image rows count in `token_count`. Placeholders
+and images must match in number (`INVALID_ARGUMENT`); images on a model without a tower are `MODEL_UNSUPPORTED`.
+
+```c
+sharplight_prompt_segment prompt[] = {
+    {"State: ", SHARPLIGHT_SEGMENT_TEXT, 0},
+    {"<|vision_start|><|image_pad|><|vision_end|>", SHARPLIGHT_SEGMENT_MEDIA, 0},
+    {"\nWhat is in the picture?", SHARPLIGHT_SEGMENT_QUESTION, SHARPLIGHT_QUESTION_CHOICE},
+    {" a cat", SHARPLIGHT_SEGMENT_OPTION, 0}, {" a dog", SHARPLIGHT_SEGMENT_OPTION, 0}};
+sharplight_span_scoring_options options = SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT;
+options.images = &photo;                     /* a sharplight_image */
+options.image_count = 1;
+sharplight_model_score_spans(model, prompt, 5, &options, &result, &error);
+```
+
+### Typed decisions
+
+`sharplight_model_decide(model, state, questions, count, options, &result, &error)` (#1497; `SpanScorerDecisions.DecideAsync`, what the
+server serves at `POST /v1/systemone`) takes the questions as data and writes the prompts itself, in the model's format (from its span head
+type: Clef answers every question in one forward pass, Decision 2.0 one per question; `options.format` forces one), then calibrates the
+probabilities with the model's temperatures and score biases. A question has an `id`, a `kind` (`SHARPLIGHT_QUESTION_CHOICE`: options with
+unique keys; `_SCORE`: 2 to 10 levels, lowest first, keys ignored; `_BINARY`: optional descriptions of `"true"` / `"false"`), its
+`instructions` and the options' descriptions. Values are plain text, or JSON text (an object, an array, a `"string"`, as in a
+`/v1/systemone` request) with `SHARPLIGHT_DECISION_JSON`. Images of the state go in `options.images` (Clef with its tower only).
+
+```c
+sharplight_decision_option teams[] = {{"mobile", "The iOS and Android apps"}, {"billing", "Invoices and payments"}};
+sharplight_decision_option levels[] = {{NULL, "not urgent"}, {NULL, "soon"}, {NULL, "now"}};
+sharplight_decision_question questions[] = {
+    {"team", SHARPLIGHT_QUESTION_CHOICE, 0, "Which team owns the ticket?", teams, 2},
+    {"urgency", SHARPLIGHT_QUESTION_SCORE, 0, "How urgent is it?", levels, 3}};
+sharplight_decision_result *result;
+sharplight_model_decide(model, "Ticket: the app crashes on start.", questions, 2, NULL, &result, &error);
+const sharplight_decision_answer *team = sharplight_decision_answer_at(result, 0);   /* team->choice, team->confidence */
+const sharplight_decision_answer *urgency = sharplight_decision_answer_at(result, 1); /* urgency->score: the expected level */
+sharplight_free(result);
+```
+
+Each answer (in question order) has its `id` and `kind`, `option_keys` / `probabilities` in the model's option order (Clef sorts a choice
+by key; score keys are `"0"`, `"1"`, ...), and by kind: a choice its `choice` and `confidence`, a score the expected level `score` and
+`confidence`, a yes/no question `probability_true`; values that do not apply are `NAN` (`choice` NULL). `input_tokens` counts every prompt.
+An invalid request is `INVALID_ARGUMENT` with the question named (`questions.<id>: ...`, the server's rules); a model without a known
+decision format, or images the format or model cannot take, is `MODEL_UNSUPPORTED`.
+
+Smoke measurements (#1497, CPU, RTX 5090 container's EPYC 7543): the tiny Decision 2.0 GGUF answers three questions (three prompts,
+266 tokens) in 5 ms; tiny-random-clef-vl as `.slm` scores a prompt with one 64 x 48 image (45 tokens against 13 without the image) in 17 ms
+and answers three questions about two images in one 372-token pass in 10 ms.
 
 ## Time series
 
@@ -1146,6 +1222,85 @@ sharplight_model_generate_music(musicgen, "calm lo-fi piano", &music, &audio, &e
 Measured by the smoke test on fedora-ws (Ryzen 9 7950X, CPU) on jfk.wav (11 s): Silero VAD 21 ms (5 segments, 344 frames of 32 ms),
 CLAP (htsat-unfused) audio embedding 0.43 s, htdemucs separation 2.5 s (4 stems), EnCodec 24 kHz encode 0.45 s (8 codebooks x 825 frames)
 and decode 0.28 s; MusicGen small 2 s of music in 17 s.
+
+## Images
+
+Image arguments and image results are a `sharplight_image` (#1487): `width` × `height` pixels, top row first, `stride` bytes from one
+row to the next (0 = tightly packed) and a `format`:
+
+| `format` | Bytes per pixel | Notes |
+| --- | --- | --- |
+| `SHARPLIGHT_PIXEL_RGB8` (0) | 3 | the default; what every result image is |
+| `SHARPLIGHT_PIXEL_RGBA8` | 4 | alpha is ignored on input |
+| `SHARPLIGHT_PIXEL_BGRA8` | 4 | Windows / Core Graphics bitmaps; alpha is ignored on input |
+| `SHARPLIGHT_PIXEL_GRAY8` | 1 | masks and class maps; a gray input becomes R = G = B |
+
+An argument is copied during the call (convert once to RGB, so the host's buffer is free as soon as the function returns); a crop is
+a pointer into a larger image with that image's `stride`. Each side is 1..32768 pixels, 2^28 pixels at most. The library decodes no
+files (PNG, JPEG): the host does. Masks in results are `GRAY8` with 255 inside and 0 outside.
+
+## Vision
+
+The vision task kinds (#1487) share one options struct, `sharplight_vision_options` (`SHARPLIGHT_VISION_OPTIONS_INIT`, or NULL for the
+defaults); each function reads the fields of its task. Every function blocks until its result is complete, any number of threads may
+call them (a model runs one request at a time, later ones wait) and `cancellation` ends a call soon (`CANCELLED`). The functions
+translate between the C structs and the .NET clients of `Sharplight.Vision`; the results are those of the clients, unchanged.
+
+| Function | Task (`task`) | Client call | Result |
+| --- | --- | --- | --- |
+| `sharplight_model_classify_image` | `image-classification` (ViT, ResNet, ConvNeXt, EfficientNet, ...) | `IImageClassifier.ClassifyAsync` | labels best first (`sharplight_label_score`), `top_k` (0 = 5, -1 = all) |
+| same, with `candidates` | `image-embedding` with a text side (CLIP, SigLIP) | `IImageEmbedder.ClassifyZeroShotAsync` | the candidates best first; `index` = candidate index |
+| `sharplight_model_embed_images` | `image-embedding` (CLIP, SigLIP, DINOv2, ...) | `IImageEmbedder.EmbedImageAsync` per image | a `sharplight_embedding_result` (no tokens); unit length unless `SHARPLIGHT_VISION_NO_NORMALIZE` |
+| `sharplight_model_embed_image_texts` | `image-embedding` with a text side | `IImageEmbedder.EmbedTextAsync` | a `sharplight_embedding_result` in the image space; image-only models: `MODEL_UNSUPPORTED` |
+| `sharplight_model_detect_objects` | `object-detection` (DETR, RT-DETR, YOLOS, layout detectors) | `IObjectDetector.DetectAsync` | boxes (left, top, width, height in input pixels), label, score, `reading_order`, mask (`GRAY8`) |
+| `sharplight_model_estimate_depth` | `depth-estimation` (Depth Anything, DPT) | `IDepthEstimator.EstimateAsync` | `width` × `height` floats with `min` / `max` |
+| `sharplight_model_segment_image` | `image-segmentation` (SAM 2) | `IPromptableSegmenter.SegmentAsync` | candidate masks best first, each with predicted IoU and area; `object_score` |
+| `sharplight_model_segment_semantic` | `image-segmentation-semantic` (SegFormer, Mask2Former / OneFormer semantic, BiRefNet / RMBG matting) | `ISemanticSegmenter.SegmentAsync` | class index per pixel, class names, optional logits, matting `alpha` |
+| `sharplight_model_recognize_text` | `ocr` (PaddleOCR, TrOCR, Florence-2, GOT-OCR) | `ITextRecognizer.RecognizeAsync` | the text and its regions (text, optional box and confidence) in reading order |
+| `sharplight_model_upscale_image` | `image-upscaling` (Real-ESRGAN, SwinIR, Swin2SR) | `IImageUpscaler.UpscaleAsync` | an RGB8 image `scale` times larger |
+
+```c
+sharplight_image image = SHARPLIGHT_IMAGE_INIT;
+image.width = w;
+image.height = h;
+image.format = SHARPLIGHT_PIXEL_BGRA8;
+image.stride = bytes_per_row;
+image.pixels = bitmap;
+
+sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+options.flags = SHARPLIGHT_VISION_SCORE_THRESHOLD;
+options.score_threshold = 0.3f;
+sharplight_detection_result *found;
+if (sharplight_model_detect_objects(detector, &image, &options, &found, &error) == SHARPLIGHT_OK) {
+    for (size_t i = 0; i < found->object_count; i++) {
+        const sharplight_detected_object *o = sharplight_detected_object_at(found, i);
+        printf("%s %.2f at %.0f,%.0f %.0fx%.0f\n", o->label, o->score, o->x, o->y, o->width, o->height);
+    }
+    sharplight_free(found);
+}
+```
+
+- **Options by task**: classification `top_k`; detection `score_threshold` with `SHARPLIGHT_VISION_SCORE_THRESHOLD` (else 0.5),
+  `max_detections` (0 = 100, -1 = no limit), `nms_iou` (0 = the model's default), `SHARPLIGHT_VISION_CLASS_AGNOSTIC_NMS`,
+  `SHARPLIGHT_VISION_NO_MASKS`; depth and semantic segmentation `SHARPLIGHT_VISION_MODEL_SIZE` (the map at the model's output size instead
+  of resized to the image); semantic segmentation `SHARPLIGHT_VISION_LOGITS` (class-major `class_count` × `logits_height` × `logits_width`);
+  promptable segmentation `SHARPLIGHT_VISION_SINGLE_MASK`; OCR `mode` (one of the model's modes; an unknown one is `INVALID_ARGUMENT`),
+  `input` (the mode's text input) and `max_tokens` (0 = 128); upscaling `tile_size` (0 = 192) and `tile_padding` (0 = 16, -1 = none);
+  embeddings `SHARPLIGHT_VISION_NO_NORMALIZE`.
+- **Segmentation prompt**: `sharplight_segment_prompt` holds points (`sharplight_segment_point`: x, y, `positive` 1 / 0 for background; a
+  fixed 16-byte array element) and / or a box with `SHARPLIGHT_SEGMENT_BOX`, in pixels of the image. Each call encodes the image again;
+  an encoded-image handle for interactive prompting is #1499.
+- **Arrays** of results (labels, objects, masks, regions) are read through `sharplight_image_label_at()`,
+  `sharplight_detected_object_at()`, `sharplight_segment_mask_at()` and `sharplight_text_region_at()`.
+Measured by the smoke test on 9031898e6dc8 (EPYC 7543, CPU device, 2026-12-04; `.slm` packages converted from the catalog's
+checkpoints with `sharplight-convert convert`, synthetic 160 x 120 picture): ResNet-18 classifies in 12 ms (the BGRA copy with padded
+rows gives the same scores); SigLIP base embeds three images in 905 ms and picks the right one of two captions zero-shot (0.77);
+RT-DETR R18 detects in 497 ms; Depth Anything V2 small estimates depth in 1.0 s (518 x 518 at the model's size); SAM 2.1 tiny segments
+a point prompt in 1.7 s (3 masks); SegFormer b0 labels the picture in 165 ms (150 ADE classes, logits 128 x 128); PP-OCRv5 mobile reads
+a rendered two-line text image ("Sharplight OCR", "Hello", "2026", with boxes); Real-ESRGAN x4plus upscales 64 x 48 to 256 x 192 in 638 ms.
+
+- **Not in the C API yet**: universal (instance / panoptic) segmentation through `IUniversalSegmenter`, the document reader (layout +
+  OCR per region), progress of long upscales.
 
 ## Adding to the API
 

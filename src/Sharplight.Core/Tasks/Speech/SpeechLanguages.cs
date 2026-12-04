@@ -169,8 +169,14 @@ public static class SpeechLanguages
     /// <param name="recognizer">The recognizer the request goes to.</param>
     /// <param name="options">The request's settings.</param>
     /// <exception cref="ArgumentException">The model does not support the language, or it needs one and the request names none.</exception>
+    /// <exception cref="NotSupportedException">The request translates and the model cannot (<see cref="ISpeechRecognizer.CanTranslate"/>).</exception>
     internal static SpeechRecognitionOptions ResolveFor(ISpeechRecognizer recognizer, SpeechRecognitionOptions options)
     {
+        if (options.Translate && !recognizer.CanTranslate)
+        {
+            throw new NotSupportedException("This model transcribes only; it does not translate.");
+        }
+
         string? language = Resolve(options.Language, recognizer.SupportedLanguages, recognizer.CanDetectLanguage, options.Translate);
         return language == options.Language ? options : options with { Language = language };
     }

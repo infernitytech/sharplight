@@ -157,7 +157,7 @@ internal sealed partial class GraphLowerer
     /// weights on the 128-row tensor-copy tiles runs stream-K (gemm_fp8_tma.cu <c>F8N_SK</c>, <see cref="UseStreamK"/>).
     /// </summary>
     private bool NativeFp8StreamK(long rows, long n, long k)
-        => UseStreamK(Grid.Div(rows, NativeFp8Tile) * Grid.Div(n, NativeFp8Tile), Grid.Div(rows, NativeFp8Tile), k / NativeFp8Tile, s_fp8StreamKCost,
+        => !BatchInvariantGemmForms && UseStreamK(Grid.Div(rows, NativeFp8Tile) * Grid.Div(n, NativeFp8Tile), Grid.Div(rows, NativeFp8Tile), k / NativeFp8Tile, s_fp8StreamKCost,
             NativeFp8FewerStreamKBlocks);
 
     /// <summary>
@@ -364,7 +364,7 @@ internal sealed partial class GraphLowerer
     /// 85 → 66, Qwen3.8-27B [5120 → 2 x 17408] 135 → 114; benchmarks.md §345). <c>SHARPLIGHT_FP8_DECODE_KERNEL=0</c> keeps
     /// <c>gemm_fp8_native.cu</c>.
     /// </summary>
-    private static bool UseFp8DecodeKernel(long n, long k) => (DiagnosticSwitches.Fp8DecodeKernel ?? true) && n % 128 == 0 && k % 512 == 0;
+    private bool UseFp8DecodeKernel(long n, long k) => !BatchInvariantGemmForms && (DiagnosticSwitches.Fp8DecodeKernel ?? true) && n % 128 == 0 && k % 512 == 0;
 
     /// <summary>
     /// The configuration of <c>gemm_fp8_decode.cu</c> for [<paramref name="n"/>, <paramref name="k"/>] weights (<paramref name="dual"/>:
@@ -483,7 +483,8 @@ internal sealed partial class GraphLowerer
     private long Fp8StoreMinRows(Value? output, TensorRef y, long n, string? cudaEpilogue)
     {
         long min = DiagnosticSwitches.Fp8StoreMinRows ?? DefaultFp8StoreMinRows;
-        if (min <= 0 || !(Fp8BlockScaled || NativeFp8CopyWarpgroup) || output is null || cudaEpilogue is null || n % 128 != 0 || y.Type != DataType.F32 || !y.IsDense
+        // Batch-invariant serving (#1472): quantize_fp8 writes the readers' E4M3 rows at every row count.
+        if (min <= 0 || BatchInvariantGemmForms || !(Fp8BlockScaled || NativeFp8CopyWarpgroup) || output is null || cudaEpilogue is null || n % 128 != 0 || y.Type != DataType.F32 || !y.IsDense
             || y.Buffer != _arena || RootOf(output) != output || _fp8Copies.ContainsKey(output) || _seg.Outputs.Any(o => RootOf(o) == output)
             || PrefillCopyCode(output, n)?.Code != ActivationCode.Fp8)
         {
@@ -504,7 +505,7 @@ internal sealed partial class GraphLowerer
     /// the GEMM reads (<see cref="NativeFp8GroupedWeight"/>); segments without such weights compile as before. Turned off per load by
     /// disabling the feature (<c>TaskLoadOptions.BlockScaledFp8</c> = false) or for the process by <c>SHARPLIGHT_FP8_BLOCK_SCALED=0</c>.
     /// </summary>
-    private bool Fp8BlockScaled => (DiagnosticSwitches.Fp8BlockScaled ?? true) && NativeGemmFp8 && NativeFp8TensorCopies
+    private bool Fp8BlockScaled => (DiagnosticSwitches.Fp8BlockScaled ?? true) && NativeGemmFp8 && NativeFp8TensorCopies && !BatchInvariantGemmForms
         && _opt.Has(DeviceFeatures.BlockScaledFp8) && HasGroupedFp8Weights;
 
     /// <summary>True when some matmul of the segment reads a weight in the FP8 GEMM's 128-row groups (<see cref="NativeFp8GroupedWeight"/>).</summary>

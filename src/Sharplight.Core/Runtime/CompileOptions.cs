@@ -93,8 +93,8 @@ public sealed record CompileOptions
     /// logits do not depend on what else the step holds: causal attention takes its kernel per run (runs shorter than
     /// <see cref="BatchInvariantFlashRunRows"/> rows on split-K decoding, whose key ranges follow each row's own keys, longer runs on flash
     /// attention; CUDA, where the hand-written flash kernel serves the attention). Off by default: a step's forms then follow its whole batch.
-    /// Dense matmuls of 16-bit, Q8_0 and K-quant weights take one GEMM form with one K split at every row count (CUDA, #1471); FP8 products keep
-    /// their row-count forms (#1472; see <c>LlmLoadOptions.BatchInvariant</c>).
+    /// Dense matmuls of 16-bit, Q8_0 and K-quant weights take one GEMM form with one K split at every row count (CUDA, #1471), block-scaled
+    /// FP8 products the hand-written FP8 GEMM from one row without split-K (#1472; see <c>LlmLoadOptions.BatchInvariant</c>).
     /// </summary>
     public bool BatchInvariant { get; init; }
 
