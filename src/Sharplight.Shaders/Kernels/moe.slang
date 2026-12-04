@@ -264,6 +264,13 @@ void moe_range_fixup(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 }
 #endif
 
+// DUAL (moe_gemm_cm with MOE_TM, #1141): w and w2 are the expert matrices of a gate / up pair (same shape and format, EXPERT_BYTES apart
+// per expert) and the store writes MOE_EPI(m0, m1, e, n) of both products (defined by the including generated source, as for matmul.slang's
+// expert-grouped gemm_cm2). MOE_EPI1(m, e, n, t, s) (moe_gemm_cm, single matrix): the store writes the group over the product of expert e,
+// column n, token t and slot s instead (e.g. the down projection's router weight). Both may read the tables of MOE_EPI_FIELDS.
+#ifndef DUAL
+#define DUAL 0
+#endif
 struct GemmParams
 {
 #if HAS_GRID
@@ -271,8 +278,14 @@ struct GemmParams
 #endif
     float* x;
     uint8_t* w;
+#if DUAL
+    uint8_t* w2;
+#endif
     uint* scratch;
     float* y;
+#ifdef MOE_EPI_FIELDS
+    MOE_EPI_FIELDS   // tables the expert epilogue reads (e.g. the experts' biases, the router weights)
+#endif
     uint T;
 };
 
@@ -373,6 +386,18 @@ using namespace linalg;
 #define GBM (WARPS_M * FRAG_M * 16)
 #define GBN (WARPS_N * FRAG_N * 16)
 #define GTHREADS (WARPS_M * WARPS_N * 32)
+// Output columns per workgroup: the B tile's rows, or (DUAL) half of them: the B tile holds GBO rows of w, then the same rows of w2.
+#if DUAL
+#define GBO (GBN / 2)
+#if !MOE_TM || !X_F16
+#error "moe_gemm_cm's dual form runs on the tensor operations (MOE_TM) over expert-sorted f16 rows"
+#endif
+#if GBO % (GTHREADS / 4) != 0
+#error "moe_gemm_cm DUAL: each B fetch step must stay within one matrix"
+#endif
+#else
+#define GBO GBN
+#endif
 #define GBK 32
 #define GQ (GBK / 8)
 #define GAS (GBK + 8)
@@ -460,20 +485,34 @@ groupshared float gRowInverse[GBM];
 #endif
 
 #if MOE_TM
-#define MTM_CAP (GBM * GBN / GTHREADS)
-// Template arguments of the prelude calls: GBM, GBN, GBK, GAS and the SIMD-group count (string literals: keep them in step).
-#if GBM == 32 && GBN == 128 && GTHREADS == 128
+// Accumulators per thread of each product (DUAL: two products of GBM x GBO).
+#define MTM_CAP (GBM * GBO / GTHREADS)
+// Template arguments of the prelude calls: GBM, GBO, GBK, GAS and the SIMD-group count (string literals: keep them in step).
+// MTM_STEP2 / MTM_COORD serve the dual form and the epilogue stores (#1141).
+#if GBM == 32 && GBO == 128 && GTHREADS == 128
 #define MTM_STEP "sl_moe_tm_step<32, 128, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
 #define MTM_STORE "sl_moe_tm_store<32, 128, 32, 40, 4>($0, $1, &(*($2))[0], $3, $4)"
 #define MTM_STORE_RS "sl_moe_tm_store_rs<32, 128, 32, 40, 4>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
-#elif GBM == 64 && GBN == 128 && GTHREADS == 128
+#define MTM_COORD "sl_moe_tm_coord<32, 128, 32, 40, 4>($0)"
+#elif GBM == 64 && GBO == 128 && GTHREADS == 128
 #define MTM_STEP "sl_moe_tm_step<64, 128, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
 #define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 4>($0, $1, &(*($2))[0], $3, $4)"
 #define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 4>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
-#elif GBM == 64 && GBN == 128 && GTHREADS == 256
+#define MTM_COORD "sl_moe_tm_coord<64, 128, 32, 40, 4>($0)"
+#elif GBM == 64 && GBO == 128 && GTHREADS == 256
 #define MTM_STEP "sl_moe_tm_step<64, 128, 32, 40, 8>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4))"
 #define MTM_STORE "sl_moe_tm_store<64, 128, 32, 40, 8>($0, $1, &(*($2))[0], $3, $4)"
 #define MTM_STORE_RS "sl_moe_tm_store_rs<64, 128, 32, 40, 8>($0, $1, &(*($2))[0], &(*($3))[0], $4, $5)"
+#define MTM_COORD "sl_moe_tm_coord<64, 128, 32, 40, 8>($0)"
+#elif GBM == 32 && GBO == 64 && GTHREADS == 128
+#define MTM_STEP2 "sl_moe_tm_step2<32, 64, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4), *($5))"
+#define MTM_COORD "sl_moe_tm_coord<32, 64, 32, 40, 4>($0)"
+#elif GBM == 64 && GBO == 64 && GTHREADS == 128
+#define MTM_STEP2 "sl_moe_tm_step2<64, 64, 32, 40, 4>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4), *($5))"
+#define MTM_COORD "sl_moe_tm_coord<64, 64, 32, 40, 4>($0)"
+#elif GBM == 64 && GBO == 64 && GTHREADS == 256
+#define MTM_STEP2 "sl_moe_tm_step2<64, 64, 32, 40, 8>(&(*($0))[0] + $1, &(*($2))[0] + $3, *($4), *($5))"
+#define MTM_COORD "sl_moe_tm_coord<64, 64, 32, 40, 8>($0)"
 #else
 #error "MOE_TM: no prelude arguments for this tile"
 #endif
@@ -495,6 +534,24 @@ static inline void sl_moe_tm_step(threadgroup half* sA, threadgroup half* sB, th
     mm.run(tA, tB, c);
     for (int i = 0; i < c.get_capacity(); i++) acc[i] = c[i];
 }
+// The dual form's step: acc += sA x (the first BN rows of sB)^T, acc2 += sA x (the next BN rows)^T. Both destinations have one descriptor,
+// so element i of a thread is the same (row, column) in either.
+template <int BM, int BN, int BK, int S, int SG, typename A>
+static inline void sl_moe_tm_step2(threadgroup half* sA, threadgroup half* sB, thread A& acc, thread A& acc2)
+{
+    sl_moe_tm_step<BM, BN, BK, S, SG>(sA, sB, acc);
+    sl_moe_tm_step<BM, BN, BK, S, SG>(sA, sB + BN * S, acc2);
+}
+// Tile coordinates of a thread's destination element i: row << 16 | column, or ~0 for an element the thread does not hold.
+template <int BM, int BN, int BK, int S, int SG>
+static inline uint sl_moe_tm_coord(int i)
+{
+    sl_moe_tm_op<BM, BN, BK, SG> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_moe_tm_tile, sl_moe_tm_tile, float>();
+    if (!c.is_valid_element(i)) return 0xFFFFFFFFu;
+    auto at = c.get_multidimensional_index(i);
+    return (uint(at[1]) << 16) | uint(at[0]);
+}
 template <int BM, int BN, int BK, int S, int SG, typename A>
 static inline void sl_moe_tm_store_rs(thread A& acc, device float* y, threadgroup uint* items, threadgroup float* inverse, uint n0, uint N)
 {
@@ -515,11 +572,26 @@ static inline void sl_moe_tm_store(thread A& acc, device float* y, threadgroup u
     sl_moe_tm_store_rs<BM, BN, BK, S, SG>(acc, y, items, (threadgroup float*)nullptr, n0, N);
 }
 )"
+#if !DUAL
 // acc += gA[ao..] (GBM items x 32, row stride GAS) x gB[bo..] (GBN rows x 32)^T.
 void moe_tm_step<let NA : int, let NB : int>(__constref groupshared half[NA] a, uint ao, __constref groupshared half[NB] b, uint bo, inout float acc[MTM_CAP])
 {
     __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_STEP; }
 }
+#else
+// acc += gA[ao..] x (gB rows bo .. bo + GBO)^T, acc2 += gA[ao..] x (the next GBO rows)^T.
+void moe_tm_step2<let NA : int, let NB : int>(__constref groupshared half[NA] a, uint ao, __constref groupshared half[NB] b, uint bo,
+    inout float acc[MTM_CAP], inout float acc2[MTM_CAP])
+{
+    __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_STEP2; }
+}
+#endif
+// The tile coordinates of accumulator element i (row << 16 | column; ~0 when the thread does not hold it).
+uint moe_tm_coord(int i)
+{
+    __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_COORD; }
+}
+#if !DUAL
 // y[items[r] * N + n0 + c] = acc (r, c) for valid items and n0 + c < N.
 void moe_tm_store(float acc[MTM_CAP], float* y, __constref groupshared uint[GBM] items, uint n0, uint n)
 {
@@ -530,6 +602,7 @@ void moe_tm_store_rs(float acc[MTM_CAP], float* y, __constref groupshared uint[G
 {
     __target_switch { case metal: __requirePrelude(MTM_PRELUDE); __intrinsic_asm MTM_STORE_RS; }
 }
+#endif
 #endif
 
 uint4 load8h(uint8_t* w, uint row, uint g)
@@ -556,10 +629,13 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     uint tile = gid.y;
     if (tile >= p.scratch[0]) return;
     uint e = p.scratch[1 + 3 * tile], rowOff = p.scratch[2 + 3 * tile], nrows = p.scratch[3 + 3 * tile];
-    uint n0 = gid.x * GBN;
+    uint n0 = gid.x * GBO;
     uint wm = (sg / WARPS_N) * (FRAG_M * 16);
     uint wn = (sg % WARPS_N) * (FRAG_N * 16);
     uint8_t* wbase = rowStart(p.w, EXPERT_BYTES, e);
+#if DUAL
+    uint8_t* wbase2 = rowStart(p.w2, EXPERT_BYTES, e);
+#endif
     for (uint r = tid; r < GBM; r += GTHREADS) sItem[r] = r < nrows ? p.scratch[ROW_BASE + rowOff + r] : 0xFFFFFFFFu;
 #ifdef X_RS
     for (uint r = tid; r < GBM; r += GTHREADS) gRowInverse[r] = r < nrows ? f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(rowOff + r) * 4)) : 1.0;
@@ -569,6 +645,10 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
 #if MOE_TM
     float tacc[MTM_CAP];
     [ForceUnroll] for (int i = 0; i < MTM_CAP; i++) tacc[i] = 0;
+#if DUAL
+    float tacc2[MTM_CAP];
+    [ForceUnroll] for (int i = 0; i < MTM_CAP; i++) tacc2[i] = 0;
+#endif
 #elif MOE_FRAG8
     Acc8 acc[2 * FRAG_M][2 * FRAG_N];
     [ForceUnroll] for (int i = 0; i < 2 * FRAG_M; i++) [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) acc[i][j] = Acc8(0.0);
@@ -604,6 +684,17 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
                        f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));   \
     }
 #endif
+#if DUAL
+    // B tile rows 0 .. GBO - 1 are rows n0 .. of w, rows GBO .. the same rows of w2 (which matrix is fixed per step `it`).
+    #define FETCH(k0)                                                                                   \
+    FETCH_X(k0)                                                                                         \
+    [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
+    {                                                                                                   \
+        uint idx = tid + it * GTHREADS, r = idx / GQ % GBO, q = idx % GQ;                               \
+        ws[it] = 0;                                                                                     \
+        if (N % GBO == 0 || n0 + r < N) ws[it] = load8h(it * GTHREADS / GQ < GBO ? wbase : wbase2, n0 + r, (k0) / 8 + q); \
+    }
+#else
     #define FETCH(k0)                                                                                   \
     FETCH_X(k0)                                                                                         \
     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
@@ -612,6 +703,7 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
         ws[it] = 0;                                                                                     \
         if (N % GBN == 0 || n0 + r < N) ws[it] = load8h(wbase, n0 + r, (k0) / 8 + q);                   \
     }
+#endif
 #if MOE_FRAG8
     #define STAGE(buf)                                                                                  \
     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
@@ -652,7 +744,9 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
 #else
         uint ba = cur * GBM * GAS, bb = cur * GBN * GAS;
 #endif
-#if MOE_TM
+#if MOE_TM && DUAL
+        moe_tm_step2(gA, ba, gB, bb, tacc, tacc2);
+#elif MOE_TM
         moe_tm_step(gA, ba, gB, bb, tacc);
 #elif MOE_FRAG8
         [ForceUnroll]
@@ -689,7 +783,28 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     #undef FETCH_X
     #undef STAGE
 
-#if MOE_TM
+#if MOE_TM && (DUAL || defined(MOE_EPI1))
+    // The epilogue stores (#1141): each element by its tile coordinates, ranged rows unscaled before the group.
+    [ForceUnroll]
+    for (int i = 0; i < MTM_CAP; i++)
+    {
+        uint at = moe_tm_coord(i);
+        if (at == 0xFFFFFFFFu) continue;
+        uint r = at >> 16, n = n0 + (at & 0xFFFFu);
+        uint item = sItem[r];
+        if (item == 0xFFFFFFFFu || n >= N) continue;
+#ifdef X_RS
+        float inv = gRowInverse[r];
+#else
+        float inv = 1.0;
+#endif
+#if DUAL
+        p.y[uint64_t(item) * N + n] = MOE_EPI(tacc[i] * inv, tacc2[i] * inv, e, n);
+#else
+        p.y[uint64_t(item) * N + n] = MOE_EPI1(tacc[i] * inv, e, n, item / S, item % S);
+#endif
+    }
+#elif MOE_TM
 #ifdef X_RS
     moe_tm_store_rs(tacc, p.y, sItem, gRowInverse, n0, N);
 #else
@@ -717,9 +832,14 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
                 uint item = sItem[wm + i * 16 + w / 16];
                 uint n = n0 + wn + j * 16 + w % 16;
 #ifdef X_RS
-                if (item != 0xFFFFFFFFu && n < N) p.y[uint64_t(item) * N + n] = gC[sg * 256 + w] * gRowInverse[wm + i * 16 + w / 16];
+                float v = gC[sg * 256 + w] * gRowInverse[wm + i * 16 + w / 16];
 #else
-                if (item != 0xFFFFFFFFu && n < N) p.y[uint64_t(item) * N + n] = gC[sg * 256 + w];
+                float v = gC[sg * 256 + w];
+#endif
+#ifdef MOE_EPI1
+                if (item != 0xFFFFFFFFu && n < N) p.y[uint64_t(item) * N + n] = MOE_EPI1(v, e, n, item / S, item % S);
+#else
+                if (item != 0xFFFFFFFFu && n < N) p.y[uint64_t(item) * N + n] = v;
 #endif
             }
             GroupMemoryBarrierWithGroupSync();

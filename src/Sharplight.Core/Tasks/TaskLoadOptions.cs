@@ -147,7 +147,7 @@ public class TaskLoadOptions
 
     /// <summary>
     /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Auto"/> (default:
-    /// the graph when the first device is a CUDA GPU, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
+    /// the graph when the first device is a CUDA or Metal GPU, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
     /// <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
     /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph|auto</c> overrides it.
     /// </summary>
@@ -171,10 +171,12 @@ public class TaskLoadOptions
             return extraction;
         }
 
-        // #817 (benchmarks §301.4): on CUDA the graph is 1.3-9x faster than the host within the parity bounds; on Vulkan (RTX 4090) it
-        // is 0.7-3.2x, on Metal slower than the CPU graph (§301.3), on the CPU the 30 s Whisper case loses.
+        // #817 (benchmarks §301.4): on CUDA the graph is 1.3-9x faster than the host within the parity bounds; #1170
+        // (benchmarks/1170.md): on Metal (M6, FFT Dft of #1022) 4-7.5x faster than the host and faster than the CPU graph. On Vulkan
+        // (RTX 4090) it is 0.7-3.2x (§301.4, before the FFT), on the CPU the 30 s Whisper case loses.
         var first = Devices.Count > 0 ? Devices[0].Device : null;
-        return first is not null && string.Equals(first.Info.Provider, "cuda", StringComparison.OrdinalIgnoreCase)
+        string? provider = first?.Info.Provider;
+        return string.Equals(provider, "cuda", StringComparison.OrdinalIgnoreCase) || string.Equals(provider, "metal", StringComparison.OrdinalIgnoreCase)
             ? AudioFeatureExtraction.Graph
             : AudioFeatureExtraction.Host;
     }
