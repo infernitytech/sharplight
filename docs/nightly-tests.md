@@ -83,8 +83,10 @@ GPU machine starts its classes from a timer of its own, through `tools/nightly/w
 2. **Idle rule**, polled every 30 s, the GPU idle for 5 minutes in a row (`--idle-minutes`):
    - NVIDIA: `nvidia-smi --query-compute-apps` lists no process on the GPU(s) in `CUDA_VISIBLE_DEVICES` (all GPUs when unset). A
      failing nvidia-smi counts as busy.
-   - Mac: no test process runs (`pgrep -fl 'Tests|testhost'`: the xunit apphosts `Sharplight.<X>.Tests`, their `dotnet run` /
-     `dotnet test` parents) and the AGXAccelerator's `"Device Utilization %"` in `ioreg -r -c AGXAccelerator` is at most 5.
+   - Mac: no test process runs (`pgrep -fl 'Tests|testhost'`, then only processes whose executable is an xunit apphost
+     `Sharplight.<X>.Tests` or testhost, or `dotnet` running one: `dotnet run --project tests/Sharplight.<X>.Tests`, `dotnet <X>.Tests.dll`,
+     `dotnet test`; agent sessions (`claude -p <prompt>`) and shells carry test names in their command lines, #1366) and the
+     AGXAccelerator's `"Device Utilization %"` in `ioreg -r -c AGXAccelerator` is at most 5.
    - cpu class: no wait.
    Polling for the whole window is what "between sessions" means: any 5-minute gap between two GPU sessions starts the run.
 3. **No idle GPU before 07:00:** the night is skipped and logged (`when-idle.log`, `nightly/skipped/...` in the store).
@@ -139,7 +141,24 @@ its output in `$SHARPLIGHT_SCRATCH/nightly/`. It does nothing when the loop alre
 macOS (launchd): the same clone and `~/.config/sharplight/nightly.env` (PATH with dotnet and `~/.mgent/bin`, `MGENT_SERVER`,
 `MGENT_PROJECT`, `SHARPLIGHT_NIGHTLY_MEMORY_MAX_GB=12`), then
 `cp tools/nightly/com.sharplight.nightly.metal.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.sharplight.nightly.metal.plist`
-(starts at 01:00; output in `/tmp/sharplight-nightly-metal.log`).
+(starts at 01:00; output in `/tmp/sharplight-nightly-metal.log`). Installed on the Mac mini by #1366; Mac specifics:
+
+- The plist sources nightly.env with bash (`set -a; . nightly.env`), so quote values with spaces: dotnetup's .NET 11 is in
+  `~/Library/Application Support/dotnetup/dotnet` (`PATH="<that>:...:/usr/bin:/bin:/usr/sbin:/sbin"`, `DOTNET_ROOT="<that>"`). The PATH
+  needs `/usr/sbin` (ioreg) because nightly.env replaces launchd's default PATH. The Mac was enrolled before the rename: credentials in
+  `~/.multiclaude/credentials.json`, `mgent` in `~/.multiclaude/bin`. `python3` is the system's 3.9 (`/usr/bin/python3`); the nightly
+  scripts and their tests run on it.
+- Check the setup without waiting for the night: `env -i HOME=$HOME /bin/bash -c 'set -a; . ~/.config/sharplight/nightly.env; set +a;
+  python3 "$SHARPLIGHT_REPO/tools/nightly/when-idle.py" --class metal --dry-run --now --idle-minutes 0.1 --poll 2'` (the launchd
+  environment: no session variables). `launchctl print gui/$(id -u)/com.sharplight.nightly.metal` shows the agent; it lives in the
+  GUI domain, so it needs the logged-in user session the agent runner uses too (`gui/$(id -u)`); the Mac mini never sleeps (`pmset` sleep 0), so 01:00 is not missed.
+- The probe on the M6 (macOS 27.2): `ioreg -r -d 1 -w 0 -c AGXAccelerator` has `"PerformanceStatistics" = {... "Device Utilization %"=N ...}`
+  as #1360 assumed. A busy compute loop that waits for each command buffer reads 30-40 %, an idle GPU 0; the value falls to 0 within
+  2 s after the work stops, and a single poll can catch a short spike of another process (the 5 minutes in a row filter those).
+- Disk: the work folder is `~/scratch/nightly/metal` (`SHARPLIGHT_SCRATCH=~/scratch`; `nightly` doesn't match disk-guard's issue scratch
+  pattern, so the guard never deletes the worktree). Its builds stay between runs; disk-guard (`tools/infra/disk-guard.sh`, #1048) counts
+  `~/scratch/nightly` as a workspace root, so below 40 GB free it deletes the worktree's `bin/` / `obj/` older than a day when no process
+  holds the folder.
 
 ## Filing from the artifact store: tools/nightly/file-pending.py (#1360)
 
@@ -176,8 +195,11 @@ Where it runs:
   - The big suites (Families, Vision, Speech, ImageGeneration) run in a `MemoryMax=24G` scope, which the CPU device reports as its total memory: models larger than that don't place on the CPU, and the Pixtral-12B CPU case (23.1 GiB of BF16 weights) skips with the memory figures (#1129).
   - The FIEMAP test only runs where the scratch dir is a real filesystem: agent sessions use the tmpfs `/tmp`.
 
-- **Mac-mini (M6, 16 GB), `metal`** (a board issue for the first run; launchd agent since #1360, see below). Work folder `/tmp/sharplight/nightly/metal`, baseline
-  `nightly/state/metal-Mac-mini.json`, each run uploads `nightly/metal-<date>.tar.gz`.
+- **Mac-mini (M6, 16 GB), `metal`** (a board issue for the first run, #1241; the `com.sharplight.nightly.metal` launchd agent since
+  #1366, installed 2026-12-04, first timer night 2026-12-05). Clone `~/sharplight-nightly/repo`, work folder `~/scratch/nightly/metal`
+  (the first run used `/tmp/sharplight/nightly/metal`), baseline `nightly/state/metal-Mac-mini.json`, each run uploads
+  `nightly/metal-<date>-Mac-mini.tar.gz` and new failures as `nightly/new-failures/<date>-metal-Mac-mini.json`. Logs:
+  `/tmp/sharplight-nightly-metal.log`, `~/scratch/nightly/when-idle.log`.
 
   First run (the baseline, #1241), main 9cc51c765 on 2026-12-03: 60 min wall clock, about 1.5 min of it building 13 test projects,
   beside two other agent sessions on the same Mac. 10,193 cases: 4,453 skipped, 20 failed (first run, so not filed by the script).

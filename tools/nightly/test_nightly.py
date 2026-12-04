@@ -151,6 +151,35 @@ class IdleTests(unittest.TestCase):
         self.assertTrue(probe(0, "777 /x/bin/Release/net11.0/Sharplight.Metal.Tests -result-xml a.xml\n")[0])
         self.assertFalse(probe(0, "1 python3 when-idle.py Tests\n")[0])  # its own pid
 
+    def test_metal_probe_reads_the_m6_ioreg_line(self):
+        # ioreg -r -d 1 -w 0 -c AGXAccelerator on the Mac mini's M6 (macOS 27.2), idle and under a compute loop (#1366)
+        line = ('"PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=272777216,"Tiler Utilization %"=0,'
+                '"recoveryCount"=0,"lastRecoveryTime"=0,"Renderer Utilization %"=0,"TiledSceneBytes"=0,"Device Utilization %"=%d,'
+                '"SplitSceneCount"=0,"Allocated PB Size"=20447232,"In use system memory"=52674560}')
+        for utilization, busy in ((0, False), (5, False), (38, True)):
+            self.assertEqual(when_idle.metal_probe(lambda c, timeout=60: line.replace("%d", str(utilization)), own_pid=1,
+                                                   pgrep=lambda: "")[0], busy)
+
+    def test_test_processes(self):
+        dotnet = "/Users/x/Library/Application Support/dotnetup/dotnet/dotnet"
+        for command in ("/w/tests/Sharplight.Metal.Tests/bin/Release/net11.0/Sharplight.Metal.Tests -result-xml a.xml",
+                        "Sharplight.Hub.Tests",
+                        "dotnet run --project tests/Sharplight.Metal.Tests -c Release --no-build -- -result-xml a.xml",
+                        f"{dotnet} run --project tests/Sharplight.Metal.Tests -c Release",
+                        "dotnet exec /w/bin/Sharplight.Metal.Tests.dll -method X",
+                        "dotnet test tests/Sharplight.Core.Tests",
+                        "/usr/local/share/dotnet/dotnet exec /s/testhost.dll --port 1"):
+            self.assertTrue(when_idle.is_test_process(command), command)
+        # An agent session: pgrep -fl matches its prompt (test names on any line), which is no test process (#1366).
+        for command in ("/Users/x/.local/bin/claude -p --append-system-prompt fix tests/Sharplight.Metal.Tests NormSplitCopyTests",
+                        "codex exec run tests/Sharplight.Metal.Tests",
+                        "python3 tools/nightly/when-idle.py --class metal Tests",
+                        f"{dotnet} build-server shutdown",
+                        ""):
+            self.assertFalse(when_idle.is_test_process(command), command)
+        prompt = "36428 /Users/x/.local/bin/claude -p --append-system-prompt You are an agent\n- PrefixCacheTests.Concurrent fails\n"
+        self.assertFalse(when_idle.metal_probe(lambda c, timeout=60: '"Device Utilization %"=0', own_pid=1, pgrep=lambda: prompt)[0])
+
 
 class NightTests(unittest.TestCase):
     def options(self, **overrides):

@@ -18,7 +18,8 @@
 # Environment (all optional):
 #   DISK_GUARD_MIN_FREE_GB, DISK_GUARD_WARN_GB, DISK_GUARD_TEMP_AGE_MIN, DISK_GUARD_SCRATCH_AGE_H,
 #   DISK_GUARD_LOW_SCRATCH_AGE_H, DISK_GUARD_MODEL_IDLE_DAYS,
-#   DISK_GUARD_WORKSPACES   colon-separated roots holding workspace slots (default ~/.multiclaude/workspaces)
+#   DISK_GUARD_WORKSPACES   colon-separated roots holding workspace slots (default ~/.multiclaude/workspaces and
+#                           ~/scratch/nightly, the nightly runs' worktrees: tools/nightly/run.py, #1366)
 #   DISK_GUARD_MODEL_DIRS   colon-separated model roots (default ~/models)
 #   DISK_GUARD_HF_CACHE     HF hub cache (default ${HF_HOME:-~/.cache/huggingface}/hub)
 #   DISK_GUARD_SCRATCH_DIRS colon-separated scratch roots (default ~/scratch:/tmp)
@@ -34,7 +35,7 @@ DRY_RUN=${DISK_GUARD_DRY_RUN:-0}
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=1 ;;
-        -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
         *) echo "disk-guard: unknown argument $arg" >&2; exit 2 ;;
     esac
 done
@@ -45,7 +46,7 @@ TEMP_AGE_MIN=${DISK_GUARD_TEMP_AGE_MIN:-120}
 SCRATCH_AGE_H=${DISK_GUARD_SCRATCH_AGE_H:-24}
 LOW_SCRATCH_AGE_H=${DISK_GUARD_LOW_SCRATCH_AGE_H:-6}
 MODEL_IDLE_DAYS=${DISK_GUARD_MODEL_IDLE_DAYS:-3}
-WORKSPACES=${DISK_GUARD_WORKSPACES:-$HOME/.multiclaude/workspaces}
+WORKSPACES=${DISK_GUARD_WORKSPACES:-$HOME/.multiclaude/workspaces:$HOME/scratch/nightly}
 MODEL_DIRS=${DISK_GUARD_MODEL_DIRS:-$HOME/models}
 HF_CACHE=${DISK_GUARD_HF_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}
 SCRATCH_DIRS=${DISK_GUARD_SCRATCH_DIRS:-$HOME/scratch:/tmp}
