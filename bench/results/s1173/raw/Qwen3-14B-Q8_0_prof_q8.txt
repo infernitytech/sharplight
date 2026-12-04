@@ -1,0 +1,25 @@
+device: vulkan:1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 151936, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 100 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 36.4 | 486 / 405 | 17.11 / 17.45, 16.84; mean 17.75 ± 0.84 |
+--- profile batch 1 (greedy)
+GPU time 344.62 ms
+   159.334 ms  46.2%    800x  min    197.6 us  matmul2 [5120→17408]x2 q8_0r fused[Silu,Mul] int-dot +q8 mmvq T=1,1,1,0
+    82.714 ms  24.0%    800x  min    102.4 us  matmul [17408→5120] q8_0r int-dot mmvq T=1,1,1,0
+    33.794 ms   9.8%    800x  min     41.0 us  matmul [5120→5120+1024+1024] q8_0r int-dot mmvq_multi T=1,1,1,0
+    25.243 ms   7.3%    800x  min     30.7 us  matmul [5120→5120] q8_0r int-dot mmvq T=1,1,1,0
+    17.002 ms   4.9%     20x  min    849.9 us  matmul [5120→151936] q8_0r int-dot mmvq T=1,1,1,0
+    10.684 ms   3.1%    800x  min     12.3 us  attention decode T=1,1,1,0
+     6.399 ms   1.9%   1600x  min      2.0 us  fused[Add]+RmsNorm main T=1,1,1,0
+     2.092 ms   0.6%    800x  min      2.0 us  attention combine decode_combine T=1,1,1,0
+     2.001 ms   0.6%    800x  min      1.9 us  rope+norm+cache_write rope_row T=1,1,1,0
+     1.669 ms   0.5%    800x  min      1.0 us  rope+norm rope_row T=1,1,1,0
+     1.631 ms   0.5%    800x  min      1.0 us  cache_write cache_write T=1,1,1,0
+     1.412 ms   0.4%    800x  min      1.0 us  matmul [5120→5120] q8_0r x→q8 quantize_q8_1 T=1,1,1,0
+     0.433 ms   0.1%     20x  min     21.5 us  sample sample T=1,1,1,0
+     0.094 ms   0.0%     40x  min      2.0 us  gather gather T=1,1,1,0
+     0.077 ms   0.0%     20x  min      3.1 us  RmsNorm main T=1,1,1,0
+     0.038 ms   0.0%     20x  min      1.0 us  matmul [5120→151936] q8_0r x→q8 quantize_q8_1 T=1,1,1,0
+

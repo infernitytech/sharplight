@@ -437,9 +437,12 @@ internal sealed partial class GraphLowerer
         {
             fusedMaxRows = Math.Max(MatvecMaxRows, IntDotMaxRows(weightA.Type, K, N));
             string intDotSource = DualEpilogueSource(a, bNode, group, output, "mmvq.slang");
+            // Single rows also write the q8_1 rows of the output for the next int-dot matvec (the down projection; #1173).
+            var y8 = weightB.Type == weightA.Type ? IntDotProducerQ8(output, y, weightA.Type, N, K) : null;
             EmitIntDotMatvec($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group], a.Inputs[0], x, xStride, rowsPerLead,
                 [weightA, weightB], y, N, K,
-                intDotMacros => _compiler.Compile("mmvq_dual.slang", intDotSource, "mmvq", _opt.Target, intDotMacros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken));
+                intDotMacros => _compiler.Compile("mmvq_dual.slang", intDotSource, "mmvq", _opt.Target, intDotMacros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken),
+                y8: y8);
             var outsideIntDot = OutsideIntDotRange(x, rowsPerLead, weightA.Type, K, N);
             _launchCondition = b => (outer?.Invoke(b) ?? true) && outsideIntDot(b);
         }

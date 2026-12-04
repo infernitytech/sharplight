@@ -484,23 +484,38 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// q8_1 rows of root values written by the launch that produced them (the int8 MMA GEMM's dual gate / up store, see
-    /// <see cref="ProducerQ8Copy"/>): the copy ([rows, K + K / 4] bytes), the row length K and the step row counts it is written for.
+    /// q8_1 rows of root values written by the launches that produced them (the int8 MMA GEMM's dual gate / up store, the dual int-dot
+    /// matvec's single rows, see <see cref="ProducerQ8Copy"/>): the copy ([rows, K + K / 4] bytes), the row length K and the step row
+    /// counts it is written for.
     /// </summary>
     private readonly Dictionary<Value, (TensorRef Copy, long K, Func<long, bool> Written)> _producerQ8Copies = [];
 
     /// <summary>
     /// The q8_1 rows of <paramref name="value"/> (the output <paramref name="y"/> of a launch about to be emitted) for that launch to
-    /// write for the step row counts where <paramref name="written"/> holds (other steps quantize into them); null unless a matmul
-    /// on the int8 GEMMs reads the value as x.
+    /// write for the step row counts where <paramref name="written"/> holds (other steps quantize into them); null where the value
+    /// cannot have them. The caller checks that a matmul reading the value takes q8_1 rows for those steps (<see cref="Int8GemmMinRows"/>,
+    /// <see cref="IntDotReadsSingleRows"/>). A second producer of the same value (the dual int-dot matvec for single rows, the int8 MMA
+    /// GEMM for larger steps) writes the same rows for its own steps.
     /// </summary>
     private TensorRef? ProducerQ8Copy(Value value, TensorRef y, Func<long, bool> written)
     {
         long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
         if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 32 != 0 || k == 0
-            || RootOf(value) != value || _producerQ8Copies.ContainsKey(value) || _q8Copies.ContainsKey(value) || Int8GemmMinRows(value, k) is null)
+            || RootOf(value) != value || _q8Copies.ContainsKey(value))
         {
             return null;
+        }
+
+        if (_producerQ8Copies.TryGetValue(value, out var existing))
+        {
+            if (existing.K != k || existing.Copy.Shape[0] != y.Shape.Aggregate(1L, (a, d) => a * d) / k)
+            {
+                return null;
+            }
+
+            var before = existing.Written;
+            _producerQ8Copies[value] = (existing.Copy, k, r => before(r) || written(r));
+            return existing.Copy;
         }
 
         long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / k;

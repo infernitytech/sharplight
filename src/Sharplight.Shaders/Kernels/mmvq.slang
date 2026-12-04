@@ -674,6 +674,12 @@ float row_group_sum(float v, uint lane)
 }
 
 #if defined(KERNEL_MMVQ) && !defined(MQ_MULTI)
+#ifndef MQ_Y8
+#define MQ_Y8 0
+#endif
+#ifndef MQ_Y8_ARG
+#define MQ_Y8_ARG MQ_Y8
+#endif
 struct Params
 {
 #if HAS_GRID
@@ -685,6 +691,10 @@ struct Params
     uint8_t* w2;
 #endif
     float* y;
+#if MQ_Y8_ARG
+    uint8_t* y8;         // the q8_1 rows of y (MQ_Y8)
+    uint* y8arrivals;    // one arrival counter per 32-row block of y, zero between launches
+#endif
 #if MM_EPI && MM_EPI_ARGS > 0
     float* e0;   // the store epilogue's tensors (mm_epi.slang; not with DUAL)
 #endif
@@ -698,6 +708,51 @@ struct Params
 };
 
 #include "mm_epi.slang"
+
+// MQ_Y8 (#1173; MQ_COLS 1, MQ_ROWS 1, MQ_LPR == SG, N % 32 == 0): besides y, the q8_1 row of y for the next int-dot matvec (instead of
+// its quantize_q8_1 launch). The one thread storing output `row` stores it coherently, publishes it and counts its arrival at the
+// row's 32-row block; the last workgroup of a block loads the block's 32 values and writes their q8 codes and (d, d * sum) exactly as
+// quantize_q8_1 does (the maximum and the integer sum do not depend on the order, so the bytes are the same), and resets the counter.
+// Workgroups never wait for each other. With MQ_Y8_ARG alone (the launch's other buckets), the fields are there but unused.
+#if MQ_Y8
+#if MQ_COLS != 1 || MQ_ROWS != 1 || MQ_LPR != SG || N % 32 != 0
+#error MQ_Y8 needs MQ_COLS 1, MQ_ROWS 1, MQ_LPR == SG and N % 32 == 0
+#endif
+void mmvq_store_y8(float* y, uint8_t* y8, uint* arrivals, uint row, float v)
+{
+    XWG_STORE(y + row, v);
+    XWG_FENCE();
+    uint arrived;
+    // Indexed, not through a dereferenced pointer (splitk.slang).
+    InterlockedAdd(arrivals[row / 32], 1u, arrived);
+    if (arrived + 1 != 32) return;
+    arrivals[row / 32] = 0;
+    XWG_FENCE();
+    uint b0 = row & ~31u;
+    float4 vals[8];
+    float amax = 0;
+    [ForceUnroll]
+    for (int j = 0; j < 8; j++)
+    {
+        vals[j] = float4(XWG_LOAD(y + b0 + j * 4), XWG_LOAD(y + b0 + j * 4 + 1), XWG_LOAD(y + b0 + j * 4 + 2), XWG_LOAD(y + b0 + j * 4 + 3));
+        amax = max(amax, max(max(abs(vals[j].x), abs(vals[j].y)), max(abs(vals[j].z), abs(vals[j].w))));
+    }
+    float d = amax / 127.0;
+    float id = d > 0 ? 1.0 / d : 0.0;
+    int s = 0;
+    [ForceUnroll]
+    for (int j = 0; j < 8; j++)
+    {
+        int4 q = int4(round(vals[j] * id));
+        s += q.x + q.y + q.z + q.w;
+        *(uint*)(y8 + b0 + j * 4) = (uint(q.x) & 0xFF) | ((uint(q.y) & 0xFF) << 8) | ((uint(q.z) & 0xFF) << 16) | (uint(q.w) << 24);
+    }
+    *(float2*)(y8 + N + (b0 / 32) * 8) = float2(d, d * float(s));
+}
+#define MQ_YSTORE(p, c, row, v) mmvq_store_y8(p.y, p.y8, p.y8arrivals, row, v)
+#else
+#define MQ_YSTORE(p, c, row, v) p.y[uint64_t(c) * Y_STRIDE + (row)] = (v)
+#endif
 
 [shader("compute")]
 [numthreads(MQ_THREADS, 1, 1)]
@@ -792,7 +847,7 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         [ForceUnroll] for (int g = 0; g < MQ_SG; g++) s2 += mqPart[g][MQ_OUT + i];
         s = epi2(s, s2);
 #endif
-        p.y[uint64_t(c) * Y_STRIDE + row0 + r] = MM_STORE(s, c, row0 + r);
+        MQ_YSTORE(p, c, row0 + r, MM_STORE(s, c, row0 + r));
     }
 #else
     [ForceUnroll]
@@ -804,7 +859,7 @@ void mmvq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #if DUAL
         s = epi2(s, WaveActiveSum(acc2[i]));
 #endif
-        if (lane == 0 && c < p.T && row0 + r < N) p.y[uint64_t(c) * Y_STRIDE + row0 + r] = MM_STORE(s, c, row0 + r);
+        if (lane == 0 && c < p.T && row0 + r < N) MQ_YSTORE(p, c, row0 + r, MM_STORE(s, c, row0 + r));
     }
 #endif
 }

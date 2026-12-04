@@ -1,0 +1,28 @@
+device: vulkan:1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 151936, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 100 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 30.3 | 456 / 365 | 6.24 / 6.66, 6.04; mean 7.49 ± 1.99 |
+--- profile batch 1 (greedy)
+GPU time 129.32 ms
+    45.126 ms  34.9%    720x  min     61.3 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] int-dot +q8 mmvq T=1,1,1,0
+    16.464 ms  12.7%    360x  min     45.1 us  matmul [12288→4096] q6_k int-dot mmvq T=1,1,1,0
+    11.843 ms   9.2%    360x  min     31.7 us  matmul [12288→4096] q4_k int-dot mmvq T=1,1,1,0
+    10.531 ms   8.1%     20x  min    526.3 us  matmul [4096→151936] q6_k int-dot mmvq T=1,1,1,0
+     9.521 ms   7.4%    720x  min     12.2 us  attention decode T=1,1,1,0
+     8.835 ms   6.8%    720x  min     11.1 us  matmul [4096→4096] q4_k int-dot mmvq T=1,1,1,0
+     6.092 ms   4.7%    360x  min     16.4 us  matmul [4096→4096+1024+1024] q4_k int-dot mmvq_multi T=1,1,1,0
+     5.224 ms   4.0%    360x  min     13.3 us  matmul [4096→4096+1024] q4_k int-dot mmvq_multi T=1,1,1,0
+     4.797 ms   3.7%   1440x  min      2.0 us  fused[Add]+RmsNorm main T=1,1,1,0
+     2.229 ms   1.7%    360x  min      5.1 us  matmul [4096→1024] q6_k int-dot mmvq T=1,1,1,0
+     1.966 ms   1.5%    720x  min      1.9 us  attention combine decode_combine T=1,1,1,0
+     1.775 ms   1.4%    720x  min      1.6 us  rope+norm+cache_write rope_row T=1,1,1,0
+     1.491 ms   1.2%    720x  min      1.0 us  cache_write cache_write T=1,1,1,0
+     1.482 ms   1.1%    720x  min      1.0 us  rope+norm rope_row T=1,1,1,0
+     1.304 ms   1.0%    720x  min      1.0 us  matmul [4096→4096] q4_k x→q8 quantize_q8_1 T=1,1,1,0
+     0.434 ms   0.3%     20x  min     21.5 us  sample sample T=1,1,1,0
+     0.105 ms   0.1%     40x  min      2.0 us  gather gather T=1,1,1,0
+     0.069 ms   0.1%     20x  min      3.1 us  RmsNorm main T=1,1,1,0
+     0.031 ms   0.0%     20x  min      1.0 us  matmul [4096→151936] q6_k x→q8 quantize_q8_1 T=1,1,1,0
+

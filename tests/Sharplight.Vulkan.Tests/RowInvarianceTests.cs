@@ -56,6 +56,35 @@ public sealed class RowInvarianceTests
         Check(tg, x, k, againstPlain: true, rows: 8);
     }
 
+    /// <summary>Formats and shapes for <see cref="DualMatMulDown"/>: the int-dot formats, K and the width of gate / up (the down projection's K).</summary>
+    public static IEnumerable<object[]> DualDownCases()
+    {
+        foreach (var fmt in new[] { "q8_0", "q4_k", "q5_k", "q6_k", "q4_0", "iq4_nl", "mxfp4" })
+        {
+            foreach (var (k, n) in new[] { (1024, 4096), (2048, 1536), (512, 1024) })
+            {
+                yield return [fmt, k, n];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gate / up, SiLU·mul and the down projection of an MLP on the int-dot matvecs: single rows read the q8_1 rows of the SiLU·mul
+    /// output that the dual matvec's last workgroup of each 32-row block writes (#1173), multi-row steps quantize them with
+    /// quantize_q8_1; any byte of a block that differs changes the down projection's rows.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DualDownCases))]
+    public void DualMatMulDown(string fmt, int k, int n)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        var g = tg.B.MatMul(x, tg.RandW("wg", DataType.Get(fmt), 0.1f, n, k));
+        var u = tg.B.MatMul(x, tg.RandW("wu", DataType.Get(fmt), 0.1f, n, k));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(g), u), tg.RandW("wd", DataType.Get(fmt), 0.1f, k, n)));
+        Check(tg, x, k, againstPlain: true, rows: 8);
+    }
+
     /// <summary>Shapes for <see cref="SharedInputMatMul"/>: K and the widths of two or three projections of one x.</summary>
     public static IEnumerable<object[]> SharedInputCases()
     {

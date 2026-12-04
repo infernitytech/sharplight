@@ -542,6 +542,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NativeMmqDualQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL_Q8");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_INT_DOT_DUAL_Q8=0</c>: the dual gate / up int-dot matvec stores only the f32 products of single rows, and the next
+    /// int-dot matvec quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual matvec's last workgroup of each 32-row block
+    /// writes, #1173).
+    /// </summary>
+    public static bool IntDotDualQ8 { get; } = IsNotZero("SHARPLIGHT_INT_DOT_DUAL_Q8");
+
     /// <summary>Activation rows from which the vendor GEMM library serves a matmul, or null for the default.</summary>
     public static long? LibraryGemmMinRows { get; } = ReadLong("SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS");
 

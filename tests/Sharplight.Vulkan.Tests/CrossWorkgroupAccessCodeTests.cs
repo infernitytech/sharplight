@@ -6,7 +6,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// Kernels whose workgroups hand partial sums to the last workgroup of a tile (#433, #445) make those accesses coherent in SPIR-V
+/// Kernels whose workgroups hand partial sums to the last workgroup of a tile (#433, #445) or of a block (the int-dot matvec's q8_1 rows, #1173) make those accesses coherent in SPIR-V
 /// (common.slang <c>XWG_LOAD</c> / <c>XWG_STORE</c>, <see cref="SlangCompiler.VulkanMemoryModelMacro"/>): plain loads may read stale L1
 /// lines. Without a device.
 /// </summary>
@@ -21,6 +21,8 @@ public sealed class CrossWorkgroupAccessCodeTests
     [InlineData("gemm_kq.slang", "gemm_kq", "SG=32 K=2048 N=4096 Y_STRIDE=4096 KQ_FMT=4 KQ_BM=16 KQ_SPLIT=4")]
     [InlineData("gemm_kq.slang", "gemm_kq", "SG=32 K=2048 N=4090 Y_STRIDE=4090 KQ_FMT=6 KQ_BM=32 KQ_SPLIT=2 H_BIAS=1")]
     [InlineData("matmul.slang", "gemm_cm2", Gemm)]
+    [InlineData("mmvq.slang", "mmvq", "SG=32 WFMT=8 K=4096 N=12288 Y_STRIDE=12288 ROW_BYTES=4352ull MQ_COLS=1 MQ_ROWS=1 MQ_SG=4 KERNEL_MMVQ=1 MQ_Y8=1")]
+    [InlineData("mmvq.slang", "mmvq", "SG=32 WFMT=12 K=4096 N=12288 Y_STRIDE=12288 ROW_BYTES=2304ull MQ_COLS=1 MQ_ROWS=1 MQ_SG=1 KERNEL_MMVQ=1 MQ_Y8=1")]
     public void PartialsAreCoherent(string file, string entry, string form)
     {
         var compiler = new SlangCompiler();
@@ -62,6 +64,40 @@ public sealed class CrossWorkgroupAccessCodeTests
         var b = new Bindings(new Dictionary<string, long> { ["T"] = 32 });
         var gemm = Assert.Single(program.Launches, l => l.Name.Contains("native kquant decode", StringComparison.Ordinal) && l.Select(b) is not null);
         Assert.Equal(fences, gemm.Select(b)!.Grid(b).Z > 1);
+    }
+
+    /// <summary>
+    /// The dual gate / up int-dot matvec writes the q8_1 rows of its single-row output for the down projection (#1173): one quantize
+    /// launch at single rows instead of two, and none of its own where workgroups cannot hand over their values.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DualIntDotWritesDownProjectionRows(bool fences)
+    {
+        const int K = 1024, N = 4096;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var g = tg.B.MatMul(x, tg.RandW("wg", DataType.Q4_K, 0.03f, N, K));
+        var u = tg.B.MatMul(x, tg.RandW("wu", DataType.Q4_K, 0.03f, N, K));
+        var y = tg.B.MatMul(tg.B.Mul(tg.B.Silu(g), u), tg.RandW("wd", DataType.Q4_K, 0.03f, K, N));
+        tg.B.Output("y", y);
+        var graph = tg.B.Build();
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [y], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+        {
+            Features = new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixMmaLayout, DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot },
+            MaxSharedMemory = 49152,
+            ComputeUnits = 128,
+            CrossWorkgroupFences = fences,
+            Compile = new CompileOptions { MaxTokens = 64 },
+        });
+        var one = new Bindings(new Dictionary<string, long> { ["T"] = 1 });
+        var two = new Bindings(new Dictionary<string, long> { ["T"] = 2 });
+        int Quantizes(Bindings b) => program.Launches.Count(l => l.Name.EndsWith("x→q8", StringComparison.Ordinal) && l.Select(b) is not null);
+        Assert.Equal(fences, program.Launches.Any(l => l.Name.EndsWith("int-dot +q8", StringComparison.Ordinal) && l.Select(one) is not null));
+        Assert.Equal(fences ? 1 : 2, Quantizes(one));
+        Assert.Equal(2, Quantizes(two));
     }
 
     /// <summary>Loads that make the data visible, stores that make it available, and cooperative-matrix stores that do.</summary>
