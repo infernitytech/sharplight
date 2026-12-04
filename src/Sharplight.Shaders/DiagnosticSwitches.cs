@@ -1340,6 +1340,13 @@ internal static class DiagnosticSwitches
     public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
 
     /// <summary>
+    /// Whether a fused elementwise group without a row norm whose output only quantized GEMMs read at prefill sizes takes the row form and
+    /// writes their activations itself: the E4M3 rows of fp8 GEMMs, the row-ranged f16 copy of f16 tensor-core GEMMs (#1148: a gated
+    /// attention layer's attn · sigmoid(gate) before its output projection; <c>SHARPLIGHT_ELEMENTWISE_COPY=0</c> disables).
+    /// </summary>
+    public static bool ElementwiseCopy { get; } = IsNotZero("SHARPLIGHT_ELEMENTWISE_COPY");
+
+    /// <summary>
     /// Whether a gated delta rule whose output only a fused row norm reads, and whose norm output the fp8 GEMMs read as E4M3 rows, stores its
     /// output as bf16 at prefill sizes (#1229: the gated DeltaNet layer's gated output norm; the norm then loads 2 bytes per value instead of 4).
     /// <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> keeps the f32 output.

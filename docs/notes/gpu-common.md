@@ -137,6 +137,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   norm · silu(z)) are row-ranged and prefill-only: the norm stores them unscaled, raises the reader row's flag (`RangeFlags`) from 2^15
   on and stores those values' f32 too; `f16_range_fixup` with `FIXUP_FROM_HALF` follows the norm. Read through a reshape (per-head norms
   → output projection) they are laid out in the readers' rows (`_copyRowGroups`, `SHARPLIGHT_NORM_GROUPED_COPY`; `GroupedNormHalfCopyTests`).
+  Elementwise groups without a norm get the same copies (#1148, `ElementwiseRowCopies`): a fused group lowered as a launch of its own
+  (never a matmul's separate epilogue under `_launchCondition`, which skips the steps its GEMM serves) whose output fp8 / f16 tensor-core
+  GEMMs read at prefill sizes takes the row form, `EmitRowNormKernel` with `RowNormKernelSource.NoNorm` (no first pass, no `nrm`), and writes
+  the E4M3 rows / row-ranged f16 copy and skips its f32 rows like a norm (gated attention's attn · sigmoid(gate) → o projection; bf16-plane
+  inputs through `ElementwiseBf16Loads(..., rowLength)` → `CustomLoads`; `SHARPLIGHT_ELEMENTWISE_COPY=0`; `ElementwiseCopyTests`).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/5 of the compute units in workgroups, #556 §308). State plan (#422, §229): 16 columns
   × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on

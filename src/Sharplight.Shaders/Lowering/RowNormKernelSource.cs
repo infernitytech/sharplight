@@ -63,6 +63,12 @@ internal sealed class RowNormKernelSource
     /// </summary>
     public IReadOnlyDictionary<int, long> Bf16Inputs { get; init; } = new Dictionary<int, long>();
 
+    /// <summary>
+    /// Load expressions of inputs (by index) replacing the elementwise load (#1148: views of bf16 planes, see
+    /// <c>GraphLowerer.ElementwiseBf16Loads</c>, with their step condition on <c>p.rows</c>).
+    /// </summary>
+    public IReadOnlyDictionary<int, string> CustomLoads { get; init; } = new Dictionary<int, string>();
+
     /// <summary>Statements evaluated in both passes before the norm.</summary>
     public required List<string> PreStatements { get; init; }
 
@@ -164,8 +170,15 @@ internal sealed class RowNormKernelSource
     /// <summary>The head norm's epsilon.</summary>
     public float HeadEpsilon { get; init; }
 
-    /// <summary>0 for RMS norm (mean of squares), 1 for L2 norm (sum of squares).</summary>
+    /// <summary>
+    /// 0 for RMS norm (mean of squares), 1 for L2 norm (sum of squares), <see cref="NoNorm"/> for none: no first pass and no
+    /// <c>nrm</c>, only the post statements and the pass-2 outputs (#1148: an elementwise group in the row form, so that it writes its
+    /// GEMM readers' quantized rows).
+    /// </summary>
     public required int Mode { get; init; }
+
+    /// <summary><see cref="Mode"/> of a row kernel without a norm.</summary>
+    public const int NoNorm = 2;
 
     /// <summary>Epsilon added before the reciprocal square root.</summary>
     public required float Epsilon { get; init; }
@@ -210,6 +223,11 @@ internal sealed class RowNormKernelSource
             throw new InvalidOperationException($"Row norm: no {ReductionLanes}-lane reduction order on {Threads} threads.");
         }
 
+        if (Mode == NoNorm && HeadNormExpression is not null)
+        {
+            throw new InvalidOperationException("Row norm: a head norm needs a norm after it.");
+        }
+
         AppendParams();
         if (SubgroupRows == 0)
         {
@@ -249,12 +267,16 @@ internal sealed class RowNormKernelSource
             }
         }
 
-        _sb.AppendLine(PartialDeclaration("ss"));
-        AppendPass(second: false);
-        AppendReduction("ss", "tot");
-        _sb.AppendLine(Mode == 0
-            ? $"  float scale = rsqrt(tot / {GraphLowerer.F((float)_rowLength)} + {GraphLowerer.F(Epsilon)});"
-            : $"  float scale = rsqrt(tot + {GraphLowerer.F(Epsilon)});");
+        if (Mode != NoNorm)
+        {
+            _sb.AppendLine(PartialDeclaration("ss"));
+            AppendPass(second: false);
+            AppendReduction("ss", "tot");
+            _sb.AppendLine(Mode == 0
+                ? $"  float scale = rsqrt(tot / {GraphLowerer.F((float)_rowLength)} + {GraphLowerer.F(Epsilon)});"
+                : $"  float scale = rsqrt(tot + {GraphLowerer.F(Epsilon)});");
+        }
+
         if (SubgroupRows > 0 && Fp8Output is not null)
         {
             _sb.AppendLine($"  float qv[{_iterations}];");
@@ -506,6 +528,11 @@ internal sealed class RowNormKernelSource
     /// <summary>The load expression of input <paramref name="i"/> (see <see cref="Bf16Inputs"/>).</summary>
     private string LoadInput(int i)
     {
+        if (CustomLoads.TryGetValue(i, out var custom))
+        {
+            return custom;
+        }
+
         string load = ElementwiseCodegen.Load(Inputs[i], i, Shape);
         return Bf16Inputs.TryGetValue(i, out long minRows)
             ? $"(p.rows >= {minRows}u ? bf2f(((uint16_t*)p.in{i})[{ElementwiseCodegen.Offset(Inputs[i], Shape)}]) : {load})"
@@ -750,7 +777,11 @@ internal sealed class RowNormKernelSource
             return;
         }
 
-        sb.AppendLine($"    float nrm = {NormExpression} * scale{(HasWeight ? " * " + weightExpression : "")};");
+        if (Mode != NoNorm)
+        {
+            sb.AppendLine($"    float nrm = {NormExpression} * scale{(HasWeight ? " * " + weightExpression : "")};");
+        }
+
         foreach (var statement in PostStatements)
         {
             sb.AppendLine("    " + statement);
