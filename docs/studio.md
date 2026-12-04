@@ -529,6 +529,9 @@ Anthropic endpoints switched on or off separately.
   every model in *Served models* shows its own endpoints; the other kinds (vision, video, audio) are marked as not served over HTTP.
   A model of another kind than the endpoint's is refused with its name, an unknown or switched-off one is a 404.
 - Turning a model off hides it from the API immediately.
+- Requests that send no sampling fields (Claude Code, Codex CLI, OpenCode) get the model's recommended sampling (`generation_config.json`,
+  GGUF `general.sampling.*`), else llama.cpp's defaults (temperature 0.8, top-k 40, top-p 0.95, min-p 0.05), never the whole
+  vocabulary (#1407, docs/hosting.md "Sampling of requests that give none"). The chat page's own sampling settings do not apply to the API.
 - With *Load library models on demand*, a request for a library model that is not resident loads it first. Idle models are
   unloaded after the configured time, and the least recently used one is evicted when memory runs out (pinned models excepted).
 - The page shows a ready-to-paste `curl` request and a log of the requests.

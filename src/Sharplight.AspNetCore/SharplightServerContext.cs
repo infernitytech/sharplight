@@ -124,8 +124,33 @@ internal sealed class SharplightServerContext
     /// <summary>The model name responses report: the alias the client used.</summary>
     public static string ResponseName(HttpContext http, ModelLease lease) => SharplightRequestFeature.Of(http)?.Model ?? lease.Name;
 
-    /// <summary>Sampling defaults of the request.</summary>
-    public SamplingOptions DefaultSampling(HttpContext http) => Defaults(http)?.Sampling ?? Options.DefaultSampling;
+    /// <summary>
+    /// Sampling defaults of the request (#1407): the request context's <see cref="SharplightRequestDefaults.Sampling"/>, else
+    /// <see cref="SharplightServerOptions.SamplingOverrides"/> over <see cref="SharplightServerOptions.DefaultSampling"/>, else over the model's
+    /// recommended sampling (<see cref="ModelService.RecommendedSampling"/>) over <see cref="SamplingDefaults.Fallback"/>.
+    /// </summary>
+    /// <param name="http">The request.</param>
+    /// <param name="model">The model that serves it, or null when unknown (then only the fallback stands for the model's values).</param>
+    public SamplingOptions DefaultSampling(HttpContext http, ModelService? model = null)
+    {
+        if (Defaults(http)?.Sampling is { } own)
+        {
+            return own;
+        }
+
+        var sampling = Options.DefaultSampling ?? model?.RecommendedSampling?.Over(SamplingDefaults.Fallback) ?? SamplingDefaults.Fallback;
+        return Options.SamplingOverrides?.Over(sampling) ?? sampling;
+    }
+
+    /// <summary>Test hook: sees every generation request just before the endpoints submit it.</summary>
+    internal Action<Llm.Serving.GenerationRequestBase>? Submitting { get; set; }
+
+    /// <summary>Runs <see cref="Submitting"/> and returns the request.</summary>
+    internal T Submit<T>(T request) where T : Llm.Serving.GenerationRequestBase
+    {
+        Submitting?.Invoke(request);
+        return request;
+    }
 
     /// <summary>The request's time budget.</summary>
     public TimeSpan? RequestTimeout(HttpContext http) => Defaults(http)?.RequestTimeout ?? Options.RequestTimeout;
