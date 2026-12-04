@@ -35,15 +35,18 @@
         {
           "id": "q4-k-m",
           "quantize": "Q4_K_M",
-          "recommended": true
+          "recommended": true,
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 75.92 vs 78.53 (BF16), mean KL 0.2637, top-1 79.4 %; llama.cpp b12774's Q4_K_M of the same checkpoint in Sharplight: PPL 76.01, mean KL 0.2610 (llama-perplexity, CPU: PPL 76.66, KL 0.2663). #1374."
         },
         {
           "id": "q6-k",
-          "quantize": "Q6_K"
+          "quantize": "Q6_K",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 79.54 vs 78.53 (BF16), mean KL 0.0208, top-1 93.1 %; llama.cpp b12774's Q6_K of the same checkpoint in Sharplight: PPL 79.54, mean KL 0.0208 (llama-perplexity, CPU: PPL 78.95, KL 0.0301). #1374."
         },
         {
           "id": "q8-0",
-          "quantize": "Q8_0"
+          "quantize": "Q8_0",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 79.56 vs 78.53 (BF16), mean KL 0.0045, top-1 96.8 %; llama.cpp b12774's Q8_0 of the same checkpoint in Sharplight: PPL 79.56, mean KL 0.0045 (llama-perplexity, CPU: PPL 79.56, KL 0.0047). #1374."
         },
         {
           "id": "bf16"
