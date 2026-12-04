@@ -78,6 +78,7 @@ public sealed class PagedAttentionTests
     [InlineData("q8_0", 256, 256, 8, 2, 40)]
     [InlineData("q8_0", 512, 512, 16, 2, 0)]
     [InlineData("q4_0", 288, 256, 8, 1, 0)]
+    [InlineData("f16", 256, 256, 8, 2, 40)]   // f16 in 16-row blocks with a window: runs long against it take the copy (#1431)
     [InlineData("f8e4m3_b32", 64, 64, 8, 2, 17)]
     [InlineData("f8e4m3_b32", 256, 256, 8, 2, 40)]   // Gemma 4 E4B's window / global layers over FP8 rows: fe (#1325)
     [InlineData("f8e4m3_b32", 512, 512, 16, 2, 0)]

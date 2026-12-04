@@ -46,10 +46,21 @@ internal sealed class ConvertRunner(SampleRuntime runtime, TextWriter output)
         }
     }
 
+    /// <summary>
+    /// Opens the source. <c>--shape</c> options are generic ONNX import options, so an <c>.onnx</c> source with them goes straight to
+    /// <see cref="OnnxImporter"/>; every other source (an <c>.onnx</c> file without them too) goes through the registered importers, so a
+    /// model family's own ONNX importer (e.g. Silero VAD, whose graph has a dynamic sequence dimension) takes precedence over the
+    /// generic one.
+    /// </summary>
     private ModelSourceSet Open(ConvertSettings settings)
     {
-        if (string.Equals(Path.GetExtension(settings.SourcePath), OnnxExtension, StringComparison.OrdinalIgnoreCase))
+        if (settings.InputShapes.Count > 0)
         {
+            if (!string.Equals(Path.GetExtension(settings.SourcePath), OnnxExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new SampleException("--shape applies to .onnx sources only.", ExitCodes.InvalidInput);
+            }
+
             var onnxOptions = new OnnxImportOptions();
             foreach (var (name, shape) in settings.InputShapes)
             {

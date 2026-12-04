@@ -1103,6 +1103,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionFrag8FlashTensorConvertF16 { get; } = ReadBool("SHARPLIGHT_ATTN_FM_TM_KVCONV_F16") is not false;
 
     /// <summary>
+    /// Window share for the f16 copy of paged f16 caches with a sliding window (<c>SHARPLIGHT_ATTN_FM_TM_KVCONV_F16_WINDOW=n</c>, #1431): steps copy
+    /// where they have at least window / n query rows per run (default 4); 0 reads such caches in place with 16-key tiles (before #1431).
+    /// </summary>
+    public static int? AttentionFrag8FlashTensorConvertF16WindowShare { get; } = ReadInt("SHARPLIGHT_ATTN_FM_TM_KVCONV_F16_WINDOW");
+
+    /// <summary>
     /// Slices of the reduction of <c>fm</c>'s score product (<c>SHARPLIGHT_ATTN_FM_TM_QKS=n</c>, 1 / 2 / 4 / 8, #1217) where the lowering splits it
     /// (head sizes above 256, f16 query copy, K from device memory), or null for its default.
     /// </summary>
