@@ -182,6 +182,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
   (docs/notes/serving.md); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
   `~/sharplight-nightly` and `~/scratch/nightly` belong to the vulkan nightly timer (#1365, docs/nightly-tests.md) — leave them alone.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet`; NVIDIA Vulkan does not initialize, so GPU work runs on CUDA.
+- 9031898e6dc8 (RTX 5090 container): same — `~/.dotnet/dotnet`, NVIDIA Vulkan does not initialize (ICD lacks `vkCreateInstance`), Vulkan cases skip; Vulkan benchmarks go to fedora-blackwell.
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.
   Its 228 GB disk is shared by all slots: delete your own scratch / temp / model copies before finishing, check `df -h` before big downloads;
   `tools/infra/disk-guard.sh` cleans up every 20 min (models in `~/models`, keep list, details: docs/notes/metal.md "Mac mini disk", #1048).
