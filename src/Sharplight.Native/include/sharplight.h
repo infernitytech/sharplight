@@ -442,6 +442,32 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_cancel(
 /* Releases a cancellation; calls using it are not cancelled by that. NULL is allowed. */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_destroy(sharplight_cancellation *cancellation, char **error);
 
+/* ---- Images (docs/c-api.md, "Images") ------------------------------------------------------------------------------------ */
+
+/* Pixel formats of sharplight_image: 8 bits per channel, interleaved. */
+enum {
+    SHARPLIGHT_PIXEL_RGB8 = 0,  /* 3 bytes per pixel: R, G, B (the default: a zeroed format is RGB) */
+    SHARPLIGHT_PIXEL_RGBA8 = 1, /* 4 bytes per pixel: R, G, B, A (alpha is ignored on input) */
+    SHARPLIGHT_PIXEL_BGRA8 = 2, /* 4 bytes per pixel: B, G, R, A (Windows / Core Graphics bitmaps; alpha is ignored on input) */
+    SHARPLIGHT_PIXEL_GRAY8 = 3  /* 1 byte per pixel (masks, class maps; a gray input image becomes R = G = B) */
+};
+
+/*
+ * An image, top row first. As an argument the pixels are copied during the call; in a result they live in the result's allocation.
+ * Initialize with SHARPLIGHT_IMAGE_INIT or set struct_size.
+ */
+typedef struct sharplight_image {
+    uint32_t struct_size;  /* sizeof(sharplight_image) */
+    int32_t width;         /* pixels, > 0 */
+    int32_t height;        /* pixels, > 0 */
+    int32_t stride;        /* bytes from one row to the next, >= width * bytes per pixel; 0 = width * bytes per pixel */
+    int32_t format;        /* SHARPLIGHT_PIXEL_* */
+    uint32_t reserved;     /* 0 */
+    const uint8_t *pixels; /* height rows of `stride` bytes (the last row needs only width * bytes per pixel) */
+} sharplight_image;
+
+#define SHARPLIGHT_IMAGE_INIT { (uint32_t)sizeof(sharplight_image), 0, 0, 0, SHARPLIGHT_PIXEL_RGB8, 0, NULL }
+
 /* ---- Chat requests (docs/c-api.md, "Chat requests") ------------------------------------------------------------------------ */
 
 /* One message of a conversation. */
