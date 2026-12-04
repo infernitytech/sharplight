@@ -88,7 +88,7 @@ internal sealed partial class FrameSpeechRecognizer
 
             if (_pending.Count + tentative.Count > 0)
             {
-                partial = _owner._tokenizer.Decode([.. _pending.Select(t => t.Token), .. tentative.Select(t => t.Token)], skipSpecial: true).Trim();
+                partial = SingleSpaced(_owner._tokenizer.Decode([.. _pending.Select(t => t.Token), .. tentative.Select(t => t.Token)], skipSpecial: true)).Trim();
                 int firstRow = _pending.Count > 0 ? _pending[0].Row : tentative[0].Row;
                 from = TimeSpan.FromSeconds(Math.Min(at.TotalSeconds, Math.Max(firstRow * rowSeconds, _wordsEnd)));
                 if (partial.Length > 0 && _anyFinal)

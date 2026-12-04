@@ -57,6 +57,7 @@ internal sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             options.MatrixPrecision = settings.MatrixPrecision;
             options.Adapter.PackageGraphs = settings.PackageGraphs;
             options.AudioFeatureExtraction = settings.AudioFeatureExtraction;
+            options.WarmUp = settings.WarmUp;
             options.ContextLength = settings.ContextLength;
             options.Auxiliary = new Dictionary<string, string>(settings.Auxiliary, StringComparer.Ordinal);
             if (settings.BatchTokens > 0)

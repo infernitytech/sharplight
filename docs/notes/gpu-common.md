@@ -276,8 +276,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (8 kernels compared on macOS, with and without a versioned copy present), so stored code and cache keys stay valid. With spirv-opt (a
   versioned copy and the default level, Mac mini): compile time the same within noise (~0.8 s for the 8 kernels), output 159 -> 190 KB:
   `data.slang:gather` 4312 -> 2964 bytes, `quantize_q8_1` 4644 -> 3892, but `gemm_sk` 18440 -> 37520 and `mmvq` 16648 -> 24916 (unrolled).
-  Run-time effect: #1137; turning it on needs the optimization level in the kernel cache key
-  (`SlangCompiler` key / `CompilerId`), the versioned file name in every package, and the package exclusion removed.
+  Run-time effect measured in #1137 ([benchmarks/1137.md](../benchmarks/1137.md), RTX 4090 NVIDIA Vulkan and lavapipe): no step faster beyond
+  noise, Qwen3-8B Q4_K_M 4-row decode +13.5 % (the unrolled int-dot `mmvq` launches +7-37 %), cold-load pipeline creation ~3x, Slang time
+  +20-35 %; smoke tests pass. So it stays off. To re-measure (new Slang / driver): `bench/results/s1137/spirv-opt.patch` + `run.sh`.
+  Turning it on would need the optimization level in the kernel cache key (`SlangCompiler` key / `CompilerId`), the versioned file name in
+  every package, and the package exclusion removed.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC

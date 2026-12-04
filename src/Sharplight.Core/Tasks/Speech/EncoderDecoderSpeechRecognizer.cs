@@ -59,6 +59,13 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     public int SampleRate => _features.SampleRate;
 
     /// <inheritdoc/>
+    public IReadOnlyList<string> SupportedLanguages => _protocol.Languages;
+
+    /// <inheritdoc/>
+    /// <remarks>Multilingual models without a default language (<see cref="SpeechKeys.DefaultLanguage"/>) detect it from the first window (Whisper).</remarks>
+    public bool CanDetectLanguage => _protocol.IsMultilingual && _protocol.DefaultLanguage is null;
+
+    /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
         ArgumentNullException.ThrowIfNull(serviceType);
@@ -74,6 +81,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         var segments = new List<TranscriptionSegment>();
         await foreach (var segment in TranscribeStreamingAsync(audio, options, cancellationToken).ConfigureAwait(false))
         {
@@ -99,7 +107,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= new SpeechRecognitionOptions();
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         if (options.VoiceActivity is not null)
         {
             await foreach (var segment in VoiceActivityPresegmentation.TranscribeAsync(this, _services, audio, options, cancellationToken).ConfigureAwait(false))
@@ -550,8 +558,8 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     }
 
     /// <summary>
-    /// The requested language's token, the model's default language for models that cannot detect it, the detected one on other multilingual
-    /// models, or null for single-language models.
+    /// The requested language's token (resolved by <see cref="SpeechLanguages.Resolve"/>, which fails requests without one on models that
+    /// cannot detect it), the detected one on other multilingual models, or null for single-language models.
     /// </summary>
     private int? DetectLanguage(SpeechEncoderDecoder network, SpeechRecognitionOptions options)
     {
@@ -565,9 +573,9 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             return _protocol.LanguageToken(code);
         }
 
-        if (_protocol.DefaultLanguage is { } fallback)
+        if (!CanDetectLanguage)
         {
-            return _protocol.LanguageToken(fallback);
+            throw new InvalidOperationException("The request reached the decoder without a language on a model that cannot detect it.");
         }
 
         var logits = network.Decode([_protocol.StartId]);

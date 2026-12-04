@@ -23,9 +23,7 @@ internal sealed class SpeechEncoder : IDisposable
     private readonly int _chunkRows;
     private readonly int _leftChunks;
     private float[]? _promptValues;
-    private readonly Dictionary<string, int> _promptDictionary = new(StringComparer.OrdinalIgnoreCase);
-    private readonly int _promptDefault;
-    private readonly bool _promptMix;
+    private readonly SpeechLanguagePrompt _languagePrompt;
     private int[] _promptMixture = [];
     private readonly string _output;
     private readonly Dim _rows;
@@ -66,17 +64,8 @@ internal sealed class SpeechEncoder : IDisposable
             _leftChunks = component.ConfigValue("leftContext", 0) / _chunkRows;
             _prompt = _encoder.Graph.Inputs.FirstOrDefault(v => v.Input!.Name == "prompt");
             PromptCount = _prompt is null ? 0 : (int)_prompt.Shape[1].Fixed;
-            _promptDefault = component.ConfigValue("promptDefault", 0);
-            PromptIndex = _promptDefault;
-            _promptMix = component.ConfigValue("promptMix", false);
-            foreach (string pair in component.ConfigValue("promptDictionary", "").Split(',', StringSplitOptions.RemoveEmptyEntries))
-            {
-                int at = pair.IndexOf('=', StringComparison.Ordinal);
-                if (at > 0 && int.TryParse(pair[(at + 1)..], System.Globalization.CultureInfo.InvariantCulture, out int index))
-                {
-                    _promptDictionary[pair[..at]] = index;
-                }
-            }
+            _languagePrompt = SpeechLanguagePrompt.From(component);
+            _promptMixture = _languagePrompt.Slots(null);
             var shape = _encoder.Graph.Outputs[output].Shape;
             _rows = shape[0];
             Width = (int)shape[1].Fixed;
@@ -106,12 +95,13 @@ internal sealed class SpeechEncoder : IDisposable
     public IReadOnlyList<int> PromptSlots => _promptMixture;
 
     /// <summary>
-    /// Selects the language prompt for a request: the language's entry of the model's prompt dictionary (a locale such as "de-DE" or a bare code),
-    /// the default (automatic detection) without one. Models whose prompt is a mixture (GigaAM-Multilingual-v2) also take tags whose parts,
-    /// separated by '-', '+' or ',', are all in the dictionary ("ru-en"): each part gets an equal share.
+    /// Selects the language prompt for a request (<see cref="SpeechLanguagePrompt.Slots"/>): the language's entry of the model's prompt dictionary
+    /// (a locale such as "de-DE" or a bare code, matched by <see cref="SpeechLanguages.TryMatch"/>), the default (automatic detection) without one.
+    /// Models whose prompt is a mixture (GigaAM-Multilingual-v2) also take tags whose parts, separated by '-', '+' or ',', are all in the
+    /// dictionary ("ru-en"): each part gets an equal share.
     /// </summary>
     /// <param name="language">The requested language, or <see langword="null"/>.</param>
-    /// <exception cref="NotSupportedException">The model has no prompt for the language.</exception>
+    /// <exception cref="ArgumentException">The model has no prompt for the language.</exception>
     public void SelectLanguage(string? language)
     {
         if (_prompt is null)
@@ -119,23 +109,7 @@ internal sealed class SpeechEncoder : IDisposable
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(language))
-        {
-            PromptIndex = _promptDefault;
-            return;
-        }
-
-        if (_promptMix && !_promptDictionary.ContainsKey(language)
-            && language.Split(['-', '+', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is { Length: > 1 } parts
-            && parts.All(_promptDictionary.ContainsKey))
-        {
-            _promptMixture = parts.Select(part => _promptDictionary[part]).Distinct().ToArray();
-            return;
-        }
-
-        PromptIndex = _promptDictionary.TryGetValue(language, out int index) || _promptDictionary.TryGetValue(SpeechLanguages.Code(language), out index)
-            ? index
-            : throw new NotSupportedException($"The model has no language prompt for '{language}'.");
+        _promptMixture = _languagePrompt.Slots(language);
     }
 
     /// <summary>The language prompt input of the selected language (<see cref="SelectLanguage"/>; the array is reused), or <see langword="null"/> without a prompt.</summary>

@@ -43,7 +43,7 @@ internal sealed partial class FrameSpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= new SpeechRecognitionOptions();
+        options = ResolveLanguage(options);
         if (!StreamsNatively)
         {
             return LiveTranscription.ReDecodeAsync(this, audio, options, cancellationToken);

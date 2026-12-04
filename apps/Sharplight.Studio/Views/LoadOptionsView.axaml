@@ -307,6 +307,9 @@
             </ComboBox>
             <TextBlock Classes="caption" TextWrapping="Wrap"
                        Text="Advanced: Automatic uses the GPU on CUDA devices and the CPU elsewhere; transcripts stay within the same accuracy either way." />
+            <CheckBox x:Name="WarmUpCheck" Content="Warm up at load" IsChecked="{Binding WarmUp}" Margin="0,6,0,0" />
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="Compiles the recognizer and runs a second of silence through it while loading, so the first transcription is as fast as later ones." />
           </StackPanel>
           <StackPanel Spacing="2" IsVisible="{Binding IsLanguageModel}">
             <ToggleSwitch x:Name="OwnVoiceToggle" Content="Own voice" IsChecked="{Binding OwnVoice}" Margin="0,6,0,0"

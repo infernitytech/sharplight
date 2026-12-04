@@ -1,0 +1,36 @@
+decoder: MultiSequenceDecoder, slots 4, vocab 151936, device sampling: True, KV paged 256 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 50 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 32.2 | 492 / 401 | 6.22 / 6.71, 6.01; mean 6.76 ± 0.44 |
+| 4 | 21.6 | 546 / 401 | 8.47 / 8.83, 8.23; mean 9.04 ± 0.51 |
+--- profile batch 4 (greedy)
+GPU time 178.49 ms
+    57.767 ms  32.4%    720x  min     78.8 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] int-dot mmvq T=4,4,4,0
+    35.971 ms  20.2%   1440x  min     22.5 us  matmul [4096→4096] q4_k int-dot mmvq T=4,4,4,0
+    22.217 ms  12.4%    360x  min     60.4 us  matmul [12288→4096] q6_k int-dot mmvq T=4,4,4,0
+    17.201 ms   9.6%    360x  min     46.1 us  matmul [12288→4096] q4_k int-dot mmvq T=4,4,4,0
+    10.802 ms   6.1%     20x  min    539.6 us  matmul [4096→151936] q6_k int-dot mmvq T=4,4,4,0
+     9.886 ms   5.5%    720x  min     12.3 us  attention decode T=4,4,4,0
+     6.345 ms   3.6%   1080x  min      5.1 us  matmul [4096→1024] q4_k int-dot mmvq T=4,4,4,0
+     4.994 ms   2.8%   1440x  min      3.1 us  fused[Add]+RmsNorm main T=4,4,4,0
+     3.019 ms   1.7%    360x  min      7.2 us  matmul [4096→1024] q6_k int-dot mmvq T=4,4,4,0
+     1.994 ms   1.1%    720x  min      2.0 us  attention combine decode_combine T=4,4,4,0
+     1.831 ms   1.0%    720x  min      2.0 us  rope+norm+cache_write rope_row T=4,4,4,0
+     1.652 ms   0.9%    720x  min      2.0 us  rope+norm rope_row T=4,4,4,0
+     1.454 ms   0.8%    720x  min      1.0 us  cache_write cache_write T=4,4,4,0
+     1.308 ms   0.7%    720x  min      1.0 us  matmul [4096→4096] q4_k x→q8 quantize_q8_1 T=4,4,4,0
+     0.685 ms   0.4%    360x  min      1.0 us  matmul [12288→4096] q6_k x→q8 quantize_q8_1 T=4,4,4,0
+     0.654 ms   0.4%    360x  min      1.0 us  matmul [12288→4096] q4_k x→q8 quantize_q8_1 T=4,4,4,0
+     0.485 ms   0.3%     20x  min     23.6 us  sample sample T=4,4,4,0
+     0.125 ms   0.1%     40x  min      2.0 us  gather gather T=4,4,4,0
+     0.067 ms   0.0%     20x  min      3.1 us  RmsNorm main T=4,4,4,0
+     0.037 ms   0.0%     20x  min      1.0 us  matmul [4096→151936] q6_k x→q8 quantize_q8_1 T=4,4,4,0
+
+
+--- load lines
+glslang ld lines: 13
+device: vulkan:1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+[load] lower segment 0: 2518 ms (2458 launches, 495 buffers)
+[load] upload segment 0: 2370 ms, 5.02 GB
+[load] kernels and pipelines segment 0: waited 6979 ms for 236 kernels; slang CompileStatistics { Compiled = 236, CompileTime = 00:03:43.1250225 }; 236 pipelines, 240256 ms summed (0 from kernel binaries, 0 stored device code rejected)
