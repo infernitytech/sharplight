@@ -8,7 +8,8 @@ namespace Sharplight.Shaders.Lowering;
 /// Large products of two activations (BatchMatMul / bmm, #464) on the tensor cores: both operands are split per call into the
 /// row-scaled f16 forms of the split-f16 GEMM (<c>split_strided</c>, data.slang), then gemm_cm2 runs with <c>GEMM_SPLIT</c> as for
 /// a matmul on f32 constant weights: hi·hi + hi·lo + lo·hi under strict precision, the hi parts only (one product, TF32 class)
-/// under <see cref="MatrixPrecision.Fast"/>.
+/// under <see cref="MatrixPrecision.Fast"/>. Apple GPUs (8x8 fragments only) run gemm_cm2's <c>GEMM_FRAG8</c> form under the conditions of the
+/// weight matmuls' split GEMM (<see cref="SplitHalfGemmDevice"/>: fast precision unless <c>SHARPLIGHT_GEMM_SPLIT_FRAG8</c> says otherwise, #1000).
 /// </summary>
 internal sealed partial class GraphLowerer
 {
@@ -44,16 +45,26 @@ internal sealed partial class GraphLowerer
     private const long BmmNarrowMaxColumns = 64;
 
     /// <summary>
+    /// Least M·N / (M + N) of a split-f16 bmm on 8x8 fragments (<see cref="SplitHalfFrag8"/>, Apple GPUs, #1000): the split passes
+    /// cost (M + N)·K memory-bound value conversions, the single product saves time in proportion to M·N·K, so a narrow or short output
+    /// keeps the SIMT bmm. On the M6 (docs/benchmarks/1000.md) converting an 8192 x 512 operand takes ~200 us, as long as the whole SIMT
+    /// bmm of 8192x512x64 (220 us; split form 478 us); every shape at 241 or more gained (4096x512x256 415 -> 375 us, 1024x256x1024
+    /// 208 -> 168, 7800x256x7800 10.8 -> 7.9 ms), every one at 128 or less lost (8192x512x128 425 -> 496 us, 64x512x8192 220 -> 362).
+    /// <c>SHARPLIGHT_GEMM_SPLIT_FRAG8=1</c> (every product, accuracy before speed) skips the rule.
+    /// </summary>
+    private const long BmmFrag8MinSides = 192;
+
+    /// <summary>
     /// Lowers bmm <paramref name="n"/> (y = <paramref name="alpha"/> · op(a) · op(b), strides as in <see cref="LowerBmm"/>) onto the
     /// split-f16 tensor-core GEMM when it applies: f32 products that keep f32 accuracy or run in fast precision, devices with the
-    /// split GEMM, a single batch of fixed shape, K in 32-value blocks and at least <see cref="BmmSplitHalfMinWork"/> multiply-adds.
+    /// split GEMM (<see cref="SplitHalfGemmDevice"/>), a single batch of fixed shape, K in 32-value blocks and at least <see cref="BmmSplitHalfMinWork"/> multiply-adds.
     /// Batched products (attention heads) keep the SIMT kernel. Returns false (nothing emitted) otherwise.
     /// </summary>
     private bool TryLowerSplitHalfBmm(Node n, TensorRef a, TensorRef b, TensorRef y, long[] batchShape, long M, long N, long K,
         long sam, long sak, long sbk, long sbn, float alpha)
     {
         if (!DiagnosticSwitches.BmmSplitHalf || !_opt.Compile.SplitHalfMatMul || HalfActivations || !DiagnosticSwitches.GemmSplitHalf
-            || !DiagnosticSwitches.Gemm2 || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16) || _opt.SubgroupSize != 32
+            || !DiagnosticSwitches.Gemm2 || !SplitHalfGemmDevice || !_opt.Has(DeviceFeatures.Float16) || _opt.SubgroupSize != 32
             || y.Symbol is not null || batchShape.Any(d => d != 1) || K % 32 != 0 || K < BmmSplitHalfMinK || !y.IsDense
             || M < BmmSplitHalfMinSide || N < BmmSplitHalfMinSide || M * N * K < BmmSplitHalfMinWork)
         {
@@ -67,6 +78,11 @@ internal sealed partial class GraphLowerer
         }
 
         if (!fast && _opt.ComputeUnits is > 0 and <= BmmSplitHalfWideUnits && BmmNarrowTallLongK(M, N, K))
+        {
+            return false;
+        }
+
+        if (SplitHalfFrag8 && DiagnosticSwitches.GemmSplitFrag8 != "1" && M * N < BmmFrag8MinSides * (M + N))
         {
             return false;
         }
@@ -88,6 +104,13 @@ internal sealed partial class GraphLowerer
         if (fast)
         {
             macros["SPLIT_PARTS"] = "1";
+        }
+
+        if (SplitHalfFrag8)
+        {
+            // Apple GPUs (#1000): the 8x8-fragment form, tiles up to Frag8SplitTileRows tokens (Gemm2Variants), 32-value K blocks except
+            // for the single product (Gemm2Macros).
+            macros["GEMM_FRAG8"] = "1";
         }
 
         var plan = new MatMulPlan

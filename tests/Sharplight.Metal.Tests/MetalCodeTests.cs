@@ -417,6 +417,48 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// Large products of two activations (bmm, #1000) under fast matrix precision take the split-f16 GEMM on 8x8 fragments: both operands
+    /// scaled to f16 per call (<c>split_strided</c>), then gemm_cm2's single-product <c>GEMM_FRAG8</c> form (64-token tiles, within 32 KiB)
+    /// instead of the f32 SIMT bmm, unless the output is narrow or short (M·N / (M + N) under 192: the split passes would cost more than the
+    /// product saves). Strict precision keeps the SIMT bmm (three f16 products lose to Apple's f32 rate, #263), with or without Metal 4
+    /// tensor operations.
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Fast, false, 1024, 256, 1024, true)]
+    [InlineData(MatrixPrecision.Fast, true, 1024, 256, 1024, true)]
+    [InlineData(MatrixPrecision.Fast, false, 4096, 512, 256, true)]
+    [InlineData(MatrixPrecision.Fast, false, 8192, 512, 128, false)]
+    [InlineData(MatrixPrecision.Fast, false, 64, 512, 8192, false)]
+    [InlineData(MatrixPrecision.Strict, false, 1024, 256, 1024, false)]
+    [InlineData(MatrixPrecision.Strict, true, 1024, 256, 1024, false)]
+    public async Task FastBmmTakesTheSplitHalfFormOnSimdgroupMatrices(MatrixPrecision precision, bool tensorOps, int rows, int k, int columns, bool splitForm)
+    {
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_GEMM_SPLIT_FRAG8") is not null, "SHARPLIGHT_GEMM_SPLIT_FRAG8 changes the default forms.");
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true, tensorOps: tensorOps), (device, artifacts, _) =>
+        {
+            var tg = new TG("metal-split-bmm");
+            // A transposed as in RAFT's correlation volume.
+            var a = tg.InF("a", 1, k, rows);
+            var b = tg.InF("b", 1, k, columns);
+            tg.B.Output("y", tg.B.Emit1("BatchMatMul", [a, b], Attributes.From(("trans_a", true), ("alpha", 0.0625f))));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 1, CacheFor = artifacts.For, MatrixPrecision = precision },
+                DeviceReserveBytes = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        var gemms = sources.Where(source => source.Contains("gemm_cm2", StringComparison.Ordinal)).ToList();
+        Assert.Equal(splitForm, gemms.Count > 0);
+        Assert.All(gemms, AssertFragmentSplitGemm);
+        Assert.Equal(splitForm, sources.Any(source => source.Contains("split_strided", StringComparison.Ordinal)));
+        Assert.Equal(!splitForm, sources.Any(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bvoid bmm\b")));
+    }
+
+    /// <summary>
     /// f32-accurate matmuls on Apple GPUs with Metal 4 tensor operations take <c>gemm_sg</c>'s split-f16 form (<c>GEMM_TM</c> 2 with
     /// <c>GEMM_SPLIT</c>) instead of the f32 SIMT GEMM: f32 weights under strict precision with three <c>matmul2d</c> products per K step
     /// (#1318), f16 / bf16 weights under full precision with two on the whole weights (<c>SPLIT_W16</c>, #999), no W row scales there,
