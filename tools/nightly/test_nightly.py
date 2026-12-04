@@ -283,6 +283,44 @@ class FilePendingTests(unittest.TestCase):
             self.call("--mark", self.name)
 
 
+class LogTailTests(unittest.TestCase):
+    def test_a_suite_without_results_quotes_only_its_own_section(self):
+        # #1418: ImageGeneration was OOM-killed; the following Vision run's output must not be quoted as its output.
+        log_text = "\n".join([
+            "$ dotnet build Sharplight.sln -c Release",
+            "build output",
+            "$ python3 /w/tools/xunit-run.py --timeout 90 Sharplight.ImageGeneration.Tests nice -n 10 dotnet run",
+            "  Starting: Sharplight.ImageGeneration.Tests",
+            "    Sharplight.ImageGeneration.Tests.FluxTests.Big [SKIP]",
+            "      Needs 40 GiB of VRAM",
+            "      (second reason line)",
+            "    [SKIP] Sharplight.ImageGeneration.Tests.SdxlTests.Big",
+            "      Needs the SDXL checkpoint",
+            "Killed",
+            "::error title=xunit-exit Sharplight.ImageGeneration.Tests::exit 137",
+            "$ python3 /w/tools/xunit-run.py --timeout 90 Sharplight.Vision.Tests nice -n 10 dotnet run",
+            "    Sharplight.Vision.Tests.InternVL3Tests.Cpu [FAIL]",
+            "::notice title=xunit-trace Sharplight.Vision.Tests::trace",
+        ]) + "\n"
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "run.log"
+            log.write_text(log_text)
+            tail = run.log_tail(log, "Sharplight.ImageGeneration.Tests")
+            self.assertEqual(tail, "\n".join([
+                "  Starting: Sharplight.ImageGeneration.Tests",
+                "Killed",
+                "::error title=xunit-exit Sharplight.ImageGeneration.Tests::exit 137",
+            ]))
+            self.assertNotIn("Vision", tail)
+            self.assertEqual(run.log_tail(log, "Sharplight.Vision.Tests"), "\n".join([
+                "    Sharplight.Vision.Tests.InternVL3Tests.Cpu [FAIL]",
+                "::notice title=xunit-trace Sharplight.Vision.Tests::trace",
+            ]))
+            self.assertEqual(run.log_tail(log, "Sharplight.ImageGeneration.Tests", lines=1),
+                             "::error title=xunit-exit Sharplight.ImageGeneration.Tests::exit 137")
+            self.assertEqual(run.log_tail(log, "Sharplight.Audio.Tests"), "")
+
+
 class RunUploadTests(unittest.TestCase):
     def test_drafts_get_their_own_name(self):
         with tempfile.TemporaryDirectory() as folder:
