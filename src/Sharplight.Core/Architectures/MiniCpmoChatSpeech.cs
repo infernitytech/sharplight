@@ -119,7 +119,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
 
         return _streaming
             ? new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (stream, ct) => SpeakStreamingAsync(loaded, cache, stream, ct))
-            : new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (tokens, hidden, ct) => SpeakAsync(loaded, cache, tokens, hidden, ct));
+            : new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (rows, ct) => SpeakAsync(loaded, cache, rows.Tokens, rows.Hidden, ct));
     }
 
     /// <inheritdoc/>

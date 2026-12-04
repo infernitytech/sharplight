@@ -39867,7 +39867,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 | Qwen3.8-27B GGUF Vulkan prefill lead shrinks with context (Q4_K_M 1.07x → 0.99x, Q8_0 1.09x → 1.00x at 32K, same file) | §364.8 / §392 | **#1332** |
 | Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |
 | Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
-| Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
+| Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | [#1349](benchmarks/1349.md) (closed: the narrow form sums K in chunks; router = split-K bit for bit) |
 | CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | [#1345](benchmarks/1345.md) (raw ring, level with Q4Z_G32 / Q4_K on the RTX 4090) |
 | Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (§404: 45.5 → 34.5 ms after #1317's pruning; the x split, 6.85 ms, is #1352) |
 | Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |

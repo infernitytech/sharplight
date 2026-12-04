@@ -7,7 +7,8 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// A chat model's own voice for tests (#1058): speaks each answer token as one 10-sample chunk at 16 kHz (value = token / 256) and records the tokens and hidden
-/// states it got. Its template context sets <c>use_tts_template</c>. With <see cref="StreamingChunk"/> it speaks while the text is generated (#1158): it reads
+/// states it got. Its template context sets <c>use_tts_template</c>. With <see cref="IncludesPrompt"/> (Qwen2.5-Omni's talker, #1029) it also gets the prompt's rows
+/// and asks for a system prompt; <see cref="Rows"/> keeps what it got. With <see cref="StreamingChunk"/> it speaks while the text is generated (#1158): it reads
 /// the answer's final rows in chunks of that many tokens and records each chunk in <see cref="Chunks"/> (the whole answer still goes to <see cref="Spoken"/>).
 /// It takes voices from recordings (#1222) as voices of <see cref="Family"/>: saved in the caller's library, else kept in memory; an answer in a saved voice
 /// records the library it came from in <see cref="Answers"/>.
@@ -25,6 +26,10 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
     public string DefaultVoice => "default";
 
     public List<(int[] Tokens, float[] Hidden, string Voice)> Spoken { get; } = [];
+
+    public List<ChatAnswerRows> Rows { get; } = [];
+
+    public bool IncludesPrompt { get; init; }
 
     /// <summary>The text chunk size of the streaming mode, or 0 to speak after the whole text.</summary>
     public int StreamingChunk { get; init; }
@@ -102,7 +107,7 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
         var context = new Dictionary<string, object?> { ["use_tts_template"] = true };
         return new(StreamingChunk > 0
             ? new ChatSpokenAnswer(voice, Rate, context, ["<|tts_eos|>"], (stream, ct) => SpeakStreamingAsync(stream, voice, ct))
-            : new ChatSpokenAnswer(voice, Rate, context, ["<|tts_eos|>"], (tokens, hidden, ct) => SpeakAsync(tokens, hidden, voice, ct)));
+            : new ChatSpokenAnswer(voice, Rate, context, ["<|tts_eos|>"], (rows, ct) => SpeakAsync(rows, voice, ct), IncludesPrompt, IncludesPrompt ? "Speak." : null));
     }
 
     private async IAsyncEnumerable<AudioBuffer> SpeakStreamingAsync(ChatAnswerStream stream, string voice, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -142,11 +147,13 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
         }
     }
 
-    private async IAsyncEnumerable<AudioBuffer> SpeakAsync(int[] tokens, float[] hidden, string voice, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<AudioBuffer> SpeakAsync(ChatAnswerRows rows, string voice, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        int[] tokens = rows.Tokens[rows.PromptRows..];
         lock (Spoken)
         {
-            Spoken.Add((tokens, hidden, voice));
+            Spoken.Add((tokens, rows.Hidden[(rows.PromptRows * rows.Width)..], voice));
+            Rows.Add(rows);
         }
 
         foreach (int token in tokens)

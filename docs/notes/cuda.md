@@ -26,8 +26,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   split-K + `splitk_reduce` (128-column tiles pad them; label `native narrow`; `SHARPLIGHT_NATIVE_F16_NARROW=0|1` off / always). The decode form
   is matrix-rate-bound per SM (one block per SM: its time is flat from 6 to 96 blocks, deeper rings or 8 warps change nothing), so the estimate
   counts whole waves of blocks × K / 64 against the split tiles' steps / SMs + 24; fitted on the 128-SM RTX 4090 only (Blackwell: #1304).
-  It moved Qwen3-30B-A3B-NVFP4's 8K-token PPL at 2,048-row steps 9.3491 → 9.4182 (router [2048 → 128]): noise, not precision (#1308,
-  §389) — router logits x (1 ± 1e-6) alone span 9.365-9.424 there; at 32K tokens both forms agree to 0.03 %. Judge NVFP4 MoE PPL shifts at 32K tokens.
+  It sums its K in chunks of 4 steps (`H_KCHUNK`, `SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK`, #1349, docs/benchmarks/1349.md): the MMA's f32 accumulator
+  does not round to nearest, so one accumulator over a whole K drifts linearly with K (5-15x split-K's rms error against exact sums). With
+  chunks it is at or below split-K's error, and where split-K's K ranges are whole chunks (the [2048 → 128] router, [1024 → 32]) its results
+  bit for bit: Qwen3-30B-A3B-NVFP4's PPL at 2,048-row steps is that of 512-row steps again (#1308 / §389 had called the shift noise).
+  Router PPL still swings ±0.4 % at 8K tokens with any rounding-level change (§389): judge NVFP4 MoE PPL shifts at 32K tokens. The prompt tiles
+  and unsplit gemm_cm2 still sum a whole K per accumulator (up to 2x split-K's error at [2048 → 1024]): #1358.
 - PPL checks of hybrid DeltaNet models (Qwen3.5 / 3.8, #1329, §393): any rounding-level change moves each 2,048-token window's NLL by
   1.3-2.1 %, so the 4-window `PplBench --score-from 1024` PPL carries ±0.8 % of noise (switches flip order with the window count). Judge a
   precision switch on all 145 wikitext-2 windows (`bench/s1329/ppl.sh` with `PPL_ARGS="--tokens 1000000"`, ~4 min on the RTX PRO 6000 when the
