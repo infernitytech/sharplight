@@ -208,7 +208,12 @@ Where it runs:
   | AudioModels | 5 / 140 | 70 / 5 / 70 |
   | TextToSpeech | 50 / 337 | 175 / 0 / 232 |
   | ImageGeneration | 91 / 675 | 271 / 3 / 492 |
-  | Embeddings, Speech, Families, Import.HuggingFace, Serving, TimeSeries | see #1130's summary | |
+  | Speech | 115 / 442 (2 failed) | 254 / 1 / 312 |
+  | Embeddings | 62 / 161 | 149 / 0 / 158 |
+  | Families | 447 / 1297 | 544 / 0 / 1272 |
+  | Import.HuggingFace | 304 / 276 | 439 / 0 / 205 |
+  | Serving | 761 / 42 | 946 / 0 / 42 |
+  | TimeSeries | 33 / 51 | 59 / 0 / 25 |
 
   Most of the remaining skips are Vulkan / CUDA / Metal rows, the gated repos and the checkpoints over ~8 GB.
   - Artifact store first: `mgent artifact ls models/`, then `tar tzf` before extracting, because the tarballs don't share one
@@ -231,9 +236,17 @@ Where it runs:
     then copy it to `~/models/native-audio/`.
   - Left out:
     - Gated: stable-audio-open-1.0, cohere-transcribe-03-2026, gemma-2/3, pocket-tts (#739).
-    - Over ~8 GB: Voxtral 3B / 4B, Qwen2.5-Omni-3B, VibeVoice-ASR / 1.5B, Dia, CSM, orpheus, musicgen-medium / large, stable-audio-3-medium,
+    - Over ~8 GB: Voxtral 3B / 4B, VibeVoice-ASR / 1.5B, Dia, CSM, orpheus, musicgen-medium / large, stable-audio-3-medium,
       ace-step15, ColPali / ColQwen, Wan 14B / FLUX-dev / SD3 real checkpoints.
     - No generator: kokoro-ref, snac-ref, orpheus-ref.
+    - No published references: VoxCPM2 (`voxcpm2-ref`), Fun-CosyVoice3-0.5B (`cosyvoice3-ref`), so their checkpoints were not
+      downloaded either.
+  - Added in a second pass: Qwen2.5-Omni-3B (12 GB) with the #869 / #870 / #1028 references from `refs/qwen25-omni-3b-*`,
+    rwkv-6-world-1b6 Q8_0 (`latestissue/rwkv-6-world-1b6-gguf`), raon1-mini-steer `reference_efforts.json` (#124 artifact),
+    bge-reranker-v2-m3 (HF + `gpustack` Q8_0 GGUF), opensearch-neural-sparse-encoding-multilingual-v1 and gliner-multitask-v1.0. Their
+    CPU cases pass (the five Qwen2.5-Omni classes: 43 passed, 8 GPU skips, 33 min in a 24 GB scope). The Embeddings references are in-repo fixtures, so for those suites the checkpoint alone is enough.
+  - Downloads: `huggingface_hub` and single-stream curl stalled at well under 1 MB/s here. Parallel 16 MB range requests against
+    `https://huggingface.co/<repo>/resolve/main/<file>`, 16 at a time with a retry on slow chunks, reached the line rate.
     - SD 1.5 single files: the Hub ran at 1-2 MB/s.
   - Memory: these suites now load multi-GB models. Peak RSS per test class on fedora-ws: MusicGenTests 20.8 GB, MoshiTests 22.5,
     Qwen3TtsGgufTests 18.0, MiniCpmoTtsTests 12.2. With the default parallelism a whole run passed 24 GB and the kernel OOM-killed
