@@ -22,7 +22,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
     internal bool QwenVision { get; init; } = true;
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> ModelTypes { get; } = ["qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text", Qwen3NextModelType, Qwen4ExpModelType, Qwen4ExpTextModelType, CloverModelType];
+    public IReadOnlyList<string> ModelTypes { get; } = ["qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text", Qwen3NextModelType, Qwen4ExpModelType, Qwen4ExpTextModelType, Qwen4MoeModelType, Qwen4MoeTextModelType, CloverModelType];
 
     // ---- hyper-parameters ---------------------------------------------------------------------
 

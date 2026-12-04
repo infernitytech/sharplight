@@ -77,7 +77,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #890: deepseek-ai bundles these drafters into the target checkpoint (DeepSeek-V4-Flash/Pro-DSpark, DeepSeek-V4.1-Flash-1017: `mtp.0..2.*` + `dspark_*`
   config keys); `DeepseekV4DsparkHfMapping` opens them as `<target>/mtp.safetensors` (V4: stages counted from the shards, its num_nextn_predict_layers
   is 1; target ids + 1; V4.1: ids as-is, `dspark_n_routed_experts`). `tools/mk_tiny_dspark_dsv4_hf.py` writes the tiny dsv4 / dsv41 GGUFs in that form
-  (`~/models/hf/tiny-random-dspark-dsv4{,1}`, artifact `models/tiny-dspark-dsv4-hf-issue-890.tar.gz`, into `~/models/hf`).
+  (`~/models/hf/tiny-random-dspark-dsv4{,1}`, artifact `models/tiny-dspark-dsv4-hf-issue-889.tar.gz`, into `~/models/hf`; #890's dsv4 `config.json` still had #813's `sliding_window` 64 and fails the window-10 reference).
   #814: the same drafter in Mistral's native form (`params.json` + `consolidated*.safetensors`, `MistralDsparkHfMapping`; the importer takes the
   `params.json` file or a folder without `config.json`); `tools/mk_tiny_dspark_mistral_format.py` writes it from the mistral4 GGUF and converts it with
   llama.cpp's own `--mistral-format --dspark` (no mistral_common needed: the script patches the tokenizer step); artifact `models/tiny-dspark-mistral4-native-issue-814.tar.gz`.
@@ -343,3 +343,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `ModelLoader.OpenHeader` + `TaskModel.Load(loader, sources, options)` / `IModelHostManager.PlanFit(HostedModelOptions)`
   build the graphs without tensor data; a GGUF mapping or adapter that reads tensor data while importing / building (not lazily) breaks it
   (`GgufHeaderOnlyDataException`). The footprint must equal the complete file's (`HeaderPlanFitTests`).
+
+- Qwen4 (#1391, docs/model-support/1391.md): HF `qwen4_moe` (Qwen4-35B-A3B) maps exactly like `qwen4_exp` (transformers' `Qwen4Moe*` classes subclass
+  `Qwen4Exp*`). The release folder holds a remote-code tiktoken tokenizer (`tiktoken.model`, which is NOT Kimi's) and no `tokenizer.json`; the
+  transformers tokenizer and the Jinja chat template are in `tokenizer-compat/`, which `HuggingFaceImporter.TokenizerFolder` picks. Tiny model:
+  `tests/Sharplight.Families.Tests/tools/mk_tiny_qwen4_moe.py` (needs transformers main), artifact `models/tiny-random-qwen4-moe-issue-1391.tar.gz` (into `~/models/hf`).
