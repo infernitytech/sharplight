@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.IO.MemoryMappedFiles;
+using Sharplight.Storage;
 using Sharplight.Tensors;
 
 namespace Sharplight.Import.Gguf;
@@ -24,10 +24,8 @@ public sealed unsafe class GgufFile : IDisposable
     private const int HeaderBytes = 24;
     private const int MaxTensorDimensions = 8;
 
-    private MemoryMappedFile? _mmf;
-    private MemoryMappedViewAccessor? _view;
+    private MappedFile? _mapped;
     private byte* _base;
-    private bool _pointerAcquired;
     private readonly Dictionary<string, object> _metadata;
     private readonly GgufTensorInfo[] _tensors;
     private readonly bool _headerOnly;
@@ -69,7 +67,7 @@ public sealed unsafe class GgufFile : IDisposable
         Path = path;
         _content = content;
         _headerOnly = headerOnly;
-        FileLength = content?.Length ?? LengthOf(path);
+        FileLength = content?.Length ?? MappedFile.LengthOf(path);
         if (FileLength < HeaderBytes)
         {
             throw new InvalidDataException("File too small to be GGUF.");
@@ -145,12 +143,8 @@ public sealed unsafe class GgufFile : IDisposable
 
     private byte* MapFile(string path)
     {
-        _mmf = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
-        _view = _mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
-        byte* pointer = null;
-        _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
-        _pointerAcquired = true;
-        return pointer + _view.PointerOffset;
+        _mapped = new MappedFile(path);
+        return _mapped.Pointer;
     }
 
     /// <summary>Why a big-endian GGUF file (see <see cref="GgufHeaderProbe.IsBigEndian"/>) is rejected.</summary>
@@ -328,23 +322,8 @@ public sealed unsafe class GgufFile : IDisposable
     /// <summary>Unmaps the file. Safe to call more than once.</summary>
     public void Dispose()
     {
-        if (_pointerAcquired)
-        {
-            _view!.SafeMemoryMappedViewHandle.ReleasePointer();
-            _pointerAcquired = false;
-        }
-
         _base = null;
-        _view?.Dispose();
-        _view = null;
-        _mmf?.Dispose();
-        _mmf = null;
-    }
-
-    /// <summary>The size of the file <paramref name="path"/> names, following symbolic links (<see cref="FileInfo.Length"/> reports the link's own size).</summary>
-    private static long LengthOf(string path)
-    {
-        using var handle = File.OpenHandle(path);
-        return RandomAccess.GetLength(handle);
+        _mapped?.Dispose();
+        _mapped = null;
     }
 }

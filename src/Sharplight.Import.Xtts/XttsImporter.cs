@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Sharplight.Audio;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Xtts;
@@ -261,7 +262,7 @@ internal sealed partial class XttsImporter : IModelImporter
             }
 
             var bytes = new byte[entry.ByteLength];
-            new TorchTensorWeightSource(file, entry).Read(0, bytes);
+            file.Source(entry).Read(0, bytes);
             if (entry.Permutation is { } permutation)
             {
                 var logical = TorchPermutation.ToLogical<float>(MemoryMarshal.Cast<byte, float>(bytes), entry.Shape, permutation);

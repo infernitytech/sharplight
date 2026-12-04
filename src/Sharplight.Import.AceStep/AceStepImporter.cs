@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -181,7 +182,7 @@ internal sealed class AceStepImporter : IModelImporter
         int channels = (int)entry.Shape[1];
         int frames = (int)entry.Shape[2];
         var raw = new byte[entry.ByteLength];
-        new TorchTensorWeightSource(checkpoint, entry).Read(0, raw);
+        checkpoint.Source(entry).Read(0, raw);
         var storage = MemoryMarshal.Cast<byte, float>(raw).ToArray();
         float[] logical = entry.Permutation is { } permutation ? TorchPermutation.ToLogical<float>(storage, entry.Shape, permutation) : storage;
         var frameMajor = new float[frames * channels];

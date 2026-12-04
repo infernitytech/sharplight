@@ -5,6 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
     <ProjectReference Include="../Sharplight.Import.PyTorch/Sharplight.Import.PyTorch.csproj" />
+    <ProjectReference Include="../Sharplight.Import.Safetensors/Sharplight.Import.Safetensors.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace.Tests" />
@@ -12,12 +13,10 @@
     <InternalsVisibleTo Include="Sharplight.Import.Diffusers" />
     <InternalsVisibleTo Include="Sharplight.Import.Chatterbox" />
     <InternalsVisibleTo Include="Sharplight.Import.VoxCpm" />
-    <InternalsVisibleTo Include="Sharplight.Import.F5Tts" />
     <InternalsVisibleTo Include="Sharplight.Import.Xtts" />
     <InternalsVisibleTo Include="Sharplight.Import.CosyVoice" />
     <InternalsVisibleTo Include="Sharplight.Import.AceStep" />
     <InternalsVisibleTo Include="Sharplight.Import.StableAudio" />
-    <InternalsVisibleTo Include="Sharplight.Import.SeedVr" />
     <InternalsVisibleTo Include="Sharplight.Families.Tests" />
     <InternalsVisibleTo Include="Sharplight.AudioModels.Tests" />
     <InternalsVisibleTo Include="Sharplight.Embeddings.Tests" />

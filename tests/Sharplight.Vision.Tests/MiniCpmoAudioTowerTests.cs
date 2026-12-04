@@ -2,6 +2,7 @@ using Sharplight.Architectures;
 using Sharplight.Audio;
 using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Speech;
 

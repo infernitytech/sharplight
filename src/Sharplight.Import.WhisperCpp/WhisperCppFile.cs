@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using System.IO.MemoryMappedFiles;
+using Sharplight.Storage;
 using Sharplight.Tensors;
 
 namespace Sharplight.Import.WhisperCpp;
@@ -16,23 +16,17 @@ internal sealed unsafe class WhisperCppFile : IDisposable
 
     private const int FileTypeQuantizationFactor = 1000;
 
-    private readonly MemoryMappedFile _file;
-    private readonly MemoryMappedViewAccessor _view;
+    private readonly MappedFile _file;
     private readonly long _length;
     private byte* _base;
 
     private WhisperCppFile(string path)
     {
-        // The stream's length is the target's when the path is a symbolic link (FileInfo reports the link's own size).
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        _length = stream.Length;
-        _file = MemoryMappedFile.CreateFromFile(stream, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: false);
+        _file = new MappedFile(path);
+        _length = _file.Length;
         try
         {
-            _view = _file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
-            byte* pointer = null;
-            _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
-            _base = pointer + _view.PointerOffset;
+            _base = _file.Pointer;
             long position = 0;
             if (ReadUInt32(ref position) != Magic)
             {
@@ -123,13 +117,7 @@ internal sealed unsafe class WhisperCppFile : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        if (_base != null)
-        {
-            _view.SafeMemoryMappedViewHandle.ReleasePointer();
-            _base = null;
-        }
-
-        _view?.Dispose();
+        _base = null;
         _file.Dispose();
     }
 

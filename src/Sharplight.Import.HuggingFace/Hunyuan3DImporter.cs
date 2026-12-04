@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -69,7 +70,7 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
             throw new NotSupportedException($"{Path.GetFileName(folder)}: the image encoder '{type}' is not supported (DINOv2 single- and multi-view encoders are).");
         }
 
-        var file = checkpoint.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? SafetensorsFile.Open(checkpoint) : SafetensorsFile.OpenTorch(checkpoint, _torch);
+        var file = SafetensorsFile.OpenAny(checkpoint, _torch);
         try
         {
             var (weights, metadata) = Map(file.Tensors, config);

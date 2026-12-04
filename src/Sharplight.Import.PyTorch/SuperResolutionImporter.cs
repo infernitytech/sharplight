@@ -102,7 +102,7 @@ internal sealed partial class SuperResolutionImporter : IModelImporter
                     Name = name,
                     Type = DataType.F32,
                     Shape = new Shape(entry.Shape.Select(d => (Dim)d)),
-                    Source = new TorchTensorSource(file, entry.FileOffset, entry.ByteLength),
+                    Source = file.Source(entry),
                 };
             }
 

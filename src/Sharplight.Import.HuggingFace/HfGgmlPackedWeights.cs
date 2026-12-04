@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -46,7 +47,7 @@ internal static class HfGgmlPackedWeights
                 Name = packed.Name,
                 Type = type,
                 Shape = new Shape(shape.Select(d => (Dim)d)),
-                Source = new SafetensorsWeightSource(packed.File, packed.File.DataOffset + packed.Offset, packed.ByteLength),
+                Source = packed.Source(),
             };
             result[packed.Name] = new SafetensorsTensor
             {

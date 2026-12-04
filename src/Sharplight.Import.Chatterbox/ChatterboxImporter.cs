@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Sharplight.Audio;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Chatterbox;
@@ -213,7 +214,7 @@ internal sealed class ChatterboxImporter : IModelImporter
             }
 
             var raw = new byte[entry.ByteLength];
-            new TorchTensorWeightSource(file, entry).Read(0, raw);
+            file.Source(entry).Read(0, raw);
             int count = (int)entry.Shape.Aggregate(1L, (a, d) => a * d);
             var storage = new double[count];
             for (int i = 0; i < count; i++)
