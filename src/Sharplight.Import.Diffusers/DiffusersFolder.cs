@@ -1,5 +1,4 @@
 using Sharplight.Import.PyTorch;
-using System.Text.Json;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
@@ -142,9 +141,9 @@ internal static class DiffusersFolder
                 }
             }
 
-            var unet = UNetConfig.FromDiffusers(ReadJson(path, "unet", "config.json"));
-            var vae = VaeConfig.FromDiffusers(ReadJson(path, "vae", "config.json"), LatentDiffusionSource.StableDiffusion1RgbFactors);
-            var text = ClipTextConfig.FromTransformers(ReadJson(path, onlySecond ? "text_encoder_2" : "text_encoder", "config.json"));
+            var unet = UNetConfig.FromDiffusers(ComponentFolder.ReadConfig(path, "unet"));
+            var vae = VaeConfig.FromDiffusers(ComponentFolder.ReadConfig(path, "vae"), LatentDiffusionSource.StableDiffusion1RgbFactors);
+            var text = ClipTextConfig.FromTransformers(ComponentFolder.ReadConfig(path, onlySecond ? "text_encoder_2" : "text_encoder"));
             if (onlySecond)
             {
                 // As SDXL's second encoder: the penultimate layer without the final norm; the pooled embedding from its projection.
@@ -157,18 +156,18 @@ internal static class DiffusersFolder
             {
                 // SDXL conditions on both encoders' penultimate layers, without the final norm.
                 text = text with { ClipSkip = 2, FinalNorm = false };
-                secondText = ClipTextConfig.FromTransformers(ReadJson(path, "text_encoder_2", "config.json")) with { ClipSkip = 2, FinalNorm = false };
+                secondText = ClipTextConfig.FromTransformers(ComponentFolder.ReadConfig(path, "text_encoder_2")) with { ClipSkip = 2, FinalNorm = false };
                 string secondTokenizer = Path.Combine(path, "tokenizer_2");
                 secondPadId = (Directory.Exists(secondTokenizer) ? ClipVocabulary.FromFolder(secondTokenizer) : ClipVocabulary.OpenAi("!")).PadId;
             }
 
             bool zeroEmptyNegative = File.Exists(Path.Combine(path, "model_index.json"))
-                && ReadJson(path, "", "model_index.json").Bool("force_zeros_for_empty_prompt", false);
+                && ComponentFolder.ReadConfig(path, "", "model_index.json").Bool("force_zeros_for_empty_prompt", false);
             var vocabulary = ClipVocabulary.FromFolder(Path.Combine(path, onlySecond ? "tokenizer_2" : "tokenizer"));
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             var scheduler = File.Exists(schedulerPath) ? SchedulerSettings.FromDiffusers(File.ReadAllText(schedulerPath)) : new SchedulerSettings();
             string displayName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
-            string? origin = File.Exists(Path.Combine(path, "model_index.json")) ? ReadJson(path, "", "model_index.json").String("_name_or_path", "") : null;
+            string? origin = File.Exists(Path.Combine(path, "model_index.json")) ? ComponentFolder.ReadConfig(path, "", "model_index.json").String("_name_or_path", "") : null;
             scheduler = scheduler.WithDistilledDefaults(displayName, origin);
             return LatentDiffusionSource.Create("diffusers", displayName, path, weights, unet, vae, text, vocabulary, scheduler, tensors.Resources,
                 secondText, secondPadId, zeroEmptyNegative);
@@ -203,10 +202,4 @@ internal static class DiffusersFolder
     private static bool IsVariant(string file)
         => file.Contains(".fp16.", StringComparison.Ordinal) || file.Contains(".fp16-", StringComparison.Ordinal)
            || file.Contains(".bf16.", StringComparison.Ordinal) || file.Contains(".bf16-", StringComparison.Ordinal);
-
-    private static JsonElement ReadJson(string root, string component, string file)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, component, file)));
-        return document.RootElement.Clone();
-    }
 }

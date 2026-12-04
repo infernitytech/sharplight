@@ -72,12 +72,7 @@ internal static partial class ControlNetCheckpoint
                 throw new NotSupportedException($"'{path}': a ControlNet in diffusers' layout needs the config.json of its folder beside it.");
             }
 
-            JsonElement config;
-            using (var document = JsonDocument.Parse(File.ReadAllBytes(configPath)))
-            {
-                config = document.RootElement.Clone();
-            }
-
+            var config = JsonValues.ReadFile(configPath);
             Validate(config, path);
             var unet = new CanonicalWeights();
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);

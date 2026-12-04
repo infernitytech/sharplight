@@ -57,7 +57,7 @@ internal static class QwenImage21Folder
             textEncoder = HuggingFaceImporter.Open(Path.Combine(path, "text_encoder"));
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             var config = QwenImage21Config.FromWeights(weights.Weights)
-                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ReadJson(path, "transformer"));
+                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ComponentFolder.ReadConfig(path, "transformer"));
             string index = Path.Combine(path, "model_index.json");
             if (File.Exists(index))
             {
@@ -69,7 +69,7 @@ internal static class QwenImage21Folder
             }
 
             var vae = new Dictionary<string, object>(StringComparer.Ordinal);
-            WanVaeConfig.WriteTo(ReadJson(path, "vae"), vae, QwenImage21Config.Prefix);
+            WanVaeConfig.WriteTo(ComponentFolder.ReadConfig(path, "vae"), vae, QwenImage21Config.Prefix);
             string displayName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
             return QwenImageSource.Create("diffusers", displayName, path, weights, QwenImage21Config.Architecture, config.WriteTo, tensors.Resources, vae, textEncoder);
         }
@@ -83,11 +83,5 @@ internal static class QwenImage21Folder
 
             throw;
         }
-    }
-
-    private static JsonElement ReadJson(string root, string component)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, component, "config.json")));
-        return document.RootElement.Clone();
     }
 }

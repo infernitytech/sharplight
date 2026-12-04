@@ -90,7 +90,7 @@ internal sealed class VoxCpmImporter : IModelImporter
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
         var lm = root.GetProperty("lm_config");
-        int maxLength = Int(root, "max_length", 8192);
+        int maxLength = root.Int("max_length", 8192);
         var stopHead = Tensor(model, "stop_head.weight");
         MapLanguageModels(model, root, lm, stopHead, maxLength, weights, metadata);
 
@@ -166,7 +166,7 @@ internal sealed class VoxCpmImporter : IModelImporter
         }
 
         metadata["decoder.context_length"] = maxLength;
-        int residualLayers = Int(root, "residual_lm_num_layers", 8);
+        int residualLayers = root.Int("residual_lm_num_layers", 8);
         bool noRope = root.TryGetProperty("residual_lm_no_rope", out var flag) && flag.GetBoolean();
         using (var config = LlamaConfig(lm, residualLayers, (int)stopHead.Shape[0], rope: !noRope))
         {
@@ -252,10 +252,10 @@ internal sealed class VoxCpmImporter : IModelImporter
 
     private static void AddHyperParameters(JsonElement root, JsonElement lm, int maxLength, Dictionary<string, object> md)
     {
-        md[A + "patch_size"] = Int(root, "patch_size", 4);
-        md[A + "feat_dim"] = Int(root, "feat_dim", 64);
-        md[A + "fsq.latent"] = Int(root, "scalar_quantization_latent_dim", 512);
-        md[A + "fsq.scale"] = Int(root, "scalar_quantization_scale", 9);
+        md[A + "patch_size"] = root.Int("patch_size", 4);
+        md[A + "feat_dim"] = root.Int("feat_dim", 64);
+        md[A + "fsq.latent"] = root.Int("scalar_quantization_latent_dim", 512);
+        md[A + "fsq.scale"] = root.Int("scalar_quantization_scale", 9);
         md[A + "max_length"] = maxLength;
         md[A + "norm_eps"] = (float)lm.GetProperty("rms_norm_eps").GetDouble();
         md[A + "rope.base"] = (float)lm.GetProperty("rope_theta").GetDouble();
@@ -305,8 +305,6 @@ internal sealed class VoxCpmImporter : IModelImporter
             md[A + "vae.sample_rate_bucket"] = boundaries.EnumerateArray().Count(b => b.GetInt64() < outRate);
         }
     }
-
-    private static int Int(JsonElement e, string key, int fallback) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
 
     private static SafetensorsTensor Tensor(SafetensorsFile file, string name)
         => file.Tensors.TryGetValue(name, out var tensor) ? tensor : throw new InvalidDataException($"VoxCPM2: the tensor '{name}' is missing.");

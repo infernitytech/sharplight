@@ -86,11 +86,11 @@ internal sealed class Eagle3HfMapping : IHfArchitectureMapping
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         foreach (var (name, tensor) in tensors)
         {
-            string local = name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+            string local = HfNames.StripPrefix(name);
             string? canonical = null;
             foreach (var prefix in (string[])["midlayer.", "layers.0."])
             {
-                if (local.StartsWith(prefix, StringComparison.Ordinal) && s_layer.TryGetValue(local[prefix.Length..], out var layer))
+                if (HfNames.TryStripPrefix(local, prefix, out string rest) && s_layer.TryGetValue(rest, out var layer))
                 {
                     canonical = "layers.0." + layer;
                 }

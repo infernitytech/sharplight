@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -30,7 +31,7 @@ internal static class HfQuarkSpecs
     /// <summary>Whether the int4 packing interleaves the columns of each word (<c>export.pack_method</c> <c>reorder</c>, the default).</summary>
     /// <param name="settings">The <c>quantization_config</c>.</param>
     public static bool Reorder(JsonElement settings)
-        => !(settings.TryGetProperty("export", out var export) && HfPackedBits.String(export, "pack_method") == "order");
+        => !(settings.TryGetProperty("export", out var export) && export.StringOrNull("pack_method") == "order");
 
     private static JsonElement? Weight(JsonElement spec)
         => spec.ValueKind == JsonValueKind.Object && spec.TryGetProperty("weight", out var weight) && weight.ValueKind == JsonValueKind.Object ? weight : null;

@@ -80,7 +80,7 @@ internal sealed partial class WhisperHfMapping : IHfArchitectureMapping
         foreach (var (rawName, tensor) in tensors)
         {
             var info = tensor.ToWeightInfo();
-            string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+            string name = HfNames.StripPrefix(rawName);
             switch (name)
             {
                 case "decoder.embed_tokens.weight":
@@ -141,7 +141,7 @@ internal sealed partial class WhisperHfMapping : IHfArchitectureMapping
         using var generation = ReadJson(directory, "generation_config.json");
         var gen = generation?.RootElement;
         int? Token(string text) => ids.TryGetValue(text, out int id) ? id : null;
-        int? GenInt(string key) => gen is { } g && g.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+        int? GenInt(string key) => gen?.IntOrNull(key);
 
         metadata[SpeechKeys.StartId] = config.Int("decoder_start_token_id");
         metadata[SpeechKeys.EndId] = GenInt("eos_token_id") ?? config.Int("eos_token_id");
@@ -166,7 +166,7 @@ internal sealed partial class WhisperHfMapping : IHfArchitectureMapping
         }
 
         if (gen is { } root && root.TryGetProperty("lang_to_id", out var languages) && languages.ValueKind == JsonValueKind.Object
-            && GenBool(root, "is_multilingual") != false)
+            && root.BoolOrNull("is_multilingual") != false)
         {
             var ordered = languages.EnumerateObject().Select(p => (Code: p.Name.Trim('<', '>', '|'), Id: p.Value.GetInt32())).OrderBy(p => p.Id).ToArray();
             metadata[SpeechKeys.Languages] = ordered.Select(p => p.Code).ToArray();
@@ -186,9 +186,6 @@ internal sealed partial class WhisperHfMapping : IHfArchitectureMapping
             metadata[SpeechKeys.AlignmentHeads] = heads.EnumerateArray().SelectMany(pair => pair.EnumerateArray().Select(v => v.GetInt32())).ToArray();
         }
     }
-
-    private static bool? GenBool(JsonElement root, string key)
-        => root.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
 
     private static string ConvName(string name) => $"encoder.conv.{(name.Contains("conv1", StringComparison.Ordinal) ? 0 : 1)}.{name[(name.LastIndexOf('.') + 1)..]}";
 
@@ -211,7 +208,7 @@ internal sealed partial class WhisperHfMapping : IHfArchitectureMapping
         {
             using var preprocessor = ReadJson(config.Directory, "preprocessor_config.json");
             var root = preprocessor?.RootElement;
-            int Int(string key, int fallback) => root is { } r && r.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
+            int Int(string key, int fallback) => (root ?? default).Int(key, fallback);
             int sampleRate = Int("sampling_rate", 16000);
             return new AudioSettings(sampleRate, Int("n_fft", 400), Int("hop_length", 160), Int("n_samples", Int("chunk_length", 30) * sampleRate));
         }

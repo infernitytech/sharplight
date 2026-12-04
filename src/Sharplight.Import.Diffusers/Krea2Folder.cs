@@ -56,11 +56,11 @@ internal static class Krea2Folder
             Krea2Names.Add(transformer, "", weights);
             textEncoder = HuggingFaceImporter.Open(Path.Combine(path, "text_encoder"));
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
-            JsonElement? index = File.Exists(Path.Combine(path, "model_index.json")) ? ReadJson(path, "", "model_index.json") : null;
+            JsonElement? index = File.Exists(Path.Combine(path, "model_index.json")) ? ComponentFolder.ReadConfig(path, "", "model_index.json") : null;
             var config = Krea2Config.FromWeights(weights.Weights)
-                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ReadJson(path, "transformer"), index);
+                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ComponentFolder.ReadConfig(path, "transformer"), index);
             var vae = new Dictionary<string, object>(StringComparer.Ordinal);
-            WanVaeConfig.WriteTo(ReadJson(path, "vae"), vae, Krea2Config.Prefix);
+            WanVaeConfig.WriteTo(ComponentFolder.ReadConfig(path, "vae"), vae, Krea2Config.Prefix);
             string displayName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
             return QwenImageSource.Create("diffusers", displayName, path, weights, Krea2Config.Architecture, config.WriteTo, tensors.Resources, vae, textEncoder);
         }
@@ -74,11 +74,5 @@ internal static class Krea2Folder
 
             throw;
         }
-    }
-
-    private static JsonElement ReadJson(string root, string component, string file = "config.json")
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, component, file)));
-        return document.RootElement.Clone();
     }
 }

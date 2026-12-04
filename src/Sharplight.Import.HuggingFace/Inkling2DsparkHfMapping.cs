@@ -46,9 +46,9 @@ internal static class Inkling2DsparkHfMapping
         int visits = c.Int("num_hidden_layers");
         if (c.Get("loop_config") is { ValueKind: JsonValueKind.Object } loop)
         {
-            int start = loop.TryGetProperty("core_start", out var s) ? s.GetInt32() : 6;
-            int end = loop.TryGetProperty("core_end", out var e) ? e.GetInt32() : 18;
-            int passes = loop.TryGetProperty("num_passes", out var p) ? p.GetInt32() : 3;
+            int start = loop.Int("core_start", 6);
+            int end = loop.Int("core_end", 18);
+            int passes = loop.Int("num_passes", 3);
             visits += (passes - 1) * (end - start);
         }
 
@@ -56,11 +56,10 @@ internal static class Inkling2DsparkHfMapping
     }
 
     private static int Int(JsonElement mtp, string key)
-        => mtp.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32()
-            : throw new InvalidDataException($"inkling2 drafter: mtp_config.{key} is missing.");
+        => mtp.IntOrNull(key) ?? throw new InvalidDataException($"inkling2 drafter: mtp_config.{key} is missing.");
 
     private static int[] Ints(JsonElement mtp, string key)
-        => mtp.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(e => e.GetInt32())] : [];
+        => [.. mtp.ArrayOrEmpty(key).Select(e => e.GetInt32())];
 
     /// <summary>Reasons the drafter cannot be read (vLLM's and llama.cpp's checks).</summary>
     public static IEnumerable<string> Validate(HfConfig c)
@@ -76,12 +75,12 @@ internal static class Inkling2DsparkHfMapping
             yield return $"Inkling 2 drafter: Markov head type '{type.GetString()}' is not supported (only 'rnn_hidden').";
         }
 
-        if ((mtp.TryGetProperty("q_bias", out var qb) && qb.ValueKind == JsonValueKind.True) || (mtp.TryGetProperty("o_bias", out var ob) && ob.ValueKind == JsonValueKind.True))
+        if (mtp.IsTrue("q_bias") || mtp.IsTrue("o_bias"))
         {
             yield return "Inkling 2 drafter: projections with a bias (q_bias / o_bias) are not supported.";
         }
 
-        if (!mtp.TryGetProperty("hidden_size", out var hidden) || hidden.GetInt32() != c.Int("hidden_size"))
+        if (mtp.IntOrNull("hidden_size") != c.Int("hidden_size"))
         {
             yield return "Inkling 2 drafter: its hidden size differs from the target's.";
         }
@@ -178,8 +177,7 @@ internal static class Inkling2DsparkHfMapping
     /// <summary>The drafter's name without vLLM's optional <c>mtp.</c> / <c>model.mtp.</c> prefix, or null for the target's tensors.</summary>
     private static string? DrafterName(string name)
     {
-        string local = name.StartsWith("model.mtp.", StringComparison.Ordinal) ? name["model.mtp.".Length..]
-            : name.StartsWith("mtp.", StringComparison.Ordinal) ? name["mtp.".Length..] : name;
+        _ = HfNames.TryStripPrefix(name, "model.mtp.", out string local) || HfNames.TryStripPrefix(name, "mtp.", out local);
         return Inkling2HfMapping.IsBundledDrafterTensor(local) ? local : null;
     }
 

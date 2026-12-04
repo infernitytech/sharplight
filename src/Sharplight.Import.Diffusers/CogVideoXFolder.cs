@@ -72,8 +72,8 @@ internal static class CogVideoXFolder
         var resources = new List<IDisposable>();
         try
         {
-            var transformerConfig = ReadJson(Path.Combine(path, "transformer", "config.json"));
-            var vaeConfig = ReadJson(Path.Combine(path, "vae", "config.json"));
+            var transformerConfig = ComponentFolder.ReadConfig(path, "transformer");
+            var vaeConfig = ComponentFolder.ReadConfig(path, "vae");
             CheckSupported(transformerConfig);
             bool imageToVideo = ImageToVideo(transformerConfig);
             foreach (string component in (string[])["transformer", "vae"])
@@ -202,11 +202,11 @@ internal static class CogVideoXFolder
 
     /// <summary>Latent frames per token (<c>patch_size_t</c>; 1 when null, CogVideoX 1.0).</summary>
     private static int TemporalPatch(JsonElement config)
-        => config.TryGetProperty("patch_size_t", out var temporal) && temporal.ValueKind == JsonValueKind.Number ? temporal.GetInt32() : 1;
+        => config.Int("patch_size_t", 1);
 
     /// <summary>Width of the offset embedding (<c>ofs_embed_dim</c>; null when absent).</summary>
     private static int? OffsetDim(JsonElement config)
-        => config.TryGetProperty("ofs_embed_dim", out var ofs) && ofs.ValueKind == JsonValueKind.Number ? ofs.GetInt32() : null;
+        => config.IntOrNull("ofs_embed_dim");
 
     internal static void AddTransformerConfig(Dictionary<string, object> metadata, JsonElement config)
     {
@@ -273,7 +273,7 @@ internal static class CogVideoXFolder
         string s = Prefix + "scheduler.";
         string file = path is null ? "" : Path.Combine(path, "scheduler", "scheduler_config.json");
         bool present = path is not null && File.Exists(file);
-        var config = present ? ReadJson(file) : default;
+        var config = present ? JsonValues.ReadFile(file) : default;
         metadata[s + "sampler"] = present && config.String("_class_name", "") == "CogVideoXDPMScheduler" ? Samplers.CogVideoXDpm : Samplers.CogVideoXDdim;
         metadata[s + "train_steps"] = present ? config.Int("num_train_timesteps", 1000) : 1000;
         metadata[s + "beta_start"] = present ? config.Float("beta_start", 0.00085f) : 0.00085f;
@@ -306,10 +306,4 @@ internal static class CogVideoXFolder
 
     private static bool HasWeights(string path, string component)
         => Directory.Exists(Path.Combine(path, component)) && Directory.EnumerateFiles(Path.Combine(path, component), "*.safetensors").Any();
-
-    private static JsonElement ReadJson(string file)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-        return document.RootElement.Clone();
-    }
 }
