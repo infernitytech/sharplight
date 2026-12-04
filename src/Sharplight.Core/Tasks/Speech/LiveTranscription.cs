@@ -103,21 +103,6 @@ internal static class LiveTranscription
         }
     }
 
-    /// <summary>
-    /// <see cref="ReceiveAsync"/> for streams that keep
-    /// each piece as an array of its own (one array copy per piece).
-    /// </summary>
-    /// <param name="reader">The audio channel of <see cref="Read"/>.</param>
-    /// <param name="append">Takes each received piece (its own array).</param>
-    /// <param name="received">The samples received so far (after the appends).</param>
-    /// <param name="since">The sample count of the last step.</param>
-    /// <param name="samples">The samples to wait for.</param>
-    /// <param name="cancellationToken">Stops waiting.</param>
-    /// <returns>Whether the audio is still running (<see langword="false"/>: it ended, everything is appended).</returns>
-    internal static ValueTask<bool> WaitForAsync(ChannelReader<PooledBuffer<float>> reader, Action<float[]> append, Func<long> received, long since, long samples,
-        CancellationToken cancellationToken)
-        => ReceiveAsync(reader, piece => append(piece.ToArray()), received, since, samples, cancellationToken);
-
     // The mono samples of a piece at the model's rate in a rented buffer, as AudioBuffer.ConvertTo(rate, 1) computes them (average, then resample), without an
     // intermediate copy when one step suffices.
     private static PooledBuffer<float> MonoPiece(AudioBuffer buffer, int sampleRate, BufferPool pool)
