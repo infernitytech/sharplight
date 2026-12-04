@@ -1037,6 +1037,7 @@ public sealed class BenchTests
                 + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
         }
     }
+
     /// <summary>
     /// NeighborhoodAttention2D (#1280, #1152) at OneFormer DiNAT-L's shapes for a 640 px input (head dim 32, kernel 11): stage 0 (160², 6 heads, dilation 1,
     /// and dilation 20 on the grid padded to 220²), stage 1 (80², 12 heads; dilation 10 padded to 110²), stage 2 (40², 24 heads, dilation 3), stage 3 (20², 48 heads).
