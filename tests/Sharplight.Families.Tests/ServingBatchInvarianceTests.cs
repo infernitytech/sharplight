@@ -118,4 +118,87 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
         Assert.Equal(0, prompt);
         Assert.Equal(0, decode);
     }
+
+    /// <summary>
+    /// Checkpoints of the engine case (<see cref="Generation_DoesNotDependOnChunkingOrCacheHits"/>): bf16 ones where the FP4 one is absent
+    /// (fedora-ws).
+    /// </summary>
+    public static TheoryData<string> EngineCases() => new() { "Qwen3-8B-FP4", "Qwen2.5-0.5B-Instruct", "Llama-3.1-8B-Instruct" };
+
+    /// <summary>
+    /// The engine side (#1473): a 40-token prompt that runs alone in one run (flash attention) must generate the same tokens with the same
+    /// logprobs when the step budget cuts it into chunks next to another prompt and its decode rows, and when a cached prefix (two 16-token
+    /// blocks of an earlier prompt) holds most of it. Before #1473 the chunking left a short rest and the cache hit left 8 rows to compute,
+    /// which ran on split-K decoding instead of flash attention; now the engine keeps every prompt chunk at least
+    /// <see cref="IBatchDecoder.MinPromptRunRows"/> rows long (24 + 16 chunks, at most 24 reused / cached tokens).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EngineCases))]
+    public async Task Generation_DoesNotDependOnChunkingOrCacheHits(string checkpoint)
+    {
+        string? path = new[] { "hfsnap", "hf" }.Select(d => Path.Combine(Home, "models", d, checkpoint)).FirstOrDefault(ModelFiles.HasWeights);
+        if (path is null)
+        {
+            Assert.Skip($"{checkpoint} not present");
+        }
+
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
+        var devices = provider.GetDevices();
+        using var device = provider.OpenDevice(devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0]);
+        var ct = TestContext.Current.CancellationToken;
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
+        {
+            ModelPath = path,
+            Devices = [new DeviceSlot { Device = device }],
+            ContextLength = 256,
+            MaxBatchTokens = 64,
+            DeviceSampling = false,
+            BatchInvariant = true,
+        }, cancellationToken: ct));
+        const int slots = 4;
+        using var decoder = model.CreateBatchDecoder(slots, 256, null, null, slots * 256L, 0, null, false, singleSlotSession: false);
+        Assert.Equal(16, decoder.MinPromptRunRows);
+        using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { MaxBatchTokens = 64 });
+
+        var rng = new Random(7);
+        int[] Tokens(int n) => [.. Enumerable.Range(0, n).Select(_ => rng.Next(100, 20000))];
+        int[] prefix = Tokens(32);
+        int[] target = [.. prefix, .. Tokens(8)];
+        int[] sharing = [.. prefix, .. Tokens(8)];
+        int[] other = Tokens(30);
+
+        GenerationRequest Req(int[] prompt, bool bypass = false) => new()
+        {
+            PromptTokens = prompt, MaxTokens = 8, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy, BypassPrefixCache = bypass,
+        };
+
+        async Task<GenerationResult> Run(GenerationRequest request) => await engine.Submit(request, ct).CompleteAsync(ct);
+
+        // Alone, without the cache: one run of 40 rows.
+        var alone = await Run(Req(target, bypass: true));
+
+        // A 30-token prompt arrives with the target: the 64-row step leaves 34 rows for the target, which the engine before #1473 cut into
+        // 34 + 6 (the 6 rows on split-K decoding), now 24 + 16.
+        engine.PauseAdmission();
+        var wave = new[] { engine.Submit(Req(other, bypass: true), ct), engine.Submit(Req(target, bypass: true), ct) };
+        engine.ResumeAdmission();
+        var chunked = (await Task.WhenAll(wave.Select(h => h.CompleteAsync(ct))))[^1];
+
+        // A cache hit: an earlier prompt with the same 32-token prefix published its blocks.
+        await Run(Req(sharing));
+        var cached = await Run(Req(target));
+
+        foreach (var (name, r) in new[] { ("chunked", chunked), ("cached", cached) })
+        {
+            Assert.Null(r.Failure);
+            double diff = alone.Logprobs.Zip(r.Logprobs, (a, b) => (double)Math.Abs(a.Logprob - b.Logprob)).Max();
+            output.WriteLine($"{checkpoint} {name}: cached {r.Usage.CachedTokens} tokens, max |d logprob| {diff:G3}, ids {string.Join(",", r.Logprobs.Select(l => l.Id))}");
+        }
+
+        // The slot's own context (the target alone ran in it) or the cached blocks: at most 24 tokens, so 16 or more rows run.
+        Assert.InRange(cached.Usage.CachedTokens, 16, 24);
+        Assert.Equal(alone.Logprobs.Select(l => (l.Id, l.Logprob)), chunked.Logprobs.Select(l => (l.Id, l.Logprob)));
+        Assert.Equal(alone.Logprobs.Select(l => (l.Id, l.Logprob)), cached.Logprobs.Select(l => (l.Id, l.Logprob)));
+    }
 }

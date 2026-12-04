@@ -302,7 +302,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   group; gate / up pairs as two products + their group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
   rows; partials reduced in split order). gemm_cm2's per-output sum does not depend on its token tile (one 64-value K block, MMAs chained in
   K order, ranged f16 rows scaled per row). Not covered: FP8 block-scaled (#1472); NVFP4 dense is row-invariant since #1110.
-  Check with `ServingBatchInvarianceTests` (Families, CUDA; exact, Qwen3-8B-FP4 with bf16 and Q8_0 heads, Qwen3.5-0.8B bf16) and
+  Run lengths (#1473): flash attention is per row independent of the query tile and the chunk start, so only the 16-row switch matters;
+  the engine reads `IBatchDecoder.MinPromptRunRows` (16 with the option) and keeps every prompt chunk at least that long and leaving
+  none or at least that many rows (`InferenceEngine.WholeRunChunk`; a prompt waits for a step with room instead), reuses / attaches at
+  most up to that many rows before the prompt's end (`ComputedPromptRows`), and raises the latency-bound floor to two runs. Prompts
+  shorter than 16 rows and replays of preempted contexts are not affected (their rows run split-K however they are cut / were decoded).
+  Check with `ServingBatchInvarianceTests` (Families, CUDA; exact, Qwen3-8B-FP4 with bf16 and Q8_0 heads, Qwen3.5-0.8B bf16; engine
+  chunking / cache hits: `Generation_DoesNotDependOnChunkingOrCacheHits`, also Qwen2.5-0.5B / Llama-3.1-8B bf16), `BatchInvariantPromptRunTests` (Serving) and
   `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row

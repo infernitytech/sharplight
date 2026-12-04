@@ -50,9 +50,11 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     /// step share a fixed scratch), prompt-only steps unchanged, steps mixing decode rows with prompt chunks +2-3 %. Dense matmuls of 16-bit,
     /// Q8_0 and K-quant weights (output heads included) take one GEMM form with one K split at every row count (#1471): about +0.25 ms per
     /// Qwen3-8B-FP4 step (its Q8_0 head); a whole bf16 model pays more (Qwen3.5-0.8B decode +23 % at 1 row, +3-8 % at 16-64, 2,048-row prompt
-    /// steps +70 %; docs/benchmarks/1471.md). Not covered yet, so greedy text can still part from the single-request text: FP8 block-scaled
-    /// weights (#1472; dense NVFP4 is row-invariant since #1110) and run lengths that prompt chunking or prefix-cache hits change (#1473). <c>SHARPLIGHT_BATCH_INVARIANT=0|1</c>
-    /// overrides it for measurements.
+    /// steps +70 %; docs/benchmarks/1471.md). The serving engine keeps every prompt run at least 16 rows long unless the whole prompt is
+    /// shorter (#1473): it never cuts a prompt into a shorter chunk under the step budget, and a prompt that a slot's context or the prefix
+    /// cache holds recomputes its last 16 rows or more, so prompt rows take flash attention as when the prompt runs alone. Not covered yet,
+    /// so greedy text can still part from the single-request text: FP8 block-scaled weights (#1472; dense NVFP4 is row-invariant since
+    /// #1110). <c>SHARPLIGHT_BATCH_INVARIANT=0|1</c> overrides it for measurements.
     /// </summary>
     public bool BatchInvariant { get; set; }
 }
