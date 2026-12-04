@@ -155,12 +155,15 @@ public sealed class PrefixCacheTests
     public async Task ConcurrentPrompts_RecomputeASharedPrefix_WhenThatCostsLessThanWaitingAPass()
     {
         // The same eight prompts where a pass costs far more than the rows: every prompt computes the prefix in the first step and
-        // gets its first token there, instead of waiting a pass for the first prompt's blocks.
+        // gets its first token there, instead of waiting a pass for the first prompt's blocks. The prompts arrive in one admission pass
+        // (#1382): submitted one by one, the engine thread could start a step after the first few, and the rest join steps later.
         var d = new FakeBatchDecoder(8, kvBlockSize: 4, kvBlocks: 512, maxBatchTokens: 2048);
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CheapRows() });
         string prefix = new('s', 128);
+        e.PauseAdmission();
         var hs = Enumerable.Range(0, 8).Select(i => e.Submit(Req(prefix + (char)('a' + i)))).ToList();
+        e.ResumeAdmission();
         var rs = await Task.WhenAll(hs.Select(h => h.CompleteAsync()));
         Assert.All(rs, r => Assert.Equal("0123", r.Text));
         var prompts = d.Steps.SelectMany((s, i) => s.Where(x => x.Rows > 1).Select(x => i)).ToList();
