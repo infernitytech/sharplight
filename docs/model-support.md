@@ -1994,14 +1994,32 @@ This is the real-model check of #693, where the reasoning markers come from the 
 | the same, streamed | `delta.reasoning_content` / `delta.content` concatenate to the same two strings | byte-identical |
 | `enable_thinking` false | `reasoning_content` null, `content` "17 * 3 = 51" | identical |
 | thinking + `response_format` json_schema `{answer: integer}` | valid `{"answer": 51}`; with the default `response_format_hint` the reasoning mentions the JSON instruction | valid `{"answer": 51}` |
-| the same, `response_format_hint` false | reasoning byte-identical to llama.cpp; content `{\n  "answer": 51\n}` | `{"answer": 51}` |
+| the same, `response_format_hint` false | reasoning byte-identical to llama.cpp; content `{\n  "answer": 51\n}` (re-measured on Metal, below) | `{"answer": 51}` |
 
-The one difference in whitespace has a known cause. llama.cpp's Gemma 4 grammar lets the answer open with a Markdown fence: the model writes
-`` ```json\n{"answer": 51}\n``` `` (top-1 at each step) and the parser strips the fence. Sharplight's grammar starts the JSON right after `<channel|>`,
-so `{` is forced (logprob −17.8) and the model then chooses `\n` and two-space indentation. Both answers are valid and identical as JSON.
-Since #753 the chat grammar of a JSON format allows the same fence for every template (`` ```json\n `` or `` ```\n `` before the value, `` ``` ``
-after it; `OutputFormat.AddChatAnswerTo`) and `ChatOutputParser` strips it (`ChatOutputParserOptions.StripJsonFence`), so the model's top-1 path is
-no longer masked and the content is the bare JSON value. The row above was measured before that change.
+The one difference in whitespace has a known cause: llama.cpp's Gemma 4 parser requires the fence (`` "```json" `` before the schema value,
+`` "```" `` after it, `common/parsers/gemma4.cpp`), so its grammar forces `` ` `` right after `<channel|>`. Sharplight's grammar allows the
+fence but does not force it (#753: `` ```json\n `` or `` ```\n `` before the value, `` ``` `` after it, for every template;
+`OutputFormat.AddChatAnswerTo`; `ChatOutputParser` strips it, `ChatOutputParserOptions.StripJsonFence`). Under either grammar the
+model's top-1 token after `<channel|>` is `1` (it would answer "17 * 3 = 51" in prose), so both engines pick from far-off tokens.
+
+Re-measured on 2026-12-04 (#987) on the Mac mini (Apple M6, Metal): `sharplight serve <gguf> --provider metal --slots 1` against llama-server
+b12774 `--jinja -ngl 99 -np 1` on Gemma 4 12B QAT q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`). The request was the row above (thinking on,
+json_schema `{answer: integer}`, `response_format_hint` false, temperature 0) with `logprobs` and `top_logprobs` 3. Both engines report the
+model's logprobs before the grammar mask. The reasoning is byte-identical in every run.
+
+| Engine / grammar | Tokens after `<channel|>` (logprob) | `content` | Completion tokens |
+|---|---|---|---|
+| llama-server b12774 | `` ` `` (−24.17, forced), `` ` `` (−14.41), `` ` `` (−14.21), `json` (−8.00), then top-1 `` \n{"answer": 51}\n``` `` | `{"answer": 51}` | 88 |
+| Sharplight, #753 grammar | `' '` (−17.959), then 79 more blanks (−20.4 rising to −0.0), then the forced `{"` (−22.5) | `{"answer": 51}` (blanks trimmed) | 160 |
+| Sharplight since #987 | `{` (−17.959), then top-1 `\n  "answer": 51\n}` | `{\n  "answer": 51\n}` | 84 |
+
+With the #753 grammar the content was byte-equal to llama.cpp's only by accident. A blank (−17.95892) and `{` (−17.95911) were a near-tie
+after `<channel|>`, the fence (−24.17) far behind. The grammar allowed 80 blank bytes there (40 after the reasoning end plus the JSON
+document's leading 40), and the model spent all of them before `{"` was forced. Since #987 a JSON chat answer starts with its value or
+its fence (the document's leading whitespace is gone) and at most two newlines may follow the reasoning end marker (templates such as
+Qwen's write `\n\n` there). The model now writes `{` itself and pretty-prints the object, as it did before #753. Nothing is forced
+after `{`. No fence: the model never prefers it while `{` is allowed, and only llama.cpp's Gemma-specific grammar forces it. Both answers
+are valid and identical as JSON.
 
 ## 11. Bring-up round 11 (2026-11-15): the sweep's open rows
 
