@@ -404,6 +404,12 @@ internal static class DiagnosticSwitches
     /// <summary>False keeps the 32-value block formats off the integer-dot matvec.</summary>
     public static bool IntDotBlockFormats { get; } = IsNotZero("SHARPLIGHT_MMVQ_BLOCK");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_Y8=0</c>: the single-row dual gate / up int-dot matvec stores only the f32 products, and the next int-dot matvec
+    /// quantizes them to q8_1 itself (instead of reading the q8_1 row the matvec's last workgroup per 32-value block writes, #1173).
+    /// </summary>
+    public static bool IntDotQ8Copy { get; } = IsNotZero("SHARPLIGHT_MMVQ_Y8");
+
     /// <summary>False keeps the grid formats (IQ2 / IQ3) of routed experts off the integer-dot expert matvec (<c>SHARPLIGHT_MMVQ_GRID=0</c>).</summary>
     public static bool IntDotGridFormats { get; } = IsNotZero("SHARPLIGHT_MMVQ_GRID");
 

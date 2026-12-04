@@ -491,16 +491,30 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The q8_1 rows of <paramref name="value"/> (the output <paramref name="y"/> of a launch about to be emitted) for that launch to
-    /// write for the step row counts where <paramref name="written"/> holds (other steps quantize into them); null unless a matmul
-    /// on the int8 GEMMs reads the value as x.
+    /// write for the step row counts where <paramref name="written"/> holds (other steps quantize into them). The callers check that a
+    /// reader takes q8_1 rows (an int8 GEMM, <see cref="Int8GemmMinRows"/>, or the single-row int-dot matvec, <see cref="IntDotSingleRowReader"/>).
+    /// Several launches of the value (the dual int-dot matvec at one row, the dual int8 GEMM for larger batches) write the same rows,
+    /// each for its own row counts.
     /// </summary>
     private TensorRef? ProducerQ8Copy(Value value, TensorRef y, Func<long, bool> written)
     {
         long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
         if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 32 != 0 || k == 0
-            || RootOf(value) != value || _producerQ8Copies.ContainsKey(value) || _q8Copies.ContainsKey(value) || Int8GemmMinRows(value, k) is null)
+            || RootOf(value) != value || _q8Copies.ContainsKey(value))
         {
             return null;
+        }
+
+        if (_producerQ8Copies.TryGetValue(value, out var existing))
+        {
+            if (existing.K != k || existing.Copy.Shape[0] * k != y.Shape.Aggregate(1L, (a, d) => a * d))
+            {
+                return null;
+            }
+
+            var before = existing.Written;
+            _producerQ8Copies[value] = (existing.Copy, k, rows => before(rows) || written(rows));
+            return existing.Copy;
         }
 
         long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / k;
