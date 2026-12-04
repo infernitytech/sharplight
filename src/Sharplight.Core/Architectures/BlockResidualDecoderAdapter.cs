@@ -204,11 +204,11 @@ internal sealed class BlockResidualDecoderAdapter : IModelAdapter
             {
                 if (mixed)
                 {
-                    // Rows are token embeddings or media embeddings: x = tok·(1-mask) + emb·mask (the embedding norm applies to token rows only).
+                    // Rows are token embeddings or media embeddings: x = mask ? emb : tok (the embedding norm applies to token rows only).
                     var tokens = b.Input("tokens", InputRole.TokenIds, DataType.I32, new Shape(T));
                     var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, hidden));
                     var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
-                    x = b.Add(b.Mul(TokenEmbeddings(b, tokens, "tok_embd"), b.Scale(mask, -1f, 1f)), b.Mul(emb, mask), "inp_embd");
+                    x = MediaRows.Replace(b, TokenEmbeddings(b, tokens, "tok_embd"), emb, mask, "inp_embd");
                 }
                 else if (embeddingsInput)
                 {
