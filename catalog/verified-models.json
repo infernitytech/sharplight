@@ -3359,7 +3359,7 @@
       "kind": "text-generation",
       "family": "Gemma 4",
       "architecture": "gemma4",
-      "level": "partial",
+      "level": "verified",
       "license": "apache-2.0",
       "gated": false,
       "publisher": {
@@ -3425,16 +3425,17 @@
       "companions": [],
       "referencePrecision": "BF16",
       "verification": {
-        "reference": "llama.cpp, transformers",
-        "summary": "Not compared on this checkpoint: the Gemma 4 architecture and importer are verified on the E2B and 12B checkpoints (ids identical to transformers) and on this model\u0027s QAT Q4_0 GGUF (gemma-4-e4b-it-qat)",
+        "reference": "transformers, llama.cpp",
+        "summary": "Token ids identical to transformers; BF16 logits vs transformers 5.25.1 (float32) on wikitext-2 (16 x 512 tokens, 4,080 scored rows): mean KL 8.7e-6, top-1 agreement 99.88 %, PPL 78.525 vs 78.520; the llama.cpp b12774 BF16 GGUF of the same checkpoint gives identical logits in Sharplight (#1374)",
         "providers": [
           "CPU",
+          "CUDA",
           "Vulkan"
         ],
         "date": "2026-12-04",
         "tests": []
       },
-      "notes": "Official BF16 checkpoint of Gemma 4 E4B (#1363, the model feed\u0027s source); partial until its output is compared with transformers.",
+      "notes": "Official BF16 checkpoint of Gemma 4 E4B (#1363, the model feed\u0027s source), compared with transformers in #1374 (docs/benchmarks/1374.md).",
       "doc": []
     },
     {

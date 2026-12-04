@@ -1,0 +1,39 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 16 | 13.3 | 870 / 0 | 6.54 / 7.35, 6.51; mean 7.29 ± 0.35 |
+--- profile batch 16 (greedy)
+GPU time 202.83 ms
+    71.660 ms  35.3%    960x  min     53.0 us  matmul-id [128x2048→768] nvfp4p_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+    38.028 ms  18.7%    960x  min     28.6 us  matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+    11.681 ms   5.8%    960x  min     10.0 us  attention attn_decode_native T=16,U=16,R=16,empty_runs=0|2,3
+     9.018 ms   4.4%   1920x  min      2.8 us  fused[Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     8.290 ms   4.1%   1920x  min      3.3 us  moe-route [128 experts] moe_route T=16,U=16,R=16,empty_runs=0|2,3
+     8.017 ms   4.0%    960x  min      6.7 us  matmul [4096→2048] nvfp4p_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+     7.968 ms   3.9%    960x  min      7.2 us  matmul [2048→4096+512+512] nvfp4p_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+     6.115 ms   3.0%    960x  min      5.3 us  matmul [2048→128] f16 split-k gemm_cm2 T=16,U=16,R=16,empty_runs=0|2,3
+     5.196 ms   2.6%    960x  min      4.0 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16,empty_runs=0|2,3
+     4.770 ms   2.4%    960x  min      3.9 us  attention combine decode_combine T=16,U=16,R=16,empty_runs=0|2,3
+     4.245 ms   2.1%     20x  min    210.8 us  matmul [2048→151936] q8_0r skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+     4.131 ms   2.0%    960x  min      3.5 us  matmul [4096→2048] nvfp4p_gs x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+     4.047 ms   2.0%    960x  min      2.8 us  matmul [2048→4096] nvfp4p_gs x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+     3.987 ms   2.0%    960x  min      2.8 us  matmul-id [128x768→2048] nvfp4p_gs +epilogue x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+     3.916 ms   1.9%    960x  min      2.6 us  matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+     2.929 ms   1.4%    960x  min      2.0 us  matmul split-k reduce splitk_reduce T=16,U=16,R=16,empty_runs=0|2,3
+     0.685 ms   0.3%     20x  min     32.7 us  sample sample T=16,U=16,R=16,empty_runs=0|2,3
+     0.188 ms   0.1%     40x  min      2.8 us  gather gather T=16,U=16,R=16,empty_runs=0|2,3
+     0.167 ms   0.1%     20x  min      7.5 us  router topk_1001 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.165 ms   0.1%     20x  min      6.7 us  router topk_546 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.165 ms   0.1%     20x  min      6.6 us  router topk_406 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.165 ms   0.1%     20x  min      7.7 us  router topk_756 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.165 ms   0.1%     20x  min      7.2 us  router topk_511 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.165 ms   0.1%     20x  min      7.5 us  router topk_931 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.164 ms   0.1%     20x  min      6.6 us  router topk_126 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.164 ms   0.1%     20x  min      7.0 us  router topk_91 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.164 ms   0.1%     20x  min      7.3 us  router topk_686 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.164 ms   0.1%     20x  min      7.4 us  router topk_1491 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.164 ms   0.1%     20x  min      7.0 us  router topk_896 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+     0.164 ms   0.1%     20x  min      7.3 us  router topk_1036 topk_softmax T=16,U=16,R=16,empty_runs=0|2,3
+

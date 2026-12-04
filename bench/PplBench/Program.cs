@@ -173,12 +173,13 @@ Console.WriteLine("argmax hash " + argmax.Aggregate(17L, (h, x) => h * 31 + x).T
 
 void Compare(string a, string b)
 {
-    var fa = File.ReadAllBytes(a);
-    var fb = File.ReadAllBytes(b);
-    var ha = MemoryMarshal.Cast<byte, Half>(fa);
-    var hb = MemoryMarshal.Cast<byte, Half>(fb);
+    // Read row by row: a dump of 16 x 512 rows of a 262,144 vocabulary is 4.3 GB, past File.ReadAllBytes' 2 GB limit (#1374).
+    using var sa = File.OpenRead(a);
+    using var sb = File.OpenRead(b);
     int v = int.Parse(Opt("--vocab", "151936")!);
-    int rows = Math.Min(ha.Length, hb.Length) / v;
+    long rows = Math.Min(sa.Length, sb.Length) / 2 / v;
+    var ha = new Half[v];
+    var hb = new Half[v];
     // --seq S --score-from N: only the rows PPL scores (positions N..S-2 of each sequence of S rows), as llama-perplexity's KL does (#1368).
     int compareSeq = int.Parse(Opt("--seq", "0")!);
     int compareFrom = int.Parse(Opt("--score-from", "0")!);
@@ -187,16 +188,18 @@ void Compare(string a, string b)
     var kls = new List<double>();
     var pa = new double[v];
     var pb = new double[v];
-    for (int r = 0; r < rows; r++)
+    for (long r = 0; r < rows; r++)
     {
+        sa.ReadExactly(MemoryMarshal.AsBytes<Half>(ha));
+        sb.ReadExactly(MemoryMarshal.AsBytes<Half>(hb));
         if (compareSeq > 0 && (r % compareSeq < compareFrom || r % compareSeq + 1 >= compareSeq))
         {
             continue;
         }
 
         scored++;
-        var ra = ha.Slice(r * v, v);
-        var rb = hb.Slice(r * v, v);
+        ReadOnlySpan<Half> ra = ha;
+        ReadOnlySpan<Half> rb = hb;
         int ia = Softmax(ra, pa), ib = Softmax(rb, pb);
         same += ia == ib ? 1 : 0;
         double kl = 0;
