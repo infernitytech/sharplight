@@ -13,7 +13,7 @@ namespace Sharplight.Metal;
 /// the buffers the kernels read, and outputs are read from the buffers they write. With <see cref="CompileOptions.StreamWeights"/> the
 /// weights live in memory the graph's streamed segments share and are copied in (by the CPU) before an execution.
 /// </summary>
-internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
+internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IDeviceInputCopySegment, IProfiledSegment
 {
     /// <summary>Most steps kept recorded per segment (one per distinct symbol binding).</summary>
     private const int MaxRecordings = 64;
@@ -670,6 +670,41 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         }
 
         _forwarded[r.Buffer] = (source._alloc[o.Buffer], o.ByteOffset - r.ByteOffset, source);
+        return true;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Every buffer is in shared storage (unified memory): after both segments' pending work the CPU copies the bytes from the producer's
+    /// output buffer into the input buffer, where <see cref="SetInput"/> would have written them (#1425).
+    /// </remarks>
+    public bool TryCopyInputFrom(Value input, long inputByteOffset, ICompiledSegment producer, Value output, long outputByteOffset, long bytes)
+    {
+        if (producer is not MetalSegment source || source._dev != _dev
+            || !_program.InputRefs.TryGetValue(input, out var r) || !source._program.OutputRefs.TryGetValue(output, out var o)
+            || _forwarded.ContainsKey(r.Buffer) || !source._alloc.TryGetValue(o.Buffer, out var from)
+            || inputByteOffset < 0 || outputByteOffset < 0 || bytes < 0
+            || r.ByteOffset + inputByteOffset + bytes > _alloc[r.Buffer].Bytes
+            || o.ByteOffset + outputByteOffset + bytes > from.Bytes)
+        {
+            return false;
+        }
+
+        if (bytes == 0)
+        {
+            return true;
+        }
+
+        // The producer's last execution writes the bytes; this segment's pending execution may still read the input buffer.
+        source._pending.Wait();
+        _pending.Wait();
+        byte* at = from.Contents + o.ByteOffset + outputByteOffset;
+        byte* to = _alloc[r.Buffer].Contents + r.ByteOffset + inputByteOffset;
+        if (at != to)
+        {
+            Buffer.MemoryCopy(at, to, bytes, bytes);
+        }
+
         return true;
     }
 
