@@ -23,6 +23,12 @@
 // start at byte H_XRS of x (common.slang, f16_range_scale); the store multiplies each row's products by the inverse of its scale
 // (before the bias; exact: a power of two), as the unscale launch (and the Add) would.
 //
+// H_KADD (prompt tiles, #1358): every MMA multiplies into zeroed registers and its 16-value sums are added to the accumulators by f32
+// adds (round to nearest), so the error no longer grows with K: against exact sums 4-7e-9 rms instead of 0.8-3.2e-7 over K = 2,048
+// to 17,408 (a whole K in one MMA accumulator), at 3-9 % of the GEMM's time on the RTX 4090 (benchmarks/1358.md). Off by default:
+// the drift is far below the f16 rounding of the activations, and model outputs do not change beyond rounding (Llama-3.2-1B PPL).
+// The stream-K chain still sums every output in the tile walk's order.
+//
 // H_KCHUNK (decode form; the narrow form of prompt batches, #1349): the tensor cores' f32 accumulator sums only H_KCHUNK K steps
 // (64 values each) before its values are added to f32 totals (round to nearest). The MMA's accumulation does not round to nearest,
 // so one accumulator over a long K drifts (a [2048 -> 128] router: 7x the rms error of gemm_cm2's split-K against exact sums); with
@@ -54,7 +60,7 @@
 // past a matrix's end are filled with zeros, and their outputs are never stored.
 //
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_XRS, H_SK, H_TMA, H_KCHUNK. Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// MULTI_O2, H_BIAS, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD. Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -80,8 +86,14 @@
 #ifndef H_KCHUNK
 #define H_KCHUNK 0
 #endif
+#ifndef H_KADD
+#define H_KADD 0
+#endif
 #if H_KCHUNK && H_CFG != 2
 #error "gemm_f16_native: H_KCHUNK is for the decode form"
+#endif
+#if H_KADD && H_KCHUNK
+#error "gemm_f16_native: H_KADD with H_KCHUNK"
 #endif
 #if H_TMA && H_CFG == 2
 #error "gemm_f16_native: H_TMA with the decode form"
@@ -742,7 +754,17 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #pragma unroll
                             for (int j = 0; j < H_FN; j++)
                             {
+#if H_KADD
+                                float part[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                                h_mma(part, a[i], b[j][0], b[j][1]);
+#pragma unroll
+                                for (int e = 0; e < 4; e++)
+                                {
+                                    acc[i][j][e] += part[e];
+                                }
+#else
                                 h_mma(acc[i][j], a[i], b[j][0], b[j][1]);
+#endif
                             }
                         }
                     }
