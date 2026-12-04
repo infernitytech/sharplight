@@ -6,7 +6,7 @@ namespace Sharplight.Llm;
 /// <summary>
 /// Partial sampling settings: the values a model's release recommends (<see cref="FromMetadata"/>: <c>generation_config.json</c> of a Hugging Face
 /// checkpoint, the <c>general.sampling.*</c> keys of a GGUF file) or an operator's overrides. A null field leaves the value it is applied
-/// <see cref="Over"/> as it is. Servers use them for the fields a request leaves out (#1407).
+/// <see cref="Over(SamplingOptions)"/> as it is. Servers use them for the fields a request leaves out (#1407).
 /// </summary>
 public sealed record SamplingDefaults
 {
@@ -41,6 +41,18 @@ public sealed record SamplingDefaults
         TopP = TopP ?? sampling.TopP,
         MinP = MinP ?? sampling.MinP,
         RepetitionPenalty = RepetitionPenalty ?? sampling.RepetitionPenalty,
+    };
+
+    /// <summary>These values with every unset field taken from <paramref name="fallback"/>.</summary>
+    /// <param name="fallback">The values to fall back to, or null.</param>
+    /// <returns>The merged values.</returns>
+    public SamplingDefaults Over(SamplingDefaults? fallback) => fallback is null ? this : new SamplingDefaults
+    {
+        Temperature = Temperature ?? fallback.Temperature,
+        TopK = TopK ?? fallback.TopK,
+        TopP = TopP ?? fallback.TopP,
+        MinP = MinP ?? fallback.MinP,
+        RepetitionPenalty = RepetitionPenalty ?? fallback.RepetitionPenalty,
     };
 
     /// <summary>

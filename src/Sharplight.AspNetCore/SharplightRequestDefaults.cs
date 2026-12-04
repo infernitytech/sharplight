@@ -8,8 +8,19 @@ namespace Sharplight.AspNetCore;
 /// </summary>
 public sealed record SharplightRequestDefaults
 {
-    /// <summary>Sampling parameters a request leaves out.</summary>
+    /// <summary>
+    /// Fixed sampling parameters for the fields a request leaves out, replacing the model's recommended sampling and the server's defaults
+    /// as a whole (a field not set here takes <see cref="SamplingOptions"/>' own default, e.g. the whole vocabulary). Prefer
+    /// <see cref="SamplingOverrides"/>.
+    /// </summary>
     public SamplingOptions? Sampling { get; init; }
+
+    /// <summary>
+    /// Sampling fields that replace, one by one, what a request that leaves them out would otherwise get (#1409): <see cref="Sampling"/>, else
+    /// the server's defaults (the model's recommended sampling over <see cref="SamplingDefaults.Fallback"/>, see
+    /// <see cref="SharplightServerContext.DefaultSampling"/>). E.g. an endpoint that only sets a temperature keeps the model's top-k / top-p / min-p.
+    /// </summary>
+    public SamplingDefaults? SamplingOverrides { get; init; }
 
     /// <summary>Generated tokens when the request names no limit.</summary>
     public int? MaxTokens { get; init; }
@@ -32,6 +43,7 @@ public sealed record SharplightRequestDefaults
     public SharplightRequestDefaults Over(SharplightRequestDefaults? fallback) => fallback is null ? this : new SharplightRequestDefaults
     {
         Sampling = Sampling ?? fallback.Sampling,
+        SamplingOverrides = SamplingOverrides is null ? fallback.SamplingOverrides : SamplingOverrides.Over(fallback.SamplingOverrides),
         MaxTokens = MaxTokens ?? fallback.MaxTokens,
         MaxTokensLimit = MaxTokensLimit ?? fallback.MaxTokensLimit,
         RequestTimeout = RequestTimeout ?? fallback.RequestTimeout,
