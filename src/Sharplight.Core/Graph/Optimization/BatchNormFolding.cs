@@ -125,7 +125,7 @@ internal sealed class BatchNormFolding : IGraphPass
         if (multiply)
         {
             long perChannel = w.Shape.Elements() / channels;
-            newWeight = ChannelVector.Create(rewriter, $"{w.Name}*{operand.Name}", w.Shape, lazy: true, () =>
+            newWeight = ChannelVector.Create(rewriter, $"{ChannelVector.Key(w)}*{ChannelVector.Key(operand)}", w.Shape, w.Weight, () =>
             {
                 var values = weight();
                 var scale = vector.Read();
@@ -144,8 +144,9 @@ internal sealed class BatchNormFolding : IGraphPass
         List<Value> operands = [inputs[0], newWeight];
         if (bias is not null || !multiply)
         {
-            string name = bias is null ? $"{operand.Name}" : $"{bias.Value.Name}{(multiply ? "*" : "+")}{operand.Name}";
-            operands.Add(ChannelVector.Create(rewriter, name, new Shape(channels), bias?.IsWeight == true || vector.IsWeight, () =>
+            string name = bias is null ? $"bias&{ChannelVector.Key(operand)}" : $"{ChannelVector.Key(bias.Value)}{(multiply ? "*" : "&")}{ChannelVector.Key(operand)}";
+            var owner = bias?.Value.Weight ?? (vector.IsWeight ? operand.Weight : null);
+            operands.Add(ChannelVector.Create(rewriter, name, new Shape(channels), owner, () =>
             {
                 var values = vector.Read();
                 var own = bias?.Read();
@@ -206,8 +207,8 @@ internal sealed class BatchNormFolding : IGraphPass
             }
 
             var shape = c.Shape.Elements() == channels ? c.Shape : operand.Shape;
-            bool lazy = first.IsWeight || second.IsWeight;
-            var combined = ChannelVector.Create(rewriter, $"{c.Name}{(multiply ? "*" : "+")}{operand.Name}", shape, lazy, () =>
+            var owner = first.IsWeight ? c.Weight : second.IsWeight ? operand.Weight : null;
+            var combined = ChannelVector.Create(rewriter, $"{ChannelVector.Key(c)}{(multiply ? "*" : "&")}{ChannelVector.Key(operand)}", shape, owner, () =>
             {
                 var a = first.Read();
                 var b = second.Read();

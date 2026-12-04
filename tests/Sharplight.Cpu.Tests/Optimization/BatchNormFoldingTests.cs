@@ -177,4 +177,25 @@ public class BatchNormFoldingTests
 
         Assert.Same(g, new BatchNormFolding().Run(g));
     }
+
+    [Fact]
+    public void GraphsFoldingTheSameWeightsShareTheDerivedWeight()
+    {
+        var tg = new TestGraph();
+        tg.WF("w", Kit.Rand(O * C * 9, 3, 0.3f), O, C, 3, 3);
+        tg.WF("s", Kit.Rand(O, 5, 0.5f), O, 1, 1);
+        ComputeGraph Build(string name)
+        {
+            var b = new GraphBuilder(name, n => tg.Weights.GetValueOrDefault(n));
+            var x = b.Input("x", Models.InputRole.Other, Tensors.DataType.F32, new Tensors.Shape(1, C, Hw, Hw));
+            b.Output("y", b.Mul(b.Emit1("Conv", [x, b.Weight("w")], ConvAttributes), b.Weight("s")));
+            return b.Build();
+        }
+
+        var first = Optimize(Build("a")).Nodes.Single(n => n.Op.Name == "Conv").Inputs[1];
+        var second = Optimize(Build("b")).Nodes.Single(n => n.Op.Name == "Conv").Inputs[1];
+
+        Assert.Same(first.Weight, second.Weight);
+        Assert.DoesNotContain('+', first.Weight!.Name);
+    }
 }

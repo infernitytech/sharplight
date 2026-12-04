@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -9,6 +11,9 @@ namespace Sharplight.Graph.Optimization;
 /// </summary>
 internal sealed class ChannelVector
 {
+    /// <summary>The weights derived from each source weight, by name.</summary>
+    private static readonly ConditionalWeakTable<WeightInfo, ConcurrentDictionary<string, WeightInfo>> s_derived = new();
+
     private readonly Func<float[]> _read;
 
     private ChannelVector(Value value, long count, Func<float[]> read, bool isWeight)
@@ -83,16 +88,34 @@ internal sealed class ChannelVector
     }
 
     /// <summary>
-    /// A new operand holding <paramref name="compute"/>'s values with <paramref name="shape"/>: a constant computed now when no source is a weight,
-    /// else a lazily computed f32 weight named <paramref name="name"/>.
+    /// A name for <paramref name="v"/> inside the name of a weight derived from it: a weight's name (unique in a definition), or a constant's name
+    /// with a hash of its bytes (constant names need not be unique). Never contains <c>+</c>, which names merged projections in packages.
     /// </summary>
-    public static Value Create(GraphRewriter rewriter, string name, Shape shape, bool lazy, Func<float[]> compute)
+    public static string Key(Value v)
     {
-        if (!lazy)
+        if (v.Kind == ValueKind.Weight && v.Weight is { } w)
+        {
+            return w.Name;
+        }
+
+        var hash = new HashCode();
+        hash.AddBytes(v.ConstantData ?? []);
+        return $"{v.Name.Replace('+', '_')}#{(uint)hash.ToHashCode():x8}";
+    }
+
+    /// <summary>
+    /// A new operand holding <paramref name="compute"/>'s values with <paramref name="shape"/>: a constant computed now when
+    /// <paramref name="owner"/> is null (no source is a weight), else a lazily computed f32 weight named <paramref name="name"/>. The weight is
+    /// created once per owner and name, so the graphs of one definition that fold the same weights share it (a package stores each name once).
+    /// </summary>
+    public static Value Create(GraphRewriter rewriter, string name, Shape shape, WeightInfo? owner, Func<float[]> compute)
+    {
+        if (owner is null)
         {
             return rewriter.NewConstant(name, DataType.F32, shape, WeightValues.ToBytes(compute()));
         }
 
-        return rewriter.NewWeight(WeightInfo.Derived(name, DataType.F32, shape, () => WeightValues.ToBytes(compute())));
+        var derived = s_derived.GetOrCreateValue(owner).GetOrAdd(name, n => WeightInfo.Derived(n, DataType.F32, shape, () => WeightValues.ToBytes(compute())));
+        return rewriter.NewWeight(derived);
     }
 }
