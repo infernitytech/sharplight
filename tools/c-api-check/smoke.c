@@ -11,12 +11,16 @@
  * after SHARPLIGHT_COMPILE_IDLE_MS, #640 / #672; a prepare releases them when it returns).
  * SHARPLIGHT_SMOKE_SPEECH_MODEL=<speech GGUF> with SHARPLIGHT_SMOKE_SPEECH_WAV=<recording> also runs whole-recording (#982) and live
  * transcriptions (#959) on SHARPLIGHT_SMOKE_SPEECH_DEVICE (default auto).
+ * Task models (#1485) on SHARPLIGHT_SMOKE_TASK_DEVICE (default auto): SHARPLIGHT_SMOKE_EMBED_MODEL (task "text-embedding"),
+ * SHARPLIGHT_SMOKE_RERANK_MODEL ("text-reranking"), SHARPLIGHT_SMOKE_CLASSIFY_MODEL ("text-classification"), SHARPLIGHT_SMOKE_TTS_MODEL
+ * ("speech-synthesis", with SHARPLIGHT_SMOKE_TTS_PROJECTOR as its projector and SHARPLIGHT_SMOKE_TTS_VOICE as its voice when set).
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
 #elif !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
+#include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1103,7 +1107,7 @@ static void check_live_arguments(sharplight_engine *engine, const char *header) 
     sharplight_live_transcription *live = (sharplight_live_transcription *)1;
     char *error;
     options.path = header;
-    options.task = "image-generation";
+    options.task = "no-such-task";
     EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     CHECK(model == NULL);
     options.task = "speech-recognition";
@@ -1247,6 +1251,254 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
     EXPECT(sharplight_live_transcription_start(model, &live_options, &abandoned_live, &error), SHARPLIGHT_OK);
     push_wav(abandoned_live, &audio, 1000, 0);
     free(audio.samples);
+}
+
+/* ---- Task models (#1485) -------------------------------------------------------------------------------------------------- */
+
+/* Every task function refuses bad arguments, models that are not loaded and models of another task, without a model file. */
+static void check_task_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    const char *texts[] = {"one", "two"};
+    const char *with_null[] = {"one", NULL};
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = header;
+    /* Every task kind of the engine is a task of the C API. */
+    const char *const tasks[] = {"text-embedding", "text-reranking", "text-classification", "speech-synthesis", "image-generation",
+                                 "object-detection", "time-series"};
+    for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) {
+        sharplight_model *created;
+        options.task = tasks[i];
+        EXPECT(sharplight_model_create(engine, &options, &created, &error), SHARPLIGHT_OK);
+        EXPECT(sharplight_model_destroy(created, &error), SHARPLIGHT_OK);
+    }
+
+    options.task = "text-embedding";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    sharplight_embedding_result *embedded = (sharplight_embedding_result *)1;
+    sharplight_embedding_options embed_options = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
+    EXPECT(sharplight_model_embed(model, texts, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(embedded == NULL);
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed(model, texts, 0, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed(model, NULL, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed(model, with_null, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.flags = SHARPLIGHT_EMBED_QUERY | SHARPLIGHT_EMBED_DOCUMENT;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.flags = 0x80;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.flags = 0;
+    embed_options.dimensions = -1;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed(NULL, texts, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_rerank_result *ranked = (sharplight_rerank_result *)1;
+    sharplight_rerank_options rerank_options = SHARPLIGHT_RERANK_OPTIONS_INIT;
+    EXPECT(sharplight_model_rerank(model, "query", texts, 2, NULL, &ranked, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(ranked == NULL);
+    EXPECT(sharplight_model_rerank(model, NULL, texts, 2, NULL, &ranked, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_rerank(model, "query", texts, 0, NULL, &ranked, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    rerank_options.flags = 0x80;
+    EXPECT(sharplight_model_rerank(model, "query", texts, 2, &rerank_options, &ranked, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_classification_result *classified = (sharplight_classification_result *)1;
+    sharplight_classification_options classify_options = SHARPLIGHT_CLASSIFICATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_classify_text(model, texts, NULL, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(classified == NULL);
+    EXPECT(sharplight_model_classify_text(model, texts, with_null, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    classify_options.top_k = -1;
+    EXPECT(sharplight_model_classify_text(model, texts, NULL, 2, &classify_options, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_speech_result *spoken = (sharplight_speech_result *)1;
+    sharplight_speech_options speech_options = SHARPLIGHT_SPEECH_OPTIONS_INIT;
+    EXPECT(sharplight_model_synthesize_speech(model, "Hello.", NULL, &spoken, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(spoken == NULL);
+    EXPECT(sharplight_model_synthesize_speech(model, NULL, NULL, &spoken, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_synthesize_speech(model, "  ", NULL, &spoken, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    speech_options.speed = 9.0f;
+    EXPECT(sharplight_model_synthesize_speech(model, "Hello.", &speech_options, &spoken, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    speech_options.speed = 0.0f;
+    float reference[160] = {0};
+    speech_options.voice = "alice";
+    speech_options.voice_samples = reference;
+    speech_options.voice_frames = 160;
+    speech_options.voice_sample_rate = 16000;
+    speech_options.voice_channels = 1;
+    EXPECT(sharplight_model_synthesize_speech(model, "Hello.", &speech_options, &spoken, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static sharplight_model *load_task_model(sharplight_engine *engine, const char *path, const char *task, const char *projector) {
+    char *error;
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = path;
+    options.task = task;
+    options.projector = projector;
+    options.device = getenv("SHARPLIGHT_SMOKE_TASK_DEVICE");
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    double started = now_ms();
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    printf("%s model loaded in %.0f ms: %s\n", task, now_ms() - started, path);
+
+    /* A task model answers no chat. */
+    sharplight_chat_message hello = {"user", "hello"};
+    sharplight_chat_request request = SHARPLIGHT_CHAT_REQUEST_INIT;
+    request.messages = &hello;
+    request.message_count = 1;
+    sharplight_chat_result *result;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    return model;
+}
+
+static double cosine(const float *a, const float *b, uint32_t n) {
+    double dot = 0, na = 0, nb = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        dot += (double)a[i] * b[i];
+        na += (double)a[i] * a[i];
+        nb += (double)b[i] * b[i];
+    }
+    return dot / (sqrt(na) * sqrt(nb) + 1e-12);
+}
+
+static void check_embedding(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "text-embedding", NULL);
+    const char *texts[] = {"The cat sat on the mat.", "A cat was sitting on a rug.", "Stock markets fell sharply on Monday."};
+    sharplight_embedding_result *result;
+    EXPECT(sharplight_model_embed(model, texts, 3, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_embedding_result));
+    CHECK(result->count == 3 && result->dimensions > 0);
+    CHECK(result->total_tokens > 0 && result->token_counts[0] > 0);
+    uint32_t n = result->dimensions;
+    double close = cosine(result->embeddings, result->embeddings + n, n);
+    double far = cosine(result->embeddings, result->embeddings + 2 * n, n);
+    printf("embeddings: %u dimensions, %llu tokens, cos(cat, cat) %.3f, cos(cat, stocks) %.3f, %.0f ms\n", n,
+           (unsigned long long)result->total_tokens, close, far, result->total_ms);
+    CHECK(close > far);
+    sharplight_free(result);
+
+    /* As queries, cut to fewer dimensions; more dimensions than the model has is an error. */
+    sharplight_embedding_options options = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_EMBED_QUERY;
+    options.dimensions = (int32_t)(n / 2);
+    EXPECT(sharplight_model_embed(model, texts, 1, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->count == 1 && result->dimensions == n / 2);
+    sharplight_free(result);
+    options.dimensions = (int32_t)n + 1;
+    EXPECT(sharplight_model_embed(model, texts, 1, &options, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Not another task's function. */
+    sharplight_speech_result *spoken;
+    EXPECT(sharplight_model_synthesize_speech(model, "Hello.", NULL, &spoken, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_rerank(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "text-reranking", NULL);
+    const char *documents[] = {"Paris is the capital and largest city of France.", "Bananas are rich in potassium."};
+    sharplight_rerank_result *result;
+    EXPECT(sharplight_model_rerank(model, "What is the capital of France?", documents, 2, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_rerank_result));
+    CHECK(result->count == 2 && result->total_tokens > 0);
+    printf("rerank: scores %.4f %.4f (logits %.3f %.3f), %.0f ms\n", result->scores[0], result->scores[1], result->logits[0], result->logits[1],
+           result->total_ms);
+    CHECK(result->scores[0] >= 0 && result->scores[0] <= 1 && result->scores[1] >= 0 && result->scores[1] <= 1);
+    CHECK(result->scores[0] > result->scores[1]);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_classify(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "text-classification", NULL);
+    const char *texts[] = {"I love this, it is wonderful!", "This is terrible, I hate it."};
+    sharplight_classification_options options = SHARPLIGHT_CLASSIFICATION_OPTIONS_INIT;
+    options.top_k = 1;
+    sharplight_classification_result *result;
+    EXPECT(sharplight_model_classify_text(model, texts, NULL, 2, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_classification_result));
+    CHECK(result->text_count == 2);
+    for (size_t i = 0; i < 2; i++) {
+        const sharplight_text_classification *text = sharplight_classification_at(result, i);
+        CHECK(text->label_count == 1 && text->token_count > 0);
+        const sharplight_label_score *top = sharplight_label_at(text, 0);
+        CHECK(top->label != NULL && top->score >= 0 && top->score <= 1);
+        printf("classify: \"%s\" -> %s (%.3f)\n", texts[i], top->label, top->score);
+    }
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+typedef struct audio_log {
+    size_t frames;
+    int chunks;
+    double next_ms;
+} audio_log;
+
+static void SHARPLIGHT_CALL on_audio(void *user_data, const sharplight_audio_chunk *chunk) {
+    audio_log *log = (audio_log *)user_data;
+    CHECK(chunk->struct_size == sizeof(sharplight_audio_chunk));
+    CHECK(chunk->frames > 0 && chunk->samples != NULL && chunk->sample_rate > 0 && chunk->channels > 0);
+    CHECK(chunk->start_ms >= log->next_ms - 1 && chunk->start_ms <= log->next_ms + 1);
+    log->next_ms = chunk->start_ms + 1000.0 * (double)chunk->frames / chunk->sample_rate;
+    log->frames += chunk->frames;
+    log->chunks++;
+}
+
+static double peak(const float *samples, size_t count) {
+    double max = 0;
+    for (size_t i = 0; i < count; i++) {
+        double value = fabs(samples[i]);
+        max = value > max ? value : max;
+    }
+    return max;
+}
+
+static void check_speech(sharplight_engine *engine, const char *path, const char *projector) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "speech-synthesis", projector);
+    const char *text = "Hello from the Sharplight C API.";
+    sharplight_speech_options options = SHARPLIGHT_SPEECH_OPTIONS_INIT;
+    options.voice = getenv("SHARPLIGHT_SMOKE_TTS_VOICE");
+    options.flags = SHARPLIGHT_SPEECH_SEED;
+    options.seed = 7;
+    sharplight_speech_result *result;
+    EXPECT(sharplight_model_synthesize_speech(model, text, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_speech_result));
+    CHECK(result->frames > 0 && result->sample_rate > 0 && result->channels > 0 && result->samples != NULL);
+    double level = peak(result->samples, result->frames * result->channels);
+    printf("speech: %.0f ms of audio at %u Hz (peak %.3f, voice %s) in %.0f ms\n", result->duration_ms, result->sample_rate, level,
+           result->voice ? result->voice : "-", result->total_ms);
+    CHECK(level > 0.01 && level <= 1.5);
+    sharplight_free(result);
+
+    /* Streaming: the pieces add up to the result. */
+    audio_log log;
+    memset(&log, 0, sizeof(log));
+    options.on_audio = on_audio;
+    options.user_data = &log;
+    EXPECT(sharplight_model_synthesize_speech(model, text, &options, &result, &error), SHARPLIGHT_OK);
+    printf("speech streamed: %d pieces, %zu frames (result %zu)\n", log.chunks, log.frames, (size_t)result->frames);
+    CHECK(log.chunks > 0 && log.frames == result->frames);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_tasks(sharplight_engine *engine) {
+    if (getenv("SHARPLIGHT_SMOKE_EMBED_MODEL") != NULL) {
+        check_embedding(engine, getenv("SHARPLIGHT_SMOKE_EMBED_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_RERANK_MODEL") != NULL) {
+        check_rerank(engine, getenv("SHARPLIGHT_SMOKE_RERANK_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_CLASSIFY_MODEL") != NULL) {
+        check_classify(engine, getenv("SHARPLIGHT_SMOKE_CLASSIFY_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_TTS_MODEL") != NULL) {
+        check_speech(engine, getenv("SHARPLIGHT_SMOKE_TTS_MODEL"), getenv("SHARPLIGHT_SMOKE_TTS_PROJECTOR"));
+    }
 }
 
 #if defined(_WIN32)
@@ -1417,6 +1669,7 @@ int main(int argc, char **argv) {
 
     check_plan_fit(engine, argv[2], argv[0]);
     check_live_arguments(engine, argv[2]);
+    check_task_arguments(engine, argv[2]);
     if (argc >= 4) {
         check_model(engine, argv[3], argc == 5 ? argv[4] : NULL);
     }
@@ -1424,6 +1677,7 @@ int main(int argc, char **argv) {
         check_live_transcription(engine, getenv("SHARPLIGHT_SMOKE_SPEECH_MODEL"), getenv("SHARPLIGHT_SMOKE_SPEECH_WAV"),
                                  getenv("SHARPLIGHT_SMOKE_SPEECH_DEVICE"));
     }
+    check_tasks(engine);
 
     CHECK(atomic_load(&messages) > 0);
     EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_OK);

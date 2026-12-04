@@ -11,6 +11,10 @@
 #   SHARPLIGHT_SMOKE_SPEECH_MODEL=<speech GGUF>      with SHARPLIGHT_SMOKE_SPEECH_WAV=<16-bit or float WAV>: live transcriptions (#959)
 #                                                    on SHARPLIGHT_SMOKE_SPEECH_DEVICE (default auto); SHARPLIGHT_SMOKE_SPEECH_EXPECT=<word> must be in the transcript,
 #                                                    SHARPLIGHT_SMOKE_SPEECH_PACE=1 pushes in real time (0.5 = twice as fast)
+#   SHARPLIGHT_SMOKE_EMBED_MODEL=<model>             task models (#1485) on SHARPLIGHT_SMOKE_TASK_DEVICE (default auto): embeddings ("text-embedding"),
+#   SHARPLIGHT_SMOKE_RERANK_MODEL=<model>            reranking, text classification and speech synthesis (SHARPLIGHT_SMOKE_TTS_PROJECTOR: its
+#   SHARPLIGHT_SMOKE_CLASSIFY_MODEL=<model>          projector, e.g. Qwen3-TTS's gen mmproj; SHARPLIGHT_SMOKE_TTS_VOICE: a voice name)
+#   SHARPLIGHT_SMOKE_TTS_MODEL=<model>
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
@@ -81,10 +85,10 @@ case "$rid" in
         # Against the SONAME (-l): bionic's linker matches the exports' version V1.0 by it.
         [[ -n "${CC:-}" ]] || { echo "c-api-check: set CC to the NDK's clang for $rid" >&2; exit 1; }
         "$CC" "${warnings[@]}" -pedantic -I"$include" tools/c-api-check/smoke.c -o "$out/host/$host" -L"$lib" -lSharplight.Native \
-            -Wl,-rpath,"$lib" ;;
+            -Wl,-rpath,"$lib" -lm ;;
     linux-*)
         "${CC:-gcc}" "${warnings[@]}" -pedantic -I"$include" tools/c-api-check/smoke.c -o "$out/host/$host" "$lib/$library" \
-            -Wl,-rpath,"$lib" -pthread ;;
+            -Wl,-rpath,"$lib" -pthread -lm ;;
     osx-*)
         "${CC:-clang}" "${warnings[@]}" -I"$include" tools/c-api-check/smoke.c -o "$out/host/$host" -L"$lib" -lSharplight.Native \
             -Wl,-rpath,"$lib" ;;
@@ -106,7 +110,8 @@ header="$(realpath tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Inst
 model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
 # The host runs in another folder: absolute paths.
-for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV; do
+for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV SHARPLIGHT_SMOKE_EMBED_MODEL SHARPLIGHT_SMOKE_RERANK_MODEL \
+    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR; do
     if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
 done
 read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
@@ -169,6 +174,6 @@ case "$rid" in
             exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
         fi ;;
 esac
-diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at)$') \
+diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at)$') \
     <(echo "$exports" | grep '^sharplight_' | sort -u)
 echo "c-api-check: passed ($rid, $run run(s))"
