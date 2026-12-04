@@ -15,6 +15,11 @@
 #   SHARPLIGHT_SMOKE_RERANK_MODEL=<model>            reranking, text classification and speech synthesis (SHARPLIGHT_SMOKE_TTS_PROJECTOR: its
 #   SHARPLIGHT_SMOKE_CLASSIFY_MODEL=<model>          projector, e.g. Qwen3-TTS's gen mmproj; SHARPLIGHT_SMOKE_TTS_VOICE: a voice name)
 #   SHARPLIGHT_SMOKE_TTS_MODEL=<model>
+#   SHARPLIGHT_SMOKE_IMAGE_CLASSIFY_MODEL=<model>    vision models (#1487) on SHARPLIGHT_SMOKE_TASK_DEVICE, run on SHARPLIGHT_SMOKE_IMAGE (binary PPM;
+#   SHARPLIGHT_SMOKE_IMAGE_EMBED_MODEL=<model>       default a synthetic picture): image classification, image embedding, object detection,
+#   SHARPLIGHT_SMOKE_DETECT_MODEL=<model>            depth, promptable / semantic segmentation, OCR (SHARPLIGHT_SMOKE_OCR_EXPECT=<text>
+#   SHARPLIGHT_SMOKE_DEPTH_MODEL=<model>             must be in its text) and upscaling
+#   SHARPLIGHT_SMOKE_SEGMENT_MODEL=<model>  SHARPLIGHT_SMOKE_SEMANTIC_MODEL=<model>  SHARPLIGHT_SMOKE_OCR_MODEL=<model>  SHARPLIGHT_SMOKE_UPSCALE_MODEL=<model>
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
@@ -109,6 +114,11 @@ fi
 header="$(realpath tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Instruct-Q4_0_4_4.header.gguf)"
 model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
+# Vision models (#1487) and the test image: absolute paths as well (the host runs in another folder).
+for vision in SHARPLIGHT_SMOKE_IMAGE SHARPLIGHT_SMOKE_IMAGE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_IMAGE_EMBED_MODEL SHARPLIGHT_SMOKE_DETECT_MODEL \
+    SHARPLIGHT_SMOKE_DEPTH_MODEL SHARPLIGHT_SMOKE_SEGMENT_MODEL SHARPLIGHT_SMOKE_SEMANTIC_MODEL SHARPLIGHT_SMOKE_OCR_MODEL SHARPLIGHT_SMOKE_UPSCALE_MODEL; do
+    if [[ -n "${!vision:-}" ]]; then export "$vision=$(native_path "$(realpath "${!vision}")")"; fi
+done
 # The host runs in another folder: absolute paths.
 for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV SHARPLIGHT_SMOKE_EMBED_MODEL SHARPLIGHT_SMOKE_RERANK_MODEL \
     SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR; do
@@ -174,6 +184,8 @@ case "$rid" in
             exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
         fi ;;
 esac
-diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at)$') \
+# Without the header's static inline helpers (sharplight_device_at, ...), which are not exported.
+inline_helpers="$(sed -nE 's/^static inline .*\b(sharplight_[a-z_]+)\(.*/\1/p' "$include/sharplight.h")"
+diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vxF -e "$inline_helpers") \
     <(echo "$exports" | grep '^sharplight_' | sort -u)
 echo "c-api-check: passed ($rid, $run run(s))"

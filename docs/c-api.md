@@ -685,7 +685,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `text-reranking` | `ITextReranker` | `sharplight_model_rerank` | done |
 | `text-classification` | `ITextClassifier` | `sharplight_model_classify_text` | done |
 | `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voice list query: #1494 |
-| `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | loads | #1487 |
+| `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | `sharplight_model_classify_image` (also zero-shot with candidates), `sharplight_model_embed_images`, `sharplight_model_embed_image_texts`, `sharplight_model_detect_objects`, `sharplight_model_estimate_depth`, `sharplight_model_segment_image`, `sharplight_model_segment_semantic`, `sharplight_model_recognize_text`, `sharplight_model_upscale_image` ("Vision") | done; encoded-image handle for interactive segmentation: #1499 |
 | `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | loads | #1488 |
 | `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | loads | #1489 |
 | `multi-vector-embedding`, `sparse-embedding`, `zero-shot-classification`, `token-classification`, `entity-extraction`, `span-scoring`, `time-series` | `IMultiVectorEmbedder`, `ISparseEmbedder`, `IZeroShotTextClassifier`, `ITokenClassifier`, `IEntityExtractor`, `ISpanScorer`, `ITimeSeriesForecaster` | loads | #1490 |
@@ -762,6 +762,78 @@ sharplight_free(result);
 Measured by the smoke test on the Mac mini (M6, CPU, 2026-12-04): Qwen3-0.6B Q8_0 as `text-embedding` embeds three sentences (22
 tokens, 1024 dimensions) in 25 ms (cosine of the two cat sentences 0.94, cat vs stocks 0.70); as `text-reranking` it scores two
 documents in 129 ms (0.999 vs 0.794); Qwen3-TTS 0.6B CustomVoice f32 speaks a 3 s sentence in 6.2 s (voice aiden), streamed in 2 pieces.
+
+## Images
+
+Image arguments and image results are a `sharplight_image` (#1487): `width` × `height` pixels, top row first, `stride` bytes from one
+row to the next (0 = tightly packed) and a `format`:
+
+| `format` | Bytes per pixel | Notes |
+| --- | --- | --- |
+| `SHARPLIGHT_PIXEL_RGB8` (0) | 3 | the default; what every result image is |
+| `SHARPLIGHT_PIXEL_RGBA8` | 4 | alpha is ignored on input |
+| `SHARPLIGHT_PIXEL_BGRA8` | 4 | Windows / Core Graphics bitmaps; alpha is ignored on input |
+| `SHARPLIGHT_PIXEL_GRAY8` | 1 | masks and class maps; a gray input becomes R = G = B |
+
+An argument is copied during the call (convert once to RGB, so the host's buffer is free as soon as the function returns); a crop is
+a pointer into a larger image with that image's `stride`. Each side is 1..32768 pixels, 2^28 pixels at most. The library decodes no
+files (PNG, JPEG): the host does. Masks in results are `GRAY8` with 255 inside and 0 outside.
+
+## Vision
+
+The vision task kinds (#1487) share one options struct, `sharplight_vision_options` (`SHARPLIGHT_VISION_OPTIONS_INIT`, or NULL for the
+defaults); each function reads the fields of its task. Every function blocks until its result is complete, any number of threads may
+call them (a model runs one request at a time, later ones wait) and `cancellation` ends a call soon (`CANCELLED`). The functions
+translate between the C structs and the .NET clients of `Sharplight.Vision`; the results are those of the clients, unchanged.
+
+| Function | Task (`task`) | Client call | Result |
+| --- | --- | --- | --- |
+| `sharplight_model_classify_image` | `image-classification` (ViT, ResNet, ConvNeXt, EfficientNet, ...) | `IImageClassifier.ClassifyAsync` | labels best first (`sharplight_label_score`), `top_k` (0 = 5, -1 = all) |
+| same, with `candidates` | `image-embedding` with a text side (CLIP, SigLIP) | `IImageEmbedder.ClassifyZeroShotAsync` | the candidates best first; `index` = candidate index |
+| `sharplight_model_embed_images` | `image-embedding` (CLIP, SigLIP, DINOv2, ...) | `IImageEmbedder.EmbedImageAsync` per image | a `sharplight_embedding_result` (no tokens); unit length unless `SHARPLIGHT_VISION_NO_NORMALIZE` |
+| `sharplight_model_embed_image_texts` | `image-embedding` with a text side | `IImageEmbedder.EmbedTextAsync` | a `sharplight_embedding_result` in the image space; image-only models: `MODEL_UNSUPPORTED` |
+| `sharplight_model_detect_objects` | `object-detection` (DETR, RT-DETR, YOLOS, layout detectors) | `IObjectDetector.DetectAsync` | boxes (left, top, width, height in input pixels), label, score, `reading_order`, mask (`GRAY8`) |
+| `sharplight_model_estimate_depth` | `depth-estimation` (Depth Anything, DPT) | `IDepthEstimator.EstimateAsync` | `width` × `height` floats with `min` / `max` |
+| `sharplight_model_segment_image` | `image-segmentation` (SAM 2) | `IPromptableSegmenter.SegmentAsync` | candidate masks best first, each with predicted IoU and area; `object_score` |
+| `sharplight_model_segment_semantic` | `image-segmentation-semantic` (SegFormer, Mask2Former / OneFormer semantic, BiRefNet / RMBG matting) | `ISemanticSegmenter.SegmentAsync` | class index per pixel, class names, optional logits, matting `alpha` |
+| `sharplight_model_recognize_text` | `ocr` (PaddleOCR, TrOCR, Florence-2, GOT-OCR) | `ITextRecognizer.RecognizeAsync` | the text and its regions (text, optional box and confidence) in reading order |
+| `sharplight_model_upscale_image` | `image-upscaling` (Real-ESRGAN, SwinIR, Swin2SR) | `IImageUpscaler.UpscaleAsync` | an RGB8 image `scale` times larger |
+
+```c
+sharplight_image image = SHARPLIGHT_IMAGE_INIT;
+image.width = w;
+image.height = h;
+image.format = SHARPLIGHT_PIXEL_BGRA8;
+image.stride = bytes_per_row;
+image.pixels = bitmap;
+
+sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+options.flags = SHARPLIGHT_VISION_SCORE_THRESHOLD;
+options.score_threshold = 0.3f;
+sharplight_detection_result *found;
+if (sharplight_model_detect_objects(detector, &image, &options, &found, &error) == SHARPLIGHT_OK) {
+    for (size_t i = 0; i < found->object_count; i++) {
+        const sharplight_detected_object *o = sharplight_detected_object_at(found, i);
+        printf("%s %.2f at %.0f,%.0f %.0fx%.0f\n", o->label, o->score, o->x, o->y, o->width, o->height);
+    }
+    sharplight_free(found);
+}
+```
+
+- **Options by task**: classification `top_k`; detection `score_threshold` with `SHARPLIGHT_VISION_SCORE_THRESHOLD` (else 0.5),
+  `max_detections` (0 = 100, -1 = no limit), `nms_iou` (0 = the model's default), `SHARPLIGHT_VISION_CLASS_AGNOSTIC_NMS`,
+  `SHARPLIGHT_VISION_NO_MASKS`; depth and semantic segmentation `SHARPLIGHT_VISION_MODEL_SIZE` (the map at the model's output size instead
+  of resized to the image); semantic segmentation `SHARPLIGHT_VISION_LOGITS` (class-major `class_count` × `logits_height` × `logits_width`);
+  promptable segmentation `SHARPLIGHT_VISION_SINGLE_MASK`; OCR `mode` (one of the model's modes; an unknown one is `INVALID_ARGUMENT`),
+  `input` (the mode's text input) and `max_tokens` (0 = 128); upscaling `tile_size` (0 = 192) and `tile_padding` (0 = 16, -1 = none);
+  embeddings `SHARPLIGHT_VISION_NO_NORMALIZE`.
+- **Segmentation prompt**: `sharplight_segment_prompt` holds points (`sharplight_segment_point`: x, y, `positive` 1 / 0 for background; a
+  fixed 16-byte array element) and / or a box with `SHARPLIGHT_SEGMENT_BOX`, in pixels of the image. Each call encodes the image again;
+  an encoded-image handle for interactive prompting is #1499.
+- **Arrays** of results (labels, objects, masks, regions) are read through `sharplight_image_label_at()`,
+  `sharplight_detected_object_at()`, `sharplight_segment_mask_at()` and `sharplight_text_region_at()`.
+- **Not in the C API yet**: universal (instance / panoptic) segmentation through `IUniversalSegmenter`, the document reader (layout +
+  OCR per region), progress of long upscales.
 
 ## Adding to the API
 
