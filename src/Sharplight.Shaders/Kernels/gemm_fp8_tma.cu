@@ -46,6 +46,13 @@
 // split by the warps per scheduler (9 warps take 3 slots on one, like 12). The budget must balance what the block was given at launch
 // (384 x 168 = 128 x 40 + 256 x 232), or the increase waits for registers that are never released. Same results bit for bit.
 //
+// F8N_WIDE (#1341; F8N_BLOCK_SCALED and F8N_WG, not QOUT, F8N_SK or F8N_PARTIAL): 256 x 128 tiles. The copy warp fills two stages of
+// 256 activation rows (two tensor copies of the 128-row box) and 128 weight rows of 128 codes (96 KB of the 99 KB), and the computing
+// warps (4 x 2, 64 x 64 outputs each: 128 accumulators per thread in the 232 registers) read the K block's scales from global memory
+// one block ahead instead of a shared-memory ring (no room for it). Per output tile it copies 3/4 of the bytes of the 128 x 128 tile
+// from L2 and its warps load 2/3 of the fragments, which decides the speed at a power cap (docs/benchmarks/1341.md). Each output sums
+// the same MMAs in the same order (K block by K block, K step by K step): the same results bit for bit.
+//
 // F8N_WUNI: the weight scales are uniform over each 128-row group per K block (128 x 128 block checkpoints): the promotion multiplies
 // by one product of the row's activation scale and the group's weight scale (the same product as the per-row form, bit for bit).
 //
@@ -80,7 +87,7 @@
 // when no step the launch serves has fewer rows). MULTI: Y16_MIN is member 0's (y), Y16_MIN_1 member 1's (y_1), Y16_MIN_2 member 2's
 // (y_2), so only the members whose reader loads bf16 store it. The tile epilogue is the stream-K fix-up's too: both store so.
 //
-// Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL, F8N_SK and
+// Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WIDE, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL, F8N_SK and
 // Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
 // even Y_STRIDE. Grid: x = persistent blocks (at most the number of tiles), 288 threads (F8N_WG: 384), F8N_SHARED bytes of dynamic shared memory.
 //
@@ -130,11 +137,26 @@
 #endif
 // True when a step of p.T rows stores bf16 for threshold m (0: never, 1: always, folded by the compiler).
 #define F8N_Y16_AT(m) ((m) == 1 || ((m) > 1 && p.T >= (m)))
+#ifndef F8N_WIDE
+#define F8N_WIDE 0
+#endif
+#if F8N_WIDE && (!F8N_BLOCK_SCALED || !F8N_WG || QOUT || F8N_SK || F8N_PARTIAL)
+#error "gemm_fp8_tma: F8N_WIDE needs F8N_BLOCK_SCALED and F8N_WG, not QOUT, F8N_SK or F8N_PARTIAL"
+#endif
+#if F8N_WIDE
+// 256 x 128 tiles: two stages of 48 KB (no room for a scale ring: the computing warps read the scales from global memory), 4 x 2
+// computing warps of 64 x 64 outputs.
+#define F8N_BM 256
+#define F8N_STAGES 2
+#define F8N_WM 4
+#define F8N_WN 2
+#else
 #define F8N_BM 128
-#define F8N_BN 128
 #define F8N_STAGES 3
 #define F8N_WM 2
 #define F8N_WN 4
+#endif
+#define F8N_BN 128
 #define F8N_CONSUMERS (F8N_WM * F8N_WN * 32)
 #ifndef F8N_WG
 #define F8N_WG 0
@@ -152,19 +174,24 @@
 #define F8N_FM (F8N_TM / 16)
 #define F8N_FN (F8N_TN / 8)
 #define F8N_STAGE_BYTES ((F8N_BM + F8N_BN) * 128)
+#if F8N_WIDE
+#define F8N_SCALE_BYTES 0
+#else
 #define F8N_SCALE_BYTES ((F8N_BM + F8N_BN) * 4)
-// Three code stages, two scale slots, eight barriers (full[3], empty[3], scales[2]).
+#endif
+// The code stages, two scale slots (F8N_WIDE: none) and the barriers: full[F8N_STAGES], empty[F8N_STAGES], scales[2].
+#define F8N_BAR_BYTES (8 * (2 * F8N_STAGES + 2))
 #ifndef QOUT
 #define QOUT 0
 #endif
 #if QOUT
 // The rows' absolute maxima of a tile pair (128 floats) after the barriers.
-#define F8N_SHARED (F8N_STAGES * F8N_STAGE_BYTES + 2 * F8N_SCALE_BYTES + 64 + 512)
+#define F8N_SHARED (F8N_STAGES * F8N_STAGE_BYTES + 2 * F8N_SCALE_BYTES + F8N_BAR_BYTES + 512)
 // A tile pair covers 128 outputs: the walk's unit.
 #define F8N_WALK 128
 #define F8N_QRS ((unsigned long long)N + N / 32)
 #else
-#define F8N_SHARED (F8N_STAGES * F8N_STAGE_BYTES + 2 * F8N_SCALE_BYTES + 64)
+#define F8N_SHARED (F8N_STAGES * F8N_STAGE_BYTES + 2 * F8N_SCALE_BYTES + F8N_BAR_BYTES)
 #define F8N_WALK F8N_BOUT
 #endif
 #define F8N_RS ((unsigned long long)K + K / 32)
@@ -584,6 +611,66 @@ static __device__ __forceinline__ f8n_u32 f8n_brow(f8n_u32 wn, f8n_u32 j)
 #endif
 }
 
+#if F8N_WIDE
+// F8N_WIDE: the scales of K block 0 for this thread's fragments, read from global memory (the dense activation scale copy: rows
+// clamped to XCAP - 1, rows past the batch are never stored; the weight scales of the tile's first row of w and of w2).
+struct F8nWideScales
+{
+    const f8n_u32* x;
+    f8n_u32 row;
+    const f8n_u8* w;
+#if DUAL
+    const f8n_u8* w2;
+#endif
+};
+
+static __device__ __forceinline__ F8nWideScales f8n_wide_scales(const F8nParams& p, const f8n_u8* sx, f8n_u32 t0, f8n_u32 n0, f8n_u32 wm, f8n_u32 g,
+    f8n_u32 c4)
+{
+    F8nWideScales r;
+    r.x = (const f8n_u32*)sx;
+    r.row = t0 + wm * F8N_TM + g + (c4 & 1) * 8;
+#if DUAL
+    r.w = f8n_wscales(p.w, n0);
+    r.w2 = f8n_wscales(p.w2, n0);
+#elif MULTI
+    f8n_u32 first, width;
+    const f8n_u32 mi = f8n_member(n0, first, width);
+    const f8n_u8* w = mi == 0 ? p.w : p.w_1;
+#if MULTI > 2
+    w = mi == 2 ? p.w_2 : w;
+#endif
+    r.w = f8n_wscales(w, n0 - first);
+#else
+    r.w = f8n_wscales(p.w, n0);
+#endif
+    return r;
+}
+
+// The raw f32 scales of K block kb: xr[i] of fragment i's row (as the ring form's xs index), wr[j] of fragment j's column g.
+static __device__ __forceinline__ void f8n_wide_load(const F8nWideScales& sc, f8n_u32 kb, f8n_u32 wn, f8n_u32 g, f8n_u32 (&xr)[F8N_FM],
+    f8n_u32 (&wr)[F8N_FN])
+{
+#pragma unroll
+    for (int i = 0; i < F8N_FM; i++)
+    {
+        xr[i] = __ldg(sc.x + kb * XCAP + min(sc.row + i * 16, (f8n_u32)XCAP - 1));
+    }
+#pragma unroll
+    for (int j = 0; j < F8N_FN; j++)
+    {
+#if DUAL
+        const f8n_u8* b = (j & 1) ? sc.w2 : sc.w;
+        const f8n_u32 row = wn * (F8N_TN / 2) + (j >> 1) * 8 + g;
+#else
+        const f8n_u8* b = sc.w;
+        const f8n_u32 row = f8n_brow(wn, j) + g;
+#endif
+        wr[j] = __ldg((const f8n_u32*)(b + kb * 512u + row * 4u));
+    }
+}
+#endif
+
 extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const __grid_constant__ F8nParams p)
 {
     extern __shared__ __align__(1024) f8n_u8 smem[];
@@ -599,21 +686,21 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #endif
     const f8n_u8* sx = p.x + (f8n_u64)XCAP * F8N_RS;
     const f8n_u32 scaleRing = f8n_smem(smem + F8N_STAGES * F8N_STAGE_BYTES);
-    // full[s] at bars + 8 s, empty[s] at bars + 24 + 8 s, scales[s] at bars + 48 + 8 s.
-    const f8n_u32 bars = scaleRing + 2 * F8N_SCALE_BYTES;
+    // full[s] at bars + 8 s, empty[s] at emptyBars + 8 s, scales[s] at scaleBars + 8 s.
+    const f8n_u32 bars = scaleRing + 2 * F8N_SCALE_BYTES, emptyBars = bars + 8 * F8N_STAGES, scaleBars = emptyBars + 8 * F8N_STAGES;
     if (tid == 0)
     {
         for (int s = 0; s < F8N_STAGES; s++)
         {
             f8n_mbar_init(bars + s * 8, 1);
-            f8n_mbar_init(bars + 24 + s * 8, F8N_CONSUMERS / 32);
+            f8n_mbar_init(emptyBars + s * 8, F8N_CONSUMERS / 32);
         }
-        f8n_mbar_init(bars + 48, 1);
-        f8n_mbar_init(bars + 56, 1);
+        f8n_mbar_init(scaleBars, 1);
+        f8n_mbar_init(scaleBars + 8, 1);
         asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
     }
 #if QOUT
-    float* rowMax = (float*)(smem + F8N_STAGES * F8N_STAGE_BYTES + 2 * F8N_SCALE_BYTES + 64);
+    float* rowMax = (float*)(smem + F8N_STAGES * F8N_STAGE_BYTES + 2 * F8N_SCALE_BYTES + F8N_BAR_BYTES);
     if (tid < F8N_BM)
     {
         rowMax[tid] = 0.0f;
@@ -638,7 +725,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
         {
             if (m >= F8N_STAGES)
             {
-                f8n_mbar_wait(bars + 24 + (m % F8N_STAGES) * 8, ((m / F8N_STAGES) - 1) & 1);
+                f8n_mbar_wait(emptyBars + (m % F8N_STAGES) * 8, ((m / F8N_STAGES) - 1) & 1);
             }
 
             if (m < total)
@@ -659,6 +746,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                 const f8n_u32 s = m % F8N_STAGES, dst = f8n_smem(smem + s * F8N_STAGE_BYTES), bar = bars + s * 8;
                 f8n_mbar_expect(bar, F8N_STAGE_BYTES);
                 f8n_tma2(dst, &p.mx, codeKb * 128, ct0, bar);
+#if F8N_WIDE
+                // The tensor map's box is 128 rows: the second half of the 256 rows (rows past the map are filled with zeros).
+                f8n_tma2(dst + 128 * 128, &p.mx, codeKb * 128, ct0 + 128, bar);
+#endif
 #if DUAL
                 f8n_tma3(dst + F8N_BM * 128, &p.mw, codeKb * 128, cn0 & 127, cn0 >> 7, bar);
                 f8n_tma3(dst + (F8N_BM + F8N_BN / 2) * 128, &p.mw2, codeKb * 128, cn0 & 127, cn0 >> 7, bar);
@@ -682,7 +773,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                 }
             }
 
-            if (m >= 1)
+            if (m >= 1 && !F8N_WIDE)
             {
 #if F8N_SK
                 {
@@ -697,7 +788,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                 }
 #endif
 
-                const f8n_u32 slot = (m - 1) & 1, dst = scaleRing + slot * F8N_SCALE_BYTES, bar = bars + 48 + slot * 8;
+                const f8n_u32 slot = (m - 1) & 1, dst = scaleRing + slot * F8N_SCALE_BYTES, bar = scaleBars + slot * 8;
                 f8n_mbar_expect(bar, F8N_SCALE_BYTES);
                 f8n_bulk(dst, sx + ((f8n_u64)scaleKb * XCAP + st0) * 4, F8N_BM * 4, bar);
 #if DUAL
@@ -816,10 +907,69 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
         {
             constexpr int FA = F8N_FM;
 #endif
+#if F8N_WIDE
+            const F8nWideScales wsc = f8n_wide_scales(p, sx, t0, n0, wm, g, c4);
+            f8n_u32 xr[F8N_FM], wr[F8N_FN];
+            f8n_wide_load(wsc, F8N_KB_BEGIN, wn, g, xr, wr);
+#endif
             for (f8n_u32 kb = F8N_KB_BEGIN; kb < F8N_KB_END; kb++)
             {
                 const f8n_u32 it = F8N_IT(kb);
-                f8n_mbar_wait(bars + 48 + (it & 1) * 8, (it >> 1) & 1);
+#if F8N_WIDE
+                // UE8M0 scales of this K block (loaded one block ahead), then the next block's.
+                f8n_u32 xe[F8N_FM], we[F8N_FN];
+#pragma unroll
+                for (int i = 0; i < F8N_FM; i++)
+                {
+                    xe[i] = xr[i] >> 23;
+                }
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j++)
+                {
+                    we[j] = wr[j] >> 23;
+                }
+                if (kb + 1 < F8N_KB_END)
+                {
+                    f8n_wide_load(wsc, kb + 1, wn, g, xr, wr);
+                }
+
+                const f8n_u32 s = it % F8N_STAGES;
+                f8n_mbar_wait(bars + s * 8, (it / F8N_STAGES) & 1);
+                const f8n_u32 sa = f8n_smem(smem + s * F8N_STAGE_BYTES), sb = sa + F8N_BM * 128;
+                // K step by K step (each output still sums its MMAs in K order): the B fragments of the warp's 64 columns, then per
+                // 16-row fragment its A fragment and the MMAs.
+#pragma unroll
+                for (int kk = 0; kk < 4; kk++)
+                {
+                    f8n_u32 b[F8N_FN][2];
+#pragma unroll
+                    for (int j = 0; j < F8N_FN; j += 2)
+                    {
+                        f8n_u32 r = f8n_brow(wn, j + (lane >> 4)) + (lane & 7);
+                        f8n_ldsm4(sb + f8n_swz(r, kk * 2 + ((lane >> 3) & 1)), b[j][0], b[j][1], b[j + 1][0], b[j + 1][1]);
+                    }
+#pragma unroll
+                    for (int i = 0; i < FA; i++)
+                    {
+                        f8n_u32 a[4];
+                        f8n_u32 r = wm * F8N_TM + i * 16 + (lane & 15);
+                        f8n_ldsm4(sa + f8n_swz(r, kk * 2 + (lane >> 4)), a[0], a[1], a[2], a[3]);
+#pragma unroll
+                        for (int j = 0; j < F8N_FN; j++)
+                        {
+                            f8n_mma(acc[i][j], a, b[j][0], b[j][1], xe[i], we[j]);
+                        }
+                    }
+                }
+
+                asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
+                __syncwarp();
+                if (lane == 0)
+                {
+                    f8n_mbar_arrive(emptyBars + s * 8);
+                }
+#else
+                f8n_mbar_wait(scaleBars + (it & 1) * 8, (it >> 1) & 1);
                 const float* xs = (const float*)(smem + F8N_STAGES * F8N_STAGE_BYTES + (it & 1) * F8N_SCALE_BYTES);
                 const float* ws = xs + F8N_BM;
 #if F8N_BLOCK_SCALED
@@ -964,8 +1114,9 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                 __syncwarp();
                 if (lane == 0)
                 {
-                    f8n_mbar_arrive(bars + 24 + s * 8);
+                    f8n_mbar_arrive(emptyBars + s * 8);
                 }
+#endif
             }
 #if F8N_PARTIAL
         };

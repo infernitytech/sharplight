@@ -1,10 +1,10 @@
 Graph optimization (sharplight-ir/1): decode 1327 -> 1327 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [23 ms]
-Loaded Gemma4 E4B Src (decoder, text-generation, components decoder): 720 tensors, 5.17 GB [373 ms]
-Uploading weights 5.14 / 5.14 GB (Apple M6)
+Loaded Gemma4 E4B Src (decoder, text-generation, components decoder): 720 tensors, 5.17 GB [421 ms]
 Compiling 167 / 167, 167 cached (Apple M6)
-Compiled 'decode' in 1489 ms
+Uploading weights 5.14 / 5.14 GB (Apple M6)
+Compiled 'decode' in 6364 ms
 slot 0 Apple M6: 44 groups, 4.82 GiB weights+state
 1 segment(s): [0@0: 1328 nodes]
 Ready (decode)
 segment 0: 675 dispatches, 578 barriers per step (metal)
-device memory, slot 0 Apple M6: holds 5578 MiB of 11707 MiB (weights+state 4936 MiB, beyond 642 MiB; total 12124 MiB, budget 11707 MiB, used 5578 MiB (ours 5576 MiB), available 6129 MiB)
+device memory, slot 0 Apple M6: holds 5578 MiB of 8758 MiB (weights+state 4936 MiB, beyond 642 MiB; total 12124 MiB, budget 8758 MiB, used 5578 MiB (ours 5576 MiB), available 3179 MiB)

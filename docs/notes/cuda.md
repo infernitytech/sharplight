@@ -41,6 +41,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   f32 scale s (`Fp8PowerOfTwoScales.KeepsRow`), the MMA takes s's exponent field and `gemm_fp8_tma.cu` multiplies each output column by s's
   mantissa once all K blocks are summed (`f8n_residuals`: before F8N_EPI2 / QOUT's maxima / stores, after the stream-K fix-up). Every other
   reader of `F8E4M3_B128G` multiplies by the f32 scales, so it needs nothing; 128 x 128 block checkpoints are requantized as before.
+- FP8 prompt GEMM at the power cap (#1341, docs/benchmarks/1341.md, `bench/results/s1341/harness`): as for FP4 (#1340), the 300 W RTX PRO 6000
+  Max-Q runs `gemm_fp8_tma.cu` at its cap, and by ablation the tensor copies from L2 take ~half of its energy (down [17408 → 5120] at
+  2,048 rows: ~250 mJ, ~120 copies, ~60 MMAs, ~10-20 the f32 stores); the block-scaled MMA costs no more than the plain one. vLLM's
+  `cutlass_scaled_mm` runs the same 128 x 128 x 128 tile (2 stages, 4 x 2 warps of 32 x 64, plain E4M3 MMA, bf16 out). `F8N_WIDE`
+  (block-scaled + copy warpgroup, single and multi-output forms; not the dual / QOUT form, whose held outputs would not fit) is a 256 x 128
+  tile: two 48 KB stages fill the shared memory, so the computing warps read the scales from global memory one K block ahead; 4 x 2 warps
+  of 64 x 64. `NativeFp8WideRows`: above 256 rows where its rounds x 1.8 are fewer than the 128-row tile's (batches the stream-K walk
+  takes stay on it). Bit for bit the 128-row tile's results; `SHARPLIGHT_NATIVE_FP8_WIDE=0` off. **Ablation pitfall:** ptxas deletes
+  `asm volatile` loads and MMAs whose results are dead, so a "no MMA" or "no store" ablation must keep the results live (an XOR of the
+  fragments, a store under a condition the compiler cannot fold), or it measures an empty loop (`abl/mkabl.py`).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
@@ -53,7 +63,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `NativeFp4PlanarWeight` (`bench/results/s1188/harness`: `sweep.sh` = every tile planar vs blocks, `perf.sh`). #1267 (§375): expert stacks too (N % 128 == 0,
   repacked per expert; every expert kernel addresses the expert's base + local row); `F4_MOE` + `F4_WP` with tensor copies pads the
   activation part of a stage to 512 bytes (`F4_XBYTES`), since the 64-byte swizzle of a TMA box follows the absolute shared-memory address. #1268 (§379): the dense `cp.async` tiles copy two adjacent activation rows' scales per 16-byte `cp.async.ca` (`F4_XS16`; keep `.ca`: `.cg` lost 2 % on the 2-stage dual tiles); the 128 x 128 prompt tile's partial last round costs ~3 % only, because the GEMM runs at the power cap and idle SMs raise the busy ones' clock (2.06 → 2.84 GHz at half the SMs), and stream-K would break bit-identity / row invariance (no wider planar tile fits: 128 x 192 crosses the 128-row groups, 256 x 128 spills). The RTX PRO 6000 Max-Q hits its 300 W cap in these
-  GEMMs (SM clock 2.2 → 1.33 GHz): compare kernels there by cold "best" and sustained both, and prefer the 5090 for issue-rate questions. Copy rules measured on the RTX 5090 (`bench/results/s1106/micro/`): TMA box rows of 16 / 32 / 80 bytes copy at
+  GEMMs (SM clock 2.2 → 1.33 GHz): compare kernels there by cold "best" and sustained both, and prefer the 5090 for issue-rate questions. #1340
+  (docs/benchmarks/1340.md): there the energy per launch decides, and the tensor copies from L2 are its largest part (down [17408 → 5120]
+  at 2,048 rows: 130 mJ, ~55 mJ copies, ~22 mJ MMAs, by ablation, `bench/results/s1340/harness/abl`), so the dense tensor-copy tiles run a
+  producer warpgroup (`F4_WG`, setmaxnreg 40 / 232: nine warps put three on one SM sub-partition and ptxas caps every thread at 168
+  registers) and above 256 rows a 256 x 128 tile where it takes fewer rounds of the persistent blocks (`NativeFp4WideRows`; 3/4 of the
+  copies per output): down 440 → 372 µs sustained, dual gate / up 858 → 828 µs, bit for bit (`SHARPLIGHT_NATIVE_FP4_WG` / `_WIDE`).
+  Measure energy with the NVML counter over thousands of back-to-back launches (the harness prints it); NVML's sampled clock and power
+  readings are unreliable at kernel scale. Compare with FlashInfer's CUTLASS sm120 FP4 GEMM by its tuned tactic (`fi_tactics.py`):
+  untuned it runs 128 x 128 x 256, vLLM's warm-up tunes it to 256 x 128 or 128 x 128 x 128 (15-17 % less energy). Copy rules measured on the RTX 5090 (`bench/results/s1106/micro/`): TMA box rows of 16 / 32 / 80 bytes copy at
   1.8 / 3.7 / 4.2 TB/s against 7.3 for 64-, 128- or 160-byte rows on 32-byte boundaries (keep boxes record-wide, never a separate 16-byte
   scale box); `cp.async` of one 16-byte half of each 32-byte sector moves 1.9 TB/s of useful bytes against 7.0 for whole sectors. Without
   performance counters (none on the agent machines), split a kernel's time with ablations: loads only (no MMA), MMA only (stale stages, no

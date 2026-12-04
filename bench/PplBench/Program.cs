@@ -1,12 +1,13 @@
 // PplBench <model> --text file.txt [--provider cuda|vulkan|cpu] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
 //          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1] [--score-from N] [--bos 0|1|auto]
-// PplBench --compare a.f16 b.f16
+// PplBench --compare a.f16 b.f16 [--vocab V] [--seq S --score-from N]
 // Perplexity of a model on a fixed text through the prompt path: the text's tokens (no special tokens) are cut into sequences of --seq
 // tokens (up to --tokens in all), each a fresh context, fed in steps of --chunk rows with logits for every row (SequenceInput.LogitsRows),
 // so every row is computed as a prompt row (the prompt-sized GEMMs). Prints the perplexity over all predicted tokens (each sequence's
 // tokens 2..seq), the mean negative log-likelihood, and per sequence. --dump stores the f16 logits of every row of the first
 // --dump-seqs sequences; --compare reads two such dumps and prints the mean and max KL(a || b) of the softmaxes, the top-1 agreement
-// and the largest logit difference (docs/benchmarks.md section 86). --ids writes the token ids (one line, comma separated), so other
+// and the largest logit difference (docs/benchmarks.md section 86); with --seq / --score-from only the rows the PPL scores (#1368), plus the
+// median and 99th percentile KL (llama-perplexity --kl-divergence's figures). --ids writes the token ids (one line, comma separated), so other
 // engines (vLLM's prompt_logprobs) can score the same tokens. --kv-type sets the KV cache element type (default: the model's, f16); with
 // --chunk of a few rows the steps read the cache through the decode kernels instead of the prompt kernels. The wall time of the steps
 // (by depth, mean over the sequences after the first, which warms up) is printed after the PPL. --prefill-only: the last row's logits only
@@ -178,12 +179,22 @@ void Compare(string a, string b)
     var hb = MemoryMarshal.Cast<byte, Half>(fb);
     int v = int.Parse(Opt("--vocab", "151936")!);
     int rows = Math.Min(ha.Length, hb.Length) / v;
+    // --seq S --score-from N: only the rows PPL scores (positions N..S-2 of each sequence of S rows), as llama-perplexity's KL does (#1368).
+    int compareSeq = int.Parse(Opt("--seq", "0")!);
+    int compareFrom = int.Parse(Opt("--score-from", "0")!);
     double klSum = 0, klMax = 0, diffMax = 0;
-    int same = 0;
+    int same = 0, scored = 0;
+    var kls = new List<double>();
     var pa = new double[v];
     var pb = new double[v];
     for (int r = 0; r < rows; r++)
     {
+        if (compareSeq > 0 && (r % compareSeq < compareFrom || r % compareSeq + 1 >= compareSeq))
+        {
+            continue;
+        }
+
+        scored++;
         var ra = ha.Slice(r * v, v);
         var rb = hb.Slice(r * v, v);
         int ia = Softmax(ra, pa), ib = Softmax(rb, pb);
@@ -201,9 +212,13 @@ void Compare(string a, string b)
 
         klSum += kl;
         klMax = Math.Max(klMax, kl);
+        kls.Add(kl);
     }
 
-    Console.WriteLine($"{rows} rows: KL mean {klSum / rows:E3} max {klMax:E3}, top-1 agreement {same}/{rows} ({100.0 * same / rows:F2} %), max |logit diff| {diffMax:F4}");
+    kls.Sort();
+    double Percentile(double q) => kls.Count == 0 ? 0 : kls[Math.Min(kls.Count - 1, (int)(q * kls.Count))];
+    Console.WriteLine($"{scored} rows: KL mean {klSum / scored:E3} median {Percentile(0.5):E3} 99% {Percentile(0.99):E3} max {klMax:E3}, "
+        + $"top-1 agreement {same}/{scored} ({100.0 * same / scored:F2} %), max |logit diff| {diffMax:F4}");
 }
 
 static int Softmax(ReadOnlySpan<Half> row, double[] p)

@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 /// <summary>
 /// Qwen2.5-Omni's talker (<see cref="Qwen25OmniTalkerAdapter"/>), following <c>Qwen2_5OmniForConditionalGeneration.generate</c> and
 /// <c>Qwen2_5OmniTalkerForConditionalGeneration</c>: <see cref="Input"/> lays out the thinker's hidden states and input embeddings as the talker's prompt and
-/// reply rows; <see cref="Codes"/> runs the prompt (the <c>codec_pad</c> / <c>codec_bos</c> embeddings added to its last two rows, the thinker's M-RoPE
+/// reply rows; <see cref="Codes(Qwen25OmniTalkerInput, ReadOnlySpan{int}, int, SamplingOptions?, int?, CancellationToken, Action{float[]}?, IReadOnlyList{int}?, Action{int}?)"/> runs the prompt (the <c>codec_pad</c> / <c>codec_bos</c> embeddings added to its last two rows, the thinker's M-RoPE
 /// positions) and then one step per code (the previous code's codec embedding plus the next reply row, positions continuing after the prompt's largest),
 /// every row through <c>thinker_to_talker_proj</c> on the host, until <c>codec_pad</c> or <c>codec_end</c>. The codes go to token2wav
 /// (<see cref="Qwen25OmniToken2Wav"/>). One request runs at a time.
@@ -185,17 +185,50 @@ internal sealed class Qwen25OmniTalker : ITaskClient
         CancellationToken cancellationToken = default, Action<float[]>? observe = null, IReadOnlyList<int>? forced = null, Action<int>? produced = null)
     {
         ArgumentNullException.ThrowIfNull(input);
-        ObjectDisposedException.ThrowIf(_disposed, this);
         int e = EmbeddingSize;
-        if (input.Prompt.Length == 0 || input.Prompt.Length % e != 0 || input.Reply.Length == 0 || input.Reply.Length % e != 0)
+        if (input.Reply.Length == 0 || input.Reply.Length % e != 0)
         {
             throw new ArgumentException($"The prompt and reply rows must be whole, non-empty rows of width {e}.", nameof(input));
         }
 
-        int rows = input.Prompt.Length / e;
+        int replyRows = input.Reply.Length / e;
+        return Codes(input.Prompt, step => input.Reply.AsMemory(Math.Min(step, replyRows - 1) * e, e), positions, positionAxes, sampling, maxCodes,
+            cancellationToken, observe, forced, produced);
+    }
+
+    /// <summary>
+    /// The codec codes of a turn whose reply rows come one per decode step (#1194: the talker follows the thinker while it still generates); otherwise as
+    /// <see cref="Codes(Qwen25OmniTalkerInput, ReadOnlySpan{int}, int, SamplingOptions?, int?, CancellationToken, Action{float[]}?, IReadOnlyList{int}?, Action{int}?)"/>.
+    /// </summary>
+    /// <param name="prompt">The prompt rows [P + 2, <see cref="EmbeddingSize"/>] (<see cref="Qwen25OmniTalkerInput.Prompt"/>).</param>
+    /// <param name="reply">
+    /// The reply row of decode step k (k = 0, 1, ... in order, each asked once; <see cref="Qwen25OmniTalkerInput.Reply"/>'s row k, the pad row once they run out);
+    /// may block until the row is there.
+    /// </param>
+    /// <param name="positions">The prompt rows' M-RoPE positions, or empty.</param>
+    /// <param name="positionAxes">The columns of <paramref name="positions"/>.</param>
+    /// <param name="sampling">The sampling settings.</param>
+    /// <param name="maxCodes">The most codes.</param>
+    /// <param name="cancellationToken">Stops generation between codes.</param>
+    /// <param name="observe">Receives each step's logits, or <see langword="null"/>.</param>
+    /// <param name="forced">Feeds these codes instead of the chosen ones, or <see langword="null"/>.</param>
+    /// <param name="produced">Receives each code as soon as it is chosen, or <see langword="null"/>.</param>
+    public int[] Codes(float[] prompt, Func<int, ReadOnlyMemory<float>> reply, ReadOnlySpan<int> positions = default, int positionAxes = 3, SamplingOptions? sampling = null,
+        int? maxCodes = null, CancellationToken cancellationToken = default, Action<float[]>? observe = null, IReadOnlyList<int>? forced = null, Action<int>? produced = null)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        ArgumentNullException.ThrowIfNull(reply);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        int e = EmbeddingSize;
+        if (prompt.Length == 0 || prompt.Length % e != 0)
+        {
+            throw new ArgumentException($"The prompt rows must be whole, non-empty rows of width {e}.", nameof(prompt));
+        }
+
+        int rows = prompt.Length / e;
         if (rows < 2)
         {
-            throw new ArgumentException("The prompt needs at least its bos and first reply rows.", nameof(input));
+            throw new ArgumentException("The prompt needs at least its bos and first reply rows.", nameof(prompt));
         }
 
         var axes = PromptPositions(positions, positionAxes, rows);
@@ -216,12 +249,11 @@ internal sealed class Qwen25OmniTalker : ITaskClient
             sampler.Accept(_codecBos);
 
             // generate: inputs_embeds[:, -2] += codec_pad embedding, inputs_embeds[:, -1] += codec_bos embedding, then thinker_to_talker_proj.
-            var prompt = (float[])input.Prompt.Clone();
-            AddInPlace(prompt.AsSpan((rows - 2) * e, e), tables.CodecRow(CodecPad));
-            AddInPlace(prompt.AsSpan((rows - 1) * e, e), tables.CodecRow(_codecBos));
+            var first = (float[])prompt.Clone();
+            AddInPlace(first.AsSpan((rows - 2) * e, e), tables.CodecRow(CodecPad));
+            AddInPlace(first.AsSpan((rows - 1) * e, e), tables.CodecRow(_codecBos));
             int next = axes.Max() + 1;
-            var logits = Process(session, tables.Project(prompt, rows), rows, axes, next);
-            int replyRows = input.Reply.Length / e;
+            var logits = Process(session, tables.Project(first, rows), rows, axes, next);
             var codes = new List<int>();
             var row = new float[e];
             for (int step = 0; step < steps; step++)
@@ -244,7 +276,13 @@ internal sealed class Qwen25OmniTalker : ITaskClient
                 sampler.Accept(code);
                 if (step + 1 < steps)
                 {
-                    input.Reply.AsSpan(Math.Min(step, replyRows - 1) * e, e).CopyTo(row);
+                    var replyRow = reply(step);
+                    if (replyRow.Length != e)
+                    {
+                        throw new InvalidOperationException($"Reply row {step} has {replyRow.Length} values; the talker takes {e}.");
+                    }
+
+                    replyRow.Span.CopyTo(row);
                     AddInPlace(row, tables.CodecRow(code));
                     int position = session.RopePosition;
                     logits = Process(session, tables.Project(row, 1), 1, [position, position, position, position], position + 1);

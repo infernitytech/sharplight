@@ -13,7 +13,8 @@ using Sharplight.Speech;
 namespace Sharplight.AspNetCore;
 
 /// <summary>
-/// <c>/v1/audio/conversation</c>, spoken conversation with an <see cref="ISpeechConversation"/> model (Moshi):
+/// <c>/v1/audio/conversation</c>, spoken conversation with an <see cref="ISpeechConversation"/> model (Moshi), or with a hosted chat model that hears recordings and
+/// speaks in its own voice (Qwen2.5-Omni: <see cref="Llm.Serving.Chat.ChatSpeechConversation"/>, turn-based, #1193):
 /// <list type="bullet">
 /// <item><c>POST</c> (multipart form: <c>file</c> = WAV, <c>model</c>, <c>response_format</c> <c>json</c> (default: text, words, base64 WAV) or <c>wav</c>, and the
 /// conversation settings below): the whole recording in, the model's reply out (<see cref="ISpeechConversation.RespondAsync"/>).</item>
@@ -23,7 +24,7 @@ namespace Sharplight.AspNetCore;
 /// <c>response.done</c> and <c>error</c> events, shaped after OpenAI's Realtime API.</item>
 /// </list>
 /// Settings: <c>listen_after</c> (seconds of silence the model listens to after the input, default 5), <c>seed</c>, <c>temperature</c> / <c>top_k</c> (the audio
-/// codes; 0 = greedy), <c>text_temperature</c> / <c>text_top_k</c>, and for the WebSocket <c>input_audio_format</c> / <c>output_audio_format</c> (<c>pcm16</c>
+/// codes; 0 = greedy), <c>text_temperature</c> / <c>text_top_k</c>, <c>voice</c> (models with several voices: Qwen2.5-Omni's Chelsie, Ethan), and for the WebSocket <c>input_audio_format</c> / <c>output_audio_format</c> (<c>pcm16</c>
 /// default, <c>float32</c>; little-endian mono), <c>input_sample_rate</c> (default the model's, other rates are resampled) and <c>chunk_frames</c>. A client runs one
 /// conversation at a time; requests wait for a free one up to <see cref="AudioApiOptions.ConversationQueueTimeout"/>, then get 429 <c>model_busy</c>.
 /// </summary>
@@ -196,6 +197,13 @@ internal static class AudioConversationApi
             (clients, lease) = hosted;
             name = requested!;
         }
+        else if (await HostTaskModels.TryAcquireChatConversationAsync(http, requested) is { } chat)
+        {
+            // A chat model that hears recordings and speaks in its own voice (Qwen2.5-Omni, #1193): its turn-based conversation, one at a time.
+            clients = [chat.Client];
+            lease = chat.Lease;
+            name = requested!;
+        }
         else if (models.Conversations.Count > 0 && (requested is null || models.Conversations.Count == 1))
         {
             name = models.DefaultConversation ?? models.Conversations.Keys.First();
@@ -233,6 +241,11 @@ internal static class AudioConversationApi
             AudioSampling = Sampling(Float(get("temperature"), "temperature"), Int(get("top_k"), "top_k"), seed),
             TextSampling = Sampling(Float(get("text_temperature"), "text_temperature"), Int(get("text_top_k"), "text_top_k"), seed),
         };
+        if (get("voice") is { Length: > 0 } voice)
+        {
+            options = options with { Voice = voice };
+        }
+
         if (Float(get("listen_after"), "listen_after") is { } listen)
         {
             options = listen is >= 0 and <= 600

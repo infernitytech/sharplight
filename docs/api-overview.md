@@ -1203,6 +1203,13 @@ from the file), so two libraries' voices of the same name neither collide nor le
 `speech-to-speech`; `slots` = concurrent conversations, [hosting.md](hosting.md)). A client runs one conversation at a time; a request waits for a free
 one up to `AudioApiOptions.ConversationQueueTimeout` (default 30 s), then gets 429 `model_busy` with `Retry-After`.
 
+A hosted chat model that hears recordings and speaks in its own voice (Qwen2.5-Omni with its talker, #1193) serves the route too, by its chat name:
+its turn-based `ChatSpeechConversation` (`Sharplight.Llm.Serving.Chat`; `ChatSpeechConversation.Supports(service)`, one per service via `For`) runs
+on the chat model's engine, one conversation at a time. The reply starts when the input ends (`POST`: silence as long as the input, then the reply;
+WebSocket: nothing until `input_audio_buffer.end`, then the reply with its text), `listen_after` and `chunk_frames` do not apply, `voice` picks one
+of the model's voices (Chelsie, Ethan; an unknown voice is a 400), `temperature` / `top_k` are the talker's and `text_temperature` / `text_top_k`
+the answer's (unset: greedy). A chat model without audio input or own voice answers 404 "cannot hold a spoken conversation".
+
 - `POST` (multipart, like `/v1/audio/transcriptions`): `file` (any format the registered decoder reads, any rate / channels), `model`, `response_format` `json` (default:
   `{"text", "words": [{"text", "start"}], "duration", "sample_rate", "audio": <base64 WAV>}`) or `wav` (the reply alone), and the settings
   `listen_after` (seconds of silence the model listens to after the input for its reply, default 5), `seed`, `temperature` / `top_k` (the audio codes;

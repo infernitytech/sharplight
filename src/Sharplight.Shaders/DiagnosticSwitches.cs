@@ -565,6 +565,13 @@ internal static class DiagnosticSwitches
     public static bool Fp8CopyWarpgroup { get; } = IsNotZero("SHARPLIGHT_FP8_WG");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP8_WIDE=0</c> keeps the block-scaled FP8 tensor-copy GEMM's prompt batches above 256 rows on 128-row tiles
+    /// (default: 256-row tiles, <c>F8N_WIDE</c> of gemm_fp8_tma.cu, where they take fewer rounds of the persistent blocks' work; single and
+    /// multi-output forms with the copy warpgroup; #1341, the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp8Wide { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP8_WIDE");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_UNIFORM_SCALES=0</c>: <c>gemm_fp8_tma.cu</c> promotes every K block with per-row weight scales even for weights
     /// whose 128-row groups share each block's scale (default: one weight scale per group, <c>F8N_WUNI</c>; the same results).
     /// </summary>
@@ -1618,6 +1625,19 @@ internal static class DiagnosticSwitches
     /// same results bit for bit).
     /// </summary>
     public static bool NativeFp4Tma { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_TMA");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_WG=0</c> keeps one copy warp in the dense tensor-copy tiles of the FP4 GEMM (default: a producer warpgroup,
+    /// <c>F4_WG</c> of gemm_fp4_native.cu, which gives its registers to the computing warps; #1340, the same results bit for bit). Off also
+    /// turns off the 256-row tile (<c>SHARPLIGHT_NATIVE_FP4_WIDE</c>), which needs those registers.
+    /// </summary>
+    public static bool NativeFp4Warpgroup { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_WG");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_WIDE=0</c> keeps the FP4 GEMM's prompt batches above 256 rows on 128-row tiles (default: 256-row tiles where
+    /// they take fewer rounds of the persistent blocks' work, #1340; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4Wide { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_WIDE");
 
     /// <summary>
     /// <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps NVFP4 / NVFP4_GS matrices in their stored blocks where the FP4 GEMM serves them (default: the

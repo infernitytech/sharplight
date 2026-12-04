@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
 """Splits a model-feed publish request into small and large builds (docs/model-feed.md, "Self-hosted feed runner").
 
-Large entries (download plus package above the threshold, or named in the explicit list) build on the self-hosted feed runner;
-small ones on a GitHub-hosted runner. Promotions of packages built by the large job run in that job, after the build.
+Entries are feed models of tools/model-feed/feed-models.json: `model` (every variant), `model:variant` or the package id
+`model.variant`; each is expanded to its variants. Large variants (source download above the threshold, or named in the explicit
+list) build on the self-hosted feed runner; small ones on a GitHub-hosted runner. Promotions of packages built by the large job run in
+that job, after the build.
 
-Usage: split-request.py --catalog catalog/verified-models.json --entries "a b:c" --promote "x y@1.0.0"
-                        [--threshold-bytes 10000000000] [--large "id-or-spec ..."] [--self-hosted true|false]
+Usage: split-request.py --catalog catalog/verified-models.json --models tools/model-feed/feed-models.json --entries "a b:c"
+                        --promote "x y@1.0.0" [--threshold-bytes 10000000000] [--large "id-or-spec ..."] [--self-hosted true|false]
 Writes key=value lines (GitHub step outputs): small, large, promote_small, promote_large, skipped, and prints a summary to stderr.
 """
 import argparse
 import json
 import sys
-
-
-def variant_of(entry, variant_id):
-    variants = entry.get("variants") or []
-    if variant_id is None:
-        return next((v for v in variants if v.get("recommended")), variants[0] if variants else None)
-    return next((v for v in variants if v["id"] == variant_id), None)
 
 
 def total_bytes(entry, variant):
@@ -29,6 +24,7 @@ def total_bytes(entry, variant):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--catalog", required=True)
+    parser.add_argument("--models", required=True)
     parser.add_argument("--entries", default="")
     parser.add_argument("--promote", default="")
     parser.add_argument("--threshold-bytes", type=int, default=10_000_000_000)
@@ -38,27 +34,40 @@ def main():
 
     with open(args.catalog, encoding="utf-8") as stream:
         catalog = {entry["id"]: entry for entry in json.load(stream)["entries"]}
+    with open(args.models, encoding="utf-8") as stream:
+        models = json.load(stream)["models"]
     forced = set(args.large.split())
     self_hosted = args.self_hosted.strip().lower() == "true"
-    small, large, large_ids, notes = [], [], set(), []
+    small, large, large_ids, notes, seen = [], [], set(), [], set()
     for spec in args.entries.split():
-        entry_id, _, variant_id = spec.partition(":")
-        entry = catalog.get(entry_id)
-        if entry is None:
-            print(f"::error::The catalog has no entry '{entry_id}'.", file=sys.stderr)
+        model_id, _, variant_id = spec.partition(":")
+        matches = [(m, v) for m in models for v in m["variants"]
+                   if (m["id"] == model_id and (not variant_id or v["id"] == variant_id))
+                   or (not variant_id and f"{m['id']}.{v['id']}" == spec)]
+        if not matches:
+            print(f"::error::The feed definition has no model or variant '{spec}'.", file=sys.stderr)
             return 1
-        variant = variant_of(entry, variant_id or None)
-        if variant is None:
-            print(f"::error::{entry_id} has no variant '{variant_id or '(recommended)'}'.", file=sys.stderr)
-            return 1
-        package_id = f"{entry_id}.{variant['id']}".lower()
-        size = total_bytes(entry, variant)
-        # The build needs the sources plus the converted package (about the same size again).
-        is_large = size > args.threshold_bytes or {spec, entry_id, package_id} & forced
-        (large if is_large else small).append(spec)
-        if is_large:
-            large_ids.add(package_id)
-        notes.append(f"{spec} -> {package_id}: {size / 1e9:.1f} GB, {'self-hosted' if is_large else 'hosted'}")
+        for model, variant in matches:
+            package_id = f"{model['id']}.{variant['id']}"
+            if package_id in seen:
+                continue
+            seen.add(package_id)
+            entry_id = variant.get("entry") or model["entry"]
+            source_id = variant.get("source") or model.get("source")
+            entry = catalog.get(entry_id)
+            source = next((v for v in (entry or {}).get("variants") or [] if v["id"] == source_id), None)
+            if source is None:
+                print(f"::error::{package_id}: the catalog has no variant '{entry_id}:{source_id}'.", file=sys.stderr)
+                return 1
+            size = total_bytes(entry, source)
+            # The build needs the sources plus the converted package (about the same size again), plus the quantized package.
+            is_large = size > args.threshold_bytes or {spec, model["id"], package_id, f"{model['id']}:{variant['id']}"} & forced
+            build_spec = f"{model['id']}:{variant['id']}"
+            (large if is_large else small).append(build_spec)
+            if is_large:
+                large_ids.add(package_id)
+            notes.append(f"{build_spec} ({entry_id}:{source_id}{', ' + variant['quantize'] if variant.get('quantize') else ''}): "
+                         f"{size / 1e9:.1f} GB, {'self-hosted' if is_large else 'hosted'}")
 
     promote_small, promote_large = [], []
     for spec in args.promote.split():

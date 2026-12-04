@@ -39,14 +39,8 @@ internal static class ManifestFactory
 
     private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision];
 
-    /// <summary>The package id of a catalog variant: <c>&lt;entry&gt;.&lt;variant&gt;</c>.</summary>
-    /// <param name="entry">Catalog entry.</param>
-    /// <param name="variant">Catalog variant.</param>
-    /// <returns>The id.</returns>
-    public static string PackageId(CatalogEntry entry, CatalogVariant variant) => $"{entry.Id}.{variant.Id}".ToLowerInvariant();
-
     /// <summary>Builds the manifest.</summary>
-    /// <param name="plan">The catalog variant with its companions.</param>
+    /// <param name="plan">The feed variant with its catalog source.</param>
     /// <param name="inspection">What the built package says about itself.</param>
     /// <param name="file">The package file entry (name, size, hashes).</param>
     /// <param name="version">The package version.</param>
@@ -54,8 +48,9 @@ internal static class ManifestFactory
     /// <param name="engineVersion">The engine version that built the package.</param>
     /// <param name="feed">The feed the package is published to, or <see langword="null"/>.</param>
     /// <param name="built">Build time.</param>
+    /// <param name="importance">The importance matrix the weights were quantized with (<see cref="FeedBuildPlan.Calibrate"/>), or <see langword="null"/>.</param>
     /// <returns>The manifest.</returns>
-    public static PackageManifest Create(CatalogInstallPlan plan, PackageInspection inspection, PackageFile file, string version, FeedOverlayPackage? overlay, string engineVersion, string? feed, DateTimeOffset built)
+    public static PackageManifest Create(FeedBuildPlan plan, PackageInspection inspection, PackageFile file, string version, FeedOverlayPackage? overlay, string engineVersion, string? feed, DateTimeOffset built, ImportanceCalibrationResult? importance = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(inspection);
@@ -63,12 +58,27 @@ internal static class ManifestFactory
         var variant = plan.Variant;
         var (tasks, capabilities, modalities) = Describe(entry);
         var engine = SemanticVersion.TryParse(engineVersion, out var parsedEngine) ? parsedEngine : SemanticVersion.Create(0, 0, 0);
-        var memory = Memory(variant, inspection);
+        // The catalog's memory estimate is for the source's weights; a re-quantized package is sized from itself.
+        var memory = Memory(plan.Quantize is null ? variant.MemoryBytes : 0, inspection);
+        var options = new Dictionary<string, string> { ["optimize"] = "true" };
+        if (plan.Quantize is { } mix)
+        {
+            options["quantize"] = mix.Name;
+        }
+
+        if (importance is not null)
+        {
+            options["imatrix"] = importance.Text;
+            options["imatrix.sha256"] = importance.Sha256;
+            options["imatrix.chunks"] = $"{importance.Chunks}x{importance.Chunk}";
+            options["imatrix.device"] = importance.Device;
+        }
+
         return new PackageManifest
         {
-            Id = PackageId(entry, variant),
+            Id = plan.PackageId,
             Version = version,
-            Display = new PackageDisplay { Name = entry.Name, Variant = variant.Label, Family = entry.Family.Length == 0 ? null : entry.Family, Summary = overlay?.Summary, Tags = entry.Tags },
+            Display = new PackageDisplay { Name = plan.ModelName, Variant = plan.Label, Family = entry.Family.Length == 0 ? null : entry.Family, Summary = overlay?.Summary, Tags = entry.Tags },
             Group = Group(plan, inspection, file),
             Publisher = entry.Publisher is { } publisher ? new PackagePublisher { Name = publisher.Name, CountryOfOrigin = publisher.CountryOfOrigin, Url = publisher.Url } : null,
             Packager = new PackagePackager { Name = PackagerName, Feed = feed },
@@ -80,7 +90,7 @@ internal static class ManifestFactory
                 Capabilities = capabilities,
                 Architecture = entry.Architecture ?? inspection.Architecture,
                 Parameters = inspection.Parameters > 0 ? inspection.Parameters : null,
-                Quantization = variant.Quantization,
+                Quantization = plan.Quantization,
                 ContextLength = inspection.ContextLength,
                 Languages = overlay?.Languages ?? [],
                 Modalities = modalities,
@@ -101,52 +111,85 @@ internal static class ManifestFactory
             {
                 CatalogEntry = entry.Id,
                 CatalogVariant = variant.Id,
-                Sources = [Source(variant.Repository, variant.Revision, variant.Files, "primary"), .. plan.Companions.Select(companion => Source(companion.Repository, companion.Revision, companion.Files, string.Join(",", companion.AllRoles)))],
-                Converter = new ConverterInfo { Engine = engineVersion, Tool = $"feedtool {engineVersion}", Options = new Dictionary<string, string> { ["optimize"] = "true" } },
+                Sources = [Source(variant.Repository, variant.Revision, variant.Files, "primary"), .. plan.Source.Companions.Select(companion => Source(companion.Repository, companion.Revision, companion.Files, string.Join(",", companion.AllRoles)))],
+                Converter = new ConverterInfo { Engine = engineVersion, Tool = $"feedtool {engineVersion}", Options = options },
                 Built = built,
             },
-            Verification = new PackageVerification
-            {
-                Level = LevelName(entry.LevelOf(variant)),
-                Reference = entry.Verification.Reference,
-                Summary = variant.Verification is { Length: > 0 } note ? $"{note} Model: {entry.Verification.Summary}" : entry.Verification.Summary,
-                Providers = entry.Verification.Providers,
-                Date = entry.Verification.Date,
-                PackageCheck = new PackageCheck { Loaded = true },
-            },
+            Verification = Verification(plan, importance),
             Files = [file],
             State = new PackageState { Listed = overlay?.Listed ?? true },
             Notes = entry.Notes,
         };
     }
 
-    /// <summary>The variant's place in its model group (the catalog entry).</summary>
-    /// <param name="plan">The catalog variant.</param>
+    /// <summary>
+    /// The verification of a feed variant: the catalog's for the source; a variant Sharplight re-quantized is at most partial, since its
+    /// own weights were not compared with the reference (the catalog's rule for variants whose files were not compared), unless the feed
+    /// definition records a passed comparison (<see cref="FeedBuildPlan.Verified"/>): then it keeps the source's level and its summary
+    /// carries the comparison's note.
+    /// </summary>
+    /// <param name="plan">The feed variant.</param>
+    /// <param name="importance">The importance matrix the weights were quantized with, or <see langword="null"/>.</param>
+    /// <returns>The verification.</returns>
+    public static PackageVerification Verification(FeedBuildPlan plan, ImportanceCalibrationResult? importance = null)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var entry = plan.Entry;
+        var variant = plan.Variant;
+        var level = entry.LevelOf(variant);
+        var summary = variant.Verification is { Length: > 0 } note ? $"{note} Model: {entry.Verification.Summary}" : entry.Verification.Summary;
+        if (plan.Quantize is { } mix)
+        {
+            var matrix = importance?.Describe() ?? (plan.Calibrate ? "with an importance matrix" : "no importance matrix");
+            var quantized = $"Quantized by Sharplight to {mix.Name} (llama-quantize's rules, {matrix}) from {variant.Repository} ({variant.Label})";
+            if (plan.Verified is { Length: > 0 } comparison)
+            {
+                summary = $"{quantized}; the quantized weights were compared with the source: {comparison} Source: {summary}";
+            }
+            else
+            {
+                level = level == CatalogLevel.Verified ? CatalogLevel.Partial : level;
+                summary = $"{quantized}; the quantized weights were not compared with the reference. Source: {summary}";
+            }
+        }
+
+        return new PackageVerification
+        {
+            Level = LevelName(level),
+            Reference = entry.Verification.Reference,
+            Summary = summary,
+            Providers = entry.Verification.Providers,
+            Date = entry.Verification.Date,
+            PackageCheck = new PackageCheck { Loaded = true },
+        };
+    }
+
+    /// <summary>The variant's place in its model group (the feed model).</summary>
+    /// <param name="plan">The feed variant.</param>
     /// <param name="inspection">The built package.</param>
     /// <param name="file">The package file.</param>
     /// <returns>The group.</returns>
-    public static PackageGroup Group(CatalogInstallPlan plan, PackageInspection inspection, PackageFile file)
+    public static PackageGroup Group(FeedBuildPlan plan, PackageInspection inspection, PackageFile file)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(inspection);
         ArgumentNullException.ThrowIfNull(file);
-        var variant = plan.Variant;
         double? bits = inspection.Parameters > 0 && inspection.WeightBytes > 0 ? Math.Round(inspection.WeightBytes * 8.0 / inspection.Parameters, 2) : null;
         return new PackageGroup
         {
-            Id = plan.Entry.Id,
-            Name = plan.Entry.Name,
-            Variant = variant.Id,
-            Label = variant.Label,
-            Format = variant.Format,
-            Quantization = variant.Quantization,
+            Id = plan.ModelId,
+            Name = plan.ModelName,
+            Variant = plan.VariantId,
+            Label = plan.Label,
+            Format = plan.Variant.Format,
+            Quantization = plan.Quantization,
             BitsPerWeight = bits,
-            Recommended = variant.Recommended,
-            Quality = variant.Quality,
-            QualityNote = variant.QualityNote,
-            Reference = plan.Entry.ReferencePrecision,
+            Recommended = plan.Recommended,
+            Quality = plan.Quality,
+            QualityNote = plan.QualityNote,
+            Reference = plan.Reference,
             Size = file.Size,
-            SourceSize = variant.TotalBytes + plan.Companions.Sum(companion => companion.TotalBytes),
+            SourceSize = plan.Source.TotalBytes,
         };
     }
 
@@ -156,20 +199,19 @@ internal static class ManifestFactory
     /// KV bytes per token. The same figures are given for <c>gpu</c> and <c>cpu</c>: the engine keeps one copy of the weights on the device
     /// that runs them.
     /// </summary>
-    /// <param name="variant">The catalog variant.</param>
+    /// <param name="catalogMemoryBytes">The catalog's memory estimate of the source (<see cref="CatalogVariant.MemoryBytes"/>), or 0.</param>
     /// <param name="inspection">The built package.</param>
     /// <returns>The requirements; empty when neither the package nor the catalog give a figure.</returns>
-    public static IReadOnlyList<MemoryRequirement> Memory(CatalogVariant variant, PackageInspection inspection)
+    public static IReadOnlyList<MemoryRequirement> Memory(long catalogMemoryBytes, PackageInspection inspection)
     {
-        ArgumentNullException.ThrowIfNull(variant);
         ArgumentNullException.ThrowIfNull(inspection);
         var context = inspection.Context;
-        if (variant.MemoryBytes <= 0 && context is null)
+        if (catalogMemoryBytes <= 0 && context is null)
         {
             return [];
         }
 
-        long catalogOverhead = Math.Max(0, variant.MemoryBytes - inspection.WeightBytes);
+        long catalogOverhead = Math.Max(0, catalogMemoryBytes - inspection.WeightBytes);
         long overhead = context is null ? catalogOverhead : Math.Max(context.ActivationBytes + RuntimeBytes, catalogOverhead - context.DefaultBytes);
         MemoryRequirement For(string device) => new()
         {

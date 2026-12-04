@@ -1,0 +1,24 @@
+N=4096 round=1 main: best 420 ms = 9752.6 tok/s
+per run: prefill 9731.3 ± 19.2
+N=4096 round=1 issue: best 410 ms = 9990.6 tok/s
+per run: prefill 9935.3 ± 38.7
+N=4096 round=2 main: best 421 ms = 9735.8 tok/s
+per run: prefill 9697.3 ± 23.1
+N=4096 round=2 issue: best 413 ms = 9925.9 tok/s
+per run: prefill 9895.5 ± 18.2
+N=4096 round=3 main: best 423 ms = 9679.9 tok/s
+per run: prefill 9652.0 ± 17.5
+N=4096 round=3 issue: best 414 ms = 9900.8 tok/s
+per run: prefill 9869.4 ± 23.7
+N=32768 round=1 main: best 4605 ms = 7116.2 tok/s
+per run: prefill 7047.1 ± 54.4
+N=32768 round=1 issue: best 4554 ms = 7195.2 tok/s
+per run: prefill 7118.7 ± 55.3
+N=32768 round=2 main: best 4635 ms = 7069.1 tok/s
+per run: prefill 6995.1 ± 54.3
+N=32768 round=2 issue: best 4568 ms = 7172.9 tok/s
+per run: prefill 7107.6 ± 49.7
+N=32768 round=3 main: best 4636 ms = 7068.4 tok/s
+per run: prefill 6996.5 ± 53.0
+N=32768 round=3 issue: best 4557 ms = 7191.3 tok/s
+per run: prefill 7118.4 ± 57.8

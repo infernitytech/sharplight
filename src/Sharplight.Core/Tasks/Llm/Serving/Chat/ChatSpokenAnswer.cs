@@ -9,7 +9,8 @@ namespace Sharplight.Llm.Serving.Chat;
 /// prompt then asks for a spoken answer (MiniCPM-o's TTS template) and the engine keeps the answer tokens' hidden states; when the text is complete the model speaks
 /// it and <see cref="ReadAudioAsync"/> yields the audio in chunks as they are decoded. A failed or cancelled generation ends the audio without any. A voice that
 /// streams (#1158, MiniCPM-o's streaming mode) starts speaking with the answer's first text chunk, while the text is still generated; a failed or cancelled
-/// generation then ends the audio after what was already spoken.
+/// generation then ends the audio after what was already spoken. A streaming voice that reads the prompt's rows too (#1194, Qwen2.5-Omni's talker) gets them
+/// through the same stream, ahead of the answer's.
 /// </summary>
 public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
 {
@@ -24,11 +25,7 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     private int _width;
     private int _count;
     private int _completed;
-    private int _promptRows;
-    private int[] _promptPositions = [];
-    private int _positionAxes = 1;
-    private int _nextPosition;
-    private bool[] _mediaRows = [];
+    private ChatAnswerPrompt _prompt = ChatAnswerPrompt.None;
 
     /// <summary>Creates an answer.</summary>
     /// <param name="voice">The voice it is spoken with.</param>
@@ -58,10 +55,14 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     /// <param name="templateContext">Chat-template variables of a prompt for a spoken answer (MiniCPM-o: <c>use_tts_template</c>).</param>
     /// <param name="stopTokens">Tokens that end a spoken answer (MiniCPM-o: <c>&lt;|tts_eos|&gt;</c>), where the vocabulary has them.</param>
     /// <param name="speakStreaming">
-    /// Speaks the answer from its rows as they become final (<see cref="ChatAnswerStream"/>) → audio chunks; started with the answer's first row.
+    /// Speaks the answer from its rows as they become final (<see cref="ChatAnswerStream"/>) → audio chunks; started with the first row (the answer's, or the
+    /// prompt's with <paramref name="includesPrompt"/>).
     /// </param>
+    /// <param name="includesPrompt">Whether the stream carries the prompt's rows ahead of the answer's (#1194, Qwen2.5-Omni's talker); the prompt is then
+    /// computed in full (no prefix-cache reuse) and its layout is <see cref="ChatAnswerStream.Prompt"/>.</param>
+    /// <param name="systemPrompt">The system prompt a spoken answer needs when the conversation has none (Qwen2.5-Omni's), or <see langword="null"/>.</param>
     internal ChatSpokenAnswer(string voice, int sampleRate, IReadOnlyDictionary<string, object?> templateContext, IReadOnlyList<string> stopTokens,
-        Func<ChatAnswerStream, CancellationToken, IAsyncEnumerable<AudioBuffer>> speakStreaming)
+        Func<ChatAnswerStream, CancellationToken, IAsyncEnumerable<AudioBuffer>> speakStreaming, bool includesPrompt = false, string? systemPrompt = null)
     {
         ArgumentNullException.ThrowIfNull(speakStreaming);
         Voice = voice;
@@ -70,6 +71,8 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
         StopTokens = stopTokens;
         _speakStreaming = speakStreaming;
         _stream = new ChatAnswerStream();
+        IncludesPrompt = includesPrompt;
+        SystemPrompt = systemPrompt;
     }
 
     /// <summary>Whether the answer is spoken while its text is generated.</summary>
@@ -112,15 +115,10 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     /// <param name="request">The engine request.</param>
     internal void SetPrompt(GenerationRequest request)
     {
-        int rows = request.PromptTokens.Length;
-        _promptRows = rows;
-        _positionAxes = request.PromptPositions.IsEmpty ? 1 : Math.Max(1, request.PromptPositions.Length / rows);
-        _promptPositions = request.PromptPositions.IsEmpty ? [.. Enumerable.Range(0, rows)] : request.PromptPositions.ToArray();
-        _nextPosition = request.NextPosition ?? (request.PromptPositions.IsEmpty ? rows : _promptPositions.Max() + 1);
-        _mediaRows = new bool[rows];
-        foreach (var media in request.PromptMedia)
+        _prompt = ChatAnswerPrompt.Of(request);
+        if (_stream is not null && IncludesPrompt)
         {
-            _mediaRows.AsSpan(media.Start, Math.Min(media.Content.Rows, rows - media.Start)).Fill(true);
+            _stream.Prompt = _prompt;
         }
     }
 
@@ -204,7 +202,7 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
         if (_stream is not null)
         {
             bool speak = reason is FinishReason.Stop or FinishReason.Length && fed > 0;
-            _stream.Complete(fed, speak);
+            _stream.Complete((IncludesPrompt ? _prompt.Rows : 0) + fed, speak);
             if (!speak || Volatile.Read(ref _speaking) == 0)
             {
                 // Nothing (more) to say: what was spoken stays, the rest stops.
@@ -215,7 +213,7 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
             return;
         }
 
-        int prompt = IncludesPrompt ? _promptRows : 0;
+        int prompt = IncludesPrompt ? _prompt.Rows : 0;
         int count = Math.Clamp(prompt + fed, 0, _count);
         if (reason is not (FinishReason.Stop or FinishReason.Length) || count <= prompt)
         {
@@ -224,13 +222,9 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
         }
 
         _count = count;
-        var rows = new ChatAnswerRows(_tokens[..count], _hidden[..(count * _width)], _width, prompt)
-        {
-            PromptPositions = IncludesPrompt ? _promptPositions : [],
-            PositionAxes = _positionAxes,
-            NextPosition = _nextPosition,
-            MediaRows = IncludesPrompt ? _mediaRows : [],
-        };
+        var rows = IncludesPrompt
+            ? _prompt.Answer(_tokens[..count], _hidden[..(count * _width)], _width)
+            : new ChatAnswerRows(_tokens[..count], _hidden[..(count * _width)], _width, 0) { PositionAxes = _prompt.PositionAxes, NextPosition = _prompt.NextPosition };
         _ = Task.Run(() => SpeakAsync(_speak!(rows, _stop.Token)), CancellationToken.None);
     }
 

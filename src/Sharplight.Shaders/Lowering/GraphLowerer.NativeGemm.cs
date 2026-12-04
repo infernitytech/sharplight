@@ -534,19 +534,72 @@ internal sealed partial class GraphLowerer
             serves = b => inner(b) && NativeFp8StreamK(rows(b), n, k) == sk;
         }
 
+        // Above 256 rows the 256-row tile where it covers the batch in fewer rounds of the persistent blocks (NativeFp8WideRows), else the
+        // 128-row forms below.
+        KernelVariant? wide = null;
+        if (streamK is not true && NativeFp8WideTile(dualEpilogue, qcap))
+        {
+            var all = serves;
+            wide = NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => all(b) && NativeFp8WideRows(rows(b), n), rows, qcap, uniformScales, multiWidths,
+                partial: false, streamK: false, y16Min, wide: true);
+            serves = b => all(b) && !NativeFp8WideRows(rows(b), n);
+        }
+
+        KernelVariant[] Plus(params KernelVariant[] narrow) => wide is null ? narrow : [wide, .. narrow];
         if (DiagnosticSwitches.NativeFp8Partial is false)
         {
-            return [NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min)];
+            return Plus(NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min));
         }
 
         // A batch whose last token tile holds at most 96 rows runs the form whose consumer warps multiply only their fragments with rows
         // (F8N_PARTIAL); every other batch keeps the form without it, whose main loop fits the registers without spilling.
         bool Tail(Bindings b) => rows(b) % NativeFp8Tile is > 0 and <= NativeFp8PartialMaxTailRows;
-        return
-        [
+        return Plus(
             NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => serves(b) && Tail(b), rows, qcap, uniformScales, multiWidths, partial: true, streamK is true, y16Min),
-            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min),
-        ];
+            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min));
+    }
+
+    /// <summary>
+    /// True when <c>gemm_fp8_tma.cu</c> has a 256-row tile for a launch (<c>F8N_WIDE</c>, #1341): the block-scaled MMA with the copy warpgroup
+    /// (its 64 x 64 outputs per computing warp need the 232 registers), the single and multi-output forms (not the dual gate / up pair,
+    /// whose prompt batches store E4M3 rows: QOUT holds a tile's outputs in registers). Two stages of 256 + 128 rows of 128 codes fill the
+    /// 99 KB of shared memory, so its computing warps read the scales from global memory. At the 300 W cap of the RTX PRO 6000 Max-Q the
+    /// GEMMs' time follows their energy, and the tensor copies from L2 are its largest part (docs/benchmarks/1341.md): a 256 x 128 tile copies
+    /// 3/4 of the 128 x 128 tile's bytes per output and its 64 x 64 warp tiles load 2/3 of the fragments. <c>SHARPLIGHT_NATIVE_FP8_WIDE=0</c> off.
+    /// </summary>
+    private bool NativeFp8WideTile(string? dualEpilogue, long qcap)
+        => DiagnosticSwitches.NativeFp8Wide && dualEpilogue is null && qcap == 0 && Fp8BlockScaled && NativeFp8CopyWarpgroup
+           && _opt.MaxSharedMemory >= NativeFp8TmaWideSharedBytes;
+
+    /// <summary>
+    /// Time of a round of the 256-row tiles (<see cref="NativeFp8WideTile"/>) in rounds of 128-row tiles: RTX PRO 6000 Max-Q at the
+    /// power cap, Qwen3.8-27B FP8 shapes (docs/benchmarks/1341.md).
+    /// </summary>
+    private const double NativeFp8WideRoundCost = 1.8;
+
+    /// <summary>
+    /// Dynamic shared memory of <c>gemm_fp8_tma.cu</c> with <c>F8N_WIDE</c> (its <c>F8N_SHARED</c>): two stages of 384 rows of 128 codes, six
+    /// barriers (full[2], empty[2] and the two scale barriers the kernel still initializes).
+    /// </summary>
+    private const int NativeFp8TmaWideSharedBytes = 2 * 384 * 128 + 48;
+
+    /// <summary>
+    /// True when a batch of <paramref name="rows"/> rows of an FP8 GEMM with <paramref name="n"/> outputs runs on the 256-row tiles
+    /// (<see cref="NativeFp8WideTile"/>): above 256 rows, where its rounds of the persistent blocks' tiles (one block per SM) times
+    /// <see cref="NativeFp8WideRoundCost"/> are fewer than the 128-row tile's rounds.
+    /// </summary>
+    private bool NativeFp8WideRows(long rows, long n)
+    {
+        if (rows <= 256)
+        {
+            return false;
+        }
+
+        long sms = Math.Max(1L, _opt.ComputeUnits);
+        long columns = Grid.Div(n, NativeFp8Tile);
+        long narrowRounds = Grid.Div(Grid.Div(rows, NativeFp8Tile) * columns, sms);
+        long wideRounds = Grid.Div(Grid.Div(rows, 2 * NativeFp8Tile) * columns, sms);
+        return wideRounds * NativeFp8WideRoundCost < narrowRounds;
     }
 
     /// <summary>
@@ -567,7 +620,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>One form of <see cref="NativeFp8TmaVariants"/>: with <paramref name="partial"/>, the consumer loop's forms for warps with fewer rows (<c>F8N_PARTIAL</c>).</summary>
     private KernelVariant NativeFp8TmaVariant(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap,
-        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null)
+        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false)
     {
         bool dual = dualEpilogue is not null;
         long rowBytes = k + k / 32;
@@ -629,6 +682,11 @@ internal sealed partial class GraphLowerer
             macros["F8N_SK"] = "1";
         }
 
+        if (wide)
+        {
+            macros["F8N_WIDE"] = "1";
+        }
+
         if (y16Min is not null)
         {
             for (int m = 0; m < y16Min.Length; m++)
@@ -638,7 +696,7 @@ internal sealed partial class GraphLowerer
         }
 
         var kernel = _compiler.CompileCuda("gemm_fp8_tma.cu", dualEpilogue ?? "", "gemm_fp8_tma", warpgroup ? NativeFp8TmaWarpgroupThreads : NativeFp8TmaThreads,
-            NativeFp8TmaSharedBytes + (qcap > 0 ? 512 : 0),
+            wide ? NativeFp8TmaWideSharedBytes : NativeFp8TmaSharedBytes + (qcap > 0 ? 512 : 0),
             _opt.Target, macros, _opt.Cache, string.Join(';', maps), _opt.Compile.CancellationToken);
         if (y16Min is not null)
         {
@@ -649,9 +707,10 @@ internal sealed partial class GraphLowerer
         // QOUT walks pairs of 64-output tiles.
         long columns = Grid.Div(n, dual && qcap == 0 ? NativeFp8Tile / 2 : NativeFp8Tile);
         // Stream-K: StreamKBlocks blocks share the K steps (NativeFp8StreamK only selects launches with enough of them).
+        int tileRows = wide ? 2 * NativeFp8Tile : NativeFp8Tile;
         return new KernelVariant(serves, kernel, b => new Grid((uint)(streamK
                 ? StreamKBlocks(Grid.Div(rows(b), NativeFp8Tile) * Grid.Div(n, NativeFp8Tile), Grid.Div(rows(b), NativeFp8Tile), k / NativeFp8Tile, NativeFp8FewerStreamKBlocks)
-            : Math.Min(sms, (long)Grid.Div(rows(b), NativeFp8Tile) * columns))));
+            : Math.Min(sms, (long)Grid.Div(rows(b), tileRows) * columns))));
     }
 
     /// <summary>
