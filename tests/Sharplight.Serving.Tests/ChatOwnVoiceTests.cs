@@ -64,6 +64,53 @@ public sealed class ChatOwnVoiceTests
         Assert.Equal("abc", Encoding.UTF8.GetString([.. sink.Tokens.Take(3).Select(t => (byte)t)]));
     }
 
+    /// <summary>
+    /// A sink that wants the prompt (#1029, Qwen2.5-Omni's talker) gets every row from the start of the prompt; through the chat service the prompt gets the
+    /// voice's system prompt (unless the conversation has one), is computed in full and its tokens, positions and media rows come with the answer's rows.
+    /// </summary>
+    [Fact]
+    public async Task Prompt_rows_reach_a_voice_that_reads_the_whole_turn()
+    {
+        var d = new FakeBatchDecoder(1) { HiddenSize = Width };
+        d.Script("ok");
+        using (var e = new InferenceEngine(d, new FakeTokenizer()))
+        {
+            var sink = new RecordingSink { IncludesPrompt = true };
+            await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink, BypassPrefixCache = true },
+                TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            Assert.Equal((FinishReason.Stop, 2), sink.End);
+            Assert.Equal(Enumerable.Range(0, 5).Select(p => (float)p), sink.Positions.Take(5));   // the 3 prompt rows, then "ok"
+            Assert.Equal("ok", Encoding.UTF8.GetString([.. sink.Tokens.Skip(3).Take(2).Select(t => (byte)t)]));
+        }
+
+        var voice = new FakeChatSpeechOutput { IncludesPrompt = true };
+        await using var h = await Create(voice);
+        h.Decoder.Script("Yes.");
+        using var answer = await voice.BeginAnswerAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Speech = answer, Sampling = SamplingOptions.Greedy };
+        var prompt = h.Model.BuildPrompt(request);
+        Assert.Contains("Speak.", prompt.Text);
+        Assert.DoesNotContain("Speak.", h.Model.BuildPrompt(request with { Messages = [new ChatTurn("system", "Mine."), new ChatTurn("user", "hi")] }).Text);
+        await h.Model.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        await foreach (var _ in answer.ReadAudioAsync(TestContext.Current.CancellationToken))
+        {
+        }
+
+        var rows = Assert.Single(voice.Rows);
+        Assert.Equal(prompt.Tokens.Length, rows.PromptRows);
+        Assert.Equal(prompt.Tokens.ToArray(), rows.Tokens[..rows.PromptRows]);
+        Assert.Equal("Yes.", Encoding.UTF8.GetString([.. rows.Tokens[rows.PromptRows..].Select(t => (byte)t)]));
+        Assert.Equal(Enumerable.Range(0, rows.PromptRows), rows.PromptPositions);
+        Assert.Equal(rows.PromptRows, rows.NextPosition);
+        Assert.Equal(1, rows.PositionAxes);
+        Assert.All(rows.MediaRows, Assert.False);
+        for (int i = 0; i < rows.Tokens.Length; i++)
+        {
+            Assert.Equal(rows.Tokens[i], rows.Hidden[i * Width]);
+            Assert.Equal(i, rows.Hidden[i * Width + 1]);   // the fake decoder's position of the row
+        }
+    }
+
     [Fact]
     public void Engine_refuses_a_sink_on_a_decoder_without_hidden_states()
     {
@@ -155,6 +202,8 @@ public sealed class ChatOwnVoiceTests
 
     private sealed class RecordingSink : IHiddenStateSink
     {
+        public bool IncludesPrompt { get; init; }
+
         public List<int> Tokens { get; } = [];
 
         public List<float> Positions { get; } = [];

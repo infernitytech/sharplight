@@ -2657,7 +2657,8 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>
-    /// Hands each sequence with a <see cref="GenerationRequest.HiddenStates"/> sink the rows it fed at and after its prompt (all of them: a speculative input's
+    /// Hands each sequence with a <see cref="GenerationRequest.HiddenStates"/> sink the rows it fed at and after its prompt (or all its rows, prompt included,
+    /// <see cref="IHiddenStateSink.IncludesPrompt"/>; all of them: a speculative input's
     /// rejected drafts are overwritten by later rows or cut by <see cref="IHiddenStateSink.Complete"/>).
     /// </summary>
     private void DeliverHiddenStates()
@@ -2673,7 +2674,7 @@ public sealed class InferenceEngine : IDisposable
 
             var tokens = _inputs[i].Tokens.Span;
             int start = _stepBaseLength[i];
-            int skip = Math.Max(0, s.Prompt.Length - start);
+            int skip = sink.IncludesPrompt ? 0 : Math.Max(0, s.Prompt.Length - start);
             if (skip >= tokens.Length)
             {
                 continue;
@@ -2682,7 +2683,7 @@ public sealed class InferenceEngine : IDisposable
             var hidden = _decoder.HiddenStates(i, tokens.Length).Span;
             try
             {
-                sink.Rows(start + skip - s.Prompt.Length, tokens[skip..], hidden[(skip * width)..]);
+                sink.Rows(start + skip - (sink.IncludesPrompt ? 0 : s.Prompt.Length), tokens[skip..], hidden[(skip * width)..]);
             }
             catch
             {

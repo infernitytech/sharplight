@@ -1263,6 +1263,10 @@ markup and code blocks are not spoken (`SpeakableText`).
   replaces are never spoken. A generation that fails or is cancelled keeps the audio already sent. `new MiniCpmoChatSpeech(..., streaming: false)` speaks
   each answer only after its whole text.
   Streamed, the audio follows the whole transcript rather than each sentence.
+  Qwen2.5-Omni speaks too (#1029, docs/model-support/1029.md): hosting pairs a release folder with its talker (`<folder>/talker`) and token2wav
+  (`spk_dict.pt`); its voices are Chelsie (default) and Ethan. Its spoken answers add the release's speech system prompt when the conversation has none,
+  and the talker reads the hidden states of the whole turn (the prompt is computed in full, without prefix-cache reuse); token2wav streams about a second per chunk.
+  The same model is a turn-based `ISpeechConversation` (`TaskClientProvider.Create<ISpeechConversation>(thinker)`; `SpeechConversationOptions.Voice`).
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;

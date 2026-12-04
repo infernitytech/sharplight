@@ -180,8 +180,9 @@ internal sealed class Qwen25OmniTalker : ITaskClient
     /// <param name="observe">Receives each step's logits (before any processing), or <see langword="null"/>.</param>
     /// <param name="forced">Feeds these codes instead of the chosen ones (teacher forcing; generation ends after them, the step after the last is still
     /// observed), or <see langword="null"/>.</param>
+    /// <param name="produced">Receives each code as soon as it is chosen (a streamed token2wav decode), or <see langword="null"/>.</param>
     public int[] Codes(Qwen25OmniTalkerInput input, ReadOnlySpan<int> positions = default, int positionAxes = 3, SamplingOptions? sampling = null, int? maxCodes = null,
-        CancellationToken cancellationToken = default, Action<float[]>? observe = null, IReadOnlyList<int>? forced = null)
+        CancellationToken cancellationToken = default, Action<float[]>? observe = null, IReadOnlyList<int>? forced = null, Action<int>? produced = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -239,6 +240,7 @@ internal sealed class Qwen25OmniTalker : ITaskClient
                 }
 
                 codes.Add(code);
+                produced?.Invoke(code);
                 sampler.Accept(code);
                 if (step + 1 < steps)
                 {
