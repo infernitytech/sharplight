@@ -19,6 +19,7 @@
   <ItemGroup>
     <!-- The model feed tests' generated local feed. -->
     <Compile Include="../Sharplight.ModelFeed.Tests/TestFeed.cs" Link="Feed/TestFeed.cs" />
+    <Compile Include="../Shared/ModelFiles.cs" Link="Shared/ModelFiles.cs" />
     <Compile Include="../Sharplight.ModelFeed.Tests/ManualTime.cs" Link="Feed/FeedManualTime.cs" />
   </ItemGroup>
   <ItemGroup>

@@ -207,7 +207,7 @@ public sealed class GigaAmParityTests
         await using var provider = services.BuildServiceProvider();
         var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
         var audio = WavFile.Read(SpeechEnvironment.Jfk);
-        await Assert.ThrowsAsync<NotSupportedException>(() => recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = "ja" },
+        await Assert.ThrowsAsync<ArgumentException>(() => recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = "ja" },
             TestContext.Current.CancellationToken));
         var russian = WavFile.Read(SpeechEnvironment.Audio(RussianName));
         var kk = await recognizer.TranscribeAsync(russian, new SpeechRecognitionOptions { Language = "kk" }, TestContext.Current.CancellationToken);

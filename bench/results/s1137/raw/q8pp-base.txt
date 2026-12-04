@@ -1,0 +1,15 @@
+decoder: MultiSequenceDecoder, slots 2, vocab 151936, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+| 0 | 512 (1) | 121.2 | 727 / 546 | 61.46 / 62.03, 60.89; mean 62.07 ± 0.50 |  |
+| 0 | 2048 (1) | 228.4 | 655 / 510 | 202.87 / 205.54, 202.20; mean 205.56 ± 1.26 |  |
+
+--- load lines
+glslang ld lines: 0
+device: vulkan:1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+[load] lower segment 0: 2670 ms (2494 launches, 495 buffers)
+[load] upload segment 0: 2261 ms, 5.02 GB
+[load] kernels and pipelines segment 0: waited 4549 ms for 250 kernels; slang CompileStatistics { Compiled = 250, CompileTime = 00:03:48.6908128 }; 250 pipelines, 124968 ms summed (0 from kernel binaries, 0 stored device code rejected)

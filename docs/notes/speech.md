@@ -3,6 +3,10 @@
 Agent notes moved from CLAUDE.md (#1065). Speech recognition (Whisper, Canary, GigaAM, frame recognizers, live transcription), TTS (Pocket TTS, Qwen3-TTS, Kyutai), speech-to-speech (Moshi), spoken chat answers, audio models beyond speech. Coverage: docs/model-support.md sections 12, 13, 16, 40, 45.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+- Request languages (#1462): every `ISpeechRecognizer` resolves `SpeechRecognitionOptions.Language` at its entry points with
+  `SpeechLanguages.ResolveFor` (BCP-47 / names → the model's own code via `TryMatch`; models with `CanDetectLanguage` false and several
+  `SupportedLanguages` throw without one — `SpeechKeys.DefaultLanguage` now only marks "cannot detect" and is never prompted silently). A new
+  recognizer implements `SupportedLanguages` / `CanDetectLanguage` and calls `ResolveFor`; encoder language prompts go through `SpeechLanguagePrompt`.
 - Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
   as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
   `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
@@ -36,7 +40,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   On NVIDIA GPUs (#271) the f16 GEMMs' activations move the ctc revision's encoder by up to 3 % (ids / text exact, f32 products ≤ 1.1e-4).
   Kept by decision (#455): marking costs up to 45 % of the encoder pass and changes no CER; `MatrixPrecision.Full` gives ≤ 1e-4 on both providers.
   GigaAM-Multilingual-v2 (#270, section 40.1, `~/models/hf/GigaAM-Multilingual-v2`): the language is the encoder's `prompt` input (slot
-  vector, `SpeechRecognitionOptions.Language`, mixes "ru-en"); fixture keys are `clip@language` (`make_gigaam_fixtures.py ... jfk.wav@en`).
+  vector, `SpeechRecognitionOptions.Language`, mixes "ru-en"; `SpeechLanguagePrompt`); fixture keys are `clip@language` (`make_gigaam_fixtures.py ... jfk.wav@en`).
   GigaAM-v3 (#279, section 41): the conformer checkpoints (`pytorch_model.bin`, `cfg.model.cfg`) map to `ConformerEncoder` with
   `encoder.subsampling.type` "conv1d" and `encoder.attention.position` "rotary" (`GigaAmHfMapping.Conformer.cs`); their stored window and
   filter bank are bf16-rounded, so the mapping rounds them too (`feature-extractor/window` attachment). Checkpoints `~/models/hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc}`
@@ -83,6 +87,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   live test's `Progress`, #1044), or a loaded CPU gets every final after the audio ended. `LongRecordingUpdateLatency` times updates native vs re-decoding
   on `SHARPLIGHT_LONG_SPEECH` (real time, ~4 min per device; LibriSpeech test-clean parquet:
   `openslr/librispeech_asr` `refs/convert/parquet` `clean/test/0000.parquet` → `tools/make_long_librispeech.py <parquet> <out> 4 120`).
+  Parakeet Unified streams natively too (#1465), but not cache-aware: its subsampling and depthwise convolutions are not causal and its front end normalizes
+  per channel, so it runs NeMo's buffered streaming (`speech_to_text_streaming_infer_rnnt.py`, as transcribe.cpp): graph `encode_window` (the offline encoder
+  with a `row_spans` input, `ConformerEncoder.Build(b, limited: true)`), loop `FrameSpeechRecognizer.Buffered.cs` (window of left / chunk / right context
+  samples, features normalized over the window, rows past the window's whole rows not encoded = NeMo's pad mask, chunk rows decoded with the carried RNN-T
+  state, right-context rows decoded from a state snapshot for the partial text, last step padded with right-context silence). The GGUF menus
+  (`stt.parakeet.encoder.att_chunk_*_choices`) become `encoder.attention.window.*`; `UpdateInterval` picks the chunk. Offline keeps full attention.
+  Test `ParakeetUnifiedLiveTests` (text = transcribe.cpp 0.5.2 `transcribe-cli --backend cpu --stream-buf-*-ms` at three geometries; `SHARPLIGHT_SPEECH_LATENCY=1`
+  for the latency measurement). Live words go through `LiveWords` (shared by both native loops).
   Hosted `speech-recognition` models get `slots` recognizer clients (#979, `TaskKindClients.ClientCount`, footprint activations per client); uploads run on
   the least busy one without taking it (`ClientSlots.Share`); tests `HostedSpeechRecognizerApiTests`, Hosting.Tests `TaskModelClientCountTests`.
   Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`
@@ -169,6 +181,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the modules in training mode (dropout), and set `OMP_NUM_THREADS` on a loaded machine (unset: 11 min per clip at load 50). NeMo calls the decoder embedding's
   `forward()` directly, so capture its input by replacing `forward`, not with a module hook. The prompt starts with `▁` for single-SentencePiece
   vocabularies only (#1100); `canary-1b-v2.json` holds NeMo's prompt and ids (`make_canary_fixtures.py`, NeMo + transformers in one venv).
+- Nemotron 3.5 ASR streaming GGUFs (#1464, `NemotronAsrGgufParityTests`): transcribe.cpp's file (`parakeet` architecture, `chunked_limited` attention,
+  `stt.parakeet.prompt.*`) goes through `ParakeetGgufMapping` (streaming keys via `AddStreaming`, prompt via `AddPrompt` / `SplitPromptInput`), NVIDIA's own
+  q8_0 (`asr` architecture: NeMo tensor names, `asr.*` keys, SentencePiece model base64 in `asr.tokenizer.spm_model`) through `NemoAsrGgufMapping`; both import
+  to the safetensors release's canonical keys and weight names (`ImportMatchesSafetensors`). transcribe.cpp's `att_context_right` (13) is the offline setting:
+  the streaming lookahead is 3 (`ParakeetGgufMapping.StreamingLookahead`, transformers' default, NVIDIA's `train_right_ctx`). NVIDIA's SentencePiece model has
+  the language tags (`<en-US>`, ...) as normal pieces; the mapping makes bracketed tags control tokens, as transformers and transcribe.cpp do. The model writes
+  `.` `▁` `<en-US>` `▁Next` at every sentence end, so frame recognizers collapse runs of spaces (`FrameSpeechRecognizer.SingleSpaced`; transformers' text keeps
+  the double space). The Mac mini has `~/models/hf/nemotron-3.5-asr-streaming-0.6b` and `~/models/speech-gguf/nemotron-3.5-asr-streaming-0.6b{-Q8_0,.q8_0}.gguf`.
 
 - Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
   `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,

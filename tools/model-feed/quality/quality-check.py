@@ -8,7 +8,8 @@ For a model of tools/model-feed/feed-models.json it
      compares the dumps (mean / median / 99 % KL of the next-token distributions, top-1 agreement), as llama-perplexity scores them
      (contexts of --seq tokens, second half scored, BOS first where the tokenizer adds one),
   3. with --llama: the same mixes made by llama.cpp from the same checkpoint (convert_hf_to_gguf.py BF16, llama-quantize, llama-perplexity
-     --kl-divergence), which should give the same numbers (the requantizer is byte-identical to llama-quantize),
+     --kl-divergence), which should give the same numbers (the requantizer is byte-identical to llama-quantize); variants with "calibrate"
+     are quantized with `llama-quantize --imatrix` from `llama-imatrix` over the same calibration text and chunks as feedtool's (#1378),
   4. with --hf-python: the BF16 package against transformers (hf_logits.py: token ids and logits),
 and prints a markdown table plus a JSON summary (<work>/<model>.json).
 
@@ -119,10 +120,14 @@ def main():
     parser.add_argument("--prefix", help="PplBench / hf_logits --prefix: every context starts with this chat turn (special tokens parsed) and the text "
                         "is the model's reply (#1375: the large Gemma 4 instruction models are out of distribution on raw text); llama-perplexity "
                         "cannot, so it is skipped and llama.cpp's files are judged in PplBench only")
+    parser.add_argument("--calibration-text", default=os.path.join(ROOT, "tools", "model-feed", "calibration", "wikitext-2-train-600k.txt"),
+                        help="calibration text of variants with \"calibrate\" (feedtool build --calibration-text and llama-imatrix -f)")
+    parser.add_argument("--calibration-chunks", type=int, default=128, help="at most this many 512-token chunks of it (both sides)")
+    parser.add_argument("--calibration-device", help="feedtool build --calibration-device (default: its auto)")
     parser.add_argument("--keep", action="store_true", help="keep dumps, GGUFs and packages")
     args = parser.parse_args()
 
-    for name in ("work", "text", "models", "overlay", "packages", "reference", "hf", "llama"):
+    for name in ("work", "text", "models", "overlay", "packages", "reference", "hf", "llama", "calibration_text"):
         if getattr(args, name):
             setattr(args, name, os.path.abspath(os.path.expanduser(getattr(args, name))))
     work = args.work
@@ -152,6 +157,10 @@ def main():
             command = feedtool + ["build", "--models", args.models, "--model", f"{args.model}:{variant['id']}", "--work-dir", work, "--keep-source"]
             if args.overlay:
                 command += ["--overlay", args.overlay]
+            if variant.get("calibrate"):
+                command += ["--calibration-text", args.calibration_text, "--calibration-chunks", str(args.calibration_chunks)]
+                if args.calibration_device:
+                    command += ["--calibration-device", args.calibration_device]
             run(command, log=os.path.join(work, f"build-{variant['id']}.log"), cwd=ROOT)
             packages[variant["id"]] = max(glob.glob(os.path.join(work, "staging", f"{args.model}.{variant['id']}-*", "*.slm")), key=os.path.getmtime)
         stored = glob.glob(os.path.join(work, "store", *source["repository"].split("/"), "*", "model.slm"))
@@ -200,9 +209,17 @@ def main():
             figures["llamaInSharplight"]["bf16"] = bench(base_gguf, "llama-bf16") | compare("bf16", "llama-bf16", vocab)
             if not args.keep:
                 os.remove(os.path.join(work, "llama-bf16.f16"))
+        imatrix = None
+        if any(v.get("calibrate") for v in quantized):
+            # The same text, chunk size and chunk count as feedtool's calibration (FeedCalibration: 512-token chunks, BOS first where the
+            # tokenizer adds one, as llama-imatrix cuts them); written once and used by every calibrated variant.
+            imatrix = os.path.join(work, "llama-imatrix.gguf")
+            run([os.path.join(bin_dir, "llama-imatrix"), "-m", base_gguf, "-f", args.calibration_text, "-c", "512", "--chunks", str(args.calibration_chunks),
+                 "-o", imatrix], log=os.path.join(work, "llama-imatrix.log"))
         for variant in quantized:
             gguf = os.path.join(work, f"llama-{variant['id']}.gguf")
-            run([os.path.join(bin_dir, "llama-quantize"), base_gguf, gguf, variant["quantize"]], log=os.path.join(work, f"llama-quantize-{variant['id']}.log"))
+            run([os.path.join(bin_dir, "llama-quantize")] + (["--imatrix", imatrix] if variant.get("calibrate") else []) + [base_gguf, gguf, variant["quantize"]],
+                log=os.path.join(work, f"llama-quantize-{variant['id']}.log"))
             if llama_ppl:
                 figures["llama"][variant["id"]] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", gguf] + common + ["--kl-divergence"],
                                                                 log=os.path.join(work, f"llama-ppl-{variant['id']}.log")))

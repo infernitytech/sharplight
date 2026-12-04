@@ -65,6 +65,18 @@ internal sealed class TransducerNetwork : IDisposable
         Predict(start);
     }
 
+    /// <summary>A copy of the prediction network's state (recurrent state and prediction), for <see cref="Restore"/>.</summary>
+    public float[] Snapshot() => [.. _hidden, .. _cell, .. _prediction];
+
+    /// <summary>Returns the prediction network to a state <see cref="Snapshot"/> took.</summary>
+    /// <param name="snapshot">The snapshot.</param>
+    public void Restore(float[] snapshot)
+    {
+        snapshot.AsSpan(0, _hidden.Length).CopyTo(_hidden);
+        snapshot.AsSpan(_hidden.Length, _cell.Length).CopyTo(_cell);
+        snapshot.AsSpan(_hidden.Length + _cell.Length, _prediction.Length).CopyTo(_prediction);
+    }
+
     /// <summary>Advances the prediction network by an emitted token.</summary>
     /// <param name="token">The token.</param>
     public void Predict(int token)

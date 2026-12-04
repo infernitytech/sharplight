@@ -70,7 +70,7 @@ public sealed class SpeechRealModelTests
     public async Task TranscribePage_RunsTheOtherSpeechFamilies_ThroughTheSameTaskClient(string name, string expected)
     {
         string path = Path.Combine(s_home, "models/hf", name);
-        Assert.SkipUnless(Directory.Exists(path) && File.Exists(s_jfk), $"{name} and jfk.wav not found");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(path) && File.Exists(s_jfk), $"{name} (weights) and jfk.wav not found");
         using var fakes = new TestServices();
         using var runtime = new EngineModelRuntime(EngineServices.From(TestHost.Services), () => new ResidencySettings());
         Assert.SkipWhen(runtime.Devices.Count == 0, "no compute device");

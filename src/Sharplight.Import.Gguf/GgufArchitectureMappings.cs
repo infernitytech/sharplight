@@ -33,6 +33,7 @@ internal static class GgufArchitectureMappings
         Register(table, new WavTokenizerGgufMapping());
         Register(table, new WhisperGgufMapping());
         Register(table, new ParakeetGgufMapping());
+        Register(table, new NemoAsrGgufMapping());
         Register(table, new Qwen3AsrGgufMapping());
         Register(table, new CanaryGgufMapping());
         Register(table, new PocketTtsGgufMapping());
