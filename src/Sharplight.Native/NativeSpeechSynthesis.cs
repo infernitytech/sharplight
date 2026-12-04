@@ -16,11 +16,27 @@ internal static unsafe class NativeSpeechSynthesis
     {
         if (onAudio == null)
         {
-            var whole = synthesizer.SynthesizeAsync(text, options, cancellationToken).GetAwaiter().GetResult();
+            using var whole = synthesizer.SynthesizeAsync(text, options, cancellationToken).GetAwaiter().GetResult();
             return NativeTaskResults.Speech(whole.Audio, whole.Voice, Stopwatch.GetElapsedTime(started));
         }
 
         var pieces = new List<AudioBuffer>();
+        try
+        {
+            return Stream(synthesizer, text, options, onAudio, userData, started, pieces, cancellationToken);
+        }
+        finally
+        {
+            foreach (var piece in pieces)
+            {
+                piece.Dispose();
+            }
+        }
+    }
+
+    private static NativeSpeechResult* Stream(ISpeechSynthesizer synthesizer, string text, SpeechSynthesisOptions options,
+        delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData, long started, List<AudioBuffer> pieces, CancellationToken cancellationToken)
+    {
         double startMs = 0;
         var stream = synthesizer.SynthesizeStreamingAsync(text, options, cancellationToken).GetAsyncEnumerator(cancellationToken);
         try
@@ -30,6 +46,7 @@ internal static unsafe class NativeSpeechSynthesis
                 var piece = stream.Current;
                 if (piece.FrameCount == 0)
                 {
+                    piece.Dispose();
                     continue;
                 }
 
@@ -44,7 +61,8 @@ internal static unsafe class NativeSpeechSynthesis
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return NativeTaskResults.Speech(Concatenate(pieces, synthesizer.SampleRate), voice: null, Stopwatch.GetElapsedTime(started));
+        using var all = Concatenate(pieces, synthesizer.SampleRate);
+        return NativeTaskResults.Speech(all, voice: null, Stopwatch.GetElapsedTime(started));
     }
 
     /// <summary>Calls the host with one piece; the samples are pinned for the call.</summary>
@@ -80,17 +98,30 @@ internal static unsafe class NativeSpeechSynthesis
         }
 
         var first = pieces[0];
-        var converted = pieces.Select(piece => piece.SampleRate == first.SampleRate && piece.Channels == first.Channels
-            ? piece
-            : piece.ConvertTo(first.SampleRate, first.Channels)).ToList();
-        var samples = new float[converted.Sum(piece => piece.Samples.Length)];
-        int at = 0;
-        foreach (var piece in converted)
+        var converted = new List<AudioBuffer>(pieces.Count);
+        try
         {
-            piece.Samples.Span.CopyTo(samples.AsSpan(at));
-            at += piece.Samples.Length;
-        }
+            foreach (var piece in pieces)
+            {
+                converted.Add(piece.ConvertTo(first.SampleRate, first.Channels));
+            }
 
-        return new AudioBuffer(samples, first.SampleRate, first.Channels);
+            var samples = new float[converted.Sum(piece => piece.Samples.Length)];
+            int at = 0;
+            foreach (var piece in converted)
+            {
+                piece.Samples.Span.CopyTo(samples.AsSpan(at));
+                at += piece.Samples.Length;
+            }
+
+            return new AudioBuffer(samples, first.SampleRate, first.Channels);
+        }
+        finally
+        {
+            foreach (var piece in converted)
+            {
+                piece.Dispose();
+            }
+        }
     }
 }

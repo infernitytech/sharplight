@@ -164,7 +164,7 @@ internal sealed class SmokeRunner
     {
         using var lease = await _model!.AcquireClientAsync<ISpeechRecognizer>(cancellationToken);
         var recognizer = lease.Client;
-        var audio = _audio!.SampleRate == recognizer.SampleRate ? _audio : _audio.Resample(recognizer.SampleRate);
+        using var audio = _audio!.Resample(recognizer.SampleRate);
         var transcription = await recognizer.TranscribeAsync(audio, null, cancellationToken);
         // The WAV is a synthetic buzz, not speech: the text is whatever the model makes of it. What counts is that the whole pipeline ran.
         return $"transcribed {audio.Samples.Length / audio.Channels} frames at {recognizer.SampleRate} Hz into {transcription.Segments.Count} segment(s), {transcription.Text.Trim().Length} characters";

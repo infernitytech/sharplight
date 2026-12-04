@@ -121,6 +121,8 @@ internal static class VoiceApi
             recording = ServerAudioFiles.Decode(http, buffer);
         }
 
+        using var owned = recording;
+
         VoiceProfile profile;
         if (await HostTaskModels.TryAcquireVoiceClonerAsync(http, model) is { } cloner)
         {
