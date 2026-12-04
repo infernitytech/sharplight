@@ -250,8 +250,9 @@ public class TranslationTests
         var g = def.Graph("main");
         var conv = Assert.Single(g.Nodes);
         Assert.Equal("Conv", conv.Op.Name);
-        Assert.Equal(3, conv.Inputs.Length);   // weight + folded bias
-        Assert.Contains(def.Weights.Keys, k => k.EndsWith(".bnfold"));   // derived conv weight
+        Assert.Equal(3, conv.Inputs.Length);   // weight + folded bias (the Core optimizer's BatchNormFolding)
+        Assert.Equal(ValueKind.Weight, conv.Inputs[1].Kind);   // derived conv weight, referenced by the graph only
+        Assert.DoesNotContain(conv.Inputs[1].Name, def.Weights.Keys);
         // bias' = beta - mean * scale/sqrt(var)
         var f = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(conv.Inputs[2].ConstantData!).ToArray();
         Assert.Equal([0f, 1f, -1.5f, -1f], f, new FloatCmp());

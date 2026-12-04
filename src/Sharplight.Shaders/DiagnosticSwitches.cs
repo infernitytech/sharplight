@@ -404,6 +404,12 @@ internal static class DiagnosticSwitches
     /// <summary>False keeps the 32-value block formats off the integer-dot matvec.</summary>
     public static bool IntDotBlockFormats { get; } = IsNotZero("SHARPLIGHT_MMVQ_BLOCK");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_Y8=0</c>: the single-row dual gate / up int-dot matvec stores only the f32 products, and the next int-dot matvec
+    /// quantizes them to q8_1 itself (instead of reading the q8_1 row the matvec's last workgroup per 32-value block writes, #1173).
+    /// </summary>
+    public static bool IntDotQ8Copy { get; } = IsNotZero("SHARPLIGHT_MMVQ_Y8");
+
     /// <summary>False keeps the grid formats (IQ2 / IQ3) of routed experts off the integer-dot expert matvec (<c>SHARPLIGHT_MMVQ_GRID=0</c>).</summary>
     public static bool IntDotGridFormats { get; } = IsNotZero("SHARPLIGHT_MMVQ_GRID");
 
@@ -1858,6 +1864,12 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_ATTN_STAGES=n</c>: stages of the key / value ring of the hand-written prefill attention, or null for the default.</summary>
     public static int? NativeAttentionStages { get; } = ReadInt("SHARPLIGHT_ATTN_STAGES");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_PV16=n</c>: the hand-written prefill attention sums P · V in f16 chunks of n 16-key steps (<c>FN_PV16</c>, #1548),
+    /// <c>=0</c> in f32; null for the default (2 on devices with <c>half_rate_f32_accumulation</c> unless the precision is Full, else 0).
+    /// </summary>
+    public static int? NativeAttentionHalfPv { get; } = ReadInt("SHARPLIGHT_ATTN_PV16");
 
     /// <summary><c>SHARPLIGHT_ATTN_MR=n</c>: 16-row query fragments per warp (1 or 2) of the hand-written prefill attention, or null for the default.</summary>
     public static int? NativeAttentionFragments { get; } = ReadInt("SHARPLIGHT_ATTN_MR");

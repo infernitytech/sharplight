@@ -7,7 +7,9 @@ namespace Sharplight.Graph.Optimization;
 /// <c>Scale(p)</c> without bias, with c a one-element constant and p an f32 product read by nothing else, becomes the product with
 /// its <c>alpha</c> multiplied by the scale (attention scores <c>Q·Kᵀ / √d</c>: one pass over the scores fewer, and the form
 /// <see cref="AttentionFusion"/> matches). The product applies the scale to its accumulated sums, so the result matches the separate
-/// multiplication within f32 rounding. The unscaled product is left to <see cref="DeadNodeElimination"/>.
+/// multiplication within f32 rounding. A scale applied to an operand before the product (the query scaled before <c>Q·Kᵀ</c>, or √ of the
+/// scale on each of Q and K, also before the head split's reshape and permutation) is folded the same way. The unscaled product is left
+/// to <see cref="DeadNodeElimination"/>.
 /// </summary>
 internal sealed class ScaleFolding : IGraphPass
 {
@@ -22,6 +24,14 @@ internal sealed class ScaleFolding : IGraphPass
     {
         var uses = new ValueUses(graph);
         var rewriter = new GraphRewriter(graph);
+        foreach (var bmm in graph.Nodes)
+        {
+            if (bmm.Op.Name == "BatchMatMul" && bmm.Writes.Length == 0)
+            {
+                FoldOperandScales(bmm, uses, rewriter);
+            }
+        }
+
         var folded = new HashSet<Node>();
         foreach (var n in graph.Nodes)
         {
@@ -32,20 +42,63 @@ internal sealed class ScaleFolding : IGraphPass
                 continue;
             }
 
-            var a = bmm.Attributes;
+            var (op, a) = rewriter.OpOf(bmm);
             float alpha = (float)(a.Get("alpha", 1f) * scale);
             if (!float.IsFinite(alpha) || alpha == 0)
             {
                 continue;
             }
 
-            if (rewriter.TryRewrite(n, bmm.Op, a.With("alpha", alpha), bmm.Inputs))
+            if (rewriter.TryRewrite(n, op, a.With("alpha", alpha), rewriter.InputsOf(bmm)))
             {
                 folded.Add(bmm);
             }
         }
 
         return rewriter.Build();
+    }
+
+    /// <summary>
+    /// Folds scales applied to the operands of <paramref name="bmm"/> before the product (<c>(Q · c) · Kᵀ</c>, or <c>√c</c> on each of Q
+    /// and K) into its alpha. The scaled value may reach the product through reshapes and permutations (the head split); it and every view
+    /// on the way must be read by its next node alone, and the scale must keep the operand's shape. The views then read the unscaled value.
+    /// </summary>
+    private static void FoldOperandScales(Node bmm, ValueUses uses, GraphRewriter rewriter)
+    {
+        double factor = 1;
+        var substitutions = new List<(Value Scaled, Value Unscaled)>();
+        for (int side = 0; side < 2 && bmm.Inputs[0] != bmm.Inputs[1]; side++)
+        {
+            var v = bmm.Inputs[side];
+            var reader = bmm;
+            for (int depth = 0; depth < 4 && v.Producer is { Op.Name: "Reshape" or "Permute" } view && uses.OnlyReadBy(v, reader); depth++)
+            {
+                reader = view;
+                v = view.Inputs[0];
+            }
+
+            if (v.Producer is not { } scaling || scaling.Writes.Length > 0 || ScaleOf(scaling) is not ({ } unscaled, double scale)
+                || !uses.OnlyReadBy(v, reader) || v.Type != DataType.F32 || !unscaled.Shape.Equals(v.Shape) || !double.IsFinite(scale) || scale == 0
+                || !rewriter.CanSubstitute(v, rewriter.Resolve(unscaled)))
+            {
+                continue;
+            }
+
+            factor *= scale;
+            substitutions.Add((v, unscaled));
+        }
+
+        var (op, a) = rewriter.OpOf(bmm);
+        float alpha = (float)(a.Get("alpha", 1f) * factor);
+        if (substitutions.Count == 0 || !float.IsFinite(alpha) || alpha == 0 || !rewriter.TryRewrite(bmm, op, a.With("alpha", alpha), rewriter.InputsOf(bmm)))
+        {
+            return;
+        }
+
+        foreach (var (scaled, unscaled) in substitutions)
+        {
+            rewriter.Substitute(scaled, unscaled);
+        }
     }
 
     /// <summary>The scaled operand and the scale of a scaling node, or <see langword="null"/>.</summary>

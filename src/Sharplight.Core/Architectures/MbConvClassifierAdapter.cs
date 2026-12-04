@@ -12,14 +12,14 @@ namespace Sharplight.Architectures;
 /// Mobile inverted-bottleneck image classifiers (canonical arch <c>mbconvnet</c>: MobileNetV3 and EfficientNet / EfficientNetV2 as published in timm): a strided 3x3 stem, a list of blocks
 /// (<c>ir</c> inverted residual: 1x1 expansion, depthwise convolution, optional squeeze-excitation, 1x1 projection; <c>ds</c> depthwise separable; <c>er</c> fused / edge residual: k x k expansion
 /// convolution, optional squeeze-excitation, 1x1 projection; <c>cn</c> a single k x k convolution) with a residual connection where the stride is 1 and the widths agree, a 1x1 head convolution, global
-/// average pooling and a linear classifier. Batch norms are folded into the convolutions. Builds <see cref="WellKnown.ImageEncodeGraph"/> over the processed image as one row of <c>3 · size²</c>
+/// average pooling and a linear classifier. Every convolution carries its batch norm (<see cref="ConvNormalization"/>). Builds <see cref="WellKnown.ImageEncodeGraph"/> over the processed image as one row of <c>3 · size²</c>
 /// channel-major values and describes the model as <see cref="ModelKinds.ImageClassification"/>.
 /// </summary>
 /// <remarks>
 /// Hyper-parameters (<c>mbconvnet.*</c>): <c>image_size</c>; <c>blocks</c> (comma separated <c>kind:stride:activation[:skip]</c> entries, activations <c>relu</c>, <c>hswish</c>, <c>silu</c>; <c>skip</c> forces
 /// the residual of a <c>cn</c> block); <c>same_padding</c> (TensorFlow "same" padding of the spatial convolutions); <c>se_activation</c>, <c>se_gate</c> (<c>sigmoid</c> or <c>hsigmoid</c>);
 /// <c>stem_activation</c>, <c>head_activation</c>; <c>head_pool_first</c> (MobileNetV3 pools before the head convolution); the canonical keys <see cref="CanonicalKeys.ClassifierLabels"/> (optional) and
-/// <see cref="CanonicalKeys.ImageProcessor"/>. Weights: <c>stem.*</c>, <c>blocks.{i}.{exp,dw,proj}.{weight, bias}</c> (convolutions with the batch norm folded),
+/// <see cref="CanonicalKeys.ImageProcessor"/>. Weights: <c>stem.*</c>, <c>blocks.{i}.{exp,dw,proj}</c> (convolutions with their batch norm),
 /// <c>blocks.{i}.se.{reduce,expand}.{weight [out, in], bias}</c>, <c>head.conv.{weight, bias}</c>, <c>classifier.{weight, bias}</c>.
 /// </remarks>
 internal sealed class MbConvClassifierAdapter : IModelAdapter
@@ -187,8 +187,7 @@ internal sealed class MbConvClassifierAdapter : IModelAdapter
         long h = x.Shape[2].Fixed;
         long wd = x.Shape[3].Fixed;
         long[] pads = k == 1 ? [0, 0, 0, 0] : same ? [Before(h, k, stride), Before(wd, k, stride), After(h, k, stride), After(wd, k, stride)] : [k / 2, k / 2, k / 2, k / 2];
-        return b.Emit1("Conv", [x, w, b.Weight(name + ".bias")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", pads), ("groups", x.Shape[1].Fixed / w.Shape[1].Fixed)));
+        return ConvNormalization.Conv(b, x, name, Attributes.From(("strides", new long[] { stride, stride }), ("pads", pads), ("groups", x.Shape[1].Fixed / w.Shape[1].Fixed)));
     }
 
     private static long Total(long size, int k, int stride) => Math.Max(((((size + stride - 1) / stride) - 1) * stride) + k - size, 0);

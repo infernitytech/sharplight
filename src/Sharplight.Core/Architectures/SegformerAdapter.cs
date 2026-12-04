@@ -18,7 +18,7 @@ namespace Sharplight.Architectures;
 /// (comma-separated per stage), <c>mlp_ratio</c> (per stage list), <c>decoder_hidden_size</c>, <c>norm_eps</c>, <c>mlp.activation</c>; canonical keys
 /// <see cref="CanonicalKeys.ClassifierLabels"/> and <see cref="CanonicalKeys.ImageProcessor"/>. Weights: <c>stages.{i}.embed</c> (convolution), <c>stages.{i}.embed_norm</c>,
 /// <c>stages.{i}.blocks.{j}.{norm1, attn.q, attn.k, attn.v, attn.o, attn.sr (convolution, absent when the ratio is 1), attn.sr_norm, norm2, mlp.up, mlp.dw (depthwise convolution),
-/// mlp.down}</c>, <c>stages.{i}.norm</c>, <c>decode.proj.{i}</c>, <c>decode.fuse</c> (convolution with the batch norm folded in), <c>decode.classifier</c> (convolution).
+/// mlp.down}</c>, <c>stages.{i}.norm</c>, <c>decode.proj.{i}</c>, <c>decode.fuse</c> (convolution with its batch norm, <see cref="ConvNormalization"/>), <c>decode.classifier</c> (convolution).
 /// </remarks>
 internal sealed class SegformerAdapter : IModelAdapter
 {
@@ -166,7 +166,6 @@ internal sealed class SegformerAdapter : IModelAdapter
 
     private static Value Conv(GraphBuilder b, Value x, string name, int stride, int pad, int groups)
     {
-        var inputs = b.HasWeight(name + ".bias") ? new[] { x, b.Weight(name + ".weight"), b.Weight(name + ".bias") } : [x, b.Weight(name + ".weight")];
-        return b.Emit1("Conv", inputs, Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
+        return ConvNormalization.Conv(b, x, name, Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
     }
 }
