@@ -21,7 +21,7 @@ Lossless block-scaled FP8 for per-channel checkpoints (#1339, benchmarks §403):
   its mantissa. Qwen3.8-27B-NVFP4 wikitext-2 PPL 6.3432 → 6.2849 on the RTX 5090 (+0.82 % → −0.10 % against `SHARPLIGHT_FP8_BLOCK_SCALED=0`),
   prefill unchanged; 128 x 128 block checkpoints (Qwen3-8B-FP8) are bit-identical.
 
-Group-128 int4 weights (GPTQ / AWQ g128, `q4z_g128`) on the raw ring of CUDA's int8 MMA GEMM (#1345, benchmarks §406): their prompt
+Group-128 int4 weights (GPTQ / AWQ g128, `q4z_g128`) on the raw ring of CUDA's int8 MMA GEMM (#1345, docs/benchmarks.md#issue-1345): their prompt
   matmuls are 7-18 % faster at 2,048 rows on the RTX 4090, level with group 32 and Q4_K, with bit-identical output.
   `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0` keeps the staged form.
 

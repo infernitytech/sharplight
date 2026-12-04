@@ -39854,7 +39854,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 | Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |
 | Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
 | Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
-| CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | #1345 (§406: raw ring, level with Q4Z_G32 / Q4_K on the RTX 4090) |
+| CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | [#1345](#issue-1345) (raw ring, level with Q4Z_G32 / Q4_K on the RTX 4090) |
 | Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (§404: 45.5 → 34.5 ms after #1317's pruning; the x split, 6.85 ms, is #1352) |
 | Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |
 | AQLM prompts 0.86x (CUDA) / 0.81x (Vulkan) of dense: the panel decode | §382 | #1321 (backlog) |
@@ -40071,7 +40071,9 @@ bench/results/s1275/vs_vllm.sh                                     # s234_gate.s
 bench/results/s1275/bisect.sh                                      # git bisect run script (PPL at 1,024-row steps; run in a worktree)
 ```
 
-## 406. Q4Z_G128 (GPTQ / AWQ group 128) on the raw ring of the int8 MMA GEMM (#1345, #1330 follow-up of §399): the five 16-byte chunks around each 4-byte aligned 68-byte block, read at the block's offset — 2,048-row prompt GEMMs 10-18 % faster than the staged form and level with Q4Z_G32 / Q4_K (within 2 %), bit-identical (RTX 4090, CUDA) (2026-12-04)
+<a id="issue-1345"></a>
+
+## #1345: Q4Z_G128 (GPTQ / AWQ group 128) on the raw ring of the int8 MMA GEMM (#1345, #1330 follow-up of §399): the five 16-byte chunks around each 4-byte aligned 68-byte block, read at the block's offset — 2,048-row prompt GEMMs 10-18 % faster than the staged form and level with Q4Z_G32 / Q4_K (within 2 %), bit-identical (RTX 4090, CUDA) (2026-12-04)
 
 §399 put Q4Z_G128 on `gemm_mmq_native` in its staged form: a group-128 block `{f16 d; f16 z; u8 qs[64]}` is 68 bytes, so blocks are
 4-byte and rows (K % 256 == 0: multiples of 136 bytes) 8-byte aligned, and the raw ring's 16-byte `cp.async` could not take a block as
