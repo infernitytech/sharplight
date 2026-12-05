@@ -1753,6 +1753,18 @@ internal static class DiagnosticSwitches
     public static bool NativeF16MmaAdd { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_MMA_ADD") is true;
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MMA_ADD=1</c> (measurement): the FP4 GEMM (<c>gemm_fp4_native.cu</c> <c>F4_KADD</c>) adds each block-scaled
+    /// MMA's sums to its f32 accumulators (round to nearest) instead of accumulating the whole K in the tensor cores (#1361).
+    /// </summary>
+    public static bool NativeFp4MmaAdd { get; } = ReadBool("SHARPLIGHT_NATIVE_FP4_MMA_ADD") is true;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_MMA_ADD=1</c> (measurement): the block-scaled FP8 GEMM (<c>gemm_fp8_tma.cu</c> with <c>F8N_BLOCK_SCALED</c>,
+    /// <c>F8N_KADD</c>) adds each MMA's sums to its f32 accumulators instead of accumulating the whole K in the tensor cores (#1361).
+    /// </summary>
+    public static bool Fp8MmaAdd { get; } = ReadBool("SHARPLIGHT_FP8_MMA_ADD") is true;
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS=n</c>: fewest rows the hand-written K-quant decode GEMM serves, or null for the default (the first batch past
     /// the matvec: 9, and on CUDA C++ 5 where the int-dot matvec stops at 4 rows, #599). Above 5 it keeps the skinny GEMM at 5-8 rows.
     /// </summary>
