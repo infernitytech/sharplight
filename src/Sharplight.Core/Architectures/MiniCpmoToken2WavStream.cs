@@ -29,6 +29,12 @@ internal sealed class MiniCpmoToken2WavStream
     private readonly int[] _blockRows;
     private readonly float[]?[] _blockConv;
     private bool _released;
+    // Device-resident flow caches (#1575): the rows of one evaluation's region, the first row of the cache in it, the most frames a chunk may have and
+    // the cache's first row after the running chunk (DeviceChunk).
+    private int _regionRows;
+    private int _deviceStart;
+    private int _deviceMaxFrames;
+    private int _pendingStart = -1;
 
     /// <summary>Starts a stream at a voice's prompt cache.</summary>
     /// <param name="voice">The voice.</param>
@@ -52,6 +58,15 @@ internal sealed class MiniCpmoToken2WavStream
         _blockRows = new int[2 * steps * blocks];
         _blockConv = new float[]?[2 * steps * blocks];
     }
+
+    /// <summary>The voice's prompt cache.</summary>
+    public MiniCpmoToken2WavVoice Voice => _voice;
+
+    /// <summary>
+    /// Whether the flow's caches live in the device states of <see cref="MiniCpmoToken2WavFlowGraph"/> (#1575) instead of this stream's buffers: the
+    /// stream then only tracks where the cache sits in each region (<see cref="DeviceChunk"/>).
+    /// </summary>
+    public bool DeviceFlow { get; private set; }
 
     /// <summary>The voice's x-vector.</summary>
     public float[] Speaker => _voice.Speaker;
@@ -104,6 +119,11 @@ internal sealed class MiniCpmoToken2WavStream
     {
         int index = Index(batch, step, block);
         ObjectDisposedException.ThrowIf(_released, this);
+        if (DeviceFlow)
+        {
+            throw new InvalidOperationException("The stream's flow caches live on the device.");
+        }
+
         if (_blockKv[index] == 0)
         {
             int rows = _voice.PromptFrames;
@@ -187,6 +207,82 @@ internal sealed class MiniCpmoToken2WavStream
         return kv[..(frames * RowWidth)];
     }
 
+    /// <summary>Switches the stream to device-resident flow caches whose prompt cache was loaded at the end of each region (rows R − P … R − 1).</summary>
+    /// <param name="regionRows">The rows R of one evaluation's region.</param>
+    /// <param name="maxFrames">The most frames a chunk may have (the cache keeps that many rows of room in front).</param>
+    public void UseDeviceFlow(int regionRows, int maxFrames)
+    {
+        if (Chunks > 0 || _blockKv.Any(p => p != 0))
+        {
+            throw new InvalidOperationException("The stream already holds its flow caches on the host.");
+        }
+
+        if (regionRows < maxFrames + maxFrames + _voice.PromptFrames + HistoryFrames)
+        {
+            throw new ArgumentOutOfRangeException(nameof(regionRows), $"A region of {regionRows} rows has no room for chunks of {maxFrames} frames after {_voice.PromptFrames} prompt frames.");
+        }
+
+        DeviceFlow = true;
+        _regionRows = regionRows;
+        _deviceMaxFrames = maxFrames;
+        _deviceStart = regionRows - _voice.PromptFrames;
+    }
+
+    /// <summary>
+    /// Where a chunk of <paramref name="frames"/> rows goes in each region of the device caches and which rows stay afterwards (the same trim as the host
+    /// caches': the first P rows and the last <see cref="HistoryFrames"/> once the cache exceeds P + <see cref="HistoryFrames"/>). Region-relative rows;
+    /// the unconditional region adds <c>R</c>. <see cref="CompleteChunk"/> then moves the cache's start.
+    /// </summary>
+    /// <param name="frames">The chunk's frames.</param>
+    /// <param name="last">Whether it is the last chunk (nothing needs to stay).</param>
+    /// <returns>The chunk's first row (its keys are attended with the C cached rows after it), the rows to keep in order and their new first row.</returns>
+    public (int Start, int[] Keep, int KeepTo) DeviceChunk(int frames, bool last)
+    {
+        if (!DeviceFlow)
+        {
+            throw new InvalidOperationException("The stream keeps its flow caches on the host.");
+        }
+
+        if (frames <= 0 || frames > _deviceMaxFrames)
+        {
+            throw new ArgumentOutOfRangeException(nameof(frames), $"A chunk of the device flow has 1 to {_deviceMaxFrames} frames, got {frames}.");
+        }
+
+        int start = _deviceStart - frames;
+        int rows = frames + EstimatorFrames;
+        int prompt = _voice.PromptFrames;
+        int kept = prompt + HistoryFrames;
+        _pendingStart = start;
+        if (last)
+        {
+            // Nothing stays: rewrite one row with itself.
+            return (start, [start], start);
+        }
+
+        if (rows <= kept)
+        {
+            if (start >= _deviceMaxFrames)
+            {
+                return (start, [start], start);
+            }
+
+            // Too close to the region's start for the next chunk: the whole cache moves to the region's end.
+            _pendingStart = _regionRows - rows;
+            return (start, Range(start, rows), _pendingStart);
+        }
+
+        if (start >= _deviceMaxFrames)
+        {
+            // The first P rows stay where they are, the last HistoryFrames move behind them.
+            return (start, Range(start + rows - HistoryFrames, HistoryFrames), start + prompt);
+        }
+
+        _pendingStart = _regionRows - kept;
+        return (start, [.. Range(start, prompt), .. Range(start + rows - HistoryFrames, HistoryFrames)], _pendingStart);
+
+        static int[] Range(int from, int count) => [.. Enumerable.Range(from, count)];
+    }
+
     /// <summary>Appends a chunk's conformer rows after the cached ones and replaces the convolution rows.</summary>
     /// <param name="tokens">The chunk's tokens (T).</param>
     /// <param name="lookahead">The next pre-lookahead cache [2, 512].</param>
@@ -218,7 +314,13 @@ internal sealed class MiniCpmoToken2WavStream
 
         EstimatorFrames += frames;
         int prompt = _voice.PromptFrames;
-        if (EstimatorFrames > prompt + HistoryFrames)
+        if (DeviceFlow)
+        {
+            _deviceStart = _pendingStart >= 0 ? _pendingStart : throw new InvalidOperationException("No device chunk was laid out (DeviceChunk).");
+            _pendingStart = -1;
+            EstimatorFrames = Math.Min(EstimatorFrames, prompt + HistoryFrames);
+        }
+        else if (EstimatorFrames > prompt + HistoryFrames)
         {
             for (int i = 0; i < _blockKv.Length; i++)
             {

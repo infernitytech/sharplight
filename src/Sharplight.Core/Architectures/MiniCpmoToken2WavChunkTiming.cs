@@ -23,6 +23,8 @@ internal sealed class MiniCpmoToken2WavChunkTiming
         Encoder,
         /// <summary>The flow's estimator (a conditional and an unconditional pass per Euler step).</summary>
         Estimator,
+        /// <summary>The whole flow as one run over device-resident caches (#1575, <see cref="MiniCpmoToken2WavFlowGraph"/>).</summary>
+        Flow,
         /// <summary>HiFT's F0 graph.</summary>
         F0,
         /// <summary>HiFT's vocoder.</summary>
@@ -36,8 +38,8 @@ internal sealed class MiniCpmoToken2WavChunkTiming
     }
 
     private static readonly long s_start = Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
-    private readonly (long Ticks, int Runs, double GpuMs, double WaitMs, double MaxQueuedMs, int Queued)[] _parts = new (long, int, double, double, double, int)[7];
-    private readonly int[] _segments = new int[7];
+    private readonly (long Ticks, int Runs, double GpuMs, double WaitMs, double MaxQueuedMs, int Queued)[] _parts = new (long, int, double, double, double, int)[8];
+    private readonly int[] _segments = new int[8];
     private readonly long _started = Stopwatch.GetTimestamp();
     private readonly double _uptimeMs = (DateTime.UtcNow.Ticks - s_start) / (double)System.TimeSpan.TicksPerMillisecond;
 

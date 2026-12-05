@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// takes a voice from a recording (<see cref="MiniCpmoToken2WavCloning"/>) and <see cref="EncodeAsync"/> gives a recording's speech tokens; the GGUF set
 /// alone holds neither. One chunk runs at a time; streams are independent.
 /// </summary>
-internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudioCodec
+internal sealed partial class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudioCodec
 {
     /// <summary>The name of the built-in voice.</summary>
     public const string DefaultVoice = "default";
@@ -480,8 +480,9 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         ArgumentNullException.ThrowIfNull(voice);
         ObjectDisposedException.ThrowIf(_disposed, this);
         var stream = OpenStream(voice);
-        // The voice's flow caches are read while the first chunk's tokens are produced, not in the first chunk (#1566).
-        var prefetch = Task.Run(() => stream.Prefetch((2 * ChunkTokens) + MiniCpmoToken2WavStream.HistoryFrames, cancellationToken), cancellationToken);
+        // The voice's flow caches are loaded while the first chunk's tokens are produced, not in the first chunk (#1566): into the device caches when
+        // the stream gets them (#1575), else into the stream's buffers.
+        var prefetch = Task.Run(() => PrepareStream(stream, cancellationToken), cancellationToken);
         try
         {
             var buffer = new List<int>();
@@ -509,6 +510,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         {
             // The flow caches' ~390 MB go back at once, after the prefetch stopped writing into them (it stops between blocks when cancelled).
             await prefetch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ReleaseDeviceFlow(stream);
             stream.ReleaseBuffers();
         }
     }
@@ -609,6 +611,13 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         if (x.Length != mu.Length)
         {
             throw new ArgumentException($"The flow noise has {x.Length} values, {mu.Length} are needed.", nameof(noise));
+        }
+
+        if (stream.DeviceFlow)
+        {
+            var mel = FlowChunk(stream, x, mu, speaker, last, cancellationToken);
+            stream.CompleteChunk(mel.Length / MiniCpmoToken2WavGraphs.MelBins, last);
+            return mel;
         }
 
         x = (float[])x.Clone();
@@ -892,6 +901,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         _disposed = true;
         _encoder?.Dispose();
         _estimator?.Dispose();
+        DisposeDeviceFlow();
         _f0?.Dispose();
         _vocoder?.Dispose();
         _cloning?.Dispose();
