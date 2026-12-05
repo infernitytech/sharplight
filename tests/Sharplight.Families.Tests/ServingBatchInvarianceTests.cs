@@ -24,7 +24,7 @@ namespace Sharplight.Families.Tests;
 /// and above the SM count) contracted the sum of squares differently (0.44): now bit-identical; the 40-sequence case runs every prompt in one
 /// 2,040-row step and 40 decode rows. Qwen3.5-0.8B's narrow projections split K for every row count (#1471); its 16- and 40-sequence prompt
 /// steps (432 / 2,040 rows) sum the split's slices inside one gemm_cm2 workgroup (#1484), slot 0's prompt alone and the decode rows through
-/// the split-K launch and its reduction. Skips when the checkpoint is absent.
+/// the split-K launch and its reduction. Skips when the checkpoint is absent and under SHARPLIGHT_TEST_PROVIDER=vulkan (CUDA-only option).
 /// </summary>
 public class ServingBatchInvarianceTests(ITestOutputHelper output)
 {
@@ -64,9 +64,11 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
             Assert.Skip($"{checkpoint} not present");
         }
 
-        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == VulkanProvider.ProviderName
-            ? new VulkanProvider()
-            : new CudaProvider();
+        // The option is CUDA-only (LlmLoadOptions.BatchInvariant): other providers keep the per-step forms, so the nightly Vulkan run
+        // (SHARPLIGHT_TEST_PROVIDER=vulkan) has nothing to check here (#1669: RTX 4090 Vulkan prompt 0.3-0.86, decode up to 1.31 apart).
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == VulkanProvider.ProviderName,
+            "batch-invariant serving is CUDA-only");
+        var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
         var devices = provider.GetDevices();
         var info = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
