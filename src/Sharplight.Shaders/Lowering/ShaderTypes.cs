@@ -23,6 +23,10 @@ internal static class ShaderTypes
     /// <summary>NVFP4 in <see cref="WeightRepack.Nvfp4Planar"/> layout (same 36 bytes per 64 values, in groups of 128 rows).</summary>
     public static readonly DataType NVFP4P = DataType.Register("nvfp4p", DataTypeKind.Quantized, 64, 36);
 
-    /// <summary>NVFP4_GS in <see cref="WeightRepack.Nvfp4GsPlanar"/> layout (same 40 bytes per 64 values, in groups of 128 rows).</summary>
+    /// <summary>
+    /// NVFP4_GS in <see cref="WeightRepack.Nvfp4GsPlanar"/> layout, in groups of 128 rows. Registered with the source's 40 bytes per 64 values
+    /// (kernels derive K / 64 from that row size), but its groups take <see cref="WeightRepacker.PlanarFp4GsGroupBytes"/>: matrix, expert and
+    /// row-group strides come from <see cref="WeightRepacker.DeviceRowsBytes"/>, never from <see cref="DataType.ByteSize"/> (#1269).
+    /// </summary>
     public static readonly DataType NVFP4P_GS = DataType.Register("nvfp4p_gs", DataTypeKind.Quantized, 64, 40);
 }

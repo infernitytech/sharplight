@@ -27,9 +27,9 @@ void launch_g(const unsigned char* x, const unsigned char* w, float* y, unsigned
 #if F4_TMA
   enc(&p.mx, x, K/2, 128, K/2, 64, F4_BM > 128 ? 128 : F4_BM, 64, (T+127)/128, F4_XGB, F4_BM > 128 ? F4_BM / 128 : 1);
 #if F4_WP
-  enc(&p.mw, w, K/2, 128, K/2, 64, F4_BOUT, 64, N/128, 128*F4_WRB, 1);
+  enc(&p.mw, w, K/2, 128, K/2, 64, F4_BOUT, 64, N/128, F4_WGB, 1);
 #if DUAL
-  enc(&p.mw2, p.w2, K/2, 128, K/2, 64, F4_BOUT, 64, N/128, 128*F4_WRB, 1);
+  enc(&p.mw2, p.w2, K/2, 128, K/2, 64, F4_BOUT, 64, N/128, F4_WGB, 1);
 #endif
 #else
   enc(&p.mw, w, F4_WRB, N, F4_WRB, 96, F4_BOUT, 0);

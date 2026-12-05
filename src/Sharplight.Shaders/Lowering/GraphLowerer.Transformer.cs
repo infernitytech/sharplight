@@ -221,9 +221,26 @@ internal sealed partial class GraphLowerer
         var tx = xq;
         long heads = hq + 2 * hk;
         Node[] nodes = [.. new[] { queryNorm, queryRope, keyNorm, keyRope }.OfType<Node>(), keyWrite, valueWrite];
+        List<KernelVariant> variants =
+        [
+            new KernelVariant(b => Rows(b, tx) * heads >= RopeQkvLongRows, longKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, longRows * groupRows))),
+            Always(shortKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, shortRows * groupRows))),
+        ];
+        if (PlanQueryHalf(queryRope, yq, warp) is { } half)
+        {
+            // #1571: at the steps the attention reads them so (half.Active, set by its lowering), the query rows as f16 Q · scale.
+            (string, object)[] halfMacros = [("Q_F16", true), ("Q_SCALE_BITS", $"0x{half.ScaleBits:X8}u")];
+            var longHalf = Lib("rope.slang", "rope_qkv", Macros([.. macros, ("QKV_RPW", longRows), ("QKV_WARP", warp), .. halfMacros]));
+            var shortHalf = Lib("rope.slang", "rope_qkv", Macros([.. macros, ("QKV_RPW", shortRows), ("QKV_WARP", warp), .. halfMacros]));
+            variants.InsertRange(0,
+            [
+                new KernelVariant(b => half.Active?.Invoke(b) == true && Rows(b, tx) * heads >= RopeQkvLongRows, longHalf, variants[0].Grid),
+                new KernelVariant(b => half.Active?.Invoke(b) == true, shortHalf, variants[1].Grid),
+            ]);
+        }
+
         Emit($"rope+qkv+cache_write {queryRope.Output.Name}", nodes,
-            [new KernelVariant(b => Rows(b, tx) * heads >= RopeQkvLongRows, longKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, longRows * groupRows))),
-             Always(shortKernel, b => new Grid(Grid.Div(Rows(b, tx) * heads, shortRows * groupRows)))],
+            variants,
             [Pointer(xq), Pointer(xk), Pointer(xv), Pointer(pos), Pointer(wq ?? xq), Pointer(wk ?? xk), Pointer(yq), Pointer(kc), Pointer(vc),
              new PointerArg(_runtime, 0), Pointer(frequencyFactors ?? xq), .. SeqArgs(seq, pages), TokenArg(xq)],
             [xq, xk, xv, pos, .. new[] { wq, wk, frequencyFactors }.OfType<TensorRef>(), .. PresentTables(seq, pages)], [yq, kc, vc]);

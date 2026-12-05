@@ -79,10 +79,10 @@ internal sealed partial class GraphLowerer
     /// device where the FP4 GEMM serves those matmuls (<see cref="UsesNativeFp4"/>). Its readers are then the FP4 GEMM (<c>F4_WP</c>: weight
     /// tiles copied and read like the activation tiles) and the integer-dot matvec; the decoding kernels (<c>load8</c>, <c>load16h</c>) read
     /// the layout too. Isolated on the RTX PRO 6000 Max-Q, 2,048 rows, sustained µs: dual [4096 → 12288] x 2 550 → 508, down 226 → 210,
-    /// q / k / v 133 → 124, o 84 → 77; Qwen3-8B-FP4 prefill +4-6 %, decode +4 % (benchmarks.md section 361). Same byte size, the same
-    /// results bit for bit. <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps the stored blocks.
+    /// q / k / v 133 → 124, o 84 → 77; Qwen3-8B-FP4 prefill +4-6 %, decode +4 % (benchmarks.md section 361). The same results bit for
+    /// bit; the same byte size for NVFP4, ~9 % less for NVFP4_GS (one g per row, #1269). <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps the stored blocks.
     /// Expert stacks [E, N, K] (N % 128 == 0) read only by expert products (MatMulId) are repacked per expert (#1267): the repacker's
-    /// 128-row groups never span two experts, so each expert's matrix is planar at its own offset (the blocks' EXPERT_BYTES apart), which
+    /// 128-row groups never span two experts, so each expert's matrix is planar at its own offset (EXPERT_BYTES = DeviceRowsBytes apart), which
     /// every expert reader addresses from the expert's base with the expert's row: the grouped FP4 GEMM (<c>F4_MOE</c> with <c>F4_WP</c>),
     /// the integer-dot expert matvec (<c>moe_mmvq</c>, <c>load_chunk</c>) and the decoding kernels (<c>moe_matvec</c>, <c>moe_gemm*</c>,
     /// grouped <c>gemm_cm2</c>, skinny GEMM; <c>load8</c> / <c>load16h</c>).
@@ -573,9 +573,11 @@ internal sealed partial class GraphLowerer
     {
         var inv = CultureInfo.InvariantCulture;
         long wRow = type.ByteSize(k);
-        // Planar weights (WeightRepack.Nvfp4Planar): the codes of their 128-row groups (128 · wRow bytes apart) like the activations'.
+        // Planar weights (WeightRepack.Nvfp4Planar): the codes of their 128-row groups (DeviceRowsBytes of 128 rows apart: 128 · wRow, for
+        // NVFP4P_GS 128 · (K/2 + K/16 + 4)) like the activations'.
+        long groupBytes = IsPlanarFp4(type) ? WeightRepacker.DeviceRowsBytes(type, k, WeightRepacker.Fp4GroupRows) : 0;
         string Map(int pointer, long bytes, long rows, long box) => IsPlanarFp4(type)
-            ? string.Create(inv, $"{pointer} 3 {k / 2},{WeightRepacker.Fp4GroupRows},{rows / WeightRepacker.Fp4GroupRows} {k / 2},{WeightRepacker.Fp4GroupRows * wRow} 64,{box},1 64")
+            ? string.Create(inv, $"{pointer} 3 {k / 2},{WeightRepacker.Fp4GroupRows},{rows / WeightRepacker.Fp4GroupRows} {k / 2},{groupBytes} 64,{box},1 64")
             : string.Create(inv, $"{pointer} 2 {bytes},{rows} {bytes} 96,{box} 0");
         var maps = new List<string> { Map(1, wRow, weightRows[0], outputs) };
         if (dual)
@@ -723,7 +725,7 @@ internal sealed partial class GraphLowerer
             var shape = NativeFp4MoeTile(bm, isDual, tma);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", HasFp4RowScale(w.Type) ? 1 : 0), ("F4_WP", planar ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
-                ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
+                ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, n) + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
             if (bf16Y)
             {
                 macros["Y_BF16"] = "1";

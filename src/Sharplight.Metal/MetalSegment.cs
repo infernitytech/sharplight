@@ -620,7 +620,10 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
     private static void CopyWeight(BufferDecl buffer, MetalBuffer destination) =>
         CopyWeightRange(buffer, destination, 0, buffer.Weight?.ByteSize ?? buffer.InitialData!.Length);
 
-    /// <summary>Copies bytes [<paramref name="start"/>, + <paramref name="length"/>) of a weight to the same place in its buffer.</summary>
+    /// <summary>
+    /// Copies bytes [<paramref name="start"/>, + <paramref name="length"/>) of a weight to the same place in its buffer (for a repacked
+    /// weight, the place of those units in the device layout, <see cref="WeightCopier.DeviceBytes"/>).
+    /// </summary>
     private static void CopyWeightRange(BufferDecl buffer, MetalBuffer destination, long start, long length)
     {
         var source = buffer.Weight?.Source;
@@ -631,7 +634,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         for (long done = start; done < end; done += chunkBytes)
         {
             long chunk = Math.Min(chunkBytes, end - done);
-            WeightCopier.CopyChunk(buffer, source, pointer, done, chunk, destination.Contents + done, rowBytes);
+            WeightCopier.CopyChunk(buffer, source, pointer, done, chunk, destination.Contents + WeightCopier.DeviceBytes(buffer, done), rowBytes);
         }
     }
 

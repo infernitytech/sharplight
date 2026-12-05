@@ -50,14 +50,14 @@
 // and the 256-row tile copies 3/4 of the 128-row tile's bytes per output; the order of every sum stays the same.
 //
 // F4_WP (#1188, benchmarks.md section 361; with F4_MOE #1267): W in the planar 128-row groups of WeightRepack.Nvfp4Planar / Nvfp4GsPlanar
-// (groups 128 * F4_WRB bytes apart, the source blocks' bytes, each [128 rows of K / 2 code bytes][a 1 KB block of the rows' 8 UE4M3 scales
+// (groups F4_WGB bytes apart: 128 * F4_WRB for NVFP4, 128 * (K / 2 + K / 16 + 4) for NVFP4_GS, #1269; each [128 rows of K / 2 code bytes][a 1 KB block of the rows' 8 UE4M3 scales
 // per 128 values of K][F4_GS: the rows' f32 g], the offsets of x's groups; N % 128 == 0). The B tile is then copied and read like the A
 // tile: 64 (tensor copies) or 128 code bytes per row, swizzled, and 8 scale bytes per row per 128 values (with tensor copies one box of the
 // codes and one bulk copy of the tile's part of the scale block per matrix; else 16-byte copies of the tile's rows' adjacent scales), and
 // B fragments by ldmatrix.x4 per two fragments instead of three 32-bit loads each. 72 instead of 96 bytes per weight row per 128 values
 // with tensor copies (CUTLASS's 64 codes + 8 scales), and NVFP4_GS streams 36 instead of 40 bytes per 64 values. The same products in the
-// same order: the same results bit for bit. With F4_MOE each expert's [N, K] matrix is repacked on its own (N % 128 == 0, so EXPERT_BYTES
-// apart as the blocks): the cp.async copies address the expert's base t.wb / t.wb2, the tensor copies the stacks as E x N rows in 128-row
+// same order: the same results bit for bit. With F4_MOE each expert's [N, K] matrix is repacked on its own (N % 128 == 0, EXPERT_BYTES =
+// N / 128 group strides apart): the cp.async copies address the expert's base t.wb / t.wb2, the tensor copies the stacks as E x N rows in 128-row
 // groups, and with tensor copies the stage's activation part and the stage are rounded up to 512 bytes for the B box's swizzle.
 //
 // F4_MOE: the expert-grouped form of a MatMulId with NVFP4 expert stacks [E, N, K] (EXPERT_BYTES per expert): each block computes one
@@ -488,9 +488,14 @@ static __device__ __forceinline__ f4n_u32 f4n_wsi(f4n_u32 r)
 #endif
 }
 
-// Planar weights (WeightRepack.Nvfp4Planar): groups of 128 rows F4_WGB bytes apart (the source blocks' bytes), each [codes][scale
-// plane][F4_GS: the rows' f32 g] with the offsets of the activation groups.
+// Planar weights (WeightRepack.Nvfp4Planar): groups of 128 rows F4_WGB bytes apart, each [codes][scale plane][F4_GS: the rows' f32 g]
+// with the offsets of the activation groups. NVFP4P: the source blocks' bytes (128 * F4_WRB); NVFP4P_GS: the activation groups' size
+// 128 * (K / 2 + K / 16 + 4), not the source's 40 bytes per 64 values (#1269).
+#if F4_GS
+#define F4_WGB F4_XGB
+#else
 #define F4_WGB ((f4n_u64)F4_XG * F4_WRB)
+#endif
 
 static __device__ __forceinline__ const f4n_u8* f4n_wcodes(const f4n_u8* w, f4n_u32 n)
 {
