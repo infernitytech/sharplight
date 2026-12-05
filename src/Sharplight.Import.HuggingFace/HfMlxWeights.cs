@@ -155,7 +155,7 @@ internal static unsafe class HfMlxWeights
                 {
                     long g = row * groups + k / group;
                     float value = HfPackedBits.Float(scales, g) * HfPackedBits.Code(source, 1, k * bits, bits) + HfPackedBits.Float(biases, g);
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], Fp8Codec.ToBFloat16(value));
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], BFloat16.FromFloat(value));
                 }
             };
 

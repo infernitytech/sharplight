@@ -145,7 +145,7 @@ internal static unsafe class HfBitsAndBytesWeights
         {
             for (long k = 0; k < columns; k++)
             {
-                BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], Fp8Codec.ToBFloat16(Value(row * columns + k)));
+                BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], BFloat16.FromFloat(Value(row * columns + k)));
             }
         });
     }
@@ -194,7 +194,7 @@ internal static unsafe class HfBitsAndBytesWeights
             for (long k = 0; k < columns; k++)
             {
                 float value = source[k] * scb[row] * 7.874015718698502e-3f;
-                BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], Fp8Codec.ToBFloat16(value));
+                BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], BFloat16.FromFloat(value));
             }
         });
     }

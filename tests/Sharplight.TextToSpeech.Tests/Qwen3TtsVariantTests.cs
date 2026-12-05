@@ -159,7 +159,7 @@ public class Qwen3TtsVariantTests
         if (!gpu)
         {
             var features = AudioFeatureExtractors.Create(model, Qwen3TtsAdapter.SpeakerFeaturesRole).Extract(samples);
-            var mel = S3SpeechEncoders.TimeMajor(features);
+            var mel = features.ToTimeMajor();
             var expectedMel = Floats(name, "mel");
             Assert.Equal(expectedMel.Length, mel.Length);
             double melError = mel.Zip(expectedMel, (a, b) => (double)Math.Abs(a - b)).Max();

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Sharplight.Architectures;
 using Sharplight.Audio;
 using Sharplight.Graph;
@@ -168,8 +169,18 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
     /// <param name="cancellationToken">Cancels the lazy compilation of the encoder on the first call.</param>
     public float[] Encode(ReadOnlySpan<float> samples, CancellationToken cancellationToken = default)
     {
-        var padded = Pad(samples);
-        var features = _features.Extract(padded);
+        var (embeddings, _) = EncodePooled(samples, cancellationToken);
+        using (embeddings)
+        {
+            return embeddings.ToArray();
+        }
+    }
+
+    // Encode's rows in a buffer rented from the model's pool (the caller owns it) and their count.
+    private (PooledBuffer<float> Embeddings, int Rows) EncodePooled(ReadOnlySpan<float> samples, CancellationToken cancellationToken)
+    {
+        using var padded = Pad(samples);
+        using var features = _features.Extract(padded.Span);
         return EncodeFeatures(features, cancellationToken);
     }
 
@@ -199,35 +210,31 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
     }
 
     // The recording as the model saw it in training: silence for the prefix steps, the audio rounded up to whole steps, silence for the delay and a buffer.
-    private float[] Pad(ReadOnlySpan<float> samples)
+    private PooledBuffer<float> Pad(ReadOnlySpan<float> samples)
     {
         int step = _framesPerToken * _features.HopLength;
         int audio = (samples.Length + step - 1) / step * step;
-        var padded = new float[(_leftPad * step) + audio + (_rightPad * step)];
-        samples.CopyTo(padded.AsSpan(_leftPad * step));
+        var padded = _model.BufferPool.Rent<float>((_leftPad * step) + audio + (_rightPad * step));
+        var span = padded.Span;
+        span.Clear();
+        samples.CopyTo(span[(_leftPad * step)..]);
         return padded;
     }
 
-    private float[] EncodeFeatures(AudioFeatures features, CancellationToken cancellationToken)
+    private (PooledBuffer<float> Embeddings, int Rows) EncodeFeatures(AudioFeatures features, CancellationToken cancellationToken)
     {
         var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken);
         int frames = features.Frames;
-        int channels = features.Channels;
-        var map = new float[(long)frames * channels];
-        var values = features.Values;
-        for (int t = 0; t < frames; t++)
-        {
-            for (int m = 0; m < channels; m++)
-            {
-                map[((long)t * channels) + m] = values[((long)m * frames) + t];
-            }
-        }
-
         var graph = encoder.Graph;
         Value Input(string name) => graph.Inputs.First(v => v.Input!.Name == name);
         int rows = frames / 2;
         int window = _model.Description.Component(ModelComponentRoles.Encoder).ConfigValue("slidingWindow", 0);
-        encoder.SetInput<float>(Input(ChunkedAudioTowerGraph.FeaturesInput), map);
+        using (var map = _model.BufferPool.Rent<float>(features.Values.Length))
+        {
+            features.WriteTimeMajor(map.Span);
+            encoder.SetInput<float>(Input(ChunkedAudioTowerGraph.FeaturesInput), (ReadOnlySpan<float>)map.Span);
+        }
+
         var positions = new int[rows];
         var spans = new int[rows * 2];
         for (int i = 0; i < rows; i++)
@@ -246,21 +253,16 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
         run.Symbols[WellKnown.EncoderSymbol] = outRows;
         encoder.Run(run);
         int width = (int)graph.Outputs[ChunkedAudioTowerGraph.EmbeddingsOutput].Shape[1].Fixed;
-        var embeddings = new float[(long)outRows * width];
-        encoder.GetOutput<float>(ChunkedAudioTowerGraph.EmbeddingsOutput, embeddings);
-        return embeddings;
+        var embeddings = _model.BufferPool.Rent<float>(outRows * width);
+        encoder.GetOutput<float>(ChunkedAudioTowerGraph.EmbeddingsOutput, embeddings.Span);
+        return (embeddings, outRows);
     }
 
     private TranscriptionSegment? RecognizeWindow(ReadOnlyMemory<float> samples, int firstSample, SpeechRecognitionOptions options, CancellationToken cancellationToken)
     {
-        var embeddings = Encode(samples.Span, cancellationToken);
-        int width = _model.Definition.Property(WellKnown.EmbeddingLength, 0);
-        var decoder = new WindowDecoder(this, _session!, options.Sampling);
-        for (int row = 0; row < embeddings.Length / width; row++)
-        {
-            decoder.Rows.Add(embeddings.AsSpan(row * width, width).ToArray());
-        }
-
+        var (embeddings, rows) = EncodePooled(samples.Span, cancellationToken);
+        using var decoder = new WindowDecoder(this, _session!, options.Sampling);
+        decoder.AddRows(embeddings, rows);
         decoder.Advance(closed: true, cancellationToken);
         return Segment(decoder, firstSample, samples.Length, options);
     }
@@ -356,9 +358,14 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
     /// <summary>
     /// The decoder of one window: the prompt over the first rows, then one step per further audio row, the previous token in. The last row of a window
     /// is never fed (its token would come after the window), so a stream that is still open keeps the rows of its right padding to come.
+    /// The rows arrive as pooled blocks (one per tower pass, #1547) that the decoder owns: a block goes back to its pool once every row of it was fed,
+    /// the rest at <see cref="Dispose"/>.
     /// </summary>
-    private sealed class WindowDecoder
+    private sealed class WindowDecoder : IDisposable
     {
+        private readonly List<(PooledBuffer<float> Block, int Rows)> _blocks = [];
+        private int _blockBase;
+        private int _width;
         private readonly CausalAudioSpeechRecognizer _owner;
         private readonly InferenceSession _session;
         private readonly Sampler _sampler;
@@ -380,7 +387,7 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
         }
 
         /// <summary>The audio embedding rows of the window so far.</summary>
-        public List<float[]> Rows { get; } = [];
+        public int Rows { get; private set; }
 
         /// <summary>The generated tokens.</summary>
         public List<int> Generated { get; } = [];
@@ -391,10 +398,38 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
         /// <summary>Whether the model ended the window (end of generation).</summary>
         public bool Ended { get; private set; }
 
+        /// <summary>Takes ownership of a block of <paramref name="rows"/> audio embedding rows ([rows, width] row-major), the window's next ones.</summary>
+        /// <param name="block">The rows; disposed by the decoder.</param>
+        /// <param name="rows">Rows in the block.</param>
+        public void AddRows(PooledBuffer<float> block, int rows)
+        {
+            if (rows == 0)
+            {
+                block.Dispose();
+                return;
+            }
+
+            _width = block.Length / rows;
+            _blocks.Add((block, rows));
+            Rows += rows;
+        }
+
+        /// <summary>Returns the blocks still held to their pool.</summary>
+        public void Dispose()
+        {
+            foreach (var (block, _) in _blocks)
+            {
+                block.Dispose();
+            }
+
+            _blockBase += _blocks.Sum(b => b.Rows);
+            _blocks.Clear();
+        }
+
         /// <summary>Runs every step the rows allow (all of them when <paramref name="closed"/>: the window's rows are all in).</summary>
         public void Advance(bool closed, CancellationToken cancellationToken)
         {
-            int rows = Rows.Count;
+            int rows = Rows;
             int limit = (closed ? Math.Min(rows, _session.ContextLength) : _session.ContextLength) - _prompt.Length;
             // An open window's rows are all followed by its right padding; without padding the last received row may be the window's last.
             int feedable = closed || _owner._rightPad > 0 ? rows : rows - 1;
@@ -405,14 +440,19 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
                     return;
                 }
 
-                var head = new float[_prompt.Length * Rows[0].Length];
-                for (int i = 0; i < _prompt.Length; i++)
+                using (var head = _owner._model.BufferPool.Rent<float>(_prompt.Length * _width))
                 {
-                    Rows[i].CopyTo(head, i * Rows[0].Length);
+                    for (int i = 0; i < _prompt.Length; i++)
+                    {
+                        var (block, local) = Locate(i);
+                        block.AsSpan(local * _width, _width).CopyTo(head.Span[(i * _width)..]);
+                    }
+
+                    _logits = _session.Process(_owner.Rows(_prompt, 0, _session.RopePosition), [Array(head)]);
                 }
 
-                _logits = _session.Process(_owner.Rows(_prompt, 0, _session.RopePosition), [head]);
                 _prompted = true;
+                Release(_prompt.Length - 1);
             }
 
             while (!Ended)
@@ -445,7 +485,41 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
                     break;
                 }
 
-                _logits = _session.Process(_owner.Rows([Generated[^1]], 0, _session.RopePosition), [Rows[row]]);
+                var (array, at) = Locate(row);
+                _logits = _session.Process(_owner.Rows([Generated[^1]], at, _session.RopePosition), [array]);
+                Release(row + 1);
+            }
+        }
+
+        // The rented array behind a pooled block (Process reads rows by index, so a longer rented array is fine).
+        private static float[] Array(PooledBuffer<float> block)
+            => MemoryMarshal.TryGetArray<float>(block.Memory, out var segment) && segment.Offset == 0 ? segment.Array! : block.ToArray();
+
+        // The array of the block holding window row `row` and the row's index in it.
+        private (float[] Array, int Row) Locate(int row)
+        {
+            int local = row - _blockBase;
+            foreach (var (block, rows) in _blocks)
+            {
+                if (local < rows)
+                {
+                    return (Array(block), local);
+                }
+
+                local -= rows;
+            }
+
+            throw new ArgumentOutOfRangeException(nameof(row), row, $"Row {row} is not held (rows {_blockBase} to {Rows - 1}).");
+        }
+
+        // Returns the blocks whose rows all lie before `fed` (every later step reads later rows).
+        private void Release(int fed)
+        {
+            while (_blocks.Count > 0 && _blockBase + _blocks[0].Rows <= fed)
+            {
+                _blocks[0].Block.Dispose();
+                _blockBase += _blocks[0].Rows;
+                _blocks.RemoveAt(0);
             }
         }
     }

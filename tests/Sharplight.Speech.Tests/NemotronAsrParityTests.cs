@@ -61,7 +61,7 @@ public sealed class NemotronAsrParityTests
         int frames = entry.GetProperty("features").GetProperty("rows").GetInt32();
         using var encoder = new SpeechEncoder(model, WellKnown.HiddenOutput);
         encoder.SelectLanguage(null);
-        encoder.Encode(features.Values.AsSpan(), features.Frames);
+        encoder.Encode(features.Values, features.Frames);
         Assert.Equal(frames, features.Frames);
         var rows = entry.GetProperty("encoder").GetProperty("rows").GetInt32();
         Assert.Equal(rows, encoder.Rows);

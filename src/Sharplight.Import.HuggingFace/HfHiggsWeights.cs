@@ -182,26 +182,14 @@ internal static class HfHiggsWeights
                 }
                 else
                 {
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(i * 2)..], ToBf16(values[i]));
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(i * 2)..], BFloat16.FromFloat(values[i]));
                 }
             }
         }
 
         private float Scale(byte* scaleRow, long index)
         {
-            ushort bits = BinaryPrimitives.ReadUInt16LittleEndian(new ReadOnlySpan<byte>(scaleRow + index * 2, 2));
-            return type == DataType.F16 ? (float)BitConverter.UInt16BitsToHalf(bits) : BitConverter.Int32BitsToSingle(bits << 16);
-        }
-
-        private static ushort ToBf16(float value)
-        {
-            if (float.IsNaN(value))
-            {
-                return 0x7FC0;
-            }
-
-            uint bits = BitConverter.SingleToUInt32Bits(value);
-            return (ushort)((bits + 0x7FFFu + ((bits >> 16) & 1)) >> 16);
+            return WeightValues.DecodeAt(type, new ReadOnlySpan<byte>(scaleRow + index * 2, 2), 0);
         }
     }
 }

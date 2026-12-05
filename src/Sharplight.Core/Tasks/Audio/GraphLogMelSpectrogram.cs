@@ -114,7 +114,8 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
         int frames = _settings.FrameCount(length);
         int channels = Channels;
         int hop = HopLength;
-        var values = new float[channels * frames];
+        var owner = _settings.Pool.Rent<float>(channels * frames);
+        var values = owner.Span;
         lock (_lock)
         {
             var compiled = Compiled;
@@ -141,14 +142,14 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
                     var row = _output.AsSpan(f * channels, channels);
                     for (int m = 0; m < channels; m++)
                     {
-                        values[((long)m * frames) + first + f] = row[m];
+                        values[(m * frames) + first + f] = row[m];
                     }
                 }
             }
         }
 
-        _settings.Finish(values, frames);
-        return new AudioFeatures(values, channels, frames);
+        _settings.Finish(owner.Span, frames);
+        return new AudioFeatures(owner, channels, frames);
     }
 
 

@@ -277,6 +277,11 @@ internal sealed class OnnxConst
             return _ints = r;
         }
 
+        if (IsFloat)
+        {
+            return _ints = Floats().Select(v => (long)v).ToArray();
+        }
+
         int es = OnnxType.ElementSize(ElemType);
         for (long i = 0; i < Count; i++)
         {
@@ -290,7 +295,7 @@ internal sealed class OnnxConst
                 OnnxType.UInt16 => BinaryPrimitives.ReadUInt16LittleEndian(s),
                 OnnxType.Int8 => (sbyte)s[0],
                 OnnxType.UInt8 or OnnxType.Bool => s[0],
-                _ => (long)ReadFloat(s, ElemType),
+                _ => throw new NotSupportedException($"Not an integer type: {OnnxType.Name(ElemType)}"),
             };
         }
         return _ints = r;
@@ -320,11 +325,17 @@ internal sealed class OnnxConst
             return _floats = r;
         }
 
+        if (IsFloat)
+        {
+            ReadFloatValues(b, r);
+            return _floats = r;
+        }
+
         int es = OnnxType.ElementSize(ElemType);
         for (long i = 0; i < Count; i++)
         {
             var s = b.AsSpan((int)(i * es), es);
-            r[i] = IsFloat ? ReadFloat(s, ElemType) : ElemType is OnnxType.Int64 or OnnxType.UInt64 ? BinaryPrimitives.ReadInt64LittleEndian(s) : ReadIntAsDouble(s, ElemType);
+            r[i] = ElemType is OnnxType.Int64 or OnnxType.UInt64 ? BinaryPrimitives.ReadInt64LittleEndian(s) : ReadIntAsDouble(s, ElemType);
         }
         return _floats = r;
     }
@@ -339,14 +350,33 @@ internal sealed class OnnxConst
         _ => s[0],
     };
 
-    private static double ReadFloat(ReadOnlySpan<byte> s, int t) => t switch
+    /// <summary>Widens the float elements in <paramref name="b"/> to <paramref name="r"/>; f64 is read exactly, the narrower types through <see cref="WeightValues"/>.</summary>
+    private void ReadFloatValues(byte[] b, double[] r)
     {
-        OnnxType.Float => BinaryPrimitives.ReadSingleLittleEndian(s),
-        OnnxType.Double => BinaryPrimitives.ReadDoubleLittleEndian(s),
-        OnnxType.Float16 => (double)BinaryPrimitives.ReadHalfLittleEndian(s),
-        OnnxType.BFloat16 => BitConverter.UInt32BitsToSingle((uint)BinaryPrimitives.ReadUInt16LittleEndian(s) << 16),
-        _ => throw new NotSupportedException($"Not a float type: {OnnxType.Name(t)}"),
-    };
+        if (ElemType == OnnxType.Double)
+        {
+            for (int i = 0; i < r.Length; i++)
+            {
+                r[i] = BinaryPrimitives.ReadDoubleLittleEndian(b.AsSpan(i * 8));
+            }
+
+            return;
+        }
+
+        var type = ElemType switch
+        {
+            OnnxType.Float => DataType.F32,
+            OnnxType.Float16 => DataType.F16,
+            OnnxType.BFloat16 => DataType.BF16,
+            _ => throw new NotSupportedException($"Not a float type: {OnnxType.Name(ElemType)}"),
+        };
+        var f = new float[r.Length];
+        WeightValues.Decode(type, b, f);
+        for (int i = 0; i < r.Length; i++)
+        {
+            r[i] = f[i];
+        }
+    }
 
     /// <summary>Little-endian f32 bytes of the (float) data, converting from f16/bf16/f64/ints as needed.</summary>
     public byte[] F32Bytes()

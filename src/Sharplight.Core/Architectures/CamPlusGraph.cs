@@ -43,17 +43,13 @@ internal static class CamPlusGraph
 
     private const float Eps = 1e-5f;
 
-    // The names of the derived scale and shift weights below a batch norm's prefix (which ends with a dot).
-    private const string NormSuffix = "norm";
-    private const string Norm2dSuffix = "norm2d";
-
     /// <summary>Builds the graph.</summary>
     /// <param name="weights">Looks up the weights.</param>
     /// <param name="prefix">The encoder's weight prefix (<c>s3gen.speaker_encoder.</c>).</param>
     /// <param name="melBins">The filter-bank channels.</param>
     public static ComputeGraph Build(Func<string, WeightInfo?> weights, string prefix, int melBins)
     {
-        var b = new GraphBuilder(GraphName, WithNormWeights(weights));
+        var b = new GraphBuilder(GraphName, BatchNormWeights.With(weights, Eps));
         var features = b.Input(FeaturesInput, InputRole.AudioFeatures, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), melBins));
         var x = Head(b, b.Reshape(features, 0, 1, melBins), prefix + "head.");
         string v = prefix + "xvector.";
@@ -150,47 +146,9 @@ internal static class CamPlusGraph
 
     private static Value Relu(GraphBuilder b, Value x) => b.Unary("Relu", x);
 
-    // Inference batch norm over the last axis of [rows, C]: x · scale + shift (a norm without affine parameters has weight 1, bias 0).
-    private static Value BatchNorm(GraphBuilder b, Value x, string n) => ScaleShift(b, x, n + NormSuffix);
+    // Inference batch norm over the last axis of [rows, C] (BatchNormWeights).
+    private static Value BatchNorm(GraphBuilder b, Value x, string n) => BatchNormWeights.BatchNorm(b, x, n);
 
     // Inference batch norm over axis 1 of [frames, C, frequency].
-    private static Value BatchNorm2d(GraphBuilder b, Value x, string n) => ScaleShift(b, x, n + Norm2dSuffix);
-
-    // x · {norm}.scale + {norm}.shift, or x when the norm has no running statistics (an export that folded it into the convolution before it).
-    private static Value ScaleShift(GraphBuilder b, Value x, string norm)
-        => b.TryWeight(norm + ".scale") is { } scale ? b.Add(b.Mul(x, scale), b.Weight(norm + ".shift")) : x;
-
-    // The model's weights plus every batch norm's scale and shift (BatchNormValues), derived from its running statistics when first looked up.
-    private static Func<string, WeightInfo?> WithNormWeights(Func<string, WeightInfo?> weights)
-    {
-        var derived = new System.Collections.Concurrent.ConcurrentDictionary<string, WeightInfo?>(StringComparer.Ordinal);
-        return name => weights(name) ?? derived.GetOrAdd(name, n => DeriveNormWeight(weights, n));
-    }
-
-    private static WeightInfo? DeriveNormWeight(Func<string, WeightInfo?> weights, string name)
-    {
-        foreach (var suffix in (string[])[NormSuffix, Norm2dSuffix])
-        {
-            foreach (var part in (string[])[".scale", ".shift"])
-            {
-                if (!name.EndsWith(suffix + part, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                string n = name[..^(suffix + part).Length];
-                if (weights(n + "running_mean") is not { } mean || weights(n + "running_var") is not { } variance)
-                {
-                    return null;
-                }
-
-                long channels = mean.Shape.Elements();
-                var shape = suffix == NormSuffix ? new Shape(channels) : new Shape(channels, 1);
-                var (scale, shift) = BatchNormValues.Weights(weights(n + "weight"), weights(n + "bias"), mean, variance, Eps, n + suffix, shape);
-                return part == ".scale" ? scale : shift;
-            }
-        }
-
-        return null;
-    }
+    private static Value BatchNorm2d(GraphBuilder b, Value x, string n) => BatchNormWeights.BatchNorm2d(b, x, n);
 }

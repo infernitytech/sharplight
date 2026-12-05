@@ -138,8 +138,8 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         {
             _languageSlots = (int)embedding.Shape[0].Fixed;
             int embeddingDim = (int)embedding.Shape[1].Fixed;
-            weights["encoder.language.embedding.transposed"] = WeightInfo.Derived("encoder.language.embedding.transposed", DataType.F32,
-                new Shape(embeddingDim, _languageSlots), () => Bytes(Transpose(WeightValues.ReadFloats(embedding), _languageSlots, embeddingDim)));
+            weights["encoder.language.embedding.transposed"] = WeightTransforms.TransposeColumnsF32(embedding, "encoder.language.embedding.transposed",
+                _languageSlots, embeddingDim, 0, embeddingDim);
             foreach (long layer in src.Arch("encoder.language.film_layers", Array.Empty<long>()))
             {
                 var film = Required($"encoder.layers.{layer}.film.weight");
@@ -427,20 +427,8 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
         if (ds == 1)
         {
             weights[p + "proj.scaled"] = WeightInfo.Derived(p + "proj.scaled", DataType.F32, new Shape(dim, input), () => Bytes(Scaled()));
-            weights[p + "proj.transposed"] = WeightInfo.Derived(p + "proj.transposed", DataType.F32, new Shape(input, dim), () =>
-            {
-                float[] scaled = Scaled();
-                float[] transposed = new float[scaled.Length];
-                for (int o = 0; o < dim; o++)
-                {
-                    for (int i = 0; i < input; i++)
-                    {
-                        transposed[i * dim + o] = scaled[o * input + i];
-                    }
-                }
-
-                return Bytes(transposed);
-            });
+            weights[p + "proj.transposed"] = WeightInfo.Derived(p + "proj.transposed", DataType.F32, new Shape(input, dim),
+                () => Bytes(WeightTransforms.Transpose(Scaled(), dim, input)));
             return;
         }
 
@@ -465,20 +453,6 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
 
     private static WeightInfo ToF32(WeightInfo w, string name, Shape shape)
         => w.Type != DataType.F32 ? WeightValues.ToF32(w, name, shape) : w.As(name, shape);
-
-    private static float[] Transpose(float[] values, int rows, int columns)
-    {
-        float[] transposed = new float[values.Length];
-        for (int r = 0; r < rows; r++)
-        {
-            for (int c = 0; c < columns; c++)
-            {
-                transposed[c * rows + r] = values[r * columns + c];
-            }
-        }
-
-        return transposed;
-    }
 
     /// <summary>Columns <paramref name="first"/> … <paramref name="first"/> + <paramref name="count"/> − 1 of a row-major [rows, columns] matrix.</summary>
     private static float[] Columns(float[] values, int rows, int columns, int first, int count)

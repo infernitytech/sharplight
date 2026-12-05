@@ -173,7 +173,8 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
         if (mode == LongAudioMode.Fusion && _views > 1 && samples.Length > _clipSamples)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Run(FusionViews(_features.Extract(samples.Span)), out scale);
+            using var features = _features.Extract(samples.Span);
+            return Run(FusionViews(features), out scale);
         }
 
         int clips = mode == LongAudioMode.Average ? Math.Max(1, (samples.Length + _clipSamples - 1) / _clipSamples) : 1;
@@ -219,7 +220,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
 
     private float[] RunAudio(float[] clip, out float scale)
     {
-        var features = _features.Extract(clip);
+        using var features = _features.Extract(clip);
         var view = new float[_frames * features.Channels];
         for (int t = 0; t < Math.Min(_frames, features.Frames); t++)
         {

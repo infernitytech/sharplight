@@ -145,13 +145,7 @@ internal sealed unsafe class CodebookWeightSource : IWeightSource
             return (float)(Half)value;
         }
 
-        if (float.IsNaN(value))
-        {
-            return value;
-        }
-
-        uint bits = BitConverter.SingleToUInt32Bits(value);
-        return BitConverter.UInt32BitsToSingle((bits + 0x7FFFu + ((bits >> 16) & 1)) & 0xFFFF0000u);
+        return BFloat16.Round(value);
     }
 
     private void Store(Span<byte> destination, float value)

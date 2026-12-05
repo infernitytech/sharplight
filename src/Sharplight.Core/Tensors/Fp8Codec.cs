@@ -2,10 +2,19 @@ using System.Buffers.Binary;
 
 namespace Sharplight.Tensors;
 
-/// <summary>Host-side decoding of the FP8 storage types (<see cref="DataType.F8E4M3"/>, <see cref="DataType.F8E5M2"/> and the block-scaled E4M3 formats), shared by the importers (#1528).</summary>
+/// <summary>Host-side decoding of the FP8 / FP4 element codes and the FP8 storage types (<see cref="DataType.F8E4M3"/>, <see cref="DataType.F8E5M2"/> and the block-scaled E4M3 formats), shared by the importers (#1528).</summary>
 internal static class Fp8Codec
 {
     private static readonly float[] s_e4m3 = [.. Enumerable.Range(0, 256).Select(code => E4m3ToFloat((byte)code))];
+
+    /// <summary>The 16 E2M1 (FP4) values by 4-bit code: sign bit 3, exponent bits 1-2 (bias 1), mantissa bit 0; codes 8-15 are the negatives.</summary>
+    private static readonly float[] s_e2m1 = [0f, 0.5f, 1f, 1.5f, 2f, 3f, 4f, 6f, -0f, -0.5f, -1f, -1.5f, -2f, -3f, -4f, -6f];
+
+    /// <summary>The 16 E2M1 (FP4) values by 4-bit code (codes 8-15 are the negatives of 0-7, code 8 is -0).</summary>
+    public static ReadOnlySpan<float> E2m1Values => s_e2m1;
+
+    /// <summary>The value of an E2M1 (FP4) code; only the low 4 bits of <paramref name="code"/> are used.</summary>
+    public static float E2m1(int code) => s_e2m1[code & 0xF];
 
     /// <summary>Whether <paramref name="type"/> is one of the FP8 storage types.</summary>
     public static bool IsFp8(DataType type)
@@ -32,58 +41,63 @@ internal static class Fp8Codec
     /// <exception cref="NotSupportedException"><paramref name="type"/> is not an FP8 type.</exception>
     public static float[] Decode(DataType type, ReadOnlySpan<byte> bytes)
     {
+        var values = new float[bytes.Length / type.BlockBytes * (long)type.BlockSize];
+        Decode(type, bytes, values);
+        return values;
+    }
+
+    /// <summary>Decodes the first <c>destination.Length</c> elements of an FP8 tensor of <paramref name="type"/> into <paramref name="destination"/>.</summary>
+    /// <param name="type">An FP8 type.</param>
+    /// <param name="bytes">The tensor bytes (for the block-scaled types a whole number of blocks covering <paramref name="destination"/>).</param>
+    /// <param name="destination">The decoded values; for the block-scaled types a multiple of the block size.</param>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is not a whole number of blocks.</exception>
+    /// <exception cref="NotSupportedException"><paramref name="type"/> is not an FP8 type.</exception>
+    public static void Decode(DataType type, ReadOnlySpan<byte> bytes, Span<float> destination)
+    {
         if (type == DataType.F8E4M3)
         {
-            var values = new float[bytes.Length];
-            for (int i = 0; i < values.Length; i++)
+            bytes = bytes[..destination.Length];
+            for (int i = 0; i < destination.Length; i++)
             {
-                values[i] = s_e4m3[bytes[i]];
+                destination[i] = s_e4m3[bytes[i]];
             }
 
-            return values;
+            return;
         }
 
         if (type == DataType.F8E5M2)
         {
-            var values = new float[bytes.Length];
-            for (int i = 0; i < values.Length; i++)
+            bytes = bytes[..destination.Length];
+            for (int i = 0; i < destination.Length; i++)
             {
-                values[i] = (float)BitConverter.UInt16BitsToHalf((ushort)(bytes[i] << 8));
+                destination[i] = (float)BitConverter.UInt16BitsToHalf((ushort)(bytes[i] << 8));
             }
 
-            return values;
+            return;
         }
 
         if (type == DataType.F8E4M3_B32 || type == DataType.F8E4M3_B128)
         {
             int block = type.BlockSize;
-            int blocks = bytes.Length / type.BlockBytes;
-            var values = new float[(long)blocks * block];
+            if (destination.Length % block != 0)
+            {
+                throw new ArgumentException($"{destination.Length} elements are not a whole number of {type} blocks.", nameof(destination));
+            }
+
+            int blocks = destination.Length / block;
             for (int b = 0; b < blocks; b++)
             {
                 var blockBytes = bytes.Slice(b * type.BlockBytes, type.BlockBytes);
                 float scale = BinaryPrimitives.ReadSingleLittleEndian(blockBytes);
                 for (int i = 0; i < block; i++)
                 {
-                    values[b * block + i] = s_e4m3[blockBytes[4 + i]] * scale;
+                    destination[b * block + i] = s_e4m3[blockBytes[4 + i]] * scale;
                 }
             }
 
-            return values;
+            return;
         }
 
         throw new NotSupportedException($"{type} is not an FP8 type.");
-    }
-
-    /// <summary>The bfloat16 bits of <paramref name="value"/>, rounded to nearest even (NaN stays NaN).</summary>
-    public static ushort ToBFloat16(float value)
-    {
-        uint bits = BitConverter.SingleToUInt32Bits(value);
-        if (float.IsNaN(value))
-        {
-            return (ushort)((bits >> 16) | 0x40);
-        }
-
-        return (ushort)((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16);
     }
 }

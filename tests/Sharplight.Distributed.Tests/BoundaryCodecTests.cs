@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Sharplight.Distributed.Protocol;
+using Sharplight.Tensors;
 
 namespace Sharplight.Distributed.Tests;
 
@@ -54,7 +55,7 @@ public class BoundaryCodecTests
     [InlineData(0xFF80_0000u, (ushort)0xFF80)] // -infinity
     [InlineData(0x7F80_0001u, (ushort)0x7FC0)] // a signalling NaN stays a NaN
     [InlineData(0x7FFF_FFFFu, (ushort)0x7FFF)] // a NaN with all bits never wraps to zero
-    public void BFloat16RoundsToNearestEven(uint bits, ushort expected) => Assert.Equal(expected, BoundaryCodec.ToBFloat16(bits));
+    public void BFloat16RoundsToNearestEven(uint bits, ushort expected) => Assert.Equal(expected, BFloat16.FromBits(bits));
 
     [Fact]
     public void DecodeFillsAShorterDestination()
