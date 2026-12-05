@@ -173,6 +173,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Σ|x·w| (3e-7 at K = 17,408), far below the f16 rounding of the activations and without measurable model effect
   (docs/benchmarks/1358.md). Where sums must match split-K or exact sums, chunk K (`H_KCHUNK`, decode / narrow form) or add each MMA
   into the accumulators (`H_KADD`, prompt tiles, `SHARPLIGHT_NATIVE_F16_MMA_ADD=1`; 3-9 % slower); `GemmAccumulationTests` measures it.
+  The sm_120 block-scaled MMAs drift the same way (#1361, docs/benchmarks/1361.md: `gemm_fp4_native` ~1e-9 · √K, block-scaled `gemm_fp8_tma`
+  ~0.6e-9 · √K on its test inputs); their per-MMA adds (`F4_KADD` / `F8N_KADD`, `SHARPLIGHT_NATIVE_FP4_MMA_ADD=1` / `SHARPLIGHT_FP8_MMA_ADD=1`)
+  cost 17-42 % / 8-19 % and move Qwen3-8B NVFP4 / FP8 only as far as any rounding change, so they stay off; `BlockScaledGemmAccumulationTests`
+  measures them. Exact-sum tests of FP4 need inputs whose sums exceed 24 bits (many distinct scales), or every partial sum is exact in f32.
   Never branch on a per-lane condition (a row past T / past the routing tile) around code that reads `mma.sync` accumulators, when that is
   their only reader: ptxas may sink the producing MMAs into the branch (with a `WARPSYNC.ALL`), and where lanes split the warp-collective MMA runs
   on half-warps — wrong products only on partial tiles, nondeterministic, hangs with a `printf`, right with `ptxas -O0`, sanitizers clean
