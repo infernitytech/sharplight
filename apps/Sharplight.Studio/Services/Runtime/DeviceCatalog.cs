@@ -82,14 +82,14 @@ internal static class DeviceCatalog
     }
 
     /// <summary>
-    /// The identity of a GPU across providers: its UUID (Vulkan reports it as hex, CUDA as a dashed GUID: both normalized), else the vendor,
+    /// The identity of a GPU across providers: its canonical UUID (<see cref="DeviceInfo.NormalizeUuid"/>), else the vendor,
     /// name and the number of GPUs of that name seen so far in the same provider.
     /// </summary>
     internal static string GpuKey(DeviceInfo info, Dictionary<string, int> counts)
     {
-        if (!string.IsNullOrWhiteSpace(info.Uuid))
+        if (DeviceInfo.NormalizeUuid(info.Uuid) is { } uuid)
         {
-            return info.Uuid.Replace("-", "", StringComparison.Ordinal).ToUpperInvariant();
+            return uuid;
         }
 
         string name = $"{info.Vendor}:{info.Name}";

@@ -251,7 +251,8 @@ internal sealed class CudaDeviceProperties
         TotalMemory = TotalMemory,
         Vendor = "NVIDIA",
         Driver = DriverText,
-        Uuid = Uuid.ToString(),
+        // The canonical DeviceInfo.Uuid format (#1754): the 16 bytes as 32 uppercase hex digits, as Vulkan's deviceUUID.
+        Uuid = Uuid.ToString("N").ToUpperInvariant(),
         Features = Features(),
         SubmissionBudgetMs = Integrated ? 250 : 0,
         ConcurrentWorkgroups = DeviceInfo.ConcurrentWorkgroupsOf(Multiprocessors, MaxThreadsPerMultiprocessor),

@@ -17,9 +17,53 @@ public sealed record DeviceInfo
     public string Vendor { get; init; } = "";
     /// <summary>Driver version string; empty when unknown.</summary>
     public string Driver { get; init; } = "";
-    /// <summary>Stable identifier across providers (e.g. PCI bus id / device UUID) so the same GPU
-    /// exposed by several providers (Vulkan + CUDA) can be recognized.</summary>
+    /// <summary>
+    /// Stable identifier of the physical device across providers, so the same GPU exposed by several providers (Vulkan + CUDA, Metal +
+    /// MoltenVK) is recognized (<see cref="PhysicalId"/>, <see cref="IsSamePhysicalDevice"/>); null when the provider has none. Canonical
+    /// format (#1754): the identifier's bytes as uppercase hexadecimal digits without separators, e.g. the 16-byte device UUID as 32 digits
+    /// (<c>0123456789ABCDEF0123456789ABCDEF</c>; NVIDIA's Vulkan <c>deviceUUID</c> and CUDA's <c>cuDeviceGetUuid</c> are the same bytes).
+    /// Providers emit this format; <see cref="NormalizeUuid"/> brings other spellings (dashed GUIDs, nvidia-smi's <c>GPU-</c> prefix,
+    /// lowercase) to it.
+    /// </summary>
     public string? Uuid { get; init; }
+
+    /// <summary>
+    /// The key of the physical device: the canonical <see cref="Uuid"/> (<see cref="NormalizeUuid"/>), else <c>provider:index</c>. Devices
+    /// of different providers with the same key are one physical device (one GPU, one memory) and count once.
+    /// </summary>
+    public string PhysicalId => NormalizeUuid(Uuid) ?? $"{Provider}:{Index}";
+
+    /// <summary>Whether <paramref name="other"/> is the same physical device (the same <see cref="PhysicalId"/>), possibly through another provider.</summary>
+    /// <param name="other">The other device.</param>
+    public bool IsSamePhysicalDevice(DeviceInfo other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return PhysicalId == other.PhysicalId;
+    }
+
+    /// <summary>
+    /// <paramref name="uuid"/> in the canonical <see cref="Uuid"/> format: without surrounding whitespace, braces, a <c>GPU-</c> prefix and
+    /// dashes, uppercase when what remains is hexadecimal; other identifiers (no hex digits only) are returned trimmed but otherwise
+    /// unchanged; null when null or blank.
+    /// </summary>
+    /// <param name="uuid">The identifier, e.g. <c>01234567-89ab-cdef-0123-456789abcdef</c> or <c>GPU-01234567-...</c>.</param>
+    public static string? NormalizeUuid(string? uuid)
+    {
+        if (string.IsNullOrWhiteSpace(uuid))
+        {
+            return null;
+        }
+
+        string text = uuid.Trim();
+        string hex = text.Trim('{', '}');
+        if (hex.StartsWith("GPU-", StringComparison.OrdinalIgnoreCase))
+        {
+            hex = hex[4..];
+        }
+
+        hex = hex.Replace("-", "", StringComparison.Ordinal);
+        return hex.Length > 0 && hex.All(char.IsAsciiHexDigit) ? hex.ToUpperInvariant() : text;
+    }
     /// <summary>
     /// Optional hardware/driver features detected on this device, using provider-neutral names from
     /// <see cref="DeviceFeatures"/>. Providers only use a feature when it is detected AND not disabled
