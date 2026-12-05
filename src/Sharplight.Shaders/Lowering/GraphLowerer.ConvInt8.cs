@@ -1,0 +1,408 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using Sharplight.Graph;
+using Sharplight.Graph.Optimization;
+using Sharplight.Models;
+using Sharplight.Runtime;
+using Sharplight.Tensors;
+
+namespace Sharplight.Shaders.Lowering;
+
+internal sealed partial class GraphLowerer
+{
+    /// <summary>Values read as x by int8 convolutions (<see cref="UseConvInt8"/>) and those readers (<see cref="PlanInt8ConvInputs"/>).</summary>
+    private readonly Dictionary<Value, List<Node>> _int8ConvInputs = [];
+
+    /// <summary>Values of <see cref="_int8ConvInputs"/> that nothing else reads (their producer may skip the f32 store).</summary>
+    private readonly HashSet<Value> _int8ConvInputsOnly = [];
+
+    /// <summary>The int8 channels-last form [N][H][W][CP] of a value read by int8 convolutions, written by its producer or a reader's stage.</summary>
+    private readonly Dictionary<Value, TensorRef> _int8Staged = [];
+
+    /// <summary>The int8 tap-major weights [O][KP] and the row scales [O] of each int8 convolution weight.</summary>
+    private readonly Dictionary<Value, (TensorRef Codes, TensorRef Scales)> _convInt8Weights = [];
+
+    /// <summary>Reduction values per K step of <c>conv_int8.cu</c> (<c>CI8_BK</c>).</summary>
+    private const int ConvInt8StepK = 64;
+
+    /// <summary>Shared memory of <c>conv_int8.cu</c>'s largest tiles (<see cref="ConvInt8Config.SharedBytes"/>: 192 rows).</summary>
+    private const int ConvInt8SharedBytes = 4 * (128 + 64) * 80;
+
+    /// <summary>
+    /// True when convolution <paramref name="n"/> runs on the CUDA int8 implicit-GEMM convolution (<c>conv_int8.cu</c>, #1709): a
+    /// <c>Conv</c> with <see cref="StandardOps.Int8CodesAttribute"/> (x integer codes, weight rows int8 codes times one scale; written by
+    /// <see cref="QuantizedProducts"/> for static int8 QDQ files), one group, a static f32 weight [O, C, kh, kw] with an even O, an f32
+    /// input whose C / H / W are fixed, on CUDA with <see cref="DeviceFeatures.NativeGemmInt8"/> (int8 <c>mma.sync</c>) unless
+    /// <c>SHARPLIGHT_CONV_INT8=0</c>. The products are exact integer sums, so every matrix precision takes it. Decided on the graph alone
+    /// (the fusion, the planning and the lowering agree).
+    /// </summary>
+    private bool UseConvInt8(Node n)
+    {
+        if (n.Op.Name != "Conv" || !n.Attributes.Get(StandardOps.Int8CodesAttribute, false) || !DiagnosticSwitches.ConvInt8 || !_compiler.CompilesCuda(_opt.Target)
+            || !_opt.Has(DeviceFeatures.NativeGemmInt8) || ConvInt8SharedBytes > _opt.MaxSharedMemory || n.Writes.Length > 0 || n.Outputs.Length != 1
+            || n.Inputs.Length is not (2 or 3) || n.Attributes.Get("groups", 1L) != 1)
+        {
+            return false;
+        }
+
+        var x = n.Inputs[0];
+        var w = n.Inputs[1];
+        var y = n.Output;
+        return x.Rank == 4 && x.Type == DataType.F32 && !x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) && QuantizedProducts.IsInt8(x)
+               && w.Rank == 4 && w.Type == DataType.F32 && w.Kind is ValueKind.Weight or ValueKind.Constant && GraphFacts.IsFullyStatic(w.Shape)
+               && w.Shape[0].Fixed % 2 == 0 && w.Shape[1].Fixed == x.Shape[1].Fixed
+               && y.Rank == 4 && y.Type == DataType.F32 && !y.Shape.Dims.Skip(1).Any(d => d.IsSymbolic)
+               && (n.Inputs.Length == 2 || n.Inputs[2] is { Rank: 1, Type.IsQuantized: false });
+    }
+
+    /// <summary>
+    /// The channels of the int8 channels-last form of an input with <paramref name="c"/> channels: 4 or 8 for few channels (an image),
+    /// else a multiple of 16; and the bytes the convolution copies at a time (<c>CHUNK</c>).
+    /// </summary>
+    private static (long Channels, int Chunk) ConvInt8Channels(long c)
+        => c <= 4 ? (4, 4) : c <= 8 ? (8, 8) : ((c + 15) / 16 * 16, 16);
+
+    /// <summary>
+    /// Counts the int8 convolution readers of each value (<see cref="_int8ConvInputs"/>), so that the value's int8 channels-last form is
+    /// written once: by its producer where that is an int8 convolution with whole 16-channel items (<see cref="Int8OutputFor"/>), else
+    /// staged by its first reader for the others.
+    /// </summary>
+    private void PlanInt8ConvInputs(List<LoweringUnit> units)
+    {
+        var reads = new Dictionary<Value, int>();
+        foreach (var node in units.SelectMany(u => u.Nodes))
+        {
+            foreach (var input in node.Inputs)
+            {
+                reads[input] = reads.GetValueOrDefault(input) + 1;
+            }
+
+            if (UseConvInt8(node))
+            {
+                if (!_int8ConvInputs.TryGetValue(node.Inputs[0], out var readers))
+                {
+                    _int8ConvInputs[node.Inputs[0]] = readers = [];
+                }
+
+                readers.Add(node);
+            }
+        }
+
+        foreach (var (value, readers) in _int8ConvInputs)
+        {
+            if (reads[value] == readers.Count && !_segmentOutputs.Contains(value))
+            {
+                _int8ConvInputsOnly.Add(value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The int8 channels-last tensor an int8 convolution storing <paramref name="output"/> ([N, O, HO, WO], f32 <paramref name="y"/>) also
+    /// writes for the value's int8 convolution readers (<c>CI8_Y8</c>), registered in <see cref="_int8Staged"/>; null when no int8
+    /// convolution reads the value, it is already staged, or O is no multiple of 16 (the readers' channels-last form pads to that). <c>Only</c>:
+    /// nothing else reads the value, so y itself is not stored.
+    /// </summary>
+    private (TensorRef X, bool Only)? Int8OutputFor(Value output, TensorRef y, long o)
+    {
+        if (!DiagnosticSwitches.ConvInt8Producers || o % 16 != 0 || !_int8ConvInputs.ContainsKey(output) || _int8Staged.ContainsKey(output)
+            || output.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) || ConvInt8Channels(o).Channels != o)
+        {
+            return null;
+        }
+
+        var x = RootScratch(DataType.I8, [y.Shape[0], y.Shape[2], y.Shape[3], o], y.Symbol, output);
+        _int8Staged[output] = x;
+        return (x, _int8ConvInputsOnly.Contains(output) && RootOf(output) == output);
+    }
+
+    /// <summary>
+    /// The int8 channels-last form [N][H][W][CP] of convolution <paramref name="n"/>'s input: written by its producer or an earlier reader,
+    /// else staged here from the f32 codes (<c>conv_int8_stage</c>; kept for the value's other int8 readers).
+    /// </summary>
+    private TensorRef ConvInt8Input(Node n, long cp)
+    {
+        var value = n.Inputs[0];
+        if (_int8Staged.TryGetValue(value, out var staged))
+        {
+            return staged;
+        }
+
+        var x = Ref(value);
+        long[] shape = [x.Shape[0], x.Shape[2], x.Shape[3], cp];
+        TensorRef y;
+        if (_int8ConvInputs.GetValueOrDefault(value)?.Count > 1)
+        {
+            y = RootScratch(DataType.I8, shape, x.Symbol, value);
+            _int8Staged[value] = y;
+        }
+        else
+        {
+            y = Temp(DataType.I8, shape, x.Symbol);
+        }
+
+        long c = x.Shape[1];
+        long pixels = x.Shape[2] * x.Shape[3];
+        long items = pixels * (cp / 4);
+        var macros = Macros(("KERNEL_CONV_INT8_STAGE", 1), ("C", c), ("CP", cp), ("H", x.Shape[2]), ("W", x.Shape[3]),
+            ("XS_N", x.Strides[0] + "ull"), ("XS_C", x.Strides[1] + "ull"), ("XS_H", x.Strides[2] + "ull"), ("XS_W", x.Strides[3] + "ull"));
+        var kernel = _compiler.CompileCuda("conv_int8.cu", "", "conv_int8_stage", 256, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+        var source = x;
+        Emit($"conv {n.Output.Name} stage int8 channels-last", [n], [Always(kernel, b => new Grid(Grid.Div(Rows(b, source) * items, 256)))],
+            [Pointer(x), Pointer(y), CountArg(x, pixels), CountArg(x, items)], [x], [y]);
+        return y;
+    }
+
+    /// <summary>
+    /// The int8 weights of int8 convolution weight <paramref name="weight"/> ([O, C, KH, KW], rows int8 codes times one scale): [O][KP]
+    /// codes tap-major (k = tap · CP + channel; zero codes for the padding channels and past the taps, KP a multiple of
+    /// <see cref="ConvInt8StepK"/>) and the f32 row scales [O], both derived on the host when uploaded.
+    /// </summary>
+    private (TensorRef Codes, TensorRef Scales) ConvInt8Weights(Value weight, long cp, long kp)
+    {
+        if (_convInt8Weights.TryGetValue(weight, out var cached))
+        {
+            return cached;
+        }
+
+        long rows = weight.Shape[0].Fixed;
+        long channels = weight.Shape[1].Fixed;
+        long taps = weight.Shape[2].Fixed * weight.Shape[3].Fixed;
+        var codes = new Lazy<(sbyte[] Codes, float[] Scales)>(() => QuantizedProducts.ConvCodes(weight)
+            ?? throw new InvalidOperationException($"Conv weight {weight.Name} carries {StandardOps.Int8CodesAttribute} but its rows are not int8 codes times one scale."));
+        byte[] TapMajor()
+        {
+            var (values, _) = codes.Value;
+            var bytes = new byte[rows * kp];
+            for (long o = 0; o < rows; o++)
+            {
+                for (long c = 0; c < channels; c++)
+                {
+                    for (long t = 0; t < taps; t++)
+                    {
+                        bytes[o * kp + t * cp + c] = (byte)values[(o * channels + c) * taps + t];
+                    }
+                }
+            }
+
+            return bytes;
+        }
+
+        byte[] Scales() => MemoryMarshal.AsBytes(codes.Value.Scales.AsSpan()).ToArray();
+        WeightInfo Create(string suffix, DataType type, Shape shape, Func<byte[]> produce)
+            => new() { Name = $"{weight.Name}:{suffix}", Type = type, Shape = shape, Source = new TransientWeightSource(type.ByteSize(shape.Elements()), produce) };
+
+        WeightInfo Cached(string suffix, DataType type, Shape shape, Func<byte[]> produce)
+            => weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, (suffix, rows, cp, kp), () => Create(suffix, type, shape, produce)) : Create(suffix, type, shape, produce);
+
+        var codeInfo = Cached("int8:tap-major", DataType.I8, new Shape(rows, kp), TapMajor);
+        var scaleInfo = Cached("int8:scales", DataType.F32, new Shape(rows), Scales);
+        var codeRef = new TensorRef(NewBuffer(BufferKind.Weight, codeInfo.Name, codeInfo.ByteSize, w: codeInfo), 0, DataType.I8, [rows, kp], [kp, 1], null);
+        var scaleRef = new TensorRef(NewBuffer(BufferKind.Weight, scaleInfo.Name, scaleInfo.ByteSize, w: scaleInfo), 0, DataType.F32, [rows], [1], null);
+        _convInt8Weights[weight] = (codeRef, scaleRef);
+        return (codeRef, scaleRef);
+    }
+
+    /// <summary>
+    /// A launch configuration of <c>conv_int8.cu</c>: the warp grid (WARPS_M x WARPS_N warps of 32 pixels x 32 channels: 4 x 2 = 128 x 64,
+    /// 2 x 4 = 64 x 128, 2 x 2 = 64 x 64), the K split and the steps per split.
+    /// </summary>
+    private readonly record struct ConvInt8Config(int WarpsM, int WarpsN, int Split, int StepsPerSplit)
+    {
+        /// <summary>Output pixels per tile.</summary>
+        public int TileRows => WarpsM * 32;
+
+        /// <summary>Output channels per tile.</summary>
+        public int TileColumns => WarpsN * 32;
+
+        /// <summary>Threads per block.</summary>
+        public int Threads => WarpsM * WarpsN * 32;
+
+        /// <summary>Dynamic shared memory: four stages of (pixels + channels) rows of 80 bytes.</summary>
+        public int SharedBytes => 4 * (TileRows + TileColumns) * 80;
+    }
+
+    /// <summary>
+    /// The configuration of an int8 convolution with <paramref name="pixels"/> output pixels, <paramref name="o"/> channels and
+    /// <paramref name="steps"/> K steps (RTX 5090, ResNet-18 QDQ shapes at batch 1 / 8 / 32 in a stand-alone harness, #1709): 8-warp tiles
+    /// (128 pixels x 64 channels; 64 x 128 from 256 channels) where they make at least half as many blocks as the GPU has SMs, else 4-warp
+    /// tiles of 64 x 64 with a K split towards two blocks per three SMs (at most 8 ways, at least 6 steps each; the splits' int32 partial
+    /// sums cost about as much as an idle third of the SMs, so smaller splits measured best).
+    /// </summary>
+    private ConvInt8Config ChooseConvInt8(long pixels, long o, long steps)
+    {
+        long units = Math.Max(1, _opt.ComputeUnits > 0 ? _opt.ComputeUnits : 64);
+        var wide = o >= 256 ? new ConvInt8Config(2, 4, 1, (int)steps) : new ConvInt8Config(4, 2, 1, (int)steps);
+        if (Grid.Div(pixels, wide.TileRows) * Grid.Div(o, wide.TileColumns) * 2 >= units)
+        {
+            return wide;
+        }
+
+        long blocks = Grid.Div(pixels, 64) * Grid.Div(o, 64);
+        long split = Math.Clamp(Math.Min((2 * units / 3 + blocks / 2) / blocks, steps / 6), 1, 8);
+        long perSplit = (steps + split - 1) / split;
+        return new ConvInt8Config(2, 2, (int)((steps + perSplit - 1) / perSplit), (int)perSplit);
+    }
+
+    /// <summary>
+    /// The CUDA store epilogue of <paramref name="fused"/> over int8 convolution <paramref name="conv"/>'s output (<c>CI8_EPI</c> over
+    /// <c>CI8_EPI_FIELDS</c>): the source before the kernel file and the tensors it reads. One-element constants are literals, other
+    /// operands per output channel or residuals of the output's shape (dense [N, O, HO, WO]); null for an operation without a CUDA form.
+    /// </summary>
+    private (string Source, TensorRef[] Args)? ConvInt8EpilogueSource(Node conv, ConvEpilogue fused)
+    {
+        if (fused.Group.Any(node => !s_nativeMmqEpilogueOps.Contains(node.Op.Name)))
+        {
+            return null;
+        }
+
+        var name = new Dictionary<Value, string> { [conv.Output] = "m0" };
+        var inGroup = fused.Group.Select(n => n.Output).ToHashSet();
+        var args = new List<TensorRef>();
+        var reads = new List<string>();
+        foreach (var v in fused.Group.SelectMany(n => n.Inputs).Where(v => v != conv.Output && !inGroup.Contains(v)).Distinct())
+        {
+            if (EpilogueLiteral(v) is { } literal)
+            {
+                name[v] = literal;
+                continue;
+            }
+
+            int kind = ConvEpilogueArgKind(v, conv.Output.Shape);
+            if (kind < 0)
+            {
+                return null;
+            }
+
+            name[v] = "a" + args.Count;
+            reads.Add(kind switch
+            {
+                0 => $"p.e{args.Count}[0]",
+                1 => $"p.e{args.Count}[o]",
+                _ => $"p.e{args.Count}[r]",
+            });
+            args.Add(AsDenseF32(Ref(v), "conv-epilogue"));
+        }
+
+        var src = new StringBuilder();
+        src.Append(CudaEpilogueHelpers);
+        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((_, i) => $"const float* e{i}; "))}");
+        src.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))})");
+        src.AppendLine("{");
+        AppendCudaEpilogueBody(src, fused.Group, name);
+        src.AppendLine(CultureInfo.InvariantCulture, $"    return {name[fused.Output]};");
+        src.AppendLine("}");
+        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))})");
+        return (src.ToString(), [.. args]);
+    }
+
+    /// <summary>
+    /// Lowers int8 convolution <paramref name="n"/> (<see cref="UseConvInt8"/>) through <c>conv_int8.cu</c>, with <paramref name="fused"/>'s
+    /// group in its store; false (nothing emitted) when the group has no CUDA form (the caller then takes the float kernels without it...
+    /// which the fusion prevents: <see cref="ConvInt8EpilogueFits"/>).
+    /// </summary>
+    private bool LowerConvInt8(Node n, ConvEpilogue? fused)
+    {
+        var epilogue = fused is null ? null : ConvInt8EpilogueSource(n, fused);
+        if (fused is not null && epilogue is null)
+        {
+            return false;
+        }
+
+        var w = n.Inputs[1];
+        var a = n.Attributes;
+        long[] st = a.Get("strides", new long[] { 1, 1 });
+        long[] pd = a.Get("pads", new long[] { 0, 0, 0, 0 });
+        long[] dl = a.Get("dilations", new long[] { 1, 1 });
+        long o = w.Shape[0].Fixed, c = w.Shape[1].Fixed, kh = w.Shape[2].Fixed, kw = w.Shape[3].Fixed;
+        var (cp, chunk) = ConvInt8Channels(c);
+        long kp = (kh * kw * cp + ConvInt8StepK - 1) / ConvInt8StepK * ConvInt8StepK;
+        long steps = kp / ConvInt8StepK;
+        var (codes, scales) = ConvInt8Weights(w, cp, kp);
+        var x = ConvInt8Input(n, cp);
+        TensorRef? bias = n.Inputs.Length > 2 ? AsDenseF32(Ref(n.Inputs[2]), "conv-bias") : null;
+        var outputValue = fused?.Output ?? n.Output;
+        var y = Produce(outputValue);
+        long ho = y.Shape[2], wo = y.Shape[3], hwo = ho * wo;
+        var int8Out = Int8OutputFor(outputValue, y, o);
+        long bound = y.Symbol is null ? y.Shape[0] : Bound(Dim.Sym(y.Symbol));
+        Func<long, ConvInt8Config> choose = batch => ChooseConvInt8(batch * hwo, o, steps);
+
+        // Split-K partial slices ([split][M][O] int32) and arrival counters, sized for the largest batch that splits.
+        long partBytes = 16, tiles = 1;
+        for (long b = y.Symbol is null ? bound : 1; b <= bound; b++)
+        {
+            var cfg = choose(b);
+            if (cfg.Split > 1)
+            {
+                partBytes = Math.Max(partBytes, cfg.Split * b * hwo * o * 4);
+                tiles = Math.Max(tiles, Grid.Div(b * hwo, cfg.TileRows) * Grid.Div(o, cfg.TileColumns));
+            }
+        }
+
+        bool anySplit = partBytes > 16;
+        TensorRef? part = null, arrivals = null;
+        if (anySplit)
+        {
+            var buffer = SplitScratch(partBytes);
+            part = new TensorRef(buffer, 0, DataType.I32, [partBytes / 4], [1], null);
+            arrivals = SplitArrivals(tiles);
+        }
+
+        var common = new List<(string, object)>
+        {
+            ("C", c), ("CP", cp), ("CHUNK", chunk), ("H", x.Shape[1]), ("W", x.Shape[2]), ("O", o), ("HO", ho), ("WO", wo), ("KH", kh), ("KW", kw),
+            ("SH", st[0]), ("SW", st[1]), ("PH", pd[0]), ("PW", pd[1]), ("DH", dl[0]), ("DW", dl[1]), ("KP", kp), ("FM", 2), ("FN", 4),
+            ("HAS_BIAS", bias is not null), ("CI8_Y", int8Out is not { Only: true }), ("CI8_Y8", int8Out is not null),
+        };
+        if (ConvOutputGap(y) is var gap and > 0)
+        {
+            common.Add(("Y_GAP", gap));
+        }
+
+        string prefix = epilogue?.Source ?? "";
+        var variants = ChooseVariants(y.Symbol, bound, choose, cfg =>
+        {
+            var macros = Macros([.. common, ("WARPS_M", cfg.WarpsM), ("WARPS_N", cfg.WarpsN), ("SPLIT", cfg.Split), ("KPS", cfg.StepsPerSplit)]);
+            var kernel = _compiler.CompileCuda("conv_int8.cu", prefix, "conv_int8", cfg.Threads, cfg.SharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+            return (kernel, batch => new Grid(Grid.Div(batch * hwo, cfg.TileRows), Grid.Div(o, cfg.TileColumns), (uint)cfg.Split));
+        });
+
+        var epilogueArgs = epilogue?.Args ?? [];
+        Node[] nodes = fused is null ? [n] : [n, .. fused.Group];
+        string label = $"conv {n.Output.Name} [{c}→{o} {kh}x{kw} s{st[0]} g1]{(fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]")} int8"
+                       + (int8Out is { Only: true } ? " int8 out only" : int8Out is not null ? " +int8 out" : "");
+        var writes = new List<TensorRef>();
+        if (int8Out is not { Only: true })
+        {
+            writes.Add(y);
+        }
+
+        if (int8Out is { } io)
+        {
+            writes.Add(io.X);
+        }
+
+        if (part is { } pw)
+        {
+            writes.AddRange([pw, arrivals!]);
+        }
+
+        Emit(label, nodes, variants,
+            [Pointer(x), Pointer(codes), Pointer(scales), Pointer(bias ?? scales), Pointer(y), Pointer(part ?? scales), Pointer(arrivals ?? scales),
+                Pointer(int8Out?.X ?? x), .. epilogueArgs.Select(t => (KernelArg)Pointer(t)), TokenArg(y)],
+            [x, codes, scales, .. bias is { } br ? [br] : Array.Empty<TensorRef>(), .. epilogueArgs], [.. writes]);
+        return true;
+    }
+
+    /// <summary>
+    /// True when the elementwise group <paramref name="group"/> (its external operands <paramref name="external"/>, conv output
+    /// <paramref name="shape"/>) can be int8 convolution <paramref name="conv"/>'s store epilogue: CUDA forms for every operation, every
+    /// operand a one-element constant, a per-channel vector or a residual of the output's shape. Unlike the float kernels' epilogues
+    /// (<see cref="MaxConvEpilogueArgs"/>) there is no limit on their number.
+    /// </summary>
+    private bool ConvInt8EpilogueFits(Node conv, List<Node> group, List<Value> external, Shape shape)
+        => UseConvInt8(conv) && group.All(node => s_nativeMmqEpilogueOps.Contains(node.Op.Name))
+           && external.Where(v => v != conv.Output).All(v => EpilogueLiteral(v) is not null || ConvEpilogueArgKind(v, shape) >= 0);
+}

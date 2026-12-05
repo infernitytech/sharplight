@@ -692,15 +692,16 @@ internal sealed partial class GraphLowerer
             // shortcut conv has other readers (mobilenetv2's first residual of a stage reads the previous block's project conv first, #573).
             var conv = external.Select(v => v.Producer).OfType<Node>()
                 .FirstOrDefault(p => p.Op.Name == "Conv" && position.ContainsKey(p) && consumers[p.Output].All(inGroup.Contains));
-            if (conv is null || external.Count > MaxConvEpilogueArgs + 2 || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32
-                || conv.Output.Shape.Rank != 4)
+            if (conv is null || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32 || conv.Output.Shape.Rank != 4)
             {
                 continue;
             }
 
             var shape = conv.Output.Shape;
             var kinds = external.Where(v => v != conv.Output).Select(v => ConvEpilogueArgKind(v, shape)).ToList();
-            if (kinds.Any(k => k < 0) || kinds.Count(k => k == 2) > 1 || kinds.Count(k => k != 2) > MaxConvEpilogueArgs
+            // The int8 convolution's CUDA epilogue (#1709) takes any number of literals, per-channel vectors and residuals.
+            bool int8 = ConvInt8EpilogueFits(conv, group, external, shape);
+            if (!int8 && (external.Count > MaxConvEpilogueArgs + 2 || kinds.Any(k => k < 0) || kinds.Count(k => k == 2) > 1 || kinds.Count(k => k != 2) > MaxConvEpilogueArgs)
                 || group.Any(n => !n.Output.Shape.Equals(shape)))
             {
                 continue;

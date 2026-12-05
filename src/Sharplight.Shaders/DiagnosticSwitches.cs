@@ -595,6 +595,18 @@ internal static class DiagnosticSwitches
     public static bool NativeMmqEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_EPILOGUE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8=0</c>: convolutions of static int8 QDQ files (the <c>int8_codes</c> attribute, #1709) keep the float
+    /// convolution kernels instead of the CUDA int8 implicit-GEMM convolution (<c>conv_int8.cu</c>).
+    /// </summary>
+    public static bool ConvInt8 { get; } = IsNotZero("SHARPLIGHT_CONV_INT8");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_PRODUCERS=0</c>: an int8 convolution never stores the int8 channels-last input of the int8 convolutions
+    /// reading its output; every such reader stages it from the f32 codes (<c>conv_int8_stage</c>, #1709).
+    /// </summary>
+    public static bool ConvInt8Producers { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_PRODUCERS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>: the row kernel producing the int8 codes of a static quantization (<c>Clip(Round(x / s))</c>, read by
     /// int8 GEMMs) stores them as f32 rows only, and every GEMM reading them quantizes them in a <c>quantize_q8_1</c> launch of its own (#1702).
     /// </summary>

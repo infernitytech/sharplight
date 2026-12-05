@@ -80,8 +80,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   padding, a map the kernel tiles; ViT / DINOv2 patch embedding) become the codes' patch rows (Reshape → Permute → Reshape, zero `Pad` to
   K % 64 = 0, which Q8_0R repacking and `gemm_mmq_native` need) × `<w>.q8` [O, K], scale vector, bias, Permute back (cancelled by the
   token flatten / transpose: `ViewChainSimplification` moves value-wise ops such as the output QDQ out from between the two reshapes so
-  `TransposeSinking` can cancel them); `IsInt8` sees through Reshape / Permute / Contiguous / zero Pad. Other convs (3x3, 1x1, strided CNN convs)
-  stay f32: an int8 implicit-GEMM conv is #1709. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
+  `TransposeSinking` can cancel them); `IsInt8` sees through Reshape / Permute / Contiguous / zero Pad. Every other one-group conv (3x3, 1x1, strided
+  CNN convs; #1709, docs/benchmarks/1709.md) becomes `Conv(codes, <w>.int8codes)` with the attribute `int8_codes` (W' = codes · s · sₙ, f32:
+  the same values, no dequantizing Mul in front), which CUDA runs on `conv_int8.cu` (docs/notes/cuda.md) and every other backend as a plain
+  f32 conv; `QuantizedProducts.ConvCodes` gives the backends the codes and row scales back. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
   from the producer (#1702, below); a faster Vulkan int8 GEMM (#1704).
 - QDQ activation codes from their producer (#1702, docs/benchmarks/1702.md): the row kernel computing `Clip(Round(x / s))` (a LayerNorm folds
   into it as a head norm, `RowNormKernelSource.LayerNormMode`, `SHARPLIGHT_LAYERNORM_HEAD=0` off) stores the integer q8_1 rows of the int8 GEMM

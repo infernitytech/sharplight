@@ -168,6 +168,7 @@ internal sealed partial class GraphLowerer
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
         PlanScaledConvInputs(units);
+        PlanInt8ConvInputs(units);
         PlanScaledConcatTargets(units);
         PlanConcatSlices(units);
         if (_permutedSliceInputs.Count > 0)

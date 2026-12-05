@@ -407,6 +407,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
   In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
   cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.
+- Int8 implicit-GEMM conv (#1709, docs/benchmarks/1709.md, `conv_int8.cu`, `GraphLowerer.ConvInt8.cs`): convs with the `int8_codes` attribute
+  (static int8 QDQ CNNs, `QuantizedProducts`) on `NativeGemmInt8` devices, every matrix precision (exact int32 sums). x is int8 channels-last
+  [N][H][W][CP] (CP = C padded to 4 / 8 / a multiple of 16 = the cp.async size), written by the producing int8 conv's store (`CI8_Y8`, staged
+  through shared memory for 16-byte stores; `Int8OutputFor`, "int8 out only" skips the f32 y when only int8 convs read it) or staged by the
+  first reader (`conv_int8_stage`, ~3 µs at ResNet sizes: elementwise groups / pools don't write the form yet, #1722). Weights [O][KP] tap-major int8 +
+  f32 row scales, derived on upload. Tiles 128x64 / 64x128 (8 warps) or 64x64 (4 warps) with a K split whose last block adds the int32 slices
+  (`ChooseConvInt8`, tuned in a harness: the split's partial traffic costs about an idle third of the SMs). Each block starts its K steps at
+  its own offset (`CI8_ROTATE`): blocks of one wave otherwise read the same weight lines in lockstep (-5-8 %). Its epilogue is generated CUDA
+  (`ConvInt8EpilogueSource`, shared helpers `CudaEpilogueHelpers` / `AppendCudaEpilogueBody` with the int8 GEMM's) with any number of literals,
+  per-channel vectors and residuals, so the fusion planner gives int8 convs `ConvHead`s beyond `MaxConvEpilogueArgs` (`ConvInt8EpilogueFits`).
+  Efficiency is still low (~150-200 TOPS of the RTX 5090's ~1,020 int8 mma.sync TOPS at ResNet-18 b8 shapes; loads-bound, not latency-bound:
+  more stages changed nothing; #1724). Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off.
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as `asfloat`
   literals) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.

@@ -380,6 +380,12 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void LowerConv2d(Node n, ConvEpilogue? fused = null)
     {
+        // Static int8 QDQ convolutions (#1709): the CUDA int8 implicit-GEMM convolution.
+        if (UseConvInt8(n) && LowerConvInt8(n, fused))
+        {
+            return;
+        }
+
         var epilogue = fused is null ? null : EpilogueCode(n, fused);
         Node[] nodes = fused is null ? [n] : [n, .. fused.Group];
         string fusedLabel = fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]";

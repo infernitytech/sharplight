@@ -217,13 +217,46 @@ public class QuantizedProductsTests
     [InlineData(4, 2, 0)] // overlapping windows
     [InlineData(4, 4, 1)] // padding
     [InlineData(3, 3, 0)] // a map the kernel does not tile (8 % 3)
-    public void OtherConvsKeepTheFloatForm(int k, int stride, int pad)
+    [InlineData(3, 1, 1)] // a CNN's 3x3 conv
+    [InlineData(7, 2, 3)] // a ResNet stem
+    public void OtherConvsBecomeConvsOfTheCodes(int k, int stride, int pad)
     {
         var g = QdqConv(3, k, [stride, stride], [pad, pad, pad, pad]);
 
         var optimized = Optimize(g);
 
-        Assert.Single(optimized.Nodes, n => n.Op.Name == "Conv");
+        // #1709: the conv reads the integer codes (no dequantizing Mul in front of it), its weight is the codes times s · sₙ, and the
+        // attribute tells the backends so.
+        var conv = Assert.Single(optimized.Nodes, n => n.Op.Name == "Conv");
         Assert.DoesNotContain(optimized.Nodes, n => n.Op.Name == "MatMul");
+        Assert.True(conv.Attributes.Get(StandardOps.Int8CodesAttribute, false));
+        Assert.True(QuantizedProducts.IsInt8(conv.Inputs[0]));
+        Assert.DoesNotContain(optimized.Nodes, n => n.Op.Name == "Mul");
+        var (codes, scales) = QuantizedProducts.ConvCodes(conv.Inputs[1]) ?? throw new InvalidOperationException("no int8 rows");
+        Assert.Equal(16 * 3 * k * k, codes.Length);
+        for (int r = 0; r < scales.Length; r++)
+        {
+            Assert.Equal(ActivationScale * 0.002f * (r + 1), scales[r], ActivationScale * 0.002f * (r + 1) * 1e-5f);
+        }
+
+        AssertClose(g, optimized, RandomInputs(g), 1e-5);
+    }
+
+    [Fact]
+    public void ConvOfRealValuedWeightsKeepsTheFloatForm()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, 4, 8, 8);
+        var s = Scalar(b, ActivationScale);
+        var codes = b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", x, s)])], Attributes.From(("min", -128f), ("max", 127f)));
+        var y = b.Emit1("Conv", [b.Mul(codes, s), tg.WF("w", Kit.Rand(16 * 4 * 9, 5, 0.3f), 16, 4, 3, 3)], Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
+        b.Output("y", y);
+
+        var optimized = Optimize(b.Build());
+
+        var conv = Assert.Single(optimized.Nodes, n => n.Op.Name == "Conv");
+        Assert.False(conv.Attributes.Get(StandardOps.Int8CodesAttribute, false));
+        Assert.Single(optimized.Nodes, n => n.Op.Name == "Mul");
     }
 }
