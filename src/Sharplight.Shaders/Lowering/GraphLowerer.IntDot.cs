@@ -567,11 +567,13 @@ internal sealed partial class GraphLowerer
         {
             ActivationCode.Fp8 => Lib("gemm_fp8.slang", "quantize_fp8", QuantizeFp8Macros(k, xStride, quantized)),
             ActivationCode.Fp4 => QuantizeFp4Kernel(k, xStride),
-            ActivationCode.F16 when ranged => Lib("data.slang", "to_f16_ranged", Macros(("K", k), ("X_STRIDE", xStride), ("Y_RS", _rangeScales[quantized] + "ull"))),
-            ActivationCode.F16 => Lib("data.slang", "to_f16", Macros(("K", k), ("X_STRIDE", xStride))),
-            ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride),
-            ActivationCode.SplitF16Blocks => Lib("data.slang", "split_blocks", Macros(("K", k), ("X_STRIDE", xStride))),
-            ActivationCode.ScaledF16Blocks => Lib("data.slang", "split_blocks", Macros(("K", k), ("X_STRIDE", xStride), ("SPLIT_PARTS", 1))),
+            ActivationCode.F16 when ranged => Lib("data.slang", "to_f16_ranged",
+                AlignConversion(Macros(("K", k), ("X_STRIDE", xStride), ("Y_RS", _rangeScales[quantized] + "ull")), x, xStride, quantized, k)),
+            ActivationCode.F16 => Lib("data.slang", "to_f16", AlignConversion(Macros(("K", k), ("X_STRIDE", xStride)), x, xStride, quantized, k)),
+            ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride, x, quantized),
+            ActivationCode.SplitF16Blocks => Lib("data.slang", "split_blocks", AlignConversion(Macros(("K", k), ("X_STRIDE", xStride)), x, xStride, quantized, k)),
+            ActivationCode.ScaledF16Blocks => Lib("data.slang", "split_blocks",
+                AlignConversion(Macros(("K", k), ("X_STRIDE", xStride), ("SPLIT_PARTS", 1)), x, xStride, quantized, k)),
             _ => Lib("mmvq.slang", "quantize_q8_1", AlignIntDotLoads(Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1), ("Q8_INTEGER", integerRows ? 1 : 0)))),
         };
         long valuesPerThread = code == ActivationCode.F16 ? 8 : 4;
@@ -619,10 +621,10 @@ internal sealed partial class GraphLowerer
     private const long SplitRowsNarrowMaxK = 512;
 
     /// <summary>The split pass (<c>split_rows</c> or <c>split_rows_narrow</c>, see <see cref="SplitRowsLanes"/>) for <paramref name="code"/>.</summary>
-    private CompiledKernel SplitRowsKernel(ActivationCode code, long k, long xStride)
+    private CompiledKernel SplitRowsKernel(ActivationCode code, long k, long xStride, TensorRef x, TensorRef y)
     {
         int lanes = SplitRowsLanes(k);
-        var macros = Macros(("K", k), ("X_STRIDE", xStride));
+        var macros = AlignConversion(Macros(("K", k), ("X_STRIDE", xStride)), x, xStride, y, k);
         if (code == ActivationCode.ScaledF16)
         {
             macros["SPLIT_PARTS"] = "1";
@@ -671,8 +673,9 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The same for the matmul.slang matvecs (<c>SL_A16_MV</c>, every weight format: f32, E4M3 and Q8_0 gain, the others measure equal) and the
-    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only and only with <see cref="DeviceFeatures.AlignedSkinnyLoads"/>; Q8_0 is 2 % slower with it, E4M3 on
-    /// the RTX 4090 0.4-1.8 %, §380) of weights of <paramref name="type"/>.
+    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only with <see cref="DeviceFeatures.AlignedSkinnyLoads"/>; Q8_0 is 2 % slower with it, E4M3 on
+    /// the RTX 4090 0.4-1.8 %, §380; MXFP4R on every such device: gpt-oss-20b's expert skinny GEMMs 2.5-15 % faster on the RTX 4090, #627)
+    /// of weights of <paramref name="type"/>. Also the expert (MatMulId) kernels' macros (moe.slang's moe_matvec, the expert skinny GEMMs, #627).
     /// </summary>
     private Dictionary<string, string> AlignMatMulLoads(Dictionary<string, string> macros, DataType type)
     {
@@ -682,9 +685,28 @@ internal sealed partial class GraphLowerer
         }
 
         macros["SL_A16_MV"] = "1";
-        if ((type == DataType.F8E4M3 || IsFp8Weight(type)) && _opt.Has(DeviceFeatures.AlignedSkinnyLoads))
+        if (type == ShaderTypes.MXFP4R || ((type == DataType.F8E4M3 || IsFp8Weight(type)) && _opt.Has(DeviceFeatures.AlignedSkinnyLoads)))
         {
             macros["SL_A16_SK"] = "1";
+        }
+
+        return macros;
+    }
+
+    /// <summary>
+    /// Declares the 16-byte alignment of the f32 → f16 / split-f16 activation conversions (<c>SL_A16_CV</c>, common.slang: to_f16,
+    /// to_f16_ranged, f16_range_fixup, split_rows, split_blocks, split_strided, moe_gather_x16; #627) where the device's compiler gains
+    /// from it (<see cref="AlignedLoadsByDefault"/>) and the addresses have it: the copy <paramref name="y"/> and the f32 rows
+    /// <paramref name="x"/> (row stride <paramref name="xStride"/> values; null for kernels without vector loads of x) at byte offsets
+    /// that are multiples of 16 (buffers start at multiples of 256), <paramref name="xStride"/> % 4 == 0 and K % 8 == 0, which makes
+    /// every copy row (2 K, 4 K + 16, 2 K + 16 or 2 K / 4 K + SPLIT_BLOCK_SCALE_BYTES bytes) a multiple of 16 bytes.
+    /// </summary>
+    private Dictionary<string, string> AlignConversion(Dictionary<string, string> macros, TensorRef? x, long xStride, TensorRef y, long k)
+    {
+        if (AlignedLoadsByDefault && k % 8 == 0 && y.ByteOffset % 16 == 0
+            && (x is null || (x.Type == DataType.F32 && x.ByteOffset % 16 == 0 && xStride % 4 == 0)))
+        {
+            macros["SL_A16_CV"] = "1";
         }
 
         return macros;

@@ -1,0 +1,75 @@
+device: vulkan:1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 151936, device sampling: True, KV paged 256 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+512: 70.6 ms; recorded True replayed True record 8.6 submit 0.0 wait 56.3 gpu 56.8
+[run 2] 0+512: 57.1 ms; recorded False replayed True record 0.0 submit 0.0 wait 57.0 gpu 57.0
+[run 3] 0+512: 56.0 ms; recorded False replayed True record 0.0 submit 0.0 wait 55.8 gpu 55.8
+[run 4] 0+512: 56.9 ms; recorded False replayed True record 0.0 submit 0.0 wait 56.8 gpu 56.7
+| 0 | 512 (1) | 70.6 | 1207 / 870 | 55.66 / 56.73, 55.55; mean 56.93 ± 0.83 |  |
+--- profile mixed 0+512 (greedy)
+GPU time 610.21 ms
+   202.196 ms  33.1%    480x  min    252.9 us  matmul-id [128x2048→768] q4_kx2 fused gemm-cm2 half tiles gemm_cm2 T=512,1,1,0
+   101.062 ms  16.6%    480x  min    186.4 us  matmul-id [128x2048→768] q4_kx2 fused gemm-cm2 gemm_cm2 T=512,1,1,0
+    41.181 ms   6.7%    480x  min     85.0 us  matmul [2048→4096] q4_k gemm_cm2 T=512,1,1,0
+    40.746 ms   6.7%    240x  min     96.3 us  matmul-id [128x768→2048] q6_k gemm-cm2 +epilogue half tiles gemm_cm2 T=512,1,1,0
+    32.518 ms   5.3%    240x  min    124.9 us  matmul-id [128x768→2048] q6_k gemm-cm2 +epilogue gemm_cm2 T=512,1,1,0
+    31.012 ms   5.1%    480x  min     63.5 us  matmul [4096→2048] q4_k split-k gemm_cm2 T=512,1,1,0
+    30.070 ms   4.9%    240x  min     73.7 us  matmul-id [128x768→2048] q4_k gemm-cm2 +epilogue half tiles gemm_cm2 T=512,1,1,0
+    26.971 ms   4.4%    240x  min    103.4 us  matmul-id [128x768→2048] q4_k gemm-cm2 +epilogue gemm_cm2 T=512,1,1,0
+    21.995 ms   3.6%    960x  min      8.1 us  fused[Add]+RmsNorm main T=512,1,1,0
+    19.060 ms   3.1%    480x  min     38.8 us  attention fe T=512,1,1,0
+    14.437 ms   2.4%    960x  min     12.3 us  moe-gather x→ranged f16 moe_gather_x16 T=512,1,1,0
+    11.139 ms   1.8%    720x  min     14.3 us  matmul [2048→512] q4_k split-k gemm_cm2 T=512,1,1,0
+     7.669 ms   1.3%    480x  min     14.3 us  matmul [2048→128] f32 split-k gemm T=512,1,1,0
+     7.480 ms   1.2%   1920x  min      1.5 us  matmul split-k reduce splitk_reduce T=512,1,1,0
+     4.926 ms   0.8%    480x  min      9.2 us  rope+norm rope_row T=512,1,1,0
+     4.055 ms   0.7%    240x  min     16.4 us  matmul [2048→512] q6_k split-k gemm_cm2 T=512,1,1,0
+     3.082 ms   0.5%    480x  min      5.1 us  moe-route [128 experts] moe_route T=512,1,1,0
+     2.746 ms   0.5%     10x  min    273.4 us  matmul [2048→151936] q6_k int-dot mmvq T=512,1,1,0
+     2.204 ms   0.4%    480x  min      3.8 us  matmul [4096→2048] q4_k x→ranged f16 to_f16_ranged T=512,1,1,0
+     2.008 ms   0.3%    480x  min      3.1 us  rope+norm+cache_write rope_row T=512,1,1,0
+     1.637 ms   0.3%    480x  min      2.3 us  cache_write cache_write T=512,1,1,0
+     0.212 ms   0.0%     10x  min     20.5 us  sample sample T=512,1,1,0
+     0.162 ms   0.0%     20x  min      2.0 us  gather gather T=512,1,1,0
+     0.040 ms   0.0%     10x  min      3.1 us  RmsNorm main T=512,1,1,0
+     0.036 ms   0.0%     10x  min      3.1 us  router topk_1631 topk_softmax T=512,1,1,0
+     0.036 ms   0.0%     10x  min      3.1 us  router topk_91 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      3.1 us  router topk_1351 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      3.1 us  router topk_1491 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      3.1 us  router topk_1386 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      3.1 us  router topk_546 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      3.1 us  router topk_616 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      3.1 us  router topk_686 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      3.1 us  router topk_56 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      2.9 us  router topk_1176 topk_softmax T=512,1,1,0
+     0.035 ms   0.0%     10x  min      3.1 us  router topk_1281 topk_softmax T=512,1,1,0
+     0.034 ms   0.0%     10x  min      3.1 us  router topk_581 topk_softmax T=512,1,1,0
+     0.034 ms   0.0%     10x  min      3.1 us  router topk_371 topk_softmax T=512,1,1,0
+     0.034 ms   0.0%     10x  min      3.1 us  router topk_861 topk_softmax T=512,1,1,0
+     0.034 ms   0.0%     10x  min      3.1 us  router topk_1141 topk_softmax T=512,1,1,0
+     0.034 ms   0.0%     10x  min      3.1 us  router topk_1526 topk_softmax T=512,1,1,0
+     0.034 ms   0.0%     10x  min      3.1 us  router topk_1596 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_126 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_1666 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_756 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_651 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_266 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_511 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_1211 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_1246 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_1316 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_196 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_1036 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_441 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_1001 topk_softmax T=512,1,1,0
+     0.033 ms   0.0%     10x  min      3.1 us  router topk_1561 topk_softmax T=512,1,1,0
+     0.032 ms   0.0%     10x  min      3.1 us  router topk_231 topk_softmax T=512,1,1,0
+     0.032 ms   0.0%     10x  min      2.9 us  router topk_336 topk_softmax T=512,1,1,0
+     0.032 ms   0.0%     10x  min      3.1 us  router topk_21 topk_softmax T=512,1,1,0
+     0.032 ms   0.0%     10x  min      3.1 us  router topk_931 topk_softmax T=512,1,1,0
+     0.032 ms   0.0%     10x  min      2.9 us  router topk_161 topk_softmax T=512,1,1,0
+

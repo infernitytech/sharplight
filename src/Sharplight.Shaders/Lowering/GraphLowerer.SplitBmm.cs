@@ -167,7 +167,7 @@ internal sealed partial class GraphLowerer
             macros["SPLIT_PARTS"] = "1";
         }
 
-        var kernel = Lib("data.slang", "split_strided", macros);
+        var kernel = Lib("data.slang", "split_strided", AlignConversion(macros, null, 0, dst, k));
         Emit(label, [n], [Always(kernel, _ => new Grid(Grid.Div(rows, 32)))],
             [Pointer(src), Pointer(dst), Pointer(scales)], [src], x ? [dst] : [dst, scales]);
     }

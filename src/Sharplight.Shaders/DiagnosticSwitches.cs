@@ -83,10 +83,11 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
 /// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
 /// <item><c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>: extra macros for the integer-dot matvec's 2-8-row buckets (kernel experiments).</item>
-/// <item><c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>: kernel families whose 16-byte vector loads declare 16-byte alignment on
-/// SPIR-V / Metal (matvecs, gemm_kq, the skinny GEMM, the integer-dot matvec, attention K / V; #189, common.slang <c>SL_A16_*</c>),
-/// replacing the default (<c>MQ</c> and <c>MV</c> on devices with <c>aligned_vector_loads</c>: NVIDIA Ada and Blackwell on Vulkan, #517 /
-/// #626; for E4M3 weights also <c>SK</c> with <c>aligned_skinny_loads</c>: Blackwell); <c>0</c>: none.</item>
+/// <item><c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT,CV,CH</c>: kernel families whose vector loads / stores declare 16-byte (CH: 8-byte)
+/// alignment on SPIR-V / Metal (matvecs, gemm_kq, the skinny GEMM, the integer-dot matvec, attention K / V, the f32 → f16 activation
+/// conversions, chunked.slang's P stores; #189, #627, common.slang <c>SL_A16_*</c>), replacing the default (<c>MQ</c>, <c>MV</c>, <c>CV</c>
+/// and <c>CH</c> on devices with <c>aligned_vector_loads</c>: NVIDIA Ada and Blackwell on Vulkan, #517 / #626 / #627; <c>SK</c> for MXFP4R
+/// weights there, for E4M3 weights only with <c>aligned_skinny_loads</c>: Blackwell); <c>0</c>: none.</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
 /// or a list (default: iq4_nl, iq4_xs, and q8_0 for matmuls with N and K of at least 4096; an explicit list drops that size
@@ -1011,10 +1012,10 @@ internal static class DiagnosticSwitches
         : null;
 
     /// <summary>
-    /// Kernel families whose 16-byte vector loads declare their 16-byte alignment on SPIR-V / Metal (<c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>,
-    /// #189): NVIDIA's Vulkan compiler splits a load that declares only the element alignment into 4-byte loads. Null (unset): the lowering's
-    /// choice (MQ and MV on devices with <see cref="Runtime.DeviceFeatures.AlignedVectorLoads"/>, #517 / #626, and for E4M3 weights SK with
-    /// <see cref="Runtime.DeviceFeatures.AlignedSkinnyLoads"/>); set, exactly the
+    /// Kernel families whose vector loads / stores declare their alignment on SPIR-V / Metal (<c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT,CV,CH</c>,
+    /// #189, #627): NVIDIA's Vulkan compiler splits an access that declares only the element alignment into 4-byte accesses. Null (unset): the
+    /// lowering's choice (MQ, MV, CV and CH on devices with <see cref="Runtime.DeviceFeatures.AlignedVectorLoads"/>, #517 / #626 / #627, SK for
+    /// MXFP4R weights there and for E4M3 weights with <see cref="Runtime.DeviceFeatures.AlignedSkinnyLoads"/>); set, exactly the
     /// listed families (<c>0</c>: none).
     /// </summary>
     public static IReadOnlyList<string>? AlignedLoads { get; } = Read("SHARPLIGHT_ALIGNED_LOADS")?

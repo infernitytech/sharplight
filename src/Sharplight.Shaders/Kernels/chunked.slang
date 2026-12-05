@@ -322,8 +322,8 @@ groupshared float pG[PREP_HPW * CH];
             hiBits_[i_ / 2] = (i_ % 2 == 0 ? 0u : hiBits_[i_ / 2]) | (uint(asuint16(hi_)) << sh_);                    \
             loBits_[i_ / 2] = (i_ % 2 == 0 ? 0u : loBits_[i_ / 2]) | (uint(asuint16(lo_)) << sh_);                    \
         }                                                                                                             \
-        *(uint2*)(p.tp + tp_off(0, 1, row0 + t_, hexpr_) + s0_) = uint2(hiBits_[0], hiBits_[1]);                     \
-        if (PARTS > 1) *(uint2*)(p.tp + tp_off(1, 1, row0 + t_, hexpr_) + s0_) = uint2(loBits_[0], loBits_[1]);       \
+        CH_ST8(p.tp + tp_off(0, 1, row0 + t_, hexpr_) + s0_, uint2(hiBits_[0], hiBits_[1]));                     \
+        if (PARTS > 1) CH_ST8(p.tp + tp_off(1, 1, row0 + t_, hexpr_) + s0_, uint2(loBits_[0], loBits_[1]));       \
     }
 
 [shader("compute")]
@@ -630,9 +630,9 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
             hiBits[i / 2] = (i % 2 == 0 ? 0u : hiBits[i / 2]) | (uint(asuint16(hi)) << sh);
             loBits[i / 2] = (i % 2 == 0 ? 0u : loBits[i / 2]) | (uint(asuint16(lo)) << sh);
         }
-        *(uint2*)(p.tp + tp_off(0, 1, row0 + t, h0 + hh) + s0) = uint2(hiBits[0], hiBits[1]);
+        CH_ST8(p.tp + tp_off(0, 1, row0 + t, h0 + hh) + s0, uint2(hiBits[0], hiBits[1]));
 #if PARTS > 1
-        *(uint2*)(p.tp + tp_off(1, 1, row0 + t, h0 + hh) + s0) = uint2(loBits[0], loBits[1]);
+        CH_ST8(p.tp + tp_off(1, 1, row0 + t, h0 + hh) + s0, uint2(loBits[0], loBits[1]));
 #endif
     }
 }
