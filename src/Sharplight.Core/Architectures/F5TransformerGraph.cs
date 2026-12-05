@@ -57,8 +57,8 @@ internal static class F5TransformerGraph
         var textRows = TextEmbedding(b, p, text, textMask, positions);
         var h = b.Linear(b.Concat(1, x, cond, textRows), P + "input_embed.proj.weight", P + "input_embed.proj.bias", "f5.input");
         h = b.Add(h, ConvPosition(b, p, h));
-        var ones = b.Constant("f5.norm_ones", DataType.F32, new Shape(p.Dim), KokoroBlocks.Bytes([.. Enumerable.Repeat(1f, p.Dim)]));
-        var zeros = b.Constant("f5.norm_zeros", DataType.F32, new Shape(p.Dim), KokoroBlocks.Bytes(new float[p.Dim]));
+        var ones = b.Constant("f5.norm_ones", new Shape(p.Dim), [.. Enumerable.Repeat(1f, p.Dim)]);
+        var zeros = b.Constant("f5.norm_zeros", new Shape(p.Dim), new float[p.Dim]);
         Value Norm(Value v) => b.Emit1("LayerNorm", [v, ones, zeros], Attributes.From(("eps", 1e-6f)));
         var time = TimeEmbedding(b, P, p.TimeChannels, t);
         var timeAct = b.Silu(time);
@@ -86,7 +86,7 @@ internal static class F5TransformerGraph
             frequencies[i] = (float)(1.0 / Math.Pow(10000.0, 2.0 * i / p.TextDim));
         }
 
-        var table = b.Constant("f5.text_frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies));
+        var table = b.Constant("f5.text_frequencies", new Shape(1, half), frequencies);
         var angles = b.Mul(b.Emit1("Cast", [positions], Attributes.From(("type", "f32"))), table);
         rows = b.Mul(b.Add(rows, b.Concat(1, b.Unary("Cos", angles), b.Unary("Sin", angles))), keep);
         for (int i = 0; i < p.TextBlocks; i++)
@@ -141,7 +141,7 @@ internal static class F5TransformerGraph
             frequencies[i] = (float)(1000.0 * Math.Exp(-step * i));
         }
 
-        var angles = b.Mul(t, b.Constant(prefix + "time_frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies)));
+        var angles = b.Mul(t, b.Constant(prefix + "time_frequencies", new Shape(1, half), frequencies));
         var embedding = b.Concat(1, b.Unary("Sin", angles), b.Unary("Cos", angles));
         var hidden = b.Silu(b.Linear(embedding, prefix + "time_embed.time_mlp.0.weight", prefix + "time_embed.time_mlp.0.bias"));
         return b.Linear(hidden, prefix + "time_embed.time_mlp.2.weight", prefix + "time_embed.time_mlp.2.bias");

@@ -134,9 +134,9 @@ internal static class CausalAudioTowerGraph
         const string P = AudioTowerParameters.WeightPrefix;
         x = b.RmsNorm(x, b.Weight(P + "output_norm.weight"), p.Eps, "audio.output_norm");
         x = b.Emit1("Reshape", [x], Attributes.From(("shape", new long[] { 0, (long)p.Hidden * p.Downsample }), ("outer_symbol", WellKnown.EncoderSymbol)));
-        x = AudioTowerLayers.Linear(b, x, P + "projector.1", "audio.projector1");
+        x = b.LinearModule(x, P + "projector.1", "audio.projector1");
         x = TowerBlocks.Activation(b, x, p.Activation);
-        return AudioTowerLayers.Linear(b, x, P + "projector.2", ChunkedAudioTowerGraph.EmbeddingsOutput);
+        return b.LinearModule(x, P + "projector.2", ChunkedAudioTowerGraph.EmbeddingsOutput);
     }
 
     private static Value Layers(GraphBuilder b, Value x, AudioTowerParameters p, Value positions, Value spans, StateDefinition[]? states)
@@ -150,9 +150,9 @@ internal static class CausalAudioTowerGraph
             using var _ = b.Group($"{P}layers.{il}");
             string l = $"{P}layers.{il}.";
             var h = b.RmsNorm(x, b.Weight(l + "input_norm.weight"), p.Eps);
-            var q = b.Emit1("Rope", [b.Reshape(AudioTowerLayers.Linear(b, h, l + "attention.q"), 0, p.Heads, p.HeadSize), positions], rope);
-            var k = b.Emit1("Rope", [b.Reshape(AudioTowerLayers.Linear(b, h, l + "attention.k"), 0, p.Heads, p.HeadSize), positions], rope);
-            var v = b.Reshape(AudioTowerLayers.Linear(b, h, l + "attention.v"), 0, p.Heads, p.HeadSize);
+            var q = b.Emit1("Rope", [b.Reshape(b.LinearModule(h, l + "attention.q"), 0, p.Heads, p.HeadSize), positions], rope);
+            var k = b.Emit1("Rope", [b.Reshape(b.LinearModule(h, l + "attention.k"), 0, p.Heads, p.HeadSize), positions], rope);
+            var v = b.Reshape(b.LinearModule(h, l + "attention.v"), 0, p.Heads, p.HeadSize);
             if (states is not null)
             {
                 var kc = b.State(states[2 * il]);
@@ -163,10 +163,10 @@ internal static class CausalAudioTowerGraph
             }
 
             var attention = b.Emit1("Attention", [q, k, v, spans], Attributes.From(("scale", scale), ("causal", false)), $"{l}attn");
-            x = b.Add(x, AudioTowerLayers.Linear(b, b.Reshape(attention, 0, inner), l + "attention.o"), $"{l}attn_residual");
+            x = b.Add(x, b.LinearModule(b.Reshape(attention, 0, inner), l + "attention.o"), $"{l}attn_residual");
             h = b.RmsNorm(x, b.Weight(l + "post_attention_norm.weight"), p.Eps);
-            var gate = TowerBlocks.Activation(b, AudioTowerLayers.Linear(b, h, l + "mlp.gate"), "silu");
-            var mlp = AudioTowerLayers.Linear(b, b.Mul(gate, AudioTowerLayers.Linear(b, h, l + "mlp.up")), l + "mlp.down");
+            var gate = TowerBlocks.Activation(b, b.LinearModule(h, l + "mlp.gate"), "silu");
+            var mlp = b.LinearModule(b.Mul(gate, b.LinearModule(h, l + "mlp.up")), l + "mlp.down");
             x = b.Add(x, mlp, $"{l}out");
         }
 

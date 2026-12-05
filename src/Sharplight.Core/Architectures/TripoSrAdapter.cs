@@ -129,17 +129,17 @@ internal sealed class TripoSrAdapter : IModelAdapter
             {
                 string p = $"vit.layers.{i}.";
                 using var _ = b.Group(p.TrimEnd('.'));
-                var h = LayerNorm(b, x, p + "ln1", vitEps);
+                var h = b.LayerNormModule(x, p + "ln1", vitEps);
                 var q = b.Reshape(b.Linear(h, p + "attn.q.weight", p + "attn.q.bias"), imageRows, vitHeads, vitHeadDim);
                 var k = b.Reshape(b.Linear(h, p + "attn.k.weight", p + "attn.k.bias"), imageRows, vitHeads, vitHeadDim);
                 var v = b.Reshape(b.Linear(h, p + "attn.v.weight", p + "attn.v.bias"), imageRows, vitHeads, vitHeadDim);
                 var a = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(vitHeadDim)), ("causal", false)));
                 x = b.Add(x, b.Linear(b.Reshape(a, imageRows, hidden), p + "attn.o.weight", p + "attn.o.bias"));
-                h = LayerNorm(b, x, p + "ln2", vitEps);
+                h = b.LayerNormModule(x, p + "ln2", vitEps);
                 x = b.Add(x, b.Linear(b.Unary("Gelu", b.Linear(h, p + "mlp.fc1.weight", p + "mlp.fc1.bias")), p + "mlp.fc2.weight", p + "mlp.fc2.bias"));
             }
 
-            image = LayerNorm(b, x, "vit.norm", vitEps);
+            image = b.LayerNormModule(x, "vit.norm", vitEps);
         }
 
         var tokens = b.Weight("triplane.tokens");
@@ -156,9 +156,9 @@ internal sealed class TripoSrAdapter : IModelAdapter
             {
                 string p = $"backbone.transformer_blocks.{i}.";
                 using var _ = b.Group(p.TrimEnd('.'));
-                h = b.Add(h, AttentionBlock(b, LayerNorm(b, h, p + "norm1", 1e-5f), null, p + "attn1.", columns, heads, headDim));
-                h = b.Add(h, AttentionBlock(b, LayerNorm(b, h, p + "norm2", 1e-5f), image, p + "attn2.", columns, heads, headDim));
-                var f = b.Linear(LayerNorm(b, h, p + "norm3", 1e-5f), p + "ff.net.0.proj.weight", p + "ff.net.0.proj.bias");
+                h = b.Add(h, AttentionBlock(b, b.LayerNormModule(h, p + "norm1", 1e-5f), null, p + "attn1.", columns, heads, headDim));
+                h = b.Add(h, AttentionBlock(b, b.LayerNormModule(h, p + "norm2", 1e-5f), image, p + "attn2.", columns, heads, headDim));
+                var f = b.Linear(b.LayerNormModule(h, p + "norm3", 1e-5f), p + "ff.net.0.proj.weight", p + "ff.net.0.proj.bias");
                 long half = f.Shape[1].Fixed / 2;
                 var gated = b.Mul(b.Slice(f, 1, 0, half), b.Unary("Gelu", b.Slice(f, 1, half, half)));
                 h = b.Add(h, b.Linear(gated, p + "ff.net.2.weight", p + "ff.net.2.bias"));
@@ -238,7 +238,4 @@ internal sealed class TripoSrAdapter : IModelAdapter
 
         return h;
     }
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
 }

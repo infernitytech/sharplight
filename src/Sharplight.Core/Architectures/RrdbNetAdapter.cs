@@ -47,7 +47,7 @@ internal sealed class RrdbNetAdapter : IModelAdapter
         var b = new GraphBuilder(WellKnown.UpscaleGraph, src.Weight);
         var pixels = b.Input("pixels", InputRole.Media, DataType.F32, new Shape(1, 3, height, width));
         var x = unshuffle > 1 ? PixelUnshuffle(b, pixels, unshuffle, height, width) : pixels;
-        var first = Conv(b, x, "conv_first");
+        var first = b.Conv2dModule(x, "conv_first", 1, 1);
         var trunk = first;
         for (int i = 0; i < blocks; i++)
         {
@@ -61,14 +61,14 @@ internal sealed class RrdbNetAdapter : IModelAdapter
             trunk = b.Add(b.Scale(block, ResidualScale), trunk);
         }
 
-        var feat = b.Add(first, Conv(b, trunk, "conv_body"));
+        var feat = b.Add(first, b.Conv2dModule(trunk, "conv_body", 1, 1));
         using (b.Group("upsample"))
         {
             long h = height / unshuffle;
             long w = width / unshuffle;
-            feat = LeakyRelu(b, Conv(b, Upsample(b, feat, h * 2, w * 2), "conv_up1"));
-            feat = LeakyRelu(b, Conv(b, Upsample(b, feat, h * 4, w * 4), "conv_up2"));
-            b.Output(WellKnown.UpscaledOutput, Conv(b, LeakyRelu(b, Conv(b, feat, "conv_hr")), "conv_last"));
+            feat = LeakyRelu(b, b.Conv2dModule(Upsample(b, feat, h * 2, w * 2), "conv_up1", 1, 1));
+            feat = LeakyRelu(b, b.Conv2dModule(Upsample(b, feat, h * 4, w * 4), "conv_up2", 1, 1));
+            b.Output(WellKnown.UpscaledOutput, b.Conv2dModule(LeakyRelu(b, b.Conv2dModule(feat, "conv_hr", 1, 1)), "conv_last", 1, 1));
         }
 
         var graph = b.Build();
@@ -110,15 +110,12 @@ internal sealed class RrdbNetAdapter : IModelAdapter
         for (int i = 1; i <= 4; i++)
         {
             var input = parts.Count == 1 ? x : b.Concat(1, [.. parts]);
-            parts.Add(LeakyRelu(b, Conv(b, input, $"{p}conv{i}")));
+            parts.Add(LeakyRelu(b, b.Conv2dModule(input, $"{p}conv{i}", 1, 1)));
         }
 
-        var last = Conv(b, b.Concat(1, [.. parts]), $"{p}conv5");
+        var last = b.Conv2dModule(b.Concat(1, [.. parts]), $"{p}conv5", 1, 1);
         return b.Add(b.Scale(last, ResidualScale), x);
     }
-
-    private static Value Conv(GraphBuilder b, Value x, string name)
-        => b.Emit1("Conv", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("strides", new long[] { 1, 1 }), ("pads", new long[] { 1, 1, 1, 1 })));
 
     private static Value LeakyRelu(GraphBuilder b, Value x) => b.Emit1("LeakyRelu", [x], Attributes.From(("alpha", Slope)));
 

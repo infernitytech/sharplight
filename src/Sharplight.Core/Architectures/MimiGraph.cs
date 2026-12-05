@@ -297,7 +297,7 @@ internal static class MimiGraph
         {
             using var _ = b.Group($"{prefix}.layers.{il}");
             string n = $"{prefix}.layers.{il}.";
-            var h = TowerBlocks.LayerNorm(b, x, n + "input_layernorm", p.Eps);
+            var h = b.LayerNormModule(x, n + "input_layernorm", p.Eps);
             var q = b.Emit1("Rope", [b.Reshape(b.MatMul(h, b.Weight(n + "self_attn.q_proj.weight")), 0, p.Heads, p.HeadDim), positions], rope);
             var k = b.Emit1("Rope", [b.Reshape(b.MatMul(h, b.Weight(n + "self_attn.k_proj.weight")), 0, p.Heads, p.HeadDim), positions], rope);
             var v = b.Reshape(b.MatMul(h, b.Weight(n + "self_attn.v_proj.weight")), 0, p.Heads, p.HeadDim);
@@ -310,7 +310,7 @@ internal static class MimiGraph
             var attended = b.Emit1("Attention", [q, k, v, spans], attention);
             var o = b.MatMul(b.Reshape(attended, 0, p.Heads * p.HeadDim), b.Weight(n + "self_attn.o_proj.weight"));
             x = b.Add(x, b.Mul(o, b.Weight(n + "self_attn_layer_scale.scale")));
-            h = TowerBlocks.LayerNorm(b, x, n + "post_attention_layernorm", p.Eps);
+            h = b.LayerNormModule(x, n + "post_attention_layernorm", p.Eps);
             var mlp = b.MatMul(TowerBlocks.Activation(b, b.MatMul(h, b.Weight(n + "mlp.fc1.weight")), p.Activation), b.Weight(n + "mlp.fc2.weight"));
             x = b.Add(x, b.Mul(mlp, b.Weight(n + "mlp_layer_scale.scale")));
         }

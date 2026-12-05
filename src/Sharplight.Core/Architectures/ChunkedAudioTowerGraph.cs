@@ -114,7 +114,7 @@ internal static class ChunkedAudioTowerGraph
         }
 
         x = AudioTowerLayers.Build(b, x, p, spans);
-        x = TowerBlocks.LayerNorm(b, x, P + "output_norm", p.Eps);
+        x = b.LayerNormModule(x, P + "output_norm", p.Eps);
         x = b.Linear(x, P + "projector.1.weight", P + "projector.1.bias", "audio.projector1");
         x = TowerBlocks.Activation(b, x, p.Activation);
         x = b.Linear(x, P + "projector.2.weight", P + "projector.2.bias", EmbeddingsOutput);

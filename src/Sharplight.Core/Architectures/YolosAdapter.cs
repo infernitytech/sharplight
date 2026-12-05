@@ -95,7 +95,7 @@ internal sealed class YolosAdapter : IModelAdapter
 
             using (b.Group("heads"))
             {
-                x = TowerBlocks.LayerNorm(b, x, "output_norm", tower.Eps);
+                x = b.LayerNormModule(x, "output_norm", tower.Eps);
                 var queries = b.Slice(x, 0, rows - detection, detection);
                 var logits = queries;
                 var box = queries;
