@@ -687,6 +687,42 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
+    /// K-quant (GGUF Q4_K / Q5_K) and Q4Z_G32 experts at prompt sizes on the expert-grouped int8 MMA GEMM (#1580): they have no
+    /// hand-written grouped f16 GEMM, so the int8 launches take over batches of gemm_cm2 (its 128-row routing tiles) from the first
+    /// count above the per-item matvec and the skinny GEMM (20 tokens: 10 items per expert). Shapes and tolerance as
+    /// <see cref="NativeQ4zMoeInt8GemmMatchesTheCpu"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("Q4_K", 20, false)]
+    [InlineData("Q4_K", 64, false)]
+    [InlineData("Q4_K", 1000, false)]
+    [InlineData("Q4_K", 300, true)]
+    [InlineData("Q5_K", 300, false)]
+    [InlineData("Q5_K", 1000, true)]
+    [InlineData("Q4Z_G32", 300, true)]
+    public void NativeKQuantMoeInt8GemmMatchesTheCpu(string format, int tokens, bool separate)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred), "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        var type = format switch { "Q4_K" => DataType.Q4_K, "Q5_K" => DataType.Q5_K, _ => DataType.Q4Z_G32 };
+        var cpuProvider = new Cpu.CpuProvider();
+
+        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, type, separate, 768, 512);
+        var launches = new List<string>();
+        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, type, separate, 768, 512, launches);
+        Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
+            $"the expert products did not run the int8 MMA GEMM: {string.Join(", ", launches)}");
+        Assert.True(launches.Any(l => l.Contains("native mmq +q8", StringComparison.Ordinal)), string.Join(" | ", launches));
+        double scale = expected.Max(MathF.Abs);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-2 * scale, $"y[{i}]: {actual[i]} vs {expected[i]}");
+        }
+    }
+
+    /// <summary>
     /// <see cref="NativeMoeGemmMatchesTheCpu"/> on Q4Z_G128 experts (GPTQ / AWQ int4 with zero points, #1447): the fused gate / up halves
     /// with bias rows and the biased down product (K = 640 and 384: five and three 128-value groups, so the K steps alternate between
     /// the two slots of the d / z ring), and the separate gate / up matrices of Qwen3-MoE checkpoints without biases. 16 tokens: 8 items

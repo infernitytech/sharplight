@@ -131,6 +131,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   store and gemm_cm2 skip its batches (`isInt8`). Standalone A/B with nvcc: `bench/s1455_moe/bench_moe_int8.cu` (against
   `gemm_moe_native`, CPU-checked; Y8 byte-checked). On by default where the int8 GEMM is preferred (GeForce Ada);
   `SHARPLIGHT_NATIVE_MOE_INT8=0|1`, `SHARPLIGHT_NATIVE_MOE_INT8_MIN_ROWS`.
+  Q4_K / Q5_K / Q4Z_G32 experts (GGUF K-quant MoE, #1580, benchmarks/1580.md) have no hand-written grouped GEMM, so `MQN_MOE` takes
+  batches of gemm_cm2 instead: `NativeMmqMoeFirstItems` is the one rule for both cases (also used by the gate / up form to decide from
+  which count it stores the down projection's q8_1 rows); `int8On` (set where the int8 launches are emitted) gates gemm_cm2, the f16
+  gather and the sorted store off its batches. Against gemm_cm2 it starts right above the matvec / skinny range
+  (`NativeMmqMoeCm2MinItemsPerExpert` = 0: it won from 1.25 items per expert on the RTX 4090). Q6_K experts (the down projection of some
+  Q4_K_M layers) stay on gemm_cm2: Q6_K's ring has its own layout (`#error` in `MQN_MOE`).
 - Dense Q4Z_G128 projections at 9-64 rows (#1448, benchmarks/1448.md) run `gemm_kq_native.cu` with `KQ_FMT` 62 (a 256-value step =
   two 68-byte blocks). `NativeKQuantBlockBytes` makes the lowering treat them as a K-quant, so the skinny GEMM stops at 8 rows. The int8 MMA
   `gemm_mmq_native` from 9 rows was tried and barely moved the step: its prompt tiles are slow at decode sizes. Only the CUDA C++ kernel

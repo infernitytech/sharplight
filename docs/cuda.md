@@ -428,6 +428,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   #1455, [benchmarks/1455.md](benchmarks/1455.md); where the int8 GEMM is preferred, GeForce Ada): 128-row routing tiles of the same
   routing, x quantized to q8_1 rows (per token for gate / up, per item for the down projection, whose rows the gate / up store writes),
   the same CUDA epilogues (`NM_EPI2` / `NM_EPI1`). `SHARPLIGHT_NATIVE_MOE_INT8=0` keeps `gemm_moe_native`, `=1` turns it on elsewhere.
+  Q4_K / Q5_K / Q4Z_G32 experts (GGUF K-quant MoE checkpoints, #1580, [benchmarks/1580.md](benchmarks/1580.md)) take the same form
+  instead of the grouped gemm_cm2 (f16 MMAs after dequantizing) for every prompt-sized batch above the per-item matvec and the skinny
+  GEMM; Q6_K experts stay on gemm_cm2. `SHARPLIGHT_NATIVE_MOE_INT8=0` keeps gemm_cm2.
 - **`gemm_fp8_tma.cu`** (`native_gemm_fp8` and `tensor_copies`, compute capability 9.0+): the 128-row tiles of the FP8 GEMM in a
   warp-specialized persistent form. At most one block per SM walks its share of the tiles (the copies of a tile's first K blocks
   overlap the previous tile's last blocks and stores); one lane of a copy warp issues tensor copies (`cp.async.bulk.tensor`, 128-byte
