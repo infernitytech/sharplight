@@ -339,6 +339,10 @@ Where it runs:
     Speech joined `SERIAL_SUITES` after the 2026-12-05 night (#1633): with the default parallelism its classes peaked at 24.2 GB RSS
     on 2026-12-04 (passed in 3 min) and were OOM-killed in the scope the next night (exit 137 after 1:09, no result XML, the GigaAM
     loads failing with "has no room" at 24.0 GB first).
+    The fedora-blackwell `vulkan` night at 5c6d6c03e (#1682: exit 137 after 2:05, peak 24.69 GB, no result XML) predates that change
+    (f256a499a is not in 5c6d6c03e). Serial, on main 13405ca28 under the 24G scope on an RTX 4090 (Vulkan):
+    635 tests, 0 failed, 73 skipped, 42 min, peak RSS 20.2 GB. Its Parakeet Vulkan OOMs ("out of memory allocating 16.0 MiB") were
+    the shared GPU (#1686).
     Vision joined after the same night (#1634): 24.05 GB RSS on 2026-12-04 (passed, 29:45, about the summed test time: its CPU cases each
     use every core, so the parallel classes saved nothing), then OOM-killed after 11:43 at 24.02 GB on 2026-12-05 during MiniCpmVVisionTests.
 
