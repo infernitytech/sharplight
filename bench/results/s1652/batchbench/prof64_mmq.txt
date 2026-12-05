@@ -1,0 +1,23 @@
+toggle: SHARPLIGHT_NATIVE_KQ_Q4Z=0
+toggle: SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=33
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 64 | 50.4 | 970 / 0 | 39.92 / 40.53, 39.75; mean 40.63 ± 0.42 |
+--- profile batch 64 (greedy)
+GPU time 781.40 ms
+   233.329 ms  29.9%    960x  min    225.2 us  delta_rule delta_rule T=64,U=64,R=64,empty_runs=0|2,3
+   187.606 ms  24.0%   1280x  min    131.8 us  matmul2 [5120→17408]x2 q4z_g32 fused[Silu,Mul] native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    97.455 ms  12.5%   1280x  min     64.7 us  matmul [17408→5120] q4z_g32 native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    71.309 ms   9.1%    880x  min     74.1 us  matmul [5120→10240+6144] q4z_g32 native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    42.717 ms   5.5%   1260x  min     29.7 us  matmul [6144→5120] q4z_g32 native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    22.636 ms   2.9%     20x  min   1050.4 us  matmul [5120→248320] q8_0r native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    21.822 ms   2.8%    320x  min     59.6 us  matmul [5120→12288+1024+1024] q4z_g32 native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    18.131 ms   2.3%    320x  min     52.3 us  attention attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    15.994 ms   2.0%   2560x  min      4.5 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+    10.893 ms   1.4%    960x  min      8.6 us  conv1d conv1d T=64,U=64,R=64,empty_runs=0|2,3
+    10.095 ms   1.3%    960x  min      9.0 us  matmul [5120→96] f16 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+     6.122 ms   0.8%     80x  min     74.2 us  matmul [5120→10240] f16 native decode gemm_f16_native T=64,U=64,R=64,empty_runs=0|2,3
+

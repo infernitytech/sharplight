@@ -32,8 +32,6 @@
 #endif
 #endif
 #include KFILE
-// Bytes of 256 weight values (KQ_HS steps are 128 values).
-#define KQ_BB256 (KQ_BB * 256 / KQ_STEPV)
 
 #define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { printf("%s: %s\n", #x, cudaGetErrorString(e)); exit(1); } } while (0)
 
@@ -93,7 +91,7 @@ static unsigned short f2h(float f)
 // One random block of KQ_FMT and its 256 dequantized values.
 static void block(unsigned char* b, float* out)
 {
-    for (int i = 0; i < KQ_BB256; i++)
+    for (int i = 0; i < KQ_BB; i++)
     {
         b[i] = (unsigned char)rnd();
     }
@@ -147,14 +145,14 @@ static void block(unsigned char* b, float* out)
 int main(int argc, char** argv)
 {
     int T = argc > 1 ? atoi(argv[1]) : 64;
-    const size_t rowBytes = (size_t)(K / 256) * KQ_BB256, wBytes = rowBytes * N;
+    const size_t rowBytes = (size_t)(K / 256) * KQ_BB, wBytes = rowBytes * N;
     std::vector<unsigned char> hw(wBytes);
     std::vector<float> hd((size_t)N * K);
     for (size_t r = 0; r < (size_t)N; r++)
     {
         for (int s = 0; s < K / 256; s++)
         {
-            block(&hw[r * rowBytes + s * KQ_BB256], &hd[r * K + s * 256]);
+            block(&hw[r * rowBytes + s * KQ_BB], &hd[r * K + s * 256]);
         }
     }
 #if KQ_DUAL
@@ -165,7 +163,7 @@ int main(int argc, char** argv)
     {
         for (int s = 0; s < K / 256; s++)
         {
-            block(&hw2[r * rowBytes + s * KQ_BB256], &hd2[r * K + s * 256]);
+            block(&hw2[r * rowBytes + s * KQ_BB], &hd2[r * K + s * 256]);
         }
     }
 #endif

@@ -164,6 +164,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   takes Q4Z (Vulkan's `gemm_kq.slang` has no Q4Z decode); `SHARPLIGHT_NATIVE_KQ_Q4Z=0`. Also since #1448, `attn_decode_native` at head
   size 128 runs one key range per row from one block per SM when a block takes ≥ 4 query heads (`NativeDecodeOneRangeMinHeads128`; the
   combine launch costs more than the split saves, even at 1,400-4,100 keys on the RTX 4090).
+- Dense Q4Z_G32 projections (AWQ / compressed-tensors int4 group 32, #1652, benchmarks/1652.md) run `gemm_kq_native.cu` `KQ_FMT` 61 (eight
+  20-byte blocks per 256-value step) at 5-32 rows (5-8 replace the int-dot matvec via `KQuantSkinnyFromFiveRows`, which for Q4Z_G32 holds only
+  where this GEMM takes those rows), and on Blackwell the int8 MMA GEMM from 33 rows (`NativeQ4zG32MinRows`; `NativeKQuantMaxRowsFor` caps
+  the K-quant GEMM's single / multi / dual forms below the int8 GEMM's first row for every format). Its 48- / 64-row tiles lose to the int8
+  GEMM (Qwen3.8-27B-AWQ at 64 rows 43.8 vs 40.6 ms per step). Why they do not reach Marlin there: with the MMAs compiled out
+  the 64-row kernel still takes ~115 µs for [5120 → 17408] x 2 (vs ~80 at 16 rows): every 64-weight-row block re-reads all activation rows
+  through L2 (544 blocks x 655 KB). Tried without gain (bench/s77_kq harness, which now generates Q4Z_G32 / Q4Z_G128 blocks): warps split
+  along K inside a block (4x fewer shared-memory A reads), 128-row weight tiles (one stage only fits at 64 token rows; with 128-value
+  half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada keeps the int8 GEMM's 65 rows (Q4Z_G32 on the K-quant GEMM
+  at 5-64 rows, not measured).
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128
