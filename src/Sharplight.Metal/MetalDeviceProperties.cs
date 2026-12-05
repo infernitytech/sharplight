@@ -247,7 +247,7 @@ internal sealed class MetalDeviceProperties
         TotalMemory = WorkingSetBytes,
         Vendor = "Apple",
         Driver = KnownOsVersion ?? OsVersionWithBuild(),
-        Uuid = RegistryId.ToString("x16", CultureInfo.InvariantCulture),
+        Uuid = RegistryId.ToString("X16", CultureInfo.InvariantCulture),
         Features = Features(),
         ConcurrentWorkgroups = UnifiedMemory ? SmallDeviceWorkgroups : 0,
         PreferredPrefillRows = PreferredPrefillRowsOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),

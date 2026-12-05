@@ -532,6 +532,38 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// The weighted routed expert MLP of <see cref="WeightedRoutedExperts"/> at decode-like steps: on CUDA with <c>block_scaled_fp4</c> the
+    /// grouped FP4 GEMM's 16-row routing tiles hold 2-12 rows of an expert, and the tile rows past the routing tile's rows are not copied
+    /// (#1688), so their shared memory holds whatever an earlier tile or step left there. Each output row depends on its own activation row
+    /// only, so every token's row must match bit for bit the same token's row in a step of 48 tokens. Runs the persistent tensor-copy form by
+    /// default; <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=0</c> runs the block-per-tile form.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4")]
+    [InlineData("nvfp4_gs")]
+    public void RoutedExpertRowsMatchAcrossSteps(string fmt)
+    {
+        Gpu.Require();
+        const int K = 512;
+        const int T = 48;
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted: true);
+        int[] counts = [10, 13, 20, 40];
+        var steps = counts.Select(t => RoutedExpertStep(t, x, ids, routeWeights)).Append(RoutedExpertStep(T, x, ids, routeWeights)).ToArray();
+        var outputs = Diff.RunVulkan(graph, steps, maxTokens: 256);
+        var full = outputs[counts.Length];
+        for (int s = 0; s < counts.Length; s++)
+        {
+            for (int i = 0; i < counts[s] * K; i++)
+            {
+                if (BitConverter.SingleToInt32Bits(outputs[s][i]) != BitConverter.SingleToInt32Bits(full[i]))
+                {
+                    Assert.Fail($"{fmt}: {counts[s]}-token step, row {i / K}, column {i % K}: {outputs[s][i]:R} vs {full[i]:R} in the {T}-token step");
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// <see cref="WeightedRoutedExperts"/> at 160 items per expert, where on CUDA with <c>block_scaled_fp4</c> the grouped dual gate / up FP4
     /// GEMM (128-row routing tiles) stores the down projection's FP4 rows itself, one per item (<c>F4_QOUT</c> with
     /// <c>F4_MOE</c>, then <c>fp4_rescale</c>; #1160), instead of f32 rows that <c>quantize_fp4</c> converts, as it does for the same tokens in a
