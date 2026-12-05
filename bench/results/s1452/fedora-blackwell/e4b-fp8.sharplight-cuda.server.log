@@ -1,0 +1,16 @@
+Graph optimization (sharplight-ir/1): decode 1327 -> 1327 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [32 ms]
+Loaded gemma-4-E4B-it-FP8-dynamic (decoder, text-generation, components decoder): 720 tensors, 10.59 GB [575 ms]
+Rows per forward pass: 2048 (automatic, 91078 MiB available).
+[load] lower segment 0: 802 ms (3674 launches, 742 buffers)
+Compiling 442 / 442, 434 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 10.53 / 10.53 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+[load] upload segment 0: 2968 ms, 10.53 GB; Runtime 0.0 MiB, Activations 1048.0 MiB, Input 0.4 MiB, State 10696.0 MiB, Output 84.0 MiB
+[load] kernels segment 0: waited 0 ms for 442 kernels; slang CompileStatistics { Compiled = 8, CompileTime = 00:00:04.2878442 }; nvrtc 8 kernels 1398 ms; 442 linked, 0 cubins cached, 7264 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'decode': 69968 MiB available, 21870 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 64 sequences x 9216 tokens, paged KV cache of 589824 tokens, window-sized caches for the 512-key window layers (2368 blocks, 67 full windows) in 4189 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 44 groups, 20.25 GiB weights+state
+1 segment(s): [0@0: 1328 nodes]
+Ready (decode)
+Model 'gemma-4-E4B-it-FP8-dynamic' loaded in 5711 ms (estimated 21995 MiB, resident 21870 MiB).
+Serving 'gemma-4-E4B-it-FP8-dynamic' (both API, VRAM reserve per device) on http://127.0.0.1:18452
+  gemma-4-E4B-it-FP8-dynamic [Chat] Loaded 21.4 GiB

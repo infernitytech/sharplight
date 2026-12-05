@@ -1,0 +1,16 @@
+Graph optimization (sharplight-ir/1): decode 1327 -> 1327 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [33 ms]
+Loaded gemma-4-E4B-it-qat-w4a16-ct (decoder, text-generation, components decoder): 666 tensors, 8.84 GB [1147 ms]
+Rows per forward pass: 2048 (automatic, 91512 MiB available).
+[load] lower segment 0: 1145 ms (4153 launches, 745 buffers)
+Compiling 463 / 463, 463 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 8.84 / 8.84 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+[load] upload segment 0: 17821 ms, 8.84 GB; Runtime 0.0 MiB, Activations 987.5 MiB, Input 0.4 MiB, State 10696.0 MiB, Output 84.0 MiB
+[load] kernels segment 0: waited 0 ms for 463 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; nvrtc 0 kernels 0 ms; 463 linked, 0 cubins cached, 5594 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'decode': 72099 MiB available, 20194 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 64 sequences x 9216 tokens, paged KV cache of 589824 tokens, window-sized caches for the 512-key window layers (2368 blocks, 67 full windows) in 19364 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 44 groups, 18.67 GiB weights+state
+1 segment(s): [0@0: 1328 nodes]
+Ready (decode)
+Model 'gemma-4-E4B-it-qat-w4a16-ct' loaded in 21495 ms (estimated 20315 MiB, resident 20194 MiB).
+Serving 'gemma-4-E4B-it-qat-w4a16-ct' (both API, VRAM reserve per device) on http://127.0.0.1:18452
+  gemma-4-E4B-it-qat-w4a16-ct [Chat] Loaded 19.7 GiB

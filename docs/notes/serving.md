@@ -110,3 +110,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`MultiSequenceDecoder.BucketsStepShapes`), counts pad rows as prompt rows, caps host stalls at 1.25x a tile count's price, measures the
   small chunks on their own tile count (a few probe steps) before refusing them and has hysteresis; judge it per round with
   `bench/results/s290/regimes.py` (chunk regime and host stalls from step profiles), not by one server's ITL.
+- Serving matrix (#1452): `bench/s1452/` (README) runs Sharplight / vLLM / llama-server at 1-64 streams (closed loop, Poisson at 70 % of
+  capacity, 8K prompts, text check) on the #1292 checkpoints, gated (foreign SM ≤ 6 %, load ≤ 16); `report.py` renders docs/benchmarks/1452.md.
+  A 64-slot server holds ~90 GB of the RTX PRO 6000 for its whole run, so the Vulkan nightly on fedora-blackwell fails with "has no room"
+  when they overlap (#1660) — don't run the matrix during the nightly window. llama-server b12948's default `--cache-ram` thrashes on hybrid
+  models (use `--cache-ram 0` for comparisons); its Vulkan build needs `-c 294912 --kv-unified` for 64 slots on this GPU.

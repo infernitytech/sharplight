@@ -1,0 +1,9 @@
+textcheck wave 16: 10/16 identical to single-request, 0 part within 3 words, 0 garbage -> ok
+textcheck wave 64: 26/64 identical to single-request, 9 part within 3 words, 6 garbage -> FAIL
+  #19 ['empty']: ''
+  #27 ['empty']: ''
+  #35 ['empty']: ''
+  #43 ['empty']: ''
+  #51 ['empty']: ''
+  #59 ['empty']: ''
+textcheck: GARBAGE

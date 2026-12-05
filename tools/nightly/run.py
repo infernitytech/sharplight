@@ -18,6 +18,7 @@ a night instead:
 
 usage: python3 tools/nightly/run.py --class cpu|cuda|vulkan|metal [--workdir DIR] [--ref origin/main] [--suites A,B]
                                      [--no-bisect] [--max-probes N] [--suite-timeout MIN] [--upload] [--state-store] [--dry-run]
+                                     [--foreign-vram-percent P] [--gpu-wait MIN]
 
 Classes (what CI already covers is noted: ci.yml runs every CPU suite on a hosted ubuntu runner without model assets, and the CUDA
 code generation; macos.yml runs the Metal unit tests and the MoltenVK suites on hosted M1 runners weekly and on Metal / MoltenVK / Cpu
@@ -32,6 +33,11 @@ Every class runs from a timer on its machine (#1360): tools/nightly/when-idle.py
 this script with --upload --state-store. SHARPLIGHT_NIGHTLY_STORE_DIR=<folder> replaces the artifact store with a local folder.
 The big suites (BIG_SUITES) run in a systemd-run --user scope capped at 24 GB (#430) when a probe scope starts; without a user session
 bus (containers) they run uncapped and the report says so (#1380). SERIAL_SUITES run one test class at a time (-maxThreads 1, #1130).
+GPU classes on NVIDIA record the GPU's occupancy (nvidia-smi: used / total memory, compute apps outside this run's process tree) before
+and during every suite and bisect probe (#1686, gpu_occupancy.py) and put it into report.md. A new failure with a GPU placement OOM
+(InsufficientMemoryException, "has no room") whose probe at the night's commit ran while foreign processes held more than
+--foreign-vram-percent of the GPU is not bisected: it joins the suite's memory-pressure draft with the occupancy numbers. Before each
+suite and probe the run waits for foreign processes to free the GPU, at most --gpu-wait minutes per night in total.
 """
 
 import argparse
@@ -49,6 +55,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gpu_occupancy  # noqa: E402
 import store as artifact_store  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -73,6 +80,40 @@ BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharpligh
 # parallelism bought nothing) and were OOM-killed in the scope on 2026-12-05 (exit 137 after 11:43, 24.02 GB, during MiniCpmVVisionTests).
 SERIAL_SUITES = {"Sharplight.AudioModels.Tests", "Sharplight.Speech.Tests", "Sharplight.TextToSpeech.Tests", "Sharplight.Vision.Tests"}
 MEMORY_CAP = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=24G", "-p", "MemorySwapMax=0"]
+
+
+class NightGpu:
+    """The night's NVIDIA GPU (#1686): occupancy watches for suites and probes, the shared-GPU threshold, and the bounded wait for
+    foreign processes to free it (one budget for the whole run). log: (label, gpu_occupancy summary or None) per suite and probe."""
+
+    def __init__(self, visible, percent, wait_minutes, interval=30.0, watch=None, wait=None):
+        self.visible = visible
+        self.percent = percent
+        self.budget = wait_minutes * 60
+        self.interval = interval
+        self.log = []
+        self._watch = watch or (lambda: gpu_occupancy.Watch(self.visible, self.interval))
+        self._wait = wait or (lambda budget, note: gpu_occupancy.wait_until_free(self.visible, self.percent, budget, note=note))
+
+    def available(self):
+        return gpu_occupancy.sample(self.visible) is not None
+
+    def wait(self, note=print):
+        if self.budget > 0:
+            self.budget -= self._wait(self.budget, note)
+
+    def watched(self, label, action, note=print):
+        """Waits (bounded), runs action() under a watch and logs the occupancy; returns (action's result, summary)."""
+        self.wait(note)
+        with self._watch() as watch:
+            result = action()
+        summary = watch.summary()
+        self.log.append((label, summary))
+        return result, summary
+
+    def shared_oom(self, message, summary):
+        """True for a GPU placement OOM taken while foreign processes held more than the threshold of the GPU."""
+        return gpu_occupancy.is_placement_oom(message) and gpu_occupancy.shared(summary, self.percent)
 
 
 def all_suites(root):
@@ -297,17 +338,20 @@ def first_parent_commits(worktree, good, bad):
     return out.split() if out else []
 
 
-def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeout_minutes, cap=()):
+def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeout_minutes, cap=(), gpu=None):
     """{test: (first bad commit, last good commit, exact)} for tests failing at bad and passing at good, None for a test that passes
     when probed alone at bad (#1637): it failed only in the full run (memory pressure, an interaction between tests), so no commit is
-    to blame. bad is probed first; before #1637 it was assumed to fail, and a bisect whose probes all passed blamed the newest commit."""
+    to blame. bad is probed first; before #1637 it was assumed to fail, and a bisect whose probes all passed blamed the newest commit.
+    With gpu (a NightGpu, #1686) every probe records the GPU occupancy; a test that fails at bad with a GPU placement OOM while foreign
+    processes held the GPU gets "shared" (not bisected), and such a failure at another probe counts as unknown."""
     commits = first_parent_commits(worktree, good, bad)
     if not commits or commits[-1] != bad:
         commits.append(bad)
     cache = {}
 
     def probe(commit):
-        """The failed tests at commit, or None when unknown (unbuildable, or the run left no result XML)."""
+        """({failed test: (name, message)}, GPU occupancy summary) at commit, or None when unknown (unbuildable, or the run left no
+        result XML)."""
         if commit not in cache:
             checkout(worktree, commit)
             if build(worktree, [suite], log):
@@ -315,30 +359,44 @@ def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeou
             else:
                 xml = work / f"probe-{commit[:12]}-{suite}.xml"
                 filters = [arg for test in tests for arg in ("-method", test)]
-                run_suite(worktree, suite, env, xml, log, timeout_minutes, filters, cap)
+                run = lambda: run_suite(worktree, suite, env, xml, log, timeout_minutes, filters, cap)  # noqa: E731
+                summary = gpu.watched(f"probe {commit[:9]} {suite}", run)[1] if gpu else (run(), None)[1]
                 failed, _ = results(xml)
-                cache[commit] = None if failed is None else set(failed)
+                cache[commit] = None if failed is None else (failed, summary)
         return cache[commit]
+
+    def fails(commit, test):
+        """True / False, or None when unknown: no result, or a GPU placement OOM on a shared GPU (#1686)."""
+        state = probe(commit)
+        if state is None:
+            return None
+        failed, summary = state
+        if test not in failed:
+            return False
+        return None if gpu and gpu.shared_oom(failed[test][1], summary) else True
 
     at_bad = probe(bad)  # None (no result): the failure is not disproved, bisect as before
     found = {}
     for test in tests:
-        if at_bad is not None and test not in at_bad:
+        if at_bad is not None and test not in at_bad[0]:
             found[test] = None
+            continue
+        if at_bad is not None and fails(bad, test) is None:
+            found[test] = "shared"
             continue
         lo, hi = -1, len(commits) - 1  # commits[hi] fails; lo = last known good index (-1 = good)
         probes = 0
         while hi - lo > 1 and probes < max_probes:
             mid = (lo + hi) // 2
-            state = probe(commits[mid])
+            state = fails(commits[mid], test)
             probes += 1
             if state is None:  # skip unknown commits towards the bad end
                 lo_try = mid + 1
                 if lo_try >= hi:
                     break
-                state = probe(commits[lo_try])
+                state = fails(commits[lo_try], test)
                 mid = lo_try
-            if test in (state or set()):
+            if state:
                 hi = mid
             else:
                 lo = mid
@@ -351,9 +409,11 @@ def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeou
 MEMORY_MARKERS = ("InsufficientMemoryException", "has no room", "OutOfMemoryException", "out of memory")
 
 
-def full_run_only_draft(machine_class, suite, failures, head, suite_results, log):
+def full_run_only_draft(machine_class, suite, failures, head, suite_results, log, shared=(), occupancy=()):
     """One draft for the tests of a suite that failed in the full run but passed when probed alone at head (#1637): an OOM night is one
-    issue, not one per test. failures: {test: (display name, message)}."""
+    issue, not one per test. failures: {test: (display name, message)}. shared (#1686): the tests among them that failed with a GPU
+    placement OOM on a shared GPU (in the probe at head, or in the full run when nothing was probed), so no commit could be blamed;
+    occupancy: (label, gpu_occupancy summary) of the suite's run and its probes."""
     messages = {}
     for _, message in failures.values():
         first = (message.splitlines() or ["(no message)"])[0].strip()
@@ -364,29 +424,52 @@ def full_run_only_draft(machine_class, suite, failures, head, suite_results, log
         any(r.get("exit") == 137 for r in suite_results.values())
     host = platform.node().split(".")[0]
     n = len(failures)
-    lines = [
-        f"The nightly `{machine_class}` run ({platform.node()}, main {head[:9]}) had {n} failing tests in `{suite}` that pass when run "
-        f"on their own at {head[:9]} (one probe with all of them as `-method` filters), so they are not a regression of a commit and "
-        "were not bisected.", "",
-    ]
+    shared = [t for t in failures if t in set(shared)]
+    peak = max((s["peak_foreign_percent"] for _, s in occupancy if s), default=None)
+    if len(shared) < n:
+        lines = [
+            f"The nightly `{machine_class}` run ({platform.node()}, main {head[:9]}) had {n - len(shared)} failing tests in `{suite}` that "
+            f"pass when run on their own at {head[:9]} (one probe with all of them as `-method` filters), so they are not a regression of "
+            "a commit and were not bisected.", "",
+        ]
+    else:
+        lines = []
+    if shared:
+        lines += [
+            f"{'Another ' if lines else ''}{len(shared)} {'test' if len(shared) == 1 else 'tests'} of `{suite}` in the nightly `{machine_class}` "
+            f"run ({platform.node()}, main {head[:9]}) failed with a GPU placement out-of-memory error while **other processes held "
+            f"{peak or 0:.0f} % of the GPU** (#1686): the placement planner sizes against free VRAM, so the failure says nothing about the "
+            "merges and they were not bisected. They are not recorded as failing, so the next night checks them again; no GPU session "
+            "is needed unless the occupancy below shows the GPU idle (reproduce: "
+            f"`dotnet run --project tests/{suite} -c Release --no-build -- -method <test>` on an idle GPU).", "",
+        ]
     if memory:
         lines += ["**Memory pressure on the host** is the likely cause: " + (
             "the failures are out-of-memory errors" if any(m in message for _, message in failures.values() for m in MEMORY_MARKERS)
             else "a suite of the same run was killed (exit 137)") + ".", ""]
     lines += ["Failure messages (first line, numbers replaced by N):", "", "| count | message |", "|---|---|"]
     lines += [f"| {count} | `{message.replace('|', '/')}` |" for message, count in sorted(messages.items(), key=lambda kv: -kv[1])]
-    lines += ["", "Tests:", ""] + [f"- `{name}`" for name, _ in sorted(failures.values())[:60]]
+    lines += ["", "Tests:", ""] + [f"- `{name}`" + (" (GPU placement OOM on a shared GPU)" if test in shared else "")
+                                   for test, (name, _) in sorted(failures.items(), key=lambda kv: kv[1][0])[:60]]
     if n > 60:
         lines.append(f"- ... and {n - 60} more")
     if killed:
         lines += ["", "Suites of the same run without results:", ""] + [
             f"- {s}: " + (r.get("status") or f"exit {r.get('exit')} after {r.get('seconds', 0) / 60:.1f} min") for s, r in killed.items()]
+    if occupancy:
+        lines += ["", "GPU occupancy (nvidia-smi; foreign = compute apps outside the run's process tree):", ""] + [
+            f"- {label}: {gpu_occupancy.describe(summary)}" for label, summary in occupancy]
     lines += ["", "Look at what else ran (memory cap, test parallelism, leaks across classes) rather than at the merges; the run folder "
               f"has run.log and the probe result `probe-{head[:12]}-{suite}.xml`.", "",
-              "Filed by tools/nightly/run.py (#1637) once per suite and night."]
-    return {"test": suite, "search": f"{suite} failed only in the full run", "suite": suite,
-            "title": f"Nightly {machine_class}: {n} tests of {suite} failed only in the full run on {host} "
-                     f"(pass in isolation at {head[:9]})" + (", memory pressure" if memory else ""),
+              "Filed by tools/nightly/run.py (#1637, #1686) once per suite and night."]
+    if shared and len(shared) == n:
+        title = (f"Nightly {machine_class}: {n} tests of {suite} failed with GPU placement OOMs on a shared GPU on {host} "
+                 f"(other processes held {peak or 0:.0f} % of VRAM), memory pressure")
+    else:
+        title = (f"Nightly {machine_class}: {n} tests of {suite} failed only in the full run on {host} "
+                 f"(pass in isolation at {head[:9]})" + (", memory pressure" if memory else ""))
+    search = f"{suite} on a shared GPU" if shared and len(shared) == n else f"{suite} failed only in the full run"
+    return {"test": suite, "search": search, "suite": suite, "title": title,
             "body": "\n".join(lines), "first_bad": None, "issues": [], "priority": "medium", "labels": ["nightly"],
             "requires": CLASS_REQUIRES[machine_class]}
 
@@ -432,6 +515,13 @@ def main():
     parser.add_argument("--state-store", action="store_true",
                         help="keep state.json in the artifact store as nightly/state/<class>-<host>.json (the baseline survives a lost "
                              "work folder and a move to another work folder)")
+    parser.add_argument("--foreign-vram-percent", type=float,
+                        default=float(os.environ.get("SHARPLIGHT_NIGHTLY_FOREIGN_VRAM_PERCENT") or gpu_occupancy.DEFAULT_FOREIGN_PERCENT),
+                        help="GPU classes (#1686): a GPU placement OOM taken while other processes held more than this share of the "
+                             "GPU's memory is not bisected (default SHARPLIGHT_NIGHTLY_FOREIGN_VRAM_PERCENT, else 10)")
+    parser.add_argument("--gpu-wait", type=float, default=float(os.environ.get("SHARPLIGHT_NIGHTLY_GPU_WAIT") or 30),
+                        help="minutes per run, in total, to wait before suites and probes for other processes to free the GPU "
+                             "(default SHARPLIGHT_NIGHTLY_GPU_WAIT, else 30; 0 = never wait)")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and exit")
     options = parser.parse_args()
 
@@ -452,6 +542,12 @@ def main():
     if warning:
         notes.append(warning)
     cap, cap_note = memory_cap() if any(s in BIG_SUITES for s in suites) else ([], None)
+    gpu = None
+    if options.machine_class in ("cuda", "vulkan"):
+        gpu = NightGpu(os.environ.get("CUDA_VISIBLE_DEVICES"), options.foreign_vram_percent, options.gpu_wait)
+        if not gpu.available():
+            notes.append("GPU occupancy: not recorded (nvidia-smi shows no GPU of this run)")
+            gpu = None
     if cap_note:
         notes.append(cap_note)
     for note in notes:
@@ -488,10 +584,13 @@ def main():
             suite_results[suite] = {"status": "build failed"}
             continue
         xml = run_dir / f"{suite}.xml"
-        code, seconds = run_suite(worktree, suite, env, xml, log, options.suite_timeout, cap=cap)
+        run = lambda: run_suite(worktree, suite, env, xml, log, options.suite_timeout, cap=cap)  # noqa: E731
+        (code, seconds), occupancy = gpu.watched(suite, run) if gpu else (run(), None)
         failed, total = results(xml)
         suite_results[suite] = {"exit": code, "seconds": round(seconds), "total": total,
                                 "failed": None if failed is None else len(failed)}
+        if occupancy:
+            suite_results[suite]["gpu"] = occupancy
         for test, (name, message) in (failed or {}).items():
             current[test] = (name, message, suite)
 
@@ -508,14 +607,22 @@ def main():
         for suite, tests in by_suite.items():
             good = state["suites"][suite]["last_commit"]
             culprits.update(bisect(worktree, suite, env, tests, good, head, run_dir, log, options.max_probes, options.suite_timeout,
-                                   cap))
+                                   cap, gpu))
+    elif new and gpu:
+        # Nothing probed (#1686): a GPU placement OOM of the full run on a shared GPU is not blamed on the merges either.
+        for test, (_, message, suite) in new.items():
+            if gpu.shared_oom(message, suite_results[suite].get("gpu")):
+                culprits[test] = "shared"
 
-    # Tests that passed when probed alone at head (#1637): one draft per suite, not bisected, not recorded as failing.
-    isolated = {t for t in new if t in culprits and culprits[t] is None}
+    # Tests that passed when probed alone at head (#1637) or failed with a GPU placement OOM on a shared GPU (#1686): one draft per
+    # suite, not bisected, not recorded as failing.
+    isolated = {t for t in new if t in culprits and culprits[t] in (None, "shared")}
+    shared = {t for t in isolated if culprits[t] == "shared"}
     drafts = []
     for suite in sorted({new[t][2] for t in isolated}):
         failures = {t: new[t][:2] for t in sorted(isolated) if new[t][2] == suite}
-        drafts.append(full_run_only_draft(options.machine_class, suite, failures, head, suite_results, log))
+        occupancy = [(label, summary) for label, summary in (gpu.log if gpu else []) if label.endswith(suite)]
+        drafts.append(full_run_only_draft(options.machine_class, suite, failures, head, suite_results, log, shared, occupancy))
     for test, (name, message, suite) in sorted(new.items()):
         if test in isolated:
             continue
@@ -535,6 +642,8 @@ def main():
             "", f"`{name}`", "", "```", "\n".join(message.splitlines()[:30]), "```", "",
             f"It passed on {good[:9]}; {where}." + (f" It brought in the commits of {mentioned}." if issues else ""),
             "", f"Reproduce: `{reproduce}`", "",
+            *([f"GPU during the suite (#1686): {gpu_occupancy.describe(suite_results[suite]['gpu'])}", ""]
+              if suite_results[suite].get("gpu") else []),
             "Filed by tools/nightly/run.py (#1064). Fix the test or the code; if the first bad merge is wrong (flaky test), say so here.",
         ])
         drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issues": issues,
@@ -572,20 +681,28 @@ def main():
     if broken:
         lines += [f"WARNING: {len(broken)} of {len(suite_results)} suites produced no test results; their failures are unknown: "
                   + ", ".join(broken), ""]
-    lines += ["| suite | tests | failed | minutes | |", "|---|---|---|---|---|"]
+    lines += ["| suite | tests | failed | minutes | |" + (" GPU: used before / total, foreign peak |" if gpu else ""),
+              "|---|---|---|---|---|" + ("---|" if gpu else "")]
     for suite, result in suite_results.items():
         failed = result.get("failed")
         status = result.get("status", "") or f"exit {result.get('exit')}"
         if suite in broken and not result.get("status"):
             status = f"**no results** ({status})"
+        occupancy = result.get("gpu")
+        column = "" if not gpu else " – |" if not occupancy else \
+            (f" {occupancy['used_before_mib'] / 1024:.1f} / {occupancy['total_mib'] / 1024:.1f} GiB, "
+             f"{occupancy['peak_foreign_mib'] / 1024:.1f} GiB ({occupancy['peak_foreign_percent']:.0f} %) |")
         lines.append(f"| {suite} | {result.get('total', '')} | {'' if failed is None else failed} | "
-                     f"{result.get('seconds', 0) / 60:.1f} | {status} |")
+                     f"{result.get('seconds', 0) / 60:.1f} | {status} |{column}")
     test_drafts = [d for d in drafts if d["test"] != d["suite"]]
     isolated_drafts = [d for d in drafts if d["test"] == d["suite"] and d["suite"] not in broken]
     lines += ["", f"New failures: {len(test_drafts)}" + (" (of the suites with results only)" if broken else "")] + \
         [f"- {d['title']}" for d in test_drafts]
     if isolated_drafts:
-        lines += ["", f"Failed only in the full run (pass in isolation at {head[:9]}, not bisected): {len(isolated)} tests"] + \
+        parts = ([f"Failed only in the full run (pass in isolation at {head[:9]}, not bisected): {len(isolated - shared)} tests"]
+                 if isolated - shared else []) + \
+            ([f"GPU placement OOMs on a shared GPU (not bisected, #1686): {len(shared)} tests"] if shared else [])
+        lines += ["", "; ".join(parts)] + \
             [f"- {d['title']}" for d in isolated_drafts]
     if broken:
         suite_drafts = [d for d in drafts if d not in test_drafts and d not in isolated_drafts]
@@ -597,6 +714,9 @@ def main():
     still = [t for t in current if t not in new and t not in first_run]
     if still:
         lines += ["", f"Still failing (filed before): {len(still)}"] + [f"- {t}" for t in sorted(still)[:50]]
+    if gpu and gpu.log:
+        lines += ["", f"GPU occupancy per suite and probe (foreign = compute apps outside this run; shared above "
+                      f"{gpu.percent:g} %):"] + [f"- {label}: {gpu_occupancy.describe(summary)}" for label, summary in gpu.log]
     (run_dir / "report.md").write_text("\n".join(lines) + "\n")
     (run_dir / "new-failures.json").write_text(json.dumps(drafts, indent=1))
     print("\n".join(lines))

@@ -1,0 +1,722 @@
+{
+ "url": "http://127.0.0.1:18452",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 8,
+   "early": 4,
+   "garbage": 1,
+   "ok": false,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Describe the long story about a girl who finds a book who finds a book."
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " short summary of how photosynthesis works: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": " What are three good reasons to learn a second language?\n```"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history."
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "empty"
+     ],
+     "text": ""
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " a short summary of how photosynthesis works: a short summary of a short summary."
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    }
+   ]
+  },
+  {
+   "requests": 64,
+   "identical": 34,
+   "early": 15,
+   "garbage": 3,
+   "ok": false,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": " Describe the the long story about a girl who finds a book who finds a book who finds a book who finds a book who finds a book who finds a book who finds a book who finds a book who finds a book who finds a book"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " short summary of how photosynthesis works: short summary of photosynthesis works: short summary of photosynthesis works: short summary of photosynthesis works: short summary of photosynthesis works: short summary of photosynthesis works: short summary of photosynthesis works: short summary of photosynthesis works"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 45,
+     "identical": true,
+     "flags": [],
+     "text": " What are three good reasons to learn a second language?\nA: What are three good reasons to learn a second language?\nA: What are three good reasons to learn a second language?\nA: What are three good reasons to"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions."
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Describe the forest. Describe the trees. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest."
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " short summary of how photosynthesis works: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    },
+    {
+     "i": 16,
+     "prompt": 0,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history."
+    },
+    {
+     "i": 17,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 18,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "empty"
+     ],
+     "text": ""
+    },
+    {
+     "i": 19,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final"
+    },
+    {
+     "i": 20,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins"
+    },
+    {
+     "i": 21,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " short summary of how photosynthesis works: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short summary of photosynthesis: short"
+    },
+    {
+     "i": 22,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language"
+    },
+    {
+     "i": 23,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    },
+    {
+     "i": 24,
+     "prompt": 0,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history."
+    },
+    {
+     "i": 25,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 26,
+     "prompt": 2,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Describe the characters. Describe the setting. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest."
+    },
+    {
+     "i": 27,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 28,
+     "prompt": 4,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": " a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press begins in a printing press"
+    },
+    {
+     "i": 29,
+     "prompt": 5,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " a short summary of how photosynthesis works: a short summary of a short summary."
+    },
+    {
+     "i": 30,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language"
+    },
+    {
+     "i": 31,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    },
+    {
+     "i": 32,
+     "prompt": 0,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history."
+    },
+    {
+     "i": 33,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 34,
+     "prompt": 2,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Describe the characters. Describe the setting. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest. Describe the forest."
+    },
+    {
+     "i": 35,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 36,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins"
+    },
+    {
+     "i": 37,
+     "prompt": 5,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " a short summary of how photosynthesis works: a short summary of a short summary."
+    },
+    {
+     "i": 38,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language"
+    },
+    {
+     "i": 39,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    },
+    {
+     "i": 40,
+     "prompt": 0,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history."
+    },
+    {
+     "i": 41,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 42,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "empty"
+     ],
+     "text": ""
+    },
+    {
+     "i": 43,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final recommendation.\n\nList advantages, disadvantages and a final"
+    },
+    {
+     "i": 44,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins"
+    },
+    {
+     "i": 45,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of how photosynthesis works: a short summary of a short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary"
+    },
+    {
+     "i": 46,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language"
+    },
+    {
+     "i": 47,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    },
+    {
+     "i": 48,
+     "prompt": 0,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history."
+    },
+    {
+     "i": 49,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 50,
+     "prompt": 2,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "empty"
+     ],
+     "text": ""
+    },
+    {
+     "i": 51,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 52,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins"
+    },
+    {
+     "i": 53,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of how photosynthesis works: a short summary of a short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary"
+    },
+    {
+     "i": 54,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language"
+    },
+    {
+     "i": 55,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    },
+    {
+     "i": 56,
+     "prompt": 0,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history. Explain the history."
+    },
+    {
+     "i": 57,
+     "prompt": 1,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 58,
+     "prompt": 2,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Describe the characters. Describe the characters.\n\nDescribe the characters. Describe the characters.\n\nDescribe the characters. Describe the characters.\n\nDescribe the characters. Describe the characters.\n\nDescribe the characters. Describe the characters.\n\nDescribe the characters"
+    },
+    {
+     "i": 59,
+     "prompt": 3,
+     "same_words": 0,
+     "identical": true,
+     "flags": [],
+     "text": ""
+    },
+    {
+     "i": 60,
+     "prompt": 4,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins"
+    },
+    {
+     "i": 61,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": " a short summary of how photosynthesis works: a short summary of a short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary"
+    },
+    {
+     "i": 62,
+     "prompt": 6,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language?\nA: What are good reasons to learn a second language"
+    },
+    {
+     "i": 63,
+     "prompt": 7,
+     "same_words": 72,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+    }
+   ]
+  }
+ ],
+ "ok": false,
+ "references": [
+  " Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions. Explain the history, give concrete examples and discuss open questions.",
+  "",
+  " Describe the the long story about a girl who finds a book in the forest.",
+  "",
+  " history of the printing press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins in press begins",
+  " a short summary of how photosynthesis works: a short summary of a short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary of short summary",
+  " What are three good reasons to learn a second language?\nA: What are three good reasons to learn a second language?\nA: What are three good reasons to learn a second language?\nA: What are three good reasons to",
+  "\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---\n\n---"
+ ]
+}

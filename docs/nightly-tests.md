@@ -61,6 +61,24 @@ night, priority medium: "N tests of <suite> failed only in the full run on <host
 messages and their counts, the suites of the run without results, and "memory pressure" when the messages are out-of-memory errors
 (`InsufficientMemoryException`, "has no room") or a suite was killed (exit 137). They are not recorded as failing in `state.json`, so a
 failure the next night is probed again. A probe without a result XML counts as unknown (like an unbuildable commit), not as a pass.
+
+Shared GPU (#1686): the GPU classes on NVIDIA record the night's GPU occupancy (`tools/nightly/gpu_occupancy.py`) before and every 30 s
+during each suite and each probe: `nvidia-smi` used / total memory and the compute apps on the run's GPUs (those in
+`CUDA_VISIBLE_DEVICES`, else all) outside the run's own process tree ("foreign"); in the sample before a suite or probe, used memory no
+compute app accounts for (a Vulkan client nvidia-smi lists as a graphics app) counts as foreign too. report.md gets a GPU column (used
+before / total, foreign peak) and a list per suite and probe with the largest foreign processes; a regular draft names its suite's
+occupancy. The placement planner sizes models against *free* VRAM, so a test failing with a GPU placement OOM
+(`InsufficientMemoryException`, "Model does not fit", "has no room", `DeviceOutOfMemoryException` / Vulkan / CUDA out-of-device-memory) while foreign processes held more
+than `--foreign-vram-percent` (10; `SHARPLIGHT_NIGHTLY_FOREIGN_VRAM_PERCENT`) of the GPU says nothing about the merges: when its probe
+at the night's commit fails that way, it is not bisected and joins the suite's memory-pressure draft ("N tests of <suite> failed with
+GPU placement OOMs on a shared GPU on <host> (other processes held P % of VRAM)", search `<suite> on a shared GPU`; mixed with tests
+that passed alone it keeps the #1637 title), with the occupancy of the suite's run and probes, and is not recorded as failing. Such a
+failure at a probe inside the range counts as unknown. A placement OOM at the night's commit on an idle GPU is a real regression and is
+bisected as before; with `--no-bisect`, the full run's occupancy decides. Before each suite and probe the run waits for foreign
+processes to drop under the threshold, at most `--gpu-wait` minutes per run in total (30; `SHARPLIGHT_NIGHTLY_GPU_WAIT`, 0 = never),
+so the probe at the night's commit is the "retry when idle" where the GPU frees up in time. In a container the GPU's processes have
+other PIDs than the run's, so its own processes would count as foreign: there the occupancy overstates (only the cuda class runs
+there, see below).
 The result lands in `runs/<date>-<commit>/`: `report.md` (per-suite counts and minutes, new / still failing),
 `new-failures.json` (one issue draft per new failure: title, body with the message, the first bad merge and its issue number, a
 reproduce command) and the result XMLs. A test that already failed on the suite's first run has no baseline. It goes into the report
@@ -183,11 +201,21 @@ in a comment there if the draft adds a new first bad merge); else `create_issue`
 (`--note "..."` when nothing was filed, e.g. a flaky duplicate). `--list` shows every unfiled file without claiming, `--json` is
 machine-readable. Tests of the nightly scripts (no GPU, no .NET, a folder as the store): `python3 tools/nightly/test_nightly.py`.
 
-Triage hint (#1660 / #1664 / #1668 / #1670 / #1673): an `InsufficientMemoryException` "Model does not fit: needs N GiB … no fallback device"
-for a model far smaller than the GPU (e.g. 15 GiB on fedora-blackwell's 96 GB) means the GPU was shared that night (the placement
-planner sizes against free VRAM), not a regression of the blamed merge. Check the merge's diff, rerun the reproduce command on an idle
-GPU, and close it as flaky when it passes. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room" (a tiny-random model, #1673) is the same: no free VRAM at all. #1679 (Qwen3-TTS 1.7B VoiceDesign, "needs 0.24 GiB, group 'input' (0.00 GiB) has no room") too: passes on an idle RTX 4090.
-On fedora-ws the checkpoint came from ModelScope (`uvx modelscope download --model Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local_dir
+Triage hint (#1660 / #1664 / #1668 / #1670 / #1673 / #1676 / #1677 / #1678 / #1679): an `InsufficientMemoryException` "Model does not fit: needs
+N GiB … no fallback device" for a model far smaller than the GPU (e.g. 15 GiB on fedora-blackwell's 96 GB) means the GPU was shared that
+night (the placement planner sizes against free VRAM), not a regression of the blamed merge. Since #1686 the runner files those as one
+"on a shared GPU" memory-pressure draft per suite instead of blaming a merge; such a draft (or an older per-test issue) needs no GPU
+session unless its occupancy list shows the GPU idle (foreign peak under 10 %). For a per-test issue with a placement OOM, first read
+"GPU during the suite" in its body / the GPU column of the run's report.md: a high foreign peak means close it as flaky after a look
+at the merge's diff; a low one means rerun the reproduce command on an idle GPU. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room"
+(a tiny-random model, #1673) is the same: no free VRAM at all.
+A `DeviceOutOfMemoryException` "out of memory allocating N MiB … ErrorOutOfDeviceMemory" whose heap line shows a budget far below the
+card (#1680: "device-local 97887 MiB, budget 4432.1 MiB, process usage 2096.1 MiB") is the same — the budget is what other processes left.
+Several tests of one suite failing with the same message in one night (#1676 / #1677 / #1678: three MoshiTests, Moshi 7B "needs 14.22 GiB") point the
+same way; #1677 ran the whole MoshiTests class on an idle RTX 5090 (CUDA; Vulkan does not start there): 15 passed, 2 skipped, 17.6 GB peak VRAM.
+Agent sessions share fedora-blackwell's GPU with the nightly (vLLM benchmarks take ~90 % of it); since #1686 the runner records that.
+#1679 (Qwen3-TTS 1.7B VoiceDesign, "needs 0.24 GiB, group 'input' (0.00 GiB) has no room") passed CPU + Vulkan on an idle RTX 4090; on fedora-ws
+its checkpoint came from ModelScope (`uvx modelscope download --model Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local_dir
 ~/models/tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign`) because Hugging Face answered "not found" for that repo on 2026-12-05.
 
 Where it runs:
