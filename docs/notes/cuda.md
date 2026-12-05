@@ -190,7 +190,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `tools/cuda-mma-sass-audit.py <dump dirs> [--ptx]` builds every dump and flags MMAs inside a forward per-lane branch region that holds a
   global store and no loop (the #1274 shape; it reports #1274's pre-fix kernel, 85 instead of 64 `OMMA`, and nothing else): run it on the dumps of
   the affected tests / a BatchBench run after changing a kernel's tile shapes or stores, or after a toolkit update. #1322 audited all MMA kernels
-  (CUDA 13.2, sm_120f; docs/benchmarks/1322.md): none affected, though f16 / fp8 / mmq / kq / moe / attention stores still branch per lane.
+  (CUDA 13.2, sm_120f; docs/benchmarks/1322.md): none affected. Since #1636 every hand-written MMA kernel stores that way (gemm_f16 / fp8_native /
+  fp8_tma / fp8_decode / mmq / kq / moe_native, attn_prefill_native: a per-file `<prefix>_st2` / `_st1` / `_stw2` / `_sth` helper, rows past
+  T clamped to the last row for the address and table reads, columns past N clamped for epilogue tables); keep new epilogues the same.
   Kernel stores through `float2` / `float4` must check the address (rows of an odd width start at odd floats every other row; `gemm_kq_native.cu`'s
   `kq_aligned8`, #1032). Ada's lowering differs from Blackwell's mainly by `native_gemm_int8_preferred` (K-quant 5-8 rows on the int-dot matvec
   instead of `gemm_kq_native` / `gemm_sk`): `SHARPLIGHT_DISABLE_FEATURES=native_gemm_int8_preferred` runs Blackwell's choices on an RTX 4090.

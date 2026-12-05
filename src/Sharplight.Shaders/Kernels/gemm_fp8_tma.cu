@@ -261,6 +261,34 @@ struct F8nParams
 #endif
 };
 
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
+// lane's row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a
+// per-lane condition ..."; gemm_fp4_native.cu's f4n_st2). st2: two f32 (8-byte aligned), st1: one f32.
+static __device__ __forceinline__ void f8n_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((f8n_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void f8n_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f8n_u32)live) : "memory");
+}
+
+// Two 32-bit words (8-byte aligned).
+static __device__ __forceinline__ void f8n_stw2(void* a, f8n_u32 w0, f8n_u32 w1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "r"(w0), "r"(w1), "r"((f8n_u32)live) : "memory");
+}
+
+// One 16-bit value (the low half of v).
+static __device__ __forceinline__ void f8n_sth(void* a, f8n_u32 v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.u16.u32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "r"(v), "r"((f8n_u32)live) : "memory");
+}
+
 #if F8N_Y16
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
 static __device__ __forceinline__ f8n_u32 f8n_f2bf(float x)
@@ -1262,25 +1290,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-                if (t < p.T)
-                {
-                    f8n_u8* qr = q + (f8n_u64)t * F8N_QRS;
-                    const float inv = scale[i][h] > 0.0f ? 1.0f / scale[i][h] : 0.0f;
+                // Rows past the batch store nothing: predicated stores at the last row, no per-lane branch around the outputs (f8n_st2).
+                f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
+                const bool live = t < p.T;
+                t = live ? t : p.T - 1;
+                f8n_u8* qr = q + (f8n_u64)t * F8N_QRS;
+                const float inv = scale[i][h] > 0.0f ? 1.0f / scale[i][h] : 0.0f;
 #pragma unroll
-                    for (int jj = 0; jj < F8N_FN / 2; jj++)
-                    {
-                        const f8n_u32 n = wn * (F8N_TN / 2) + jj * 8 + c4 * 2;
-                        *(unsigned short*)(qr + pair0 + n) = f8n_e4m3x2(held[i][h][jj][0] * inv, held[i][h][jj][1] * inv);
-                        *(unsigned short*)(qr + n0 + n) = f8n_e4m3x2(out[i][h][jj][0] * inv, out[i][h][jj][1] * inv);
-                    }
-
-                    if (wn == 0 && c4 == 0)
-                    {
-                        *(float*)(qr + N + (pair0 / 128) * 4) = scale[i][h];
-                        *(float*)(q + (f8n_u64)QCAP * F8N_QRS + ((f8n_u64)(pair0 / 128) * QCAP + t) * 4) = scale[i][h];
-                    }
+                for (int jj = 0; jj < F8N_FN / 2; jj++)
+                {
+                    const f8n_u32 n = wn * (F8N_TN / 2) + jj * 8 + c4 * 2;
+                    f8n_sth(qr + pair0 + n, f8n_e4m3x2(held[i][h][jj][0] * inv, held[i][h][jj][1] * inv), live);
+                    f8n_sth(qr + n0 + n, f8n_e4m3x2(out[i][h][jj][0] * inv, out[i][h][jj][1] * inv), live);
                 }
+
+                const bool scaleLane = live && wn == 0 && c4 == 0;
+                f8n_st1((float*)(qr + N + (pair0 / 128) * 4), scale[i][h], scaleLane);
+                f8n_st1((float*)(q + (f8n_u64)QCAP * F8N_QRS + ((f8n_u64)(pair0 / 128) * QCAP + t) * 4), scale[i][h], scaleLane);
             }
         }
 #else
@@ -1397,8 +1423,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
                 for (int h = 0; h < 2; h++)
                 {
+                    // Rows past the batch store nothing: predicated stores, no per-lane branch around the accumulator reads (f8n_st2).
                     const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-                    unsigned short* yr = yh + (f8n_u64)t * ys;
+                    const bool live = t < p.T;
+                    unsigned short* yr = yh + (f8n_u64)(live ? t : p.T - 1) * ys;
 #pragma unroll
                     for (int j = 0; j < F8N_FN; j += 2)
                     {
@@ -1408,10 +1436,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                         const f8n_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
                         const f8n_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
                         const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 4;
-                        if (t < p.T)
-                        {
-                            *(uint2*)(yr + n) = make_uint2(lo, hi);
-                        }
+                        f8n_stw2(yr + n, lo, hi, live);
                     }
 
 #pragma unroll
@@ -1446,31 +1471,29 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
+                // Rows past the batch store nothing: predicated stores, no per-lane branch around the accumulator reads (f8n_st2).
                 const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-                if (t < p.T)
-                {
-                    float* yr = yb + (f8n_u64)t * ys;
+                const bool live = t < p.T;
+                float* yr = yb + (f8n_u64)(live ? t : p.T - 1) * ys;
 #if DUAL
 #pragma unroll
-                    for (int j = 0; j < F8N_FN; j += 2)
-                    {
-                        const f8n_u32 n = n0 + wn * (F8N_TN / 2) + (j / 2) * 8 + c4 * 2;
-                        *(float2*)(yr + n) = make_float2(F8N_EPI2(acc[i][j][h * 2], acc[i][j + 1][h * 2]),
-                            F8N_EPI2(acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2 + 1]));
-                    }
+                for (int j = 0; j < F8N_FN; j += 2)
+                {
+                    const f8n_u32 n = n0 + wn * (F8N_TN / 2) + (j / 2) * 8 + c4 * 2;
+                    f8n_st2(yr + n, F8N_EPI2(acc[i][j][h * 2], acc[i][j + 1][h * 2]), F8N_EPI2(acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2 + 1]), live);
+                }
 #else
 #pragma unroll
-                    for (int j = 0; j < F8N_FN; j++)
-                    {
-                        const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+                for (int j = 0; j < F8N_FN; j++)
+                {
+                    const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
 #if F8N_RES
-                        *(float2*)(yr + n) = make_float2(__fadd_rn(rv[h][j].x, acc[i][j][h * 2]), __fadd_rn(rv[h][j].y, acc[i][j][h * 2 + 1]));
+                    f8n_st2(yr + n, __fadd_rn(rv[h][j].x, acc[i][j][h * 2]), __fadd_rn(rv[h][j].y, acc[i][j][h * 2 + 1]), live);
 #else
-                        *(float2*)(yr + n) = make_float2(acc[i][j][h * 2], acc[i][j][h * 2 + 1]);
-#endif
-                    }
+                    f8n_st2(yr + n, acc[i][j][h * 2], acc[i][j][h * 2 + 1], live);
 #endif
                 }
+#endif
 
 #pragma unroll
                 for (int j = 0; j < F8N_FN; j++)
