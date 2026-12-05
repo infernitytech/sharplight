@@ -183,10 +183,10 @@ in a comment there if the draft adds a new first bad merge); else `create_issue`
 (`--note "..."` when nothing was filed, e.g. a flaky duplicate). `--list` shows every unfiled file without claiming, `--json` is
 machine-readable. Tests of the nightly scripts (no GPU, no .NET, a folder as the store): `python3 tools/nightly/test_nightly.py`.
 
-Triage hint (#1660 / #1664 / #1668 / #1670): an `InsufficientMemoryException` "Model does not fit: needs N GiB … no fallback device"
+Triage hint (#1660 / #1664 / #1668 / #1670 / #1673): an `InsufficientMemoryException` "Model does not fit: needs N GiB … no fallback device"
 for a model far smaller than the GPU (e.g. 15 GiB on fedora-blackwell's 96 GB) means the GPU was shared that night (the placement
 planner sizes against free VRAM), not a regression of the blamed merge. Check the merge's diff, rerun the reproduce command on an idle
-GPU, and close it as flaky when it passes.
+GPU, and close it as flaky when it passes. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room" (a tiny-random model, #1673) is the same: no free VRAM at all.
 
 Where it runs:
 
