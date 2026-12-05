@@ -1157,6 +1157,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionEncoderTiles { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_ENCODER_TILES");
 
     /// <summary>
+    /// True (default): causal prefill on <c>fe</c>'s register softmax over an f16 KV cache (an f32 cache on CUDA) takes 64-query blocks
+    /// with 32-key tiles (#1713); <c>SHARPLIGHT_ATTN_FE_CAUSAL_TILES=0</c> keeps 128 x 64.
+    /// </summary>
+    public static bool AttentionCausalTiles { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_CAUSAL_TILES");
+
+    /// <summary>
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
     /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c>
