@@ -424,6 +424,10 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   gemm_cm2's ((1024 + q) - (1024 + z) exact in half, one rounding at * d), so outputs match gemm_cm2's. They take every step above the
   per-item matvec range (no skinny GEMM), on 32-row tiles up to 12 items per expert and 64-row tiles above (the 128-row dual tile needs
   255 registers, one block per SM, and lost at every size on the RTX 4090), all of 128 weight rows. `SHARPLIGHT_NATIVE_MOE_Q4Z=0` keeps them on the generated GEMMs.
+  From 32 items per expert on average they take the expert-grouped form of the int8 MMA GEMM instead (`gemm_mmq_native.cu` `MQN_MOE`,
+  #1455, [benchmarks/1455.md](benchmarks/1455.md); where the int8 GEMM is preferred, GeForce Ada): 128-row routing tiles of the same
+  routing, x quantized to q8_1 rows (per token for gate / up, per item for the down projection, whose rows the gate / up store writes),
+  the same CUDA epilogues (`NM_EPI2` / `NM_EPI1`). `SHARPLIGHT_NATIVE_MOE_INT8=0` keeps `gemm_moe_native`, `=1` turns it on elsewhere.
 - **`gemm_fp8_tma.cu`** (`native_gemm_fp8` and `tensor_copies`, compute capability 9.0+): the 128-row tiles of the FP8 GEMM in a
   warp-specialized persistent form. At most one block per SM walks its share of the tiles (the copies of a tile's first K blocks
   overlap the previous tile's last blocks and stores); one lane of a copy warp issues tensor copies (`cp.async.bulk.tensor`, 128-byte

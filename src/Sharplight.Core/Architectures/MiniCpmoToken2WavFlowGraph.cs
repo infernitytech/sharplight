@@ -20,7 +20,8 @@ namespace Sharplight.Architectures;
 /// The convolution rows are states too ([4, 2 · hidden]: conditional, unconditional).
 /// </para>
 /// <para>
-/// <see cref="BuildInit"/> loads a voice's prompt cache into the states (one run when a stream starts).
+/// <see cref="BuildInit"/> loads a voice's prompt cache into the states, the conformer's included (one run when a stream of a voice that is not the resident
+/// one starts; #1583: it also writes the resident copy that later streams of the voice start from with a device copy).
 /// </para>
 /// </summary>
 internal static class MiniCpmoToken2WavFlowGraph
@@ -94,6 +95,24 @@ internal static class MiniCpmoToken2WavFlowGraph
     /// <summary>The first unconditional row of the prompt cache (2R − P).</summary>
     public const string InitUnconditionalScalar = "t2w_init_u";
 
+    /// <summary>The prompt tokens of <see cref="BuildInit"/> (symbol: rows of a token-rate conformer layer's prompt cache).</summary>
+    public const string PromptTokenSymbol = "PT";
+
+    /// <summary>The first row of the conditional resident prompt cache (2R).</summary>
+    public const string InitPristineConditionalScalar = "t2w_init_pc";
+
+    /// <summary>The first row of the unconditional resident prompt cache (2R + pristine rows).</summary>
+    public const string InitPristineUnconditionalScalar = "t2w_init_pu";
+
+    /// <summary>The first row of the convolution states' resident copy (4).</summary>
+    public const string InitPristineConvScalar = "t2w_init_pconv";
+
+    /// <summary>The first row of a token-rate conformer layer's resident prompt cache (its cache rows).</summary>
+    public const string InitPristineLayerScalar = "t2w_init_player";
+
+    /// <summary>The first row of a frame-rate conformer layer's resident prompt cache (its cache rows).</summary>
+    public const string InitPristineUpLayerScalar = "t2w_init_pup";
+
     private const int Hidden = MiniCpmoToken2WavGraphs.Hidden;
     private const int Heads = MiniCpmoToken2WavGraphs.Heads;
     private const int HeadDim = MiniCpmoToken2WavGraphs.HeadDim;
@@ -109,6 +128,10 @@ internal static class MiniCpmoToken2WavFlowGraph
     /// <param name="step">The Euler step.</param>
     /// <param name="block">The block.</param>
     public static string InitConvInput(int step, int block) => $"init_conv.{step}.{block}";
+
+    /// <summary>A voice's prompt cache of a conformer layer [PT or 2 · PT, heads, 2 · head dim] (<see cref="BuildInit"/>).</summary>
+    /// <param name="layer">The layer (token-rate layers first).</param>
+    public static string InitLayerInput(int layer) => $"init_layer.{layer}";
 
     /// <summary>
     /// The guided Euler schedule: per step the flow time and the step width, computed in single precision exactly as the host loop of
@@ -193,14 +216,21 @@ internal static class MiniCpmoToken2WavFlowGraph
         return b.Build();
     }
 
-    /// <summary>Builds the graph that writes a voice's prompt cache (P rows) into the states, from row R − P of each region on.</summary>
+    /// <summary>
+    /// Builds the graph that writes a voice's prompt cache into the states: the flow's P rows from row R − P of each region on, the convolution rows, the
+    /// conformer layers' PT (2 · PT) rows from row 0 on, and with a resident copy (<see cref="MiniCpmoToken2WavFlowStates.HasPristine"/>) all of them
+    /// once more into the copy's rows.
+    /// </summary>
     /// <param name="states">The caches.</param>
     public static ComputeGraph BuildInit(MiniCpmoToken2WavFlowStates states)
     {
         var b = new GraphBuilder(InitGraph, _ => null);
         var P = Dim.Sym(PromptSymbol);
+        var PT = Dim.Sym(PromptTokenSymbol);
         b.RuntimeScalar(ZeroScalar);
+        bool pristine = states.HasPristine;
         string[] offsets = [InitConditionalScalar, InitUnconditionalScalar];
+        string[] pristineOffsets = [InitPristineConditionalScalar, InitPristineUnconditionalScalar];
         Value? last = null;
         for (int s = 0; s < states.Steps; s++)
         {
@@ -212,13 +242,38 @@ internal static class MiniCpmoToken2WavFlowGraph
                 for (int batch = 0; batch < 2; batch++)
                 {
                     var kv = b.Input(InitKvInput(batch, s, i), InputRole.Other, DataType.F32, new Shape(P, Heads, 2 * HeadDim));
-                    b.CacheWrite(keys, b.Contiguous(b.Slice(kv, 2, 0, HeadDim)), offsets[batch]);
-                    b.CacheWrite(values, b.Contiguous(b.Slice(kv, 2, HeadDim, HeadDim)), offsets[batch]);
+                    var k = b.Contiguous(b.Slice(kv, 2, 0, HeadDim));
+                    var v = b.Contiguous(b.Slice(kv, 2, HeadDim, HeadDim));
+                    b.CacheWrite(keys, k, offsets[batch]);
+                    b.CacheWrite(values, v, offsets[batch]);
+                    if (pristine)
+                    {
+                        b.CacheWrite(keys, k, pristineOffsets[batch]);
+                        b.CacheWrite(values, v, pristineOffsets[batch]);
+                    }
                 }
 
                 var conv = b.Input(InitConvInput(s, i), InputRole.Other, DataType.F32, new Shape(4, 2 * Hidden));
-                b.CacheWrite(b.State(states.Conv[index]), conv, ZeroScalar);
+                var convState = b.State(states.Conv[index]);
+                b.CacheWrite(convState, conv, ZeroScalar);
+                if (pristine)
+                {
+                    b.CacheWrite(convState, conv, InitPristineConvScalar);
+                }
+
                 last = conv;
+            }
+        }
+
+        for (int l = 0; l < states.Layers.Length; l++)
+        {
+            bool up = states.LayerScale(l) == 2;
+            var layer = b.Input(InitLayerInput(l), InputRole.Other, DataType.F32, new Shape(up ? PT + PT : PT, Heads, 2 * HeadDim));
+            var state = b.State(states.Layers[l]);
+            b.CacheWrite(state, layer, ZeroScalar);
+            if (pristine)
+            {
+                b.CacheWrite(state, layer, up ? InitPristineUpLayerScalar : InitPristineLayerScalar);
             }
         }
 

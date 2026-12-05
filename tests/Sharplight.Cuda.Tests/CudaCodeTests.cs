@@ -651,6 +651,42 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
+    /// Q4Z_G128 experts at prompt sizes on the expert-grouped int8 MMA GEMM (<c>gemm_mmq_native.cu</c> MQN_MOE, #1455): hidden size 768,
+    /// expert size 512 (both multiples of 256), the fused gate / up halves with bias rows and the biased down product, and the separate
+    /// gate / up matrices without biases. 64 tokens: 32 items per expert on average (the int8 GEMM's first step size with 8 experts),
+    /// 300 / 1,000: several 128-row routing tiles for the low experts, partial tiles for the others. x and the gated products are
+    /// quantized to q8_1 rows (as the dense int8 GEMMs), hence the CPU tolerance of the f16 forms.
+    /// </summary>
+    [Theory]
+    [InlineData(64, false)]
+    [InlineData(300, false)]
+    [InlineData(1000, false)]
+    [InlineData(64, true)]
+    [InlineData(1000, true)]
+    public void NativeQ4zMoeInt8GemmMatchesTheCpu(int tokens, bool separate)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmMoe) && info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred),
+            "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        var cpuProvider = new Cpu.CpuProvider();
+
+        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, DataType.Q4Z_G128, separate, 768, 512);
+        var launches = new List<string>();
+        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, DataType.Q4Z_G128, separate, 768, 512, launches);
+        Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
+            $"the expert products did not run the int8 MMA GEMM: {string.Join(", ", launches)}");
+        // The gate / up launch stores the down projection's q8_1 rows (no quantize launch over its f32 rows).
+        Assert.True(launches.Any(l => l.Contains("native mmq +q8", StringComparison.Ordinal)), string.Join(" | ", launches));
+        double scale = expected.Max(MathF.Abs);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-2 * scale, $"y[{i}]: {actual[i]} vs {expected[i]}");
+        }
+    }
+
+    /// <summary>
     /// <see cref="NativeMoeGemmMatchesTheCpu"/> on Q4Z_G128 experts (GPTQ / AWQ int4 with zero points, #1447): the fused gate / up halves
     /// with bias rows and the biased down product (K = 640 and 384: five and three 128-value groups, so the K steps alternate between
     /// the two slots of the d / z ring), and the separate gate / up matrices of Qwen3-MoE checkpoints without biases. 16 tokens: 8 items
@@ -1414,11 +1450,12 @@ public sealed class CudaCodeTests
     /// bias times the router weight, summed over the slots. Q4Z_G128 experts (<paramref name="type"/>): hidden size 640, expert size 384;
     /// <paramref name="separate"/>: silu(gate) · up of two expert matrices and the down product without biases (Qwen3-MoE).
     /// </summary>
-    private static float[] RunExpertBlock(IComputeDevice device, int tokens, DataType? type = null, bool separate = false)
+    private static float[] RunExpertBlock(IComputeDevice device, int tokens, DataType? type = null, bool separate = false, int hidden = 0, int expertSize = 0,
+        List<string>? launches = null)
     {
         var wt = type ?? DataType.MXFP4;
         const int E = 8, S = 4;
-        int K = wt == DataType.MXFP4 ? 576 : 640, H = wt == DataType.MXFP4 ? 192 : 384;
+        int K = hidden > 0 ? hidden : wt == DataType.MXFP4 ? 576 : 640, H = expertSize > 0 ? expertSize : wt == DataType.MXFP4 ? 192 : 384;
         using (device)
         {
             var tg = new TG("cuda-native-moe");
@@ -1473,7 +1510,20 @@ public sealed class CudaCodeTests
             model.SetInput<float>(weights, gates);
             var parameters = new RunParameters();
             parameters.Symbols["T"] = tokens;
+            var cuda = model.Segments.OfType<CudaSegment>().ToArray();
+            foreach (var segment in cuda)
+            {
+                segment.Profile = launches is not null;
+                segment.ResetProfile();
+            }
+
             model.Run(parameters);
+            foreach (var segment in cuda)
+            {
+                launches?.AddRange(segment.ProfileData.Keys);
+                segment.Profile = false;
+            }
+
             var output = new float[tokens * K];
             model.GetOutput<float>("y", output);
             return output;

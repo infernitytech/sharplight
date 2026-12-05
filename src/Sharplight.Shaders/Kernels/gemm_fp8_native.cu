@@ -32,8 +32,17 @@
 // F8N_RES (#1149; single-matrix f32 form only): the store adds res[t, n] (rows of Y_STRIDE, the residual stream a following row norm
 // reads): y = res + product, one round-to-nearest f32 add (no contraction), the Add the row norm's group computed before; y may be res.
 //
+// F8N_KS (#1508; single-matrix f32 form: not with DUAL, MULTI, Y16_MIN, F8N_RES or F8N_SLICES): a K split of F8N_KS equal slices of
+// whole 128-value K blocks ((K / 128) % F8N_KS == 0). Block z of the grid sums slice z (its K blocks as above, from a fresh total) into
+// partials [F8N_KS][T][N] at y (Y_STRIDE == N), then counts itself in arrivals[tile] (the tile's slot, zero before the launch); the last
+// block of a tile resets it and adds the tile's partials in slice order, ((0 + p0) + p1) + ... (as matmul.slang's splitk_reduce), into
+// yout (dense rows of N).
+// F8N_SLICES (#1508; same restrictions, not with F8N_KS): the same slices in one block: the K blocks of each slice are summed into
+// fresh accumulators, which are then added to a running total in slice order, ((0 + s0) + s1) + ..., and the total is stored: the
+// split launch and its reduction's result bit for bit, without the partials (batch-invariant serving: one split for every row count).
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, XCAP, F8N_BM (default 128), F8N_BN, DUAL, F8N_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, Y16_MIN, F8N_RES. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
+// MULTI_O2, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -65,6 +74,18 @@
 #endif
 #if F8N_RES && (MULTI || DUAL || Y16_MIN)
 #error "gemm_fp8_native: F8N_RES with MULTI, DUAL or Y16_MIN"
+#endif
+#ifndef F8N_KS
+#define F8N_KS 1
+#endif
+#ifndef F8N_SLICES
+#define F8N_SLICES 1
+#endif
+#if (F8N_KS > 1 || F8N_SLICES > 1) && (MULTI || DUAL || Y16_MIN || F8N_RES || (F8N_KS > 1 && F8N_SLICES > 1))
+#error "gemm_fp8_native: F8N_KS / F8N_SLICES only in the single-matrix f32 form, one of them"
+#endif
+#if (K / 128) % F8N_KS != 0 || (K / 128) % F8N_SLICES != 0
+#error "gemm_fp8_native: F8N_KS / F8N_SLICES must divide the K blocks"
 #endif
 // Weight rows per block: 128, or 64 for decode batches (twice the blocks for the same weights, so the last wave is shorter).
 #ifndef F8N_BN
@@ -104,6 +125,10 @@ struct F8nParams
     const f8n_u8* w2;
 #endif
     float* y;
+#if F8N_KS > 1
+    float* yout;
+    f8n_u32* arrivals;
+#endif
 #if F8N_RES
     const float* res;
 #endif
@@ -236,7 +261,14 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     }
     ys = nb;
 #endif
-    const f8n_u32 nk = K / 128;
+    // The block's K blocks: kbase .. kbase + nk - 1 (F8N_KS: slice blockIdx.z, whose partials start at y + z T N).
+    const f8n_u32 nk = K / 128 / F8N_KS;
+#if F8N_KS > 1
+    const f8n_u32 kbase = blockIdx.z * nk;
+    yb += (f8n_u64)blockIdx.z * p.T * N;
+#else
+    const f8n_u32 kbase = 0;
+#endif
     const f8n_u8* sx = p.x + (f8n_u64)XCAP * F8N_RS;
 
     // Copies of K block kb into stage s: codes of both tiles (16 bytes per thread and item), then the scales: 128 of x and the
@@ -244,6 +276,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     // Copies of the weight codes of K block kb into stage s (they do not depend on earlier launches).
     auto loadW = [&](f8n_u32 s, f8n_u32 kb) {
         f8n_u32 base = f8n_smem(smem + s * F8N_STAGE_BYTES);
+        kb += kbase;
         const f8n_u32 k0 = kb * 128;
 #pragma unroll
         for (f8n_u32 i = 0; i < F8N_BN * 8 / F8N_THREADS; i++)
@@ -255,6 +288,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     // The rest of K block kb: the activation codes, then the scales.
     auto loadX = [&](f8n_u32 s, f8n_u32 kb) {
         f8n_u32 base = f8n_smem(smem + s * F8N_STAGE_BYTES);
+        kb += kbase;
         const f8n_u32 k0 = kb * 128;
 #pragma unroll
         for (f8n_u32 i = 0; i < F8N_BM * 8 / F8N_THREADS; i++)
@@ -316,7 +350,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #if F8N_L2 > 0
     if (tid < F8N_BN && nk > F8N_STAGES - 1)
     {
-        f8n_prefetch_l2(f8n_wrow(p, wb, nb, n0, tid) + (F8N_STAGES - 1) * 128, min((f8n_u32)F8N_L2, nk - (F8N_STAGES - 1)) * 128);
+        f8n_prefetch_l2(f8n_wrow(p, wb, nb, n0, tid) + (kbase + F8N_STAGES - 1) * 128, min((f8n_u32)F8N_L2, nk - (F8N_STAGES - 1)) * 128);
     }
 #endif
 #if __CUDA_ARCH__ >= 900
@@ -331,6 +365,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         }
         f8n_commit();
     }
+
+#if F8N_SLICES > 1
+    float total[F8N_FM][F8N_FN][4];
+#pragma unroll
+    for (int i = 0; i < F8N_FM; i++)
+    {
+#pragma unroll
+        for (int j = 0; j < F8N_FN; j++)
+        {
+#pragma unroll
+            for (int e = 0; e < 4; e++)
+            {
+                total[i][j][e] = 0.0f;
+            }
+        }
+    }
+#endif
 
     const f8n_u32 g = lane >> 2, c4 = lane & 3;
     for (f8n_u32 kb = 0; kb < nk; kb++)
@@ -408,8 +459,43 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
                 acc[i][j][3] = fmaf(part[j][3], x1 * wb[j][1], acc[i][j][3]);
             }
         }
+#if F8N_SLICES > 1
+        // The slice's last K block: its sums join the running total (no contraction: a plain round-to-nearest add, as splitk_reduce's).
+        if ((kb + 1) % (nk / F8N_SLICES) == 0)
+        {
+#pragma unroll
+            for (int i = 0; i < F8N_FM; i++)
+            {
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j++)
+                {
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        total[i][j][e] = __fadd_rn(total[i][j][e], acc[i][j][e]);
+                        acc[i][j][e] = 0.0f;
+                    }
+                }
+            }
+        }
+#endif
     }
     f8n_wait<0>();
+#if F8N_SLICES > 1
+#pragma unroll
+    for (int i = 0; i < F8N_FM; i++)
+    {
+#pragma unroll
+        for (int j = 0; j < F8N_FN; j++)
+        {
+#pragma unroll
+            for (int e = 0; e < 4; e++)
+            {
+                acc[i][j][e] = total[i][j][e];
+            }
+        }
+    }
+#endif
 
 #if Y16_MIN
     if (Y16_ALL || p.T >= Y16_MIN)
@@ -521,4 +607,47 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             }
         }
     }
+#if F8N_KS > 1
+    // The split's fix-up: the last block of the output tile to arrive sums its slices (the stores above made visible first).
+    __shared__ f8n_u32 f8nLast;
+    __threadfence();
+    __syncthreads();
+    if (tid == 0)
+    {
+        const f8n_u32 tile = blockIdx.y * gridDim.x + blockIdx.x;
+        const bool last = atomicAdd(p.arrivals + tile, 1u) + 1 == F8N_KS;
+        if (last)
+        {
+            p.arrivals[tile] = 0;
+        }
+        f8nLast = last ? 1u : 0u;
+    }
+    __syncthreads();
+    if (f8nLast == 0)
+    {
+        return;
+    }
+
+    __threadfence();
+    const f8n_u64 sliceElems = (f8n_u64)p.T * N;
+    for (f8n_u32 i = tid; i < F8N_BM * F8N_BN / 4; i += F8N_THREADS)
+    {
+        const f8n_u32 t = t0 + i / (F8N_BN / 4), n = n0 + (i % (F8N_BN / 4)) * 4;
+        if (t < p.T && n < N)
+        {
+            const f8n_u64 o = (f8n_u64)t * N + n;
+            float4 v = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+#pragma unroll
+            for (int z = 0; z < F8N_KS; z++)
+            {
+                const float4 q = __ldcg((const float4*)(p.y + z * sliceElems + o));
+                v.x = __fadd_rn(v.x, q.x);
+                v.y = __fadd_rn(v.y, q.y);
+                v.z = __fadd_rn(v.z, q.z);
+                v.w = __fadd_rn(v.w, q.w);
+            }
+            *(float4*)(p.yout + o) = v;
+        }
+    }
+#endif
 }

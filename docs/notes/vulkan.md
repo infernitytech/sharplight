@@ -87,3 +87,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
   out-of-memory right after a load starts streaming is not necessarily the planner: read the heap figures in the exception.
+
+- A submit-and-wait (`VulkanDevice.Immediate`, `SubmitAndWait`) costs ~0.7 ms of fixed latency on the RTX 4090 even for a 4 KB copy (#1496,
+  docs/benchmarks/1425.md); in a per-step path submit on the device's one queue without waiting and let barriers order it (as
+  `VulkanSegment.TryCopyInputFrom`). With resizable BAR, `MemoryUsage.Upload` staging is device-local video memory (the RTX 4090 offers all
+  24 GB), so a copy into the upload staging is as fast as one into a device buffer.

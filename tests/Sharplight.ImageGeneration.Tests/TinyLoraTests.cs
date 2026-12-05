@@ -72,7 +72,10 @@ public sealed class TinyLoraTests
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), unadapted.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{family} {format} on {device}: {psnr:F1} dB from diffusers with the LoRA, {fromBase:F1} dB from the image without it");
-        Assert.True(psnr > 40, $"{family} {format} LoRA on {device}: PSNR {psnr:F1} dB");
+        // #1537: the SDXL references made with LoRA std 0.3 are ill-conditioned under CFG 7.5 (diffusers' own f32 vs f64 ~47 dB), 37.7 dB on
+        // fedora-ws; a machine still holding them fails here until it refreshes ~/models from the artifact (std 0.15, 82 dB).
+        string stale = family == "sdxl" ? " (a ~/models/lora/tiny-lora/sdxl made before #1537 is ill-conditioned: extract artifact models/tiny-sdxl-lora-issue-1537.tar.gz into ~/models, or rerun tools/make-tiny-lora.py --families sdxl)" : "";
+        Assert.True(psnr > 40, $"{family} {format} LoRA on {device}: PSNR {psnr:F1} dB{stale}");
         Assert.True(fromBase < psnr - 10, $"{family} {format}: the LoRA barely changes the image ({fromBase:F1} dB from the unadapted one)");
     }
 

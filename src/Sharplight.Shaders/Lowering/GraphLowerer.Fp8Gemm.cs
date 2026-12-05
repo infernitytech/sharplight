@@ -99,6 +99,14 @@ internal sealed partial class GraphLowerer
     private KernelVariant[] NativeFp8MemberVariants(MatMulPlan p, TensorRef quantized, long xcap, long min, long max)
     {
         bool uniform = UniformFp8ScaleGroups(p.Node.Inputs[1], p.W);
+        // Batch-invariant serving (#1508): one K split for every row count where the decode grid does not fill the GPU.
+        int split = BatchInvariantFp8(p.W.Type, p.N, p.K) ? BatchInvariantFp8Split(p) : 1;
+        if (split > 1 && GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1)) == 0)
+        {
+            EmitNativeFp8SplitDecode(p, quantized, xcap, min, Math.Min(max, BatchInvariantFp8SplitLaunchMaxRows), split);
+            return max > BatchInvariantFp8SplitLaunchMaxRows ? NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, kSplit: split) : [];
+        }
+
         // On tensor copies the stream-K variants of the 128-row tiles are a launch of their own (with the partial sums and flags).
         bool? streamK = NativeFp8TensorCopies ? false : null;
         // Every batch from 65 rows (above the decode form) runs gemm_fp8_native.cu's tiles or, on tensor copies, the 128-row tiles of
@@ -119,6 +127,98 @@ internal sealed partial class GraphLowerer
             TallCondition(min, p.RowCount), TokenArg(p.X), Fp8: true, UniformScales: uniform, Y16Min: y16Min));
         EmitMatMulStreamK(Unless(streamKVariants, notMulti));
         return Unless(variants, notMulti);
+    }
+
+    /// <summary>
+    /// K slices of the batch-invariant FP8 product <paramref name="p"/> (#1508, <see cref="BatchInvariantFp8"/>), the same at every row count.
+    /// Without a split the decode form's grid (one token tile, <see cref="NativeFp8DecodeColumns"/> weight rows per block) has as many blocks
+    /// as column tiles, which leaves most SMs idle on the narrow products (Qwen3-8B k / v [4096 → 1024]: 16 blocks, q / o and down: 64).
+    /// The split: the fewest equal slices of whole K blocks (a divisor of K / 128, at least <see cref="BatchInvariantFp8MinSliceBlocks"/>
+    /// K blocks each) whose blocks fill <see cref="BatchInvariantFp8SplitWaves"/> waves of <see cref="GemmWaveTiles"/> blocks, counting the
+    /// column tiles of a q / k / v group's other members too (siblings that run side by side on the concurrent lanes); 1 where the column
+    /// tiles alone fill them. Batches of at most <see cref="BatchInvariantFp8SplitLaunchMaxRows"/> rows run it as a split launch whose last
+    /// blocks add the partials (<see cref="EmitNativeFp8SplitDecode"/>), larger ones sum the same slices in each block (<c>F8N_SLICES</c>),
+    /// so every row comes out alike. RTX 4090, Qwen3-8B-FP8 decode steps (wall ms at 1 / 16 / 64 rows, splits q / k / v and o / down;
+    /// benchmarks/1508.md): none 12.15 / 11.34 / 14.86; 2 and 2: 11.58 / 11.45 / 15.27; 4 and 4: 11.09 / 11.38 / 15.59; 8 and 2: 11.33 /
+    /// 11.46 / 15.55 (all on the split launch up to 64 rows). <c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c> caps the split (1: none).
+    /// </summary>
+    private int BatchInvariantFp8Split(MatMulPlan p)
+    {
+        if (NativeFp8DecodeColumns == NativeFp8Tile)
+        {
+            return 1;
+        }
+
+        long blocksK = p.K / 128;
+        long tiles = _multiGemmOf.TryGetValue(p.Node, out var group)
+            ? group.Members.Sum(m => Grid.Div(m.Inputs[1].Shape[0].Fixed, NativeFp8DecodeColumns))
+            : Grid.Div(p.N, NativeFp8DecodeColumns);
+        long target = BatchInvariantFp8SplitWaves * GemmWaveTiles;
+        int cap = DiagnosticSwitches.BatchInvariantGemmSplit ?? 32;
+        int best = 1;
+        for (int split = 2; split <= cap && blocksK / split >= BatchInvariantFp8MinSliceBlocks && tiles * best < target; split++)
+        {
+            if (blocksK % split == 0)
+            {
+                best = split;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>Waves of blocks the decode grid of a batch-invariant FP8 product's fixed split aims for (<see cref="BatchInvariantFp8Split"/>).</summary>
+    private const long BatchInvariantFp8SplitWaves = 2;
+
+    /// <summary>Fewest 128-value K blocks per slice of a batch-invariant FP8 product's fixed split (<see cref="BatchInvariantFp8Split"/>).</summary>
+    private const long BatchInvariantFp8MinSliceBlocks = 4;
+
+    /// <summary>
+    /// Most rows a batch-invariant FP8 product with a fixed K split (<see cref="BatchInvariantFp8Split"/>) runs as the split launch; larger
+    /// decode batches take the decode form's tiles with the slices summed in each block (<c>F8N_SLICES</c>, the same arithmetic). RTX 4090,
+    /// Qwen3-8B-FP8: at 64 rows every split launch made the step slower (14.86 ms unsplit, 15.2-15.9 split), at 16 rows they broke even.
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_FP8_LAUNCH_ROWS=n</c> forces n.
+    /// </summary>
+    private static long BatchInvariantFp8SplitLaunchMaxRows => Math.Clamp(DiagnosticSwitches.BatchInvariantFp8LaunchRows ?? 16, 0, NativeFp8DecodeFormMaxRows);
+
+    /// <summary>
+    /// Emits the decode form of the batch-invariant FP8 product <paramref name="p"/> with the fixed K split <paramref name="split"/>
+    /// (<see cref="BatchInvariantFp8Split"/>, #1508) for batches of <paramref name="min"/> to <paramref name="max"/> rows (at most
+    /// <see cref="BatchInvariantFp8SplitLaunchMaxRows"/>): <c>gemm_fp8_native.cu</c>'s 32- / 64-row token tiles with <c>F8N_KS</c>, block z summing
+    /// K slice z into the partials [split][T][N] of the split scratch; the last block of each output tile adds them in slice order into
+    /// y (as <c>splitk_reduce</c> would, without its launch: 2-3 µs each on the RTX 4090, five per Qwen3-8B layer).
+    /// </summary>
+    private void EmitNativeFp8SplitDecode(MatMulPlan p, TensorRef quantized, long xcap, long min, long max, int split)
+    {
+        if (min > max)
+        {
+            return;
+        }
+
+        long n = p.N;
+        long scratchBytes = split * max * n * 4;
+        var scratch = SplitScratch(scratchBytes);
+        var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var extra = new Dictionary<string, string> { ["F8N_KS"] = split.ToString(CultureInfo.InvariantCulture) };
+        int columns = NativeFp8DecodeColumns;
+        bool InRange(Bindings b) => p.RowCount(b) >= min && p.RowCount(b) <= max;
+        var variants = new List<KernelVariant>();
+        if (min <= NativeFp8ShortTileMaxRows)
+        {
+            variants.Add(NativeFp8Variant(n, p.K, null, xcap, 32, columns, b => InRange(b) && p.RowCount(b) <= NativeFp8ShortTileMaxRows, p.RowCount, extra,
+                kSplit: split));
+        }
+
+        if (max > NativeFp8ShortTileMaxRows)
+        {
+            variants.Add(NativeFp8Variant(n, p.K, null, xcap, 64, columns, b => InRange(b) && p.RowCount(b) > NativeFp8ShortTileMaxRows, p.RowCount, extra,
+                kSplit: split));
+        }
+
+        var arrivals = SplitArrivals(Grid.Div(n, columns));
+        Emit($"{MatMulLabel(p)} fp8 native split-k", [p.Node], variants,
+            [Pointer(quantized), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
+            [quantized, p.W], [partial, p.Y, arrivals]);
     }
 
     /// <summary>
