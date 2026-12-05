@@ -129,7 +129,11 @@ TensorRT and the TensorRT EP are NVIDIA-only (status `n/a`, engine `tensorrt-mac
   extract into `$SHARPLIGHT_ONNX_MODELS/s1491/`): DINOv2-L's QDQ calibration needs ~20 GB RAM, and the references must come from one
   ORT build. Fetch only the Hub files on the Mac (`prepare.download`, see run below). Recomputing ViT-B's inputs on the Mac gave
   byte-identical files.
-- **Disk**: the Mac's disk is nearly full; DINOv2-L was run one precision at a time and its Hub files deleted afterwards.
+- **Disk**: the Mac's disk is nearly full. CoreML's compile of DINOv2-L writes up to 5.5 GB to the temp folder (plus swap); below ~5 GB
+  free it fails ("volume is out of space"). A killed CoreML process leaves its `onnxruntime-*` temp folders behind: delete those whose pid
+  is gone. DINOv2-L's Hub files were deleted and re-downloaded between passes.
+- **Memory**: DINOv2-L at batch 32 under CoreML swaps (fp16 2.2 img/s) or is killed by macOS (SIGKILL, int8 files); `matrix.py` records a
+  SIGKILLed Mac cell as `n/a` ("does not fit"), not as a failure.
 
 ```bash
 # venv with onnxruntime 1.32 (macOS wheel: CoreML EP), onnx, numpy, pillow, huggingface_hub
@@ -137,6 +141,9 @@ ORT_PY=~/venvs/<venv>/bin/python
 $ORT_PY -c "import sys; sys.path.insert(0, 'bench/s1491'); import prepare, common; prepare.download(common.manifest())"
 mgent artifact get models/s1491-ref.tar.gz -x ~/models/onnx/s1491; mgent artifact get models/s1491-qdq.tar.gz -x ~/models/onnx/s1491
 ORT_PY=$ORT_PY MATRIX_ARGS="--budget-s 30 --cpu-budget-s 30" bench/s1491/run.sh pass1 pass2 merge
+# Sharplight-only re-run after an engine change (the ORT rows stay): passes pass1b / pass2b, merged over the folder
+ORT_PY=$ORT_PY MATRIX_ARGS="--engines sharplight-metal,sharplight-cpu-arm64 --budget-s 30 --cpu-budget-s 30" bench/s1491/run.sh pass1b pass2b
+$ORT_PY bench/s1491/best_pass.py bench/results/s1491/Mac-mini $PASS_ROOT/pass1b/Mac-mini $PASS_ROOT/pass2b/Mac-mini
 $ORT_PY bench/s1491/report.py bench/results/s1491/fedora-blackwell bench/results/s1491/Mac-mini --md docs/benchmarks/1493.md \
   --svg-dir docs/benchmarks/1493
 ```

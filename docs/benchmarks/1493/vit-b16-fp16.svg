@@ -83,12 +83,12 @@
 <g><rect x="87.5" y="654.2" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CoreML EP, batch size 1: 111 images/s (median 9.02 ms, p90 9.37 ms)</title></g>
 <g><rect x="259.5" y="497.2" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CoreML EP, batch size 8: 362 images/s (median 22.09 ms, p90 22.16 ms)</title></g>
 <g><rect x="431.5" y="515.1" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CoreML EP, batch size 32: 333 images/s (median 95.99 ms, p90 96.69 ms)</title></g>
-<polyline points="92.0,608.2 264.0,574.5 436.0,575.5" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 3"/>
-<g><circle cx="92.0" cy="608.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 1: 192 images/s (median 5.22 ms, p90 5.24 ms)</title></g>
-<g><circle cx="264.0" cy="574.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 8: 246 images/s (median 32.58 ms, p90 32.77 ms)</title></g>
-<g><circle cx="436.0" cy="575.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 32: 244 images/s (median 131.12 ms, p90 131.36 ms)</title></g>
+<polyline points="92.0,610.1 264.0,589.0 436.0,589.3" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 3"/>
+<g><circle cx="92.0" cy="610.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 1: 189 images/s (median 5.30 ms, p90 5.32 ms)</title></g>
+<g><circle cx="264.0" cy="589.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 8: 222 images/s (median 35.97 ms, p90 36.08 ms)</title></g>
+<g><circle cx="436.0" cy="589.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 32: 222 images/s (median 144.19 ms, p90 144.55 ms)</title></g>
 <text x="445.0" y="523.6" font-size="11" fill="#191919">ORT CoreML EP 333</text>
-<text x="445.0" y="579.5" font-size="11" fill="#191919">Sharplight Metal 244</text>
+<text x="445.0" y="593.3" font-size="11" fill="#191919">Sharplight Metal 222</text>
 <text x="662" y="456" font-size="13" font-weight="700" fill="#191919">Mac mini CPU (Apple M6, arm64)</text>
 <line x1="662" y1="728.0" x2="1042" y2="728.0" stroke="#c2c2c2"/><text x="656" y="732.0" text-anchor="end" font-size="10.5" fill="#666666">0</text>
 <line x1="662" y1="665.5" x2="1042" y2="665.5" stroke="#e7e7e7"/><text x="656" y="669.5" text-anchor="end" font-size="10.5" fill="#666666">8</text>
@@ -101,13 +101,13 @@
 <text x="1024.0" y="744" text-anchor="middle" font-size="10.5" fill="#666666">32</text>
 <text x="852.0" y="760" text-anchor="middle" font-size="10" fill="#666666">batch size</text>
 <polyline points="680.0,521.9 852.0,520.7 1024.0,522.7" fill="none" stroke="#ec4647" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<g><rect x="675.5" y="517.4" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 1: 26.4 images/s (median 37.91 ms, p90 39.26 ms)</title></g>
-<g><rect x="847.5" y="516.2" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 8: 26.5 images/s (median 301.48 ms, p90 305.03 ms)</title></g>
-<g><rect x="1019.5" y="518.2" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 32: 26.3 images/s (median 1217.69 ms, p90 1222.97 ms)</title></g>
-<polyline points="680.0,622.2 852.0,609.4 1024.0,614.1" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<g><circle cx="680.0" cy="622.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 1: 13.5 images/s (median 73.88 ms, p90 79.13 ms)</title></g>
-<g><circle cx="852.0" cy="609.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 8: 15.2 images/s (median 527.04 ms, p90 531.95 ms)</title></g>
-<g><circle cx="1024.0" cy="614.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 32: 14.6 images/s (median 2194.60 ms, p90 2208.59 ms)</title></g>
-<text x="1033.0" y="526.7" font-size="11" fill="#191919">ORT CPU EP 26.3</text>
-<text x="1033.0" y="618.1" font-size="11" fill="#191919">Sharplight CPU 14.6</text>
+<g><rect x="675.5" y="517.4" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP (M6), batch size 1: 26.4 images/s (median 37.91 ms, p90 39.26 ms)</title></g>
+<g><rect x="847.5" y="516.2" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP (M6), batch size 8: 26.5 images/s (median 301.48 ms, p90 305.03 ms)</title></g>
+<g><rect x="1019.5" y="518.2" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP (M6), batch size 32: 26.3 images/s (median 1217.69 ms, p90 1222.97 ms)</title></g>
+<polyline points="680.0,620.8 852.0,605.8 1024.0,610.7" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><circle cx="680.0" cy="620.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU (M6), batch size 1: 13.7 images/s (median 72.89 ms, p90 74.63 ms)</title></g>
+<g><circle cx="852.0" cy="605.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU (M6), batch size 8: 15.6 images/s (median 511.61 ms, p90 515.07 ms)</title></g>
+<g><circle cx="1024.0" cy="610.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU (M6), batch size 32: 15.0 images/s (median 2130.55 ms, p90 2148.88 ms)</title></g>
+<text x="1033.0" y="526.7" font-size="11" fill="#191919">ORT CPU EP (M6) 26.3</text>
+<text x="1033.0" y="614.7" font-size="11" fill="#191919">Sharplight CPU (M6) 15.0</text>
 </svg>

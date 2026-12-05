@@ -83,10 +83,10 @@
 <g><rect x="259.5" y="529.8" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CoreML EP, batch size 8: 24.8 images/s (median 322.77 ms, p90 325.31 ms)</title></g>
 <g><rect x="431.5" y="530.1" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CoreML EP, batch size 32: 24.8 images/s (median 1292.82 ms, p90 1293.62 ms)</title></g>
 <g><path d="M88.0 716.0L96.0 724.0M96.0 716.0L88.0 724.0" stroke="#ec4647" stroke-width="2.5"/><title>ORT CoreML EP, batch size 1: RuntimeException</title></g>
-<polyline points="92.0,587.8 264.0,544.9 436.0,534.2" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 3"/>
-<g><circle cx="92.0" cy="587.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 1: 17.9 images/s (median 55.74 ms, p90 55.79 ms)</title></g>
-<g><circle cx="264.0" cy="544.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 8: 23.4 images/s (median 341.27 ms, p90 341.37 ms)</title></g>
-<g><circle cx="436.0" cy="534.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 32: 24.8 images/s (median 1290.07 ms, p90 1290.42 ms)</title></g>
+<polyline points="92.0,588.5 264.0,544.9 436.0,534.2" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 3"/>
+<g><circle cx="92.0" cy="588.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 1: 17.9 images/s (median 55.98 ms, p90 56.04 ms)</title></g>
+<g><circle cx="264.0" cy="544.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 8: 23.4 images/s (median 341.37 ms, p90 341.47 ms)</title></g>
+<g><circle cx="436.0" cy="534.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Metal, batch size 32: 24.8 images/s (median 1290.02 ms, p90 1290.25 ms)</title></g>
 <text x="445.0" y="538.2" font-size="11" fill="#191919">Sharplight Metal 24.8</text>
 <text x="445.0" y="551.2" font-size="11" fill="#191919">ORT CoreML EP 24.8</text>
 <text x="80" y="490" font-size="10" fill="#666666">x ORT CoreML EP at 1: RuntimeException</text>
@@ -102,13 +102,13 @@
 <text x="1024.0" y="744" text-anchor="middle" font-size="10.5" fill="#666666">32</text>
 <text x="852.0" y="760" text-anchor="middle" font-size="10" fill="#666666">batch size</text>
 <polyline points="680.0,536.1 852.0,521.4 1024.0,541.1" fill="none" stroke="#ec4647" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<g><rect x="675.5" y="531.6" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 1: 6.1 images/s (median 162.94 ms, p90 164.65 ms)</title></g>
-<g><rect x="847.5" y="516.9" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 8: 6.6 images/s (median 1209.91 ms, p90 1215.91 ms)</title></g>
-<g><rect x="1019.5" y="536.6" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 32: 6.0 images/s (median 5350.87 ms, p90 5455.03 ms)</title></g>
-<polyline points="680.0,619.2 852.0,617.4 1024.0,617.1" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<g><circle cx="680.0" cy="619.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 1: 3.5 images/s (median 287.59 ms, p90 321.40 ms)</title></g>
-<g><circle cx="852.0" cy="617.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 8: 3.5 images/s (median 2256.85 ms, p90 2270.28 ms)</title></g>
-<g><circle cx="1024.0" cy="617.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 32: 3.5 images/s (median 9002.24 ms, p90 9045.69 ms)</title></g>
-<text x="1033.0" y="545.1" font-size="11" fill="#191919">ORT CPU EP 6.0</text>
-<text x="1033.0" y="621.1" font-size="11" fill="#191919">Sharplight CPU 3.5</text>
+<g><rect x="675.5" y="531.6" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP (M6), batch size 1: 6.1 images/s (median 162.94 ms, p90 164.65 ms)</title></g>
+<g><rect x="847.5" y="516.9" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP (M6), batch size 8: 6.6 images/s (median 1209.91 ms, p90 1215.91 ms)</title></g>
+<g><rect x="1019.5" y="536.6" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP (M6), batch size 32: 6.0 images/s (median 5350.87 ms, p90 5455.03 ms)</title></g>
+<polyline points="680.0,617.1 852.0,615.8 1024.0,617.7" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><circle cx="680.0" cy="617.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU (M6), batch size 1: 3.5 images/s (median 281.60 ms, p90 304.41 ms)</title></g>
+<g><circle cx="852.0" cy="615.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU (M6), batch size 8: 3.6 images/s (median 2231.36 ms, p90 2253.14 ms)</title></g>
+<g><circle cx="1024.0" cy="617.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU (M6), batch size 32: 3.5 images/s (median 9064.29 ms, p90 9089.62 ms)</title></g>
+<text x="1033.0" y="545.1" font-size="11" fill="#191919">ORT CPU EP (M6) 6.0</text>
+<text x="1033.0" y="621.7" font-size="11" fill="#191919">Sharplight CPU (M6) 3.5</text>
 </svg>
