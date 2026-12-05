@@ -270,7 +270,7 @@ internal sealed partial class GraphLowerer
         }
 
         long nativeMinItems = NativeMoeMinItems(experts, Q4zMoe(w.Type));
-        long skinnyItems = native ? Math.Min(MoeSkinnyItems(w, k), nativeMinItems - 1) : MoeSkinnyItems(w, k);
+        long skinnyItems = native ? Math.Min(MoeSkinnyItems(n, w, k, slots), nativeMinItems - 1) : MoeSkinnyItems(n, w, k, slots);
         if (skinnyItems > 0 && MoeWideTiles(w, k) is not null)
         {
             return null;
@@ -279,6 +279,20 @@ internal sealed partial class GraphLowerer
         long mv = MoeMatvecMaxItems(n, w, slots);
         return Math.Max(Math.Max(NativeMmqMoeMinItems(experts, native), mv + 1), native ? nativeMinItems : skinnyItems + 1);
     }
+
+    /// <summary>
+    /// True when the expert-grouped int8 MMA GEMM takes the batches of the expert product <paramref name="n"/> of <paramref name="w"/>
+    /// (K = <paramref name="k"/>, <paramref name="slots"/> slots) that the skinny GEMM's staged path would serve (#1642): formats without a
+    /// hand-written grouped GEMM (Q4_K / Q5_K / Q6_K / Q4Z_G32) where <see cref="NativeMmqMoeFirstItems"/> serves gemm_cm2's batches. The int8
+    /// GEMM then starts right above the per-item matvec. RTX 4090, ms per decode step (BatchBench, GPU min, skinny → int8): OLMoE Q4_K_M
+    /// (64 experts) at 6 / 8 sequences (0.75 / 1 items per expert) 3.33 → 3.09 / 3.69 → 3.37; Qwen3-30B-A3B Q4_K_M (128 experts) at 6 / 8 /
+    /// 12 / 16 sequences (0.375-1 per expert) 8.07 → 7.45 / 8.50 → 7.80 / 10.33 → 9.22 / 11.50 → 10.08, and the per-item matvec, which then
+    /// reaches half the expert count instead of a quarter (<see cref="IntDotPerItemMaxItems"/>), below both: OLMoE at 3 / 4 sequences 2.46 →
+    /// 1.86 / 2.77 → 2.12, Qwen3-30B-A3B at 6 / 8 sequences 8.07 → 6.40 / 8.50 → 7.32 (benchmarks/1642.md).
+    /// </summary>
+    private bool NativeMmqMoeReplacesStagedSkinny(Node n, TensorRef w, long k, long slots)
+        => !UseDirectSkinny(w.Type, half: true, 1, k) && !Q4zMoe(w.Type) && !UseNativeMoeGemm(w, k, w.Shape[1]) && DiagnosticSwitches.MoeTile == 0
+           && w.ByteOffset % (w.Type == DataType.Q6_K ? 2 : 16) == 0 && UseNativeMmqMoe(n, w.Type, k, n.Inputs[0].Shape.Rank == 3 ? slots : 1, slots);
 
     /// <summary>
     /// The q8_1 rows of x (<paramref name="rowsPerLead"/> rows per token: 1, or one per (token, slot) item) that the expert-grouped int8 MMA
