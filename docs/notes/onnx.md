@@ -82,7 +82,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   token flatten / transpose: `ViewChainSimplification` moves value-wise ops such as the output QDQ out from between the two reshapes so
   `TransposeSinking` can cancel them); `IsInt8` sees through Reshape / Permute / Contiguous / zero Pad. Other convs (3x3, 1x1, strided CNN convs)
   stay f32: an int8 implicit-GEMM conv is #1709. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
-  from the producer (#1702); a faster Vulkan int8 GEMM (#1704). Disable with `disabledGraphPasses: [GraphPasses.QuantizedProducts]`.
+  from the producer (#1702, below); a faster Vulkan int8 GEMM (#1704).
+- QDQ activation codes from their producer (#1702, docs/benchmarks/1702.md): the row kernel computing `Clip(Round(x / s))` (a LayerNorm folds
+  into it as a head norm, `RowNormKernelSource.LayerNormMode`, `SHARPLIGHT_LAYERNORM_HEAD=0` off) stores the integer q8_1 rows of the int8 GEMM
+  readers from their first row (`AddIntegerQ8CopyOutput`, `Q8Integer`: a byte per code, subgroup sums per block; readers take them through
+  `_integerQ8Copies` / `ProducerQ8CopyOf`; `SHARPLIGHT_INTEGER_Q8_COPY=0` off) and skips the f32 codes there. Readers' weight types are
+  predicted with `ReaderWeightType` (Q8_0 → Q8_0R before the weight is bound): without it every Q8_0 reader looked like an f16 GEMM and its
+  producer wrote an unread f16 copy. Open: q / k / v output QDQ, attention-output codes, DINOv2 layer scale (#1710). Disable with `disabledGraphPasses: [GraphPasses.QuantizedProducts]`.
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
   `Tile` the bias over heads, which `HeadInvariantSource` (Core `AttentionFusion`) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0 on CUDA C++: half blocks of 16 weights, `MV_Q4_HALF`;

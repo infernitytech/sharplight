@@ -32,9 +32,20 @@ internal sealed partial class GraphLowerer
     /// batch 8 (1,576 rows): [768 → 3072] 106.5 µs (gemm_cm2, split K) vs 78.8 (gemm_mmq), [768 → 2304] 81.9 vs 57.3. <c>SHARPLIGHT_MMQ</c> keeps
     /// its say (an explicit format list or <c>0</c>).
     /// </summary>
-    private bool IntegerProductMmq(Node n, MatMulPlan p)
-        => DiagnosticSwitches.MmqFormats is null && p.W.Type == ShaderTypes.Q8_0R && _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps)
-           && _opt.SubgroupSize == 32 && p.K % 32 == 0 && Sharplight.Graph.Optimization.QuantizedProducts.IsInt8(RootOf(n.Inputs[0]));
+    private bool IntegerProductMmq(Node n, MatMulPlan p) => IntegerProductMmq(n, p.W.Type, p.K);
+
+    /// <summary><see cref="IntegerProductMmq(Node, MatMulPlan)"/> for weights of <paramref name="type"/> (the lowered type) and reduction length <paramref name="k"/>.</summary>
+    private bool IntegerProductMmq(Node n, DataType type, long k)
+        => DiagnosticSwitches.MmqFormats is null && type == ShaderTypes.Q8_0R && _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps)
+           && _opt.SubgroupSize == 32 && k % 32 == 0 && Sharplight.Graph.Optimization.QuantizedProducts.IsInt8(RootOf(n.Inputs[0]));
+
+    /// <summary>
+    /// True when the prompt-sized batches of matmul <paramref name="node"/> (weights of the lowered <paramref name="type"/>, [<paramref name="n"/>,
+    /// <paramref name="k"/>]) run on the int8 GEMMs, as <see cref="LowerMatMul"/> decides it: <see cref="UseMmq"/>, or an integer product
+    /// (<see cref="IntegerProductMmq(Node, DataType, long)"/>). The producers of x use it to predict which activation form the reader takes (#1702).
+    /// </summary>
+    private bool TakesInt8Gemm(Node node, DataType type, long n, long k)
+        => UseMmq(type, n, k) || (QuantizedActivationsAllowed(node) && IntegerProductMmq(node, type, k));
 
     /// <summary>
     /// True when the format takes the int8 GEMMs at every size because the hand-written int8 MMA GEMM serves it (no <c>SHARPLIGHT_MMQ</c>

@@ -159,11 +159,12 @@ internal sealed partial class GraphLowerer
 
                 // The weights' stored type (repacked formats such as Q8_0R decide the GEMM), else the graph's.
                 var w = node.Inputs[1];
-                var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+                var type = ReaderWeightType(w);
                 long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
+                bool int8Gemm = TakesInt8Gemm(node, type, n, readerK);
                 ActivationCode reader = UseNativeFp4Gemm(node, type, n, readerK, readerK, n) ? ActivationCode.Fp4
-                    : UseFp8Gemm(w.Weight, type, readerK) && !UseMmq(type, n, readerK) ? ActivationCode.Fp8
-                    : UseMmq(type, n, readerK) ? ActivationCode.Q8_1 : ActivationCode.F16;
+                    : UseFp8Gemm(w.Weight, type, readerK) && !int8Gemm ? ActivationCode.Fp8
+                    : int8Gemm ? ActivationCode.Q8_1 : ActivationCode.F16;
                 if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, readerK) - 1 >= NormCopyPrefillMinRows)
                 {
                     reader = ActivationCode.F16;
@@ -411,7 +412,7 @@ internal sealed partial class GraphLowerer
             }
 
             var w = node.Inputs[1];
-            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            var type = ReaderWeightType(w);
             long k = node.Inputs[0].Shape[-1].IsSymbolic ? 0 : node.Inputs[0].Shape[-1].Fixed;
             bool intDot = k > 0 && type != DataType.F32 && (node.Op.Name == "MatMul" ? UseIntDotMatvec(node, type, k) : UseIntDotExpertMatvec(node, type, k));
             if (!intDot)
@@ -450,7 +451,7 @@ internal sealed partial class GraphLowerer
             long rowLength = y.Shape.Length == 0 ? 0 : y.Shape[^1];
             if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || rowLength % 32 != 0 || rowLength == 0
                 || rowLength * 4 + 1024 > _opt.MaxSharedMemory || RootOf(value) != value || _q8Copies.ContainsKey(value)
-                || Q8ReaderRow(value, rowLength) is not { } k)
+                || Graph.Optimization.QuantizedProducts.IsInt8(value) || Q8ReaderRow(value, rowLength) is not { } k)
             {
                 continue;
             }
@@ -478,6 +479,61 @@ internal sealed partial class GraphLowerer
             pass2Outputs.Add((new TensorRef(_arena, offset, DataType.U32, words, TensorRef.DenseStrides(words), y.Symbol), pass2Outputs[i].Expr));
             long normRowsPerReaderRow = k / rowLength;
             return (pass2Outputs.Count - 1, k, $"p.rows <= {NormQ8CopyMaxRows * normRowsPerReaderRow}u");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Root values whose producer-written q8_1 rows (<see cref="_producerQ8Copies"/>) hold integer codes with unit block scales
+    /// (<see cref="AddIntegerQ8CopyOutput"/>): the readers of such int8 codes take them like their own <c>Q8_INTEGER</c> quantization.
+    /// </summary>
+    private readonly HashSet<Value> _integerQ8Copies = [];
+
+    /// <summary>
+    /// The first step row count from which the row kernel producing <paramref name="value"/> (as <paramref name="y"/>) writes its q8_1
+    /// rows in the integer form (<see cref="AddIntegerQ8CopyOutput"/>), or null where it does not: int8 codes of a static quantization
+    /// (<see cref="Graph.Optimization.QuantizedProducts.IsInt8"/>) read as x by int8 GEMMs (<see cref="Int8GemmMinRows"/>, from that row count),
+    /// on devices with subgroup operations, rows of a multiple of 32 values that fit the kernel's shared row. <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>
+    /// disables it.
+    /// </summary>
+    private long? IntegerQ8CopyFrom(Value value, TensorRef y)
+    {
+        long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
+        if (!DiagnosticSwitches.IntegerQ8Copy || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize < 8 || value.Type != DataType.F32
+            || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || k % 32 != 0 || k == 0 || k * 4 + 1024 > _opt.MaxSharedMemory
+            || RootOf(value) != value || _q8Copies.ContainsKey(value) || _producerQ8Copies.ContainsKey(value)
+            || !Graph.Optimization.QuantizedProducts.IsInt8(value))
+        {
+            return null;
+        }
+
+        return Int8GemmMinRows(value, k);
+    }
+
+    /// <summary>
+    /// Adds an output of q8_1 rows in the integer form (codes as they are, block scale 1; <see cref="RowNormKernelSource.Q8Integer"/>) for
+    /// the first pass-2 value whose int8 GEMM readers take them (<see cref="IntegerQ8CopyFrom"/>), written from their first row count on
+    /// (#1702): the static QDQ files' activation codes <c>Clip(Round(x / s))</c>, so that their GEMMs launch no <c>quantize_q8_1</c> and
+    /// (where every reader takes the rows, <see cref="ReadersUseCopy"/>) the kernel skips the codes' f32 rows. Smaller steps quantize into the
+    /// same rows. Returns the output's index, the value and the first row count, or null.
+    /// </summary>
+    private (int Index, long ReaderRow, Value Value, long From)? AddIntegerQ8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
+        int count)
+    {
+        for (int i = 0; values is not null && i < count && i < values.Count; i++)
+        {
+            var value = values[i];
+            var y = pass2Outputs[i].Ref;
+            if (IntegerQ8CopyFrom(value, y) is not { } from || ProducerQ8Copy(value, y, rows => rows >= from) is not { } copy)
+            {
+                continue;
+            }
+
+            _integerQ8Copies.Add(value);
+            long[] words = [copy.Shape[0], copy.Shape[1] / 4];
+            pass2Outputs.Add((new TensorRef(_arena, copy.ByteOffset, DataType.U32, words, TensorRef.DenseStrides(words), y.Symbol), pass2Outputs[i].Expr));
+            return (pass2Outputs.Count - 1, y.Shape[^1], value, from);
         }
 
         return null;
@@ -549,8 +605,8 @@ internal sealed partial class GraphLowerer
             }
 
             var w = node.Inputs[1];
-            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
-            if (type != DataType.F32 && UseMmq(type, w.Shape.Dims[0].Fixed, k))
+            var type = ReaderWeightType(w);
+            if (type != DataType.F32 && TakesInt8Gemm(node, type, w.Shape.Dims[0].Fixed, k))
             {
                 long from = MmqMinRowsFor(type, w.Shape.Dims[0].Fixed, k);
                 first = first is { } f ? Math.Min(f, from) : from;
@@ -784,6 +840,25 @@ internal sealed partial class GraphLowerer
             [new KernelVariant(when, kernel, b => new Grid((uint)rows(b)))],
             [Pointer(y), Pointer(half), Pointer(flags), rowArg],
             [y, half, flags], [half, flags]);
+    }
+
+    /// <summary>
+    /// The type a matmul reads weight <paramref name="w"/> as: its lowered reference's (repacked formats such as Q8_0R decide the GEMM), or
+    /// before the weight is bound (the readers of a producer lowered earlier) the type <see cref="ChooseRepack"/> will give it: Q8_0 rows
+    /// of a multiple of <see cref="Q8_0SplitMinK"/> values become Q8_0R (#1702: predicted as Q8_0, every Q8_0 reader looked like an f16
+    /// GEMM reader, so its producers wrote f16 copies the int8 GEMMs never read); else the graph's type.
+    /// </summary>
+    private DataType ReaderWeightType(Value w)
+    {
+        if (_refs.TryGetValue(w, out var stored))
+        {
+            return stored.Type;
+        }
+
+        var weight = w.Kind == ValueKind.Weight && w.Weight is { } info ? SymmetricBlockWeight(info) : null;
+        bool q8Split = weight is not null && weight.Type == DataType.Q8_0 && !DiagnosticSwitches.NoWeightRepack
+                       && !_opt.Compile.StreamWeights && weight.Shape.Rank >= 1 && !weight.Shape[-1].IsSymbolic && weight.Shape[-1].Fixed % Q8_0SplitMinK == 0;
+        return q8Split ? ShaderTypes.Q8_0R : w.Type;
     }
 
     private HashSet<Value> HalfMatMulRoots()
