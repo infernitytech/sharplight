@@ -95,7 +95,10 @@ internal sealed class MiniCpmoToken2WavStream
     /// <summary>The last four upsampled rows [4, 512].</summary>
     public float[] UpsampleCache { get; private set; }
 
-    /// <summary>The conformer layers' keys | values [rows, heads, 128] (token-rate layers first).</summary>
+    /// <summary>
+    /// The conformer layers' keys | values [rows, heads, 128] (token-rate layers first). A stream with device caches (<see cref="DeviceFlow"/>) keeps them
+    /// in the device states instead (#1583) and leaves these at the voice's.
+    /// </summary>
     public float[][] LayerCaches { get; }
 
     /// <summary>HiFT's cached mel frames [≤ 8, 80] (vocoded again in front of the next chunk).</summary>
@@ -283,16 +286,61 @@ internal sealed class MiniCpmoToken2WavStream
         static int[] Range(int from, int count) => [.. Enumerable.Range(from, count)];
     }
 
-    /// <summary>Appends a chunk's conformer rows after the cached ones and replaces the convolution rows.</summary>
+    /// <summary>
+    /// Which rows of [cache, chunk] a chunk of <paramref name="tokens"/> tokens writes back into the device conformer caches (#1583) and from which row on,
+    /// the token-rate layers' and the frame-rate layers': the chunk's rows after the cache, or, when the cache then exceeds the prompt and
+    /// <see cref="HistoryFrames"/> frames, the last <see cref="HistoryFrames"/> frames behind the prompt's (the trim of <see cref="CompleteChunk"/>, each scale
+    /// on its own). The last chunk keeps nothing (it rewrites one row with itself).
+    /// </summary>
+    /// <param name="tokens">The chunk's fresh tokens T.</param>
+    /// <param name="last">Whether it is the last chunk.</param>
+    public (int[] Keep, int KeepTo, int[] UpKeep, int UpKeepTo) DeviceConformer(int tokens, bool last)
+    {
+        if (!DeviceFlow)
+        {
+            throw new InvalidOperationException("The stream keeps its conformer caches on the host.");
+        }
+
+        if (tokens <= 0 || 2 * tokens > _deviceMaxFrames)
+        {
+            throw new ArgumentOutOfRangeException(nameof(tokens), $"A chunk of the device flow has 1 to {_deviceMaxFrames / 2} tokens, got {tokens}.");
+        }
+
+        if (last)
+        {
+            return ([0], 0, [0], 0);
+        }
+
+        int cached = ConformerTokens;
+        int rows = cached + tokens;
+        int prompt = _voice.PromptFrames;
+        if (2 * rows > prompt + HistoryFrames)
+        {
+            return (Range(rows - (HistoryFrames / 2), HistoryFrames / 2), prompt / 2, Range((2 * rows) - HistoryFrames, HistoryFrames), prompt);
+        }
+
+        return (Range(cached, tokens), cached, Range(2 * cached, 2 * tokens), 2 * cached);
+
+        static int[] Range(int from, int count) => [.. Enumerable.Range(from, count)];
+    }
+
+    /// <summary>
+    /// Appends a chunk's conformer rows after the cached ones and replaces the convolution rows (with device caches the encoder wrote the rows into its
+    /// states, <see cref="DeviceConformer"/>).
+    /// </summary>
     /// <param name="tokens">The chunk's tokens (T).</param>
     /// <param name="lookahead">The next pre-lookahead cache [2, 512].</param>
     /// <param name="upsample">The next upsampling cache [4, 512].</param>
-    /// <param name="layers">Each layer's keys | values of the chunk ([T or 2T, heads, 128]).</param>
-    public void AppendConformer(int tokens, float[] lookahead, float[] upsample, float[][] layers)
+    /// <param name="layers">Each layer's keys | values of the chunk ([T or 2T, heads, 128]); <see langword="null"/> with device caches.</param>
+    public void AppendConformer(int tokens, float[] lookahead, float[] upsample, float[][]? layers)
     {
-        for (int l = 0; l < LayerCaches.Length; l++)
+        if (!DeviceFlow)
         {
-            LayerCaches[l] = [.. LayerCaches[l], .. layers[l]];
+            ArgumentNullException.ThrowIfNull(layers);
+            for (int l = 0; l < LayerCaches.Length; l++)
+            {
+                LayerCaches[l] = [.. LayerCaches[l], .. layers[l]];
+            }
         }
 
         LookaheadCache = lookahead;
@@ -336,7 +384,7 @@ internal sealed class MiniCpmoToken2WavStream
 
         if (2 * ConformerTokens > prompt + HistoryFrames)
         {
-            for (int l = 0; l < LayerCaches.Length; l++)
+            for (int l = 0; l < LayerCaches.Length && !DeviceFlow; l++)
             {
                 LayerCaches[l] = l < _layers
                     ? KeepEnds(LayerCaches[l], ConformerTokens, prompt / 2, HistoryFrames / 2)
