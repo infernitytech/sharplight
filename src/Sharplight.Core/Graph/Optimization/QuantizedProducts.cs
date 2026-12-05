@@ -23,7 +23,8 @@ namespace Sharplight.Graph.Optimization;
 /// </para>
 /// <para>
 /// Runs after <see cref="ProjectionMerge"/>, so merged Q / K / V projections (one quantized x) take one int8 product. Zero points other than
-/// 0 (asymmetric uint8 activations), runtime scales and convolutions keep the float form.
+/// 0 (asymmetric uint8 activations), runtime scales and grouped convolutions keep the float form. Patch convolutions become int8 products
+/// (#1703); every other convolution a convolution of the codes marked <see cref="StandardOps.Int8CodesAttribute"/> (#1709).
 /// </para>
 /// </remarks>
 internal sealed class QuantizedProducts : IGraphPass
@@ -57,7 +58,11 @@ internal sealed class QuantizedProducts : IGraphPass
         {
             if (n.Op.Name == "Conv")
             {
-                RewritePatchConv(n, rewriter, weights);
+                if (!RewritePatchConv(n, rewriter, weights))
+                {
+                    RewriteConv(n, rewriter);
+                }
+
                 continue;
             }
 
@@ -101,14 +106,15 @@ internal sealed class QuantizedProducts : IGraphPass
     /// <see cref="IdentityElimination"/>).
     /// Other convolutions keep the float form.
     /// </summary>
-    private static void RewritePatchConv(Node n, GraphRewriter rewriter, Dictionary<Value, (WeightInfo Codes, float[] Scales)?> weights)
+    /// <returns>True when the convolution was rewritten.</returns>
+    private static bool RewritePatchConv(Node n, GraphRewriter rewriter, Dictionary<Value, (WeightInfo Codes, float[] Scales)?> weights)
     {
         if (n.Inputs.Length is not (2 or 3) || n.Outputs.Length != 1 || n.Writes.Length > 0
             || n.Inputs[0] is not { Rank: 4 } x || n.Inputs[1] is not { Rank: 4 } w || w.Type != DataType.F32 || !GraphFacts.IsFullyStatic(w.Shape)
             || x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) || n.Attributes.Get("groups", 1L) != 1
             || (n.Inputs.Length == 3 && (n.Inputs[2].Rank != 1 || n.Inputs[2].Type != DataType.F32)))
         {
-            return;
+            return false;
         }
 
         long o = w.Shape[0].Fixed;
@@ -123,7 +129,7 @@ internal sealed class QuantizedProducts : IGraphPass
         if (kh * kw == 1 || strides.Length != 2 || strides[0] != kh || strides[1] != kw || pads.Any(p => p != 0) || dilations.Any(d => d != 1)
             || x.Shape[1].Fixed != c || h % kh != 0 || wd % kw != 0 || IntegerActivations(x) is not var (codes, scale))
         {
-            return;
+            return false;
         }
 
         long k = c * kh * kw;
@@ -135,7 +141,7 @@ internal sealed class QuantizedProducts : IGraphPass
 
         if (quantized is not { } q || q.Codes.Shape[1].Fixed != padded)
         {
-            return;
+            return false;
         }
 
         long ho = h / kh;
@@ -160,6 +166,82 @@ internal sealed class QuantizedProducts : IGraphPass
         {
             throw new InvalidOperationException($"Quantized products: the patch product of {n.Output} does not give its shape.");
         }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Any other convolution of fake-quantized activations and int8-valued weights (#1709): <c>Conv(Clip(Round(·)) · s, W)</c> with one
+    /// group, any kernel, stride, padding or dilation, W [O, C, kh, kw] int8 codes times one scale sₙ per output channel. It becomes
+    /// <c>Conv(Clip(Round(·)), W')</c> with W' = the codes times s · sₙ (f32) and <see cref="StandardOps.Int8CodesAttribute"/>: the same
+    /// values up to the f32 rounding of the scales' product, with the integer codes as the conv's input, so backends with an int8
+    /// convolution read the codes as int8 and the weight rows as int8 codes times one scale (<see cref="ConvCodes"/>); every other
+    /// backend runs the same f32 convolution without the dequantizing multiply in front of it.
+    /// </summary>
+    private static void RewriteConv(Node n, GraphRewriter rewriter)
+    {
+        if (n.Inputs.Length is not (2 or 3) || n.Outputs.Length != 1 || n.Writes.Length > 0 || n.Attributes.Get(StandardOps.Int8CodesAttribute, false)
+            || n.Inputs[0] is not { Rank: 4 } x || n.Inputs[1] is not { Rank: 4 } w || w.Type != DataType.F32 || !GraphFacts.IsFullyStatic(w.Shape)
+            || x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) || n.Attributes.Get("groups", 1L) != 1 || x.Shape[1].Fixed != w.Shape[1].Fixed
+            || (n.Inputs.Length == 3 && (n.Inputs[2].Rank != 1 || n.Inputs[2].Type != DataType.F32))
+            || IntegerActivations(x) is not var (codes, scale) || Rows(w) is not var (read, scales))
+        {
+            return;
+        }
+
+        long rows = w.Shape[0].Fixed;
+        long k = w.Shape.Dims.Skip(1).Aggregate(1L, (a, d) => a * d.Fixed);
+        var factors = new float[rows];
+        for (long r = 0; r < rows; r++)
+        {
+            factors[r] = scale * scales[r];
+        }
+
+        string name = (w.Weight?.Name ?? w.Name) + ".int8codes";
+        var scaled = WeightInfo.Derived(name, DataType.F32, w.Shape, () => ScaledCodes(read(), scales, factors, k));
+        Value[] inputs = n.Inputs.Length == 3 ? [codes, rewriter.NewWeight(scaled), n.Inputs[2]] : [codes, rewriter.NewWeight(scaled)];
+        if (!new NodeEmitter(rewriter, n).Finish(n.Op, n.Attributes.With(StandardOps.Int8CodesAttribute, true), inputs))
+        {
+            throw new InvalidOperationException($"Quantized products: the int8 convolution of {n.Output} does not give its shape.");
+        }
+    }
+
+    /// <summary>The weight values code · factor of each row (code = round(value / row scale)), as f32 bytes.</summary>
+    private static byte[] ScaledCodes(float[] values, float[] scales, float[] factors, long k)
+    {
+        var result = new float[values.Length];
+        for (long i = 0; i < values.Length; i++)
+        {
+            long r = i / k;
+            double code = scales[r] == 0 ? 0 : Math.Round(values[i] / (double)scales[r]);
+            result[i] = (float)(code * factors[r]);
+        }
+
+        return MemoryMarshal.AsBytes(result.AsSpan()).ToArray();
+    }
+
+    /// <summary>
+    /// The int8 codes and row scales of the weight of a convolution with <see cref="StandardOps.Int8CodesAttribute"/> (#1709), for the
+    /// backends' int8 convolutions: [O, C·kh·kw] codes in the weight's order (sbyte) and the f32 scale of each row, or <see langword="null"/>
+    /// when the weight is not a static f32 weight / constant whose rows are int8 codes times one scale.
+    /// </summary>
+    internal static (sbyte[] Codes, float[] Scales)? ConvCodes(Value w)
+    {
+        if (!GraphFacts.IsFullyStatic(w.Shape) || w.Type != DataType.F32 || w.Rank < 2 || Rows(w) is not var (read, scales))
+        {
+            return null;
+        }
+
+        var values = read();
+        long k = values.Length / scales.Length;
+        var codes = new sbyte[values.Length];
+        for (long i = 0; i < values.Length; i++)
+        {
+            float s = scales[i / k];
+            codes[i] = s == 0 ? (sbyte)0 : (sbyte)Math.Clamp((int)Math.Round(values[i] / (double)s), -128, 127);
+        }
+
+        return (codes, scales);
     }
 
     /// <summary>The f32 vector s · sₙ of one int8 product: the activations' scale times each weight row's scale.</summary>
@@ -241,6 +323,25 @@ internal sealed class QuantizedProducts : IGraphPass
     /// </summary>
     private static (WeightInfo Codes, float[] Scales)? Quantize(Value w, long padded)
     {
+        if (Rows(w) is not var (read, scales))
+        {
+            return null;
+        }
+
+        long rows = w.Shape[0].Fixed;
+        long k = w.Shape.Dims.Skip(1).Aggregate(1L, (a, d) => a * d.Fixed);
+        string name = (w.Weight?.Name ?? w.Name) + ".q8";
+        var shape = new Shape(rows, padded);
+        var codes = WeightInfo.Derived(name, DataType.Q8_0, shape, () => Encode(read(), scales, rows, k, padded));
+        return (codes, scales);
+    }
+
+    /// <summary>
+    /// A reader of the values of an f32 weight or constant [N, ...] (rows of K values: the product of the other dimensions) and the scale
+    /// of each row; <see langword="null"/> when a row is not integer multiples of one scale (see the remarks of the class).
+    /// </summary>
+    private static (Func<float[]> Read, float[] Scales)? Rows(Value w)
+    {
         Func<float[]>? read = w.Kind switch
         {
             ValueKind.Weight when w.Weight is { InputOrder: null, Codebook: null, ScaleRowBlock: 0 } info && info.Type == DataType.F32 => () => WeightValues.ReadFloats(info),
@@ -266,10 +367,7 @@ internal sealed class QuantizedProducts : IGraphPass
             scales[r] = s;
         }
 
-        string name = (w.Weight?.Name ?? w.Name) + ".q8";
-        var shape = new Shape(rows, padded);
-        var codes = WeightInfo.Derived(name, DataType.Q8_0, shape, () => Encode(read(), scales, rows, k, padded));
-        return (codes, scales);
+        return (read, scales);
     }
 
     /// <summary>The scale of one weight row whose values are int8 codes times it, or <see langword="null"/> when there is none.</summary>

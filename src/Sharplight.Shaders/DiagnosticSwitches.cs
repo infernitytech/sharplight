@@ -599,6 +599,18 @@ internal static class DiagnosticSwitches
     public static bool NativeMmqEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_EPILOGUE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8=0</c>: convolutions of static int8 QDQ files (the <c>int8_codes</c> attribute, #1709) keep the float
+    /// convolution kernels instead of the CUDA int8 implicit-GEMM convolution (<c>conv_int8.cu</c>).
+    /// </summary>
+    public static bool ConvInt8 { get; } = IsNotZero("SHARPLIGHT_CONV_INT8");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_PRODUCERS=0</c>: an int8 convolution never stores the int8 channels-last input of the int8 convolutions
+    /// reading its output; every such reader stages it from the f32 codes (<c>conv_int8_stage</c>, #1709).
+    /// </summary>
+    public static bool ConvInt8Producers { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_PRODUCERS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0</c>: a product whose columns are sliced into the members of a QDQ encoder's merged q / k / v
     /// projection stores its own group's output, and each member's group (output quantize / dequantize, bias) runs as its own launch,
     /// instead of the dense int8 MMA GEMM storing every member's group output (#1710).

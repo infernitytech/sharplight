@@ -184,7 +184,7 @@ internal sealed partial class GraphLowerer
                       && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.Compile.SplitHalfMatMul
                       && DiagnosticSwitches.ConvSplitHalf && !DiagnosticSwitches.ConvNoTapMajor && n.Inputs.Length > 1 && n.Inputs[1].Type == DataType.F32;
         if ((!_opt.Compile.AllowReducedPrecision && !scaled) || !DiagnosticSwitches.ConvChannelsLast || DiagnosticSwitches.ConvNoMatrix || _opt.SubgroupSize != 32
-            || SmallFragments || n.Inputs[0].Rank != 4 || n.Inputs[1].Rank != 4)
+            || SmallFragments || n.Inputs[0].Rank != 4 || n.Inputs[1].Rank != 4 || UseConvInt8(n))
         {
             return null;
         }

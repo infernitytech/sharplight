@@ -144,6 +144,13 @@ public static partial class StandardOps
     public const string F32ActivationsAttribute = "f32_activations";
 
     /// <summary>
+    /// Conv attribute (bool, default false; #1709): x holds integers inside [-128, 127] (the codes of a static int8 quantization) and every
+    /// output channel's weight row is int8 codes times one f32 scale, so backends may compute the product with int8 operands and apply the
+    /// row scales after it. Written by the optimizer's static int8 pass for QDQ files; the values are those of the plain f32 convolution.
+    /// </summary>
+    public const string Int8CodesAttribute = "int8_codes";
+
+    /// <summary>
     /// Attribute of a bidirectional <see cref="CachedAttention"/>: the window counts back from each query row's own position, later rows of its run
     /// stay visible (see <see cref="CachedAttention"/>).
     /// </summary>

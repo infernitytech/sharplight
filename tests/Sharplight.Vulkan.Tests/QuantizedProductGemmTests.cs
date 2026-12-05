@@ -246,6 +246,90 @@ public sealed class QuantizedProductGemmTests
     }
 
     /// <summary>
+    /// x [T, c, size, size] → QDQ → Conv [o, c, k, k] (int8 codes × row scales, bias, strides, pads) → ReLU → QDQ, as an ONNX QDQ CNN imports
+    /// (#1709); with <paramref name="chain"/> a second 3x3 conv of that (→ ReLU → QDQ), whose input then comes from the first conv's store;
+    /// <paramref name="extraOutput"/> makes the first conv's output a graph output too (its f32 values are needed, so they are stored too).
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqConvChain(int c, int size, int k, int stride, int pad, int o, bool chain, bool extraOutput)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, c, size, size);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s)
+        {
+            var scale = Constant($"q{s:R}", [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        float[] Weights(int rows, int row, int seed)
+        {
+            var codes = Rnd.F((long)rows * row, seed, 127f);
+            var weights = new float[codes.Length];
+            for (int r = 0; r < rows; r++)
+            {
+                codes[r * row] = r % 2 == 0 ? 127 : -127;
+                for (int i = 0; i < row; i++)
+                {
+                    weights[r * row + i] = MathF.Round(codes[r * row + i]) * 0.0004f * (1 + r % 5);
+                }
+            }
+
+            return weights;
+        }
+
+        var conv = b.Emit1("Conv", [Qdq(x, InputScale), tg.WF("w1", Weights(o, c * k * k, 1709), o, c, k, k), Constant("b1", Rnd.F(o, 8, 0.5f), o)],
+            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
+        var h = Qdq(b.Emit1("Relu", [conv]), OutputScale);
+        if (!chain)
+        {
+            b.Output("y", h);
+        }
+        else
+        {
+            var second = b.Emit1("Conv", [h, tg.WF("w2", Weights(o, o * 9, 1710), o, o, 3, 3), Constant("b2", Rnd.F(o, 9, 0.5f), o)],
+                Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
+            b.Output("y", Qdq(b.Emit1("Relu", [second]), OutputScale));
+            if (extraOutput)
+            {
+                b.Output("h", h);
+            }
+        }
+
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    [Theory]
+    [InlineData(3, 32, 7, 2, 3, 64, false, false, 2)] // a ResNet stem: 4-channel items (CHUNK 4)
+    [InlineData(8, 16, 3, 1, 1, 32, false, false, 3)] // 8-channel items
+    [InlineData(64, 14, 3, 1, 1, 64, true, false, 2)] // the second conv reads the first's int8 store only
+    [InlineData(64, 14, 3, 1, 1, 64, true, true, 2)] // ... and the first's output is a graph output too
+    [InlineData(64, 16, 1, 2, 0, 128, false, false, 2)] // a 1x1 stride-2 downsample
+    [InlineData(256, 7, 3, 1, 1, 64, false, false, 1)] // few pixels, long K: split K
+    public void QdqConvRunsOnTheInt8Conv(int c, int size, int k, int stride, int pad, int o, bool chain, bool extraOutput, int t)
+    {
+        Gpu.Require();
+        var (g, x) = QdqConvChain(c, size, k, stride, pad, o, chain, extraOutput);
+        Assert.All(g.Nodes.Where(n => n.Op.Name == "Conv"), n => Assert.True(n.Attributes.Get(StandardOps.Int8CodesAttribute, false)));
+        var labels = new List<string>();
+        // A sum that lands within f32 rounding of a code boundary may round to the neighbouring code on one device: one output code.
+        Diff.Check("Conv.qdq-int8", g, [new Step(t, 0, [(x, Rnd.F((long)t * c * size * size, 5, 2f))])], atol: OutputScale * 1.01, rtol: 1e-4, maxTokens: 4,
+            what: $"c {c} k {k} s {stride} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        Assert.SkipUnless(Gpu.Device!.Info.Features.Contains(DeviceFeatures.NativeGemmInt8) && Sharplight.Shaders.DiagnosticSwitches.ConvInt8,
+            "The int8 convolution runs on CUDA devices with int8 MMA (SHARPLIGHT_CONV_INT8 not 0).");
+        Assert.Equal(chain ? 2 : 1, labels.Count(l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains(" int8", StringComparison.Ordinal)
+                                                       && !l.Contains("stage", StringComparison.Ordinal)));
+        if (chain && !extraOutput)
+        {
+            Assert.Contains(labels, l => l.Contains("int8 out only", StringComparison.Ordinal));
+            Assert.Single(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
     /// The launches of a LayerNorm → QDQ → int8 product layer per step, lowered without a device for a Vulkan target with int8 matrices
     /// (#1702): from the int8 GEMMs' first row (33) the LayerNorm, the codes and their q8_1 rows are one row kernel and nothing quantizes
     /// or converts the codes; below it the GEMM's f16 path converts them (17-32 rows: the row kernel's f16 copy) and the int-dot rows
