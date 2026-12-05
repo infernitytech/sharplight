@@ -54,6 +54,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   per-stripe-column flag words and a branch-free `MqDecoder.Decode` on registers held in locals; conditional (`?:`) selects there
   compile to branches and cost ~50 %, so keep the mask arithmetic, and time it single-core (`DOTNET_PROCESSOR_COUNT=1 taskset -c N`).
 
+- Dynamic int8 files (#1696, benchmarks/1696.md): DynamicQuantizeLinear is emitted as Reduce / Round(Div) / Clip (bit-equal to ORT's codes)
+  and MatMulInteger / ConvInteger as f32 GEMMs / convs of the zero-point-shifted integers (exact products, f32 sums; never the CPU's u8 × s8 VNNI tiles, so no
+  int16 saturation). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
+  per-tensor scales, so one batch's worst-image cosine to fp32 varies by ±0.03 between runtimes, ORT's own optimization levels and 1e-4
+  input noise. Compare engines with `bench/onnx/int8_spread.py` (distribution over perturbed inputs), not one draw.
+
 - Pattern fusions (#1526): the translator emits attention, GELU, LayerNorm, scaled scores and sibling projections as written in
   the file (`MultiHeadAttention` / contrib attention cores too, as BatchMatMul → [Add] → Softmax → BatchMatMul); the shared Core passes
   (`src/Sharplight.Core/Graph/Optimization/{AttentionFusion,GeluFusion,LayerNormFusion,ScaleFolding,ProjectionMerge}.cs`) fuse them for

@@ -1717,9 +1717,10 @@ internal static class DiagnosticSwitches
     public static bool NativeMoeQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_MOE_Q4Z");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_MOE_INT8=0|1</c>: Q4Z_G128 / Q4_K / Q5_K / Q4Z_G32 expert products (#1580) at prompt sizes on the expert-grouped int8 MMA GEMM
-    /// (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) off, or on also where the int8 GEMM is not preferred (Blackwell); null for the
-    /// default (on where <c>DeviceFeatures.NativeGemmInt8Preferred</c>: GeForce Ada).
+    /// <c>SHARPLIGHT_NATIVE_MOE_INT8=0|1</c>: Q4Z_G128 / Q4_K / Q5_K / Q6_K / Q4Z_G32 expert products (#1580, #1641) at prompt sizes on the expert-grouped
+    /// int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) off, or on also where the default leaves it (RTX PRO 6000 and other
+    /// full-rate f16 GPUs); null for the default (on where <c>DeviceFeatures.NativeGemmInt8Preferred</c>, GeForce Ada, or the int8 GEMM with
+    /// <c>DeviceFeatures.HalfRateF32Accumulation</c>, GeForce Blackwell: #1581, #1684).
     /// </summary>
     public static bool? NativeMoeInt8 { get; } = ReadBool("SHARPLIGHT_NATIVE_MOE_INT8");
 
