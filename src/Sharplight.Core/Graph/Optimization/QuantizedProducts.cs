@@ -22,12 +22,14 @@ namespace Sharplight.Graph.Optimization;
 /// fail at their first values, so products whose activations are fake-quantized but whose weights are not keep their form.
 /// </para>
 /// <para>
-/// Runs after <see cref="ProjectionMerge"/>, so merged Q / K / V projections (one quantized x) take one int8 product. Zero points other than
-/// 0 (asymmetric uint8 activations), runtime scales and grouped convolutions keep the float form. Patch convolutions become int8 products
+/// Runs after <see cref="ProjectionMerge"/>, so merged Q / K / V projections (one quantized x) take one int8 product. Static zero points
+/// other than 0 (asymmetric uint8 activations), runtime scales and grouped convolutions keep the float form; dynamically quantized products
+/// (DynamicQuantizeLinear → MatMulInteger, runtime scale and zero point) become int8 products of the shifted codes plus a zero-point
+/// correction per column (<see cref="RewriteDynamic"/>, #1716). Patch convolutions become int8 products
 /// (#1703); every other convolution a convolution of the codes marked <see cref="StandardOps.Int8CodesAttribute"/> (#1709).
 /// </para>
 /// </remarks>
-internal sealed class QuantizedProducts : IGraphPass
+internal sealed partial class QuantizedProducts : IGraphPass
 {
     /// <summary>Largest distance of a weight value from a code (in codes) that still counts as that code.</summary>
     private const double CodeTolerance = 1e-3;
@@ -54,8 +56,16 @@ internal sealed class QuantizedProducts : IGraphPass
     {
         var rewriter = new GraphRewriter(graph);
         var weights = new Dictionary<Value, (WeightInfo Codes, float[] Scales)?>();
+        var integerWeights = new Dictionary<Value, (WeightInfo Codes, float[] ColumnSums)?>();
+        var dynamicCodes = new Dictionary<Value, Value>();
+        var deferred = DuplicateShifts(graph);
         foreach (var n in graph.Nodes)
         {
+            if (n.Op.Name == "MatMul" && !deferred.Contains(n.Inputs[0]) && RewriteDynamic(n, rewriter, integerWeights, dynamicCodes))
+            {
+                continue;
+            }
+
             if (n.Op.Name == "Conv")
             {
                 if (!RewritePatchConv(n, rewriter, weights))
@@ -305,8 +315,7 @@ internal sealed class QuantizedProducts : IGraphPass
         }
 
         if (v.Type != DataType.F32 || PatternValues.Producer(v, "Clip") is not { } clip || clip.Inputs.Length != 1
-            || PatternValues.Producer(clip.Inputs[0], "Round") is null
-            || !clip.Attributes.Has("min") || !clip.Attributes.Has("max"))
+            || !IsRoundedCodes(clip.Inputs[0]) || !clip.Attributes.Has("min") || !clip.Attributes.Has("max"))
         {
             return false;
         }
@@ -314,6 +323,27 @@ internal sealed class QuantizedProducts : IGraphPass
         float lo = clip.Attributes.Get("min", float.NegativeInfinity);
         float hi = clip.Attributes.Get("max", float.PositiveInfinity);
         return lo >= -128 && hi <= 127 && lo == MathF.Round(lo) && hi == MathF.Round(hi);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="v"/> is a <c>Round</c>, or a <c>Round</c> plus a one-element integer-valued zero point (the codes of a dynamic
+    /// quantization, <see cref="RewriteDynamic"/>).
+    /// </summary>
+    private static bool IsRoundedCodes(Value v)
+    {
+        if (PatternValues.Producer(v, "Round") is not null)
+        {
+            return true;
+        }
+
+        if (PatternValues.Producer(v, "Add") is not { Inputs.Length: 2 } add || !add.Output.Shape.Equals(v.Shape))
+        {
+            return false;
+        }
+
+        int r = PatternValues.Producer(add.Inputs[0], "Round") is not null ? 0 : 1;
+        return PatternValues.Producer(add.Inputs[r], "Round") is not null && add.Inputs[r].Shape.Equals(v.Shape)
+               && IsOneElement(add.Inputs[1 - r]) && IsIntegerValued(add.Inputs[1 - r]);
     }
 
     /// <summary>

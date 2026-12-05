@@ -201,12 +201,14 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>: the many-tile K split rule ignores the reduction (#1691).</item>
 /// <item><c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: whole tiles before a part-filled one that still take the part-tile K split (default 2, #1691).</item>
 /// <item><c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>: keep a weight matmul's static leading axes as leads of rows instead of one row axis (#1691).</item>
+/// <item><c>SHARPLIGHT_FLAT_SYMBOLIC_MATMUL_ROWS=0</c>: keep a weight matmul's symbolic leading axis as leads of rows instead of the symbolic row axis T·N (#1717).</item>
 /// <item><c>SHARPLIGHT_FP8_SHORT_TILES=1</c>: the fp8 GEMM takes 64-row tiles at 129-192 and 257-320 rows (opt-in).</item>
 /// <item><c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: the int8 / fp8 GEMMs take 64-row tiles exactly up to n rows.</item>
 /// <item><c>SHARPLIGHT_CONV_NO_MATRIX=1</c>: run convolutions on the SIMT conv_gemm instead of the cooperative-matrix conv_cm.</item>
 /// <item><c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c>: compile Metal kernels without Slang's standard debug information, which lets Slang fold
 /// groupshared loads past barriers (#827, <see cref="MetalKeepsLocals"/>).</item>
 /// <item><c>SHARPLIGHT_DFT_DIRECT=1</c>: lower every <c>Dft</c> to the direct O(L²) kernel instead of the mixed-radix FFT (#1022).</item>
+/// <item><c>SHARPLIGHT_SPLIT_REDUCE=0</c>: max / min reductions of few outputs over many values stay on one workgroup per output (#1716).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -231,6 +233,12 @@ internal static class DiagnosticSwitches
     public static bool TensorOpsConv { get; } = ReadBool("SHARPLIGHT_CONV_TM") is not false;
 
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
+
+    /// <summary>
+    /// True (<c>SHARPLIGHT_SPLIT_REDUCE=0</c>) when max / min reductions of few outputs over many values keep one workgroup per output
+    /// instead of partial reductions on many workgroups and a second pass (#1716).
+    /// </summary>
+    public static bool NoSplitReduce { get; } = ReadBool("SHARPLIGHT_SPLIT_REDUCE") is false;
 
     /// <summary>
     /// Metal code keeps Slang's named locals (#827): Slang's MSL emitter folds a local that is used once into its use, also past a
@@ -1684,6 +1692,12 @@ internal static class DiagnosticSwitches
     /// as B leads of T rows instead of one [B·T, K] row axis (#1691), so the hand-written f16 GEMM (one row per lead) does not serve them.
     /// </summary>
     public static bool FlattenStaticMatMulRows { get; } = IsNotZero("SHARPLIGHT_FLAT_MATMUL_ROWS");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_FLAT_SYMBOLIC_MATMUL_ROWS=0</c>) keeps a 16-bit-weight matmul's symbolic leading axis ([N, T, K] of a dynamic-batch
+    /// encoder) as N leads of T rows instead of the symbolic row axis T·N (#1717); <see cref="FlattenStaticMatMulRows"/> off turns both off.
+    /// </summary>
+    public static bool FlattenSymbolicMatMulRows { get; } = IsNotZero("SHARPLIGHT_FLAT_SYMBOLIC_MATMUL_ROWS");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_SKINNY_EPILOGUE=0</c>) keeps the elementwise group after a skinny GEMM (2-16 rows: a projection's bias,

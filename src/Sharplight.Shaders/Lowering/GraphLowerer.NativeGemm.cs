@@ -1064,9 +1064,11 @@ internal sealed partial class GraphLowerer
     /// than <paramref name="minRows"/> becomes 1 (every step, no runtime test). Such kernels go into <see cref="_bf16StoreKernels"/>.
     /// <paramref name="epilogueSource"/> (#1691, single matrix): the CUDA source defining <c>H_EPI1</c> (<see cref="EmitNativeEpilogueGemm"/>).
     /// <paramref name="storeBytes"/> (#1706): bytes the store moves per output (the f32 output, the epilogue's rows), for <see cref="NativeF16Estimate"/>.
+    /// <paramref name="servedRows"/> (#1717): when set, only the row counts from <paramref name="minRows"/> it holds for (the others run on other launches).
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
-        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null, string? epilogueSource = null, int storeBytes = 4)
+        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null, string? epilogueSource = null, int storeBytes = 4,
+        Func<long, bool>? servedRows = null)
     {
         bool dual = dualEpilogue is not null;
         if (y16Min is not null && y16Min.All(m => m == 0))
@@ -1084,6 +1086,11 @@ internal sealed partial class GraphLowerer
         var used = new SortedSet<int>();
         void Probe(long r)
         {
+            if (servedRows is not null && !servedRows(r))
+            {
+                return;
+            }
+
             var (c, sk) = NativeF16Config(r, n, k, dual, allowed, streamKSteps, storeBytes);
             if (c >= 0 && (streamK is null || sk == streamK))
             {
@@ -1159,7 +1166,7 @@ internal sealed partial class GraphLowerer
 
             bool Serves(Bindings b)
             {
-                if (rows(b) < minRows)
+                if (rows(b) < minRows || (servedRows is not null && !servedRows(rows(b))))
                 {
                     return false;
                 }

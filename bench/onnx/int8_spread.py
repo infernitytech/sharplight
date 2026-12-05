@@ -9,6 +9,8 @@ engines are compared by distribution instead of by one draw.
 
 usage: int8_spread.py --fp32 model.onnx --int8 model_int8.onnx --input x.bin --batch 8 [--shape 3,224,224] [--seeds 16]
                       [--noise 1e-4] [--engines ort-all,ort-none,sharplight-cpu] [--onnxbench path] [--work dir]
+Engines: ort-all / ort-none (ORT CPU, graph optimizations on / off), sharplight-<provider> (cpu, cuda, vulkan, metal; GPUs with
+--fast-precision as in #1491's matrix; #1716).
 The input is a raw f32 file of [batch, *shape]; the fp32 reference is ORT CPU on the unperturbed input. Needs onnxruntime + numpy.
 """
 import argparse
@@ -34,9 +36,11 @@ def ort_session(path, optimize):
     return ort.InferenceSession(path, o, providers=["CPUExecutionProvider"])
 
 
-def sharplight_run(args, x, seed):
-    """One OnnxBench CPU run of the int8 file on x; returns its first output."""
-    work = os.path.join(args.work, f"s{seed}")
+def sharplight_run(args, x, seed, engine):
+    """One OnnxBench run (engine sharplight-<provider>: cpu, cuda, vulkan, metal) of the int8 file on x; returns its first output.
+    GPU providers run with --fast-precision, as the #1491 matrix does."""
+    provider = engine.split("-", 1)[1]
+    work = os.path.join(args.work, f"{provider}-s{seed}")
     os.makedirs(work, exist_ok=True)
     root = os.path.dirname(os.path.abspath(args.int8))
     manifest = {"model": os.path.basename(args.int8), "batches": [args.batch],
@@ -49,7 +53,8 @@ def sharplight_run(args, x, seed):
     dump = os.path.join(work, "out")
     shutil.rmtree(dump, ignore_errors=True)
     env = dict(os.environ, SHARPLIGHT_ONNX_MODELS=root, ONNXBENCH_DUMP_OUTPUTS=dump)
-    subprocess.run([args.onnxbench, os.path.join(work, "m.json"), "cpu", "--batch", str(args.batch), "--runs", "1"], env=env,
+    extra = [] if provider == "cpu" else ["--fast-precision"]
+    subprocess.run([args.onnxbench, os.path.join(work, "m.json"), provider, "--batch", str(args.batch), "--runs", "1", *extra], env=env,
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return np.fromfile(os.path.join(dump, "out0.f32"), np.float32)
 
@@ -81,7 +86,7 @@ def main():
         x = x0 if seed < 0 else (x0 + np.random.default_rng(seed).standard_normal(x0.shape).astype(np.float32) * np.float32(args.noise))
         x = x.astype(np.float32)
         for e in engines:
-            y = sessions[e].run([args.output_name], {args.input_name: x})[0] if e in sessions else sharplight_run(args, x, seed)
+            y = sessions[e].run([args.output_name], {args.input_name: x})[0] if e in sessions else sharplight_run(args, x, seed, e)
             results[e].append(worst_cosine(y, ref, args.batch))
             print(f"seed {seed:3d} {e:16s} worst {results[e][-1][0]:.4f} mean {results[e][-1][1]:.4f}", flush=True)
 
