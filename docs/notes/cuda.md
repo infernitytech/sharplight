@@ -60,7 +60,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   check a pipeline change with repeated runs at 4,096 rows, `bench/results/s1125/harness`). #1188 (§361): dense NVFP4 weights in the planar
   128-row groups (`WeightRepack.Nvfp4Planar` / `Nvfp4GsPlanar`, types `nvfp4p` / `nvfp4p_gs`, `F4_WP`); every kernel that may read such a weight
   decodes it (FP4 GEMM, `mmvq`, `load8`, `load16h`), so a new NVFP4 reader must handle `FMT_NVFP4P*` too or the weight must fail
-  `NativeFp4PlanarWeight` (`bench/results/s1188/harness`: `sweep.sh` = every tile planar vs blocks, `perf.sh`). #1267 (§375): expert stacks too (N % 128 == 0,
+  `NativeFp4PlanarWeight` (`bench/results/s1188/harness`: `sweep.sh` = every tile planar vs blocks, `perf.sh`). #1269: `nvfp4p_gs` groups take 128 · (K/2 + K/16 + 4) bytes, not the type's 40 per 64 values (`WeightRepacker.RepackedRowBytes`, buffers sized by `RepackedBytes`, uploads at `WeightCopier.DeviceBytes` offsets); expert / matrix / group strides of a planar weight come from `WeightRepacker.DeviceRowsBytes`, never `type.ByteSize(k) * rows` (kernels: `F4_WGB`, `nvfp4p_group`). #1267 (§375): expert stacks too (N % 128 == 0,
   repacked per expert; every expert kernel addresses the expert's base + local row); `F4_MOE` + `F4_WP` with tensor copies pads the
   activation part of a stage to 512 bytes (`F4_XBYTES`), since the 64-byte swizzle of a TMA box follows the absolute shared-memory address. #1268 (§379): the dense `cp.async` tiles copy two adjacent activation rows' scales per 16-byte `cp.async.ca` (`F4_XS16`; keep `.ca`: `.cg` lost 2 % on the 2-stage dual tiles); the 128 x 128 prompt tile's partial last round costs ~3 % only, because the GEMM runs at the power cap and idle SMs raise the busy ones' clock (2.06 → 2.84 GHz at half the SMs), and stream-K would break bit-identity / row invariance (no wider planar tile fits: 128 x 192 crosses the 128-row groups, 256 x 128 spills). The RTX PRO 6000 Max-Q hits its 300 W cap in these
   GEMMs (SM clock 2.2 → 1.33 GHz): compare kernels there by cold "best" and sustained both, and prefer the 5090 for issue-rate questions. #1340
@@ -113,6 +113,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   registers (one block of 8 warps per SM) and lost to two 64-row blocks at every size on the RTX 4090. Measure tile choices with a
   synthetic block in the profiler (expert shapes, uniform routing) and then on the model: repeating one layer keeps part of the
   experts in the 4090's 72 MB L2, so small-batch times there are optimistic.
+- Dense Q4Z_G128 projections at 9-64 rows (#1448, benchmarks/1448.md) run `gemm_kq_native.cu` with `KQ_FMT` 62 (a 256-value step =
+  two 68-byte blocks). `NativeKQuantBlockBytes` makes the lowering treat them as a K-quant, so the skinny GEMM stops at 8 rows. The int8 MMA
+  `gemm_mmq_native` from 9 rows was tried and barely moved the step: its prompt tiles are slow at decode sizes. Only the CUDA C++ kernel
+  takes Q4Z (Vulkan's `gemm_kq.slang` has no Q4Z decode); `SHARPLIGHT_NATIVE_KQ_Q4Z=0`. Also since #1448, `attn_decode_native` at head
+  size 128 runs one key range per row from one block per SM when a block takes ≥ 4 query heads (`NativeDecodeOneRangeMinHeads128`; the
+  combine launch costs more than the split saves, even at 1,400-4,100 keys on the RTX 4090).
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

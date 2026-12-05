@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -32,16 +33,74 @@ internal static class WeightRepacker
         _ => throw new ArgumentOutOfRangeException(nameof(r)),
     };
 
-    /// <summary>Transforms whole units (see <see cref="RowBytes"/>) from <paramref name="src"/> into <paramref name="dst"/> (same length).</summary>
+    /// <summary>
+    /// Bytes of one unit (see <see cref="RowBytes"/>) after repacking: the source unit's bytes for every layout but
+    /// <see cref="WeightRepack.Nvfp4GsPlanar"/>, whose 128-row groups drop the source's repeated per-block g (<see cref="PlanarFp4GsGroupBytes"/>).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Unknown layout.</exception>
+    public static long RepackedRowBytes(WeightRepack r, long k) => r == WeightRepack.Nvfp4GsPlanar ? PlanarFp4GsGroupBytes(k) : RowBytes(r, k);
+
+    /// <summary>
+    /// Bytes of <paramref name="sourceBytes"/> source bytes (whole units) after repacking with <paramref name="r"/>; <paramref name="sourceBytes"/>
+    /// itself for <see cref="WeightRepack.None"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="sourceBytes"/> holds a partial unit.</exception>
+    public static long RepackedBytes(WeightRepack r, long k, long sourceBytes)
+    {
+        if (r == WeightRepack.None)
+        {
+            return sourceBytes;
+        }
+
+        long unit = RowBytes(r, k);
+        if (sourceBytes % unit != 0)
+        {
+            throw new ArgumentException("Repack needs whole rows.", nameof(sourceBytes));
+        }
+
+        return sourceBytes / unit * RepackedRowBytes(r, k);
+    }
+
+    /// <summary>
+    /// Bytes of one 128-row group of <see cref="WeightRepack.Nvfp4GsPlanar"/> rows of <paramref name="k"/> values: 128 · (K/2 code bytes +
+    /// K/16 scale bytes + the row's f32 g), the group stride of <see cref="ShaderTypes.NVFP4P_GS"/> matrices (#1269).
+    /// </summary>
+    public static long PlanarFp4GsGroupBytes(long k) => Fp4GroupRows * (k / 2 + k / 16 + 4);
+
+    /// <summary>
+    /// Bytes of <paramref name="rows"/> rows of <paramref name="k"/> values of a weight stored as <paramref name="type"/>, as they lie in
+    /// device memory: <see cref="ShaderTypes.NVFP4P_GS"/> in whole 128-row groups of <see cref="PlanarFp4GsGroupBytes"/> (its type size,
+    /// 40 bytes per 64 values, is the source's and must not be used for addressing), every other type its <see cref="DataType.ByteSize"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">An NVFP4P_GS row count that is not a multiple of 128.</exception>
+    public static long DeviceRowsBytes(DataType type, long k, long rows)
+    {
+        if (type != ShaderTypes.NVFP4P_GS)
+        {
+            return type.ByteSize(k) * rows;
+        }
+
+        if (rows % Fp4GroupRows != 0)
+        {
+            throw new ArgumentException($"NVFP4P_GS rows come in groups of {Fp4GroupRows}.", nameof(rows));
+        }
+
+        return rows / Fp4GroupRows * PlanarFp4GsGroupBytes(k);
+    }
+
+    /// <summary>
+    /// Transforms whole units (see <see cref="RowBytes"/>) from <paramref name="src"/> into <paramref name="dst"/> (the same units'
+    /// <see cref="RepackedRowBytes"/>).
+    /// </summary>
     /// <param name="r">The layout to produce.</param>
     /// <param name="k">Logical elements per row.</param>
     /// <param name="src">Source rows in the file layout.</param>
     /// <param name="dst">Receives the rows; must not overlap <paramref name="src"/>.</param>
-    /// <exception cref="ArgumentException">The spans differ in length or hold partial rows.</exception>
+    /// <exception cref="ArgumentException">The spans hold different units or partial rows.</exception>
     public static void Apply(WeightRepack r, long k, ReadOnlySpan<byte> src, Span<byte> dst)
     {
         long rowBytes = RowBytes(r, k);
-        if (src.Length != dst.Length || src.Length % rowBytes != 0)
+        if (src.Length % rowBytes != 0 || dst.Length != RepackedBytes(r, k, src.Length))
         {
             throw new ArgumentException("Repack needs whole rows.");
         }
@@ -74,9 +133,10 @@ internal static class WeightRepacker
 
         if (r is WeightRepack.Nvfp4Planar or WeightRepack.Nvfp4GsPlanar)
         {
+            long dstBytes = RepackedRowBytes(r, k);
             for (int group = 0; group < src.Length / rowBytes; group++)
             {
-                PlanarFp4Group(src.Slice((int)(group * rowBytes), (int)rowBytes), dst.Slice((int)(group * rowBytes), (int)rowBytes), (int)k,
+                PlanarFp4Group(src.Slice((int)(group * rowBytes), (int)rowBytes), dst.Slice((int)(group * dstBytes), (int)dstBytes), (int)k,
                     r == WeightRepack.Nvfp4GsPlanar);
             }
 
@@ -157,14 +217,13 @@ internal static class WeightRepacker
 
     // One 128-row group of NVFP4 (36-byte blocks { u8 d[4]; u8 qs[32] }) or NVFP4_GS rows (40-byte blocks { f32 g; u8 d[4]; u8 qs[32] })
     // → the code bytes of every row (K / 2), the scale plane (per 128 values one block of the 128 rows' 8 scale bytes), NVFP4_GS the
-    // rows' g (of their first block), zeros after.
+    // rows' g (of their first block; dst is then PlanarFp4GsGroupBytes long, the source's other K / 64 - 1 copies of g are dropped).
     private static void PlanarFp4Group(ReadOnlySpan<byte> src, Span<byte> dst, int k, bool gs)
     {
         int blockBytes = gs ? 40 : 36, head = gs ? 4 : 0, blocks = k / 64;
         var codes = dst[..(Fp4GroupRows * k / 2)];
         var scales = dst.Slice(Fp4GroupRows * k / 2, Fp4GroupRows * k / 16);
         var rest = dst[(Fp4GroupRows * (k / 2 + k / 16))..];
-        rest.Clear();
         for (int row = 0; row < Fp4GroupRows; row++)
         {
             var rowSrc = src.Slice(row * blocks * blockBytes, blocks * blockBytes);

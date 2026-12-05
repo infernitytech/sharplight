@@ -306,6 +306,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? RopeQkvWarpRows { get; } = ReadInt("SHARPLIGHT_ROPE_QKV_WARP");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ROPE_Q16=0</c>) keeps <c>rope_qkv</c>'s query rows f32 at steps whose attention runs on <c>attn_prefill_native.cu</c>
+    /// instead of storing them as f16 Q · scale (#1571, <c>Q_F16</c> / <c>FN_Q16</c>; the attention computes the same bits either way).
+    /// </summary>
+    public static bool RopeQueryHalf { get; } = IsNotZero("SHARPLIGHT_ROPE_Q16");
+
     /// <summary>Names the attention layers whose ropes and cache writes stay separate launches, and why (<c>SHARPLIGHT_ROPE_QKV_DEBUG=1</c>).</summary>
     public static bool RopeQkvDebug { get; } = ReadBool("SHARPLIGHT_ROPE_QKV_DEBUG") is true;
 
@@ -1194,7 +1200,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n</c>: workgroups per SM (per key range: rows x workgroups per row) from which the hand-written CUDA
-    /// decode kernel (head size 64) runs one key range per row without the combine launch (#713; default 1 since #896, 0 turns the rule off).
+    /// decode kernel (head size 64; 128 with at least 4 query heads per block, #1448) runs one key range per row without the combine launch
+    /// (#713; default 1 since #896, 0 turns the rule off).
     /// </summary>
     public static int? AttentionDecodeOneRange { get; } = ReadInt("SHARPLIGHT_ATTN_DECODE_ONE_RANGE");
 
@@ -1725,8 +1732,14 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_KQ_BM=32|64</c>: token rows per tile of the hand-written K-quant decode GEMM, or null for the default.</summary>
     public static int? NativeKQuantTileRows { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_BM");
 
-    /// <summary><c>SHARPLIGHT_NATIVE_KQ_WM=1|2</c>: warps along the token rows of the hand-written K-quant decode GEMM's tile, or null for the default (chosen per tile).</summary>
+    /// <summary><c>SHARPLIGHT_NATIVE_KQ_WM=1|2</c>: warps along the token rows of the hand-written K-quant decode GEMM's tile, or null for the default (chosen per tile). 2 applies only to tiles whose half is a multiple of 16 rows (32 and 64); 16- and 48-row tiles keep 1.</summary>
     public static int? NativeKQuantWarpRows { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_WM");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c>) keeps the decode batches (9-64 rows) of Q4Z_G128 weights (GPTQ / AWQ int4) off the
+    /// hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, #1448): they run on the skinny GEMM and split-K gemm_cm2 as before.
+    /// </summary>
+    public static bool NativeKQuantQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_Q4Z");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_DUAL=0</c>: K-quant gate / up pairs at decode batches run two hand-written K-quant GEMM launches and the

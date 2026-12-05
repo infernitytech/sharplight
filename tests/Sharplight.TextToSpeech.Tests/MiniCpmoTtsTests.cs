@@ -346,7 +346,7 @@ public class MiniCpmoTtsTests
 
         var audio = new AudioBuffer(samples.ToArray(), rate);
         // The check's recognizer on the CPU: beside the language and speech models the GPU's budget has no room for it on a 16 GB Mac.
-        using var whisper = TtsModels.Load(TtsModels.Open(false), Whisper);
+        using var whisper = TtsModels.LoadChecker(Whisper);
         using var recognizer = TtsModels.Recognizer(whisper);
         string heard = (await recognizer.TranscribeAsync(audio, null, ct)).Text;
         var said = Words(text);
@@ -431,7 +431,7 @@ public class MiniCpmoTtsTests
         string text = result.Choices[0].Text;
 
         var audio = new AudioBuffer(samples.ToArray(), rate);
-        using var whisper = TtsModels.Load(TtsModels.Open(false), Whisper);
+        using var whisper = TtsModels.LoadChecker(Whisper);
         using var recognizer = TtsModels.Recognizer(whisper);
         string heard = (await recognizer.TranscribeAsync(audio, null, ct)).Text;
         var said = Words(text);

@@ -340,6 +340,15 @@ void qkv_rope_head(QkvParams p, float* xb, uint64_t row, float* w, bool norm, fl
 #ifndef QKV_WARP
 #define QKV_WARP 0
 #endif
+// Q_F16 (#1571; warp form): yq holds the query rows as f16 words, element e of [T, HQ, D] as the 16-bit word e of yq's bytes, each the
+// f16 round to nearest of y * asfloat(Q_SCALE_BITS) (the attention's softmax scale): the value attn_prefill_native.cu's FN_Q16 reads in
+// place of its own fn_pack(q * FN_SCALE), the same f32 product and the same rounding, so the attention computes the same bits.
+#ifndef Q_F16
+#define Q_F16 0
+#endif
+#ifndef Q_SCALE_BITS
+#define Q_SCALE_BITS 0x3F800000u
+#endif
 #ifndef CACHE_F8
 #define CACHE_F8 0
 #endif
@@ -397,8 +406,20 @@ void qkv_rope_head_warp(QkvParams p, float* xb, uint64_t row, float* w, bool nor
 
         if (Q)
         {
+#if Q_F16
+            const float qs = asfloat(uint(Q_SCALE_BITS));
+            uint16_t* yh = (uint16_t*)p.yq + (uint64_t(t) * HQ + hh) * D;
+#if NEOX
+            yh[i0] = f2h(y0 * qs);
+            yh[i1] = f2h(y1 * qs);
+#else
+            // i0 = 2 i, i1 = 2 i + 1: one 32-bit store of the pair (rows of even D start 4-byte aligned).
+            ((uint*)yh)[i] = uint(f2h(y0 * qs)) | (uint(f2h(y1 * qs)) << 16);
+#endif
+#else
             p.yq[(uint64_t(t) * HQ + hh) * D + i0] = y0;
             p.yq[(uint64_t(t) * HQ + hh) * D + i1] = y1;
+#endif
         }
         else
         {
@@ -520,8 +541,8 @@ void rope_qkv_row_warp(QkvParams p, uint row, uint lane)
         }
     }
 }
-#elif CACHE_F8
-#error "rope_qkv: CACHE_F8 needs the warp form (QKV_WARP)"
+#elif CACHE_F8 || Q_F16
+#error "rope_qkv: CACHE_F8 and Q_F16 need the warp form (QKV_WARP)"
 #endif
 
 // QKV_RPW (rows per workgroup, default 1): each workgroup runs that many consecutive (t, head) rows one after another; a launch of

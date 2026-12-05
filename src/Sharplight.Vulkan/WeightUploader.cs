@@ -99,15 +99,18 @@ internal sealed unsafe class WeightUploader : IDisposable
                 // sequential copy.
                 byte* repacked = RepackScratch(chunk);
                 WeightCopier.CopyChunk(buffer, source, pointer, done, (long)chunk, repacked, rowBytes);
-                WeightCopier.CopyParallel(repacked, _staging[_slot].Mapped + _fill, (long)chunk);
+                WeightCopier.CopyParallel(repacked, _staging[_slot].Mapped + _fill, WeightCopier.DeviceBytes(buffer, (long)chunk));
             }
             else
             {
                 WeightCopier.CopyChunk(buffer, source, pointer, done, (long)chunk, _staging[_slot].Mapped + _fill, rowBytes);
             }
 
-            _pending.Add((_staging[_slot].Buffer, _staging[_slot].Offset + _fill, destination.Buffer, destination.Offset + (ulong)done, chunk));
-            _fill = Math.Min(_stagingSize, (_fill + chunk + StagingAlignment - 1) & ~(StagingAlignment - 1));
+            // Repacked units may be smaller on the device than in the source (WeightRepacker.RepackedRowBytes).
+            ulong written = (ulong)WeightCopier.DeviceBytes(buffer, (long)chunk);
+            _pending.Add((_staging[_slot].Buffer, _staging[_slot].Offset + _fill, destination.Buffer, destination.Offset + (ulong)WeightCopier.DeviceBytes(buffer, done),
+                written));
+            _fill = Math.Min(_stagingSize, (_fill + written + StagingAlignment - 1) & ~(StagingAlignment - 1));
             done += (long)chunk;
         }
     }
@@ -208,7 +211,7 @@ internal sealed unsafe class WeightUploader : IDisposable
         for (long done = 0; done < total; done += step)
         {
             long chunk = Math.Min(step, total - done);
-            WeightCopier.CopyChunk(buffer, source, pointer, done, chunk, destination + done, rowBytes);
+            WeightCopier.CopyChunk(buffer, source, pointer, done, chunk, destination + WeightCopier.DeviceBytes(buffer, done), rowBytes);
         }
     }
 
