@@ -251,6 +251,9 @@ Where it runs:
   - Memory: these suites now load multi-GB models. Peak RSS per test class on fedora-ws: MusicGenTests 20.8 GB, MoshiTests 22.5,
     Qwen3TtsGgufTests 18.0, MiniCpmoTtsTests 12.2. With the default parallelism a whole run passed 24 GB and the kernel OOM-killed
     it. So run.py has AudioModels and TextToSpeech in `BIG_SUITES` (24 GB scope) and in `SERIAL_SUITES` (`-maxThreads 1`).
+    Speech joined `SERIAL_SUITES` after the 2026-12-05 night (#1633): with the default parallelism its classes peaked at 24.2 GB RSS
+    on 2026-12-04 (passed in 3 min) and were OOM-killed in the scope the next night (exit 137 after 1:09, no result XML, the GigaAM
+    loads failing with "has no room" at 24.0 GB first).
 
 - **Mac-mini (M6, 16 GB), `metal`** (a board issue for the first run, #1241; the `com.sharplight.nightly.metal` launchd agent since
   #1366, installed 2026-12-04, first timer night 2026-12-05). Clone `~/sharplight-nightly/repo`, work folder `~/scratch/nightly/metal`

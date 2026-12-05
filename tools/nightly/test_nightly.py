@@ -482,6 +482,11 @@ class RunMainTests(unittest.TestCase):
         self.assertEqual(commands[0][-4:], ["-method", "T.M", "-maxThreads", "1"])
         self.assertNotIn("-maxThreads", commands[1])
 
+    def test_speech_suite_runs_serially_in_the_memory_cap(self):
+        # #1633: the parallel Speech classes passed the 24 GB scope (exit 137, no result XML).
+        self.assertIn("Sharplight.Speech.Tests", run.SERIAL_SUITES)
+        self.assertIn("Sharplight.Speech.Tests", run.BIG_SUITES)
+
 
 if __name__ == "__main__":
     unittest.main()
