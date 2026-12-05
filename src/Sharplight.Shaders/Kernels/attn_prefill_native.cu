@@ -53,6 +53,9 @@
 // FN_SLOTS (the tail split of single-sequence passes, see fn_tail_makespan; p.part holds the pieces' partials, p.arrivals their counters),
 // FN_PV16 (#1548; 0: P · V summed in f32; n: in f16 chunks of n 16-key steps added to the f32 accumulators, for GPUs whose
 // f32-accumulating MMAs run at half the f16-accumulating rate).
+// FN_Q16 (#1571): p.q holds f16 words, element e of the query tensor (its QS0 / QS1 element strides) as the 16-bit word e of its bytes,
+// already Q · SCALE rounded to nearest (rope_qkv's Q_F16 stores them so): the fragments load them as they are, the bits fn_pack(q * FN_SCALE)
+// would give.
 // Dynamic shared memory: FN_STAGES stages of FN_BC key and value rows, then (FN_DS = 2) the score exchange of FN_XCH floats.
 // Grid: x = HQ, y = query tiles: without MULTI_SEQ those of the T rows (FN_TAIL: plus ceil(tiles / 2) rows for pieces); with MULTI_SEQ
 // ceil(T / FN_BR) + runs, a bound on the tiles of all runs together, which the blocks enumerate run by run (the run count is grid y minus
@@ -104,6 +107,9 @@
 #endif
 #ifndef FN_PV16
 #define FN_PV16 0
+#endif
+#ifndef FN_Q16
+#define FN_Q16 0
 #endif
 #define FN_THREADS (FN_WARPS * 32)
 #define FN_DS ((D > 256 || DV > 256) ? 2 : 1)   // warps sharing a row group (head dimensions split between them)
@@ -670,7 +676,12 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #pragma unroll
         for (fn_u32 r = 0; r < FN_WR; r += 8)
         {
-            const float* q = p.q + (fn_u64)min(t + r, qT - 1) * QS0 + (fn_u64)h * QS1 + (lane & 3) * (D / 4);
+            const fn_u64 qe = (fn_u64)min(t + r, qT - 1) * QS0 + (fn_u64)h * QS1 + (lane & 3) * (D / 4);
+#if FN_Q16
+            const void* q = (const unsigned short*)p.q + qe;
+#else
+            const void* q = p.q + qe;
+#endif
             asm volatile("prefetch.global.L1 [%0];\n" :: "l"(q));
         }
     }
@@ -808,8 +819,15 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     for (fn_u32 mr = 0; mr < FN_MR; mr++)
     {
         const fn_u32 ta = tw0 + mr * 16 + g, tb = ta + 8;
-        const float* qra = p.q + (fn_u64)(qRow0 + min(ta, qT - 1)) * QS0 + (fn_u64)h * QS1;
-        const float* qrb = p.q + (fn_u64)(qRow0 + min(tb, qT - 1)) * QS0 + (fn_u64)h * QS1;
+        const fn_u64 qea = (fn_u64)(qRow0 + min(ta, qT - 1)) * QS0 + (fn_u64)h * QS1;
+        const fn_u64 qeb = (fn_u64)(qRow0 + min(tb, qT - 1)) * QS0 + (fn_u64)h * QS1;
+#if FN_Q16
+        const unsigned short* qha = (const unsigned short*)p.q + qea;
+        const unsigned short* qhb = (const unsigned short*)p.q + qeb;
+#else
+        const float* qra = p.q + qea;
+        const float* qrb = p.q + qeb;
+#endif
 #pragma unroll
         for (fn_u32 kc = 0; kc < FN_ND; kc++)
         {
@@ -822,12 +840,20 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             fn_u32 d = part * (D / FN_DS) + kc * 16 + 2 * c4;
             const fn_u32 hi = 8;
 #endif
+#if FN_Q16
+            // Two f16 words of consecutive elements: the f16x2 fn_pack builds (lo = the first element).
+            qa[mr][kc][0] = *(const fn_u32*)(qha + d);
+            qa[mr][kc][1] = *(const fn_u32*)(qhb + d);
+            qa[mr][kc][2] = *(const fn_u32*)(qha + d + hi);
+            qa[mr][kc][3] = *(const fn_u32*)(qhb + d + hi);
+#else
             float2 a0 = *(const float2*)(qra + d), a1 = *(const float2*)(qrb + d);
             float2 a2 = *(const float2*)(qra + d + hi), a3 = *(const float2*)(qrb + d + hi);
             qa[mr][kc][0] = fn_pack(a0.x * FN_SCALE, a0.y * FN_SCALE);
             qa[mr][kc][1] = fn_pack(a1.x * FN_SCALE, a1.y * FN_SCALE);
             qa[mr][kc][2] = fn_pack(a2.x * FN_SCALE, a2.y * FN_SCALE);
             qa[mr][kc][3] = fn_pack(a3.x * FN_SCALE, a3.y * FN_SCALE);
+#endif
         }
     }
 

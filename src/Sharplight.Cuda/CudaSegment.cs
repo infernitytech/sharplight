@@ -355,6 +355,9 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// <summary>The full labels of the program's launches, in program order (tests count launches the profile keys merge).</summary>
     internal IEnumerable<string> LaunchLabels => _program.Launches.Select(l => l.Name);
 
+    /// <summary>The kernel variants each launch chooses from, by label, in program order (tests check which forms were planned).</summary>
+    internal IEnumerable<(string Label, int Variants)> LaunchVariantCounts => _program.Launches.Select(l => (l.Name, l.Variants.Count));
+
     /// <summary>Formats <see cref="ProfileData"/> as a table, heaviest first.</summary>
     /// <param name="top">Rows to list.</param>
     public string ProfileReport(int top = 30)

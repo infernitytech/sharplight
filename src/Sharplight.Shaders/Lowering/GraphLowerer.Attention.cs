@@ -426,17 +426,22 @@ internal sealed partial class GraphLowerer
                     b => new Grid((uint)plan.HQ, (uint)Rows(b, q), (uint)splits)));
             }
 
+            var nativeVariants = new Dictionary<KernelVariant, Func<KernelVariant>>(ReferenceEqualityComparer.Instance);
             if (slice == 0 && flash)
             {
                 bool native = keySplits == 1 && NativeFlashAttention(plan);
                 if (native && tailTiles > 0)
                 {
-                    variants.Add(NativeTailVariant(plan, FlashWhen(plan), tailTiles));
+                    var tail = NativeTailVariant(plan, FlashWhen(plan), tailTiles);
+                    nativeVariants[tail] = () => NativeTailVariant(plan, FlashWhen(plan), tailTiles, queryHalf: true);
+                    variants.Add(tail);
                 }
 
                 if (native)
                 {
-                    variants.Add(NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups));
+                    var plain = NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups);
+                    nativeVariants[plain] = () => NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups, queryHalf: true);
+                    variants.Add(plain);
                 }
 
                 if (fmConverted)
@@ -463,6 +468,12 @@ internal sealed partial class GraphLowerer
             {
                 variants.Add(new KernelVariant(b => Rows(b, q) > firstRow, scalarKernel,
                     b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - firstRow))));
+            }
+
+            if (slices == 1)
+            {
+                // #1571: the f16 query rows rope_qkv stores at the steps this launch runs attn_prefill_native.cu (not with the mixed step's decode launch).
+                variants = AddQueryHalfVariants(plan, variants, [.. nativeVariants.Keys], v => nativeVariants[v](), mixed?.Decode.When);
             }
 
             EmitAttentionLaunch(plan, variants, part, firstRow, split || decode is not null || keySplits > 1 || tailTiles > 0 || fmScratch, slice == 0 ? tailArrivals ?? arrivals : null,

@@ -131,6 +131,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   against MinRows x the row's elements, words counted from the plane's start, so slices at an offset work; such launches are not
   batched). The plane lists its expected readers (`Bf16Plane.Readers`); `CheckBf16Planes` throws when one read it as f32 (e.g. a
   `rope_qkv` that fell back to separate launches). PPL on all 145 windows unchanged under Reduced and Strict. `AttentionInputBf16Tests`.
+  Query rows as f16 Q · scale (#1571, docs/benchmarks/1571.md; CUDA, every precision, bit-identical; `SHARPLIGHT_ROPE_Q16=0` off): not to
+  be confused with `Q16_MIN` (an *input* plane). `rope_qkv`'s warp form stores its query output as f16 words of `y * scale` (`Q_F16`,
+  `Q_SCALE_BITS` = the f32 bits of `(float)SCALE`) and `attn_prefill_native.cu`'s `FN_Q16` loads them in place of its own
+  `fn_pack(q * FN_SCALE)`. The steps are decided per launch, not by row count: `PlanQueryHalf` (at `LowerRopeQkv`; the query rows' only
+  reader is one CachedAttention) registers a `QueryHalfPlane`, and `AddQueryHalfVariants` (the attention's main launch, one slice) adds
+  `FN_Q16` twins of the native / tail variants and sets `Active(b)` = "this launch's first matching variant is a native one and the mixed
+  step's decode launch does not run". `rope_qkv`'s two f16 variants select on the same `Active`, so a step whose attention takes another
+  kernel (decode, `fa` / `fm`, mixed steps) keeps f32 rows. If the attention never takes it, `Active` stays null (no step). `QueryHalfTests`.
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;
