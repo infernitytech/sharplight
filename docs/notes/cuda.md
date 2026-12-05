@@ -415,3 +415,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   correction (`div_rc`), and erff is ~13 µs of a [768 → 3072] GELU store (common.slang's A&S `erf_approx` with an IEEE reciprocal was slower
   still, 80 vs 72 µs). Fused vs separate at 1,576 rows (RTX 4090): q / k / v + scale 41 vs 50 µs, o + QDQ + bias + residual 23 vs 25.5,
   up + QDQ + bias + GELU 72 vs 72. `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off.
+  #1710: the epilogue runs over all accumulators before the first store — `mq_st2` / `mq_st1` are `asm volatile` with a memory clobber, so
+  epilogue loads interleaved with the stores each waited for the previous store (up + GELU 70.5 → 63.2 µs, DINOv2-L o + layer scale + residual
+  36.2 → 32.7). `MQN_YSPLIT` (column members of a sliced product, each with its own output and `MQN_EPIS`) runs one store loop per member
+  (a generic lambda over `mq_member<M>`), so each loop holds only its member's epilogue (46.1 → 43.9 µs before the pre-store pass).

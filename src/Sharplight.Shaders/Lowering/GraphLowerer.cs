@@ -455,12 +455,16 @@ internal sealed partial class GraphLowerer
         }
         else if (unit.MatMulHead is { } matmulHead)
         {
+            // A product sliced into column members (#1710): the int8 MMA GEMM may store the members' groups (NativeMmqEpilogueSource).
+            _slicedHead = unit.SlicedEpilogues is null ? null : unit;
             LowerMatMulEpilogue(matmulHead, new MatMulEpilogue(unit.Fused!, unit.FusedOutputs![0]));
+            _slicedHead = null;
             FreeTemps();
         }
         else if (unit.Fused is not null)
         {
-            // The group of an expert product's halves runs only for the batches its dual grouped GEMM does not serve.
+            // The group of an expert product's halves runs only for the batches its dual grouped GEMM does not serve, a column member
+            // of a sliced product (#1710) only for those whose int8 MMA GEMM did not store it.
             var outer = _launchCondition;
             if (_halvesServed.Remove(unit, out var served))
             {
