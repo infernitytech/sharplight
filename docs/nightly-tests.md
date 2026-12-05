@@ -53,7 +53,15 @@ Steps: worktree of its own at `$SHARPLIGHT_SCRATCH/nightly/<class>/src` on `orig
 suite through `tools/xunit-run.py` with a result XML → compare with `state.json` (the last commit each suite ran on, each test's status). A
 test that fails now and passed before (or is new) is a new failure. For each one, the script binary-searches the first-parent merges
 between that suite's last run and now, building the suite and running only the new failures (`-method`) per probe, at most
-`--max-probes` 8. The result lands in `runs/<date>-<commit>/`: `report.md` (per-suite counts and minutes, new / still failing),
+`--max-probes` 8. The first probe runs the new failures alone at the night's own commit (#1637): a test that passes there failed only in
+the full run (memory pressure on the host, an interaction between tests) and is not bisected — before #1637 the bad end was assumed
+to fail, so a bisect whose probes all passed blamed the newest merge (the OOM night of 2026-12-05 on fedora-ws filed ~25
+"fails on main since f87183507" issues for a merge that touched only CUDA kernels). Those tests become **one** draft per suite and
+night, priority medium: "N tests of <suite> failed only in the full run on <host> (pass in isolation at <commit>)", with the distinct
+messages and their counts, the suites of the run without results, and "memory pressure" when the messages are out-of-memory errors
+(`InsufficientMemoryException`, "has no room") or a suite was killed (exit 137). They are not recorded as failing in `state.json`, so a
+failure the next night is probed again. A probe without a result XML counts as unknown (like an unbuildable commit), not as a pass.
+The result lands in `runs/<date>-<commit>/`: `report.md` (per-suite counts and minutes, new / still failing),
 `new-failures.json` (one issue draft per new failure: title, body with the message, the first bad merge and its issue number, a
 reproduce command) and the result XMLs. A test that already failed on the suite's first run has no baseline. It goes into the report
 and is not filed.
