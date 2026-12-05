@@ -189,6 +189,9 @@ planner sizes against free VRAM), not a regression of the blamed merge. Check th
 GPU, and close it as flaky when it passes. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room" (a tiny-random model, #1673) is the same: no free VRAM at all.
 A `DeviceOutOfMemoryException` "out of memory allocating N MiB … ErrorOutOfDeviceMemory" whose heap line shows a budget far below the
 card (#1680: "device-local 97887 MiB, budget 4432.1 MiB, process usage 2096.1 MiB") is the same — the budget is what other processes left.
+Several tests of one suite failing with the same message in one night (#1676 / #1677 / #1678: three MoshiTests, Moshi 7B "needs 14.22 GiB") point the
+same way; #1677 ran the whole MoshiTests class on an idle RTX 5090 (CUDA; Vulkan does not start there): 15 passed, 2 skipped, 17.6 GB peak VRAM.
+Agent sessions share fedora-blackwell's GPU with the nightly (vLLM benchmarks take ~90 % of it); #1686 makes the runner record that.
 
 Where it runs:
 
