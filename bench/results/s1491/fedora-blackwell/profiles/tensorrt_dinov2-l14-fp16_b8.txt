@@ -1,0 +1,22 @@
+tensorrt dinov2-l14-fp16 b8: 6354.8 us GPU per inference, 199 kernels per inference
+  gemm                      5360.0 us   84.3 %
+  attention                  697.5 us   11.0 %
+  elementwise / reduce       257.6 us    4.1 %
+  conv                        39.7 us    0.6 %
+top kernels (us per inference, launches per inference):
+     1805.7 us  24.0x  [gemm] sm80_xmma_gemm_f16f16_f16f16_f16_nn_n_tilesize128x128x32_stage4_warpsize2x2x1_tensor16x8x16_fused
+     1628.8 us  24.0x  [gemm] sm80_xmma_gemm_f16f16_f16f16_f16_nn_n_tilesize128x128x32_stage4_warpsize2x2x1_tensor16x8x16_execute_kernel_trt
+     1310.0 us  24.0x  [gemm] sm80_xmma_gemm_f16f16_f16f32_f32_tn_n_tilesize96x128x32_stage4_warpsize2x2x1_tensor16x8x16_execute_kernel_trt
+      697.5 us  24.0x  [attention] _gemm_mha_v2_0xbb0def057a7eaf4263b472bf03da24b8
+      473.8 us  24.0x  [gemm] sm80_xmma_gemm_f16f16_f16f32_f32_nn_n_tilesize96x128x32_stage4_warpsize2x2x1_tensor16x8x16_execute_kernel_trt
+      220.9 us  46.0x  [elementwise / reduce] __myl_MulAddCastMeanCastSubCastMulMeanAddSqrtCastDivMulMulAdd_0x6967fa8d963d7a1722c08bb6714cac0f
+      141.7 us  24.0x  [gemm] sm80_xmma_gemm_f16f16_f16f16_f16_nn_n_tilesize128x128x32_stage4_warpsize2x2x1_tensor16x8x16_execute_split_k_kernel_trt
+       39.7 us   1.0x  [conv] sm80_xmma_fprop_implicit_gemm_indexed_wo_smem_f16f16_f16f16_f16_nhwckrsc_nhwc_tilesize128x32x64_stage1_warpsize4x1x1_g1_tensor16x8x16_aligna8_alignc8_
+        5.5 us   1.0x  [elementwise / reduce] __myl_AddSqrtCastDivMulMulAddReshTranReshCast_0x46cd7df4020b4ab017515d53312b0a0c
+        5.5 us   1.0x  [elementwise / reduce] __myl_CastConc_0x07870b57a4013e50ef4e12395645bd62
+        5.3 us   1.0x  [elementwise / reduce] __myl_IotaAddMulAddFlooAddAddAddSubReshAddSubSubAddMulMulAddMulAddMulAddMulMulAddMulAddMulMulAddEtc_0x148a1b51a87e9cefac6281c67a8c7139
+        5.2 us   1.0x  [elementwise / reduce] __myl_ReshTranConcConcAddCastMeanCastSubCastMulMean_0x8106dec459d328ab14666482b965ee43
+        4.5 us   1.0x  [elementwise / reduce] __myl_MulAddCastMeanCastSubCastMulMean_0xf10d5545b80ed25b974376235a1811d7
+        4.3 us   1.0x  [elementwise / reduce] __myl_MulReshReshTranReshAddCastMeanCastSubCastMulMeanAddSqrtCastDivMulMulAdd_0xc08f9f7a46393cb6f03b32568adb798d
+        4.3 us   1.0x  [elementwise / reduce] __myl_AddSqrtCastDivMulMulAddReshReshTran_0xf01371a2a1f4cceed498c7cc3bea97fd
+        2.1 us   1.0x  [elementwise / reduce] __myl_AddAddAddCastTranResh_0xe9f3f84c09b2b2d2f362641462e032e9

@@ -1,0 +1,1 @@
+RESULT {"engine": "tensorrt", "model": "dinov2-l14", "precision": "fp32", "batch": 1, "trtVersion": "10.16.1.11", "stage": "ok", "buildS": 7.92, "engineMB": 1163.5, "cosMin": 0.999999, "top1": null, "gateOk": true, "gateNote": "", "warmupRuns": 598, "runs": 200, "medMs": 3.337, "p90Ms": 3.3406, "minMs": 3.3263, "imagesPerS": 299.67}

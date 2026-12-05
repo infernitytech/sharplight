@@ -1,0 +1,20 @@
+{
+ "engine": "ort-trt",
+ "model": "vit-b16",
+ "precision": "int8-dyn",
+ "batch": 8,
+ "ortVersion": "1.32.0",
+ "stage": "session",
+ "error": "Fail: [ONNXRuntimeError] : 1 : FAIL : Exception during initialization: /onnxruntime_src/onnxruntime/core/providers/tensorrt/tensorrt_execution_provider.cc:2344 SubGraphCollection_t onnxruntime::TensorrtExecutionProvider::GetSupportedList(SubGraphCollection_t, int, int, const onnxruntime::GraphViewer&, bool*) const [ONNXRuntimeError] : 1 : FAIL : TensorRT input: /vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized has no shape specified. Please run shape inference on the onnx model first. Details can be found in https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html#shape-inference-for-tensorrt-subgraphs ",
+ "foreignSm": 0.0,
+ "foreignSmMax": 0,
+ "smClockMHz": 2272.0,
+ "powerW": 74.49,
+ "loadBefore": 23.5,
+ "loadAfter": 20.1,
+ "cell": "ort-trt_vit-b16-int8-dyn_b8",
+ "attempt": 1,
+ "wallS": 7.1,
+ "quietNote": "",
+ "status": "fail"
+}

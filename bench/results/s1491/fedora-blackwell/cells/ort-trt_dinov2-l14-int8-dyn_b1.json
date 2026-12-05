@@ -1,0 +1,18 @@
+{
+ "error": "no RESULT line (exit -9)",
+ "foreignSm": 0.0,
+ "foreignSmMax": 0,
+ "smClockMHz": 2272.0,
+ "powerW": 75.08,
+ "loadBefore": 25.3,
+ "loadAfter": 33.7,
+ "cell": "ort-trt_dinov2-l14-int8-dyn_b1",
+ "engine": "ort-trt",
+ "model": "dinov2-l14",
+ "precision": "int8-dyn",
+ "batch": 1,
+ "attempt": 1,
+ "wallS": 17.4,
+ "quietNote": "",
+ "status": "fail"
+}

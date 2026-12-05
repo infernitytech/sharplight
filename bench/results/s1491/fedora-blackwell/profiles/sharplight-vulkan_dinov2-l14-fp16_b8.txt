@@ -1,0 +1,26 @@
+median 20.54 ms (3 profiled runs below)
+GPU time 52.09 ms
+    11.930 ms  22.9%     72x  min    159.2 us  matmul [1024→4096] f16 split-k gemm_cm2 T=8,2056
+    10.921 ms  21.0%     72x  min    140.8 us  matmul [1024→3072] f16 split-k gemm_cm2 T=8,2056
+     8.100 ms  15.6%     72x  min    110.5 us  matmul [4096→1024] f32 split-k gemm_cm2 T=8,2056
+     4.467 ms   8.6%    144x  min     24.5 us  matmul split-k reduce splitk_reduce T=8,2056
+     3.536 ms   6.8%     72x  min     47.1 us  attention fe T=8,2056
+     2.590 ms   5.0%     72x  min     34.7 us  matmul [1024→1024] f32 split-k gemm_cm2 T=8,2056
+     1.632 ms   3.1%     72x  min     22.5 us  fused[Add,Div,Erf,Add,Mul,Mul] main T=8,2056
+     1.621 ms   3.1%     72x  min     21.5 us  attention combine combine T=8,2056
+     1.485 ms   2.9%    144x  min     10.1 us  matmul split-k reduce fused[Add,Add] splitk_reduce T=8,2056
+     1.433 ms   2.8%     72x  min     18.4 us  matmul [4096→1024] f32 x→scaled f16 split_rows T=8,2056
+     1.348 ms   2.6%     75x  min      6.1 us  fused[Add] main T=8,2056
+     1.211 ms   2.3%    147x  min      8.0 us  layernorm layernorm_wg T=8,2056
+     0.447 ms   0.9%     72x  min      6.0 us  matmul [1024→1024] f32 x→scaled f16 split_rows T=8,2056
+     0.443 ms   0.9%     72x  min      6.1 us  matmul [1024→3072] f16 x→ranged f16 to_f16_ranged T=8,2056
+     0.442 ms   0.8%     72x  min      5.5 us  matmul [1024→4096] f16 x→ranged f16 to_f16_ranged T=8,2056
+     0.141 ms   0.3%      3x  min     47.1 us  conv [3→1024 14x14 s14 g1] f32 scaled-f16 cm gemm conv_cm T=8,2056
+     0.100 ms   0.2%      3x  min     32.8 us  bmm [37x37x16] bmm T=8,2056
+     0.098 ms   0.2%      3x  min     32.8 us  bmm [16x37x16] bmm T=8,2056
+     0.080 ms   0.2%      6x  min      4.1 us  concat main T=8,2056
+     0.025 ms   0.0%      3x  min      8.2 us  conv [3→1024 14x14 s14 g1] f32 scaled-f16 cm reduce conv_splitk_reduce T=8,2056
+     0.019 ms   0.0%      3x  min      6.2 us  fused[Narrow] main T=8,2056
+     0.012 ms   0.0%      3x  min      4.1 us  batch[fused[Add] fused[Narrow]] main T=8,2056
+     0.006 ms   0.0%      3x  min      2.0 us  fill main T=8,2056
+

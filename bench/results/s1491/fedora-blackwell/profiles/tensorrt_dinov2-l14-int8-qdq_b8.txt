@@ -1,0 +1,27 @@
+tensorrt dinov2-l14-int8-qdq b8: 8925.7 us GPU per inference, 389 kernels per inference
+  gemm                      6031.8 us   67.6 %
+  conv                      1294.4 us   14.5 %
+  elementwise / reduce      1288.6 us   14.4 %
+  gelu                       309.5 us    3.5 %
+  other                        1.4 us    0.0 %
+top kernels (us per inference, launches per inference):
+     3275.5 us  24.0x  [gemm] sm86_xmma_gemm_f32f32_tf32f32_f32_tn_n_tilesize128x128x16_stage3_warpsize2x2x1_tensor16x8x8_execute_kernel_trt
+     1273.9 us  96.0x  [conv] sm80_xmma_fprop_implicit_gemm_interleaved_i8i8_i8i32_f32_nchw_vect_c_32kcrs_vect_c_32_nchw_vect_c_32_tilesize128x128x64_stage4_warpsize2x2x1_g1_tensor
+     1057.8 us  24.0x  [gemm] sm80_xmma_gemm_f32f32_tf32f32_f32_nn_n_tilesize64x128x16_stage4_warpsize2x2x1_tensor16x8x8_aligna4_alignc4_execute_kernel_trt
+      871.6 us  24.0x  [gemm] sm80_xmma_gemm_f32f32_tf32f32_f32_nn_n_tilesize128x64x16_stage6_warpsize2x2x1_tensor16x8x8_aligna4_alignc4_execute_kernel_trt
+      827.0 us  24.0x  [gemm] sm80_xmma_gemm_i8i8_i8i32_f32_tn_n_tilesize128x128x64_stage3_warpsize2x2x1_tensor16x8x32_execute_kernel_trt
+      479.3 us  24.0x  [elementwise / reduce] __myl_MulMaxrSubExpSumDivMul_0x4ae33d64bb5c979c9d216050e724b21a
+      309.5 us  24.0x  [gelu] __myl_CastMulAddDivErfAddMulMul_0x16e1cb4a281a6b6402f2bf56e553836a
+      226.8 us  48.0x  [elementwise / reduce] __myl_CastMulAddReshTran_0x715b4d4873e3fb090ba1105ae8961c8a
+      168.9 us  22.0x  [elementwise / reduce] __myl_MulAddMeanSubMulMeanAddSqrtDivMulMulAddMulMinMaxRounCast_0xbed8c6504f5ed567bfd27f6eae7443e8
+      152.6 us  23.0x  [elementwise / reduce] __myl_ReshCastMulAddMulAddReshMeanSubMulMeanAddSqrtDivMulMulAddMulMinMaxRounCast_0x60812312933f2ac690c8a37db69146f7
+      137.2 us  24.0x  [elementwise / reduce] __myl_CastMulAddReshTran_0x0c2393bfb960d8cbed657c2ef217984b
+       86.3 us  24.0x  [elementwise / reduce] __myl_MulMinMaxRounCastReshTran_0x09367017167c9e8ac994e03b0a52b78e
+       20.5 us   1.0x  [conv] sm80_xmma_fprop_implicit_gemm_indexed_wo_smem_i8i8_i8i32_f32_nhwckrsc_nhwc_tilesize64x64x64_stage1_warpsize2x1x1_g1_tensor16x8x32_aligna4_alignc4_exec
+        7.4 us   1.0x  [elementwise / reduce] __myl_MulReshAddMeanSubMulMeanAddSqrtDivMulMulAddMulMinMaxRounCast_0x11ac07db1469ef0c1ed97a73ca54b145
+        7.2 us   1.0x  [elementwise / reduce] __myl_MulAddMeanSubMulMeanAddSqrtDivMulMulAdd_0x2e4da93444a0fa270cdbb274d21e9511
+        6.5 us   1.0x  [elementwise / reduce] __myl_CastMulAddMulAddMeanSubMulMeanAddSqrtDivMulMulAddMulMinMaxRounCast_0x6736daac9d121701dca6a0d855c2e892
+        5.9 us   1.0x  [elementwise / reduce] __myl_MulMinMaxRounCastConc_0x789b57615823af20c7aeeaf824973b2a
+        5.7 us   1.0x  [elementwise / reduce] __myl_IotaAddMulAddFlooAddAddAddSubReshAddSubSubAddMulMulAddMulAddMulAddMulMulAddMulAddMulMulAddEtc_0x916f2a24a25ea54746d7a02b6b5eeb20
+        4.9 us   1.0x  [elementwise / reduce] __myl_ReshTranCastMulConcConcAddMeanSubMulMeanAddSqrtDivMulMulAddMulMinMaxRounCast_0xa203f82ab04932d5be40a830fb9fbcff
+        1.4 us   1.0x  [other] __myl_TranResh_0xfffdc9e074e79618e32997b45a7417ea
