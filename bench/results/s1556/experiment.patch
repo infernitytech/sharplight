@@ -1,0 +1,231 @@
+diff --git a/src/Sharplight.Shaders/DiagnosticSwitches.cs b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+index 88e2083ba..4097d985f 100644
+--- a/src/Sharplight.Shaders/DiagnosticSwitches.cs
++++ b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+@@ -1216,6 +1216,9 @@ internal static class DiagnosticSwitches
+     /// <summary>Split-K decode tuning: target workgroups, minimum keys per split, maximum splits, [rows per lane group and batch].</summary>
+     public static int[] AttentionDecodeConfig { get; } = (Read("SHARPLIGHT_ATTN_DECODE_CFG") ?? "1024,128,64").Split(',').Select(int.Parse).ToArray();
+ 
++    /// <summary>EXPERIMENT #1556: SHARPLIGHT_ATTN_DECODE_WIDE=target,keys beyond the wave.</summary>
++    public static int[]? AttentionDecodeWide { get; } = Read("SHARPLIGHT_ATTN_DECODE_WIDE")?.Split(',').Select(int.Parse).ToArray();
++
+     /// <summary>True when <c>SHARPLIGHT_ATTN_DECODE_CFG</c> is set (its target workgroups then apply on every target).</summary>
+     public static bool AttentionDecodeConfigSet { get; } = Read("SHARPLIGHT_ATTN_DECODE_CFG") is not null;
+ 
+diff --git a/src/Sharplight.Shaders/Kernels/attention.slang b/src/Sharplight.Shaders/Kernels/attention.slang
+index 14b1f6bde..57f891a01 100644
+--- a/src/Sharplight.Shaders/Kernels/attention.slang
++++ b/src/Sharplight.Shaders/Kernels/attention.slang
+@@ -388,6 +388,9 @@ uint64_t kv_row(uint64_t base, uint j)
+ #ifndef DEC_FUSED_COMBINE
+ #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
+ #endif
++#ifndef DEC_WAVE_ALL
++#define DEC_WAVE_ALL 0   // decode: the DEC_WAVE_WG target at every row count (see decode_target_wg)
++#endif
+ #if defined(KERNEL_DECODE) || defined(KERNEL_DECODE_COMBINE) || defined(KERNEL_FA_MQA)
+ #ifndef DEC_GROUPS
+ #define DEC_GROUPS (HKV * (HQ / HKV / HPW))   // workgroups per (row, split)
+@@ -399,14 +402,27 @@ uint64_t kv_row(uint64_t base, uint j)
+ uint decode_target_wg(uint T)
+ {
+ #ifdef DEC_WAVE_WG
+-    if (T * DEC_GROUPS <= uint(DEC_WAVE_WG))
++    if (T * DEC_GROUPS <= uint(DEC_WAVE_WG) || DEC_WAVE_ALL)
+     {
+         return uint(DEC_WAVE_WG);
+     }
++#ifdef DEC_WIDE_TARGET
++    return uint(DEC_WIDE_TARGET);
++#endif
+ #endif
+     return uint(DEC_TARGET_WG);
+ }
+ 
++// True when a launch of T rows (after the DEC_INVARIANT_ROWS mapping) has more workgroups per key range than one wave (DEC_WAVE_WG).
++bool decode_beyond_wave(uint T)
++{
++#ifdef DEC_WAVE_WG
++    return T * DEC_GROUPS > uint(DEC_WAVE_WG);
++#else
++    return false;
++#endif
++}
++
+ uint decode_max_splits(uint T)
+ {
+ #ifdef DEC_SPLIT_ROWS
+@@ -421,6 +437,12 @@ uint decode_max_splits(uint T)
+         T = 1;   // row-invariant launches: every row splits its keys as in a single-row launch
+     }
+ #endif
++#ifdef DEC_WIDE_ONE
++    if (decode_beyond_wave(T))
++    {
++        return 1;
++    }
++#endif
+ #ifdef DEC_ONE_RANGE_WG
+     if (T * DEC_GROUPS >= uint(DEC_ONE_RANGE_WG))
+     {
+@@ -436,7 +458,25 @@ uint decode_max_splits(uint T)
+ // work). Launches with few workgroups (under an eighth of DEC_TARGET_WG) take one range more instead (the count rounded up), since
+ // there the latency of a range, not the work, sets the time (RTX PRO 4500, one Qwen3-8B-FP8 row at ~280 keys: 2 ranges 11.40 ms
+ // per step, 3 ranges 11.23). Ranges of one batch: the even split rounded up to whole batches.
++uint decode_split_keys_base(uint span, uint T);
+ uint decode_split_keys(uint span, uint T)
++{
++    uint per = decode_split_keys_base(span, T);
++#ifdef DEC_WIDE_KEYS
++#ifdef DEC_INVARIANT_ROWS
++    uint wr = T <= DEC_INVARIANT_ROWS ? 1u : T;
++#else
++    uint wr = T;
++#endif
++    if (decode_beyond_wave(wr))
++    {
++        per = max(per, uint(DEC_WIDE_KEYS));
++    }
++#endif
++    return per;
++}
++
++uint decode_split_keys_base(uint span, uint T)
+ {
+     uint ms = decode_max_splits(T);
+ #if DEC_MIN_KEYS > DEC_BC
+diff --git a/src/Sharplight.Shaders/Lowering/DecodeAttentionPlan.cs b/src/Sharplight.Shaders/Lowering/DecodeAttentionPlan.cs
+index 4a384cfa3..52bb427af 100644
+--- a/src/Sharplight.Shaders/Lowering/DecodeAttentionPlan.cs
++++ b/src/Sharplight.Shaders/Lowering/DecodeAttentionPlan.cs
+@@ -21,6 +21,15 @@ internal sealed class DecodeAttentionPlan
+     /// </summary>
+     public long WaveWorkgroups { get; init; }
+ 
++    /// <summary>TODO (#1556).</summary>
++    public bool WaveAtEveryRow { get; init; }
++
++    /// <summary>EXPERIMENT #1556.</summary>
++    public long WideTargetWorkgroups { get; init; }
++
++    /// <summary>EXPERIMENT #1556.</summary>
++    public bool WideOne { get; init; }
++
+     /// <summary>Upper bound of the split count (<c>DEC_MAX_SPLITS</c>).</summary>
+     public required long MaxSplitCount { get; init; }
+ 
+@@ -75,13 +84,14 @@ internal sealed class DecodeAttentionPlan
+     public long MaxSplits(long rows)
+     {
+         long splitRows = rows <= InvariantRows ? 1 : rows;
+-        return rows > MaxRows || SingleRange || (OneRangeWorkgroups > 0 && splitRows * Groups >= OneRangeWorkgroups) ? 1
++        return rows > MaxRows || SingleRange || (WideOne && WaveWorkgroups > 0 && splitRows * Groups > WaveWorkgroups) || (OneRangeWorkgroups > 0 && splitRows * Groups >= OneRangeWorkgroups) ? 1
+             : Math.Clamp(Target(splitRows) / Math.Max(1, splitRows * Groups), 1, MaxSplitCount);
+     }
+ 
+     /// <summary>Workgroups the split count of a launch of <paramref name="splitRows"/> rows aims for; mirrors <c>decode_target_wg</c>.</summary>
+     private long Target(long splitRows)
+-        => WaveWorkgroups > 0 && splitRows * Groups <= WaveWorkgroups ? WaveWorkgroups : TargetWorkgroups;
++        => WaveWorkgroups > 0 && (splitRows * Groups <= WaveWorkgroups || WaveAtEveryRow) ? WaveWorkgroups
++            : WideTargetWorkgroups > 0 ? WideTargetWorkgroups : TargetWorkgroups;
+ 
+     /// <summary>
+     /// True when a launch of <paramref name="rows"/> query rows may split a row's keys and so needs the combine (one range per row
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.Attention.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.Attention.cs
+index 69141a147..634b006e1 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.Attention.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.Attention.cs
+@@ -1882,6 +1882,7 @@ internal sealed partial class GraphLowerer
+                 macros[name] = value.ToString(CultureInfo.InvariantCulture);
+             }
+ 
++            bool waveAll = wave > 0 && group / heads >= SharedKvWaveWorkgroups && Environment.GetEnvironmentVariable("SL1556_NOALL") != "1";
+             if (invariantRows > 1)
+             {
+                 macros["DEC_INVARIANT_ROWS"] = invariantRows.ToString(CultureInfo.InvariantCulture);
+@@ -1890,6 +1891,28 @@ internal sealed partial class GraphLowerer
+             if (wave > 0)
+             {
+                 macros["DEC_WAVE_WG"] = wave.ToString(CultureInfo.InvariantCulture);
++                if (waveAll)
++                {
++                    macros["DEC_WAVE_ALL"] = "1";
++                }
++
++                if (DiagnosticSwitches.AttentionDecodeWide is { } wideCfg)
++                {
++                    if (wideCfg[0] > 0)
++                    {
++                        macros["DEC_WIDE_TARGET"] = wideCfg[0].ToString(CultureInfo.InvariantCulture);
++                    }
++
++                    if (wideCfg.Length > 1 && wideCfg[1] > 0)
++                    {
++                        macros["DEC_WIDE_KEYS"] = ((wideCfg[1] + batch - 1) / batch * batch).ToString(CultureInfo.InvariantCulture);
++                    }
++
++                    if (wideCfg.Length > 2 && wideCfg[2] > 0 && window > 0 && window <= wideCfg[2])
++                    {
++                        macros["DEC_WIDE_ONE"] = wideCfg[2].ToString(CultureInfo.InvariantCulture);
++                    }
++                }
+             }
+ 
+             if (perRun)
+@@ -1903,6 +1926,11 @@ internal sealed partial class GraphLowerer
+                 macros["DEC_ONE_RANGE_WG"] = oneRange.ToString(CultureInfo.InvariantCulture);
+             }
+ 
++            if (Environment.GetEnvironmentVariable("SL1556_DUMP") == "1")
++            {
++                Console.Error.WriteLine($"DEC1556 HQ={plan.HQ} HKV={plan.HKV} DV={plan.DV} hpw={heads} groups={workgroups} keys={keys} batch={batch} window={window} wave={wave} target={target} rows={rows} maxsplits={cfg[2]}");
++            }
++
+             return new DecodeAttentionPlan
+             {
+                 Macros = macros,
+@@ -1910,6 +1938,9 @@ internal sealed partial class GraphLowerer
+                 MaxRows = rows,
+                 TargetWorkgroups = target,
+                 WaveWorkgroups = wave,
++                WaveAtEveryRow = waveAll,
++                WideTargetWorkgroups = wave > 0 && DiagnosticSwitches.AttentionDecodeWide is { } wt && wt[0] > 0 ? wt[0] : 0,
++                WideOne = macros.ContainsKey("DEC_WIDE_ONE"),
+                 MaxSplitCount = cfg[2],
+                 InvariantRows = invariantRows,
+                 SingleRange = window > 0 && window <= keys,
+@@ -1966,6 +1997,9 @@ internal sealed partial class GraphLowerer
+     /// </summary>
+     private const long SingleDecodeWorkgroupsPerCore = 4;
+ 
++    /// <summary>TODO doc (#1556).</summary>
++    private const long SharedKvWaveWorkgroups = 4;
++
+     /// <summary>
+     /// Query rows up to which a launch takes the few-row form of the decode attention (<see cref="FewRowDecodeHeads"/>): at 16 rows
+     /// Qwen2.5-0.5B's one head per workgroup and its seven heads per workgroup are level, from 32 rows the seven heads win (benchmarks/1005.md).
+diff --git a/tests/Sharplight.Vulkan.Tests/MetalFewRowDecodeSplitTests.cs b/tests/Sharplight.Vulkan.Tests/MetalFewRowDecodeSplitTests.cs
+index fd83e83f8..46b8463b3 100644
+--- a/tests/Sharplight.Vulkan.Tests/MetalFewRowDecodeSplitTests.cs
++++ b/tests/Sharplight.Vulkan.Tests/MetalFewRowDecodeSplitTests.cs
+@@ -40,6 +40,20 @@ public sealed class MetalFewRowDecodeSplitTests
+     public void SingleFormRangesFillOneWave(int gpuCores, int rows, int kvHeads, int splits)
+         => AssertSplits(gpuCores, rows, splits, 2 * kvHeads, kvHeads, 128);
+ 
++    /// <summary>
++    /// The single form where several workgroups share a KV head (#1556): Gemma 4's global layers (16 query heads on one KV head of size 512)
++    /// take 2 heads per workgroup in 32 KiB of shared memory, so 8 workgroups read the same keys. Those launches aim at the wave at every row
++    /// count: one range per row beyond it (8 / 16 rows), where the plain single form takes the configured 1024 target.
++    /// </summary>
++    [Theory]
++    [InlineData(12, 1, 6)]
++    [InlineData(12, 4, 1)]
++    [InlineData(12, 8, 1)]
++    [InlineData(12, 16, 1)]
++    [InlineData(0, 8, 16)]
++    public void SharedKvHeadRangesStayInOneWave(int gpuCores, int rows, int splits)
++        => AssertSplits(gpuCores, rows, splits, 16, 1, 512);
++
+     private static void AssertSplits(int gpuCores, int rows, int splits, int hq, int hkv, int d)
+     {
+         Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeConfigSet || Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeHeadsPerGroup is not null

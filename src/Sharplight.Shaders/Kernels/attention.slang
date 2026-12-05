@@ -390,9 +390,13 @@ uint64_t kv_row(uint64_t base, uint j)
 // (rows per lane group and batch), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
 // this many rows split like single-row launches, so every row's result equals that of a launch of its own), DEC_ONE_RANGE_WG
-// (optional: launches of at least this many workgroups per key range run one range per row), DEC_WAVE_WG (optional, see decode_target_wg).
+// (optional: launches of at least this many workgroups per key range run one range per row), DEC_WAVE_WG and DEC_WAVE_ALL (optional, see
+// decode_target_wg).
 #ifndef DEC_FUSED_COMBINE
 #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
+#endif
+#ifndef DEC_WAVE_ALL
+#define DEC_WAVE_ALL 0   // decode: the DEC_WAVE_WG target at every row count (see decode_target_wg)
 #endif
 #if defined(KERNEL_DECODE) || defined(KERNEL_DECODE_COMBINE) || defined(KERNEL_FA_MQA)
 #ifndef DEC_GROUPS
@@ -401,11 +405,12 @@ uint64_t kv_row(uint64_t base, uint j)
 #define DEC_PS (DV + 4)                        // floats per partial: acc[DV], m, l, padding (16-byte rows)
 
 // Workgroups the split count of a launch of T rows (after the DEC_INVARIANT_ROWS mapping) aims for: DEC_WAVE_WG (optional: one wave of
-// resident workgroups, Metal's single decode form, #1478) while the launch's rows fit in it, DEC_TARGET_WG otherwise.
+// resident workgroups, Metal's single decode form, #1478) while the launch's rows fit in it, or at every row count with DEC_WAVE_ALL
+// (workgroups sharing a KV head, #1556: one range per row beyond the wave), DEC_TARGET_WG otherwise.
 uint decode_target_wg(uint T)
 {
 #ifdef DEC_WAVE_WG
-    if (T * DEC_GROUPS <= uint(DEC_WAVE_WG))
+    if (T * DEC_GROUPS <= uint(DEC_WAVE_WG) || DEC_WAVE_ALL)
     {
         return uint(DEC_WAVE_WG);
     }
