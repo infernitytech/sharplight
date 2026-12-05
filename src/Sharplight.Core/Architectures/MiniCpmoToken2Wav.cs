@@ -726,7 +726,10 @@ internal sealed partial class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVo
         }
 
         const int hidden = MiniCpmoToken2WavGraphs.Hidden;
-        var encoder = _encoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EncoderRole, null, null, cancellationToken: cancellationToken);
+        // A stream with device caches runs the encoder over the device conformer caches (#1583).
+        var encoder = stream.DeviceFlow
+            ? _stateEncoder ?? throw new InvalidOperationException("The device encoder is not compiled.")
+            : _encoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EncoderRole, null, null, cancellationToken: cancellationToken);
         int prompt = stream.ConformerTokens;
         var padded = new int[count + _lookahead];
         tokens.CopyTo(padded, 0);
@@ -743,14 +746,21 @@ internal sealed partial class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVo
         encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LookaheadCacheInput), stream.LookaheadCache);
         encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.UpsampleCacheInput), stream.UpsampleCache);
         encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.SpeakerInput), stream.Speaker);
-        for (int i = 0; i < _layers + _upLayers; i++)
-        {
-            encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LayerCacheInput(i)), stream.LayerCaches[i]);
-        }
-
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = count;
         run.Symbols[MiniCpmoToken2WavGraphs.PromptSymbol] = prompt;
+        if (stream.DeviceFlow)
+        {
+            SetDeviceConformer(encoder, stream, count, last, run);
+        }
+        else
+        {
+            for (int i = 0; i < _layers + _upLayers; i++)
+            {
+                encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LayerCacheInput(i)), stream.LayerCaches[i]);
+            }
+        }
+
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         encoder.Run(run);
         var mu = new float[2 * count * MiniCpmoToken2WavGraphs.MelBins];
@@ -763,11 +773,15 @@ internal sealed partial class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVo
             var upsample = new float[4 * hidden];
             encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.LookaheadCacheOutput, lookahead);
             encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.UpsampleCacheOutput, upsample);
-            var layers = new float[_layers + _upLayers][];
-            for (int i = 0; i < layers.Length; i++)
+            float[][]? layers = null;
+            if (!stream.DeviceFlow)
             {
-                layers[i] = new float[(i < _layers ? count : 2 * count) * MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim];
-                encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.LayerCacheOutput(i), layers[i]);
+                layers = new float[_layers + _upLayers][];
+                for (int i = 0; i < layers.Length; i++)
+                {
+                    layers[i] = new float[(i < _layers ? count : 2 * count) * MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim];
+                    encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.LayerCacheOutput(i), layers[i]);
+                }
             }
 
             stream.AppendConformer(count, lookahead, upsample, layers);
