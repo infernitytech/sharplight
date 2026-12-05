@@ -21,7 +21,7 @@ public class LatencyBoundStepTests
         PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
     };
 
-    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target)
+    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target, bool tiles = false)
     {
         var d = new FakeBatchDecoder(8, contextLength: LongContext, maxBatchTokens: 512)
         {
@@ -31,7 +31,7 @@ public class LatencyBoundStepTests
         d.Script("a", loop: true);
         var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions
         {
-            MinBatchTokens = 0, BatchTokensGranule = 32, TileAwarePrompts = false, PricedPromptChunks = false,
+            MinBatchTokens = 0, BatchTokensGranule = 32, TileAwarePrompts = tiles, PricedPromptChunks = false,
             StepCost = new StepCostModel(fixedMs: 2, perRowMs: 0.05, copyMs: 0, frozen: true),
             MaxInterTokenLatency = target,
         });
@@ -47,15 +47,17 @@ public class LatencyBoundStepTests
     /// <summary>
     /// Two sequences decode while a 300-row prompt arrives. Unbounded, it rides one step of all its rows (17 ms). With an 8 ms target the
     /// prices allow 120 rows, rounded down to 96 (three 32-row tiles); with a 1 ms target (below the decode-only step) the steps still carry
-    /// the decode rows and 16 prompt rows, so the prompt progresses. Every bounded step keeps the running sequences decoding.
+    /// the decode rows and 16 prompt rows, so the prompt progresses. Every bounded step keeps the running sequences decoding. With the token-tile
+    /// prices on (the server default) the bound is the same: it prices steps on <see cref="PromptRowCost"/>, not on the tile fit (#1555).
     /// </summary>
     [Theory]
     [InlineData(0)]
     [InlineData(8)]
     [InlineData(1)]
-    public async Task PromptStepsWhileOthersDecode_StayWithinTheTarget(int targetMs)
+    [InlineData(8, true)]
+    public async Task PromptStepsWhileOthersDecode_StayWithinTheTarget(int targetMs, bool tiles = false)
     {
-        var (d, e) = Create(targetMs > 0 ? TimeSpan.FromMilliseconds(targetMs) : null);
+        var (d, e) = Create(targetMs > 0 ? TimeSpan.FromMilliseconds(targetMs) : null, tiles);
         using (e)
         {
             using var cts = new CancellationTokenSource();

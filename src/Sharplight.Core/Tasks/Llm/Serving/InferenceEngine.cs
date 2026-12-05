@@ -104,6 +104,8 @@ public sealed class InferenceEngine : IDisposable
     private bool _smallChunks;
     /// <summary>Whether <see cref="LatencyBound"/> cut the current step's budget (for the trace).</summary>
     private bool _latencyBound;
+    /// <summary>The predicted milliseconds of the step <see cref="LatencyBound"/> cut (for the trace).</summary>
+    private double _latencyPredictedMs;
     /// <summary>Prompt rows a step bounded by <see cref="EngineOptions.MaxInterTokenLatency"/> may always carry beside its decode rows.</summary>
     private const int LatencyFloorPromptRows = 16;
     private long _loadTimestamp;
@@ -160,6 +162,8 @@ public sealed class InferenceEngine : IDisposable
     // What steps and state copies cost, learnt from the steps run (prices the prefix cache's waits, recomputations and snapshots).
     private readonly StepCostModel _cost;
     private readonly TileStepCost? _tiles;
+    /// <summary>Step prices by decode and prompt rows for <see cref="LatencyBound"/> (#1555).</summary>
+    private readonly PromptRowCost _rowCost = new();
     /// <summary>Whether padding a step to a shape bucket pays (<see cref="EngineOptions.PricedStepShapes"/>), or null.</summary>
     private readonly StepShapePrice? _shapePrice;
     /// <summary>The admission policy at KV saturation (<see cref="EngineOptions.KvAdmission"/>, or the process override).</summary>
@@ -2429,7 +2433,7 @@ public sealed class InferenceEngine : IDisposable
         }
 
         double ms = target.TotalMilliseconds;
-        if (decodeRows == 0 || PredictedStepMs(tokens) <= ms)
+        if (decodeRows == 0 || PredictedStepMs(decodeRows, tokens) <= ms)
         {
             return tokens;
         }
@@ -2440,7 +2444,7 @@ public sealed class InferenceEngine : IDisposable
         while (lo < hi)
         {
             int mid = lo + (hi - lo + 1) / 2;
-            if (PredictedStepMs(mid) <= ms)
+            if (PredictedStepMs(decodeRows, mid) <= ms)
             {
                 lo = mid;
             }
@@ -2458,17 +2462,19 @@ public sealed class InferenceEngine : IDisposable
         }
 
         _latencyBound = lo < tokens;
+        _latencyPredictedMs = PredictedStepMs(decodeRows, lo);
         return lo;
     }
 
     /// <summary>
-    /// Predicted milliseconds of a step of <paramref name="rows"/> rows on this engine's measured prices: the step cost fit, or where the
-    /// token-tile fit of prompt-bearing steps is established and predicts more, that one (a prompt-sized step pays whole tiles).
+    /// Predicted milliseconds of a step of <paramref name="rows"/> rows, <paramref name="decodeRows"/> of them decode rows, on this engine's
+    /// measured prices: the decode-only step of those rows plus what the prompt rows added on the prompt-bearing steps seen
+    /// (<see cref="PromptRowCost"/>), else (too few such steps yet) the step cost fit. Not the token-tile fit (#1555): it is fitted on steps of
+    /// at least one tile only, so under a tight bound it kept the price of the first large steps and over-predicted the small ones 2.3x.
     /// </summary>
-    private double PredictedStepMs(int rows)
+    private double PredictedStepMs(int decodeRows, int rows)
     {
-        double ms = _cost.StepMs(rows);
-        return _tiles is { Fitted: true } tiles ? Math.Max(ms, tiles.PromptStepMs(rows)) : ms;
+        return _rowCost.StepMs(decodeRows, Math.Max(0, rows - decodeRows)) ?? _cost.StepMs(rows);
     }
 
     /// <summary>The adaptive token budget of the next step, before <see cref="LatencyBound"/>.</summary>
@@ -2613,6 +2619,16 @@ public sealed class InferenceEngine : IDisposable
             }
         }
 
+        if (_opt.MaxInterTokenLatency is not null)
+        {
+            // The first run of a bucketed step shape (its recording) is no price of its rows; without buckets most prompt steps are new
+            // shapes, so their time counts as it is.
+            var multi = _decoder as MultiSequenceDecoder;
+            bool recorded = multi is { BucketsStepShapes: true } && multi.LastStepPhases.Segments.Recorded;
+            var (decodeRows, promptRows, _) = ProfileRows();
+            _rowCost.Observe(decodeRows, promptRows > 0 ? promptRows + (multi?.LastPadRows ?? 0) : 0, elapsed.TotalMilliseconds, recorded);
+        }
+
         _cost.Observe(stepTokens - budget.Tokens, elapsed.TotalMilliseconds);
         if (_shapePrice is not null && _decoder is MultiSequenceDecoder stepped)
         {
@@ -2716,7 +2732,7 @@ public sealed class InferenceEngine : IDisposable
 
         if (_latencyBound)
         {
-            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" itl-bound (predicted {PredictedStepMs(rows):F2} ms)");
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" itl-bound (predicted {_latencyPredictedMs:F2} ms)");
         }
 
         Console.Error.WriteLine($"[sched] {elapsed.TotalMilliseconds,7:F2} ms rows {rows,5} decode {decode,3} active {_active.Count,3}{sb}");
