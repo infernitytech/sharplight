@@ -1185,6 +1185,14 @@ internal static class DiagnosticSwitches
     public static bool AttentionSplitOutput { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_OUT");
 
     /// <summary>
+    /// True (default): the single-product split-f16 GEMM (fast matrix precision) on block-scaled x (<c>X_BLOCKS</c>) runs on one
+    /// reference scale per row and rescales the staged x tiles by their blocks' scales (<c>XB_ROW_REF</c> in matmul.slang, #1719)
+    /// instead of adding every 32-value block's products to the accumulators times the rows' block scales;
+    /// <c>SHARPLIGHT_XBLOCKS_ROW_REF=0</c> keeps the per-block accumulation of #835.
+    /// </summary>
+    public static bool BlockScaledRowReference { get; } = IsNotZero("SHARPLIGHT_XBLOCKS_ROW_REF");
+
+    /// <summary>
     /// True (default): bidirectional attention on <c>fe</c>'s register softmax whose output only a static quantization
     /// <c>Clip(Round(o / s))</c> reads, whose int8 codes the o projection's int8 GEMM reads (QDQ encoders), writes those codes as the GEMM's
     /// integer q8_1 rows from its epilogue (<c>O_Q8</c>, #1715) instead of f32 rows and a <c>fused[Div,Round,Clip]</c> launch per layer;
