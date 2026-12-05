@@ -25,6 +25,10 @@
 // start at byte H_XRS of x (common.slang, f16_range_scale); the store multiplies each row's products by the inverse of its scale
 // (before the bias; exact: a power of two), as the unscale launch (and the Add) would.
 //
+// H_EPI1 (single matrix, #1691): the store applies the generated elementwise group H_EPI1(v, t, n) (the lowering's source, after H_XRS;
+// bias + GELU of an encoder's up projection, bias + residual of its down projection) reading H_EPI_ARGS (0-3) f32 tensors e0 .. e2
+// (each a scalar, a row over the outputs or rows of the output's shape; the source indexes them with t and n).
+//
 // Y16_MIN (#1301; prompt tiles, not with DUAL or H_RES): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest
 // even, after H_XRS and H_BIAS) in the first half of its bytes, element (t, c) as 16-bit word t N + c (Y_STRIDE == N; MULTI: the
 // member's width), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs; gemm_fp8_native.cu's Y16_MIN). 0: never,
@@ -70,7 +74,7 @@
 // past a matrix's end are filled with zeros, and their outputs are never stored.
 //
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_RES, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// MULTI_O2, H_BIAS, H_RES, H_EPI1, H_EPI_ARGS, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -83,6 +87,9 @@
 #endif
 #ifndef H_RES
 #define H_RES 0
+#endif
+#ifndef H_EPI_ARGS
+#define H_EPI_ARGS 0
 #endif
 #ifndef H_PARTIAL
 #define H_PARTIAL 1
@@ -138,6 +145,9 @@
 #endif
 #if H_RES && (DUAL || MULTI || H_BIAS)
 #error "gemm_f16_native: H_RES is for single matrices without a bias"
+#endif
+#if defined(H_EPI1) && (DUAL || MULTI || H_BIAS || H_RES || H_Y16)
+#error "gemm_f16_native: H_EPI1 is for single matrices without a bias, residual or bf16 store"
 #endif
 #if H_CFG == 0
 #define H_BM 128
@@ -208,6 +218,15 @@ struct HParams
 #endif
 #if H_RES
     const float* res;
+#endif
+#if H_EPI_ARGS > 0
+    const float* e0;
+#endif
+#if H_EPI_ARGS > 1
+    const float* e1;
+#endif
+#if H_EPI_ARGS > 2
+    const float* e2;
 #endif
 #if MULTI
     const unsigned char* w_1;
@@ -1072,6 +1091,10 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #if H_RES
                     v0 = __fadd_rn(rv[h][j].x, v0);
                     v1 = __fadd_rn(rv[h][j].y, v1);
+#endif
+#ifdef H_EPI1
+                    v0 = H_EPI1(v0, t, n);
+                    v1 = H_EPI1(v1, t, n + 1);
 #endif
 #endif
                     h_st2(yr + n, v0, v1, live && n + 1 < m.rows);

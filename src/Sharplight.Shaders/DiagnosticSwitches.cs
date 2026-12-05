@@ -192,6 +192,11 @@ namespace Sharplight.Shaders;
 /// gemm_cm2, bit 1 expert-grouped skinny GEMM; default 3, 0: two launches and the group's).</item>
 /// <item><c>SHARPLIGHT_SPLITK_EPILOGUE=0</c>: run a matmul's bias / residual group as its own launch instead of in the split-K
 /// reduction of the f16 tensor-core GEMM.</item>
+/// <item><c>SHARPLIGHT_NATIVE_GEMM_EPILOGUE=0</c>: keep f16-weight matmuls with a folded group off the hand-written f16 GEMM (#1691).</item>
+/// <item><c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>: fold no elementwise group into f16 / bf16 weight matmuls (#1691).</item>
+/// <item><c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>: the many-tile K split rule ignores the reduction (#1691).</item>
+/// <item><c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: whole tiles before a part-filled one that still take the part-tile K split (default 2, #1691).</item>
+/// <item><c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>: keep a weight matmul's static leading axes as leads of rows instead of one row axis (#1691).</item>
 /// <item><c>SHARPLIGHT_FP8_SHORT_TILES=1</c>: the fp8 GEMM takes 64-row tiles at 129-192 and 257-320 rows (opt-in).</item>
 /// <item><c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: the int8 / fp8 GEMMs take 64-row tiles exactly up to n rows.</item>
 /// <item><c>SHARPLIGHT_CONV_NO_MATRIX=1</c>: run convolutions on the SIMT conv_gemm instead of the cooperative-matrix conv_cm.</item>
@@ -1605,6 +1610,12 @@ internal static class DiagnosticSwitches
     public static bool SplitKReduceEpilogue { get; } = IsNotZero("SHARPLIGHT_SPLITK_EPILOGUE");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>) keeps a 16-bit-weight matmul's static leading axes ([B, T, K] of a fixed-batch encoder)
+    /// as B leads of T rows instead of one [B·T, K] row axis (#1691), so the hand-written f16 GEMM (one row per lead) does not serve them.
+    /// </summary>
+    public static bool FlattenStaticMatMulRows { get; } = IsNotZero("SHARPLIGHT_FLAT_MATMUL_ROWS");
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_SKINNY_EPILOGUE=0</c>) keeps the elementwise group after a skinny GEMM (2-16 rows: a projection's bias,
     /// a residual add) as its own launch instead of applying it in the skinny GEMM's store.
     /// </summary>
@@ -2029,6 +2040,30 @@ internal static class DiagnosticSwitches
     /// hand-written f16 GEMM with the bias in its store.
     /// </summary>
     public static bool NativeGemmBias { get; } = IsNotZero("SHARPLIGHT_NATIVE_GEMM_BIAS");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_GEMM_EPILOGUE=0</c>) keeps f16-weight matmuls with a folded elementwise group (bias + GELU, bias + residual)
+    /// on the generated GEMMs instead of the hand-written f16 GEMM with the group in its store (<c>H_EPI1</c>, #1691).
+    /// </summary>
+    public static bool NativeGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_GEMM_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>) folds no elementwise group into f16 / bf16 weight matmuls (as before #1691): the
+    /// group runs as its own launch after the product.
+    /// </summary>
+    public static bool HalfWeightEpilogues { get; } = IsNotZero("SHARPLIGHT_HALF_WEIGHT_EPILOGUES");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>): the many-tile K split rule ignores its reduction's cost (as before #1691), so short-K
+    /// products of many tiles split K in two where the half waves save 10 %.
+    /// </summary>
+    public static bool SplitReduceCost { get; } = IsNotZero("SHARPLIGHT_SPLIT_REDUCE_COST");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: most whole 128-row gemm_cm2 tiles before a part-filled last one for which the K split assumes the
+    /// deeper part-tile wave (#791; default 2, #1691); a large n restores the earlier rule (any number).
+    /// </summary>
+    public static long? PartTileMaxWholeTiles { get; } = ReadLong("SHARPLIGHT_PART_TILE_MAX_WHOLE");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_RESIDUAL_GEMM=0</c>) keeps the residual add of a fused <c>[Add]+RmsNorm</c> in the norm's launch instead of the
