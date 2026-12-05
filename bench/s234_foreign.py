@@ -1,7 +1,7 @@
 # usage: foreign.py <pmon file>: the summed sm% of all processes other than the measured engine, averaged over the seconds in
 # which the engine itself uses >= 30 % (all seconds when it never does); prints mean, max, seconds
 import sys
-eng = ('sharplight', 'VLLM', 'vllm', 'python')
+eng = ('sharplight', 'VLLM', 'vllm', 'python', 'llama-server')
 def isz(name): return any(name.startswith(e) for e in eng) and not name.startswith('sharplight-s')
 secs = []; cur = {}; seen = set()
 for l in open(sys.argv[1]):

@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
@@ -126,7 +127,7 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// True when the gemm_cm2 launches of batch-invariant plan <paramref name="p"/> on <paramref name="tileRows"/>-row token tiles with
+    /// True when the gemm_cm2 launches of batch-invariant plan <paramref name="p"/> (plain plans: where <see cref="PlainDeepK"/>) on <paramref name="tileRows"/>-row token tiles with
     /// <paramref name="split"/> K slices (1: unsplit; the split-K launch, not the in-workgroup slices) stage K blocks of <see cref="DeepBlockK"/>
     /// values with the unconditional prefetch (#1639). Those launches serve decode batches of wide products (the output head, which does not
     /// split) and of long K slices, where a step's weight loads (2 units of 16 values per thread at the 64-value block, one block in flight)
@@ -142,9 +143,20 @@ internal sealed partial class GraphLowerer
     /// <c>SHARPLIGHT_BATCH_INVARIANT_DEEP_K=0</c> keeps 64-value blocks.
     /// </summary>
     private bool InvariantDeepK(MatMulPlan p, int tileRows, int split)
-        => p.BatchInvariant && DiagnosticSwitches.BatchInvariantDeepK && DiagnosticSwitches.GemmBlockK == 64 && tileRows <= 64 && !p.SplitHalf
+        => (p.BatchInvariant ? DiagnosticSwitches.BatchInvariantDeepK : PlainDeepK) && DiagnosticSwitches.GemmBlockK == 64 && tileRows <= 64 && !p.SplitHalf
            && !p.WorkgroupMatrix && !p.TensorOpsSplit && p.K % (DeepBlockK * split) == 0 && p.K / split >= DeepBlockKMinValues
            && Grid.Div(p.N, Gemm2Columns(tileRows)) * split >= DeepBlockKMinWaves * GemmWaveTiles;
+
+    /// <summary>
+    /// True when plain (not batch-invariant) compiles take <see cref="InvariantDeepK"/>'s 128-value K blocks too (#1657): CUDA on Ada
+    /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, compute capability 8.9). There gemm_cm2 serves the 17-32-row decode batches
+    /// of Q8_0 heads and the 17-64-row ones of f16 / bf16 heads on 64-value blocks, weight-stream bound as in #1639 (RTX 4090, single
+    /// products: Q8_0 [4096 → 151936] 1,426-1,444 → 794-811 µs, [4096 → 65536] 614-623 → 340-347, split Q8_0 [4096 → 24576] 207-212 →
+    /// 135-140, bf16 [4096 → 151936] 1,418-1,449 → 1,350-1,414; Qwen3-8B Q8_0 decode steps at 17-32 rows −0.6 to −0.7 ms,
+    /// benchmarks/1657.md). The sums are those of 64-value blocks (the MMAs chain in K order), so outputs do not change. Blackwell and
+    /// Vulkan are not measured and keep 64-value blocks. <c>SHARPLIGHT_GEMM_DEEP_K=0</c> turns it off.
+    /// </summary>
+    private bool PlainDeepK => DiagnosticSwitches.GemmDeepK && _opt.Target == ShaderTarget.Ptx && _opt.Has(DeviceFeatures.NativeGemmInt8Preferred);
 
     /// <summary>Fewest waves of workgroups (<see cref="GemmWaveTiles"/>) a deep-K gemm_cm2 launch has (<see cref="InvariantDeepK"/>).</summary>
     private const long DeepBlockKMinWaves = 2;

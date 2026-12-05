@@ -1,0 +1,3 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 2546 MiB, 42.44 W, 270 MHz, 7001 MHz, 64, P3
+2968, kwin_wayland, 217 MiB
+2577076, chrome

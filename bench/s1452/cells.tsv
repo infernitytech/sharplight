@@ -1,0 +1,31 @@
+# #1452 serving matrix: one line per server run (bench/s1452/run.sh). Columns (tab-separated):
+#   label (<model>-<row>.<config>)   engine (serve.sh)   checkpoint (under MODELS_DIR, the #1292 manifest's files)   extra server args (- = none)
+# Configs: sharplight-<backend> = defaults, sharplight-<backend>-itl20 = --max-itl-ms 20, vllm = defaults (no prefix cache, as #1021),
+# llama-<backend> = llama-server b12948 with --parallel 64; llama-cuda-nocache adds --cache-ram 0 (its default 8 GiB host prompt cache
+# thrashes on this hybrid model: ~1 GiB state per request evicted for every new one). llama-vulkan: its Vulkan build asserts
+# (GGML_ASSERT tensor not allocated) at the first request with 64 x 9216 = 589,824 KV tokens; 294,912 tokens in one unified pool serve
+# every phase (64 x ~1.3K, 16 x ~8.3K).
+e4b-fp8.sharplight-cuda	sharplight-cuda	gemma-4-E4B-it-FP8-dynamic	-
+e4b-fp8.sharplight-cuda-itl20	sharplight-cuda	gemma-4-E4B-it-FP8-dynamic	--max-itl-ms 20
+e4b-fp8.vllm	vllm	gemma-4-E4B-it-FP8-dynamic	-
+e4b-nvfp4.sharplight-cuda	sharplight-cuda	gemma-4-E4B-it-NVFP4	-
+e4b-nvfp4.sharplight-cuda-itl20	sharplight-cuda	gemma-4-E4B-it-NVFP4	--max-itl-ms 20
+e4b-nvfp4.vllm	vllm	gemma-4-E4B-it-NVFP4	-
+e4b-w4a16.sharplight-cuda	sharplight-cuda	gemma-4-E4B-it-qat-w4a16-ct	-
+e4b-w4a16.sharplight-cuda-itl20	sharplight-cuda	gemma-4-E4B-it-qat-w4a16-ct	--max-itl-ms 20
+e4b-w4a16.vllm	vllm	gemma-4-E4B-it-qat-w4a16-ct	-
+qwen27b-fp8.sharplight-cuda	sharplight-cuda	Qwen3.8-27B-FP8	-
+qwen27b-fp8.sharplight-cuda-itl20	sharplight-cuda	Qwen3.8-27B-FP8	--max-itl-ms 20
+qwen27b-fp8.vllm	vllm	Qwen3.8-27B-FP8	-
+qwen27b-nvfp4.sharplight-cuda	sharplight-cuda	Qwen3.8-27B-NVFP4	-
+qwen27b-nvfp4.sharplight-cuda-itl20	sharplight-cuda	Qwen3.8-27B-NVFP4	--max-itl-ms 20
+qwen27b-nvfp4.vllm	vllm	Qwen3.8-27B-NVFP4	-
+qwen27b-w4a16.sharplight-cuda	sharplight-cuda	Qwen3.8-27B-AWQ-INT4	-
+qwen27b-w4a16.sharplight-cuda-itl20	sharplight-cuda	Qwen3.8-27B-AWQ-INT4	--max-itl-ms 20
+qwen27b-w4a16.vllm	vllm	Qwen3.8-27B-AWQ-INT4	-
+qwen27b-q4_k_m.sharplight-cuda	sharplight-cuda	Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf	-
+qwen27b-q4_k_m.sharplight-cuda-itl20	sharplight-cuda	Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf	--max-itl-ms 20
+qwen27b-q4_k_m.llama-cuda	llama-cuda	Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf	-
+qwen27b-q4_k_m.sharplight-vulkan	sharplight-vulkan	Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf	-
+qwen27b-q4_k_m.llama-vulkan	llama-vulkan	Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf	-c 294912 --kv-unified
+qwen27b-q4_k_m.llama-cuda-nocache	llama-cuda	Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf	--cache-ram 0

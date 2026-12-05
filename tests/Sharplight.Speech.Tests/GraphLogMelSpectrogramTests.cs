@@ -67,6 +67,62 @@ public sealed class GraphLogMelSpectrogramTests
     }
 
     /// <summary>
+    /// A pass's input written straight from the samples (#1651) equals the whole padded signal cast to f32, value for value: centered
+    /// reflect and constant padding, edge padding, trailing padding, pre-emphasis with and without the reflect edge, recordings shorter
+    /// than the padding, and windows reaching past both ends.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "reflect", 0, 0, 0.0, "none")]
+    [InlineData(true, "reflect", 0, 4000, 0.0, "none")]
+    [InlineData(true, "constant", 0, 0, 0.97, "none")]
+    [InlineData(true, "reflect", 0, 0, 0.97, "reflect")]
+    [InlineData(false, "constant", 0, 0, 0.0, "none")]
+    [InlineData(false, "reflect", 96, 300, 0.97, "reflect")]
+    [InlineData(false, "constant", 96, 0, 0.97, "none")]
+    public void PassInputEqualsTheWholeSignal(bool center, string padMode, int edgePadding, int trailingPadding, double preemphasis, string edge)
+    {
+        (string, object)[] config =
+        [
+            ("type", "log-mel"), ("sampleRate", 16000), ("fftSize", 512), ("hopLength", 160), ("melBins", 8), ("center", center),
+            ("padMode", padMode), ("edgePadding", edgePadding), ("trailingPadding", trailingPadding), ("preemphasis", preemphasis),
+            ("preemphasisEdge", edge),
+        ];
+        var filters = SlaneyMelFilterBank.Create(8, 512, 16000, 0, 8000);
+        var component = new ModelComponent { Role = ModelComponentRoles.FeatureExtractor, Config = ComponentConfig.Of(config) };
+        var bytes = new byte[filters.Length * sizeof(float)];
+        Buffer.BlockCopy(filters, 0, bytes, 0, bytes.Length);
+        var host = new LogMelSpectrogram(component, bytes);
+        var random = new Random(7);
+        foreach (int count in new[] { 0, 1, 2, 3, 100, 257, 5000 })
+        {
+            var samples = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                samples[i] = (float)((random.NextDouble() * 2) - 1);
+            }
+
+            int length = host.PaddedLength(count);
+            var whole = new double[length];
+            host.PadSignal(samples, whole);
+            foreach (long start in new long[] { -300, 0, 1, 255, 256, 1000, length - 50 })
+            {
+                foreach (int size in new[] { 1, 37, 640, 3 * length + 100 })
+                {
+                    var pass = new float[size];
+                    Array.Fill(pass, float.NaN);
+                    host.PadSignal(samples, start, pass);
+                    for (int j = 0; j < size; j++)
+                    {
+                        long p = start + j;
+                        float expected = p >= 0 && p < length ? (float)whole[p] : 0f;
+                        Assert.True(expected.Equals(pass[j]), $"{count} samples, start {start}, size {size}: [{j}] {pass[j]} vs {expected}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// The default <see cref="AudioFeatureExtraction.Auto"/> takes the graph when the first device is a CUDA (#817) or Metal (#1170) GPU or
     /// a discrete Vulkan GPU (#1546) and the host otherwise (the CPU, integrated and software Vulkan GPUs).
     /// </summary>

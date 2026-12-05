@@ -74,6 +74,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `bench/results/s375/engine.sh` + `compare.py` check token parity. Batched GPU output differs from serial at near ties (other GEMM shapes),
   so compare runs under the same batching (#375, §195).
 
+- Scheduler thread under CPU contention (#1653, benchmarks/1653.md): per-step work on the scheduler thread must not fork-join over the
+  thread pool when the work is small. A `Parallel.For` waits for its slowest worker, and on a host whose CPUs other processes keep busy
+  that costs a time slice (3-6 ms) per step. Device-sampled steps commit serially (`ProcessResults`, `HostSampledInputs`). Waits for the
+  GPU must not spin through a whole step: `CudaSegment.SleepWhileRunning` sleeps until ~2 ms before the predicted end
+  (`SHARPLIGHT_CUDA_SLEEP_WAIT`). A controlled A/B runs on a pinned CPU set with busy loops: `bench/s1653_cpuload.sh`, `bench/s1653_idle.py`.
 - Load-time and connection work must not block thread-pool threads (#386: cold compiles grew a server's pool to 160 threads, 4-5 s
   waits for every awaited continuation): blocking bodies go on `LoadThreads.ForEachAsync` / dedicated threads, short parallel loops of a
   load take `LoadThreads.Options` (bounded dedicated scheduler), timed reads use `TimedReceive`, never `Task.Run(blocking).WaitAsync`.
@@ -110,3 +115,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`MultiSequenceDecoder.BucketsStepShapes`), counts pad rows as prompt rows, caps host stalls at 1.25x a tile count's price, measures the
   small chunks on their own tile count (a few probe steps) before refusing them and has hysteresis; judge it per round with
   `bench/results/s290/regimes.py` (chunk regime and host stalls from step profiles), not by one server's ITL.
+- Serving matrix (#1452): `bench/s1452/` (README) runs Sharplight / vLLM / llama-server at 1-64 streams (closed loop, Poisson at 70 % of
+  capacity, 8K prompts, text check) on the #1292 checkpoints, gated (foreign SM ≤ 6 %, load ≤ 16); `report.py` renders docs/benchmarks/1452.md.
+  A 64-slot server holds ~90 GB of the RTX PRO 6000 for its whole run, so the Vulkan nightly on fedora-blackwell fails with "has no room"
+  when they overlap (#1660) — don't run the matrix during the nightly window. llama-server b12948's default `--cache-ram` thrashes on hybrid
+  models (use `--cache-ram 0` for comparisons); its Vulkan build needs `-c 294912 --kv-unified` for 64 slots on this GPU.

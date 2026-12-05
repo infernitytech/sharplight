@@ -1,0 +1,690 @@
+{
+ "url": "http://127.0.0.1:18452",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 1,
+   "early": 1,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Current: Water and Power in Shaping Modern History\n\nWater, in its myriad forms\u2014as a flowing river, a harnessed dam, or a vast reservoir\u2014is not merely a natural element; it is a"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively help a student solve a homework problem, focusing on guidance rather than simply providing the answer.\n\n---\n\n## The Guiding Framework: From Stuck to"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Cartographer's Whisper\n\nThe Whispering Woods were not a place of gentle shade; they were a cathedral of ancient, brooding life. Towering oaks, their bark fissured like the hide of some forgotten beast"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Perspective: City vs. Village\n\nAs a physician, my perspective is heavily influenced by the **resources, patient demographics, and public health infrastructure** available in each setting. The choice between treating in a city"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " China, where woodblock printing developed centuries before movable type. The earliest forms of printing in China involved carving entire pages onto wooden blocks, which were then inked and pressed onto paper. This technique was labor-intensive and primarily used for reproducing texts"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n**Photosynthesis: Turning Light into Life**\n\nPhotosynthesis is the fundamental process by which green plants, algae, and some bacteria convert light energy into chemical energy (sugars). It is essentially how plants \"eat.\" This process"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 27,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Career Advancement:** In today's globalized world, bilingual or multilingual individuals are highly sought after by employers. Knowing another language can open doors to international job opportunities,"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 26,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[Date]\n\nDear [Friend's Name],\n\nI hope this letter finds you well and in good spirits. I wanted to tell you all about a trip I took recently\u2014a trip to"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 24,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Engine: Water and Power in Shaping Modern History\n\nThe trajectory of human civilization, from the earliest agricultural settlements to the hyper-connected digital age, has been fundamentally dictated by the mastery of energy. Among the"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively help a student with homework problems, focusing on guidance rather than simply providing answers.\n\n---\n\n## Guiding the Student: A Step-by-"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Cartographer's Codex\n\n### Part I: The Edge of the Whispering Woods\n\nElara lived on the very edge of the Whispering Woods, a sprawling, ancient forest that seemed to breathe with the slow"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Comparative Analysis: Cities vs. Villages\n\nAs a physician, my perspective is inherently focused on **public health, disease prevalence, access to care, and environmental factors** that impact patient well-being. The"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " China, with the invention of woodblock printing around the 7th century. This early form of printing involved carving images onto blocks of wood, which were then inked and pressed onto paper. While this was a manual process, it allowed for"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n**Photosynthesis is the process used by plants, algae, and some bacteria to convert light energy into chemical energy (sugars).**\n\nHere is a breakdown of the process:\n\n1. **Ingredients:** Plants take in carbon"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Cognitive Benefits:** Learning a new language forces your brain to adapt and process information in new ways. Studies show that bilingualism can improve problem-solving skills, enhance"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[Date]\n\nDearest [Friend's Name],\n\nHow are you doing? I hope this letter finds you well and that things are going smoothly on your end. I\u2019ve been meaning"
+    }
+   ]
+  },
+  {
+   "requests": 64,
+   "identical": 1,
+   "early": 6,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Current: Water and Power in Shaping Modern History\n\nWater, in its myriad forms\u2014as a flowing river, a harnessed dam, or a vast reservoir\u2014is arguably the most fundamental resource shaping the trajectory of"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively help a student solve a homework problem, moving from initial assessment to guided resolution.\n\n---\n\n## The Teacher's Guide to Homework Support\n\nThe"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Cartographer's Whisper\n\nThe forest of Oakhaven was a cathedral built of ancient wood and perpetual twilight. Sunlight, when it managed to pierce the dense canopy of towering oaks and moss-draped hemlocks"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 23,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Comparative Analysis: Cities vs. Villages\n\nAs a medical professional, my perspective is heavily influenced by the availability of resources, the prevalence of specific diseases, and the infrastructure supporting patient care. The differences between urban"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " China, where woodblock printing developed centuries before movable type. The earliest forms of printing in China involved carving images onto wooden blocks, which were then inked and pressed onto paper. This method was labor-intensive but allowed for the reproduction of images"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n**Photosynthesis: Turning Light into Life**\n\nPhotosynthesis is the vital process by which plants, algae, and some bacteria convert light energy (usually from the sun) into chemical energy (sugars). This process sustains almost all"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Cognitive Enhancement:** Learning a new language forces your brain to build new neural pathways. Studies show that bilingualism can improve problem-solving skills, enhance memory, and"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[City, Postal Code]\n[Date]\n\nDearest [Friend's Name],\n\nHow are you doing? I hope this letter finds you well and that things are going smoothly on your"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 21,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Engine: Water and Power in Shaping Modern History\n\nThe trajectory of human civilization is inextricably linked to the mastery of fundamental forces. Among these, the harnessing of water and the generation of power stand as monumental achievements"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively help a student solve a homework problem, focusing on guidance rather than simply providing the answer.\n\n---\n\n### Phase 1: Understanding the Struggle ("
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 6,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Chronicle of Whispering Leaves\n\nThe forest of Oakhaven was a sprawling, ancient entity, a cathedral built of moss and shadow. Its trees, towering oaks and gnarled beeches, reached up like supplic"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Perspective: City vs. Village\n\nAs a physician, my perspective is heavily influenced by the **prevalence, accessibility, and nature of health issues** in different environments. The infrastructure, lifestyle, and environmental"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " China, with the invention of woodblock printing. This early form of printing allowed for the reproduction of images and text on paper, a significant step in the history of communication.\n\nThe technology then evolved in Korea with the development of metal movable"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 40,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n**Photosynthesis is the process used by plants, algae, and some bacteria to convert light energy into chemical energy (sugars).**\n\nHere is a breakdown of the process:\n\n1. **Inputs:** Plants take in three"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Career Advancement:** Knowing another language can significantly boost your career prospects. In today's globalized economy, many companies seek employees who can communicate with international clients, partners"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[Date]\n\nDearest [Friend's Name],\n\nHow are you doing? I hope this letter finds you well and happy. I wanted to tell you all about a trip I just took"
+    },
+    {
+     "i": 16,
+     "prompt": 0,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Engine: Water and Power in Shaping Modern History\n\nWater, in its myriad forms\u2014as a flowing river, a harnessed hydroelectric dam, or the steam powering an industrial engine\u2014is arguably the most fundamental resource"
+    },
+    {
+     "i": 17,
+     "prompt": 1,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively guide a student through a homework problem, focusing on scaffolding and metacognition.\n\n---\n\n## The Teacher's Guide: Guiding Students Through"
+    },
+    {
+     "i": 18,
+     "prompt": 2,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Cartographer's Whisper\n\nThe forest of Oakhaven was a cathedral built of ancient, moss-draped wood. Sunlight, when it managed to pierce the dense canopy, fell in fractured, ethereal shafts,"
+    },
+    {
+     "i": 19,
+     "prompt": 3,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Comparative Analysis: Cities vs. Villages\n\nAs a physician, my perspective is rooted in patient care, resource availability, and public health outcomes. The environment\u2014whether a dense urban center or a dispersed rural community"
+    },
+    {
+     "i": 20,
+     "prompt": 4,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " China, where woodblock printing developed centuries before movable type. Early Chinese printing utilized woodblocks carved with characters, which were inked and pressed onto paper. This method was labor-intensive, requiring the carving of an entire page for each print."
+    },
+    {
+     "i": 21,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nPhotosynthesis is the process used by plants, algae, and some bacteria to convert light energy, usually from the sun, into chemical energy. This chemical energy is stored in glucose, a type of sugar.\n\n**The basic ingredients needed"
+    },
+    {
+     "i": 22,
+     "prompt": 6,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Cognitive Benefits:** Learning a new language challenges your brain, improving memory, problem-solving skills, and multitasking abilities. It can even delay the onset of age-"
+    },
+    {
+     "i": 23,
+     "prompt": 7,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]]\n[Date]\n\nDear [Friend's Name],\n\nI hope this letter finds you well. I wanted to tell you all about an incredible trip I just took\u2014a trip to the mountains"
+    },
+    {
+     "i": 24,
+     "prompt": 0,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Engine: Water and Power in Shaping Modern History\n\nWater, in its myriad forms\u2014as a flowing river, a harnessed dam, or a vaporized turbine\u2014is arguably the most fundamental resource shaping the trajectory"
+    },
+    {
+     "i": 25,
+     "prompt": 1,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively guide a student through a homework problem, focusing on scaffolding and metacognition.\n\n---\n\n## The Teacher's Guide: Guiding a Student"
+    },
+    {
+     "i": 26,
+     "prompt": 2,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Cartographer's Whisper\n\n**Part I: The Edge of the Whispering Woods**\n\nElara lived on the frayed edge of the world, a place where the manicured lawns of the village of Oakh"
+    },
+    {
+     "i": 27,
+     "prompt": 3,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Comparative Analysis: Cities vs. Villages\n\nAs a physician, my perspective is rooted in public health, disease prevalence, access to care, and the overall health determinants of the population. The differences between urban ("
+    },
+    {
+     "i": 28,
+     "prompt": 4,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " China, with the invention of woodblock printing around the 7th century. This early form of printing involved carving images onto wooden blocks and pressing paper onto them. While this was a laborious process, it allowed for the reproduction of texts and"
+    },
+    {
+     "i": 29,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nPhotosynthesis is the process used by plants, algae, and some bacteria to convert light energy into chemical energy. This process is essentially how these organisms create their own food.\n\n**The basic ingredients needed are:**\n1. **Carbon"
+    },
+    {
+     "i": 30,
+     "prompt": 6,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Cognitive Benefits:** Learning a new language forces your brain to build new pathways, improving memory, problem-solving skills, and multitasking abilities. Studies show bilingualism can"
+    },
+    {
+     "i": 31,
+     "prompt": 7,
+     "same_words": 26,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[Date]\n\nDear [Friend's Name],\n\nI hope this letter finds you well and that you\u2019re having a wonderful start to the season. I wanted to write to you immediately because"
+    },
+    {
+     "i": 32,
+     "prompt": 0,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Current: Water and Power in Shaping Modern History\n\nWater, in its myriad forms\u2014as a flowing river, a harnessed dam, or a vast reservoir\u2014has always been a fundamental force in human civilization."
+    },
+    {
+     "i": 33,
+     "prompt": 1,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide for a teacher to effectively help a student with homework problems, focusing on guidance rather than simply providing answers.\n\n---\n\n### Guiding Principles Before Starting\n\nBefore diving into the problem"
+    },
+    {
+     "i": 34,
+     "prompt": 2,
+     "same_words": 6,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Chronicle of Whispering Leaves\n\nThe forest surrounding Oakhaven was not merely a collection of trees; it was a living entity, a cathedral of emerald and shadow. Ancient oaks, their bark furrowed like the hide"
+    },
+    {
+     "i": 35,
+     "prompt": 3,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n### Doctor's Perspective: City vs. Village\n\nAs a physician, my perspective is rooted in patient care, resource availability, and public health outcomes. The environment\u2014whether a dense urban center or a quiet rural community\u2014"
+    },
+    {
+     "i": 36,
+     "prompt": 4,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " China, where woodblock printing developed centuries before Gutenberg's invention. However, the movable type printing press, which is the direct ancestor of the modern printing press, originated in China and Korea. The invention of movable type in China was a"
+    },
+    {
+     "i": 37,
+     "prompt": 5,
+     "same_words": 48,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n**Photosynthesis is the process used by plants, algae, and some bacteria to convert light energy into chemical energy (sugars).**\n\nHere is a breakdown of the process:\n\n1. **Ingredients:** Plants take in carbon"
+    },
+    {
+     "i": 38,
+     "prompt": 6,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Cognitive Benefits:** Learning a new language is excellent for your brain. It improves problem-solving skills, enhances memory, and can even delay the onset of age-"
+    },
+    {
+     "i": 39,
+     "prompt": 7,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[City, Postal Code]\n[Date]\n\nDearest [Friend's Name],\n\nHow are you doing? I hope this letter finds you well and that things are going smoothly on your"
+    },
+    {
+     "i": 40,
+     "prompt": 0,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Architects: Water and Power in Shaping Modern History\n\nWater and power, in their myriad forms\u2014from the gentle flow of a river to the explosive force of a nuclear reactor\u2014are not merely resources; they"
+    },
+    {
+     "i": 41,
+     "prompt": 1,
+     "same_words": 25,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively guide a student through a homework problem, moving from initial confusion to independent problem-solving.\n\n---\n\n## The Guiding Framework: From Confusion to"
+    },
+    {
+     "i": 42,
+     "prompt": 2,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Cartographer's Whisper\n\nElara lived on the frayed edge of the Whispering Woods, a place where the mundane world seemed to fray into something ancient and untamed. Her home was a small, moss-"
+    },
+    {
+     "i": 43,
+     "prompt": 3,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Comparative Analysis: City vs. Village\n\nAs a medical professional, my perspective is heavily focused on **healthcare access, disease prevalence, environmental health, and patient outcomes.** The differences between urban (city) and"
+    },
+    {
+     "i": 44,
+     "prompt": 4,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " China, where woodblock printing developed centuries before Gutenberg's invention. However, the movable type printing press, which revolutionized printing, originated in China and Korea. The introduction of movable type printing in China was a significant step, but the technology"
+    },
+    {
+     "i": 45,
+     "prompt": 5,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n**Photosynthesis: Turning Light into Life**\n\nPhotosynthesis is the vital process by which green plants, algae, and some bacteria convert light energy into chemical energy (sugars). This process is the foundation of almost all life on"
+    },
+    {
+     "i": 46,
+     "prompt": 6,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Career Advancement:** Knowing another language can significantly boost your career prospects. In an increasingly globalized job market, bilingual or multilingual employees are highly sought after by companies operating internationally"
+    },
+    {
+     "i": 47,
+     "prompt": 7,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[Date]\n\nDearest [Friend's Name],\n\nHow are you doing? I hope this letter finds you well and that things are going smoothly on your end. I\u2019ve been meaning"
+    },
+    {
+     "i": 48,
+     "prompt": 0,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Engine: Water and Power in Shaping Modern History\n\nWater and power, in their myriad forms\u2014from the ancient river systems to the colossal turbines of modern energy grids\u2014have served as the fundamental engines driving human"
+    },
+    {
+     "i": 49,
+     "prompt": 1,
+     "same_words": 36,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively guide a student through a homework problem, focusing on scaffolding and metacognition.\n\n---\n\n## The Teacher's Guide: Guiding a Student"
+    },
+    {
+     "i": 50,
+     "prompt": 2,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Cartographer's Whisper\n\nThe edge of the Whispering Woods was a place where the mundane world frayed into something ancient and deeply rooted. It wasn't a forest of neat, manicured trees; it was"
+    },
+    {
+     "i": 51,
+     "prompt": 3,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Comparative Analysis: City vs. Village\n\nAs a medical professional, my perspective is heavily influenced by access to healthcare infrastructure, disease prevalence, and the overall health environment. The differences between a bustling city and a"
+    },
+    {
+     "i": 52,
+     "prompt": 4,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " China, where woodblock printing developed centuries before movable type. Early Chinese printing utilized woodblocks carved with images or text, which were then inked and pressed onto paper. This method was labor-intensive, requiring skilled artisans to carve intricate blocks for"
+    },
+    {
+     "i": 53,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nPhotosynthesis is the process used by plants, algae, and some bacteria to convert light energy into chemical energy. This chemical energy is stored in glucose, a sugar.\n\nThe process generally requires three things:\n1. **Carbon Dioxide"
+    },
+    {
+     "i": 54,
+     "prompt": 6,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Cognitive Enhancement:** Learning a new language forces your brain to build new pathways, improving problem-solving skills, memory, and multitasking abilities. It's essentially a"
+    },
+    {
+     "i": 55,
+     "prompt": 7,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[City, Postal Code]\n[Date]\n\nDearest [Friend's Name],\n\nHow are you doing? I hope this letter finds you well and that things are going smoothly on your"
+    },
+    {
+     "i": 56,
+     "prompt": 0,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Unseen Engine: Water and Power in Shaping Modern History\n\nWater, in its myriad forms\u2014as a flowing river, a harnessed dam, or a vast reservoir\u2014is arguably the most fundamental resource shaping human civilization."
+    },
+    {
+     "i": 57,
+     "prompt": 1,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively assist a student with homework problems, focusing on guidance rather than simply providing answers.\n\n---\n\n## Guiding the Student: A Step-by-"
+    },
+    {
+     "i": 58,
+     "prompt": 2,
+     "same_words": 16,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n## The Cartographer's Whisper\n\nThe forest of Oakhaven was not a place of gentle, sun-dappled ease. It was a cathedral of deep, brooding greens, a place where the air hung thick"
+    },
+    {
+     "i": 59,
+     "prompt": 3,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n---\n\n## Doctor's Comparative Analysis: Cities vs. Villages\n\nAs a physician, my perspective is rooted in public health, disease prevalence, access to care, and the overall environment that influences patient well-being. The differences between"
+    },
+    {
+     "i": 60,
+     "prompt": 4,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": " China, where woodblock printing was developed centuries before the Gutenberg press. However, the movable type printing press, which is the direct ancestor of the modern printing press, originated in China and Korea. The introduction of movable type printing to the West"
+    },
+    {
+     "i": 61,
+     "prompt": 5,
+     "same_words": 0,
+     "identical": false,
+     "flags": [
+      "early:0"
+     ],
+     "text": "\n\nPhotosynthesis is the process used by plants, algae, and some bacteria to convert light energy into chemical energy. This chemical energy is stored in glucose, a type of sugar.\n\nThe process generally requires three main ingredients:\n1."
+    },
+    {
+     "i": 62,
+     "prompt": 6,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " Here are three good reasons to learn a second language:\n\n1. **Cognitive Benefits:** Learning a new language forces your brain to build new pathways, which can improve problem-solving skills, enhance memory, and delay age-related cognitive"
+    },
+    {
+     "i": 63,
+     "prompt": 7,
+     "same_words": 10,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n***\n\n[Your Address]\n[Date]\n\nDearest [Friend's Name],\n\nHow are you doing? I hope this letter finds you well and cozy! I wanted to tell you all about a trip I just took"
+    }
+   ]
+  }
+ ],
+ "ok": true,
+ "references": [
+  "\n\n***\n\n## The Unseen Engine: Water and Power in Shaping Modern History\n\nThe trajectory of human civilization, from the first Neolithic settlements to the hyper-connected digital age, has been fundamentally dictated by the mastery of two elemental forces:",
+  "\n\nHere is a detailed, step-by-step guide on how a teacher can effectively guide a student through a homework problem, focusing on scaffolding and metacognition.\n\n---\n\n### Phase 1: Understanding the Problem (Diagnosis)",
+  "\n\n***\n\n## The Cartographer's Whisper\n\nThe forest of Oakhaven was not merely a collection of trees; it was a breathing entity, a cathedral of moss and shadow. Its ancient oaks, their bark fissured like the",
+  "\n\n---\n\n## Doctor's Comparative Analysis: Cities vs. Villages\n\nAs a medical professional, my perspective is rooted in public health, disease prevalence, access to care, and the overall health determinants of the population. The differences between urban",
+  " China, where woodblock printing was developed centuries before. However, the movable type printing press, as we know it, originated in China as well. The invention of movable type in China predates the European version by several centuries. The Chinese",
+  "\n\n**Photosynthesis is the process used by plants, algae, and some bacteria to convert light energy into chemical energy (sugars).**\n\nHere is a breakdown of the process:\n\n1. **Ingredients:** Plants take in carbon",
+  " Here are three good reasons to learn a second language:\n\n1. **Career Advancement:** In today's globalized world, bilingualism is a highly sought-after skill. Knowing another language can open doors to international job opportunities, promotions",
+  "\n\n***\n\n[Your Address]\n[Date]\n\nDear [Friend's Name],\n\nI hope this letter finds you well and cozy! I wanted to tell you all about a trip I just took\u2014a trip to the mountains"
+ ]
+}

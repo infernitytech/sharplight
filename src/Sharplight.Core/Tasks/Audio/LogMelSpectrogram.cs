@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using Sharplight.Models;
 
 namespace Sharplight.Audio;
@@ -227,7 +228,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <summary>The logarithm: <c>10</c>, <c>e</c> or none (the mel energies themselves).</summary>
     internal (bool Linear, bool Log10, double Floor, double Guard) Logarithm => (_linear, _log10, _logFloor, _logGuard);
 
-    /// <summary>The frames of a padded signal of <paramref name="length"/> samples (see <see cref="PadSignal"/>).</summary>
+    /// <summary>The frames of a padded signal of <paramref name="length"/> samples (see <see cref="PadSignal(ReadOnlySpan{float}, Span{double})"/>).</summary>
     /// <param name="length">The padded signal's length.</param>
     internal int FrameCount(int length)
     {
@@ -243,21 +244,15 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <param name="frames">The frames.</param>
     internal void Finish(Span<float> values, int frames)
     {
-        double lowest = double.NegativeInfinity;
-        if (_dynamicRange > 0)
+        if (_dynamicRange > 0 || _logOffset != 0 || _logScale != 1)
         {
-            double peak = double.NegativeInfinity;
-            foreach (float v in values)
+            double lowest = double.NegativeInfinity;
+            if (_dynamicRange > 0)
             {
-                peak = Math.Max(peak, v);
+                lowest = (_logPeak ?? Peak(values)) - _dynamicRange;
             }
 
-            lowest = (_logPeak ?? peak) - _dynamicRange;
-        }
-
-        for (int i = 0; i < values.Length; i++)
-        {
-            values[i] = (float)((Math.Max(values[i], lowest) + _logOffset) * _logScale);
+            Rescale(values, lowest, _logOffset, _logScale);
         }
 
         if (_normalizeChannels)
@@ -266,7 +261,86 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
     }
 
-    /// <summary>The length of the padded signal of <paramref name="samples"/> samples (see <see cref="PadSignal"/>).</summary>
+    // Values from which Finish's passes spread over the thread pool (a 10 min recording has 80-128 × 60,000).
+    private const int ParallelFinishValues = 1 << 18;
+
+    // Values per parallel chunk of Rescale.
+    private const int RescaleChunk = 1 << 16;
+
+    // values[i] = (max(values[i], lowest) + offset) · scale in double, in parallel chunks for a long recording.
+    private static unsafe void Rescale(Span<float> values, double lowest, double offset, double scale)
+    {
+        if (values.Length < ParallelFinishValues)
+        {
+            RescaleRange(values, lowest, offset, scale);
+            return;
+        }
+
+        int length = values.Length;
+        fixed (float* pointer = values)
+        {
+            nint start = (nint)pointer;
+            Parallel.For(0, (length + RescaleChunk - 1) / RescaleChunk, chunk =>
+            {
+                int first = chunk * RescaleChunk;
+                RescaleRange(new Span<float>((float*)start + first, Math.Min(RescaleChunk, length - first)), lowest, offset, scale);
+            });
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void RescaleRange(Span<float> values, double lowest, double offset, double scale)
+    {
+        int i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var vl = Vector256.Create(lowest);
+            var vo = Vector256.Create(offset);
+            var vs = Vector256.Create(scale);
+            for (; i + Vector256<float>.Count <= values.Length; i += Vector256<float>.Count)
+            {
+                var target = values.Slice(i, Vector256<float>.Count);
+                var v = Vector256.Create(target);
+                var low = (Vector256.Max(Vector256.WidenLower(v), vl) + vo) * vs;
+                var high = (Vector256.Max(Vector256.WidenUpper(v), vl) + vo) * vs;
+                Vector256.Narrow(low, high).CopyTo(target);
+            }
+        }
+
+        for (; i < values.Length; i++)
+        {
+            values[i] = (float)((Math.Max(values[i], lowest) + offset) * scale);
+        }
+    }
+
+    // The largest value (NaN-free features: Math.Max's NaN rule never applies).
+    private static double Peak(ReadOnlySpan<float> values)
+    {
+        float peak = float.NegativeInfinity;
+        int i = 0;
+        if (Vector256.IsHardwareAccelerated && values.Length >= Vector256<float>.Count)
+        {
+            var max = Vector256.Create(float.NegativeInfinity);
+            for (; i + Vector256<float>.Count <= values.Length; i += Vector256<float>.Count)
+            {
+                max = Vector256.Max(max, Vector256.Create(values.Slice(i, Vector256<float>.Count)));
+            }
+
+            for (int k = 0; k < Vector256<float>.Count; k++)
+            {
+                peak = Math.Max(peak, max[k]);
+            }
+        }
+
+        for (; i < values.Length; i++)
+        {
+            peak = Math.Max(peak, values[i]);
+        }
+
+        return peak;
+    }
+
+    /// <summary>The length of the padded signal of <paramref name="samples"/> samples (see <see cref="PadSignal(ReadOnlySpan{float}, Span{double})"/>).</summary>
     /// <param name="samples">The recording's samples.</param>
     internal int PaddedLength(int samples) => samples + _trailingPadding + (2 * (_center ? _fftSize / 2 : _edgePadding));
 
@@ -317,6 +391,132 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             signal[margin - i] = i < content ? signal[margin + i] : 0;
             signal[margin + content - 1 + i] = content - 1 - i >= 0 ? signal[margin + content - 1 - i] : 0;
         }
+    }
+
+    /// <summary>
+    /// Writes values <paramref name="start"/> .. <paramref name="start"/> + destination length of the padded signal of
+    /// <see cref="PadSignal(ReadOnlySpan{float}, Span{double})"/> as f32 (zero past its end), without the double signal of the whole
+    /// recording: the same double arithmetic per value, so each value equals the cast of the whole signal's (#1651).
+    /// </summary>
+    /// <param name="samples">The recording.</param>
+    /// <param name="start">The first padded-signal index to write.</param>
+    /// <param name="destination">Receives the values.</param>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void PadSignal(ReadOnlySpan<float> samples, long start, Span<float> destination)
+    {
+        int margin = _center ? _fftSize / 2 : _edgePadding;
+        int n = samples.Length;
+        long content = (long)n + _trailingPadding;
+        long length = content + (2L * margin);
+        int count = destination.Length;
+
+        // Interior: the samples after the first, where y[q] = x[q] − a·x[q − 1] needs no edge rule.
+        int lo = (int)Math.Clamp(margin + 1 - start, 0, count);
+        int hi = (int)Math.Clamp(margin + n - start, lo, count);
+        int zeroEnd = (int)Math.Clamp(margin + content - start, hi, count);
+        int end = (int)Math.Clamp(length - start, zeroEnd, count);
+        for (int j = 0; j < lo; j++)
+        {
+            destination[j] = PaddedValue(samples, start + j, margin, content, length);
+        }
+
+        if (hi > lo)
+        {
+            int q = (int)(start + lo - margin);
+            var target = destination[lo..hi];
+            if (_preemphasis == 0)
+            {
+                samples.Slice(q, target.Length).CopyTo(target);
+            }
+            else
+            {
+                PreEmphasize(samples.Slice(q - 1, target.Length + 1), _preemphasis, target);
+            }
+        }
+
+        destination[hi..zeroEnd].Clear();
+        for (int j = zeroEnd; j < end; j++)
+        {
+            destination[j] = PaddedValue(samples, start + j, margin, content, length);
+        }
+
+        destination[end..].Clear();
+    }
+
+    // target[i] = (float)(x[i + 1] − a·x[i]) in double (the operation order of the whole-signal PadSignal: no fused multiply-add).
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void PreEmphasize(ReadOnlySpan<float> x, double a, Span<float> target)
+    {
+        int i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var va = Vector256.Create(a);
+            for (; i + Vector256<float>.Count <= target.Length; i += Vector256<float>.Count)
+            {
+                var previous = Vector256.Create(x.Slice(i, Vector256<float>.Count));
+                var current = Vector256.Create(x.Slice(i + 1, Vector256<float>.Count));
+                var low = Vector256.Subtract(Vector256.WidenLower(current), Vector256.Multiply(va, Vector256.WidenLower(previous)));
+                var high = Vector256.Subtract(Vector256.WidenUpper(current), Vector256.Multiply(va, Vector256.WidenUpper(previous)));
+                Vector256.Narrow(low, high).CopyTo(target.Slice(i, Vector256<float>.Count));
+            }
+        }
+
+        for (; i < target.Length; i++)
+        {
+            target[i] = (float)(x[i + 1] - (a * x[i]));
+        }
+    }
+
+    // One value of the padded signal (index p), as the whole-signal PadSignal computes it.
+    private float PaddedValue(ReadOnlySpan<float> samples, long p, int margin, long content, long length)
+    {
+        if (p < 0 || p >= length)
+        {
+            return 0;
+        }
+
+        long q = p - margin;
+        if (q >= 0 && q < content)
+        {
+            return Emphasized(samples, q);
+        }
+
+        if (!_reflect)
+        {
+            return 0;
+        }
+
+        if (q < 0)
+        {
+            return -q < content ? Emphasized(samples, -q) : 0;
+        }
+
+        long mirrored = content - 1 - (q - content + 1);
+        return mirrored >= 0 ? Emphasized(samples, mirrored) : 0;
+    }
+
+    // Sample q of the pre-emphasized recording (zero in the trailing padding).
+    private float Emphasized(ReadOnlySpan<float> samples, long q)
+    {
+        if (q >= samples.Length)
+        {
+            return 0;
+        }
+
+        double value = samples[(int)q];
+        if (_preemphasis != 0)
+        {
+            if (q > 0)
+            {
+                value -= _preemphasis * samples[(int)q - 1];
+            }
+            else if (_preemphasisReflect && samples.Length > 1)
+            {
+                value -= _preemphasis * samples[1];
+            }
+        }
+
+        return (float)value;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -374,31 +574,94 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
     }
 
-    // Each channel to zero mean and unit standard deviation over the frames (sample variance, the epsilon added to the deviation).
-    private void NormalizeChannels(Span<float> features, int frames)
+    // Each channel to zero mean and unit standard deviation over the frames (sample variance, the epsilon added to the deviation); the
+    // channels of a long recording in parallel (#1651: 48 -> ~5 ms for 10 min of NeMo features on a 16-core host).
+    private unsafe void NormalizeChannels(Span<float> features, int frames)
     {
-        for (int channel = 0; channel < Channels; channel++)
+        int channels = Channels;
+        if ((long)channels * frames < ParallelFinishValues)
         {
-            var row = features.Slice(channel * frames, frames);
-            double mean = 0;
-            foreach (float v in row)
+            for (int channel = 0; channel < channels; channel++)
             {
-                mean += v;
+                NormalizeChannel(features.Slice(channel * frames, frames), _normalizeEpsilon);
             }
 
-            mean /= Math.Max(frames, 1);
-            double sum = 0;
-            foreach (float v in row)
+            return;
+        }
+
+        double epsilon = _normalizeEpsilon;
+        fixed (float* values = features)
+        {
+            nint start = (nint)values;
+            Parallel.For(0, channels, channel => NormalizeChannel(new Span<float>((float*)start + ((long)channel * frames), frames), epsilon));
+        }
+    }
+
+    // One channel: the mean and the sum of squared deviations in double, then (v − mean) / (deviation + epsilon).
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void NormalizeChannel(Span<float> row, double epsilon)
+    {
+        int frames = row.Length;
+        int i = 0;
+        double mean = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var sum = Vector256<double>.Zero;
+            for (; i + Vector256<float>.Count <= frames; i += Vector256<float>.Count)
             {
-                sum += (v - mean) * (v - mean);
+                var v = Vector256.Create(row.Slice(i, Vector256<float>.Count));
+                sum += Vector256.WidenLower(v) + Vector256.WidenUpper(v);
             }
 
-            double deviation = Math.Sqrt(sum / Math.Max(frames - 1, 1));
-            double scale = 1 / (deviation + _normalizeEpsilon);
-            for (int i = 0; i < row.Length; i++)
+            mean = Vector256.Sum(sum);
+        }
+
+        for (; i < frames; i++)
+        {
+            mean += row[i];
+        }
+
+        mean /= Math.Max(frames, 1);
+        double squares = 0;
+        i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var vm = Vector256.Create(mean);
+            var sum = Vector256<double>.Zero;
+            for (; i + Vector256<float>.Count <= frames; i += Vector256<float>.Count)
             {
-                row[i] = (float)((row[i] - mean) * scale);
+                var v = Vector256.Create(row.Slice(i, Vector256<float>.Count));
+                var low = Vector256.WidenLower(v) - vm;
+                var high = Vector256.WidenUpper(v) - vm;
+                sum += (low * low) + (high * high);
             }
+
+            squares = Vector256.Sum(sum);
+        }
+
+        for (; i < frames; i++)
+        {
+            squares += (row[i] - mean) * (row[i] - mean);
+        }
+
+        double deviation = Math.Sqrt(squares / Math.Max(frames - 1, 1));
+        double scale = 1 / (deviation + epsilon);
+        i = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var vm = Vector256.Create(mean);
+            var vs = Vector256.Create(scale);
+            for (; i + Vector256<float>.Count <= frames; i += Vector256<float>.Count)
+            {
+                var target = row.Slice(i, Vector256<float>.Count);
+                var v = Vector256.Create(target);
+                Vector256.Narrow((Vector256.WidenLower(v) - vm) * vs, (Vector256.WidenUpper(v) - vm) * vs).CopyTo(target);
+            }
+        }
+
+        for (; i < frames; i++)
+        {
+            row[i] = (float)((row[i] - mean) * scale);
         }
     }
 
