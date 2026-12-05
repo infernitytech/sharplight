@@ -64,6 +64,8 @@
 // MQN_EPI1(m, n, t) (dense single form, #1692; defined by a generated source before this file with MQN_EPI_FIELDS, the tensors it
 // reads, after arrivals in the parameters): the store writes MQN_EPI1 of output column n of row t into y instead of the product (an
 // elementwise group fused into the GEMM: scales of static int8 products, output quantize / dequantize, bias, activation, residual).
+// The group's one-element constants (the QDQ scales) are not literals but MQN_EPI_SCALARS (float c0; ...), 32-bit parameters after T
+// (#1740), so the GEMMs of all layers with the same group shape share one compiled kernel.
 //
 // MQN_YSPLIT (2 or 3; dense single form, #1710): the product's columns are two or three members, each stored to its own output
 // (dense rows of its width): columns [0, YSPLIT_O1) into y, [YSPLIT_O1, YSPLIT_O2) into y_1, the rest into y_2 (YSPLIT_O1, YSPLIT_O2
@@ -101,6 +103,9 @@
 #endif
 #if MQN_MULTI && (MQN_DUAL || MQN_Y8 || MQN_MULTI > 3)
 #error "gemm_mmq_native: MQN_MULTI 2 or 3, without the dual form"
+#endif
+#ifndef MQN_EPI_SCALARS
+#define MQN_EPI_SCALARS
 #endif
 #ifndef MQN_YSPLIT
 #define MQN_YSPLIT 0
@@ -326,6 +331,9 @@ struct MqnParams
     MQN_EPI_FIELDS      // the generated store epilogue's tensors (#1692, #1710)
 #endif
     mq_u32 T;
+#if defined(MQN_EPI1) || defined(MQN_EPIS)
+    MQN_EPI_SCALARS     // its one-element constants (float c0; ...), after T (#1740)
+#endif
 };
 #endif
 

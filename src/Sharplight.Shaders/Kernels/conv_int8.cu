@@ -14,6 +14,7 @@
 //                    order), resets the counter and stores.
 //                    The store: v = (float)sum * scale[o] (+ bias[o]), then CI8_EPI(v, o, r) when defined (the generated epilogue, defined
 //                    before this file with CI8_EPI_FIELDS: scales, quantize / dequantize, ReLU, residual (r: the dense [N, O, HO, WO] index);
+//                    one-element constants as CI8_EPI_SCALARS (float c0; ...) after n (#1740);
 //                    with CI8_EPI_CODES it takes a fourth argument, the codes of a value inside the group that CI8_Y8 stores instead of y's),
 //                    stored into y [N, O, HO, WO] f32 (+ n * Y_GAP: a batch-strided concatenation slice) unless CI8_Y is 0, and with CI8_Y8 as
 //                    the int8 channels-last input of the next int8 convolutions (y8 [N][HO][WO][O], the value rounded and clamped: the
@@ -83,6 +84,9 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
 #ifndef CI8_EPI_FIELDS
 #define CI8_EPI_FIELDS
 #endif
+#ifndef CI8_EPI_SCALARS
+#define CI8_EPI_SCALARS
+#endif
 
 #define CI8_THREADS (WARPS_M * WARPS_N * 32)
 #define CI8_BM (WARPS_M * FM * 16)
@@ -120,6 +124,7 @@ struct Ci8Params
     signed char* y8;      // CI8_Y8: the int8 channels-last output
     CI8_EPI_FIELDS
     ci8_u32 n;            // batch items
+    CI8_EPI_SCALARS       // the store epilogue's one-element constants (float c0; ...; #1740)
 };
 
 static __device__ __forceinline__ ci8_u32 ci8_smem(const void* p)

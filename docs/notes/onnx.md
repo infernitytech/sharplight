@@ -87,7 +87,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`q8_0` weight, unit block scales). GPU: `IntegerProductMmq` takes the int8 GEMM (also Vulkan `gemm_mmq` below Q8_0's large-only bound),
   `QuantizedProducts.IsInt8` sources quantize with `Q8_INTEGER` (q8_1 rows = the codes, d = 1: exact), CUDA's dense `gemm_mmq_native` applies the
   elementwise group in its store (`MQN_EPI1`, `GraphLowerer.NativeMmqEpilogue.cs`; `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off; one-element constants
-  are literals in every matmul store epilogue). Patch convolutions (#1703, docs/benchmarks/1703.md: one group, strides = kernel > 1x1, no
+  are float kernel arguments there, #1740, but literals in the Slang matmul store epilogues). Patch convolutions (#1703, docs/benchmarks/1703.md: one group, strides = kernel > 1x1, no
   padding, a map the kernel tiles; ViT / DINOv2 patch embedding) become the codes' patch rows (Reshape → Permute → Reshape, zero `Pad` to
   K % 64 = 0, which Q8_0R repacking and `gemm_mmq_native` need) × `<w>.q8` [O, K], scale vector, bias, Permute back (cancelled by the
   token flatten / transpose: `ViewChainSimplification` moves value-wise ops such as the output QDQ out from between the two reshapes so

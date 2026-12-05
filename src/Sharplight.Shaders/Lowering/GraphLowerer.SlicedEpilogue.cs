@@ -153,6 +153,8 @@ internal sealed partial class GraphLowerer
 
         var args = new List<TensorRef>();
         var argIndex = new Dictionary<Value, int>();
+        var scalars = new EpilogueScalars();
+        var functions = new StringBuilder();
         var src = new StringBuilder();
         src.Append(NativeMmqEpilogueHelpers);
         src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_YSPLIT {members.Count}");
@@ -182,9 +184,9 @@ internal sealed partial class GraphLowerer
                     return true;
                 }
 
-                if (EpilogueLiteral(v) is { } literal)
+                if (EpilogueLiteral(v) is not null)
                 {
-                    name[v] = literal;
+                    name[v] = scalars.Of(v);
                     return true;
                 }
 
@@ -228,7 +230,7 @@ internal sealed partial class GraphLowerer
                     }
 
                     var local = "v" + name.Count;
-                    body.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {NativeMmqEpilogueExpression(node, name)};");
+                    body.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {NativeMmqEpilogueExpression(node, name, scalars)};");
                     name[node.Output] = local;
                 }
             }
@@ -247,13 +249,18 @@ internal sealed partial class GraphLowerer
                 return null;
             }
 
-            src.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_mqn_epi{m}(float m0{string.Concat(parameters.Select(a => ", " + a))})");
-            src.AppendLine("{");
-            src.Append(body);
-            src.AppendLine(CultureInfo.InvariantCulture, $"    return {name[memberOutputs[m]]};");
-            src.AppendLine("}");
-            calls.Add($"sl_mqn_epi{m}(m{string.Concat(reads.Select(r => ", " + r))})");
+            // Every member function takes all of the scalars (the table is complete only after the last member).
+            functions.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_mqn_epi{m}(float m0{string.Concat(parameters.Select(a => ", " + a))}SL_MQN_SCALAR_PARAMS)");
+            functions.AppendLine("{");
+            functions.Append(body);
+            functions.AppendLine(CultureInfo.InvariantCulture, $"    return {name[memberOutputs[m]]};");
+            functions.AppendLine("}");
+            calls.Add($"sl_mqn_epi{m}(m{string.Concat(reads.Select(r => ", " + r))}SL_MQN_SCALAR_READS)");
         }
+
+        src.Append(functions.ToString().Replace("SL_MQN_SCALAR_PARAMS", scalars.Parameters, StringComparison.Ordinal));
+        calls = [.. calls.Select(c => c.Replace("SL_MQN_SCALAR_READS", scalars.Reads, StringComparison.Ordinal))];
+        src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_EPI_SCALARS {scalars.Fields}");
 
         src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_EPI_FIELDS {string.Concat(args.Select((_, i) => $"const float* e{i}; "))}");
         string select = calls.Count == 2
@@ -262,6 +269,6 @@ internal sealed partial class GraphLowerer
         src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_EPIS(member, m, n, t) {select}");
         List<Node> group = [.. epilogue.Group, .. members.SelectMany(mb => mb.Group.Fused!)];
         string label = $" fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]+{members.Count} slices fused[{string.Join(",", members[0].Group.Fused!.Select(g => g.Op.Name))}]";
-        return new NativeMmqEpilogueCode(src.ToString(), [.. args], outputs[0], group, label, [.. outputs], [.. members.Select(mb => mb.Group)]);
+        return new NativeMmqEpilogueCode(src.ToString(), [.. args], scalars.Args, outputs[0], group, label, [.. outputs], [.. members.Select(mb => mb.Group)]);
     }
 }
