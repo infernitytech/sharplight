@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -124,11 +125,11 @@ public sealed class EncoderEpilogueGemmTests
     }
 
     /// <summary>
-    /// #1708: a pre-norm encoder layer: the LayerNorms write the row-ranged f16 copies their q / k / v-like and up products read (no
-    /// <c>to_f16_ranged</c> launch; from the step at which every reader takes the copy without their f32 rows), and the up projection's store
-    /// writes the down projection's f16 input. With <paramref name="large"/> one LayerNorm weight is 4·10^4, so every row of the norms'
-    /// outputs reaches 2^15 and goes through the copy's range scales; checked per row (the store's range flags and fixup:
-    /// <see cref="RangedRowsMlpBlockMatchesCpu"/>).
+    /// #1708: a pre-norm encoder layer under fast matrix precision (f16 activation copies): the LayerNorms write the row-ranged f16 copies
+    /// their q / k / v-like and up products read (no <c>to_f16_ranged</c> launch runs for them; from the step at which every reader takes the
+    /// copy without their f32 rows), and the up projection's store may write the down projection's f16 input. With <paramref name="large"/>
+    /// one LayerNorm weight is 4·10^4, so every row of the norms' outputs reaches 2^15 and goes through the copy's range scales; checked per
+    /// row (the store's range flags and fixup: <see cref="RangedRowsMlpBlockMatchesCpu"/>).
     /// </summary>
     [Theory]
     [InlineData(8, 197, false)]
@@ -137,8 +138,9 @@ public sealed class EncoderEpilogueGemmTests
     public void PreNormLayerMatchesCpu(int batch, int tokens, bool large)
     {
         Gpu.Require();
-        const int Hidden = 256;
-        const int Inner = 1024;
+        // Rows of 512 values or more: the workgroup LayerNorm (layernorm_wg) writes the copy.
+        const int Hidden = 512;
+        const int Inner = 2048;
         var tg = new TG();
         var b = tg.B;
         var x = tg.InF("x", batch, tokens, Hidden);
@@ -158,21 +160,36 @@ public sealed class EncoderEpilogueGemmTests
         b.Output("y", b.Add(down, x));
         var graph = b.Build();
         var steps = new List<Step> { new(1, 0, (x, Rnd.F((long)batch * tokens * Hidden, 5))) };
+        ICompiledSegment? segment = null;
 
-        var got = Diff.RunVulkan(graph, steps);
-        var want = Diff.RunCpu(graph, steps);
+        var got = Diff.RunVulkan(graph, steps, precision: MatrixPrecision.Fast, inspect: m =>
+        {
+            segment = m.Segments[0];
+            ConvChannelsLastTests.SetProfile(segment);
+        })[0];
+        var want = Diff.RunCpu(graph, steps)[0];
 
-        AssertRowsClose(got[0], want[0], 3 * Hidden, "qkv ");
-        AssertRowsClose(got[1], want[1], Hidden, "y ");
+        // Every f32 output of the step concatenated: q / k / v rows, then y's.
+        long rows = (long)batch * tokens;
+        Assert.Equal(want.Length, got.Length);
+        AssertRowsClose(got.AsSpan(0, (int)(rows * 3 * Hidden)), want.AsSpan(0, (int)(rows * 3 * Hidden)), 3 * Hidden, "qkv ");
+        AssertRowsClose(got.AsSpan((int)(rows * 3 * Hidden)), want.AsSpan((int)(rows * 3 * Hidden)), Hidden, "y ");
+        if (segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } names)
+        {
+            string all = string.Join("; ", names);
+            Assert.False(names.Any(n => n.Contains($"[{Hidden}→{3 * Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
+            Assert.False(names.Any(n => n.Contains($"[{Hidden}→{Inner}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
+            Assert.True(names.Count(n => n.StartsWith("layernorm", StringComparison.Ordinal)) >= 1, all);
+        }
     }
 
     /// <summary>Each row of <paramref name="got"/> within 1 % of its largest reference value.</summary>
-    private static void AssertRowsClose(float[] got, float[] want, int width, string what)
+    private static void AssertRowsClose(ReadOnlySpan<float> got, ReadOnlySpan<float> want, int width, string what)
     {
         Assert.Equal(want.Length, got.Length);
         for (int row = 0; row < want.Length / width; row++)
         {
-            var w = want.AsSpan(row * width, width);
+            var w = want.Slice(row * width, width);
             double scale = 0;
             foreach (float v in w)
             {
