@@ -619,7 +619,10 @@ internal sealed partial class GraphLowerer
         });
     }
 
-    /// <summary>Sets the device-friendly layout of weight buffer <paramref name="wb"/> of <paramref name="v"/> where one applies (aligned quants for wide loads, same byte size).</summary>
+    /// <summary>
+    /// Sets the device-friendly layout of weight buffer <paramref name="wb"/> of <paramref name="v"/> where one applies (aligned quants for wide
+    /// loads; the same byte size except <see cref="WeightRepack.Nvfp4GsPlanar"/>, see <see cref="WeightRepacker.RepackedBytes"/>).
+    /// </summary>
     private void ChooseRepack(Value v, BufferDecl wb)
     {
         var w = wb.Weight ?? v.Weight!;
@@ -677,6 +680,8 @@ internal sealed partial class GraphLowerer
                     if (!_opt.Compile.StreamWeights)
                     {
                         ChooseRepack(v, wb);
+                        // The device layout's size (smaller than the stored bytes for Nvfp4GsPlanar, #1269).
+                        wb.Bytes = WeightRepacker.RepackedBytes(wb.Repack, wb.RepackRowElements, wb.Bytes);
                     }
                 }
 
