@@ -793,8 +793,8 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool> nativeRows = b => nativeMoe && items(b) > mv && items(b) >= nativeMinItems && !isWide(b) && (!skinnyMoe || items(b) > skinnyItems);
         Func<Bindings, bool> isNative = b => nativeOn && nativeRows(b);
         // Q4Z_G128 experts at prompt sizes (#1455): within the hand-written grouped GEMM's batches, from NativeMmqMoeMinItems on the
-        // expert-grouped int8 MMA GEMM (128-row routing tiles; gate / up 1.4-1.75x, down 1.1-1.6x of gemm_moe_native's f16 MMAs on the
-        // RTX 4090). Its q8_1 rows of x are made here, before the routing, so the tiling is fixed whatever the launches below emit
+        // expert-grouped int8 MMA GEMM (128-row routing tiles; from 1,024 tokens gate / up 1.4-1.65x, down 1.2-1.35x of gemm_moe_native's
+        // f16 MMAs on the RTX 4090). Its q8_1 rows of x are made here, before the routing, so the tiling is fixed whatever the launches below emit
         // (batches the int8 launches do not take, as when the group has no CUDA epilogue, run gemm_cm2's 128-row tiles).
         // (Not with diagnostic tilings that change which batches the hand-written grouped GEMM takes: the q8_1 rows the gate / up
         // form stores for the down projection are counted in items.)

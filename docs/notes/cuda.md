@@ -113,6 +113,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   registers (one block of 8 warps per SM) and lost to two 64-row blocks at every size on the RTX 4090. Measure tile choices with a
   synthetic block in the profiler (expert shapes, uniform routing) and then on the model: repeating one layer keeps part of the
   experts in the 4090's 72 MB L2, so small-batch times there are optimistic.
+  From 32 items per expert (`NativeMmqMoeMinItemsPerExpert`) they run the int8 MMA GEMM's expert-grouped form instead (#1455,
+  benchmarks/1455.md): `gemm_mmq_native.cu` `MQN_MOE` (raw ring, 128-row routing tiles, grid x = column tiles and y = routing tiles —
+  the other order re-read the down projection's per-item rows once per column tile, 6x slower at 8,192 tokens). x is a q8_1 copy per
+  token (`MQN_X_DIV` = S) or per item (1); the gate / up form stores the down projection's q8_1 rows per item (`MQN_Y8`,
+  `ProducerQ8Copy`, which `ProducerQ8CopyOf` now matches for per-item readers). The q8_1 rows of x are made before the routing is
+  emitted, so whether a batch takes the int8 form (128-row tiles) is fixed when the shared routing is; the f16 gather, the f16 sorted
+  store and gemm_cm2 skip its batches (`isInt8`). Standalone A/B with nvcc: `bench/s1455_moe/bench_moe_int8.cu` (against
+  `gemm_moe_native`, CPU-checked; Y8 byte-checked). On by default where the int8 GEMM is preferred (GeForce Ada);
+  `SHARPLIGHT_NATIVE_MOE_INT8=0|1`, `SHARPLIGHT_NATIVE_MOE_INT8_MIN_ROWS`.
 - Dense Q4Z_G128 projections at 9-64 rows (#1448, benchmarks/1448.md) run `gemm_kq_native.cu` with `KQ_FMT` 62 (a 256-value step =
   two 68-byte blocks). `NativeKQuantBlockBytes` makes the lowering treat them as a K-quant, so the skinny GEMM stops at 8 rows. The int8 MMA
   `gemm_mmq_native` from 9 rows was tried and barely moved the step: its prompt tiles are slow at decode sizes. Only the CUDA C++ kernel
