@@ -586,6 +586,50 @@ public sealed class BenchTests
     }
 
     /// <summary>
+    /// f32 SIMT bmm over a K sweep (#1687): <c>MatMul(Mul(a, a), constant [columns, K])</c>, the log-mel graph's filter-bank product
+    /// (#1651; NeMo: rows 2048, columns 128, K 514). K not a multiple of 16 keeps it off the f32 GEMM. Prints the GPU µs per K (min
+    /// over runs, the fused Mul included) and the bmm launches; no step between 31 and 32 K blocks (K 482 → 498).
+    /// </summary>
+    [Theory]
+    [InlineData(2048, 128)]
+    [InlineData(2048, 80)]
+    [InlineData(512, 512)]
+    public void BmmKSweep(int rows, int columns)
+    {
+        RequireBench();
+        foreach (int k in new[] { 66, 130, 258, 386, 402, 418, 434, 450, 466, 482, 498, 506, 514, 530, 642, 770, 1026, 2050, 4098 })
+        {
+            // The log-mel graph's form (#1651): MatMul of a computed activation with a constant [columns, K] filter bank.
+            var tg = new TG();
+            var a = tg.InF("a", rows, k);
+            var filters = new float[columns * k];
+            for (int i = 0; i < filters.Length; i++)
+            {
+                filters[i] = (i * 7919 % 1000) * 1e-3f;
+            }
+
+            var b = tg.B.Constant("filters", DataType.F32, new Shape(columns, k), MemoryMarshal.AsBytes(filters.AsSpan()).ToArray());
+            tg.B.Output("y", tg.B.MatMul(tg.B.Mul(a, a), b));
+            using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = Gpu.Device! }],
+                Compile = new CompileOptions { MaxTokens = 1, MatrixPrecision = MatrixPrecision.Strict },
+                DeviceReserveBytes = 0,
+            });
+            Feed(m, a, (long)k * rows);
+            var warm = System.Diagnostics.Stopwatch.StartNew();
+            while (warm.ElapsedMilliseconds < 300)
+            {
+                Profile(m, 1);
+            }
+
+            var (ms, rep) = Profile(m, 1, 100);
+            string kernels = string.Join(" + ", rep.Split('\n').Where(l => l.Contains("bmm", StringComparison.Ordinal)).Select(l => l.Trim()));
+            Console.WriteLine($"BENCH bmm-k {rows}x{k}x{columns} {ms * 1000,8:F1} us | {kernels}");
+        }
+    }
+
+    /// <summary>
     /// Dense Conv1d shapes of the speech / audio models (#951): GPU time of the whole layer. The im2col + GEMM form runs from
     /// <c>Conv1dGemmDefaultMinRows</c> output rows (fewer for wide weights, #985 / #1045: the threshold-region rows); run once more with
     /// <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0</c> for the direct kernel.
