@@ -226,13 +226,14 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the expert product <paramref name="n"/> of <paramref name="type"/> weights (K = <paramref name="k"/>) can run on the expert-grouped
-    /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts, which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
+    /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts (inside the hand-written grouped GEMM's batches), Q4_K / Q5_K / Q4Z_G32 experts
+    /// (#1580; inside gemm_cm2's; Q6_K's ring has its own layout, which the grouped form does not take), which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
     /// token or per (token, slot) item (<paramref name="rowsPerLead"/> 1 or <paramref name="slots"/>), where reduced-precision activations
     /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate),
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
     /// </summary>
     private bool UseNativeMmqMoe(Node n, DataType type, long k, long rowsPerLead, long slots)
-        => type == DataType.Q4Z_G128 && (DiagnosticSwitches.NativeMoeInt8 ?? NativeMmqPreferred) && UseNativeMmq(type, k) && NativeMmqRaw(type)
+        => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q4Z_G32) && (DiagnosticSwitches.NativeMoeInt8 ?? NativeMmqPreferred) && UseNativeMmq(type, k) && NativeMmqRaw(type)
            && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
 
     /// <summary>Routed items from which the expert-grouped int8 MMA GEMM serves a step of <paramref name="experts"/> experts (<see cref="NativeMmqMoeMinItemsPerExpert"/>).</summary>
@@ -301,7 +302,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The first routed item count from which an expert product of the segment reads <paramref name="value"/> (rows of <paramref name="k"/>
-    /// values per item) on the expert-grouped int8 MMA GEMM (a MatMulId with Q4Z_G128 experts of that K, <see cref="NativeMmqMoeMinItems"/>),
+    /// values per item) on the expert-grouped int8 MMA GEMM (a MatMulId with experts of that K which <see cref="UseNativeMmqMoe"/> takes, <see cref="NativeMmqMoeMinItems"/>),
     /// or null when none does: the dual gate / up form then writes the down projection's q8_1 rows.
     /// </summary>
     private long? NativeMmqMoeReaderMinItems(Value value, long k)
