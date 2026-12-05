@@ -1370,6 +1370,10 @@ internal sealed partial class GraphLowerer
         {
             code = BlockCodeOf(fast);
             p.Macros["X_BLOCKS"] = "1";
+            if (fast && !DiagnosticSwitches.BlockScaledRowReference)
+            {
+                p.Macros["XB_ROW_REF"] = "0";
+            }
         }
 
         // The GEMM's rows start above the matvecs and, on the tensor-operation form (#1318), above the two-tile matvec_mma, which reads
@@ -1433,6 +1437,7 @@ internal sealed partial class GraphLowerer
         copy.Remove("SPLIT_PARTS");
         copy.Remove("SPLIT_W16");
         copy.Remove("X_BLOCKS");
+        copy.Remove("XB_ROW_REF");
         copy.Remove("GEMM_FRAG8");
         copy.Remove("GEMM_TM");
         copy.Remove("SG_TM2_K");

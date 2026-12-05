@@ -240,8 +240,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `X_BLOCKS` (per-step scales, staged with the x tile); other row counts run `split_blocks`. `SHARPLIGHT_GEMM_SPLIT_COPY=0` off.
   Both address accumulator elements as `acc[i][j][e]` (cuda_mma.slang's element order, which `CuAccF` and NVIDIA's CoopMat share); on SPIR-V
   gemm_cm2 verifies that order once per workgroup through the A tile (`ACC_PROBE`) and stores NaN where it differs.
-  Fast precision (#835, §330) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`; the reader sums
-  each 32-value block from zero and multiplies it by the block scales, `XB_ACC_ADD`); `SHARPLIGHT_GEMM_SCALED_COPY=0` off for fast only.
+  Fast precision (#835, §330) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`); `SHARPLIGHT_GEMM_SCALED_COPY=0`
+  off for fast only. Since #1719 (benchmarks/1719.md) that reader runs on one reference scale per row (`XB_ROW_REF`: the largest of the row's
+  block scales, read once per tile with 16-byte loads) and multiplies each staged 8-value item by its block scale over the reference (f16, a
+  power of two <= 1), so the MMAs accumulate straight into the accumulators and the store multiplies the reference back in: the per-row
+  form's precision and nearly its speed. The per-block accumulation (`XB_ACC_ADD`: each block summed from zero, one multiply-add per accumulator
+  element and block) stays for the three-product reader and as `SHARPLIGHT_XBLOCKS_ROW_REF=0`. Loading the scales once per 4 blocks and
+  shuffling them across the row's lanes was 10-20 % slower (conditional loads in FETCH).
   Reduced precision (f16 activations) takes the same single-product form for constant f32 weights on `MatrixF16` devices (#905,
   benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
   weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul

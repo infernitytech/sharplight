@@ -92,7 +92,8 @@
 #define Y_SPLIT_ROW_BYTES(n) (2 * Y_SPLIT_HALVES * uint64_t(n) + SPLIT_BLOCK_SCALE_BYTES(n))
 // X_BLOCKS (gemm_cm2 with GEMM_SPLIT, f32 weights; CUDA C++, or SPIR-V on DeviceFeatures.MatrixMmaLayout devices, #834): x is block-split (common.slang) instead of row-split; the products
 // of each 32-value block sum from zero (the three-product form's slice sums already do) and are multiplied by their rows' inverse
-// block scales as they are added to the accumulators. With SPLIT_PARTS 1 (#835) x is block-scaled (hi halves only).
+// block scales as they are added to the accumulators. With SPLIT_PARTS 1 (#835) x is block-scaled (hi halves only), read on one
+// reference scale per row instead (XB_ROW_REF, #1719).
 #ifndef X_BLOCKS
 #define X_BLOCKS 0
 #endif
@@ -2771,6 +2772,24 @@ using namespace linalg;
 #define SPLIT_LO 0
 #define SPLIT_HALVES 1
 #endif
+// XB_ROW_REF (X_BLOCKS with SPLIT_PARTS 1, #1719): the single product on block-scaled x runs on one reference scale per row, the
+// largest of the row's inverse block scales (read once per tile with 16-byte loads). Staging multiplies each 8-value item of a block by its block
+// scale over the reference (a power of two <= 1, exact in f16 down to its subnormals), so the MMAs accumulate straight into the
+// f32 accumulators and the store multiplies the row's reference back in, as for split_rows' per-row scale. That drops the block
+// form's per-block slice sums and their multiply-add into every accumulator element (#1712: up to 6 % of the o projection), at
+// split_rows' per-row precision (the reference brings the row's largest values into [2^14, 2^15), so only values more than 2^28
+// below them lose bits to f16 subnormals).
+// 0: the per-block accumulation (XB_ACC_ADD) of #835.
+#ifndef XB_ROW_REF
+#if X_BLOCKS && !SPLIT_LO
+#define XB_ROW_REF 1
+#else
+#define XB_ROW_REF 0
+#endif
+#endif
+#if XB_ROW_REF && (!X_BLOCKS || SPLIT_LO)
+#error "XB_ROW_REF is the single product (SPLIT_PARTS 1) on block-scaled x (X_BLOCKS)"
+#endif
 // GNBUF (macro): double-buffer the GBK = 64 tiles too where the shared memory allows it (CUDA's opt-in shared memory).
 #ifndef GNBUF
 #if GBK == 32 && !SPLIT_LO
@@ -2885,7 +2904,9 @@ groupshared uint4 gA[GNBUF * GBM * GAS / 8];
 groupshared uint4 gB[GNBUF * GBN * GAS / 8];
 #define GSTORE8(arr, i, v) { arr[i] = (v); }
 #endif
-#if X_BLOCKS
+#if XB_ROW_REF
+groupshared float gXR[GBM];   // the reference (largest inverse block) scale of each of the tile's rows (XB_ROW_REF)
+#elif X_BLOCKS
 groupshared float gXS[GNBUF * (GBK / 32) * GBM];   // the staged steps' inverse block scales of the tile's rows (X_BLOCKS), per buffer and block
 #endif
 #if SPLIT_LO && GEMM_FRAG8
@@ -3254,7 +3275,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     const uint KS = ((K / GBK + GEMM_SLICES - 1) / GEMM_SLICES) * GBK;
 #endif
 
-#if (Y_SPLIT || X_BLOCKS) && !SL_TARGET_CUDA
+#if (Y_SPLIT || (X_BLOCKS && !XB_ROW_REF)) && !SL_TARGET_CUDA
     // ACC_PROBE (#834): Y_SPLIT's store and X_BLOCKS' block scales address accumulator elements by the mma register layout
     // (DeviceFeatures.MatrixMmaLayout, which the lowering requires on SPIR-V). Verified once per workgroup, as matmul_skinny's
     // sk_direct_layout does, through the A tile before its first staging: a wrong detection gives NaN outputs, not wrong ones.
@@ -3329,6 +3350,39 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         uint t = t0 + (tid + it * GTHREADS) / GQ;
         xrb[it] = uint64_t(p.x) + uint64_t(ROW_OF(t < ROWS_LIVE ? t : t0)) * SPLIT_ROW_BYTES + ((tid + it * GTHREADS) % GQ) * 16;
     }
+#if XB_ROW_REF
+    // The reference scale of each item's row: the GQ adjacent lanes loading a row each take every GQ-th of its K / 32 block scales
+    // (all of K, so that every split-K slice uses the same reference) and combine their maxima. xrr: the item's 1 / reference (0 for
+    // rows past the batch, whose items stay 0); the row's first lane writes the reference into gXR for the store (its own barrier:
+    // a split-K slice can be empty, with no K loop barrier before the store).
+    float xrr[GA_PER_T];
+    [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)
+    {
+        uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;
+        float m = 0;
+        if (t0 + r < ROWS_LIVE)
+        {
+            uint64_t sb = xrb[it] - q * 16 + 2 * uint64_t(K);
+            [ForceUnroll]
+            for (uint vv = 0; vv < (K / 128 + GQ) / GQ; vv++)
+            {
+                uint v = vv * GQ + q;
+                if (v < (K / 32 + 3) / 4)
+                {
+                    float4 s4 = asfloat(GX_LOAD16(sb + v * 16));
+                    m = max(m, s4.x);
+                    m = max(m, 4 * v + 1 < K / 32 ? s4.y : 0.0);
+                    m = max(m, 4 * v + 2 < K / 32 ? s4.z : 0.0);
+                    m = max(m, 4 * v + 3 < K / 32 ? s4.w : 0.0);
+                }
+            }
+        }
+        [ForceUnroll] for (uint o = 1; o < GQ; o *= 2) m = max(m, WaveReadLaneAt(m, lane ^ o));
+        xrr[it] = m > 0 ? 1.0 / m : 0.0;
+        if (q == 0) gXR[r] = m;
+    }
+    GroupMemoryBarrierWithGroupSync();
+#endif
 #if SPLIT_LO
     #define GEMM_LOAD_X(t, k, dst, lo)                                                                   \
         { dst = 0; lo = 0; if ((t) < ROWS_LIVE) { dst = GX_LOAD16(xrb[it] + uint64_t(k) * 2); lo = GX_LOAD16(xrb[it] + (uint64_t(K) + (k)) * 2); } }
@@ -3459,7 +3513,20 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #define WLOAD(set, it, row, g) { ws[set][it][0] = 0; ws[set][it][1] = 0; if (N % GBN == 0 || (row) < N) load16h(wbase, row, g, ws[set][it][0], ws[set][it][1]); }
     #define WSTAGE(set, it, ob, row) { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; }
 #endif
-#if X_BLOCKS
+#if XB_ROW_REF
+    // Every item loads its block's inverse scale (four items share one: cached) and staging multiplies its 8 halves by that scale
+    // over the row's reference (a power of two <= 1; below f16's smallest subnormal 0).
+    #define XB_FETCH(set, it, q, t, k0)                                                                 \
+        { xss[set][it] = 0;                                                                             \
+          if ((t) < ROWS_LIVE)                                                                          \
+              xss[set][it] = *(float*)(xrb[it] - (q) * 16 + 2 * uint64_t(K) + ((k0) / 32 + (q) / 4) * 4); }
+    #define XB_SCALE(set, it)                                                                           \
+        { half2 xf = half2(half(xss[set][it] * xrr[it]));                                               \
+          uint4 xv = xs[set][it];                                                                       \
+          xs[set][it] = uint4(bit_cast<uint>(bit_cast<half2>(xv.x) * xf), bit_cast<uint>(bit_cast<half2>(xv.y) * xf), \
+                              bit_cast<uint>(bit_cast<half2>(xv.z) * xf), bit_cast<uint>(bit_cast<half2>(xv.w) * xf)); }
+    #define XB_STAGE(set, it, q, r, buf)
+#elif X_BLOCKS
     // xrb[it] points at the item's 8 values (q * 16 bytes into the row's step); q % 4 == 0 starts a block.
     #define XB_FETCH(set, it, q, t, k0)                                                                 \
         { xss[set][it] = 0;                                                                             \
@@ -3491,6 +3558,9 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #define XB_FETCH(set, it, q, t, k0)
     #define XB_STAGE(set, it, q, r, buf)
 #endif
+#if !XB_ROW_REF
+    #define XB_SCALE(set, it)
+#endif
 #if SPLIT_LO
     #define XS_LO(set, it) xsl[set][it]
     #define STAGE_LO_A(set, it, ia) GSTORE8(gAl, ia, xsl[set][it])
@@ -3521,6 +3591,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                       \
         uint ia = ((buf) * GBM * GAS + r * GAS + q * 8) / 8;                                            \
+        XB_SCALE(set, it)                                                                               \
         if (!GEMM_SKIP || t0 + r < ROWS_LIVE) GSTORE8(gA, ia, xs[set][it])                              \
         STAGE_LO_A(set, it, ia)                                                                         \
         XB_STAGE(set, it, q, r, buf)                                                                    \
@@ -3649,7 +3720,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #define SPLIT_ACC_ADD(t)                                                                            \
         [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = acc[i][j] + t[i][j];
 #endif
-#elif X_BLOCKS
+#elif X_BLOCKS && !XB_ROW_REF
     // The single product on block-scaled x (#835): each 32-value block's two slices sum from zero in t, which is added to the
     // accumulators times the rows' inverse block scales (XB_ACC_ADD).
     #define COMPUTE(buf)                                                                                \
@@ -3871,6 +3942,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef XS_LO
     #undef XB_FETCH
     #undef XB_STAGE
+    #undef XB_SCALE
     #undef XB_ACC_ADD
     #undef ROW_OF
     #undef ROWS_LIVE
@@ -3961,7 +4033,9 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         for (uint h = 0; h < 2; h++)
         {
             uint t = t0 + GEMM_ROW(i) + lane / 4 + 8 * h;
-#if X_BLOCKS
+#if XB_ROW_REF
+            float xr = gXR[GEMM_ROW(i) + lane / 4 + 8 * h];
+#elif X_BLOCKS
             float xr = 1.0;
 #else
             float xr = t < p.T ? *(float*)(uint64_t(p.x) + uint64_t(t) * SPLIT_ROW_BYTES + 2 * SPLIT_HALVES * uint64_t(K)) : 0.0;
@@ -4068,7 +4142,9 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         for (uint e = 0; e < 8; e++)
         {
             uint t = t0 + GEMM_ROW(i) + (lane + e * 32) / 16;
-#if X_BLOCKS
+#if XB_ROW_REF
+            xr[e] = gXR[GEMM_ROW(i) + (lane + e * 32) / 16];
+#elif X_BLOCKS
             xr[e] = 1.0;
 #else
             xr[e] = t < p.T ? *(float*)(uint64_t(p.x) + uint64_t(t) * SPLIT_ROW_BYTES + 2 * SPLIT_HALVES * uint64_t(K)) : 0.0;
