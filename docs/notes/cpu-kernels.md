@@ -64,6 +64,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (teacher forcing) and `SHARPLIGHT_TRACE_LOGITS=<file>` (raw f32 logits of every step); `tools/parity/step_logits.py` compares them with
   `llamacpp_greedy.c`'s logits JSON.
 
+- Dynamic int8 products (#1714, benchmarks/1714.md; onnx.md "Dynamic int8 files"): `DynamicInt8MatMulOp` packs f32 rows straight into integer GEMM
+  tiles as DynamicQuantizeLinear codes u - 128 (`IntGemm.PackDynamic`, activation scale 1, exact group sums) against Q8_0 weights of block scale 1
+  and adds (128 - z') · Σw per column; it needs `IntGemm.ExactProducts` (VNNI / Arm64 `sdot`): `pmaddubsw` pairs saturate on -128 · -128 and the
+  SSSE3 `sdot` emulation negates -128, so those tiers keep the decomposed graph. Whole-tensor Reduce max / min: `MinMaxOp` (parallel; a max and a
+  min of one tensor in one pass) — `ReduceOp` gives a reduction to one value a single thread.
+
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
   (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering
   (`PlanConvInputActivations`): an epilogue-kind unary that only this Conv1d reads and whose own input has other readers or is a Concat (so no producer epilogue

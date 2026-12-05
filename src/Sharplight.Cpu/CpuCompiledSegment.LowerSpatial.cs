@@ -65,7 +65,7 @@ internal sealed unsafe partial class CpuCompiledSegment
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void LowerReduce(Node n)
     {
-        if (TryLowerChannelsLastReduce(n))
+        if (TryLowerChannelsLastReduce(n) || TryLowerMinMax(n))
         {
             return;
         }

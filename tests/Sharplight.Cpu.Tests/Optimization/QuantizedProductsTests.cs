@@ -121,4 +121,109 @@ public class QuantizedProductsTests
 
         Assert.Equal(DataType.F32, Assert.Single(optimized.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
     }
+
+    /// <summary>Conv weights [o, c, k, k] of int8 codes times one scale per output channel.</summary>
+    private static float[] QuantizedConvWeights(int o, int c, int k)
+    {
+        int row = c * k * k;
+        var codes = Kit.Rand(o * row, 11, 127).Select(v => MathF.Round(v)).ToArray();
+        var values = new float[codes.Length];
+        for (int r = 0; r < o; r++)
+        {
+            codes[r * row] = 127;
+            for (int i = 0; i < row; i++)
+            {
+                values[r * row + i] = codes[r * row + i] * 0.002f * (r + 1);
+            }
+        }
+
+        return values;
+    }
+
+    /// <summary>
+    /// x [batch, c, 8, 8] → QuantizeLinear / DequantizeLinear → Conv with int8-valued weights [16, c, k, k] (+ bias), optionally followed by
+    /// the flatten to [batch, 16, patches] and the transpose to tokens of a vision transformer's patch embedding.
+    /// </summary>
+    private static ComputeGraph QdqConv(int c, int k, long[] strides, long[]? pads = null, bool bias = true, bool tokens = false, Dim? batch = null)
+    {
+        const int O = 16;
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", batch ?? 2, c, 8, 8);
+        var s = Scalar(b, ActivationScale);
+        var codes = b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", x, s)])], Attributes.From(("min", -128f), ("max", 127f)));
+        List<Value> inputs = [b.Mul(codes, s), tg.WF("w", QuantizedConvWeights(O, c, k), O, c, k, k)];
+        if (bias)
+        {
+            inputs.Add(ConstF(b, "bias", Kit.Rand(O, 9, 0.5f), O));
+        }
+
+        var y = b.Emit1("Conv", inputs, Attributes.From(("strides", strides), ("pads", pads ?? new long[4])));
+        if (tokens)
+        {
+            y = b.Emit1("Permute", [b.Emit1("Reshape", [y], Attributes.From(("shape", new long[] { 0, O, -1 })))], Attributes.From(("perm", new[] { 0, 2, 1 })));
+        }
+
+        b.Output("y", y);
+        return b.Build();
+    }
+
+    [Theory]
+    [InlineData(3, 4, true)]
+    [InlineData(4, 4, true)]
+    [InlineData(4, 4, false)]
+    [InlineData(3, 2, true)]
+    public void PatchConvBecomesAnInt8Product(int c, int k, bool bias)
+    {
+        var g = QdqConv(c, k, [k, k], bias: bias);
+
+        var optimized = Optimize(g);
+
+        Assert.DoesNotContain(optimized.Nodes, n => n.Op.Name == "Conv");
+        var product = Assert.Single(optimized.Nodes, n => n.Op.Name == "MatMul");
+        Assert.Equal(DataType.Q8_0, product.Inputs[1].Type);
+        long row = c * k * k;
+        Assert.Equal((row + 63) / 64 * 64, product.Inputs[1].Shape[1].Fixed);
+        Assert.Equal(row % 64 != 0, optimized.Nodes.Any(n => n.Op.Name == "Pad"));
+        Assert.True(QuantizedProducts.IsInt8(product.Inputs[0]));
+        AssertClose(g, optimized, RandomInputs(g), 1e-5);
+    }
+
+    [Fact]
+    public void PatchEmbeddingTokensNeedNoTransposeBack()
+    {
+        var g = QdqConv(3, 4, [4, 4], tokens: true);
+
+        var optimized = Optimize(g);
+
+        // Only the permutation that gathers the patches is left: the one back to channels-first cancels the transpose to tokens (an
+        // identity permutation may stay as the output's producer).
+        Assert.Single(optimized.Nodes, n => n.Op.Name == "Permute" && !n.Attributes.Get<int[]>("perm").SequenceEqual([0, 1, 2]));
+        Assert.DoesNotContain(optimized.Nodes, n => n.Op.Name == "Reshape" && n.Inputs[0].Producer?.Op.Name == "Add");
+        AssertClose(g, optimized, RandomInputs(g), 1e-5);
+    }
+
+    [Fact]
+    public void PatchConvKeepsASymbolicBatch()
+    {
+        var optimized = Optimize(QdqConv(3, 4, [4, 4], tokens: true, batch: TestGraph.T));
+
+        Assert.Equal(DataType.Q8_0, Assert.Single(optimized.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
+        Assert.Equal(TestGraph.T, optimized.Outputs["y"].Shape[0]);
+    }
+
+    [Theory]
+    [InlineData(1, 1, 0)] // 1x1: two transposes per conv in a channels-first CNN
+    [InlineData(4, 2, 0)] // overlapping windows
+    [InlineData(4, 4, 1)] // padding
+    [InlineData(3, 3, 0)] // a map the kernel does not tile (8 % 3)
+    public void OtherConvsKeepTheFloatForm(int k, int stride, int pad)
+    {
+        var g = QdqConv(3, k, [stride, stride], [pad, pad, pad, pad]);
+
+        var optimized = Optimize(g);
+
+        Assert.Single(optimized.Nodes, n => n.Op.Name == "Conv");
+        Assert.DoesNotContain(optimized.Nodes, n => n.Op.Name == "MatMul");
+    }
 }

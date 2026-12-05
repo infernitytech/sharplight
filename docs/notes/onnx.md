@@ -55,8 +55,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   compile to branches and cost ~50 %, so keep the mask arithmetic, and time it single-core (`DOTNET_PROCESSOR_COUNT=1 taskset -c N`).
 
 - Dynamic int8 files (#1696, benchmarks/1696.md): DynamicQuantizeLinear is emitted as Reduce / Round(Div) / Clip (bit-equal to ORT's codes)
-  and MatMulInteger / ConvInteger as f32 GEMMs / convs of the zero-point-shifted integers (exact products, f32 sums; never the CPU's u8 × s8 VNNI tiles, so no
-  int16 saturation). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
+  and MatMulInteger / ConvInteger as f32 GEMMs / convs of the zero-point-shifted integers (exact products, f32 sums). The CPU lowering (#1714,
+  benchmarks/1714.md, `CpuCompiledSegment.DynamicInt8.cs`) runs `MatMul(Clip(Add(Round(Div(x, s)), z), 0, 255) - z', W)` with integer weights in [-128, 127]
+  as one `DynamicInt8MatMulOp`: codes u - 128 quantized while packing (`IntGemm.PackDynamic`, bit-equal to the graph's), the int8 tile, the
+  zero points as (128 - z') · Σw per column, then the file's scale Mul / bias Add / layer-scale Mul (per Slice of a merged q / k / v product too)
+  and the usual epilogue; only on tiles with exact int32 products (`IntGemm.ExactProducts`: VNNI, Arm64 `sdot`; not `pmaddubsw`, whose int16 pairs
+  saturate on -128 · -128, nor the x86 `sdot` emulation). Same values as the decomposed graph; `SHARPLIGHT_CPU_DYNAMIC_INT8=0` off. Whole-tensor
+  Reduce max / min run as one parallel `MinMaxOp`. GPUs still run the decomposed graph (Vulkan follow-up #1716). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
   per-tensor scales, so one batch's worst-image cosine to fp32 varies by ±0.03 between runtimes, ORT's own optimization levels and 1e-4
   input noise. Compare engines with `bench/onnx/int8_spread.py` (distribution over perturbed inputs), not one draw.
 
@@ -76,7 +81,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`q8_0` weight, unit block scales). GPU: `IntegerProductMmq` takes the int8 GEMM (also Vulkan `gemm_mmq` below Q8_0's large-only bound),
   `QuantizedProducts.IsInt8` sources quantize with `Q8_INTEGER` (q8_1 rows = the codes, d = 1: exact), CUDA's dense `gemm_mmq_native` applies the
   elementwise group in its store (`MQN_EPI1`, `GraphLowerer.NativeMmqEpilogue.cs`; `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off; one-element constants
-  are literals in every matmul store epilogue). Not covered: Conv (#1703), uint8 / non-zero zero points, runtime scales; prologue quantization
+  are literals in every matmul store epilogue). Patch convolutions (#1703, docs/benchmarks/1703.md: one group, strides = kernel > 1x1, no
+  padding, a map the kernel tiles; ViT / DINOv2 patch embedding) become the codes' patch rows (Reshape → Permute → Reshape, zero `Pad` to
+  K % 64 = 0, which Q8_0R repacking and `gemm_mmq_native` need) × `<w>.q8` [O, K], scale vector, bias, Permute back (cancelled by the
+  token flatten / transpose: `ViewChainSimplification` moves value-wise ops such as the output QDQ out from between the two reshapes so
+  `TransposeSinking` can cancel them); `IsInt8` sees through Reshape / Permute / Contiguous / zero Pad. Other convs (3x3, 1x1, strided CNN convs)
+  stay f32: an int8 implicit-GEMM conv is #1709. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
   from the producer (#1702, below); a faster Vulkan int8 GEMM (#1704).
 - QDQ activation codes from their producer (#1702, docs/benchmarks/1702.md): the row kernel computing `Clip(Round(x / s))` (a LayerNorm folds
   into it as a head norm, `RowNormKernelSource.LayerNormMode`, `SHARPLIGHT_LAYERNORM_HEAD=0` off) stores the integer q8_1 rows of the int8 GEMM

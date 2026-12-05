@@ -44,7 +44,7 @@ public static class GraphPasses
 
     /// <summary>
     /// Turns products of fake-quantized int8 activations and int8-valued weights (static QDQ files) into integer products with the scales
-    /// after them (<see cref="QuantizedProducts"/>).
+    /// after them (<see cref="QuantizedProducts"/>), also patch convolutions (strides equal to the kernel, no padding).
     /// </summary>
     public const string QuantizedProducts = "quantized-products";
 
