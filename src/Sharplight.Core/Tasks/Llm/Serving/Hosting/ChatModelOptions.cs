@@ -73,7 +73,7 @@ public sealed class ChatModelOptions
     /// Pipeline stages of a placement whose steps overlap, for <see cref="AutomaticMicroBatches"/>: every device when one of them is a
     /// remote segment worker (provider <c>remote</c>; benchmarks §274.1), else the distinct local devices other than the native CPU provider
     /// (several GPUs in one process, e.g. <c>cuda:0,cuda:1</c>: two lanes gain as over a worker, §286), else 1 — one device's lanes only cost,
-    /// and CPU stages next to GPUs are unmeasured. The same GPU listed twice (or under two providers, by <see cref="DeviceInfo.Uuid"/>) is
+    /// and CPU stages next to GPUs are unmeasured. The same GPU listed twice (or under two providers: the same <see cref="DeviceInfo.PhysicalId"/>) is
     /// one stage.
     /// </summary>
     /// <param name="devices">The placement's devices in pipeline order.</param>
@@ -84,7 +84,7 @@ public sealed class ChatModelOptions
             return devices.Count;
         }
 
-        int local = devices.Where(d => d.Provider != CpuProviderName).Select(d => d.Uuid ?? $"{d.Provider}:{d.Index}").Distinct().Count();
+        int local = devices.Where(d => d.Provider != CpuProviderName).Select(d => d.PhysicalId).Distinct().Count();
         return Math.Max(1, local);
     }
 
