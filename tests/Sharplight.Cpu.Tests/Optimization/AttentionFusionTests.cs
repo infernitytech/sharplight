@@ -204,10 +204,17 @@ public class AttentionFusionTests
         Assert.Same(g, new AttentionFusion().Run(g));
     }
 
+    /// <summary>
+    /// Per-query masks at batch 2 (#1569): one per batch entry [B, 1, S, T] or one for every entry [S, T] become the batched form's
+    /// per-sequence [B·S, T] mask.
+    /// </summary>
+    [Theory]
+    [InlineData("batch-s-t")]
+    [InlineData("s-t")]
+    public void PerQueryMaskOfALargerBatchIsAbsorbed(string mask) => AssertFused(Rank4(mask, batch: 2, alpha: 0.25f));
+
     [Theory]
     [InlineData("full", 2)]
-    [InlineData("batch-s-t", 2)]
-    [InlineData("s-t", 2)]
     [InlineData("per-head", 2)]
     public void MasksOfUnsupportedShapeDoNotFuse(string mask, int batch)
     {
