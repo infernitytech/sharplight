@@ -10,6 +10,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Per-kernel tables taken while the GPU idles between short graph runs are not comparable across shapes: #1651's "bmm cliff past 31 K
   steps" (58 → 121 µs at K 482 → 498) did not reproduce at P0 (#1687, docs/benchmarks/1687.md: a smooth 32 → 33 µs). Before blaming
   loop unrolling, check `SHARPLIGHT_VK_PIPELINE_STATS=1` (the bmm's binary is 3,584 bytes / 38 registers for every K).
+  Short transfer-bound graphs (#1694, docs/benchmarks/1694.md: log-mel passes) never raise an idle NVIDIA Vulkan device out of P5,
+  where the SM runs at ~810 MHz and the PCIe link at Gen 2 (Gen 1 at P8). Uploads through the BAR window and downloads then run at ~3 GB/s,
+  so a 10 min NeMo extraction takes 35-46 ms instead of 12 ms. A CUDA context holds P2 / Gen 4 while it lives. In a test or benchmark
+  that times several cases in one process, only the first is at P0, so compare cases one per process or log
+  `nvidia-smi --query-gpu=pstate,pcie.link.gen.current -lms 100`.
 
 - Device code on NVIDIA (#1324, docs/load-times.md): the proprietary driver's VK_KHR_pipeline_binary binaries depend on the capturing
   process's shader disk cache (`~/.cache/nvidia/GLCache`): once it is large the driver adds a 2 MiB `_NVDICT_` dictionary binary to every
