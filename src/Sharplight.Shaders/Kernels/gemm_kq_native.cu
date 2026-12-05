@@ -335,7 +335,12 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
         for (kq_u32 i = 0; i < KQ_BM * 32 / KQ_THREADS; i++)
         {
             kq_u32 idx = tid + i * KQ_THREADS, r = idx >> 5, c = idx & 31;
-            kq_cp16(base + (c >> 3) * (KQ_BM * 128) + kq_swz(r, c & 7), p.x + (kq_u64)min(t0 + r, p.T - 1) * KQ_XRS_BYTES + sb * 512 + c * 16, 16);
+            // Rows past the batch are not copied (#1655, as gemm_fp8_native.cu's #1638): their stage rows keep whatever the ring held, and
+            // since an MMA's output rows depend only on their own A rows, only outputs that are never stored (t >= p.T) see them.
+            if (t0 + r < p.T)
+            {
+                kq_cp16(base + (c >> 3) * (KQ_BM * 128) + kq_swz(r, c & 7), p.x + (kq_u64)(t0 + r) * KQ_XRS_BYTES + sb * 512 + c * 16, 16);
+            }
         }
 #if KQ_WST != KQ_STAGES
     };
