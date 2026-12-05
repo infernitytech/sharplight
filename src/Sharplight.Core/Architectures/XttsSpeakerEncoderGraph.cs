@@ -8,7 +8,8 @@ namespace Sharplight.Architectures;
 /// XTTS v2's speaker encoder (Coqui's <c>ResNetSpeakerEncoder</c> in the HiFi-GAN decoder) as a graph over time-major log-mel frames: instance
 /// normalization per channel, a convolution, four stages of squeeze-and-excitation residual blocks (2-D over frequency and time; the later stages
 /// strided by two in both), attentive statistics pooling (a softmax over time per channel, the weighted mean and standard deviation) and the
-/// projection. The host L2-normalizes the embedding.
+/// projection. The host L2-normalizes the embedding. Batch norms are per-channel scales and shifts derived from the running statistics
+/// (<see cref="BatchNormWeights"/>); those directly after a convolution (each block's <c>bn2</c>, <c>downsample.1</c>) fold into it (#1568).
 /// </summary>
 internal static class XttsSpeakerEncoderGraph
 {
@@ -29,7 +30,7 @@ internal static class XttsSpeakerEncoderGraph
     /// <param name="melBins">The mel channels.</param>
     public static ComputeGraph Build(Func<string, WeightInfo?> weights, int melBins)
     {
-        var b = new GraphBuilder(GraphName, weights);
+        var b = new GraphBuilder(GraphName, BatchNormWeights.With(weights, Eps));
         var mel = b.Input(MelInput, InputRole.AudioFeatures, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), melBins));
         var mean = b.Emit1("Reduce", [mel], Attributes.From(("mode", "mean"), ("axes", new long[] { 0 }), ("keepdims", true)));
         var centered = b.Sub(mel, mean);
@@ -92,18 +93,9 @@ internal static class XttsSpeakerEncoderGraph
         return b.Emit1("SequenceConv2d", inputs, attributes);
     }
 
-    private static Value BatchNorm(GraphBuilder b, Value x, string n)
-    {
-        var inverse = b.Unary("Rsqrt", b.Scale(b.Weight(n + "running_var"), 1f, Eps));
-        return b.Add(b.Mul(b.Mul(b.Sub(x, b.Weight(n + "running_mean")), inverse), b.Weight(n + "weight")), b.Weight(n + "bias"));
-    }
+    // Inference batch norm over the last axis of [frames, C] as x · scale + shift (BatchNormWeights).
+    private static Value BatchNorm(GraphBuilder b, Value x, string n) => BatchNormWeights.BatchNorm(b, x, n);
 
-    private static Value BatchNorm2d(GraphBuilder b, Value x, string n)
-    {
-        long channels = x.Shape[1].Fixed;
-        Value Column(Value v) => b.Reshape(v, channels, 1);
-        var inverse = b.Unary("Rsqrt", b.Scale(Column(b.Weight(n + "running_var")), 1f, Eps));
-        var y = b.Mul(b.Sub(x, Column(b.Weight(n + "running_mean"))), inverse);
-        return b.Add(b.Mul(y, Column(b.Weight(n + "weight"))), Column(b.Weight(n + "bias")));
-    }
+    // Inference batch norm over axis 1 of [frames, C, frequency]; directly after a convolution the graph optimizer folds it (#1568).
+    private static Value BatchNorm2d(GraphBuilder b, Value x, string n) => BatchNormWeights.BatchNorm2d(b, x, n);
 }
