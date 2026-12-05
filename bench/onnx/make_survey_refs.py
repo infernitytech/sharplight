@@ -19,7 +19,7 @@ import onnx, onnxruntime as ort
 
 ROOT = os.path.expanduser("~/models/onnx")
 OUT = os.path.join(ROOT, "ref", "survey")
-sys.path.insert(0, os.path.expanduser("~/Documents/work/sharplight/tests/Sharplight.Import.Onnx.Tests/scripts"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "Sharplight.Import.Onnx.Tests", "scripts"))
 
 def smooth_image(rs, shape, lo=0.0, hi=1.0):
     n, c, h, w = shape

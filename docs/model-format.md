@@ -35,7 +35,7 @@ A pass pipeline over `ComputeGraph`, independent of devices:
 - Importers keep their own source-level folding (e.g. ONNX `OnnxFold`), the IR phase catches what remains and what every importer
   shares.
 
-Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/4`, #1526, #1527, #1549): `GraphOptimizer.Default` runs `IdentityElimination`,
+Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/5`, #1526, #1527, #1549, #1646): `GraphOptimizer.Default` runs `IdentityElimination`,
 `ViewChainSimplification`, `ConstantFolding` (bit-exact with the CPU backend, results up to 256 KiB), `TransposeSinking` (permutations
 moved past elementwise ops / last-axis normalizations until they cancel, merge or become a `BatchMatMul`'s `trans_a` / `trans_b`;
 bit-exact), `BatchNormFolding` (per-channel `· s + t` after a `Conv` / `MatMul` folded into its weight and bias as lazily derived f32
