@@ -194,7 +194,8 @@ internal sealed partial class GraphLowerer
     /// <paramref name="minRows"/> to <paramref name="maxRows"/> rows: one per token tile height (<see cref="NativeFp8TileRows"/>).
     /// </summary>
     /// <paramref name="residual"/> (#1149): the prompt tiles add the residual rows (the argument after y) in their store (<c>F8N_RES</c>); only
-    /// for launches above the decode forms' rows.
+    /// for launches above the decode forms' rows. With <paramref name="kSplit"/> too (#1648, batch-invariant serving): the store adds the
+    /// residual to the slices' total.
     /// <paramref name="kSplit"/> above 1 (#1508, <see cref="BatchInvariantFp8Split"/>): the tiles sum that many K slices in each block
     /// (<c>F8N_SLICES</c>; the 128-row tiles on <c>gemm_fp8_tma.cu</c> where it has the slice form, <see cref="NativeFp8TmaSlices"/>, else on
     /// <c>gemm_fp8_native.cu</c>; the decode form's tiles above <see cref="BatchInvariantFp8SplitLaunchMaxRows"/> rows); the rows up to that
@@ -208,14 +209,23 @@ internal sealed partial class GraphLowerer
             throw new InvalidOperationException("The FP8 GEMMs add residual rows only in the single-matrix f32 form of their prompt tiles.");
         }
 
-        if (kSplit > 1 && (dual || y16Min > 0 || residual || NativeFp8DecodeColumns == NativeFp8Tile))
+        if (kSplit > 1 && (dual || y16Min > 0 || NativeFp8DecodeColumns == NativeFp8Tile))
         {
             throw new InvalidOperationException("The FP8 GEMM sums K slices only in the single-matrix f32 form with a decode form.");
         }
 
         bool tensorCopies = NativeFp8TensorCopies && (kSplit == 1 || NativeFp8TmaSlices);
-        Dictionary<string, string>? tileRes = residual ? new() { ["F8N_RES"] = "1" }
-            : kSplit > 1 ? new() { ["F8N_SLICES"] = kSplit.ToString(CultureInfo.InvariantCulture) } : null;
+        Dictionary<string, string>? tileRes = residual || kSplit > 1 ? [] : null;
+        if (residual)
+        {
+            tileRes!["F8N_RES"] = "1";
+        }
+
+        if (kSplit > 1)
+        {
+            tileRes!["F8N_SLICES"] = kSplit.ToString(CultureInfo.InvariantCulture);
+        }
+
         int decodeColumns = NativeFp8DecodeColumns;
         bool decodeForm = decodeColumns != NativeFp8Tile && minRows <= NativeFp8DecodeFormMaxRows;
         bool Decode(long r) => decodeForm && r <= NativeFp8DecodeFormMaxRows;

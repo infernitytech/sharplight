@@ -37,7 +37,7 @@
 // partials [F8N_KS][T][N] at y (Y_STRIDE == N), then counts itself in arrivals[tile] (the tile's slot, zero before the launch); the last
 // block of a tile resets it and adds the tile's partials in slice order, ((0 + p0) + p1) + ... (as matmul.slang's splitk_reduce), into
 // yout (dense rows of N).
-// F8N_SLICES (#1508; same restrictions, not with F8N_KS): the same slices in one block: the K blocks of each slice are summed into
+// F8N_SLICES (#1508; same restrictions except F8N_RES (#1648: the store adds the residual to the total), not with F8N_KS): the same slices in one block: the K blocks of each slice are summed into
 // fresh accumulators, which are then added to a running total in slice order, ((0 + s0) + s1) + ..., and the total is stored: the
 // split launch and its reduction's result bit for bit, without the partials (batch-invariant serving: one split for every row count).
 //
@@ -91,8 +91,8 @@
 #ifndef F8N_SLICES
 #define F8N_SLICES 1
 #endif
-#if (F8N_KS > 1 || F8N_SLICES > 1) && (MULTI || DUAL || Y16_MIN || F8N_RES || (F8N_KS > 1 && F8N_SLICES > 1))
-#error "gemm_fp8_native: F8N_KS / F8N_SLICES only in the single-matrix f32 form, one of them"
+#if (F8N_KS > 1 || F8N_SLICES > 1) && (MULTI || DUAL || Y16_MIN || (F8N_KS > 1 && (F8N_RES || F8N_SLICES > 1)))
+#error "gemm_fp8_native: F8N_KS / F8N_SLICES only in the single-matrix f32 form, one of them (F8N_RES with F8N_SLICES only)"
 #endif
 #if (K / 128) % F8N_KS != 0 || (K / 128) % F8N_SLICES != 0
 #error "gemm_fp8_native: F8N_KS / F8N_SLICES must divide the K blocks"

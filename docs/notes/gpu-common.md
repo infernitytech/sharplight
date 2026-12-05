@@ -344,9 +344,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `NativeFp8BlockScaledTiles`, only under the option; `gemm_fp8_tma.cu`'s 128- and 256-row `F8N_WIDE` tiles; `BatchInvariantFp8BlockScaledTests`),
   without it (plain mode) a K block's MMAs into a fresh accumulator, then one fma by the two scales. Off under the option:
   `gemm_fp8_decode.cu` (K split across warps), the generated gemm_fp8 + split-K, stream-K (`NativeFp8StreamK`), the E4M3 output store of the dual
-  pair (`Fp8StoreMinRows`), the residual add in the prompt tiles' store (#1149 `UseResidualFp8Gemm`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
+  pair (`Fp8StoreMinRows`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
   (`GemmOutputBf16MinRows` with storeMin > 1, `DeltaOutputBf16MinRows`, `PlanConvValueBf16`). FP8 weights the native GEMM does not take
-  decode on gemm_cm2 (`BatchInvariantMatMul`).
+  decode on gemm_cm2 (`BatchInvariantMatMul`). Kept under the option since #1648: the residual add in the prompt tiles' store (#1149
+  `UseResidualFp8Gemm`, `F8N_RES`: one `__fadd_rn` of the same product, the norm's add for the decode rows; split products add it to the
+  slices' total, also in `gemm_fp8_native.cu`, which allows `F8N_RES` with `F8N_SLICES`).
   Their fixed K split (#1508, `BatchInvariantFp8Split`): products whose decode grid (64 weight rows per block) does not fill two waves,
   counting a q / k / v group's siblings (they run side by side on the concurrent lanes), take S equal slices of whole K blocks at every
   row count: up to `BatchInvariantFp8SplitLaunchMaxRows` (16) rows `gemm_fp8_native.cu`'s split launch (`F8N_KS`; the tile's last block

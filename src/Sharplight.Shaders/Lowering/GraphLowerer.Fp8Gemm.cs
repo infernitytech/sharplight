@@ -79,10 +79,13 @@ internal sealed partial class GraphLowerer
         var res = Ref(ResidualInput(add, p.Node));
         var y = Produce(residual.Output);
         bool uniform = UniformFp8ScaleGroups(p.Node.Inputs[1], p.W);
-        bool? streamK = NativeFp8TensorCopies ? false : null;
+        // Batch-invariant serving (#1648): the fixed K split of the product's other rows (BatchInvariantFp8Split), its slices summed in each
+        // tile (no stream-K under the option).
+        int split = BatchInvariantFp8(p.W.Type, p.N, p.K) ? BatchInvariantFp8Split(p) : 1;
+        bool? streamK = NativeFp8TensorCopies && split == 1 ? false : null;
         string label = $"{MatMulLabel(p)} fp8 native +residual";
         KernelArg[] args = [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)];
-        Emit(label, [p.Node, add], NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK, residual: true), args,
+        Emit(label, [p.Node, add], NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK, residual: true, kSplit: split), args,
             [quantized, p.W, res], [y]);
         if (streamK is not null)
         {

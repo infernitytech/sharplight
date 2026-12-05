@@ -118,11 +118,12 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when matmul <paramref name="p"/> (on the fp8 GEMM, <see cref="UseFp8Gemm"/>) runs on the hand-written FP8 GEMM, whose prompt forms
-    /// add the residual Add <paramref name="epilogue"/> in their store (<c>F8N_RES</c>; the decode forms keep the norm's add). Not under
-    /// batch-invariant serving (#1472, <see cref="BatchInvariantFp8"/>): the norm adds at every row count.
+    /// add the residual Add <paramref name="epilogue"/> in their store (<c>F8N_RES</c>; the decode forms keep the norm's add). Batch-invariant
+    /// serving keeps it (#1648, <see cref="BatchInvariantFp8"/>): the store's add is the norm's f32 add (one round-to-nearest add of the same
+    /// product), and products with a fixed K split add the residual to their slices' total.
     /// </summary>
     private bool UseResidualFp8Gemm(MatMulPlan p, MatMulEpilogue epilogue)
-        => UseNativeFp8Gemm(p.W.Type, p.N, p.K) && !BatchInvariantFp8(p.W.Type, p.N, p.K) && !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);
+        => UseNativeFp8Gemm(p.W.Type, p.N, p.K) && !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);
 
     /// <summary>
     /// True when matmul <paramref name="p"/> (on the FP4 GEMM, <see cref="UseNativeFp4Gemm(MatMulPlan)"/>) adds the residual Add
