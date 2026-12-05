@@ -69,7 +69,9 @@ BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharpligh
 # MoshiTests 22.5, Qwen3TtsGgufTests 18.0, MiniCpmoTtsTests 12.2, ChatterboxCloningTests 10.4).
 # Speech (#1633): its parallel classes peaked at 24.2 GB RSS on 2026-12-04 (passed, 3:05) and were OOM-killed in the scope on 2026-12-05
 # (exit 137 after 1:09, 28.7 GB RSS, GigaAM loads "has no room" at 24.0 GB) once #1539 added more speech checkpoints to ~/models.
-SERIAL_SUITES = {"Sharplight.AudioModels.Tests", "Sharplight.Speech.Tests", "Sharplight.TextToSpeech.Tests"}
+# Vision (#1634): its parallel classes peaked at 24.05 GB RSS on 2026-12-04 (passed, 29:45 wall for 29:42 of summed test time, so the
+# parallelism bought nothing) and were OOM-killed in the scope on 2026-12-05 (exit 137 after 11:43, 24.02 GB, during MiniCpmVVisionTests).
+SERIAL_SUITES = {"Sharplight.AudioModels.Tests", "Sharplight.Speech.Tests", "Sharplight.TextToSpeech.Tests", "Sharplight.Vision.Tests"}
 MEMORY_CAP = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=24G", "-p", "MemorySwapMax=0"]
 
 

@@ -475,7 +475,7 @@ class RunMainTests(unittest.TestCase):
         try:
             run.sh = lambda command, cwd, env=None, log=None, timeout=None: commands.append(command) or 0
             run.run_suite(Path("/w"), "Sharplight.AudioModels.Tests", {}, Path("/w/x.xml"), None, 90, ["-method", "T.M"], cap=run.MEMORY_CAP)
-            run.run_suite(Path("/w"), "Sharplight.Vision.Tests", {}, Path("/w/x.xml"), None, 90, cap=run.MEMORY_CAP)
+            run.run_suite(Path("/w"), "Sharplight.Families.Tests", {}, Path("/w/x.xml"), None, 90, cap=run.MEMORY_CAP)
         finally:
             run.sh = saved
         self.assertIn("systemd-run", commands[0])
@@ -486,6 +486,11 @@ class RunMainTests(unittest.TestCase):
         # #1633: the parallel Speech classes passed the 24 GB scope (exit 137, no result XML).
         self.assertIn("Sharplight.Speech.Tests", run.SERIAL_SUITES)
         self.assertIn("Sharplight.Speech.Tests", run.BIG_SUITES)
+
+    def test_vision_suite_runs_serially_in_the_memory_cap(self):
+        # #1634: the parallel Vision classes passed the 24 GB scope (exit 137 after 11:43, no result XML).
+        self.assertIn("Sharplight.Vision.Tests", run.SERIAL_SUITES)
+        self.assertIn("Sharplight.Vision.Tests", run.BIG_SUITES)
 
 
 if __name__ == "__main__":
