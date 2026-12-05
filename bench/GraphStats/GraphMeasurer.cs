@@ -9,8 +9,11 @@ using Sharplight.Runtime;
 namespace Sharplight.Bench.GraphStats;
 
 /// <summary>Imports a model with the graph optimizer off and on and measures each graph set: nodes by op, compiled CPU steps.</summary>
-internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice cpu, int batch, double maxCompileWeightGb, int timedRuns = 0)
+internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice cpu, int batch, double maxCompileWeightGb, int timedRuns = 0, bool compare = false, string? dumpDirectory = null)
 {
+    /// <summary>The f32 outputs of the unoptimized graph (<c>--compare</c>), by graph and output name.</summary>
+    private readonly Dictionary<string, float[]> _reference = [];
+
     private static readonly PropertyInfo? s_ops = typeof(CpuProvider).Assembly.GetType("Sharplight.Cpu.CpuCompiledSegment")
         ?.GetProperty("Ops", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
@@ -43,7 +46,15 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
             }
 
             var graphs = spec.Importer == "onnx" ? [definition.Graph(OnnxGraphAdapter.MainGraph)] : definition.Graphs.Values.ToArray();
-            return Measure(graphs, definition.WeightBytes, time: optimize && spec.Importer == "onnx" && timedRuns > 0);
+            if (dumpDirectory is not null)
+            {
+                Directory.CreateDirectory(dumpDirectory);
+                File.WriteAllLines(Path.Combine(dumpDirectory, $"{spec.Name}.{(optimize ? "optimized" : "import")}.txt"),
+                    graphs.SelectMany(g => g.DumpLines()).Select(l => new string(' ', 2 * l.Depth) + l.Text));
+            }
+
+            bool onnx = spec.Importer == "onnx";
+            return Measure(graphs, definition.WeightBytes, time: optimize && onnx && timedRuns > 0, outputs: compare && onnx ? optimize ? 2 : 1 : 0, spec.Name);
         }
         finally
         {
@@ -57,7 +68,11 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
         }
     }
 
-    private PhaseStats Measure(ComputeGraph[] graphs, long weightBytes, bool time)
+    /// <summary>
+    /// Counts nodes and compiled CPU steps of <paramref name="graphs"/>; times them with <paramref name="time"/>; <paramref name="outputs"/> 1 keeps
+    /// their outputs as the reference of <paramref name="model"/> (<c>--compare</c>, unoptimized graph), 2 prints their difference to it.
+    /// </summary>
+    private PhaseStats Measure(ComputeGraph[] graphs, long weightBytes, bool time, int outputs, string model)
     {
         var stats = new PhaseStats { Graphs = graphs.Length };
         foreach (var node in graphs.SelectMany(g => g.Nodes))
@@ -108,6 +123,11 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
                 {
                     milliseconds += Time(compiled, graph, bounds);
                 }
+
+                if (outputs > 0)
+                {
+                    CompareOutputs(compiled, graph, bounds, outputs == 2, model);
+                }
             }
 
             stats.Kernels = kernels;
@@ -135,6 +155,28 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
             parameters.Symbols[symbol] = value;
         }
 
+        SetInputs(compiled, graph, parameters, maskPadding: false);
+        var times = new double[timedRuns];
+        for (int run = -2; run < timedRuns; run++)
+        {
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            compiled.Run(parameters);
+            if (run >= 0)
+            {
+                times[run] = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+        }
+
+        Array.Sort(times);
+        return times[timedRuns / 2];
+    }
+
+    /// <summary>
+    /// Float inputs random in [-1, 1), integer inputs 1; with <paramref name="maskPadding"/> integer inputs named <c>*mask*</c> drop their last
+    /// quarter (0: padding keys and queries).
+    /// </summary>
+    private static void SetInputs(CompiledModel compiled, ComputeGraph graph, RunParameters parameters, bool maskPadding)
+    {
         var random = new Random(1527);
         foreach (var input in graph.Inputs.Where(v => v.Kind == ValueKind.Input))
         {
@@ -150,25 +192,68 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
             }
             else if (input.Type == Tensors.DataType.I32)
             {
-                System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bytes.AsSpan()).Fill(1);
+                var ints = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bytes.AsSpan());
+                ints.Fill(1);
+                long last = input.Shape.Rank == 0 || input.Shape[-1].IsSymbolic ? 0 : input.Shape[-1].Fixed;
+                if (maskPadding && input.Name.Contains("mask", StringComparison.OrdinalIgnoreCase) && last >= 4)
+                {
+                    for (int i = 0; i < ints.Length; i++)
+                    {
+                        ints[i] = i % last < last * 3 / 4 ? 1 : 0;
+                    }
+                }
             }
 
             compiled.SetInput(input, bytes);
         }
+    }
 
-        var times = new double[timedRuns];
-        for (int run = -2; run < timedRuns; run++)
+    /// <summary>
+    /// <c>--compare</c>: runs <paramref name="compiled"/> once on fixed inputs (masks with padding) and keeps its f32 outputs as the reference,
+    /// or prints the largest absolute difference of each output to the reference.
+    /// </summary>
+    private void CompareOutputs(CompiledModel compiled, ComputeGraph graph, Dictionary<string, long> bounds, bool against, string model)
+    {
+        var parameters = new RunParameters();
+        foreach (var (symbol, value) in bounds)
         {
-            long start = System.Diagnostics.Stopwatch.GetTimestamp();
-            compiled.Run(parameters);
-            if (run >= 0)
-            {
-                times[run] = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            }
+            parameters.Symbols[symbol] = value;
         }
 
-        Array.Sort(times);
-        return times[timedRuns / 2];
+        SetInputs(compiled, graph, parameters, maskPadding: true);
+        compiled.Run(parameters);
+        foreach (var (name, value) in graph.Outputs)
+        {
+            if (value.Type != Tensors.DataType.F32)
+            {
+                continue;
+            }
+
+            var values = new float[compiled.OutputShape(name, parameters).Aggregate(1L, (a, b) => a * b)];
+            compiled.GetOutput(name, System.Runtime.InteropServices.MemoryMarshal.AsBytes(values.AsSpan()));
+            string key = graph.Name + "/" + name;
+            if (!against)
+            {
+                _reference[key] = values;
+                continue;
+            }
+
+            if (!_reference.TryGetValue(key, out var reference) || reference.Length != values.Length)
+            {
+                Console.WriteLine($"[{model}] {name}: no reference of the same size");
+                continue;
+            }
+
+            double maxDiff = 0;
+            double maxRef = 0;
+            for (int i = 0; i < values.Length; i++)
+            {
+                maxDiff = Math.Max(maxDiff, Math.Abs(values[i] - reference[i]));
+                maxRef = Math.Max(maxRef, Math.Abs(reference[i]));
+            }
+
+            Console.WriteLine(FormattableString.Invariant($"[{model}] {name}: max |optimized - import| {maxDiff:E2} (max |import| {maxRef:E2})"));
+        }
     }
 
     /// <summary>Batch for the ONNX batch symbol, a small value for any other symbol the options do not bound.</summary>
