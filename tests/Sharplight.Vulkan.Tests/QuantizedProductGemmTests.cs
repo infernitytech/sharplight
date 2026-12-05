@@ -321,11 +321,83 @@ public sealed class QuantizedProductGemmTests
             "The int8 convolution runs on CUDA devices with int8 MMA (SHARPLIGHT_CONV_INT8 not 0).");
         Assert.Equal(chain ? 2 : 1, labels.Count(l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains(" int8", StringComparison.Ordinal)
                                                        && !l.Contains("stage", StringComparison.Ordinal)));
+        // The input's QDQ group writes the first conv's int8 channels-last input itself (#1722): nothing stages it.
+        Assert.DoesNotContain(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
+        Assert.Contains(labels, l => l.StartsWith("fused[Div,Round,Clip]", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
         if (chain && !extraOutput)
         {
-            Assert.Contains(labels, l => l.Contains("int8 out only", StringComparison.Ordinal));
-            Assert.Single(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
+            Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
         }
+    }
+
+    /// <summary>
+    /// The first block of a ResNet stage as an ONNX QDQ file imports it (#1722): x → QDQ → 3x3 conv → ReLU → QDQ → 3x3 conv → QDQ, plus a 1x1
+    /// shortcut conv of the same QDQ input → QDQ; their sum → QDQ → ReLU → QDQ is both the next block's input codes (a third 3x3 conv) and its
+    /// dequantized residual (here a graph output).
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqResidualBlock(int c, int size, int o)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, c, size, size);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s)
+        {
+            var scale = Constant($"q{s:R}", [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        float[] Weights(int rows, int row, int seed)
+        {
+            var codes = Rnd.F((long)rows * row, seed, 127f);
+            var weights = new float[codes.Length];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int i = 0; i < row; i++)
+                {
+                    weights[r * row + i] = MathF.Round(codes[r * row + i]) * 0.0002f * (1 + r % 5);
+                }
+            }
+
+            return weights;
+        }
+
+        Value Conv(string name, Value input, int inputs, int kernel, int seed)
+            => b.Emit1("Conv", [input, tg.WF(name, Weights(o, inputs * kernel * kernel, seed), o, inputs, kernel, kernel), Constant(name + ".b", Rnd.F(o, seed + 1, 0.5f), o)],
+                Attributes.From(("pads", new long[] { kernel / 2, kernel / 2, kernel / 2, kernel / 2 })));
+
+        var input = Qdq(x, InputScale);
+        // The shortcut first, so the main path's second conv is the last one scheduled and takes the sum as its store epilogue.
+        var shortcut = Qdq(Conv("wd", input, c, 1, 1726), 0.03f);
+        var main = Qdq(Conv("w2", Qdq(b.Emit1("Relu", [Conv("w1", input, c, 3, 1722)]), OutputScale), o, 3, 1724), 0.04f);
+        var h = Qdq(b.Emit1("Relu", [Qdq(b.Add(main, shortcut), 0.06f)]), OutputScale);
+        b.Output("y", Qdq(b.Emit1("Relu", [Conv("w3", h, o, 3, 1728)]), OutputScale));
+        b.Output("h", h);
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    [Theory]
+    [InlineData(64, 14, 64, 2, true)] // 9 K steps: no split, the residual group is the last conv's store epilogue (+int8 codes out)
+    [InlineData(64, 7, 256, 1, false)] // few pixels, long K: the conv splits K at every batch, so the group is its own launch writing the codes
+    public void QdqResidualBlockWritesTheInt8CodesOnce(int c, int size, int o, int t, bool epilogue)
+    {
+        Gpu.Require();
+        var (g, x) = QdqResidualBlock(c, size, o);
+        Assert.All(g.Nodes.Where(n => n.Op.Name == "Conv"), n => Assert.True(n.Attributes.Get(StandardOps.Int8CodesAttribute, false)));
+        var labels = new List<string>();
+        // A sum within f32 rounding of a code boundary may round to the neighbouring code on one device; through the block that moves an
+        // output by a few codes.
+        Diff.Check("Conv.qdq-int8-residual", g, [new Step(t, 0, [(x, Rnd.F((long)t * c * size * size, 5, 2f))])], atol: OutputScale * 4.01, rtol: 1e-4, maxTokens: 4,
+            what: $"c {c} o {o} size {size} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        Assert.SkipUnless(Gpu.Device!.Info.Features.Contains(DeviceFeatures.NativeGemmInt8) && Sharplight.Shaders.DiagnosticSwitches.ConvInt8,
+            "The int8 convolution runs on CUDA devices with int8 MMA (SHARPLIGHT_CONV_INT8 not 0).");
+        Assert.DoesNotContain(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
+        Assert.Equal(epilogue, labels.Any(l => l.Contains("+int8 codes out", StringComparison.Ordinal)));
+        Assert.Equal(!epilogue, labels.Any(l => l.StartsWith("fused[", StringComparison.Ordinal) && l.Contains("Add", StringComparison.Ordinal)
+                                                && l.Contains("int8 out only", StringComparison.Ordinal)));
     }
 
     /// <summary>

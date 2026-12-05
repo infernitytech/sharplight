@@ -446,7 +446,8 @@ internal sealed partial class GraphLowerer
         }
         else if (unit.ConvHead is { } conv)
         {
-            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs![0]));
+            var codes = unit.ConvCodes;
+            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs!.First(v => v != codes), codes));
             FreeTemps();
         }
         else if (unit is { MatMulHead: not null, NormTail: not null })

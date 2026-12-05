@@ -613,10 +613,23 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8 { get; } = IsNotZero("SHARPLIGHT_CONV_INT8");
 
     /// <summary>
-    /// <c>SHARPLIGHT_CONV_INT8_PRODUCERS=0</c>: an int8 convolution never stores the int8 channels-last input of the int8 convolutions
-    /// reading its output; every such reader stages it from the f32 codes (<c>conv_int8_stage</c>, #1709).
+    /// <c>SHARPLIGHT_CONV_INT8_PRODUCERS=0</c>: neither an int8 convolution (#1709) nor a fused elementwise group (#1722) stores the int8
+    /// channels-last input of the int8 convolutions reading its output; every such reader stages it from the f32 codes (<c>conv_int8_stage</c>).
     /// </summary>
     public static bool ConvInt8Producers { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_PRODUCERS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_ELEMENTWISE=0</c>: a fused elementwise group whose output int8 convolutions read stores only its f32 values;
+    /// the readers stage their int8 channels-last input (<c>conv_int8_stage</c>) instead (#1722).
+    /// </summary>
+    public static bool ConvInt8Elementwise { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_ELEMENTWISE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_CODES=0</c>: an elementwise group that materializes both codes read by int8 convolutions and another value
+    /// (a ResNet stage's first residual block: the quantized output and its dequantized value) stays its own launch instead of an int8
+    /// convolution's store epilogue that writes the codes' int8 channels-last form (#1722).
+    /// </summary>
+    public static bool ConvInt8Codes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_CODES");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0</c>: a product whose columns are sliced into the members of a QDQ encoder's merged q / k / v
