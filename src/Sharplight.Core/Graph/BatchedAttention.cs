@@ -23,16 +23,29 @@ public static class BatchedAttention
     public static long SequenceKeys(Node node) => node.Attributes.Get(KeysAttribute, 0L);
 
     /// <summary>
-    /// Whether a batched Attention node is well formed: both lengths positive, no spans, causal mask, window, ALiBi or position
-    /// bias, and an optional f32 mask (per key row [S] or per query and key row [T, S]).
+    /// Whether the f32 mask [T, L] of a batched Attention node holds per query row only the keys of its own sequence (L =
+    /// <see cref="KeysAttribute"/> columns; the other per-row form is [T, S] over every key row, of which each row reads its sequence's
+    /// columns). At one sequence both forms coincide.
+    /// </summary>
+    /// <param name="node">An Attention node.</param>
+    public static bool HasSequenceMask(Node node)
+        => SequenceRows(node) > 0 && DisentangledAttention.LeadingInputs(node) == 4 && node.Inputs[3] is { Rank: 2 } mask && mask.Type == DataType.F32
+           && mask.Shape[1] == Dim.Of(SequenceKeys(node));
+
+    /// <summary>
+    /// Whether a batched Attention node is well formed: both lengths positive, no spans, causal mask, window or ALiBi, an optional f32 mask
+    /// (per key row [S] or per query and key row [T, S]), and a disentangled bias only for self-attention (as many key rows as query rows
+    /// per sequence). A <c>position_bias</c> and the disentangled bias measure distances within each sequence (query row t at position
+    /// t mod R, key row j at j mod L; see <see cref="StandardOps.Attention"/>).
     /// </summary>
     /// <param name="node">An Attention node with <see cref="RowsAttribute"/> set.</param>
     public static bool IsValid(Node node)
     {
         var a = node.Attributes;
-        bool plain = !a.Get("causal", false) && a.Get("window", 0) == 0 && a.Get<float[]?>("alibi_slopes", null) is null
-                     && a.Get<float[]?>("position_bias", null) is null;
-        bool maskOk = node.Inputs.Length == 3 || (node.Inputs.Length == 4 && node.Inputs[3].Type == DataType.F32 && node.Inputs[3].Rank is 1 or 2);
-        return SequenceRows(node) > 0 && SequenceKeys(node) > 0 && plain && maskOk;
+        bool plain = !a.Get("causal", false) && a.Get("window", 0) == 0 && a.Get<float[]?>("alibi_slopes", null) is null;
+        int leading = DisentangledAttention.LeadingInputs(node);
+        bool maskOk = leading == 3 || (leading == 4 && node.Inputs[3].Type == DataType.F32 && node.Inputs[3].Rank is 1 or 2);
+        bool disentangledOk = DisentangledAttention.Index(node) is null || SequenceRows(node) == SequenceKeys(node);
+        return SequenceRows(node) > 0 && SequenceKeys(node) > 0 && plain && maskOk && disentangledOk;
     }
 }

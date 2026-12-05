@@ -49,6 +49,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly long _compressedSlotRows;    // multi-sequence: compressed cache rows per slot
     private readonly KvPages? _compressedPages;   // paged multi-sequence: the block table addressing the compressed cache
     private readonly bool _cHalf;
+    private readonly bool _maskSequenceColumns;   // batched form: mask rows hold the keys of their own sequence only ([T, L])
     private readonly long _sequenceRows;  // > 0: batched form, query rows [b·R, (b+1)·R) see key rows [b·L, (b+1)·L)
     private readonly long _sequenceKeys;  // L of the batched form
     private readonly TRef? _lookahead;    // cached attention: i32 [A], rows of the pass each query row also sees after its own (A = 1: none)
@@ -98,6 +99,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         _relativeExtent = relativeExtent;
         _sequenceRows = sequenceRows;
         _sequenceKeys = sequenceKeys;
+        // A batched per-row mask of L columns holds only its sequence's keys (see BatchedAttention.HasSequenceMask).
+        _maskSequenceColumns = sequenceRows > 0 && mask is { Rank: 2 } && mask.Dims[1] == sequenceKeys;
         _selection = selection;
         _compressed = compressed;
         if (compressed is not null)
@@ -352,7 +355,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 {
                     j0 = t / _sequenceRows * _sequenceKeys;
                     n = j0 + _sequenceKeys;
-                    queryPosition = t;
+                    queryPosition = j0 + t % _sequenceRows;   // distances within the sequence: key row j is at j - j0, the query at t mod R
                 }
                 else if (_spans is not null)
                 {
@@ -608,8 +611,13 @@ internal sealed unsafe partial class AttentionOp : CpuOp
             }
         }
     }
-    /// <summary>The additive mask row of query row <paramref name="t"/> (a one-row mask serves every query), or null without a mask.</summary>
-    private float* MaskRow(long t) => _mask is null ? null : (float*)_mask.P + (_mask.Dims.Length == 1 ? 0 : t * _mask.Strides[0]);
+
+    /// <summary>
+    /// The additive mask row of query row <paramref name="t"/> (a one-row mask serves every query), or null without a mask; indexed by key row
+    /// (times <see cref="MaskColumnStride"/>), so a batched mask of the sequence's own keys is offset back by the sequence's first key row.
+    /// </summary>
+    private float* MaskRow(long t) => _mask is null ? null
+        : (float*)_mask.P + (_mask.Dims.Length == 1 ? 0 : t * _mask.Strides[0]) - (_maskSequenceColumns ? t / _sequenceRows * _sequenceKeys * MaskColumnStride : 0);
 
     /// <summary>Element stride between the key columns of the mask.</summary>
     private long MaskColumnStride => _mask!.Strides[^1];

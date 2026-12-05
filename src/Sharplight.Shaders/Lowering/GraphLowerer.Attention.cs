@@ -607,6 +607,7 @@ internal sealed partial class GraphLowerer
             ("HAS_SOFTCAP", softcap > 0), ("SOFTCAP", softcap > 0 ? softcap : 1f), ("HAS_SINKS", sinks is not null), ("SINK_ROWS", sinks is { Rank: 2 }),
             ("SPANS", spans is not null), ("CAUSAL", causal), ("CROSS_ATTN", cross), ("SELECTED", selection?.Shape[^1] ?? 0), ("SEL_HEADS", selection is { Shape.Length: 3 } ? selection.Shape[1] : 1),
             ("SEQ_ROWS", sequenceRows), ("SEQ_KEYS", sequenceKeys), ("HAS_MASK", mask is not null), ("MASK_PER_ROW", mask is not null && n.Inputs[3].Rank == 2),
+            ("MASK_SEQ", mask is not null && BatchedAttention.HasSequenceMask(n)),
             .. AlibiMacros(n), ("REL_BIAS", relativeExtent), ("DIS_BIAS", disentangled is null ? 0 : disentangled.Shape[2] / 2),
             ("DIS_RANGE", disentangledIndex is null ? 0 : (disentangledIndex.Length - 1) / 2),
             ("COMP_ATTN", compressed is not null), ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compressed is null ? 0 : SlotContext(n, compressed)),
@@ -2072,11 +2073,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Whether attention with a disentangled bias (DeBERTa, see <see cref="DisentangledAttention"/>) runs on <c>fe</c> where
     /// <see cref="EncoderFlash"/> applies, else on <c>fa</c> (DIS_BIAS: the
-    /// bias added to each visible score of the softmax pass): bidirectional self-attention over one sequence or packed spans, where
-    /// flash attention applies, unless <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c>.
+    /// bias added to each visible score of the softmax pass): bidirectional self-attention over one sequence, packed spans or the batched form
+    /// (as many key as query rows per sequence), where flash attention applies, unless <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c>.
     /// </summary>
     private bool DisentangledFlash(AttentionPlan plan)
-        => plan.Disentangled is not null && DiagnosticSwitches.AttentionDisentangledFlash && plan.Full && !plan.Cross && plan.SequenceRows == 0
+        => plan.Disentangled is not null && DiagnosticSwitches.AttentionDisentangledFlash && plan.Full && !plan.Cross
            && plan.Runs is null && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null && plan.Sinks is null
            && plan.Node.Attributes.Get("softcap", 0f) <= 0 && CanUseFlashAttention(plan);
 
@@ -2097,7 +2098,11 @@ internal sealed partial class GraphLowerer
         var macros = new Dictionary<string, string>(plan.Macros) { ["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0", ["FA_KSPLIT"] = "1" };
         AddSmallFragmentFlashMacros(macros);
 
-        var flash = new KernelVariant(FlashWhen(plan), Lib("attention.slang", "fa", macros), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 32), 1));
+        var kernel = Lib("attention.slang", "fa", macros);
+        long sequenceRows = plan.SequenceRows;
+        var flash = sequenceRows > 0
+            ? new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(sequenceRows, 32), (uint)(Rows(b, q) / sequenceRows)))   // grid z: the sequences
+            : new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 32), 1));
         EmitAttentionLaunch(plan, [flash, scalar], plan.Output, 0, split: false);
     }
 
