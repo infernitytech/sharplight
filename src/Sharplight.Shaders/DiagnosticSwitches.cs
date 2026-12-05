@@ -610,7 +610,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8=0</c>: convolutions of static int8 QDQ files (the <c>int8_codes</c> attribute, #1709) keep the float
-    /// convolution kernels instead of the CUDA int8 implicit-GEMM convolution (<c>conv_int8.cu</c>).
+    /// convolution kernels instead of the int8 implicit-GEMM convolution (CUDA <c>conv_int8.cu</c>, Vulkan <c>conv_int8.slang</c> #1723).
     /// </summary>
     public static bool ConvInt8 { get; } = IsNotZero("SHARPLIGHT_CONV_INT8");
 

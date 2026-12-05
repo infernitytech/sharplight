@@ -246,6 +246,16 @@ public sealed class QuantizedProductGemmTests
     }
 
     /// <summary>
+    /// True when the device under test runs int8 convolutions (#1709, #1723): CUDA with int8 MMA (<c>conv_int8.cu</c>), or Vulkan with int8
+    /// cooperative matrices and 32-lane subgroups (<c>conv_int8.slang</c>).
+    /// </summary>
+    private static bool Int8ConvAvailable
+        => Sharplight.Shaders.DiagnosticSwitches.ConvInt8 && Gpu.Device!.Info.Features is var features
+           && (features.Contains(DeviceFeatures.NativeGemmInt8)
+               || (TestSwitches.Provider == "vulkan" && features.Contains(DeviceFeatures.MatrixInt8) && features.Contains(DeviceFeatures.SubgroupOps)
+                   && Gpu.Device.Info.Capabilities.GetValueOrDefault("subgroup_size") == "32"));
+
+    /// <summary>
     /// x [T, c, size, size] → QDQ → Conv [o, c, k, k] (int8 codes × row scales, bias, strides, pads) → ReLU → QDQ, as an ONNX QDQ CNN imports
     /// (#1709); with <paramref name="chain"/> a second 3x3 conv of that (→ ReLU → QDQ), whose input then comes from the first conv's store;
     /// <paramref name="extraOutput"/> makes the first conv's output a graph output too (its f32 values are needed, so they are stored too).
@@ -318,8 +328,8 @@ public sealed class QuantizedProductGemmTests
             what: $"c {c} k {k} s {stride} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
-        Assert.SkipUnless(Gpu.Device!.Info.Features.Contains(DeviceFeatures.NativeGemmInt8) && Sharplight.Shaders.DiagnosticSwitches.ConvInt8,
-            "The int8 convolution runs on CUDA devices with int8 MMA (SHARPLIGHT_CONV_INT8 not 0).");
+        Assert.SkipUnless(Int8ConvAvailable, "The int8 convolution runs on CUDA devices with int8 MMA and Vulkan devices with int8 cooperative matrices and "
+            + "32-lane subgroups (SHARPLIGHT_CONV_INT8 not 0).");
         Assert.Equal(chain ? 2 : 1, labels.Count(l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains(" int8", StringComparison.Ordinal)
                                                        && !l.Contains("stage", StringComparison.Ordinal)));
         // The input's QDQ group writes the first conv's int8 channels-last input itself (#1722): nothing stages it.
@@ -393,8 +403,8 @@ public sealed class QuantizedProductGemmTests
             what: $"c {c} o {o} size {size} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
-        Assert.SkipUnless(Gpu.Device!.Info.Features.Contains(DeviceFeatures.NativeGemmInt8) && Sharplight.Shaders.DiagnosticSwitches.ConvInt8,
-            "The int8 convolution runs on CUDA devices with int8 MMA (SHARPLIGHT_CONV_INT8 not 0).");
+        Assert.SkipUnless(Int8ConvAvailable, "The int8 convolution runs on CUDA devices with int8 MMA and Vulkan devices with int8 cooperative matrices and "
+            + "32-lane subgroups (SHARPLIGHT_CONV_INT8 not 0).");
         Assert.DoesNotContain(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
         Assert.Equal(epilogue, labels.Any(l => l.Contains("+int8 codes out", StringComparison.Ordinal)));
         Assert.Equal(!epilogue, labels.Any(l => l.StartsWith("fused[", StringComparison.Ordinal) && l.Contains("Add", StringComparison.Ordinal)

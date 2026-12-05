@@ -91,12 +91,20 @@ float round_even(float x)
     __target_switch { case cuda: __intrinsic_asm "rintf($0)"; }
 }
 #else
+// SPIR-V: GLSL.std.450 RoundEven (one instruction; the formula's floor / fmod tie check cost the int8 convolution's store epilogue ~4 µs
+// per launch on an RTX 4090, ResNet-18 QDQ, #1723). Elsewhere the formula.
 float round_even(float x)
 {
-    if (abs(x) >= 8388608.0) return x;
-    float r = floor(x + 0.5);
-    if (r - x == 0.5 && fmod(r, 2.0) != 0.0) r -= 1.0;
-    return r;
+    __target_switch
+    {
+    case spirv:
+        return spirv_asm { OpExtInst $$float result glsl450 RoundEven $x };
+    default:
+        if (abs(x) >= 8388608.0) return x;
+        float r = floor(x + 0.5);
+        if (r - x == 0.5 && fmod(r, 2.0) != 0.0) r -= 1.0;
+        return r;
+    }
 }
 #endif
 float sign_f(float x) { return x != x ? x : (x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0)); }
