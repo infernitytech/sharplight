@@ -1,5 +1,5 @@
 // Harness of the hand-written K-quant decode GEMM (src/Sharplight.Shaders/Kernels/gemm_kq_native.cu, the file in KFILE): random f16
-// activations [T, K] and random Q4_K / Q5_K / Q6_K blocks (KQ_FMT 4 / 5 / 6) for [N, K] weights, checked against an f32 GEMM on the
+// activations [T, K] and random Q4_K / Q5_K / Q6_K / Q4Z_G32 / Q4Z_G128 blocks (KQ_FMT 4 / 5 / 6 / 61 / 62) for [N, K] weights, checked against an f32 GEMM on the
 // blocks dequantized on the host, timed with events: best of ITERS after an L2 flush ("isolated"), and LAYERS weight copies back to back,
 // PASSES times ("sustained", µs per launch: the weights stream from memory as in a decode step).
 // ENERGY=seconds: also a sustained window of that length (LAYERS weight copies back to back, repeated) with NVML's energy counter and
@@ -32,6 +32,8 @@
 #endif
 #endif
 #include KFILE
+// Bytes of 256 weight values (KQ_HS steps are 128 values).
+#define KQ_BB256 (KQ_BB * 256 / KQ_STEPV)
 
 #define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { printf("%s: %s\n", #x, cudaGetErrorString(e)); exit(1); } } while (0)
 
@@ -91,11 +93,28 @@ static unsigned short f2h(float f)
 // One random block of KQ_FMT and its 256 dequantized values.
 static void block(unsigned char* b, float* out)
 {
-    for (int i = 0; i < KQ_BB; i++)
+    for (int i = 0; i < KQ_BB256; i++)
     {
         b[i] = (unsigned char)rnd();
     }
-#if KQ_FMT == 6
+#if KQ_FMT == 61 || KQ_FMT == 62
+    // Q4Z_G32 / Q4Z_G128 (#1652, #1448): blocks { f16 d; f16 z; u8 qs[G / 2] }, value i of a 32-value run in the low nibble of byte
+    // i % 16 of the run for i < 16, the high one above.
+    const int G = KQ_FMT == 61 ? 32 : 128, BB = 4 + G / 2;
+    for (int blk = 0; blk < 256 / G; blk++)
+    {
+        unsigned char* q = b + BB * blk;
+        unsigned short d = f2h(0.002f + (rnd() % 1000) * 1e-5f), z = f2h((float)(rnd() % 16));
+        memcpy(q, &d, 2);
+        memcpy(q + 2, &z, 2);
+        for (int i = 0; i < G; i++)
+        {
+            int run = i / 32, l = i % 32;
+            int code = (q[4 + 16 * run + l % 16] >> (4 * (l >= 16))) & 0xF;
+            out[G * blk + i] = h2f(d) * (code - h2f(z));
+        }
+    }
+#elif KQ_FMT == 6
     unsigned short d = f2h(0.0005f + (rnd() % 1000) * 1e-6f);
     memcpy(b + 208, &d, 2);
     float dd = h2f(d);
@@ -128,14 +147,14 @@ static void block(unsigned char* b, float* out)
 int main(int argc, char** argv)
 {
     int T = argc > 1 ? atoi(argv[1]) : 64;
-    const size_t rowBytes = (size_t)(K / 256) * KQ_BB, wBytes = rowBytes * N;
+    const size_t rowBytes = (size_t)(K / 256) * KQ_BB256, wBytes = rowBytes * N;
     std::vector<unsigned char> hw(wBytes);
     std::vector<float> hd((size_t)N * K);
     for (size_t r = 0; r < (size_t)N; r++)
     {
         for (int s = 0; s < K / 256; s++)
         {
-            block(&hw[r * rowBytes + s * KQ_BB], &hd[r * K + s * 256]);
+            block(&hw[r * rowBytes + s * KQ_BB256], &hd[r * K + s * 256]);
         }
     }
 #if KQ_DUAL
@@ -146,7 +165,7 @@ int main(int argc, char** argv)
     {
         for (int s = 0; s < K / 256; s++)
         {
-            block(&hw2[r * rowBytes + s * KQ_BB], &hd2[r * K + s * 256]);
+            block(&hw2[r * rowBytes + s * KQ_BB256], &hd2[r * K + s * 256]);
         }
     }
 #endif

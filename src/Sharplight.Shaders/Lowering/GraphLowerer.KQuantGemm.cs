@@ -17,6 +17,15 @@ internal sealed partial class GraphLowerer
     private const long NativeKQuantMaxRows = 64;
 
     /// <summary>
+    /// Largest batch the hand-written K-quant decode GEMM serves for [<paramref name="n"/>, <paramref name="k"/>] weights of
+    /// <paramref name="type"/>: <see cref="NativeKQuantMaxRows"/>, or the row below the int8 GEMMs' first (<see cref="MmqMinRowsFor"/>) where
+    /// those start earlier (Q4Z_G32 on Blackwell from 33 rows, <see cref="NativeQ4zG32MinRows"/>, #1652), so that the K-quant GEMM's single,
+    /// multi-output and dual forms leave those rows to the int8 GEMM's.
+    /// </summary>
+    private long NativeKQuantMaxRowsFor(DataType type, long n, long k)
+        => NativeMmqByDefault(type, n, k) ? Math.Clamp(MmqMinRowsFor(type, n, k) - 1, 0, NativeKQuantMaxRows) : NativeKQuantMaxRows;
+
+    /// <summary>
     /// Fewest rows the hand-written K-quant decode GEMM serves (<c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS</c>): from the first batch past the matvec.
     /// </summary>
     private static long NativeKQuantMinRows => DiagnosticSwitches.NativeKQuantMinRows ?? MatvecMaxRows + 1;
@@ -96,10 +105,10 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private int NativeKQuantBlockBytes(DataType type)
         => type == DataType.Q4_K ? 144 : type == DataType.Q5_K ? 176 : type == DataType.Q6_K ? 210
-            : type == DataType.Q4Z_G128 && DiagnosticSwitches.NativeKQuantQ4z && !CoopKQuantDecode ? 136 : 0;
+            : DiagnosticSwitches.NativeKQuantQ4z && !CoopKQuantDecode ? (type == DataType.Q4Z_G128 ? 136 : type == DataType.Q4Z_G32 ? 160 : 0) : 0;
 
     /// <summary>The <c>KQ_FMT</c> id of a format of <c>gemm_kq_native.cu</c>.</summary>
-    private static int NativeKQuantFormat(DataType type) => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q4Z_G128 ? 62 : 6;
+    private static int NativeKQuantFormat(DataType type) => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q4Z_G128 ? 62 : type == DataType.Q4Z_G32 ? 61 : 6;
 
     /// <summary>
     /// Dynamic shared memory of one stage of <c>gemm_kq_native.cu</c>: <paramref name="tileRows"/> activation rows of 256 f16 values and
@@ -203,7 +212,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private int NativeKQuantPlanSplit(DataType type, long n, long k, long rows, bool splitHalf, int split)
         => !splitHalf && split < 2 && UsesNativeKQuantDecode(type) && k % 256 == 0 && n >= NativeKQuantColumns && rows >= NativeKQuantMinRows
-           && rows <= NativeKQuantMaxRows ? 2 : split;
+           && rows <= NativeKQuantMaxRowsFor(type, n, k) ? 2 : split;
 
     /// <summary>
     /// True when K-quant weights of <paramref name="type"/> [<paramref name="n"/>, <paramref name="k"/>] read by the f16 copy of x
@@ -271,7 +280,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        long rowsMax = Math.Min(maxRows, p.X.Shape[0]);
+        long rowsMax = Math.Min(Math.Min(maxRows, NativeKQuantMaxRowsFor(p.W.Type, p.N, p.K)), p.X.Shape[0]);
         if (rowsMax < rowsMin)
         {
             return null;
@@ -304,7 +313,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        long rowsMax = Math.Min(NativeKQuantMaxRows, first.RowsMax);
+        long rowsMax = Math.Min(NativeKQuantMaxRowsFor(first.Weight.Type, n, k), first.RowsMax);
         if (rowsMax < NativeKQuantMinRows)
         {
             return null;
@@ -354,7 +363,7 @@ internal sealed partial class GraphLowerer
         }
 
         long minRows = skinnyRows ? fusedBelow + 1 : Math.Max(NativeKQuantMinRows, fusedBelow + 1);
-        long rowsMax = Math.Min(NativeKQuantMaxRows, x.Shape[0]);
+        long rowsMax = Math.Min(NativeKQuantMaxRowsFor(weightA.Type, n, k), x.Shape[0]);
         if (rowsMax < minRows)
         {
             return null;

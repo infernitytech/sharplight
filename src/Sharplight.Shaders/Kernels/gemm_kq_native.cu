@@ -27,6 +27,10 @@
 // is two blocks (136 bytes, 4-byte aligned: the 16-byte window around them). The decode is gemm_cm2's (matmul.slang):
 // (1024 + q) - (1024 + z) = q - z is exact in half (integer zero points), one rounding at * d.
 //
+// KQ_FMT 61 (#1652): Q4Z_G32 weights (AWQ / compressed-tensors int4, group 32): rows of 20-byte blocks { f16 d; f16 z; u8 qs[16] }
+// (value i in the low nibble of qs[i % 16] for i < 16, the high one above), so a K step is eight blocks (160 bytes; rows are multiples
+// of 160 bytes, so every step starts 16-byte aligned). Same decode as KQ_FMT 62 with one d / z per 32 values.
+//
 // Specialization macros: K (a multiple of 256), N (all rows with MULTI), Y_STRIDE, KQ_FMT, MULTI, MULTI_O1, MULTI_O2, KQ_BM (16, 32, 48
 // or 64), KQ_STAGES, KQ_SPLIT, H_BIAS, H_XRS. Requires 16-byte aligned x and weights; weight rows may start at any even byte (Q6_K rows of 210-byte blocks). Grid: x = token tiles,
 // y = weight tiles (64 rows), z = K splits.
@@ -57,31 +61,70 @@
 #ifndef KQ_PFB
 #define KQ_PFB 0
 #endif
+// KQ_HS (#1652; KQ_FMT 61 only): a K step of 128 values (four Q4Z_G32 blocks, 80 bytes) instead of 256, so a stage holds half the
+// activation bytes and 128-row weight tiles (KQ_BN) of 64 token rows fit two or three stages in the shared memory.
+#ifndef KQ_HS
+#define KQ_HS 0
+#endif
+#if KQ_HS && KQ_FMT != 61
+#error "gemm_kq_native: KQ_HS is the Q4Z_G32 form"
+#endif
+#define KQ_STEPV (KQ_HS ? 128 : 256)
 #if KQ_FMT == 4
 #define KQ_BB 144
 #elif KQ_FMT == 5
 #define KQ_BB 176
 #elif KQ_FMT == 6
 #define KQ_BB 210
+#elif KQ_FMT == 61
+#if KQ_HS
+#define KQ_BB 80
+#else
+#define KQ_BB 160
+#endif
 #elif KQ_FMT == 62
 #define KQ_BB 136
 #else
-#error "gemm_kq_native: KQ_FMT 4, 5, 6 or 62"
+#error "gemm_kq_native: KQ_FMT 4, 5, 6, 61 or 62"
 #endif
+// KQ_BN (#1652): weight rows per block, 64 or 128. Every block reads all KQ_BM activation rows of its K range, so 128-row weight tiles
+// halve the activations' L2 traffic (at 64 token rows and K = 5120: 655 KB per block); each warp then takes twice the weight rows.
+#ifndef KQ_BN
 #define KQ_BN 64
+#endif
+#if KQ_BN != 64 && KQ_BN != 128
+#error "gemm_kq_native: KQ_BN 64 or 128"
+#endif
 #define KQ_THREADS 256
 // KQ_WM: warps along the token rows (1 or 2). With 2, each warp takes half the token rows and 16 weight rows (two B fragments per
 // A fragment): half the activation reads from shared memory, each weight value dequantized by two warps.
 #ifndef KQ_WM
 #define KQ_WM 1
 #endif
-#define KQ_FN KQ_WM
+// KQ_WK (#1652; KQ_FMT 61 only): warps along K within a superblock (1, 2 or 4). Warp w takes 64 / KQ_WK of the superblock's 256 values
+// (KQ_WK = 4: its 64-value activation sub-tile) for 8 KQ_WM KQ_WK weight rows, and the block sums the warps' accumulators through shared
+// memory after the last step. Each warp reads 1 / KQ_WK of the activations per weight row it dequantizes: at 64 token rows the eight
+// warps of KQ_WK 1 each read all 64 rows of every 16-value chunk from shared memory (512 bytes per mma.sync), which bounds the kernel.
+#ifndef KQ_WK
+#define KQ_WK 1
+#endif
+#if KQ_WK != 1 && KQ_WK != 2 && KQ_WK != 4
+#error "gemm_kq_native: KQ_WK 1, 2 or 4"
+#endif
+#if KQ_WK > 1 && KQ_FMT != 61
+#error "gemm_kq_native: KQ_WK > 1 is the Q4Z_G32 form"
+#endif
+#if KQ_WK * KQ_WM > 8
+#error "gemm_kq_native: KQ_WK * KQ_WM at most 8"
+#endif
+#define KQ_WNW (8 / (KQ_WK * KQ_WM))
+#define KQ_FN (KQ_WM * KQ_WK * KQ_BN / 64)
 #define KQ_TM (KQ_BM / KQ_WM)
 #if KQ_TM < 16 || KQ_TM % 16 != 0
 #error "gemm_kq_native: KQ_WM 2 needs tiles of 32 or 64 rows"
 #endif
 #define KQ_FM (KQ_TM / 16)
-#define KQ_SB (K / 256)
+#define KQ_SB (K / KQ_STEPV)
 #define KQ_ROWB ((unsigned long long)KQ_SB * KQ_BB)
 // 16-byte chunks of one weight row's window per stage: the block itself when every block starts 16-byte aligned, else the block
 // plus up to 14 bytes before it.
@@ -90,7 +133,9 @@
 #else
 #define KQ_WCH ((KQ_BB + 14 + 15) / 16)
 #endif
-#define KQ_XBYTES (KQ_BM * 512)
+#define KQ_XBYTES (KQ_BM * KQ_STEPV * 2)
+// 16-byte activation chunks per token row and step.
+#define KQ_XCH (KQ_STEPV / 8)
 #define KQ_WBYTES (KQ_BN * KQ_WCH * 16)
 #define KQ_STAGE_BYTES (KQ_XBYTES + KQ_WBYTES)
 // KQ_WST > KQ_STAGES: the weight blocks in a ring of their own, KQ_WST - 1 superblocks ahead (the activations KQ_STAGES - 1 ahead);
@@ -345,7 +390,11 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
 {
     extern __shared__ __align__(128) unsigned char smem[];
     const kq_u32 tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-    const kq_u32 wm = warp / (8 / KQ_WM), wn = warp % (8 / KQ_WM);
+#if KQ_WK > 1
+    const kq_u32 wk = warp % KQ_WK, wm = warp / KQ_WK / KQ_WNW, wn = warp / KQ_WK % KQ_WNW;
+#else
+    const kq_u32 wk = 0, wm = warp / KQ_WNW, wn = warp % KQ_WNW;
+#endif
     const kq_u32 g = lane >> 2, c4 = lane & 3;
     const kq_u32 t0 = blockIdx.x * KQ_BM, ng = blockIdx.y * KQ_BN;
     kq_u32 n0 = ng;
@@ -360,14 +409,14 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
         const kq_u32 base = (kq_u32)__cvta_generic_to_shared(smem + s * KQ_XBYTES);
 #endif
 #pragma unroll
-        for (kq_u32 i = 0; i < KQ_BM * 32 / KQ_THREADS; i++)
+        for (kq_u32 i = 0; i < KQ_BM * KQ_XCH / KQ_THREADS; i++)
         {
-            kq_u32 idx = tid + i * KQ_THREADS, r = idx >> 5, c = idx & 31;
+            kq_u32 idx = tid + i * KQ_THREADS, r = idx / KQ_XCH, c = idx % KQ_XCH;
             // Rows past the batch are not copied (#1655, as gemm_fp8_native.cu's #1638): their stage rows keep whatever the ring held, and
             // since an MMA's output rows depend only on their own A rows, only outputs that are never stored (t >= p.T) see them.
             if (t0 + r < p.T)
             {
-                kq_cp16(base + (c >> 3) * (KQ_BM * 128) + kq_swz(r, c & 7), p.x + (kq_u64)(t0 + r) * KQ_XRS_BYTES + sb * 512 + c * 16, 16);
+                kq_cp16(base + (c >> 3) * (KQ_BM * 128) + kq_swz(r, c & 7), p.x + (kq_u64)(t0 + r) * KQ_XRS_BYTES + sb * (KQ_STEPV * 2) + c * 16, 16);
             }
         }
 #if KQ_WST != KQ_STAGES
@@ -560,6 +609,42 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
                 }
             }
         }
+#elif KQ_FMT == 61
+#pragma unroll
+        for (int bb = 0; bb < KQ_STEPV / 32 / KQ_WK; bb++)
+        {
+            const int bi = (int)wk * (KQ_STEPV / 32 / KQ_WK) + bb;   // this warp's blocks of the step (KQ_WK)
+            // Block bi's d and 1024 + z as f16 pairs (exact for the integer zero points 0..15), and its code bytes 2 c4 + 8 o (values
+            // 2 c4 + 8 o + {0, 1} in the low nibbles, + 16 in the high ones).
+            kq_u32 d2[KQ_FN], z2[KQ_FN], qs[KQ_FN][2];
+#pragma unroll
+            for (int j = 0; j < KQ_FN; j++)
+            {
+                const unsigned char* b = blk[j] + 20 * bi;
+                d2[j] = kq_splat(kq_half(b));
+                z2[j] = kq_splat(kq_half(b + 2) + 1024.0f);
+#pragma unroll
+                for (int o = 0; o < 2; o++)
+                {
+                    qs[j][o] = kq_spread(kq_ld16(b + 4 + 2 * c4 + 8 * o));
+                }
+            }
+#pragma unroll
+            for (int hi = 0; hi < 2; hi++)
+            {
+                kq_u32 b[KQ_FN][2];
+#pragma unroll
+                for (int j = 0; j < KQ_FN; j++)
+                {
+#pragma unroll
+                    for (int o = 0; o < 2; o++)
+                    {
+                        b[j][o] = kq_mul2(kq_codes((qs[j][o] >> (4 * hi)) & 0x000F000Fu, z2[j]), d2[j]);   // (q - z) * d
+                    }
+                }
+                mma(2 * bi + hi, b);
+            }
+        }
 #elif KQ_FMT == 62
 #pragma unroll
         for (int b2 = 0; b2 < 2; b2++)
@@ -688,6 +773,60 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
     }
     asm volatile("cp.async.wait_group 0;\n" ::);
 
+#if KQ_WK > 1
+    // The K warps' sums: warps wk > 0 write their accumulators into the (drained) ring, warp wk = 0 of each (wm, wn) adds them in wk
+    // order and stores; the others store nothing (their stores below are predicated off, no early exit before the split's barriers).
+#define KQ_RED_FLOATS (KQ_FM * KQ_FN * 4)
+#if (KQ_WK - 1) * (8 / KQ_WK) * KQ_RED_FLOATS * 32 * 4 > KQ_STAGES * KQ_XBYTES + KQ_WST * KQ_WBYTES
+#error "gemm_kq_native: the K warps' sums do not fit the ring"
+#endif
+    {
+        float* red = (float*)smem;
+        const kq_u32 group = warp / KQ_WK;
+        __syncthreads();
+        if (wk > 0)
+        {
+            float* dst = red + ((wk - 1) * (8 / KQ_WK) + group) * (KQ_RED_FLOATS * 32) + lane;
+#pragma unroll
+            for (int i = 0; i < KQ_FM; i++)
+            {
+#pragma unroll
+                for (int j = 0; j < KQ_FN; j++)
+                {
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        dst[((i * KQ_FN + j) * 4 + e) * 32] = acc[i][j][e];
+                    }
+                }
+            }
+        }
+        __syncthreads();
+        if (wk == 0)
+        {
+#pragma unroll
+            for (int w = 1; w < KQ_WK; w++)
+            {
+                const float* src = red + ((w - 1) * (8 / KQ_WK) + group) * (KQ_RED_FLOATS * 32) + lane;
+#pragma unroll
+                for (int i = 0; i < KQ_FM; i++)
+                {
+#pragma unroll
+                    for (int j = 0; j < KQ_FN; j++)
+                    {
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+                            acc[i][j][e] += src[((i * KQ_FN + j) * 4 + e) * 32];
+                        }
+                    }
+                }
+            }
+        }
+    }
+#endif
+    const bool owner = wk == 0;
+
 #if KQ_SPLIT > 1
     __shared__ kq_u32 kqLast;
     const kq_u32 tile = blockIdx.y * gridDim.x + blockIdx.x;
@@ -700,7 +839,7 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
             // Rows past the batch store nothing: predicated stores at the last row, no per-lane branch around the accumulator reads
             // (kq_st2, #1636).
             const kq_u32 t = t0 + wm * KQ_TM + i * 16 + g + hrow * 8;
-            const bool live = t < p.T;
+            const bool live = owner && t < p.T;
             float* pr = p.part + ((kq_u64)blockIdx.z * p.T + (live ? t : p.T - 1)) * KQ_PN;
 #pragma unroll
             for (int j = 0; j < KQ_FN; j++)
@@ -742,8 +881,8 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
             // Rows past the batch compute with the last row and store nothing: predicated stores, no per-lane branch around the
             // accumulator reads (kq_st2, #1636).
             kq_u32 t = t0 + wm * KQ_TM + i * 16 + g + hrow * 8;
-            const bool live = t < p.T;
-            t = live ? t : p.T - 1;
+            const bool live = owner && t < p.T;
+            t = t < p.T ? t : p.T - 1;
             float* yr = m.y + (kq_u64)t * m.stride;
 #ifdef H_XRS
             const kq_u32 scaleWord = *(const kq_u32*)(p.x + H_XRS + (kq_u64)t * 4);

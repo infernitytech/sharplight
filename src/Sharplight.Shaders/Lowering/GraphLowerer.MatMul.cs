@@ -546,7 +546,7 @@ internal sealed partial class GraphLowerer
         // form, the group in its store.
         var mmqDual = dualFp8 ? null : EmitNativeMmqDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
             a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
-            kquantDual is null ? fusedBelow : Math.Max(fusedBelow, NativeKQuantMaxRows), output);
+            kquantDual is null ? fusedBelow : Math.Max(fusedBelow, NativeKQuantMaxRowsFor(weightA.Type, N, K)), output);
         var dualCondition = _launchCondition;
         _launchCondition = b => (dualCondition?.Invoke(b) ?? true) && !fp4Dual(rows(b));
         var dualGemm2 = dualFp8 ? null : EmitDualGemm2($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
