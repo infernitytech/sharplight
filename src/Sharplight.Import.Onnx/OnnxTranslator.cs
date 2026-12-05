@@ -553,6 +553,17 @@ internal sealed partial class OnnxTranslator
         {
             w = new WeightInfo { Name = wname, Type = OnnxImporter.ToDataType(c.ElemType)!, Shape = shape, Source = c.Source! };
         }
+        else if (c.ElemType == OnnxType.Float && c.Rank > 0 && c.Count > 0 && c.ScaledCodes is { } scaled && scaled.RowScales(c.Dims[0]) is { } rowScales)
+        {
+            // A dequantized int8 weight (#1743): the optimizer's int8 products read its codes, the f32 values are computed only when read.
+            // The CLR lets a byte[] be viewed as sbyte[] (same element size), so the codes are not copied.
+            var codes = scaled.Codes;
+            w = new WeightInfo
+            {
+                Name = wname, Type = DataType.F32, Shape = shape,
+                Source = new ScaledCodesWeightSource(c.Dims[0], c.Count / c.Dims[0], () => (sbyte[])(object)codes.ReadBytes(), rowScales),
+            };
+        }
         else if (c.ElemType == OnnxType.Float || half)
         {
             w = WeightInfo.Derived(wname, OnnxImporter.ToDataType(c.ElemType)!, shape, c.Bytes);
