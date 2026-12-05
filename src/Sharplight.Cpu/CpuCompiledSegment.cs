@@ -63,6 +63,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             IndexConsumers();
             PlanConcatsInPlace();
             PlanConvInputActivations();
+            PlanDynamicInt8Products();
             var progress = new LoadProgressCounter(options.Progress, LoadStage.Compiling, segment.Nodes.Count, device.Info.Name);
             foreach (var node in segment.Nodes)
             {
@@ -75,6 +76,8 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
 
                 progress.Add();
             }
+
+            _dynamicInt8.Clear();   // the plans hold the weights' int8 codes, which the ops have encoded
 
             foreach (var output in segment.Outputs)
             {

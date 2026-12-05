@@ -909,22 +909,70 @@ internal sealed partial class GraphLowerer
     private bool NativeGemmF16 => _opt.Has(DeviceFeatures.NativeGemmF16) && _compiler.CompilesCuda(_opt.Target);
 
     /// <summary>
-    /// The tile configuration of the hand-written f16 GEMM with the least estimated time for a batch: its waves of tiles times a tile's
-    /// outputs over the configuration's speed (a tile past the batch's last row costs like a full one), or
+    /// The tile configuration of the hand-written f16 GEMM with the least estimated time for a batch (<see cref="NativeF16Estimate"/>), or
+    /// <c>SHARPLIGHT_NATIVE_F16_CONFIG</c> when that is allowed; StreamK tells whether it walks stream-K.
+    /// </summary>
+    private (int Config, bool StreamK) NativeF16Config(long rows, long n, long k, bool dual, Func<int, bool>? allowed = null, long streamKSteps = 0,
+        int storeBytes = 4)
+    {
+        var (config, streamK, _) = NativeF16Estimate(rows, n, k, dual, allowed, streamKSteps, storeBytes);
+        return (config, streamK);
+    }
+
+    /// <summary>
+    /// The tile configuration of the hand-written f16 GEMM with the least estimated time for a batch of <paramref name="rows"/> rows, and that
+    /// time. With tensor copies (<see cref="NativeF16TensorCopies"/>, or <c>SHARPLIGHT_NATIVE_F16_WAVE_COST=0</c>): its waves of tiles times a
+    /// tile's outputs over the configuration's speed (a tile past the batch's last row costs like a full one), in outputs. Without
+    /// (<see cref="NativeF16WaveCost"/>, #1706): in K steps of a 128 x 256 tile, each wave a tile's K steps at the configuration's speed
+    /// (<see cref="NativeF16WaveSpeed"/>) plus the store of its outputs (<paramref name="storeBytes"/> per output, <see cref="NativeF16StoreStepsPerByte"/>),
+    /// the token tile past the batch's last row at <see cref="s_nativeF16PartialCost"/> of a full one (<see cref="PartialTileWaves"/>).
     /// <c>SHARPLIGHT_NATIVE_F16_CONFIG</c> when that is allowed. With <paramref name="streamKSteps"/> (K / 64, for launches that have
     /// stream-K variants) the fastest stream-K configuration (its <see cref="TileWalkSteps"/> instead of its waves) when it is estimated
     /// faster than the fastest tile-by-tile one by <see cref="StreamKMinGain"/>; StreamK tells which.
     /// </summary>
-    private (int Config, bool StreamK) NativeF16Config(long rows, long n, bool dual, Func<int, bool>? allowed = null, long streamKSteps = 0)
+    private (int Config, bool StreamK, double Cost) NativeF16Estimate(long rows, long n, long k, bool dual, Func<int, bool>? allowed, long streamKSteps,
+        int storeBytes)
     {
-        long Tiles(int c) => Grid.Div(rows, s_nativeF16TileRows[c]) * Grid.Div(n, dual ? s_nativeF16TileColumns[c] / 2 : s_nativeF16TileColumns[c]);
+        int sms = Math.Max(1, _opt.ComputeUnits);
+        bool waveCost = NativeF16WaveCost;
+        var speeds = NativeF16TensorCopies ? s_nativeF16TmaSpeed : waveCost ? NativeF16WaveSpeed(k) : s_nativeF16Speed;
+        long Columns(int c) => dual ? s_nativeF16TileColumns[c] / 2 : s_nativeF16TileColumns[c];
+        long Tiles(int c) => Grid.Div(rows, s_nativeF16TileRows[c]) * Grid.Div(n, Columns(c));
         double SharedSteps(int c) => TileWalkSteps(Tiles(c), Grid.Div(rows, s_nativeF16TileRows[c]), streamKSteps, true, s_f16StreamKCost, NativeF16FewerStreamKBlocks);
-        if (DiagnosticSwitches.NativeF16Config is { } forced && s_nativeF16Configs.Contains(forced) && (allowed is null || allowed(forced)))
+        // A K step of the configuration's tile, and the store of a tile's outputs, in K steps of a 128 x 256 tile.
+        double Step(int c) => (double)s_nativeF16TileRows[c] * s_nativeF16TileColumns[c] / NativeF16BaseTile / speeds[c];
+        double Store(int c) => (double)s_nativeF16TileRows[c] * Columns(c) * storeBytes * NativeF16StoreStepsPerByte;
+        double WholeCost(int c)
         {
-            return (forced, streamKSteps > 0 && UseStreamK(Tiles(forced), Grid.Div(rows, s_nativeF16TileRows[forced]), streamKSteps, s_f16StreamKCost, NativeF16FewerStreamKBlocks));
+            if (!waveCost)
+            {
+                return (double)((Tiles(c) + sms - 1) / sms) * s_nativeF16TileRows[c] * s_nativeF16TileColumns[c] / speeds[c];
+            }
+
+            long columnTiles = Grid.Div(n, Columns(c));
+            long full = rows / s_nativeF16TileRows[c] * columnTiles;
+            long part = rows % s_nativeF16TileRows[c] == 0 ? 0 : columnTiles;
+            return PartialTileWaves(full, part, s_nativeF16PartialCost[c], sms) * (k / 64.0 * Step(c) + Store(c));
         }
 
-        int sms = Math.Max(1, _opt.ComputeUnits);
+        double StreamKCost(int c)
+        {
+            if (streamKSteps <= 0)
+            {
+                return double.PositiveInfinity;
+            }
+
+            return waveCost
+                ? SharedSteps(c) * Step(c) + (double)Tiles(c) / sms * Store(c)
+                : SharedSteps(c) / streamKSteps * s_nativeF16TileRows[c] * s_nativeF16TileColumns[c] / speeds[c];
+        }
+
+        if (DiagnosticSwitches.NativeF16Config is { } forced && s_nativeF16Configs.Contains(forced) && (allowed is null || allowed(forced)))
+        {
+            bool sk = streamKSteps > 0 && UseStreamK(Tiles(forced), Grid.Div(rows, s_nativeF16TileRows[forced]), streamKSteps, s_f16StreamKCost, NativeF16FewerStreamKBlocks);
+            return (forced, sk, sk ? StreamKCost(forced) : WholeCost(forced));
+        }
+
         double bestWhole = double.MaxValue, bestShared = double.MaxValue;
         int whole = -1, shared = -1;
         foreach (int c in s_nativeF16Configs)
@@ -934,15 +982,14 @@ internal sealed partial class GraphLowerer
                 continue;
             }
 
-            double area = (double)s_nativeF16TileRows[c] * s_nativeF16TileColumns[c] / (NativeF16TensorCopies ? s_nativeF16TmaSpeed : s_nativeF16Speed)[c];
-            double cost = (double)((Tiles(c) + sms - 1) / sms) * area;
+            double cost = WholeCost(c);
             if (cost < bestWhole)
             {
                 bestWhole = cost;
                 whole = c;
             }
 
-            double streamKCost = streamKSteps > 0 ? SharedSteps(c) / streamKSteps * area : double.PositiveInfinity;
+            double streamKCost = StreamKCost(c);
             if (streamKCost < bestShared)
             {
                 bestShared = streamKCost;
@@ -950,8 +997,58 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        return shared >= 0 && StreamKEnabled && bestShared < bestWhole * (1 - StreamKMinGain) ? (shared, true) : (whole, false);
+        return shared >= 0 && StreamKEnabled && bestShared < bestWhole * (1 - StreamKMinGain) ? (shared, true, bestShared) : (whole, false, bestWhole);
     }
+
+    /// <summary>
+    /// Waves of <paramref name="full"/> whole tiles and <paramref name="part"/> tiles past the batch's last row, each of those costing
+    /// <paramref name="partCost"/> of a whole one, on <paramref name="sms"/> SMs (a block per SM): the whole tiles' waves, the part tiles
+    /// in the last wave's free SMs, the rest in waves of their own cost (#1706).
+    /// </summary>
+    private static double PartialTileWaves(long full, long part, double partCost, long sms)
+    {
+        long waves = (full + sms - 1) / sms;
+        long rest = Math.Max(0, part - (waves * sms - full));
+        return waves + (rest + sms - 1) / sms * partCost;
+    }
+
+    /// <summary>
+    /// True (default; <c>SHARPLIGHT_NATIVE_F16_WAVE_COST=0</c> off) when the hand-written f16 GEMM's tiles without tensor copies are
+    /// estimated with K, stores and part tiles (<see cref="NativeF16Estimate"/>, #1706).
+    /// </summary>
+    private bool NativeF16WaveCost => DiagnosticSwitches.NativeF16WaveCost && !NativeF16TensorCopies;
+
+    /// <summary>Outputs of the 128 x 256 tile, the unit of <see cref="NativeF16Estimate"/>'s K steps.</summary>
+    private const double NativeF16BaseTile = 128 * 256;
+
+    /// <summary>
+    /// Relative speed per output and K step of the f16 tile configurations without tensor copies at full waves (<see cref="NativeF16WaveCost"/>)
+    /// for a product of <paramref name="k"/> inputs: 128 x 128 0.86 and 64 x 256 0.92 of 128 x 256 up to K = 1,024, 0.94 and 0.85 from 4,096
+    /// (the RTX PRO 4500 fit of <see cref="s_nativeF16Speed"/>), between them by log2 K. The 64-row tiles read more weight per output, which
+    /// longer K steps no longer hide. RTX 4090 (benchmarks/1706.md): the fp16 ViT-B/16 and DINOv2-L products (K 768-3,072) at 1,576-8,224 rows,
+    /// 64 x 256 0.87-1.0, 128 x 128 0.84-0.89; Llama-3.2-1B at 512-2,048 rows (K 2,048), q / k / v 128 x 128 2.5 % faster than 64 x 256.
+    /// <c>SHARPLIGHT_NATIVE_F16_SPEED3</c> sets 64 x 256's at every K.
+    /// </summary>
+    private static double[] NativeF16WaveSpeed(long k)
+    {
+        double t = Math.Clamp(Math.Log2(Math.Max(1, k) / 1024.0) / 2, 0, 1);
+        return [1.0, 0.86 + 0.08 * t, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.92 - 0.07 * t];
+    }
+
+    /// <summary>
+    /// Cost of a token tile past the batch's last row relative to a whole one per configuration (<see cref="NativeF16WaveCost"/>): its MMAs
+    /// shrink to the fragments holding rows (<c>H_PARTIAL</c>), its weight tile streams whole. RTX 4090, DINOv2-L at 2,056 and 8,224 rows
+    /// (8 and 32 rows past the last whole tile; benchmarks/1706.md).
+    /// </summary>
+    private static readonly double[] s_nativeF16PartialCost = [0.75, 0.72, 0, 0.45];
+
+    /// <summary>
+    /// Store of a tile's outputs, in K steps of a 128 x 256 tile per byte of outputs (<see cref="NativeF16WaveCost"/>): the blocks of a wave
+    /// finish together, so their stores (and the residual rows an epilogue reads) are not hidden behind other blocks' products. RTX 4090:
+    /// a 64 x 256 tile's f32 bias + residual store (8 bytes per output) costs a wave ~17 µs next to ~26 µs for its 12 K steps (ViT-B/16
+    /// [768→768] at 6,304 rows; benchmarks/1706.md).
+    /// </summary>
+    private const double NativeF16StoreStepsPerByte = 4e-5;
 
     /// <summary>
     /// Launch variants of the hand-written f16 GEMM (single, or dual with <paramref name="dualEpilogue"/>) for batches of
@@ -966,9 +1063,10 @@ internal sealed partial class GraphLowerer
     /// as bf16 (<c>Y16_MIN</c>, <c>Y16_MIN_1</c>, <c>Y16_MIN_2</c>; 0: never; see <see cref="GemmOutputBf16MinRows"/>); a threshold no larger
     /// than <paramref name="minRows"/> becomes 1 (every step, no runtime test). Such kernels go into <see cref="_bf16StoreKernels"/>.
     /// <paramref name="epilogueSource"/> (#1691, single matrix): the CUDA source defining <c>H_EPI1</c> (<see cref="EmitNativeEpilogueGemm"/>).
+    /// <paramref name="storeBytes"/> (#1706): bytes the store moves per output (the f32 output, the epilogue's rows), for <see cref="NativeF16Estimate"/>.
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
-        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null, string? epilogueSource = null)
+        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null, string? epilogueSource = null, int storeBytes = 4)
     {
         bool dual = dualEpilogue is not null;
         if (y16Min is not null && y16Min.All(m => m == 0))
@@ -986,7 +1084,7 @@ internal sealed partial class GraphLowerer
         var used = new SortedSet<int>();
         void Probe(long r)
         {
-            var (c, sk) = NativeF16Config(r, n, dual, allowed, streamKSteps);
+            var (c, sk) = NativeF16Config(r, n, k, dual, allowed, streamKSteps, storeBytes);
             if (c >= 0 && (streamK is null || sk == streamK))
             {
                 used.Add(c);
@@ -1066,7 +1164,7 @@ internal sealed partial class GraphLowerer
                     return false;
                 }
 
-                var (config, sk) = NativeF16Config(rows(b), n, dual, allowed, streamKSteps);
+                var (config, sk) = NativeF16Config(rows(b), n, k, dual, allowed, streamKSteps, storeBytes);
                 return config == c && (streamK is null || sk == streamK);
             }
 

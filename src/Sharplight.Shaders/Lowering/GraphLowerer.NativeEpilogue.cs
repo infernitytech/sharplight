@@ -44,8 +44,51 @@ internal sealed partial class GraphLowerer
 
         var output = epilogue.Output;
         return !_columnSlices.Contains(output) && !(_concatSlices.TryGetValue(output, out var slice) && slice.Strides is not null)
-               && !_sharedConcatBuffers.ContainsKey(output) && (!_refs.TryGetValue(output, out var existing) || existing.IsDense);
+               && !_sharedConcatBuffers.ContainsKey(output) && (!_refs.TryGetValue(output, out var existing) || existing.IsDense)
+               && NativeEpilogueFaster(p, NativeEpilogueRowArgs(p, args));
     }
+
+    /// <summary>Arguments of the group that are rows of the output's shape (read once per output, unlike scalars and rows over the outputs).</summary>
+    private static int NativeEpilogueRowArgs(MatMulPlan p, List<Value> args)
+        => args.Count(a => MatMulEpilogueArgKind(a, p.Node.Output.Shape, p.Node.Inputs[1].Shape[0]) == 2);
+
+    /// <summary>
+    /// True when the hand-written f16 GEMM with the group in its store is estimated no slower than gemm_cm2 (128 x 128 tiles, unsplit) and the
+    /// group's own launch for a fixed-batch product (#1706), in <see cref="NativeF16Estimate"/>'s K steps: gemm_cm2's tiles at
+    /// <see cref="Cm2WaveSpeed"/>, the group's launch reading the product and its <paramref name="rowArgs"/> rows and writing its output (4 bytes
+    /// each per output) at the stores' bandwidth (<see cref="NativeF16StoreStepsPerByte"/> per SM). The hand-written GEMM's tiles are
+    /// not hidden behind each other's stores, so where its waves fill badly and the group is cheap gemm_cm2 wins: ViT-B/16 fp16 at 6,304
+    /// rows, [768→768] and [3072→768] with bias + residual 159 / 331 µs vs 71 + 32 / 261 + 32 µs; with the GELU of the 4x wider products the
+    /// group's launch costs more than the hand-written GEMM loses (DINOv2-L [1024→4096] at 2,056 rows 147.5 vs 128 + 22.5 µs; RTX 4090,
+    /// benchmarks/1706.md). Only without tensor copies (<see cref="NativeF16WaveCost"/>, where it was fitted) and for static rows (otherwise,
+    /// and with <c>SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0</c>, true).
+    /// </summary>
+    private bool NativeEpilogueFaster(MatMulPlan p, int rowArgs)
+    {
+        if (!DiagnosticSwitches.NativeEpilogueChoice || !NativeF16WaveCost || p.X.Symbol is not null)
+        {
+            return true;
+        }
+
+        long rows = p.X.Shape[0] * p.RowsPerLead;
+        long sms = Math.Max(1, _opt.ComputeUnits);
+        double native = NativeF16Estimate(rows, p.N, p.K, false, null, p.K / 64, 4 + 4 * rowArgs).Cost;
+        long columnTiles = Grid.Div(p.N, Cm2Tile);
+        double cm2 = PartialTileWaves(rows / Cm2Tile * columnTiles, rows % Cm2Tile == 0 ? 0 : columnTiles, s_nativeF16PartialCost[1], sms)
+                     * (p.K / 64.0) * Cm2Tile * Cm2Tile / NativeF16BaseTile / Cm2WaveSpeed
+                     + (double)rows * p.N * (8 + 4 * rowArgs) * NativeF16StoreStepsPerByte / sms;
+        return native <= cm2;
+    }
+
+    /// <summary>Tile of gemm_cm2 at the row counts of <see cref="NativeEpilogueFaster"/> (128 x 128).</summary>
+    private const long Cm2Tile = 128;
+
+    /// <summary>
+    /// Speed per output and K step of gemm_cm2's 128 x 128 tiles relative to the hand-written f16 GEMM's 128 x 256 ones without tensor copies
+    /// (<see cref="NativeF16WaveSpeed"/>): RTX 4090, the fp16 ViT-B/16 and DINOv2-L products at 1,576-8,224 rows unsplit, 1.8 µs per K step of
+    /// a wave of 128 x 128 tiles against 4.0 µs of 128 x 256 ones (benchmarks/1706.md).
+    /// </summary>
+    private const double Cm2WaveSpeed = 1.1;
 
     /// <summary>The tensors (besides the product) the group reads, in the order of its nodes' inputs.</summary>
     private static List<Value>? NativeEpilogueArgs(Node matmul, MatMulEpilogue epilogue)
@@ -102,7 +145,7 @@ internal sealed partial class GraphLowerer
         string source = src.ToString();
         EmitNativeF16($"{label} native fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]", [p.Node, .. epilogue.Group],
             sk => NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), NativeBiasGemmMinRows, rangeScales: ranges, extra: extra, streamK: sk,
-                epilogueSource: source),
+                epilogueSource: source, storeBytes: 4 + 4 * kinds.Count(kind => kind == 2)),
             [Pointer(x), Pointer(p.W), Pointer(y), .. refs.Select(r => Pointer(r)), TokenArg(p.X)],
             [x, p.W, .. refs], [y]);
     }
