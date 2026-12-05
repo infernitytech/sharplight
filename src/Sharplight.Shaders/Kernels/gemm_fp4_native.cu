@@ -88,11 +88,16 @@
 // t * Y_STRIDE + e of y's bytes (the bf16 planes of the lowering): the down projection's per-item rows of an MoE layer, which the fused
 // residual Add + RmsNorm sums over the slots, at half the bytes.
 //
+// F4_RES (#1554; a dense single product with an f32 store: not DUAL, F4_QOUT, MULTI, Y_BF16 or F4_MOE): the store adds res[t, n] (rows of
+// Y_STRIDE, the residual stream a following row norm reads; the argument after y): y = res + product, one round-to-nearest f32 add (no
+// contraction), the Add the row norm's group computed before (#1149's F8N_RES / H_RES for the FP4 GEMM); y may be res. A fragment's
+// residual pairs are loaded before any of its stores (in place, a load issued after a store waits for it).
+//
 // MULTI (2 or 3): the q / k / v group sharing x as one launch over the concatenated rows of its matrices (N all rows, MULTI_O1 /
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.
 //
 // Specialization macros: K, N, Y_STRIDE, F4_BM, F4_BN, F4_WM, F4_WN, F4_STAGES, F4_GS, F4_WP, DUAL, F4N_EPI2 (DUAL), F4_MINB, F4_MOE (with
-// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16. Grid: x = token tiles,
+// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16, F4_RES. Grid: x = token tiles,
 // y = weight tiles; F4_MOE: x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the
 // tiles); F4_TMA: (F4_WM x F4_WN + 1) warps.
 #define SL_FAMILY_ARCH 1
@@ -142,6 +147,12 @@ typedef unsigned long long f4n_u64;
 #endif
 #if Y_BF16 && (DUAL || F4_QOUT || MULTI)
 #error "gemm_fp4_native: Y_BF16 needs a single product without F4_QOUT"
+#endif
+#ifndef F4_RES
+#define F4_RES 0
+#endif
+#if F4_RES && (DUAL || F4_QOUT || MULTI || Y_BF16 || F4_MOE)
+#error "gemm_fp4_native: F4_RES needs a dense single product with an f32 store"
 #endif
 #ifndef F4_WP
 #define F4_WP 0
@@ -268,6 +279,9 @@ struct F4nParams
     float* y;
 #if F4_QOUT
     float* ys;
+#endif
+#if F4_RES
+    const float* res;
 #endif
 #if F4_MOE && defined(NM_EPI_FIELDS)
     NM_EPI_FIELDS
@@ -1312,6 +1326,23 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
         for (int i = 0; i < F4_FM; i++)
         {
+#if F4_RES
+            // The fragment's residual pairs, loaded before any of its stores (y may be res: a load after a store waits to be issued). Rows
+            // without an output read row 0's (in bounds) and store nothing.
+            float2 rv[2][F4_FN];
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const f4n_u32 rt = yrow(ct, wm * F4_TM + i * 16 + g + h * 8);
+                const float* rr = p.res + (f4n_u64)(rt != ~0u ? rt : 0u) * ct.ys;
+#pragma unroll
+                for (int j = 0; j < F4_FN; j++)
+                {
+                    const f4n_u32 n = ct.n0 + wn * F4_TN + j * 8 + c4 * 2;
+                    rv[h][j] = n + 1 < ct.nb ? *(const float2*)(rr + n) : make_float2(rr[min(n, ct.nb - 1)], 0.0f);
+                }
+            }
+#endif
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
@@ -1340,6 +1371,10 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 {
                     f4n_u32 n = ct.n0 + wn * F4_TN + j * 8 + c4 * 2;
                     float v0 = acc[i][j][h * 2] * (gx * ws[j][0]), v1 = acc[i][j][h * 2 + 1] * (gx * ws[j][1]);
+#if F4_RES
+                    v0 = __fadd_rn(rv[h][j].x, v0);
+                    v1 = __fadd_rn(rv[h][j].y, v1);
+#endif
 #endif
 #ifdef NM_EPI1
                     // Columns past the matrix read the clamped last ones' tables.

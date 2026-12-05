@@ -129,20 +129,47 @@ internal sealed partial class GraphLowerer
     /// after its weight copies) no wait at its entry, and this kernel reads the previous launch's rows from its first instruction.
     /// </remarks>
     private CompiledKernel QuantizeFp4Kernel(long k, long xStride)
-        => _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", 128, 0, _opt.Target, Macros(("K", k), ("X_STRIDE", xStride)), _opt.Cache, null, _opt.Compile.CancellationToken);
+    {
+        int threads = QuantizeFp4Threads(k);
+        return _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", threads, 0, _opt.Target, Macros(("K", k), ("X_STRIDE", xStride), ("Q4N_THREADS", threads)),
+            _opt.Cache, null, _opt.Compile.CancellationToken);
+    }
+
+    /// <summary>
+    /// Threads per row of <c>quantize_fp4</c> for rows of <paramref name="k"/> values: the fewest of 128, 256 and 512 that leave each thread at
+    /// most four 16-value groups, which it then keeps in registers between the kernel's maximum and coding passes (<c>Q4N_CACHE</c>, #1554);
+    /// 128 (two reads of each row) for wider rows.
+    /// </summary>
+    internal static int QuantizeFp4Threads(long k)
+    {
+        foreach (int threads in (ReadOnlySpan<int>)[128, 256, 512])
+        {
+            if (k / 16 <= 4L * threads)
+            {
+                return threads;
+            }
+        }
+
+        return 128;
+    }
 
     /// <summary>
     /// Emits the FP4 activation quantization and the FP4 GEMM launches of planned matmul <paramref name="p"/> for batches from
     /// <see cref="NativeFp4MinRows"/> rows. A member of a q / k / v group without an epilogue (<paramref name="hasEpilogue"/> false)
     /// leaves the batches the group's multi-output launch serves to it (<see cref="EmitNativeFp4MultiGemm"/>).
     /// </summary>
-    private void EmitNativeFp4Gemm(MatMulPlan p, bool hasEpilogue)
+    /// <remarks>
+    /// With <paramref name="residual"/> (#1554, <see cref="UseResidualFp4Gemm"/>; the residual Add of a fused row norm) the launches from
+    /// <see cref="Fp4ResidualMinRows"/> rows add the residual rows in their store (<c>F4_RES</c>, the Add's output instead of the product);
+    /// returns the row counts they serve (the norm reads the stored sum there), or null without <paramref name="residual"/>.
+    /// </remarks>
+    private Func<Bindings, bool>? EmitNativeFp4Gemm(MatMulPlan p, bool hasEpilogue, MatMulEpilogue? residual = null)
     {
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
         long minRows = NativeFp4MinRows;
         if (rowsMax < minRows)
         {
-            return;
+            return residual is null ? null : _ => false;
         }
 
         string label = MatMulLabel(p);
@@ -156,10 +183,44 @@ internal sealed partial class GraphLowerer
             variants = Unless(variants, b => !(group.Fp4Serves?.Invoke(b) ?? false));
         }
 
+        long residualMin = residual is null ? long.MaxValue : Math.Max(minRows, Fp4ResidualMinRows);
+        if (residualMin <= rowsMax)
+        {
+            variants = Unless(variants, b => p.RowCount(b) < residualMin);
+        }
+
         Emit($"{label} fp4", [p.Node], variants,
             [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W], [p.Y]);
+        if (residual is null)
+        {
+            return null;
+        }
+
+        if (residualMin > rowsMax)
+        {
+            return _ => false;
+        }
+
+        // The residual rows are the argument after y (pointer 3; the tensor maps cover pointers 0 and 1).
+        var add = residual.Group[0];
+        var res = Ref(ResidualInput(add, p.Node));
+        var y = Produce(residual.Output);
+        var store = new Dictionary<string, string> { ["F4_RES"] = "1" };
+        Emit($"{label} fp4 +residual", [p.Node, add], NativeFp4Variants(p.W.Type, p.N, p.K, yStride, null, residualMin, rowsMax, p.RowCount, [p.N], store),
+            [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)],
+            [quantized, p.W, res], [y]);
+        return b => p.RowCount(b) >= residualMin;
     }
+
+    /// <summary>
+    /// Rows from which the FP4 GEMM adds the residual rows of a fused <c>[Add]+RmsNorm</c> in its store (#1554, <c>F4_RES</c>). The GEMM then
+    /// reads one f32 plane more and the norm two fewer (it reads the stored sum instead of the residual and the product and skips its own
+    /// store), which pays once the planes no longer stay in L2 between the launches. RTX 5090, Qwen3-8B-FP4 (hidden 4096), the norm and the o /
+    /// down projections per layer with against without it (docs/benchmarks/1554.md): 96 rows +1.1 µs, 256 +3.6, 512 +0.4, 768 -0.6, 1,024 -18,
+    /// 2,048 -6, 8,192 -163 (the norm 263 → 136 µs per launch, o 240 → 292, down 680 → 718).
+    /// </summary>
+    private const long Fp4ResidualMinRows = 768;
 
     /// <summary>
     /// The multi-output form of the FP4 GEMM (<c>MULTI</c>) over the concatenated weight rows of a q / k / v group whose members all run

@@ -18,7 +18,7 @@ internal sealed partial class GraphLowerer
     /// (read nowhere else) and an f32 tensor of the output's shape (the residual stream) takes the matmul as its
     /// <see cref="LoweringUnit.MatMulHead"/>: <see cref="LowerResidualMatMul"/> runs it at the group's place and lets the hand-written f16 or
     /// FP8 GEMM add the residual in its store. Only on devices with those GEMMs (CUDA) and for weights they read (f16 / bf16, block-scaled
-    /// E4M3); no unit between the matmul and the group may write state. <c>SHARPLIGHT_RESIDUAL_GEMM=0</c> disables it.
+    /// E4M3, NVFP4 on the FP4 GEMM); no unit between the matmul and the group may write state. <c>SHARPLIGHT_RESIDUAL_GEMM=0</c> disables it.
     /// </summary>
     private void FoldResidualMatMuls(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
@@ -72,8 +72,9 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when a weight of this type and shape may run on a GEMM that adds residual rows in its store: f16 / bf16 matrices with the
-    /// hand-written f16 GEMM, block-scaled E4M3 ones with the hand-written FP8 GEMM. <see cref="LowerMatMul"/> decides per matmul
-    /// (<see cref="UseResidualF16Gemm"/>, <see cref="UseResidualFp8Gemm"/>).
+    /// hand-written f16 GEMM, block-scaled E4M3 ones with the hand-written FP8 GEMM, NVFP4 ones with the FP4 GEMM (#1554).
+    /// <see cref="LowerMatMul"/> decides per matmul (<see cref="UseResidualF16Gemm"/>, <see cref="UseResidualFp8Gemm"/>,
+    /// <see cref="UseResidualFp4Gemm"/>).
     /// </summary>
     private bool ResidualStoreWeight(Value w)
     {
@@ -84,7 +85,8 @@ internal sealed partial class GraphLowerer
 
         var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
         return ((type == DataType.F16 || type == DataType.BF16) && NativeGemmF16)
-               || ((type == DataType.F8E4M3_B128 || type == ShaderTypes.F8E4M3_B128R || type == ShaderTypes.F8E4M3_B128G) && NativeGemmFp8);
+               || ((type == DataType.F8E4M3_B128 || type == ShaderTypes.F8E4M3_B128R || type == ShaderTypes.F8E4M3_B128G) && NativeGemmFp8)
+               || UsesNativeFp4(w.Weight, type);
     }
 
     /// <summary>The operand of residual Add <paramref name="add"/> that is not <paramref name="matmul"/>'s product.</summary>
@@ -121,6 +123,14 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool UseResidualFp8Gemm(MatMulPlan p, MatMulEpilogue epilogue)
         => UseNativeFp8Gemm(p.W.Type, p.N, p.K) && !BatchInvariantFp8(p.W.Type, p.N, p.K) && !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);
+
+    /// <summary>
+    /// True when matmul <paramref name="p"/> (on the FP4 GEMM, <see cref="UseNativeFp4Gemm(MatMulPlan)"/>) adds the residual Add
+    /// <paramref name="epilogue"/> in the store of its prompt tiles (<c>F4_RES</c>, #1554; <see cref="Fp4ResidualMinRows"/>).
+    /// The FP4 GEMM computes every row alike at every row count and the add is the norm's f32 add, so batch-invariant serving keeps it.
+    /// </summary>
+    private bool UseResidualFp4Gemm(MatMulPlan p, MatMulEpilogue epilogue)
+        => !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);
 
     /// <summary>
     /// Lowers a residual Add + row norm unit with its matmul (<see cref="FoldResidualMatMuls"/>): the matmul with the Add as its epilogue where

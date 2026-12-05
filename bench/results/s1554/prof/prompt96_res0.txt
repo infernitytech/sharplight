@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 22 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+96x1: 13.5 ms; recorded False replayed True record 0.0 submit 0.1 wait 4.2 gpu 4.9
+[run 2] 0+96x1: 5.1 ms; recorded False replayed True record 0.0 submit 0.1 wait 4.9 gpu 4.9
+[run 3] 0+96x1: 5.1 ms; recorded False replayed True record 0.0 submit 0.1 wait 4.9 gpu 4.9
+[run 4] 0+96x1: 5.1 ms; recorded False replayed True record 0.0 submit 0.0 wait 4.9 gpu 4.9
+| 0 | 96 (1) | 13.5 | 472 / 0 | 5.00 / 5.01, 4.93; mean 5.01 ± 0.02 |  |
+--- profile mixed 0+96x1 (greedy)
+GPU time 66.15 ms
+    18.892 ms  28.6%    360x  min     49.9 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 gemm_fp4_native T=96,U=1,R=1,empty_runs=0|2,3
+    12.017 ms  18.2%    360x  min     31.3 us  matmul [12288→4096] nvfp4p_gs fp4 gemm_fp4_native T=96,U=1,R=1,empty_runs=0|2,3
+     6.010 ms   9.1%    360x  min     14.3 us  matmul [4096→4096+1024+1024] nvfp4p_gs fp4 gemm_fp4_native T=96,U=1,R=1,empty_runs=0|2,3
+     5.400 ms   8.2%    360x  min     12.9 us  matmul [4096→4096] nvfp4p_gs fp4 gemm_fp4_native T=96,U=1,R=1,empty_runs=0|2,3
+     4.147 ms   6.3%    360x  min      9.9 us  attention attn_prefill_native T=96,U=1,R=1,empty_runs=0|2,3
+     4.002 ms   6.1%     10x  min    399.3 us  matmul [4096→151936] q8_0r matvec_sk T=96,U=1,R=1,empty_runs=0|2,3
+     3.957 ms   6.0%    720x  min      3.3 us  fused[Add]+RmsNorm main T=96,U=1,R=1,empty_runs=0|2,3
+     3.773 ms   5.7%    720x  min      3.1 us  matmul [4096→4096] nvfp4p_gs x→fp4 quantize_fp4 T=96,U=1,R=1,empty_runs=0|2,3
+     2.849 ms   4.3%    360x  min      6.1 us  rope+qkv+cache_write rope_qkv T=96,U=1,R=1,empty_runs=0|2,3
+     2.633 ms   4.0%    360x  min      4.4 us  matmul [12288→4096] nvfp4p_gs x→fp4 quantize_fp4 T=96,U=1,R=1,empty_runs=0|2,3
+
