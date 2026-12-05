@@ -109,6 +109,28 @@ internal sealed class MiniCpmoToken2WavStream
         return kv.AsSpan(0, _blockRows[index] * RowWidth);
     }
 
+    /// <summary>
+    /// Reads every block's cache that still comes from the voice into the stream's buffers, with room for <paramref name="reserveRows"/> more rows: a
+    /// stream's first chunk then reads nothing (#1566: the voice's ~200 MB of estimator keys and values, read from the mapped model file, took
+    /// 0.4-1.6 s of the first chunk on a 16 GB Mac under memory pressure). Not concurrent with the stream's chunks.
+    /// </summary>
+    /// <param name="reserveRows">Rows to make room for (a chunk's rows and the trimmed history).</param>
+    /// <param name="cancellationToken">Stops between blocks.</param>
+    public void Prefetch(int reserveRows, CancellationToken cancellationToken)
+    {
+        for (int batch = 0; batch < 2; batch++)
+        {
+            for (int step = 0; step < Steps; step++)
+            {
+                for (int block = 0; block < Blocks; block++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    BlockKv(batch, step, block, reserveRows);
+                }
+            }
+        }
+    }
+
     /// <summary>The convolution rows [2, 1024] of a block's cache (after <see cref="BlockKv"/>).</summary>
     /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
     /// <param name="step">The Euler step.</param>

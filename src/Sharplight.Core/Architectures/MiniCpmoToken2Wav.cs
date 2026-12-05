@@ -480,6 +480,8 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         ArgumentNullException.ThrowIfNull(voice);
         ObjectDisposedException.ThrowIf(_disposed, this);
         var stream = OpenStream(voice);
+        // The voice's flow caches are read while the first chunk's tokens are produced, not in the first chunk (#1566).
+        var prefetch = Task.Run(() => stream.Prefetch((2 * ChunkTokens) + MiniCpmoToken2WavStream.HistoryFrames, cancellationToken), cancellationToken);
         var buffer = new List<int>();
         await foreach (int token in tokens.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
@@ -488,11 +490,13 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
             {
                 var chunk = buffer.GetRange(0, ChunkTokens + _lookahead).ToArray();
                 buffer.RemoveRange(0, ChunkTokens);
+                await prefetch.ConfigureAwait(false);
                 var audio = await RunChunkAsync(stream, chunk, false, cancellationToken).ConfigureAwait(false);
                 yield return AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool);
             }
         }
 
+        await prefetch.ConfigureAwait(false);
         if (buffer.Count > 0)
         {
             var audio = await RunChunkAsync(stream, [.. buffer], true, cancellationToken).ConfigureAwait(false);
