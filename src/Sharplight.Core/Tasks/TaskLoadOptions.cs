@@ -286,7 +286,7 @@ public class TaskLoadOptions
 
     /// <summary>
     /// Prepare the clients created over the model as part of the load (default true; #1463, #1468): compile the graphs a request runs and run one
-    /// short request through them (<see cref="ITaskClient.PrepareAsync"/>: a second of silence, a short text, one tiny input; image and video generators only compile their graphs at the native size, #1474), so the first request after loading runs at warm speed
+    /// short request through them (<see cref="ITaskClient.PrepareAsync"/>: a second of silence, a short text, one tiny input; a small grey image for vision clients, #1522; image and video generators and image upscalers only compile their graphs at the native / default tile size, #1474), so the first request after loading runs at warm speed
     /// instead of compiling (a speech recognizer's first request on Metal took seconds, a warm one tens of milliseconds). Hosts apply it
     /// where they create clients: the hosted task-model loader (hosting, Studio, the C API) and <see cref="TaskClientProvider.CreateAsync{TClient}"/>;
     /// <see cref="TaskClientProvider.Create{TClient}"/> never prepares. False leaves the work to the first request (the load returns

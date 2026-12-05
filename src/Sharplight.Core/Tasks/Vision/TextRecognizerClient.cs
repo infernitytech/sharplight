@@ -127,6 +127,11 @@ internal sealed class TextRecognizerClient : ITextRecognizer
         }, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>Reads one small grey image for at most two tokens (#1522; tasks that take an input text get a short one): the encoder and the decoder take fixed input sizes, so their first runs happen at load.</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+        => await RecognizeAsync(VisionWarmUp.Image(), new TextRecognitionOptions { MaxTokens = 2, Input = "text" }, cancellationToken).ConfigureAwait(false);
+
     public void Dispose()
     {
         _encoder.Dispose();

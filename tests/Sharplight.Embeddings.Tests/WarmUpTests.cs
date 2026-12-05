@@ -7,7 +7,7 @@ using Sharplight.Tasks;
 namespace Sharplight.Embeddings.Tests;
 
 /// <summary>
-/// Embedders, rerankers and classifiers prepared at load (#1468, <see cref="TaskLoadOptions.WarmUp"/>): <see cref="TaskClientProvider.CreateAsync{TClient}"/>
+/// Embedders, rerankers, classifiers and visual document embedders (#1522: the image path) prepared at load (#1468, <see cref="TaskLoadOptions.WarmUp"/>): <see cref="TaskClientProvider.CreateAsync{TClient}"/>
 /// runs one tiny input through the client, so the first request compiles nothing (the model's <see cref="TaskModel.LoadStatistics"/> stay as
 /// the preparation left them). Loads its own models (not <see cref="LoadedModels"/>): the test is about a fresh client.
 /// </summary>
@@ -24,6 +24,9 @@ public sealed class WarmUpTests
         { "multivector", "answerai-colbert-small-v1", "cpu" },
         { "classify", "roberta-base-go_emotions", "cpu" },
         { "classify", "roberta-base-go_emotions", "vulkan" },
+        { "visual", "colmodernvbert-merged", "cpu" },
+        { "visual", "colmodernvbert-merged", "vulkan" },
+        { "visual", "colqwen2-v1.0-hf", "vulkan" },
     };
 
     /// <summary>The first request after a prepared load adds no compile work to the model's load statistics.</summary>
@@ -35,6 +38,12 @@ public sealed class WarmUpTests
         Env.RequireModel(path);
         var options = new TaskLoadOptions { ModelPath = path, Devices = [Env.Device(device)] };
         EncoderLoadDefaults.Apply(options);
+        if (kind == "visual")
+        {
+            // A whole page per batch, as VisualRetrievalTests.
+            options.MaxBatchTokens = 2400;
+        }
+
         using var model = await TaskModel.LoadAsync(TestHost.Loader, options, TestContext.Current.CancellationToken);
         var provider = TestHost.Services.GetRequiredService<TaskClientProvider>();
         var ct = TestContext.Current.CancellationToken;
@@ -47,6 +56,11 @@ public sealed class WarmUpTests
             "sparse" => Wrap(await provider.CreateAsync<ISparseEmbedder>(model, ct), c => c.EmbedAsync(texts, null, ct)),
             "multivector" => Wrap(await provider.CreateAsync<IMultiVectorEmbedder>(model, ct), c => c.EmbedAsync(texts, null, ct)),
             "classify" => Wrap(await provider.CreateAsync<ITextClassifier>(model, ct), c => c.ClassifyAsync(texts, null, ct)),
+            // The image path (#1522): the vision encoder is compiled and run by the preparation, not by the first page.
+            "visual" => Wrap((IVisualDocumentEmbedder)await provider.CreateAsync<IMultiVectorEmbedder>(model, ct), async c =>
+            {
+                using var page = await c.EmbedImagesAsync([Sharplight.Imaging.PngCodec.Read(Path.Combine(AppContext.BaseDirectory, "Fixtures", "visual-page-0.png"))], ct);
+            }),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
         using var owned = client;

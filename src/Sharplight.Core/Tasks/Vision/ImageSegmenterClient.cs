@@ -107,6 +107,15 @@ internal sealed class ImageSegmenterClient : IPromptableSegmenter
         }, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>Encodes one small grey image and segments it with one point (#1522): the image encoder and the mask decoder take fixed input sizes, so their first runs happen at load.</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        var image = await EncodeImageAsync(VisionWarmUp.Image(), cancellationToken).ConfigureAwait(false);
+        using var result = await SegmentAsync(image, SegmentationPrompt.FromPoint(VisionWarmUp.DefaultSide / 2f, VisionWarmUp.DefaultSide / 2f), null, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public void Dispose()
     {
         _encoder.Dispose();
