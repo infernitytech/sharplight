@@ -441,7 +441,7 @@ static __device__ __forceinline__ void f4n_mma(float* c, const f4n_u32* a, f4n_u
 
 // F4_KADD (#1361, measurement switch SHARPLIGHT_NATIVE_FP4_MMA_ADD=1): every MMA multiplies into zeroed registers and its 64-value
 // sums are added to the accumulators by f32 adds (round to nearest) instead of keeping the whole K in the tensor-core accumulator
-// (benchmarks/1361.md: against exact sums the error stops growing with K, at a few % of the GEMM's time). Off by default.
+// (benchmarks/1361.md: against exact sums the error stops growing with K, at +17-42 % of the GEMM's time on the RTX 5090). Off by default.
 static __device__ __forceinline__ void f4n_mma_acc(float* c, const f4n_u32* a, f4n_u32 b0, f4n_u32 b1, f4n_u32 sa, f4n_u32 sb)
 {
 #if F4_KADD
