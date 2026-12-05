@@ -1,0 +1,27 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 528 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+8192x1: 237.6 ms; recorded True replayed False record 3.3 submit 0.0 wait 222.7 gpu 225.8
+[run 2] 0+8192x1: 241.1 ms; recorded False replayed True record 0.0 submit 13.4 wait 225.3 gpu 225.5
+[run 3] 0+8192x1: 242.7 ms; recorded False replayed True record 0.0 submit 0.1 wait 239.6 gpu 230.0
+[run 4] 0+8192x1: 230.5 ms; recorded False replayed True record 0.0 submit 0.1 wait 228.8 gpu 228.8
+| 0 | 8192 (1) | 237.6 | 400 / 0 | 231.17 / 231.85, 230.84; mean 232.13 ± 1.11 |  |
+--- profile mixed 0+8192x1 (greedy)
+GPU time 2241.83 ms
+   904.087 ms  40.3%    360x  min   2462.2 us  attention attn_prefill_native T=8192,U=1,R=1,empty_runs=0|2,3
+   453.060 ms  20.2%    360x  min   1229.9 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 gemm_fp4_native T=8192,U=1,R=1,empty_runs=0|2,3
+   230.904 ms  10.3%    360x  min    623.5 us  matmul [12288→4096] nvfp4p_gs fp4 gemm_fp4_native T=8192,U=1,R=1,empty_runs=0|2,3
+   188.613 ms   8.4%    720x  min    239.9 us  fused[Add]+RmsNorm main T=8192,U=1,R=1,empty_runs=0|2,3
+   138.829 ms   6.2%    360x  min    368.5 us  matmul [12288→4096] nvfp4p_gs x→fp4 quantize_fp4 T=8192,U=1,R=1,empty_runs=0|2,3
+   123.426 ms   5.5%    360x  min    333.1 us  matmul [4096→4096+1024+1024] nvfp4p_gs fp4 gemm_fp4_native T=8192,U=1,R=1,empty_runs=0|2,3
+    85.377 ms   3.8%    360x  min    234.5 us  rope+qkv+cache_write rope_qkv T=8192,U=1,R=1,empty_runs=0|2,3
+    83.589 ms   3.7%    360x  min    223.2 us  matmul [4096→4096] nvfp4p_gs fp4 gemm_fp4_native T=8192,U=1,R=1,empty_runs=0|2,3
+    25.849 ms   1.2%    360x  min     68.8 us  matmul [4096→4096] nvfp4p_gs x→fp4 quantize_fp4 T=8192,U=1,R=1,empty_runs=0|2,3
+     4.293 ms   0.2%     10x  min    421.2 us  matmul [4096→151936] q8_0r matvec_sk T=8192,U=1,R=1,empty_runs=0|2,3
+     2.169 ms   0.1%     20x  min      3.6 us  gather gather T=8192,U=1,R=1,empty_runs=0|2,3
+     1.388 ms   0.1%     10x  min    135.6 us  RmsNorm main T=8192,U=1,R=1,empty_runs=0|2,3
+
