@@ -1,0 +1,25 @@
+model	precision	engine	pass-main1	pass-main2	pass-main3	chosen
+dinov2-l14	fp16	ort-vulkan	0.0	0.0	0.0	pass-main1
+dinov2-l14	fp16	sharplight-cuda	389.3	432.0	490.6	pass-main3
+dinov2-l14	fp16	sharplight-vulkan	448.3	381.1		pass-main2
+dinov2-l14	fp32	ort-vulkan	0.0	0.0		pass-main1
+dinov2-l14	fp32	sharplight-cuda	529.7	531.1		pass-main2
+dinov2-l14	fp32	sharplight-vulkan	396.0	497.0		pass-main2
+dinov2-l14	int8-dyn	ort-vulkan	0.0	0.0		pass-main1
+dinov2-l14	int8-dyn	sharplight-cuda	176.8	182.8		pass-main2
+dinov2-l14	int8-dyn	sharplight-vulkan	27.9	29.0		pass-main2
+dinov2-l14	int8-qdq	ort-vulkan	0.0	0.0		pass-main1
+dinov2-l14	int8-qdq	sharplight-cuda	514.4	512.6		pass-main1
+dinov2-l14	int8-qdq	sharplight-vulkan	364.3	448.4		pass-main2
+vit-b16	fp16	ort-vulkan	0.0	0.0		pass-main1
+vit-b16	fp16	sharplight-cuda	1451.2	1786.1		pass-main2
+vit-b16	fp16	sharplight-vulkan	1118.9	1201.8		pass-main2
+vit-b16	fp32	ort-vulkan	0.0	0.0		pass-main1
+vit-b16	fp32	sharplight-cuda	2079.2	1994.4		pass-main1
+vit-b16	fp32	sharplight-vulkan	1784.7	1709.4		pass-main1
+vit-b16	int8-dyn	ort-vulkan	0.0	0.0		pass-main1
+vit-b16	int8-dyn	sharplight-cuda	680.1	633.0		pass-main1
+vit-b16	int8-dyn	sharplight-vulkan	114.9	113.7		pass-main1
+vit-b16	int8-qdq	ort-vulkan	0.0	0.0		pass-main1
+vit-b16	int8-qdq	sharplight-cuda	1843.2	1700.8		pass-main1
+vit-b16	int8-qdq	sharplight-vulkan	1561.6	1556.3		pass-main1

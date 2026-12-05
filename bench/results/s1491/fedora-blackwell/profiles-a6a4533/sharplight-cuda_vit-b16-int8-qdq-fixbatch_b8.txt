@@ -1,0 +1,15 @@
+fixed batch (manifest fixbatch), median 2.969 ms (3 profiled runs below)
+GPU time 9.58 ms
+     1.916 ms  20.0%     36x  min     51.2 us  matmul [768→3072] q8_0r fused[Mul,Div,Round,Clip,Mul,Add,Gelu] native mmq gemm_mmq_native 
+     1.718 ms  17.9%     36x  min     46.2 us  matmul [3072→768] f32 split-k gemm_cm2 
+     1.562 ms  16.3%     36x  min     42.1 us  matmul [768→2304] q8_0r fused[Mul] native mmq gemm_mmq_native 
+     0.963 ms  10.1%     36x  min     24.9 us  matmul [768→768] q8_0r fused[Mul,Div,Round,Clip,Mul,Add,Add] native mmq gemm_mmq_native 
+     0.904 ms   9.4%    108x  min      6.8 us  fused[Div,Round,Clip,Mul,Add] main 
+     0.610 ms   6.4%     36x  min     15.4 us  attention fe 
+     0.599 ms   6.3%     72x  min      6.6 us  LayerNorm+fused[Div,Round,Clip] main 
+     0.321 ms   3.4%     36x  min      8.0 us  matmul [3072→768] f32 x→scaled f16 split_rows 
+     0.320 ms   3.3%     36x  min      8.0 us  matmul split-k reduce fused[Add,Add] splitk_reduce 
+     0.222 ms   2.3%     39x  min      3.3 us  fused[Div,Round,Clip] main 
+     0.197 ms   2.1%      3x  min     57.0 us  conv [3→768 16x16 s16 g1] f32 fused[Div,Round,Clip,Mul] scaled-f16 cm gemm conv_cm 
+     0.049 ms   0.5%      3x  min      7.7 us  fused[Div,Round,Clip,Mul] main 
+

@@ -1,0 +1,23 @@
+tensorrt vit-b16-fp32 b8: 3461.2 us GPU per inference, 138 kernels per inference
+  gemm                      3006.0 us   86.8 %
+  elementwise / reduce       294.7 us    8.5 %
+  gelu                       107.5 us    3.1 %
+  conv                        47.5 us    1.4 %
+  other                        5.5 us    0.2 %
+top kernels (us per inference, launches per inference):
+     1501.2 us  24.0x  [gemm] sm86_xmma_gemm_f32f32_tf32f32_f32_tn_n_tilesize128x128x16_stage3_warpsize2x2x1_tensor16x8x8_execute_kernel_trt
+      969.8 us  24.0x  [gemm] sm86_xmma_gemm_f32f32_tf32f32_f32_tn_n_tilesize128x64x32_stage4_warpsize2x2x1_tensor16x8x8_execute_kernel_trt
+      264.4 us  12.0x  [gemm] sm80_xmma_gemm_f32f32_tf32f32_f32_tn_n_tilesize64x128x16_stage4_warpsize2x2x1_tensor16x8x8_aligna4_alignc4_execute_kernel_trt
+      203.3 us  12.0x  [gemm] sm80_xmma_gemm_f32f32_f32f32_f32_nn_n_tilesize32x64x8_stage3_warpsize1x2x1_ffma_aligna4_alignc4_execute_kernel_trt
+      145.5 us  22.0x  [elementwise / reduce] __myl_AddMeanSubMulMeanAddSqrtDivMulMulAdd_0x852ecea810015ec0392f2fe1c8d6aeb2
+      125.9 us  12.0x  [elementwise / reduce] __myl_MulReshMaxrSubExpSumDivMul_0x0c0cd13498a9f71390c67cc278ff54f0
+      107.5 us  12.0x  [gelu] __myl_DivErfAddMulMul_0x54e4335d154e64dec58344ade90cb9d2
+       60.0 us  12.0x  [gemm] sm86_xmma_gemm_f32f32_tf32f32_f32_tn_n_tilesize128x128x16_stage3_warpsize2x2x1_tensor16x8x8_execute_split_k_kernel_trt
+       47.5 us   1.0x  [conv] sm80_xmma_fprop_implicit_gemm_indexed_wo_smem_f32f32_tf32f32_f32_nhwckrsc_nhwc_tilesize128x32x64_stage1_warpsize4x1x1_g1_tensor16x8x8_execute_kernel_t
+        7.4 us   1.0x  [gemm] sm80_xmma_gemm_f32f32_tf32f32_f32_tn_n_tilesize32x32x64_stage3_warpsize2x1x2_tensor16x8x8_execute_kernel_trt
+        6.7 us   1.0x  [elementwise / reduce] __myl_ReshTranConcAddMeanSubMulMean_0x41376676b152fa9d81dbea00f8642b64
+        6.1 us   1.0x  [elementwise / reduce] __myl_ReshReshTranReshAddMeanSubMulMeanAddSqrtDivMulMulAdd_0xe17bc47f4ea018e9f4623ad8fe1cedd5
+        5.5 us   1.0x  [other] __myl_MoveConc_0x239f214a4b399403e2d7483afd752519
+        5.4 us   1.0x  [elementwise / reduce] __myl_AddMeanSubMulMean_0x22bfcc91d787bc44118fe41ac0d5e1c6
+        3.5 us   1.0x  [elementwise / reduce] __myl_AddSqrtDivMulMulAddReshReshTran_0xee4606b1f6f8fb8680ac3d96e828456f
+        1.6 us   1.0x  [elementwise / reduce] __myl_AddSqrtDivMulMulAddReshTranReshSlic_0x109adac63451c253d3699e31cd701cb4

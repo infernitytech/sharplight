@@ -1,0 +1,1 @@
+RESULT {"engine": "ort-cpu", "model": "dinov2-l14", "precision": "fp32", "batch": 32, "ortVersion": "1.32.0", "threads": 16, "stage": "ok", "providers": ["CPUExecutionProvider"], "loadS": 5.58, "cosMin": 1.0, "top1": null, "gateOk": true, "gateNote": "", "warmupRuns": 3, "runs": 14, "medMs": 4435.5216, "p90Ms": 4541.9215, "minMs": 3385.0087, "imagesPerS": 7.21}
