@@ -20,6 +20,14 @@ public class QuantizedModelTests
     private const double MaxProbabilityDifference = 0.3;
     private const double MaxCpuVulkanDifference = 0.1;
 
+    /// <summary>
+    /// Files whose next-token distribution is chaotic under accumulation-order and activation-rounding differences, with their own
+    /// CPU-vs-Vulkan bound. IQ1_M (#1659): token 220 has 0.24 on the CPU and 0.13 on Vulkan (RTX 4090), while llama.cpp b11177 itself gives
+    /// it 0.023 on the CPU, 0.017 on CUDA and 0.49 on Vulkan (the top token moves between all three); the IQ1_M GPU kernels match the CPU
+    /// oracle at this model's shapes (K 1024 / 3072, 1 / 5 / 40 rows), so the gap is the 1-bit model amplifying rounding, not a decode bug.
+    /// </summary>
+    private static readonly Dictionary<string, double> ChaoticCpuVulkanDifference = new() { ["qwen3-0.6b-IQ1_M.gguf"] = MaxProbabilityDifference };
+
     private static readonly string ModelDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf", "quant-test");
 
     private sealed record Reference(string Prompt, int[] Ids, double[] Probs);
@@ -102,9 +110,10 @@ public class QuantizedModelTests
         }
 
         var vulkan = Probabilities(NextTokenLogits(path, reference.Prompt, vulkan: true), reference.Ids);
+        double maxCpuVulkan = ChaoticCpuVulkanDifference.GetValueOrDefault(file, MaxCpuVulkanDifference);
         for (int i = 0; i < reference.Ids.Length; i++)
         {
-            Assert.True(Math.Abs(vulkan[i] - cpu[i]) <= MaxCpuVulkanDifference, $"{file}: token {reference.Ids[i]} has probability {vulkan[i]:F4} on Vulkan, {cpu[i]:F4} on the CPU");
+            Assert.True(Math.Abs(vulkan[i] - cpu[i]) <= maxCpuVulkan, $"{file}: token {reference.Ids[i]} has probability {vulkan[i]:F4} on Vulkan, {cpu[i]:F4} on the CPU");
         }
     }
 }

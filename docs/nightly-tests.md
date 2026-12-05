@@ -275,8 +275,9 @@ Where it runs:
   - `gguf/quant-test/qwen3-0.6b-*.gguf`: made with llama-quantize b11177 (`--pure --imatrix`). The IQ1_S / IQ1_M pair is chaotic in the
     calibration text, and the files behind the original fixture exist on no machine. #1539 re-baselined their fixture entries for a pair made
     from a pinned calibration (artifact `models/quant-test-iq1-issue-1539.tar.gz`, with `imatrix-iq1.gguf` and `calibration-iq1.txt`).
-    Extracted on fedora-ws (#1650; `tar xzf <artifact> -C ~/models --skip-old-files`): both pass the CPU comparison, IQ1_M fails
-    the CPU-vs-Vulkan step on the RTX 4090 (token 220: 0.1316 vs 0.2415, tolerance 0.1; #1659).
+    Extracted on fedora-ws (#1650; `tar xzf <artifact> -C ~/models --skip-old-files`): both pass the CPU comparison. IQ1_M's CPU-vs-Vulkan
+    step gets the loose 0.3 bound (#1659: token 220 0.24 CPU / 0.13 Vulkan; llama.cpp's own CPU / CUDA / Vulkan give 0.023 / 0.017 / 0.49,
+    and its IQ1_M kernels match the CPU oracle at the model's shapes, so it is rounding chaos, not a kernel bug).
   - Audio suite: `libsharplight_audio.so` is built locally and named by `SHARPLIGHT_AUDIO_LIBRARY` in `~/.config/sharplight/nightly.env`:
     `ZIG=$(bash native/sharplight_audio/install-zig.sh /tmp/audio_zig | tail -1) SLA_OUT=/tmp/audio_native bash native/sharplight_audio/build.sh linux-x64`,
     then copy it to `~/models/native-audio/`.
