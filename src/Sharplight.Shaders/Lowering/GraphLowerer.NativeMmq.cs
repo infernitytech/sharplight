@@ -220,14 +220,14 @@ internal sealed partial class GraphLowerer
     private const long NativeMmqMoeMinItemsPerExpert = 32;
 
     /// <summary>
-    /// True when the expert product <paramref name="n"/> of <paramref name="w"/> (K = <paramref name="k"/>) can run on the expert-grouped
+    /// True when the expert product <paramref name="n"/> of <paramref name="type"/> weights (K = <paramref name="k"/>) can run on the expert-grouped
     /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts, which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
     /// token or per (token, slot) item (<paramref name="rowsPerLead"/> 1 or <paramref name="slots"/>), where reduced-precision activations
     /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate),
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
     /// </summary>
-    private bool UseNativeMmqMoe(Node n, TensorRef w, long k, long rowsPerLead, long slots)
-        => w.Type == DataType.Q4Z_G128 && (DiagnosticSwitches.NativeMoeInt8 ?? NativeMmqPreferred) && UseNativeMmq(w.Type, k) && NativeMmqRaw(w.Type)
+    private bool UseNativeMmqMoe(Node n, DataType type, long k, long rowsPerLead, long slots)
+        => type == DataType.Q4Z_G128 && (DiagnosticSwitches.NativeMoeInt8 ?? NativeMmqPreferred) && UseNativeMmq(type, k) && NativeMmqRaw(type)
            && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
 
     /// <summary>Routed items from which the expert-grouped int8 MMA GEMM serves a step of <paramref name="experts"/> experts (<see cref="NativeMmqMoeMinItemsPerExpert"/>).</summary>
@@ -259,10 +259,13 @@ internal sealed partial class GraphLowerer
     /// <paramref name="outputs"/> outputs per item (<paramref name="dual"/>: of both matrices, through <c>NM_EPI2</c>) with the CUDA
     /// <paramref name="epilogue"/> of <c>gemm_moe_native.cu</c> (<c>NM_EPI2</c> / <c>NM_EPI1</c> over <c>NM_EPI_FIELDS</c>; empty for none).
     /// <paramref name="args"/> / <paramref name="reads"/> follow x as for <c>gemm_moe_native.cu</c> (weights, scratch, y, tables, T);
-    /// <paramref name="moeMacros"/> holds the grouped GEMM's ROW_BYTES, EXPERT_BYTES, MAXTILES and S.
+    /// <paramref name="moeMacros"/> holds the grouped GEMM's ROW_BYTES, EXPERT_BYTES, MAXTILES and S. With <paramref name="q8Only"/> (dual form:
+    /// the args hold the q8_1 rows per item after y, <see cref="ProducerQ8Copy"/>) the store also writes the q8_1 rows (<c>MQN_Y8</c>),
+    /// without the f32 rows while q8Only holds.
     /// </summary>
     private void EmitNativeMmqMoe(string label, Node[] nodes, TensorRef quantized, bool perItem, TensorRef w, long outputs, bool dual, string epilogue,
-        Dictionary<string, string> moeMacros, KernelArg[] args, TensorRef[] reads, TensorRef[] outs, Func<Bindings, bool> serves, Func<Bindings, uint> tiles)
+        Dictionary<string, string> moeMacros, KernelArg[] args, TensorRef[] reads, TensorRef[] outs, Func<Bindings, bool> serves, Func<Bindings, uint> tiles,
+        Func<bool>? q8Only = null)
     {
         long k = w.Shape[2];
         var macros = Macros(("K", k), ("N", outputs), ("Y_STRIDE", outputs), ("MQN_FMT", NativeMmqFormat(w.Type)), ("MQN_BM", NativeMmqMoeTileRows),
@@ -278,11 +281,44 @@ internal sealed partial class GraphLowerer
         }
 
         macros["MQN_RAW"] = "1";
-        var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", epilogue, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(NativeMmqMoeTileRows, raw: true, w.Type),
-            _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         long columns = Grid.Div(dual ? 2 * outputs : outputs, NativeMmqColumns);
-        Emit(label + " native mmq", nodes, [new KernelVariant(serves, kernel, b => new Grid((uint)columns, tiles(b)))],
+        KernelVariant Variant(int y8, Func<Bindings, bool> pick)
+        {
+            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", epilogue, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(NativeMmqMoeTileRows, raw: true, w.Type),
+                _opt.Target, new Dictionary<string, string>(macros) { ["MQN_Y8"] = y8.ToString(CultureInfo.InvariantCulture) }, _opt.Cache, null, _opt.Compile.CancellationToken);
+            return new KernelVariant(pick, kernel, b => new Grid((uint)columns, tiles(b)));
+        }
+
+        Emit(label + (q8Only is null ? " native mmq" : " native mmq +q8"), nodes,
+            q8Only is null ? [Variant(0, serves)] : [Variant(1, b => serves(b) && !q8Only()), Variant(2, b => serves(b) && q8Only())],
             [Pointer(quantized), .. args], [quantized, .. reads], outs);
+    }
+
+    /// <summary>
+    /// The first routed item count from which an expert product of the segment reads <paramref name="value"/> (rows of <paramref name="k"/>
+    /// values per item) on the expert-grouped int8 MMA GEMM (a MatMulId with Q4Z_G128 experts of that K, <see cref="NativeMmqMoeMinItems"/>),
+    /// or null when none does: the dual gate / up form then writes the down projection's q8_1 rows.
+    /// </summary>
+    private long? NativeMmqMoeReaderMinItems(Value value, long k)
+    {
+        foreach (var node in _seg.Nodes)
+        {
+            if (node.Op.Name != "MatMulId" || RootOf(node.Inputs[0]) != value || node.Inputs[1].Shape.Rank != 3 || node.Inputs[1].Shape[2].IsSymbolic
+                || node.Inputs[1].Shape[2].Fixed != k)
+            {
+                continue;
+            }
+
+            var w = node.Inputs[1];
+            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            long slots = node.Inputs[2].Shape[1].Fixed;
+            if (UseNativeMmqMoe(node, type, k, node.Inputs[0].Shape.Rank == 3 ? slots : 1, slots))
+            {
+                return NativeMmqMoeMinItems(w.Shape[0].Fixed);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>True when the hand-written int8 MMA GEMM can read <paramref name="w"/> (its rows' alignment) and the q8_1 rows of <paramref name="quantized"/>.</summary>

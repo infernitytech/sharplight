@@ -562,10 +562,12 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The producer-written q8_1 rows of <paramref name="root"/> and the step row counts they are written for, when they serve x (the
-    /// root's own dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
+    /// root's own dense rows of <paramref name="k"/> values: one activation row per row of x, or <paramref name="rowsPerLead"/> per row as
+    /// the per-item rows of an expert product's x, which the expert-grouped int8 MMA GEMM writes, #1455); else null.
     /// </summary>
     private (TensorRef Copy, Func<long, bool> Written)? ProducerQ8CopyOf(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
-        => _producerQ8Copies.TryGetValue(root, out var copy) && rowsPerLead == 1 && xStride == k && copy.K == k && x.ByteOffset == Ref(root).ByteOffset
+        => _producerQ8Copies.TryGetValue(root, out var copy) && (rowsPerLead == 1 || copy.Copy.Shape[0] == x.Shape[0] * rowsPerLead) && xStride == k && copy.K == k
+           && x.ByteOffset == Ref(root).ByteOffset
             ? (copy.Copy, copy.Written) : null;
 
     /// <summary>

@@ -7,7 +7,8 @@
 //   export PATH=~/.venvs/cuda132/bin:$PATH
 //   nvcc -O3 -gencode arch=compute_89,code=sm_89 -std=c++17 -DDUAL=1 -DK=2048 -DN=768 -DTT=2048 bench_moe_int8.cu -o b && ./b
 //   nvcc ... -DDUAL=0 -DK=768 -DN=2048 ...   (the down projection: x per item)
-// -DTILE=64 (routing tile rows = MQN_BM = NM_BM), -DE=128 -DS=8, -DY8=1 (dual: the q8_1 rows per item instead of f32, timing only).
+// -DTILE=64 (routing tile rows = MQN_BM = NM_BM), -DE=128 -DS=8; -DY8=1 (dual): the q8_1 rows per item too, checked byte for byte against
+// quantize_q8_1's arithmetic on the f32 rows; -DY8=2: the q8_1 rows only (timing).
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -285,7 +286,43 @@ int main()
     printf("int8 (gemm_mmq_native MQN_MOE): %.1f us (%.0f TOPS); f16 (gemm_moe_native): %.1f us (%.0f TFLOPS); ratio %.2f\n", tMq, flops / tMq * 1e-6,
            tNm, flops / tNm * 1e-6, tNm / tMq);
 
-#if !Y8
+#if Y8 == 1
+    {
+        // The q8_1 rows of every item against quantize_q8_1 on the stored f32 rows (d = amax / 127, q = round half away from zero).
+        std::vector<float> yf(ySize);
+        std::vector<unsigned char> q8((size_t)TT * S * (N + N / 4));
+        CK(cudaMemcpy(yf.data(), dy, ySize * 4, cudaMemcpyDeviceToHost));
+        CK(cudaMemcpy(q8.data(), dy8, q8.size(), cudaMemcpyDeviceToHost));
+        size_t bad = 0;
+        for (size_t item = 0; item < (size_t)TT * S; item++)
+        {
+            const float* v = yf.data() + item * N;
+            const unsigned char* row = q8.data() + item * (N + N / 4);
+            for (int bk = 0; bk < N / 32; bk++)
+            {
+                float amax = 0.0f;
+                for (int i = 0; i < 32; i++)
+                {
+                    amax = fmaxf(amax, fabsf(v[bk * 32 + i]));
+                }
+                float d = amax / 127.0f, id = d > 0.0f ? 1.0f / d : 0.0f;
+                int sum = 0;
+                for (int i = 0; i < 32; i++)
+                {
+                    float sv = v[bk * 32 + i] * id;
+                    int q = (int)truncf(sv + copysignf(0.5f, sv));
+                    sum += q;
+                    bad += (signed char)row[bk * 32 + i] != q;
+                }
+                float2 ds;
+                memcpy(&ds, row + N + bk * 8, 8);
+                bad += ds.x != d || ds.y != d * (float)sum;
+            }
+        }
+        printf("q8_1 rows: %zu mismatches\n", bad);
+        return bad == 0 ? 0 : 1;
+    }
+#elif !Y8
     std::vector<float> y(ySize), y2(ySize);
     CK(cudaMemcpy(y.data(), dy, ySize * 4, cudaMemcpyDeviceToHost));
     CK(cudaMemcpy(y2.data(), dy2, ySize * 4, cudaMemcpyDeviceToHost));

@@ -677,6 +677,8 @@ public sealed class CudaCodeTests
         var actual = RunExpertBlock(provider.OpenDevice(info), tokens, DataType.Q4Z_G128, separate, 768, 512, launches);
         Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
             $"the expert products did not run the int8 MMA GEMM: {string.Join(", ", launches)}");
+        // The gate / up launch stores the down projection's q8_1 rows (no quantize launch over its f32 rows).
+        Assert.True(launches.Any(l => l.Contains("native mmq +q8", StringComparison.Ordinal)), string.Join(" | ", launches));
         double scale = expected.Max(MathF.Abs);
         for (int i = 0; i < expected.Length; i++)
         {

@@ -796,9 +796,11 @@ internal sealed partial class GraphLowerer
         // expert-grouped int8 MMA GEMM (128-row routing tiles; gate / up 1.4-1.75x, down 1.1-1.6x of gemm_moe_native's f16 MMAs on the
         // RTX 4090). Its q8_1 rows of x are made here, before the routing, so the tiling is fixed whatever the launches below emit
         // (batches the int8 launches do not take, as when the group has no CUDA epilogue, run gemm_cm2's 128-row tiles).
-        long int8MinItems = Math.Max(NativeMmqMoeMinItems(E), mv + 1);
+        // (Not with diagnostic tilings that change which batches the hand-written grouped GEMM takes: the q8_1 rows the gate / up
+        // form stores for the down projection are counted in items.)
+        long int8MinItems = Math.Max(Math.Max(NativeMmqMoeMinItems(E), mv + 1), nativeMinItems);
         var int8X = nativeMoe && !skipGrouped && (dual is null || dual.Value.Cuda is not null) && (single is null || single.Value.Cuda is not null)
-                    && UseNativeMmqMoe(n, w, K, rowsPerLead, S)
+                    && wide is null && DiagnosticSwitches.MoeTile == 0 && UseNativeMmqMoe(n, w.Type, K, rowsPerLead, S)
             ? NativeMmqMoeActivations(label, n, x, xs, rowsPerLead, S, K, int8MinItems)
             : null;
         Func<Bindings, bool> int8Rows = b => int8X is not null && nativeRows(b) && items(b) >= int8MinItems;
@@ -1148,9 +1150,36 @@ internal sealed partial class GraphLowerer
 
                     if (int8X is not null)
                     {
-                        // The expert-grouped int8 MMA GEMM: f32 rows per item with the same epilogue (the down projection quantizes them).
-                        EmitNativeMmqMoe(groupedLabel.Replace(" gemm-cm2", "", StringComparison.Ordinal), groupedNodes, int8X, rowsPerLead != 1, w, nativeN, isDual, nativeEpilogue!, gm,
-                            [.. groupedArgs.Skip(1)], [.. groupedReads.Skip(1)], [groupedOut], isInt8, tiles);
+                        // The expert-grouped int8 MMA GEMM with the same epilogue: f32 rows per item, and for a dual product whose reader (the
+                        // down projection) takes the int8 GEMM too, the q8_1 rows per item it reads (ProducerQ8Copy, written from the
+                        // reader's first item count; only those once every reader takes them), instead of its quantize launch over the f32
+                        // rows (Qwen3-30B-A3B at 2,048 tokens: 16,384 x 768 values per layer).
+                        string int8Label = groupedLabel.Replace(" gemm-cm2", "", StringComparison.Ordinal);
+                        long? readerFrom = isDual && DiagnosticSwitches.NativeMmqDualQ8 && dualN % 32 == 0 && d.Y.IsDense && d.Nodes.Length > 0
+                                           && _refs.TryGetValue(d.Nodes[^1].Output, out var dualRef) && dualRef.Buffer == d.Y.Buffer && dualRef.ByteOffset == d.Y.ByteOffset
+                            ? NativeMmqMoeReaderMinItems(d.Nodes[^1].Output, dualN)
+                            : null;
+                        long y8From = Math.Max(int8MinItems, readerFrom ?? long.MaxValue);
+                        var y8 = readerFrom is not null && y8From <= maxItems
+                            ? ProducerQ8Copy(d.Nodes[^1].Output, d.Y, rows => rows >= y8From && rows <= maxItems)
+                            : null;
+                        if (y8 is null)
+                        {
+                            EmitNativeMmqMoe(int8Label, groupedNodes, int8X, rowsPerLead != 1, w, nativeN, isDual, nativeEpilogue!, gm,
+                                [.. groupedArgs.Skip(1)], [.. groupedReads.Skip(1)], [groupedOut], isInt8, tiles);
+                        }
+                        else
+                        {
+                            bool q8Only = false;
+                            var dualValue = d.Nodes[^1].Output;
+                            _deferredCopyChecks.Add(() => q8Only = ReadersUseCopy(dualValue, y8From, maxItems));
+                            // Batches below the reader's first item count store the f32 rows only.
+                            EmitNativeMmqMoe(int8Label, groupedNodes, int8X, rowsPerLead != 1, w, nativeN, isDual, nativeEpilogue!, gm,
+                                [.. groupedArgs.Skip(1)], [.. groupedReads.Skip(1)], [groupedOut], b => isInt8(b) && items(b) < y8From, tiles);
+                            EmitNativeMmqMoe(int8Label, groupedNodes, int8X, rowsPerLead != 1, w, nativeN, isDual, nativeEpilogue!, gm,
+                                [Pointer(w), Pointer(d.W2), scratchArg, Pointer(d.Y), Pointer(y8), .. d.Tables.Select(Pointer), TokenArg(ids)],
+                                [w, d.W2, scratch, .. d.Tables], [d.Y, y8], b => isInt8(b) && items(b) >= y8From, tiles, () => q8Only);
+                        }
                     }
 
                 }
