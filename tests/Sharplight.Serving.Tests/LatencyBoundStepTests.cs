@@ -68,7 +68,9 @@ public class LatencyBoundStepTests
             string prompt = new('b', 300);
             int length = T.Prompt(prompt).Length;
             int start = d.Steps.Count;
-            Assert.Equal("aa", (await e.Submit(Req(prompt, 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text);
+            // A long generation: the prompt-pace floor (1 / 16 of the generation) stays below the 16-row floor.
+            var prompted = e.Submit(Req(prompt, LongContext), cts.Token);
+            Assert.True(await T.WaitUntil(() => d.Steps.Count > start + 60));
 
             // Steps that carry prompt rows beside the two decoding sequences.
             var steps = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).ToList();
@@ -89,42 +91,43 @@ public class LatencyBoundStepTests
             }
 
             cts.Cancel();
-            await Task.WhenAll(running.Select(h => h.CompleteAsync()));
+            await Task.WhenAll(running.Append(prompted).Select(h => h.CompleteAsync()));
         }
     }
 
     /// <summary>
-    /// A target below the decode-only step (#1555: Qwen3.8-27B's decode step alone exceeds 20 ms) still lets prompts keep pace with decoding:
-    /// once requests finished, a bounded step carries 1.25 times the prompt rows they brought per generated token for every decode row,
-    /// not just the 16-row floor (which starved the closed loop's prompts: 0.2-0.37x the default throughput, TTFT up to 83 s).
+    /// A target below the decode-only step (#1555: Qwen3.8-27B's decode step alone exceeds 20 ms) still lets prompts keep pace: the waiting
+    /// prompt rows enter within 1 / 16 of a generation (the finished requests' mean tokens), not 16 rows per step (which starved the closed
+    /// loop's prompts: 0.2-0.37x the default throughput, TTFT up to 83 s).
     /// </summary>
     [Fact]
-    public async Task TargetBelowTheDecodeStep_PromptsKeepPaceWithDecoding()
+    public async Task TargetBelowTheDecodeStep_PromptsKeepPace()
     {
         var (d, e) = Create(TimeSpan.FromMilliseconds(1));
         using (e)
         {
-            // Two finished requests of 40 prompt rows and 4 tokens each: 10 prompt rows per generated token.
+            // Two finished requests of 32 tokens each: prompts enter within 2 steps.
             foreach (char c in "xy")
             {
-                string p = new(c, 40 - T.Prompt("").Length);
-                Assert.Equal(40, T.Prompt(p).Length);
-                await e.Submit(Req(p, 4), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+                await e.Submit(Req(c.ToString(), 32), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
             }
 
             using var cts = new CancellationTokenSource();
             var running = Enumerable.Range(0, 2).Select(i => e.Submit(Req(((char)('r' + i)).ToString(), LongContext), cts.Token)).ToList();
-            await T.WaitUntil(() => d.Steps.Count > 20);
+            await T.WaitUntil(() => d.Steps.Count > 80);
 
+            string prompt = new('b', 300);
+            int length = T.Prompt(prompt).Length;
             int start = d.Steps.Count;
-            await e.Submit(Req(new string('b', 300), 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            var prompted = e.Submit(Req(prompt, LongContext), cts.Token);
+            Assert.True(await T.WaitUntil(() => d.Steps.Count > start + 20));
             var rows = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).Select(s => s.Sum(x => x.Rows)).ToList();
-            // 2 decode rows + ceil(1.25 * 2 * 10) prompt rows.
-            Assert.All(rows, r => Assert.True(r <= 2 + 25, string.Join(",", rows)));
-            Assert.Contains(2 + 25, rows);
+            // 2 decode rows + half the waiting prompt rows per step.
+            Assert.Equal(2 + (length + 1) / 2, rows[0]);
+            Assert.Equal(2 + (length - (length + 1) / 2 + 1) / 2, rows[1]);
 
             cts.Cancel();
-            await Task.WhenAll(running.Select(h => h.CompleteAsync()));
+            await Task.WhenAll(running.Append(prompted).Select(h => h.CompleteAsync()));
         }
     }
 
