@@ -1225,7 +1225,7 @@ internal sealed partial class GraphLowerer
                 BatchInvariant = plan.BatchInvariant,
                 SliceMinRows = plan.SliceMinRows,
                 SliceWideMinRows = plan.SliceWideMinRows,
-            SliceForcedTileRows = plan.SliceForcedTileRows,
+                SliceForcedTileRows = plan.SliceForcedTileRows,
                 SplitRows = plan.SplitRows,
             };
         }
