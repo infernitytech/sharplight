@@ -607,6 +607,7 @@ internal sealed partial class GraphLowerer
             ("HAS_SOFTCAP", softcap > 0), ("SOFTCAP", softcap > 0 ? softcap : 1f), ("HAS_SINKS", sinks is not null), ("SINK_ROWS", sinks is { Rank: 2 }),
             ("SPANS", spans is not null), ("CAUSAL", causal), ("CROSS_ATTN", cross), ("SELECTED", selection?.Shape[^1] ?? 0), ("SEL_HEADS", selection is { Shape.Length: 3 } ? selection.Shape[1] : 1),
             ("SEQ_ROWS", sequenceRows), ("SEQ_KEYS", sequenceKeys), ("HAS_MASK", mask is not null), ("MASK_PER_ROW", mask is not null && n.Inputs[3].Rank == 2),
+            ("MASK_SEQ", mask is not null && BatchedAttention.HasSequenceMask(n)),
             .. AlibiMacros(n), ("REL_BIAS", relativeExtent), ("DIS_BIAS", disentangled is null ? 0 : disentangled.Shape[2] / 2),
             ("DIS_RANGE", disentangledIndex is null ? 0 : (disentangledIndex.Length - 1) / 2),
             ("COMP_ATTN", compressed is not null), ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compressed is null ? 0 : SlotContext(n, compressed)),
@@ -2000,7 +2001,10 @@ internal sealed partial class GraphLowerer
     /// and keep the whole group: Qwen2.5-0.5B, 7 heads per KV head, 64 rows at depth 1,500 25.4 against 45.2 ms per step).
     /// Qwen2.5-0.5B on the Apple M6, 1 against 7 heads per workgroup: single-row decode at depth 512 4.37 → 3.29 GPU ms per step
     /// (220 → 287 tok/s, llama.cpp 267), at 8192 6.9 → 4.9 ms; 16 rows at depth 700 20.1 → 8.1 ms (benchmarks/1005.md). Groups of 2-6 heads
-    /// (Qwen3-0.6B, Llama-3.1-8B, Gemma 4 12B, Qwen3.8-27B) measure level with any heads per workgroup. <c>SHARPLIGHT_ATTN_DECODE_HPW</c>
+    /// (Qwen3-0.6B, Llama-3.1-8B, Gemma 4 12B, Qwen3.8-27B) measure level with any heads per workgroup. Not on NVIDIA (RTX 4090, Vulkan and
+    /// CUDA's <c>attn_decode_native</c>): there the 7-head merge costs a few µs per layer, and one head per workgroup, which reads the cache
+    /// once per head, is level at 1-4 rows and slower beyond: Qwen2.5-7B single rows at depth 8,192 on CUDA 5.94 → 6.16 GPU ms per step,
+    /// 64 rows at depth 1,500 Vulkan 18.93 → 21.28, CUDA 15.78 → 17.63 (benchmarks/1404.md). <c>SHARPLIGHT_ATTN_DECODE_HPW</c>
     /// caps the heads per workgroup of every form instead.
     /// </summary>
     private long FewRowDecodeHeads(long group, long headsPerGroup)
@@ -2089,11 +2093,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Whether attention with a disentangled bias (DeBERTa, see <see cref="DisentangledAttention"/>) runs on <c>fe</c> where
     /// <see cref="EncoderFlash"/> applies, else on <c>fa</c> (DIS_BIAS: the
-    /// bias added to each visible score of the softmax pass): bidirectional self-attention over one sequence or packed spans, where
-    /// flash attention applies, unless <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c>.
+    /// bias added to each visible score of the softmax pass): bidirectional self-attention over one sequence, packed spans or the batched form
+    /// (as many key as query rows per sequence), where flash attention applies, unless <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c>.
     /// </summary>
     private bool DisentangledFlash(AttentionPlan plan)
-        => plan.Disentangled is not null && DiagnosticSwitches.AttentionDisentangledFlash && plan.Full && !plan.Cross && plan.SequenceRows == 0
+        => plan.Disentangled is not null && DiagnosticSwitches.AttentionDisentangledFlash && plan.Full && !plan.Cross
            && plan.Runs is null && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null && plan.Sinks is null
            && plan.Node.Attributes.Get("softcap", 0f) <= 0 && CanUseFlashAttention(plan);
 
@@ -2114,7 +2118,11 @@ internal sealed partial class GraphLowerer
         var macros = new Dictionary<string, string>(plan.Macros) { ["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0", ["FA_KSPLIT"] = "1" };
         AddSmallFragmentFlashMacros(macros);
 
-        var flash = new KernelVariant(FlashWhen(plan), Lib("attention.slang", "fa", macros), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 32), 1));
+        var kernel = Lib("attention.slang", "fa", macros);
+        long sequenceRows = plan.SequenceRows;
+        var flash = sequenceRows > 0
+            ? new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(sequenceRows, 32), (uint)(Rows(b, q) / sequenceRows)))   // grid z: the sequences
+            : new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 32), 1));
         EmitAttentionLaunch(plan, [flash, scalar], plan.Output, 0, split: false);
     }
 

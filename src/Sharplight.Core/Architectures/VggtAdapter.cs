@@ -232,7 +232,7 @@ internal sealed partial class VggtAdapter : IModelAdapter
             x = Block(b, x, $"{p}blocks.{i}.", d.AllRows, d.Heads, d.Hidden, scale, 1e-6f, qkNorm: false, null, null, sequenceRows: d.Rows);
         }
 
-        return LayerNorm(b, x, p + "norm", 1e-6f);
+        return b.LayerNormModule(x, p + "norm", 1e-6f);
     }
 
     // The learned [trained², hidden] patch table resized to the view's grid as DINOv2 does (bicubic, antialiased, exact output size): rows, then columns,
@@ -257,15 +257,15 @@ internal sealed partial class VggtAdapter : IModelAdapter
         int sequenceRows)
     {
         int headDim = hidden / heads;
-        var h = LayerNorm(b, x, p + "norm1", eps);
+        var h = b.LayerNormModule(x, p + "norm1", eps);
         var qkv = b.Linear(h, p + "attn.qkv.weight", p + "attn.qkv.bias");
         var q = b.Reshape(b.Contiguous(b.Slice(qkv, 1, 0, hidden)), rows, heads, headDim);
         var k = b.Reshape(b.Contiguous(b.Slice(qkv, 1, hidden, hidden)), rows, heads, headDim);
         var v = b.Reshape(b.Contiguous(b.Slice(qkv, 1, 2L * hidden, hidden)), rows, heads, headDim);
         if (qkNorm)
         {
-            q = LayerNorm(b, q, p + "attn.q_norm", 1e-5f);
-            k = LayerNorm(b, k, p + "attn.k_norm", 1e-5f);
+            q = b.LayerNormModule(q, p + "attn.q_norm", 1e-5f);
+            k = b.LayerNormModule(k, p + "attn.k_norm", 1e-5f);
         }
 
         if (cos is not null)
@@ -280,13 +280,10 @@ internal sealed partial class VggtAdapter : IModelAdapter
         var attn = b.Emit1("Attention", [q, k, v], attributes, $"{p}attn");
         var o = b.Linear(b.Reshape(attn, rows, hidden), p + "attn.proj.weight", p + "attn.proj.bias");
         x = b.Add(x, b.Mul(o, b.Weight(p + "ls1.gamma")), $"{p}attn_residual");
-        h = LayerNorm(b, x, p + "norm2", eps);
+        h = b.LayerNormModule(x, p + "norm2", eps);
         var mlp = b.Linear(b.Unary("Gelu", b.Linear(h, p + "mlp.fc1.weight", p + "mlp.fc1.bias")), p + "mlp.fc2.weight", p + "mlp.fc2.bias");
         return b.Add(x, b.Mul(mlp, b.Weight(p + "ls2.gamma")), $"{p}l_out");
     }
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
 
     // [views · rows, 1, D] tables: the first half of each head rotates with the patch row + 1, the second with the column + 1; the camera and register
     // tokens sit at (0, 0). Each half is [x1 | x2] → [-x2 | x1] (rotate_half), so that rotated = x · cos + swap(x) · sinSigned.
@@ -347,7 +344,7 @@ internal sealed partial class VggtAdapter : IModelAdapter
             rows[v] = b.Slice(last, 0, (long)v * d.Rows, 1);
         }
 
-        var tokens = LayerNorm(b, d.Views == 1 ? rows[0] : b.Concat(0, rows), p + "token_norm", 1e-5f);
+        var tokens = b.LayerNormModule(d.Views == 1 ? rows[0] : b.Concat(0, rows), p + "token_norm", 1e-5f);
         var ones = b.Constant("adaln_ones", DataType.F32, new Shape(width), Bytes(Enumerable.Repeat(1f, width).ToArray()));
         var zeros = b.Constant("adaln_zeros", DataType.F32, new Shape(width), new byte[width * 4]);
         var normalized = b.Emit1("LayerNorm", [tokens, ones, zeros], Attributes.From(("eps", 1e-6f)));
@@ -369,7 +366,7 @@ internal sealed partial class VggtAdapter : IModelAdapter
                 y = Block(b, y, $"{p}trunk.{i}.", d.Views, heads, width, scale, 1e-5f, qkNorm: false, null, null, sequenceRows: 0);
             }
 
-            var h = LayerNorm(b, y, p + "trunk_norm", 1e-5f);
+            var h = b.LayerNormModule(y, p + "trunk_norm", 1e-5f);
             var delta = b.Linear(b.Unary("Gelu", b.Linear(h, p + "pose_branch.fc1.weight", p + "pose_branch.fc1.bias")), p + "pose_branch.fc2.weight",
                 p + "pose_branch.fc2.bias");
             encoding = encoding is null ? delta : b.Add(encoding, delta);
@@ -395,9 +392,9 @@ internal sealed partial class VggtAdapter : IModelAdapter
         {
             using var _ = b.Group($"{p}.reassemble.{s}");
             var patchRows = b.Slice(b.Reshape(features[s], d.Views, d.Rows, c), 1, d.Specials, d.Patches);
-            var normed = LayerNorm(b, patchRows, p + ".norm", 1e-5f);
+            var normed = b.LayerNormModule(patchRows, p + ".norm", 1e-5f);
             var map = b.Reshape(b.Contiguous(b.Permute(normed, 0, 2, 1)), d.Views, c, d.GridH, d.GridW);
-            map = Conv(b, map, $"{p}.projects.{s}", 1, 0);
+            map = b.Conv2dModule(map, $"{p}.projects.{s}", 1, 0);
             int channels = (int)b.Weight($"{p}.projects.{s}.weight").Shape[0].Fixed;
             if (positions)
             {
@@ -407,18 +404,18 @@ internal sealed partial class VggtAdapter : IModelAdapter
             switch (s)
             {
                 case 0:
-                    map = ConvTranspose(b, map, $"{p}.resize_layers.{s}", 4);
+                    map = b.ConvTranspose2dModule(map, $"{p}.resize_layers.{s}", 4);
                     sizes[s] = (d.GridH * 4, d.GridW * 4);
                     break;
                 case 1:
-                    map = ConvTranspose(b, map, $"{p}.resize_layers.{s}", 2);
+                    map = b.ConvTranspose2dModule(map, $"{p}.resize_layers.{s}", 2);
                     sizes[s] = (d.GridH * 2, d.GridW * 2);
                     break;
                 case 2:
                     sizes[s] = (d.GridH, d.GridW);
                     break;
                 default:
-                    map = Conv(b, map, $"{p}.resize_layers.{s}", 2, 1);
+                    map = b.Conv2dModule(map, $"{p}.resize_layers.{s}", 2, 1);
                     sizes[s] = (((d.GridH - 1) / 2) + 1, ((d.GridW - 1) / 2) + 1);
                     break;
             }
@@ -438,7 +435,7 @@ internal sealed partial class VggtAdapter : IModelAdapter
         using (b.Group($"{p}.output"))
         {
             int half = (int)b.Weight($"{p}.scratch.output_conv1.weight").Shape[0].Fixed;
-            var y = Conv(b, fused, $"{p}.scratch.output_conv1", 1, 1);
+            var y = b.Conv2dModule(fused, $"{p}.scratch.output_conv1", 1, 1);
             if (featureOnly)
             {
                 return Resize(b, y, (height / 2, width / 2));
@@ -446,8 +443,8 @@ internal sealed partial class VggtAdapter : IModelAdapter
 
             y = Resize(b, y, (height, width));
             y = AddPositionEmbedding(b, y, half, height, width, aspect);
-            y = b.Unary("Relu", Conv(b, y, $"{p}.scratch.output_conv2.0", 1, 1));
-            return Conv(b, y, $"{p}.scratch.output_conv2.2", 1, 0);
+            y = b.Unary("Relu", b.Conv2dModule(y, $"{p}.scratch.output_conv2.0", 1, 1));
+            return b.Conv2dModule(y, $"{p}.scratch.output_conv2.2", 1, 0);
         }
     }
 
@@ -461,15 +458,15 @@ internal sealed partial class VggtAdapter : IModelAdapter
         }
 
         y = ResidualUnit(b, y, p + ".resConfUnit2.");
-        return Conv(b, Resize(b, y, size), p + ".out_conv", 1, 0);
+        return b.Conv2dModule(Resize(b, y, size), p + ".out_conv", 1, 0);
     }
 
     // VGGT's residual unit applies an in-place ReLU to its input first, so the skip connection adds the rectified input.
     private static Value ResidualUnit(GraphBuilder b, Value x, string p)
     {
         var rectified = b.Unary("Relu", x);
-        var y = Conv(b, rectified, p + "conv1", 1, 1);
-        y = Conv(b, b.Unary("Relu", y), p + "conv2", 1, 1);
+        var y = b.Conv2dModule(rectified, p + "conv1", 1, 1);
+        y = b.Conv2dModule(b.Unary("Relu", y), p + "conv2", 1, 1);
         return b.Add(y, rectified);
     }
 
@@ -521,14 +518,6 @@ internal sealed partial class VggtAdapter : IModelAdapter
         var second = b.Add(b.Contiguous(b.Slice(x, 1, half, half)), ys);
         return b.Concat(1, first, second);
     }
-
-    private static Value Conv(GraphBuilder b, Value x, string name, int stride, int pad)
-        => b.Emit1("Conv", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
-
-    private static Value ConvTranspose(GraphBuilder b, Value x, string name, int stride)
-        => b.Emit1("ConvTranspose", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { 0, 0, 0, 0 })));
 
     private static Value Resize(GraphBuilder b, Value x, (int H, int W) size)
         => b.Emit1("Resize", [x], Attributes.From(("size", new long[] { size.H, size.W }), ("mode", "linear"), ("coord", "align_corners")));

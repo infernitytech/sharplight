@@ -155,7 +155,7 @@ internal sealed class WanTransformerGraphBuilder
         var mod = _b.Add(timeModulation, _b.Reshape(_b.Weight(p + "modulation"), 1, 6L * d));
         var attended = SelfAttention(Modulate(x, Chunk(mod, 0), Chunk(mod, 1)), p + "self_attn");
         x = _b.Add(x, _b.Mul(attended, Chunk(mod, 2)));
-        var crossInput = _hp.CrossAttentionNorm ? DiffusionBlocks.LayerNorm(_b, x, p + "norm3", _hp.NormEps) : x;
+        var crossInput = _hp.CrossAttentionNorm ? _b.LayerNormModule(x, p + "norm3", _hp.NormEps) : x;
         x = _b.Add(x, CrossAttention(crossInput, text, image, p + "cross_attn"));
         var hidden = Modulate(x, Chunk(mod, 3), Chunk(mod, 4));
         var feedForward = Linear(_b.Unary("GeluTanh", Linear(hidden, p + "ffn.0")), p + "ffn.2");
@@ -195,9 +195,9 @@ internal sealed class WanTransformerGraphBuilder
             states = _b.Add(states, _b.Reshape(_b.Weight(p + "emb_pos"), _hp.ImageTokens, _hp.ImageDim));
         }
 
-        var normed = DiffusionBlocks.LayerNorm(_b, states, p + "proj.0", 1e-5f);
+        var normed = _b.LayerNormModule(states, p + "proj.0", 1e-5f);
         var hidden = Linear(_b.Unary("Gelu", Linear(normed, p + "proj.1")), p + "proj.3");
-        return DiffusionBlocks.LayerNorm(_b, hidden, p + "proj.4", 1e-5f);
+        return _b.LayerNormModule(hidden, p + "proj.4", 1e-5f);
     }
 
     private Value Rotate(Value heads) => _b.Emit1("Rope", [heads, _positions, _frequencyFactors], AxialRope.Attributes(_hp.HeadDim, _hp.AxesDim, _hp.RopeTheta));

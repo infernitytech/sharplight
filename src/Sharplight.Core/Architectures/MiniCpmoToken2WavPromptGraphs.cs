@@ -60,10 +60,10 @@ internal static class MiniCpmoToken2WavPromptGraphs
 
         // PreLookaheadLayer.forward_chunk without a cache: the lookahead tokens are real, two zero rows stand in front of the second convolution.
         string pre = Flow + "encoder.pre_lookahead_layer.";
-        var h = MiniCpmoToken2WavGraphs.Conv(b, x, pre + "conv1", 0, 0);
+        var h = b.Conv1dModule(x, pre + "conv1", 0, 0);
         h = b.Emit1("LeakyRelu", [h], Attributes.From(("alpha", 0.01f)));
         b.Output(MiniCpmoToken2WavGraphs.LookaheadCacheOutput, b.Gather(h, lookaheadRows));
-        h = MiniCpmoToken2WavGraphs.Conv(b, h, pre + "conv2", 2, 0);
+        h = b.Conv1dModule(h, pre + "conv2", 2, 0);
         x = b.Add(h, b.Gather(x, rows));
         for (int i = 0; i < layers; i++)
         {
@@ -73,7 +73,7 @@ internal static class MiniCpmoToken2WavPromptGraphs
         // Upsample1D.forward_chunk without a cache: nearest ×2, four zero rows in front of the five-tap convolution.
         x = b.Emit1("Interpolate1d", [x], Attributes.From(("mode", "nearest"), ("up", 2L), ("down", 1L)));
         b.Output(MiniCpmoToken2WavGraphs.UpsampleCacheOutput, b.Gather(x, upsampleRows));
-        x = MiniCpmoToken2WavGraphs.Conv(b, x, Flow + "encoder.up_layer.conv", 4, 0);
+        x = b.Conv1dModule(x, Flow + "encoder.up_layer.conv", 4, 0);
         x = MiniCpmoToken2WavGraphs.Embed(b, x, Flow + "encoder.up_embed.out");
         var upPositions = MiniCpmoToken2WavGraphs.PositionEmbeddings(b, upDistances, "t2w.up_positions");
         for (int i = 0; i < upLayers; i++)
@@ -81,7 +81,7 @@ internal static class MiniCpmoToken2WavPromptGraphs
             x = Layer(b, x, upPositions, MiniCpmoToken2WavGraphs.LayerCacheOutput(layers + i), $"{Flow}encoder.up_encoders.{i}.");
         }
 
-        x = MiniCpmoToken2WavGraphs.Norm(b, x, Flow + "encoder.after_norm", 1e-5f);
+        x = b.LayerNormModule(x, Flow + "encoder.after_norm", 1e-5f);
         b.Output(MiniCpmoToken2WavGraphs.MuOutput, b.Linear(x, Flow + "encoder_proj.weight", Flow + "encoder_proj.bias", MiniCpmoToken2WavGraphs.MuOutput));
         b.Output(MiniCpmoToken2WavGraphs.SpeakerOutput, MiniCpmoToken2WavGraphs.SpeakerCondition(b, speaker));
         return b.Build();
@@ -131,10 +131,10 @@ internal static class MiniCpmoToken2WavPromptGraphs
 
         h = MiniCpmoToken2WavGraphs.Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), Chunk(6), Chunk(7));
         var first = b.Gather(h, convRows);
-        h = MiniCpmoToken2WavGraphs.Conv(b, h, p + "conv.block.1", 2, 0);
-        h = b.Unary("Mish", MiniCpmoToken2WavGraphs.Norm(b, h, p + "conv.block.3", 1e-5f));
+        h = b.Conv1dModule(h, p + "conv.block.1", 2, 0);
+        h = b.Unary("Mish", b.LayerNormModule(h, p + "conv.block.3", 1e-5f));
         b.Output(MiniCpmoToken2WavGraphs.BlockConvOutput(index), b.Concat(1, first, b.Gather(h, convRows)));
-        h = MiniCpmoToken2WavGraphs.Conv(b, h, p + "conv.block.6", 2, 0);
+        h = b.Conv1dModule(h, p + "conv.block.6", 2, 0);
         x = b.Add(x, b.Mul(Chunk(8), h));
 
         h = MiniCpmoToken2WavGraphs.Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), Chunk(3), Chunk(4));
@@ -146,7 +146,7 @@ internal static class MiniCpmoToken2WavPromptGraphs
     private static Value Layer(GraphBuilder b, Value x, Value positions, string cacheOutput, string p)
     {
         using var _ = b.Group(p.TrimEnd('.'));
-        var h = MiniCpmoToken2WavGraphs.Norm(b, x, p + "norm_mha", 1e-12f);
+        var h = b.LayerNormModule(x, p + "norm_mha", 1e-12f);
         var q = b.Reshape(b.Linear(h, p + "self_attn.linear_q.weight", p + "self_attn.linear_q.bias"), 0, Heads, HeadDim);
         var k = b.Reshape(b.Linear(h, p + "self_attn.linear_k.weight", p + "self_attn.linear_k.bias"), 0, Heads, HeadDim);
         var v = b.Reshape(b.Linear(h, p + "self_attn.linear_v.weight", p + "self_attn.linear_v.bias"), 0, Heads, HeadDim);
@@ -156,7 +156,7 @@ internal static class MiniCpmoToken2WavPromptGraphs
         var position = b.Add(q, b.Weight(p + "self_attn.pos_bias_v"));
         var attention = b.Emit1("RelativeAttention", [content, position, k, v, relative], Attributes.From(("scale", 1f / MathF.Sqrt(HeadDim))), p + "attn");
         x = b.Add(x, b.Linear(b.Reshape(attention, 0, Hidden), p + "self_attn.linear_out.weight", p + "self_attn.linear_out.bias"));
-        h = MiniCpmoToken2WavGraphs.Norm(b, x, p + "norm_ff", 1e-12f);
+        h = b.LayerNormModule(x, p + "norm_ff", 1e-12f);
         var ff = b.Linear(b.Silu(b.Linear(h, p + "feed_forward.w_1.weight", p + "feed_forward.w_1.bias")), p + "feed_forward.w_2.weight", p + "feed_forward.w_2.bias");
         return b.Add(x, ff, p + "out");
     }

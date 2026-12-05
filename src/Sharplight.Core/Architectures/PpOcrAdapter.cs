@@ -522,16 +522,16 @@ internal sealed class PpOcrAdapter : IModelAdapter
             for (int d = 0; d < depth; d++)
             {
                 string p = $"rec.svtr.blocks.{d}.";
-                var normed = TowerBlocks.LayerNorm(b, t, p + "norm1", eps);
+                var normed = b.LayerNormModule(t, p + "norm1", eps);
                 var qkv = b.Linear(normed, p + "qkv.weight", p + "qkv.bias");
                 Value Part(int i) => b.Reshape(b.Contiguous(b.Slice(qkv, 1, i * hidden, hidden)), rows, heads, headSize);
                 var attention = b.Emit1("Attention", [Part(0), Part(1), Part(2)], Attributes.From(("scale", 1f / MathF.Sqrt(headSize)), ("causal", false)));
                 t = b.Add(t, b.Linear(b.Reshape(attention, rows, hidden), p + "proj.weight", p + "proj.bias"));
-                var mlp = TowerBlocks.Activation(b, b.Linear(TowerBlocks.LayerNorm(b, t, p + "norm2", eps), p + "fc1.weight", p + "fc1.bias"), act);
+                var mlp = TowerBlocks.Activation(b, b.Linear(b.LayerNormModule(t, p + "norm2", eps), p + "fc1.weight", p + "fc1.bias"), act);
                 t = b.Add(t, b.Linear(mlp, p + "fc2.weight", p + "fc2.bias"));
             }
 
-            return TowerBlocks.LayerNorm(b, t, "rec.svtr.norm", eps);
+            return b.LayerNormModule(t, "rec.svtr.norm", eps);
         }
 
     }

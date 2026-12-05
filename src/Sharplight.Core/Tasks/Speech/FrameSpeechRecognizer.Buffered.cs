@@ -126,8 +126,8 @@ internal sealed partial class FrameSpeechRecognizer
                 var output = _encoder.Output;
                 int width = _encoder.Width;
                 var network = _owner._transducer!;
-                tokens.AddRange(TransducerDecoding.Continue(network, _owner._settings, output.Slice(leftRows * width, decode * width), _decodedRows, ref _skip,
-                    cancellationToken));
+                TransducerDecoding.Continue(network, _owner._settings, output.Slice(leftRows * width, decode * width), _decodedRows, ref _skip, tokens,
+                    cancellationToken);
                 _decodedRows += decode;
                 tentativeEnd = _decodedRows;
                 if (!last && available > decode)
@@ -135,8 +135,9 @@ internal sealed partial class FrameSpeechRecognizer
                     // The right context's rows, decoded from a copy of the state: they are encoded again (with more context) as the next chunk.
                     var snapshot = network.Snapshot();
                     int skip = _skip;
-                    tentative = TransducerDecoding.Continue(network, _owner._settings, output.Slice((leftRows + decode) * width, (available - decode) * width), _decodedRows,
-                        ref skip, cancellationToken);
+                    tentative = [];
+                    TransducerDecoding.Continue(network, _owner._settings, output.Slice((leftRows + decode) * width, (available - decode) * width), _decodedRows,
+                        ref skip, tentative, cancellationToken);
                     network.Restore(snapshot);
                     tentativeEnd = _decodedRows + available - decode;
                 }

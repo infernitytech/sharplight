@@ -103,7 +103,8 @@ internal sealed unsafe class CopyOp : CpuOp
             return;
         }
 
-        var dims = (long[])_x.Dims.Clone();
+        Span<long> dims = stackalloc long[_x.Dims.Length];
+        _x.Dims.CopyTo(dims);
         dims[_split] = e - s;
         Mem.CopyStrided(src, _x.Strides, dst, _y.Strides, dims, _d0, es);
     }

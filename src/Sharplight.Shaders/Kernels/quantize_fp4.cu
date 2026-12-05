@@ -5,8 +5,11 @@
 // gx = amax(row) / (6 * 448); a 16-value group's scale is the E4M3 code of amax(group) / (6 * gx) (round to nearest), each value the
 // E2M1 code of x / (scale * gx) (round to nearest even, saturating). The 8 code bytes of a group hold value i in the low nibble of
 // byte i and value i + 8 in the high nibble (the NVFP4 weights' sub-block layout), so that the MMA pairs equal K positions.
-// One block of 128 threads per row; requires K % 256 == 0 and 16-byte aligned rows (X_STRIDE % 4 == 0). Specialization macros: K,
-// X_STRIDE. Grid: one block per row.
+// One block of Q4N_THREADS threads (default 128) per row, thread t taking the 16-value groups t, t + Q4N_THREADS, ...; requires K % 256 == 0
+// and 16-byte aligned rows (X_STRIDE % 4 == 0). Where a thread has at most Q4N_CACHE_MAX groups (Q4N_GROUPS), it keeps their values in
+// registers from the maximum pass to the coding pass instead of reading the row again (#1554: at 8,192 rows the rows of the down
+// projection's input, 48 KB each, are evicted from L1 / L2 between the passes; the same arithmetic, the same codes). Specialization
+// macros: K, X_STRIDE, Q4N_THREADS. Grid: one block per row.
 #define SL_FAMILY_ARCH 1
 
 typedef unsigned char f4n_u8;
@@ -54,11 +57,83 @@ static __device__ __forceinline__ f4n_u32 q4n_e2m1x2(float lo, float hi)
     return r;
 }
 
+#ifndef Q4N_THREADS
 #define Q4N_THREADS 128
+#endif
+// Groups per thread, and whether they stay in registers between the passes.
+#define Q4N_GROUPS ((K / 16 + Q4N_THREADS - 1) / Q4N_THREADS)
+#define Q4N_CACHE_MAX 4
+#define Q4N_CACHE (Q4N_GROUPS <= Q4N_CACHE_MAX)
+
+// The 16 values of group g of row xr.
+static __device__ __forceinline__ void q4n_load(const float* xr, f4n_u32 g, float* v)
+{
+    const float4* v4 = (const float4*)(xr + g * 16);
+#pragma unroll
+    for (int i = 0; i < 4; i++)
+    {
+        float4 f = v4[i];
+        v[i * 4] = f.x;
+        v[i * 4 + 1] = f.y;
+        v[i * 4 + 2] = f.z;
+        v[i * 4 + 3] = f.w;
+    }
+}
+
+// The largest magnitude of 16 values.
+static __device__ __forceinline__ float q4n_amax(const float* v)
+{
+    float a = 0.0f;
+#pragma unroll
+    for (int i = 0; i < 4; i++)
+    {
+        a = fmaxf(a, fmaxf(fmaxf(fabsf(v[i * 4]), fabsf(v[i * 4 + 1])), fmaxf(fabsf(v[i * 4 + 2]), fabsf(v[i * 4 + 3]))));
+    }
+    return a;
+}
+
+// Codes and scale of group g (values v, maximum a) into the row's code bytes and scale bytes.
+static __device__ __forceinline__ void q4n_code(const float* v, float a, float gx, float toScale, f4n_u8* codes, f4n_u8* scales, f4n_u32 g)
+{
+    // Two candidate scales: the group maximum at 6 (the largest E2M1 value) and at 4 (finer steps for the other values, the maximum
+    // off by at most a third); the one with the smaller squared error is kept.
+    f4n_u32 code = 0, lo = 0, hi = 0;
+    float best = 3.4e38f;
+#pragma unroll
+    for (int c = 0; c < 2; c++)
+    {
+        f4n_u32 cand = q4n_e4m3(a * toScale * (c == 0 ? 1.0f : 1.5f));
+        float scale = q4n_e4m3_value(cand) * gx;
+        float inv = scale > 0.0f ? 1.0f / scale : 0.0f;
+        f4n_u32 l = 0, h = 0;
+        float err = 0.0f;
+#pragma unroll
+        for (int i = 0; i < 4; i++)
+        {
+            f4n_u32 b0 = q4n_e2m1x2(v[i] * inv, v[i + 8] * inv), b1 = q4n_e2m1x2(v[i + 4] * inv, v[i + 12] * inv);
+            l |= b0 << (8 * i);
+            h |= b1 << (8 * i);
+            float d0 = v[i] - q4n_e2m1_value(b0) * scale, d1 = v[i + 8] - q4n_e2m1_value(b0 >> 4) * scale;
+            float d2 = v[i + 4] - q4n_e2m1_value(b1) * scale, d3 = v[i + 12] - q4n_e2m1_value(b1 >> 4) * scale;
+            err += d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
+        }
+        if (err < best)
+        {
+            best = err;
+            code = cand;
+            lo = l;
+            hi = h;
+        }
+    }
+    *(uint2*)(codes + g * 8) = make_uint2(lo, hi);
+    scales[(g / 8) * 1024 + g % 8] = (f4n_u8)code;
+}
 
 extern "C" __global__ void __launch_bounds__(Q4N_THREADS) quantize_fp4(Q4nParams p)
 {
+#if !Q4N_CACHE
     __shared__ float amax[K / 16];
+#endif
     __shared__ float warpMax[Q4N_THREADS / 32];
     const f4n_u32 row = blockIdx.x, tid = threadIdx.x;
     if (row >= p.T)
@@ -68,19 +143,35 @@ extern "C" __global__ void __launch_bounds__(Q4N_THREADS) quantize_fp4(Q4nParams
 
     const float* xr = p.x + (f4n_u64)row * X_STRIDE;
     float m = 0.0f;
+#if Q4N_CACHE
+    // All the thread's loads first (in flight together), then their maxima.
+    float cv[Q4N_GROUPS][16];
+    float ca[Q4N_GROUPS];
+#pragma unroll
+    for (int j = 0; j < Q4N_GROUPS; j++)
+    {
+        const f4n_u32 g = tid + j * Q4N_THREADS;
+        if (g < K / 16)
+        {
+            q4n_load(xr, g, cv[j]);
+        }
+    }
+#pragma unroll
+    for (int j = 0; j < Q4N_GROUPS; j++)
+    {
+        ca[j] = tid + j * Q4N_THREADS < K / 16 ? q4n_amax(cv[j]) : 0.0f;
+        m = fmaxf(m, ca[j]);
+    }
+#else
     for (f4n_u32 g = tid; g < K / 16; g += Q4N_THREADS)
     {
-        const float4* v = (const float4*)(xr + g * 16);
-        float a = 0.0f;
-#pragma unroll
-        for (int i = 0; i < 4; i++)
-        {
-            float4 f = v[i];
-            a = fmaxf(a, fmaxf(fmaxf(fabsf(f.x), fabsf(f.y)), fmaxf(fabsf(f.z), fabsf(f.w))));
-        }
+        float v[16];
+        q4n_load(xr, g, v);
+        const float a = q4n_amax(v);
         amax[g] = a;
         m = fmaxf(m, a);
     }
+#endif
 #pragma unroll
     for (int o = 16; o > 0; o >>= 1)
     {
@@ -105,55 +196,26 @@ extern "C" __global__ void __launch_bounds__(Q4N_THREADS) quantize_fp4(Q4nParams
     const f4n_u32 gr = row % 128;
     f4n_u8* codes = group + (f4n_u64)gr * (K / 2);
     f4n_u8* scales = group + (f4n_u64)128 * (K / 2) + gr * 8;
+#if Q4N_CACHE
+#pragma unroll
+    for (int j = 0; j < Q4N_GROUPS; j++)
+    {
+        const f4n_u32 g = tid + j * Q4N_THREADS;
+        if (g < K / 16)
+        {
+            q4n_code(cv[j], ca[j], gx, toScale, codes, scales, g);
+        }
+    }
+#else
     for (f4n_u32 g = tid; g < K / 16; g += Q4N_THREADS)
     {
-        const float4* v4 = (const float4*)(xr + g * 16);
         float v[16];
-#pragma unroll
-        for (int i = 0; i < 4; i++)
-        {
-            float4 f = v4[i];
-            v[i * 4] = f.x;
-            v[i * 4 + 1] = f.y;
-            v[i * 4 + 2] = f.z;
-            v[i * 4 + 3] = f.w;
-        }
-        // Two candidate scales: the group maximum at 6 (the largest E2M1 value) and at 4 (finer steps for the other values, the maximum
-        // off by at most a third); the one with the smaller squared error is kept.
-        f4n_u32 code = 0, lo = 0, hi = 0;
-        float best = 3.4e38f;
-#pragma unroll
-        for (int c = 0; c < 2; c++)
-        {
-            f4n_u32 cand = q4n_e4m3(amax[g] * toScale * (c == 0 ? 1.0f : 1.5f));
-            float scale = q4n_e4m3_value(cand) * gx;
-            float inv = scale > 0.0f ? 1.0f / scale : 0.0f;
-            f4n_u32 l = 0, h = 0;
-            float err = 0.0f;
-#pragma unroll
-            for (int i = 0; i < 4; i++)
-            {
-                f4n_u32 b0 = q4n_e2m1x2(v[i] * inv, v[i + 8] * inv), b1 = q4n_e2m1x2(v[i + 4] * inv, v[i + 12] * inv);
-                l |= b0 << (8 * i);
-                h |= b1 << (8 * i);
-                float d0 = v[i] - q4n_e2m1_value(b0) * scale, d1 = v[i + 8] - q4n_e2m1_value(b0 >> 4) * scale;
-                float d2 = v[i + 4] - q4n_e2m1_value(b1) * scale, d3 = v[i + 12] - q4n_e2m1_value(b1 >> 4) * scale;
-                err += d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
-            }
-            if (err < best)
-            {
-                best = err;
-                code = cand;
-                lo = l;
-                hi = h;
-            }
-        }
-        *(uint2*)(codes + g * 8) = make_uint2(lo, hi);
-        scales[(g / 8) * 1024 + g % 8] = (f4n_u8)code;
+        q4n_load(xr, g, v);
+        q4n_code(v, amax[g], gx, toScale, codes, scales, g);
     }
+#endif
     if (tid == 0)
     {
         *(float*)(group + (f4n_u64)128 * (K / 2 + K / 16) + gr * 4) = gx;
     }
 }
-

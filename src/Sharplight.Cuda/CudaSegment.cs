@@ -58,6 +58,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// </summary>
     private CudaStagedCopier? _copier;
     /// <summary>
+    /// The device's host-gather kernel when an expert bank of this sparse segment could not be page-locked on a device that reads pageable
+    /// memory (<see cref="CudaDevice.HmmExpertCopies"/>; its <see cref="_registeredWeights"/> entry is empty): the bank's copies are reads of
+    /// the mapping by the GPU (#1432). Takes precedence over <see cref="_copier"/>.
+    /// </summary>
+    private CudaHostGather? _gather;
+    /// <summary>
     /// With <see cref="CompileOptions.SparseExpertSlots"/>: the expert-indexed weight banks, each holding that many experts (shared with the
     /// model's other sparse segments on the device), the host address of each expert's bytes (<see cref="WeightSourceMemory.PartPointer"/>:
     /// a contiguous mapped bank or a stack of per-expert row slices) and the bytes of one expert.
@@ -551,9 +557,9 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             }
         }
 
-        foreach (var (b, _, _) in _sparseWeights)
+        foreach (var (b, parts, expertBytes) in _sparseWeights)
         {
-            RegisterHostRange(b, staged: true);
+            RegisterHostRange(b, staged: true, parts, expertBytes);
         }
     }
 
@@ -573,13 +579,14 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// Page-locks the whole pages of the host range a weight stored as is reads from (<see cref="WeightSourceMemory.TryGetHostRange"/>: its
     /// mapped source, or the mapped bank a piece of rows of every expert was cut from, one registration with a holder per piece) and adds it to
     /// <see cref="_registeredWeights"/>; a range the budget or the driver refuses is copied from pageable memory. On a driver without read-only
-    /// registration (#1427) a sparse compilation (<paramref name="staged"/>) with <see cref="CudaDevice.StagedExpertCopies"/> still lists the
-    /// weight, with an empty range, and copies it through the device's staged copier, asynchronously all the same; otherwise the compilation
-    /// is dropped (see <see cref="CopiesAsynchronously"/>). Streamed segments keep the staging uploader on the calling thread, which measured
+    /// registration (#1427) a sparse compilation (<paramref name="staged"/>) still lists the weight, with an empty range, where the device
+    /// reads pageable memory (<see cref="CudaDevice.HmmExpertCopies"/>, #1432): its experts (<paramref name="parts"/>) are mapped for the
+    /// device here and copied by the device's host-gather kernel; else with <see cref="CudaDevice.StagedExpertCopies"/> through the device's
+    /// staged copier, asynchronously all the same; otherwise the compilation is dropped (see <see cref="CopiesAsynchronously"/>). Streamed segments keep the staging uploader on the calling thread, which measured
     /// faster for their prompt passes than the copier (Qwen3.6-35B-A3B with 22 streamed layers on the RTX 4090: ~530 against ~430 prompt
     /// tok/s; docs/benchmarks/1427.md).
     /// </summary>
-    private void RegisterHostRange(BufferDecl b, bool staged = false)
+    private void RegisterHostRange(BufferDecl b, bool staged = false, nint[]? parts = null, long expertBytes = 0)
     {
         const long Page = 4096;
         if (b.Weight?.Source is not { } weightSource || !WeightSourceMemory.TryGetHostRange(weightSource, out nint source, out long bytes))
@@ -594,17 +601,57 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
         nint start = (source + (nint)(Page - 1)) & ~(nint)(Page - 1);
         nint end = (source + (nint)bytes) & ~(nint)(Page - 1);
-        if (end - start >= Page && _dev.TryRegisterHost((byte*)start, end - start))
+        bool overBudget = false;
+        if (end - start >= Page && _dev.TryRegisterHost((byte*)start, end - start, out overBudget))
         {
             _registeredWeights.Add((b, start, end - start));
             return;
         }
 
         _dev.ExplainNoReadOnlyRegister(DiagnosticSwitches.TimingLog(_options));
+        // Only what the driver refused for want of read-only registration: the mapped files. Anonymous memory the budget refused would
+        // migrate to the device on the prefetch.
+        if (staged && parts is not null && !overBudget && !_dev.ReadOnlyHostRegister && _dev.PageableMemoryAccess && _dev.HmmExpertCopies
+            && (_gather ??= _dev.HostGather()) is not null && MapExpertsForDevice(parts, expertBytes))
+        {
+            _registeredWeights.Add((b, 0, 0));
+            return;
+        }
+
         if (staged && _dev.StagedExpertCopies && (_copier ??= _dev.StagedCopier()) is not null)
         {
             _registeredWeights.Add((b, 0, 0));
         }
+    }
+
+    /// <summary>
+    /// Maps the experts of a bank (<paramref name="parts"/>, <paramref name="expertBytes"/> each; adjacent ones in one range) for the device
+    /// (<see cref="CudaDevice.MapForDevice"/>), so the host-gather kernel reads them without page faults; false when the driver refuses.
+    /// </summary>
+    private bool MapExpertsForDevice(nint[] parts, long expertBytes)
+    {
+        lock (_dev.StreamLock)
+        {
+            for (int e = 0; e < parts.Length; e++)
+            {
+                int run = 1;
+                while (e + run < parts.Length && parts[e + run] == parts[e] + (nint)(run * expertBytes))
+                {
+                    run++;
+                }
+
+                if (!_dev.MapForDevice(parts[e], run * expertBytes))
+                {
+                    return false;
+                }
+
+                e += run - 1;
+            }
+
+            _dev.Synchronize();
+        }
+
+        return true;
     }
 
     /// <summary>The page-locked host range of a weight (<see cref="_registeredWeights"/>), empty (0, 0) when it has none.</summary>
@@ -653,14 +700,25 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// Queues <see cref="_sparseCopies"/> on the upload stream: the page-locked ones in one batched call where the driver has it (a decode
     /// step's split pass copies 3 banks x ~4 experts; one call per copy cost ~4 µs of the host's critical path each), the others one by one.
     /// </summary>
-    private void SubmitSparseCopies()
+    /// <param name="hostGather">
+    /// Whether pageable copies may go to <see cref="_gather"/>: false for the expert cache's slots (<see cref="CopyDiskChunk"/>), anonymous
+    /// memory the GPU must not fault on (its pages would migrate).
+    /// </param>
+    private void SubmitSparseCopies(bool hostGather = true)
     {
+        var gather = hostGather ? _gather : null;
         int batched = 0;
         Span<ulong> destinations = stackalloc ulong[MaxBatchedCopies];
         Span<ulong> sources = stackalloc ulong[MaxBatchedCopies];
         Span<nuint> sizes = stackalloc nuint[MaxBatchedCopies];
         foreach (var (destination, source, bytes, locked) in _sparseCopies)
         {
+            if (!locked && gather is not null)
+            {
+                gather.Add(destination, (nint)source, (long)bytes);
+                continue;
+            }
+
             if (!locked && _copier is { } copier)
             {
                 copier.Add(destination, (nint)source, (long)bytes);
@@ -679,6 +737,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             batched++;
         }
 
+        gather?.Flush();
         _copier?.Flush();
         if (batched == 0)
         {
@@ -893,7 +952,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 _sparseCopies.Add((_alloc[bank.Buffer].Pointer + (ulong)(e * expertBytes), (ulong)bank.Slots[e], (nuint)expertBytes, pinned));
             }
 
-            SubmitSparseCopies();
+            SubmitSparseCopies(hostGather: false);
             CudaApi.Check(CudaApi.cuEventRecord(_diskCopyDone, _dev.Stream), "cuEventRecord");
         }
 

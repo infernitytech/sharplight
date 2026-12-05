@@ -93,6 +93,35 @@ public sealed class FullAttentionTests
             what: $"rows={rows} withoutMatrixUnits={withoutMatrixUnits}");
     }
 
+    /// <summary>
+    /// The batched form with T5's position bias, distances within each sequence (#1569), beside no mask, a key mask (1) or a per-sequence
+    /// [B·R, L] mask (3, an exported [B, 1, S, S] mask): few rows on the per-(head, query) kernel, more on <c>fa</c>.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 5, 5, 0)]
+    [InlineData(2, 40, 40, 1)]
+    [InlineData(3, 70, 70, 3)]
+    [InlineData(2, 300, 300, 3)]
+    [InlineData(3, 20, 33, 0)]
+    public void BatchedPositionBias(int batch, int rows, int keys, int mask)
+    {
+        var (g, step) = Graph(batch, rows, keys, 4, 64, mask, seed: 17, magnitude: 1f, positionBiasRange: 16);
+        Diff.Check("Attention.batched-position-bias", g, step, atol: 5e-6, rtol: 5e-6, maxTokens: batch * Math.Max(rows, keys),
+            what: $"b={batch} {rows}x{keys} mask={mask}");
+    }
+
+    /// <summary>The batched form's per-sequence mask [B·R, L] (#1569) on the encoder flash kernels.</summary>
+    [Theory]
+    [InlineData(3, 70, 70)]
+    [InlineData(2, 300, 300)]
+    [InlineData(4, 50, 33)]
+    public void BatchedSequenceMask(int batch, int rows, int keys)
+    {
+        var (g, step) = Graph(batch, rows, keys, 4, 64, mask: 3, seed: 19, magnitude: 1f);
+        Diff.Check("Attention.batched-sequence-mask", g, step, atol: 5e-6, rtol: 5e-6, maxTokens: batch * Math.Max(rows, keys),
+            what: $"b={batch} {rows}x{keys}");
+    }
+
     /// <summary>Queries and keys of different lengths per sequence (cross-attention within each batch entry).</summary>
     [Theory]
     [InlineData(2, 5, 9)]
@@ -181,16 +210,17 @@ public sealed class FullAttentionTests
 
     /// <summary>
     /// An Attention graph over <paramref name="batch"/> sequences of <paramref name="rows"/> queries and <paramref name="keys"/> keys;
-    /// mask 1 = one bias per key row (every third key masked), 2 = a per-query [rows, keys] mask (batch 1); <paramref name="positionBiasRange"/> &gt; 0 adds a
-    /// relative position bias over the distances ±range (self-attention, batch 1).
+    /// mask 1 = one bias per key row (every third key masked), 2 = a per-query [rows, keys] mask (batch 1), 3 = a per-query mask of its own
+    /// sequence's keys [batch · rows, keys]; <paramref name="positionBiasRange"/> &gt; 0 adds a relative position bias over the distances ±range
+    /// (within each sequence in the batched form).
     /// </summary>
     private static (ComputeGraph Graph, Step Step) Graph(int batch, int rows, int keys, int heads, int d, int mask, int seed, float magnitude,
         float? kMagnitude = null, float vMagnitude = 1f, long window = 0, int positionBiasRange = 0)
     {
         var tg = new TG();
         var q = tg.InF("q", TG.T, heads, d);
-        // A window or a position bias needs self-attention: keys share the queries' row symbol.
-        var keyRows = window > 0 || positionBiasRange > 0 ? TG.T : Dim.Of((long)batch * keys);
+        // A window or a position bias of one sequence needs self-attention: keys share the queries' row symbol.
+        var keyRows = window > 0 || (positionBiasRange > 0 && keys == rows) ? TG.T : Dim.Of((long)batch * keys);
         var k = tg.InF("k", keyRows, heads, d);
         var v = tg.InF("v", keyRows, heads, d);
         var attributes = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(d)) };
@@ -222,6 +252,11 @@ public sealed class FullAttentionTests
         {
             maskData = [.. Enumerable.Range(0, rows * keys).Select(i => (i % keys) > (i / keys) + 1 ? float.NegativeInfinity : 0.1f * (i % 7))];
             operands = [.. operands, tg.Const("mask", maskData, rows, keys)];
+        }
+        else if (mask == 3)
+        {
+            maskData = [.. Enumerable.Range(0, batch * rows * keys).Select(i => (i * 7 + i / keys) % 5 == 4 ? -10000f : 0.1f * (i % 7))];
+            operands = [.. operands, tg.Const("mask", maskData, batch * rows, keys)];
         }
 
         tg.B.Output("o", tg.B.Emit1("Attention", operands, Attributes.From([.. attributes])));

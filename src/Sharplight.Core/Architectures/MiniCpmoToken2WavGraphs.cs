@@ -175,10 +175,10 @@ internal static class MiniCpmoToken2WavGraphs
 
         // PreLookaheadLayer.forward_chunk: the lookahead rows (zero for the last chunk) after the chunk's, the cached rows in front of the second convolution.
         string pre = Flow + "encoder.pre_lookahead_layer.";
-        var h = Conv(b, embedded, pre + "conv1", 0, 0);
+        var h = b.Conv1dModule(embedded, pre + "conv1", 0, 0);
         h = b.Concat(0, lookaheadCache, b.Emit1("LeakyRelu", [h], Attributes.From(("alpha", 0.01f))));
         b.Output(LookaheadCacheOutput, b.Gather(h, lookaheadTail));
-        h = Conv(b, h, pre + "conv2", 0, 0);
+        h = b.Conv1dModule(h, pre + "conv2", 0, 0);
         x = b.Add(h, x);
         for (int i = 0; i < layers; i++)
         {
@@ -189,7 +189,7 @@ internal static class MiniCpmoToken2WavGraphs
         x = b.Emit1("Interpolate1d", [x], Attributes.From(("mode", "nearest"), ("up", 2L), ("down", 1L)));
         x = b.Concat(0, upsampleCache, x);
         b.Output(UpsampleCacheOutput, b.Gather(x, upsampleTail));
-        x = Conv(b, x, Flow + "encoder.up_layer.conv", 0, 0);
+        x = b.Conv1dModule(x, Flow + "encoder.up_layer.conv", 0, 0);
         x = Embed(b, x, Flow + "encoder.up_embed.out");
         var upPositions = PositionEmbeddings(b, upDistances, "t2w.up_positions");
         for (int i = 0; i < upLayers; i++)
@@ -197,7 +197,7 @@ internal static class MiniCpmoToken2WavGraphs
             x = Layer(b, x, caches[layers + i], upPositions, upRows, $"{Flow}encoder.up_encoders.{i}.", LayerCacheOutput(layers + i));
         }
 
-        x = Norm(b, x, Flow + "encoder.after_norm", 1e-5f);
+        x = b.LayerNormModule(x, Flow + "encoder.after_norm", 1e-5f);
         b.Output(MuOutput, b.Linear(x, Flow + "encoder_proj.weight", Flow + "encoder_proj.bias", MuOutput));
 
         b.Output(SpeakerOutput, SpeakerCondition(b, speaker));
@@ -258,7 +258,7 @@ internal static class MiniCpmoToken2WavGraphs
             frequencies[i] = MathF.Exp(-MathF.Log(10000f) * i / half);
         }
 
-        var angles = b.Mul(b.Scale(time, 1000f), b.Constant("t2w.time_frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies)));
+        var angles = b.Mul(b.Scale(time, 1000f), b.Constant("t2w.time_frequencies", new Shape(1, half), frequencies));
         var c = b.Concat(1, b.Unary("Cos", angles), b.Unary("Sin", angles));
         c = b.Linear(b.Silu(b.Linear(c, e + "t_embedder.mlp.0.weight", e + "t_embedder.mlp.0.bias")), e + "t_embedder.mlp.2.weight", e + "t_embedder.mlp.2.bias");
         return b.Silu(c);
@@ -297,11 +297,11 @@ internal static class MiniCpmoToken2WavGraphs
         h = Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), Chunk(6), Chunk(7));
         h = b.Concat(0, b.Slice(conv, 1, 0, Hidden), h);
         var tail = b.Gather(h, convTail);
-        h = Conv(b, h, p + "conv.block.1", 0, 0);
-        h = b.Unary("Mish", Norm(b, h, p + "conv.block.3", 1e-5f));
+        h = b.Conv1dModule(h, p + "conv.block.1", 0, 0);
+        h = b.Unary("Mish", b.LayerNormModule(h, p + "conv.block.3", 1e-5f));
         h = b.Concat(0, b.Slice(conv, 1, Hidden, Hidden), h);
         b.Output(BlockConvOutput(index), b.Concat(1, tail, b.Gather(h, convTail)));
-        h = Conv(b, h, p + "conv.block.6", 0, 0);
+        h = b.Conv1dModule(h, p + "conv.block.6", 0, 0);
         x = b.Add(x, b.Mul(Chunk(8), h));
 
         h = Modulate(b, b.Emit1("LayerNorm", [x], Attributes.From(("eps", 1e-6f))), Chunk(3), Chunk(4));
@@ -312,13 +312,13 @@ internal static class MiniCpmoToken2WavGraphs
     // x · (1 + scale) + shift.
     internal static Value Modulate(GraphBuilder b, Value x, Value shift, Value scale) => b.Add(b.Mul(x, b.Scale(scale, 1f, 1f)), shift);
 
-    internal static Value HeadNorm(GraphBuilder b, Value x, string module) => Norm(b, x, module, 1e-5f);
+    internal static Value HeadNorm(GraphBuilder b, Value x, string module) => b.LayerNormModule(x, module, 1e-5f);
 
     // A conformer layer over the cached keys: pre-norm relative-position attention and a SiLU feed-forward block.
     private static Value Layer(GraphBuilder b, Value x, Value cache, Value positions, Value rows, string p, string cacheOutput)
     {
         using var _ = b.Group(p.TrimEnd('.'));
-        var h = Norm(b, x, p + "norm_mha", 1e-12f);
+        var h = b.LayerNormModule(x, p + "norm_mha", 1e-12f);
         var q = b.Reshape(b.Linear(h, p + "self_attn.linear_q.weight", p + "self_attn.linear_q.bias"), 0, Heads, HeadDim);
         var k = b.Reshape(b.Linear(h, p + "self_attn.linear_k.weight", p + "self_attn.linear_k.bias"), 0, Heads, HeadDim);
         var v = b.Reshape(b.Linear(h, p + "self_attn.linear_v.weight", p + "self_attn.linear_v.bias"), 0, Heads, HeadDim);
@@ -332,7 +332,7 @@ internal static class MiniCpmoToken2WavGraphs
         var attention = b.Emit1("RelativeAttention", [content, position, k, v, relative], Attributes.From(("scale", 1f / MathF.Sqrt(HeadDim))), p + "attn");
         attention = b.Gather(b.Reshape(attention, 0, Hidden), rows);
         x = b.Add(x, b.Linear(attention, p + "self_attn.linear_out.weight", p + "self_attn.linear_out.bias"));
-        h = Norm(b, x, p + "norm_ff", 1e-12f);
+        h = b.LayerNormModule(x, p + "norm_ff", 1e-12f);
         var ff = b.Linear(b.Silu(b.Linear(h, p + "feed_forward.w_1.weight", p + "feed_forward.w_1.bias")), p + "feed_forward.w_2.weight", p + "feed_forward.w_2.bias");
         return b.Add(x, ff, p + "out");
     }
@@ -341,15 +341,9 @@ internal static class MiniCpmoToken2WavGraphs
     internal static Value Embed(GraphBuilder b, Value x, string module)
     {
         x = b.Linear(x, module + ".0.weight", module + ".0.bias");
-        x = Norm(b, x, module + ".1", 1e-5f);
+        x = b.LayerNormModule(x, module + ".1", 1e-5f);
         return b.Scale(x, MathF.Sqrt(Hidden));
     }
-
-    internal static Value Conv(GraphBuilder b, Value x, string module, long padLeft, long padRight)
-        => b.Emit1("Conv1d", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("pad_left", padLeft), ("pad_right", padRight)));
-
-    internal static Value Norm(GraphBuilder b, Value x, string module, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", eps)));
 
     // ESPnet's relative positional encoding: sin and cos of distance · 10000^(−2i/d), interleaved: [rows, d].
     internal static Value PositionEmbeddings(GraphBuilder b, Value distances, string name)
@@ -361,7 +355,7 @@ internal static class MiniCpmoToken2WavGraphs
             frequencies[i] = MathF.Exp(2 * i * -(MathF.Log(10000f) / Hidden));
         }
 
-        var table = b.Constant(name + ".frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies));
+        var table = b.Constant(name + ".frequencies", new Shape(1, half), frequencies);
         var angles = b.Mul(b.Emit1("Cast", [distances], Attributes.From(("type", "f32"))), table);
         var sine = b.Reshape(b.Unary("Sin", angles), 0, half, 1);
         var cosine = b.Reshape(b.Unary("Cos", angles), 0, half, 1);

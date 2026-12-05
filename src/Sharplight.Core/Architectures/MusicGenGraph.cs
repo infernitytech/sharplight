@@ -113,7 +113,7 @@ internal static class MusicGenGraph
         {
             using var _ = b.Group($"decoder.layers.{il}");
             string n = $"decoder.layers.{il}.";
-            var h = TowerBlocks.LayerNorm(b, x, n + "self_norm", p.Eps);
+            var h = b.LayerNormModule(x, n + "self_norm", p.Eps);
             var kc = b.State(states[2 * il]);
             var vc = b.State(states[(2 * il) + 1]);
             b.CacheWrite(kc, b.Reshape(b.Linear(h, n + "self_attention.k.weight"), 0, p.Heads, headDim));
@@ -122,7 +122,7 @@ internal static class MusicGenGraph
             x = b.Add(x, b.Linear(b.Reshape(attention, 0, p.Hidden), n + "self_attention.o.weight"));
             if (condition is not null)
             {
-                h = TowerBlocks.LayerNorm(b, x, n + "cross_norm", p.Eps);
+                h = b.LayerNormModule(x, n + "cross_norm", p.Eps);
                 var q = b.Reshape(b.Linear(h, n + "cross_attention.q.weight"), 0, p.Heads, headDim);
                 var k = b.Reshape(b.Linear(condition, n + "cross_attention.k.weight"), 0, p.Heads, headDim);
                 var v = b.Reshape(b.Linear(condition, n + "cross_attention.v.weight"), 0, p.Heads, headDim);
@@ -130,7 +130,7 @@ internal static class MusicGenGraph
                 x = b.Add(x, b.Linear(b.Reshape(cross, 0, p.Hidden), n + "cross_attention.o.weight"));
             }
 
-            h = TowerBlocks.LayerNorm(b, x, n + "mlp_norm", p.Eps);
+            h = b.LayerNormModule(x, n + "mlp_norm", p.Eps);
             x = b.Add(x, b.Linear(b.Unary("Gelu", b.Linear(h, n + "mlp.up.weight")), n + "mlp.down.weight"));
         }
 
@@ -139,7 +139,7 @@ internal static class MusicGenGraph
             x = b.Gather(x, lastRow);
         }
 
-        x = TowerBlocks.LayerNorm(b, x, "decoder.output_norm", p.Eps);
+        x = b.LayerNormModule(x, "decoder.output_norm", p.Eps);
         var heads = new Value[p.Codebooks];
         for (int q = 0; q < p.Codebooks; q++)
         {

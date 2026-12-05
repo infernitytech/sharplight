@@ -34,6 +34,9 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <summary>The feature-extractor type this class implements.</summary>
     public const string Type = "log-mel";
 
+    // Frames up to which Extract computes on the calling thread (~1.3 s at a 10 ms hop: live steps; longer stretches run in parallel).
+    private const int SerialFrames = 128;
+
     private readonly int _fftSize;
     private readonly int _bins;
     private readonly bool _center;
@@ -183,11 +186,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             int frames = FrameCount(length);
             int count = Channels * frames;
             double[] energies = mel = ArrayPool<double>.Shared.Rent(count);
-            Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
-            {
-                ComputeFrame(signal, frame, frames, energies, scratch);
-                return scratch;
-            }, static scratch => scratch.Return());
+            ComputeFrames(signal, frames, energies);
             var features = Pool.Rent<float>(count);
             Normalize(mel.AsSpan(0, count), features.Span);
             if (_normalizeChannels)
@@ -401,6 +400,35 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
                 row[i] = (float)((row[i] - mean) * scale);
             }
         }
+    }
+
+    // The mel energies of every frame: on this thread for a short stretch (a live step's frames; Parallel.For's per-call delegates, state and
+    // per-worker scratch would cost more than the frames themselves, #1563), else in parallel with one scratch per worker.
+    private void ComputeFrames(double[] signal, int frames, double[] energies)
+    {
+        if (frames <= SerialFrames)
+        {
+            var scratch = new FrameScratch(_fftSize);
+            try
+            {
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    ComputeFrame(signal, frame, frames, energies, scratch);
+                }
+            }
+            finally
+            {
+                scratch.Return();
+            }
+
+            return;
+        }
+
+        Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
+        {
+            ComputeFrame(signal, frame, frames, energies, scratch);
+            return scratch;
+        }, static scratch => scratch.Return());
     }
 
     /// <summary>Per-thread work buffers of one frame, rented from <see cref="ArrayPool{T}.Shared"/> (one array, sliced) until <see cref="Return"/>.</summary>

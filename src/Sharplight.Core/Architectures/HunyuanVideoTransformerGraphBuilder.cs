@@ -153,7 +153,7 @@ internal sealed class HunyuanVideoTransformerGraphBuilder
         {
             string r = $"{p}individual_token_refiner.blocks.{i}.";
             var gate = Linear(gates, r + "adaLN_modulation.1");
-            var normed = DiffusionBlocks.LayerNorm(_b, x, r + "norm1", NormEps);
+            var normed = _b.LayerNormModule(x, r + "norm1", NormEps);
             var qkv = Linear(normed, r + "self_attn_qkv");
             var q = Heads(_b.Slice(qkv, 1, 0, d), _textRows);
             var k = Heads(_b.Slice(qkv, 1, d, d), _textRows);
@@ -161,7 +161,7 @@ internal sealed class HunyuanVideoTransformerGraphBuilder
             var attended = _b.Reshape(_b.Emit1("Attention", [q, k, v, _textKeyBias], Attributes.From(("scale", 1f / MathF.Sqrt(_hp.HeadDim)), ("causal", false))),
                 _textRows, d);
             x = _b.Add(x, _b.Mul(Linear(attended, r + "self_attn_proj"), Chunk(gate, 0, d)));
-            var hidden = Linear(_b.Silu(Linear(DiffusionBlocks.LayerNorm(_b, x, r + "norm2", NormEps), r + "mlp.fc1")), r + "mlp.fc2");
+            var hidden = Linear(_b.Silu(Linear(_b.LayerNormModule(x, r + "norm2", NormEps), r + "mlp.fc1")), r + "mlp.fc2");
             x = _b.Add(x, _b.Mul(hidden, Chunk(gate, 1, d)));
         }
 

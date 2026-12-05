@@ -104,7 +104,7 @@ internal static class MoshiTtsGraph
 
             if (condition is not null)
             {
-                h = TowerBlocks.LayerNorm(b, x, n + "cross_norm", 1e-5f);
+                h = b.LayerNormModule(x, n + "cross_norm", 1e-5f);
                 var ck = b.State(states[(4 * il) + 2]);
                 var cv = b.State(states[(4 * il) + 3]);
                 b.CacheWrite(ck, b.Reshape(b.Linear(condition, n + "cross_attention.k.weight"), 0, p.Heads, p.HeadDim), WellKnown.SourcePastScalar);

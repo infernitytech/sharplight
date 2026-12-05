@@ -49,6 +49,9 @@ internal sealed class InferenceSession : IDisposable
     private readonly float[] _logits;
     private readonly RunParameters _run = new();
     private int[] _posBuf = [];
+
+    // The token ids of a multimodal pass, reused across passes (#1563: live speech feeds one row per pass).
+    private int[] _tokBuf = [];
     private readonly CompiledModel? _encoder;
     private readonly Value? _encoderOutputInput;
     private readonly int[] _decoderStart;
@@ -712,7 +715,12 @@ internal sealed class InferenceSession : IDisposable
             _posBuf = new int[_maxTokens * _posAxes];
         }
 
-        var toks = new int[_maxTokens];
+        if (_tokBuf.Length < _maxTokens)
+        {
+            _tokBuf = new int[_maxTokens];
+        }
+
+        var toks = _tokBuf;
         for (int start = 0, T; start < prompt.Length; start += T)
         {
             T = MultimodalPassRows(prompt, start);

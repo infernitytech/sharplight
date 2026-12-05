@@ -65,7 +65,7 @@ internal sealed class SwinIrAdapter : IModelAdapter
         var first = Conv(b, x, "conv_first");
 
         // Patch embedding: the map as rows [H·W, C] with a LayerNorm.
-        var tokens = LayerNorm(b, Rows(b, first, embed, h, w), "patch_embed.norm");
+        var tokens = b.LayerNormModule(Rows(b, first, embed, h, w), "patch_embed.norm", NormEps);
         for (int i = 0; i < groups; i++)
         {
             using var _ = b.Group($"layers.{i}");
@@ -80,7 +80,7 @@ internal sealed class SwinIrAdapter : IModelAdapter
             tokens = b.Add(Rows(b, map, embed, h, w), tokens);
         }
 
-        var body = Conv(b, Map(b, LayerNorm(b, tokens, "norm"), embed, h, w), "conv_after_body");
+        var body = Conv(b, Map(b, b.LayerNormModule(tokens, "norm", NormEps), embed, h, w), "conv_after_body");
         var feat = b.Add(body, first);
         using (b.Group("upsample"))
         {
@@ -163,7 +163,7 @@ internal sealed class SwinIrAdapter : IModelAdapter
         int windows = height / window * (width / window);
         long batch = (long)windows * heads;
 
-        var h = LayerNorm(b, x, p + "norm1");
+        var h = b.LayerNormModule(x, p + "norm1", NormEps);
         var (into, back) = SwinWindows.Indices(height, width, window, shift);
         h = b.Gather(h, k.I32($"win_{height}_{width}_{shift}", () => into));                                         // [windows·N, C]
         var qkv = b.Linear(h, p + "attn.qkv.weight", p + "attn.qkv.bias");
@@ -184,7 +184,7 @@ internal sealed class SwinIrAdapter : IModelAdapter
         o = b.Linear(o, p + "attn.proj.weight", p + "attn.proj.bias");
         o = b.Gather(o, k.I32($"unwin_{height}_{width}_{shift}", () => back));
         x = b.Add(x, o);
-        var m = b.Linear(b.Unary("Gelu", b.Linear(LayerNorm(b, x, p + "norm2"), p + "mlp.fc1.weight", p + "mlp.fc1.bias")), p + "mlp.fc2.weight", p + "mlp.fc2.bias");
+        var m = b.Linear(b.Unary("Gelu", b.Linear(b.LayerNormModule(x, p + "norm2", NormEps), p + "mlp.fc1.weight", p + "mlp.fc1.bias")), p + "mlp.fc2.weight", p + "mlp.fc2.bias");
         return b.Add(x, m);
     }
 
@@ -210,9 +210,6 @@ internal sealed class SwinIrAdapter : IModelAdapter
         long pad = kernel / 2;
         return b.Emit1("Conv", [b.Contiguous(x), weight, b.Weight(name + ".bias")], Attributes.From(("strides", new long[] { 1, 1 }), ("pads", new long[] { pad, pad, pad, pad })));
     }
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", NormEps)));
 
     private static Value LeakyRelu(GraphBuilder b, Value x) => b.Emit1("LeakyRelu", [x], Attributes.From(("alpha", 0.2f)));
 
