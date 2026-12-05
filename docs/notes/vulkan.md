@@ -122,3 +122,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   docs/benchmarks/1425.md); in a per-step path submit on the device's one queue without waiting and let barriers order it (as
   `VulkanSegment.TryCopyInputFrom`). With resizable BAR, `MemoryUsage.Upload` staging is device-local video memory (the RTX 4090 offers all
   24 GB), so a copy into the upload staging is as fast as one into a device buffer.
+
+- Int8 implicit-GEMM conv on Vulkan (#1723, docs/benchmarks/1723.md, `conv_int8.slang`): the CUDA int8 conv's planning (`GraphLowerer.ConvInt8.cs`,
+  docs/notes/cuda.md "Int8 implicit-GEMM conv") on SPIR-V devices with `MatrixInt8`, `SubgroupOps` and 32-lane subgroups (`ConvInt8Vulkan`:
+  the int8-input producers `TryLowerElementwiseInt8` join 4 lanes by shuffles), O a multiple of 4. Same tensors, macros, kernel parameters and
+  tiles (`ChooseConvInt8`; 2 x 2 fragments of 16x16x32 per subgroup), same "int8 out" / codes epilogues (generated Slang from `OpExpr`), same
+  separate group launch for split batches (measured 5 µs better at ResNet-18 b1 here too). K steps of 64 values: register prefetch + two
+  shared buffers, one barrier per step (2-3 steps in flight measured no faster on the RTX 4090 and spilled at 128x64). The store goes through
+  shared memory as [BN][BM] int32 (pixels fast for y's f32 stores; codes [BM][BN] for 16-byte y8 stores). K split: fused (`splitk.slang`'s
+  `splitk_arrive`, whole tiles [split][tiles][BN·BM] with `XWG_STORE` / `XWG_LOAD`), at least 12 steps per split (6 was slower: the hand-off
+  costs more than on CUDA), none without `CrossWorkgroupFences`. `round_even` (math_ext.slang) is GLSL.std.450 `RoundEven` on SPIR-V: the
+  floor / fmod formula cost ~4 µs per conv epilogue (ResNet-18 b8 0.405 → 0.344 ms).
