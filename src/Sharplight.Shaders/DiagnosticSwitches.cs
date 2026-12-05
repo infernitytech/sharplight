@@ -1943,6 +1943,15 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long? NativeFp4MinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_FP4_MIN_ROWS");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP8_DEEP_STAGES=n</c>: most stages of the cp.async ring of <c>gemm_fp8_native.cu</c>'s 32-row decode tiles at the
+    /// fewest rows (#1638; capped by one block's shared memory; 0 or 3: the three-stage ring), or null for the default (4).
+    /// </summary>
+    public static int? NativeFp8DeepStages { get; } = ReadInt("SHARPLIGHT_NATIVE_FP8_DEEP_STAGES");
+
+    /// <summary><c>SHARPLIGHT_NATIVE_FP8_DEEP_MAX_ROWS=n</c>: most rows of that deeper ring (#1638), or null for the default (16).</summary>
+    public static long? NativeFp8DeepMaxRows { get; } = ReadLong("SHARPLIGHT_NATIVE_FP8_DEEP_MAX_ROWS");
+
     /// <summary><c>SHARPLIGHT_NATIVE_FP8_DECODE_BN=n</c>: weight rows per tile of the hand-written FP8 GEMM at decode batches (at most 64 rows), or null for the default (128: no decode form).</summary>
     public static int? NativeFp8DecodeColumns { get; } = ReadInt("SHARPLIGHT_NATIVE_FP8_DECODE_BN");
 
