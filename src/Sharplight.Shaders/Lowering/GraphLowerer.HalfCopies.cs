@@ -775,6 +775,33 @@ internal sealed partial class GraphLowerer
         return half;
     }
 
+    /// <summary>
+    /// The f16 copy of LayerNorm output <paramref name="value"/> (dense f32 rows <paramref name="y"/>) that the workgroup LayerNorm writes for
+    /// its readers (#1708: an encoder's q / k / v and up projections; before, each converted the norm's f32 rows with <c>to_f16_ranged</c>),
+    /// and the step row counts it writes it for: where every reader is an f16 tensor-core GEMM (<see cref="PrefillCopyCode(Value, long)"/>),
+    /// from <see cref="NormCopyPrefillMinRows"/> rows up to <paramref name="maxRows"/>. The norm has the whole row, so it writes the row-ranged
+    /// copy complete (scaled rows and scale words, bit-identical to <c>to_f16_ranged</c>), without flags or a fixup launch. Null when it does not apply.
+    /// </summary>
+    private (TensorRef Copy, Func<long, bool> Written, long MaxRows)? LayerNormHalfCopy(Value value, TensorRef y, long maxRows)
+    {
+        long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
+        if (!DiagnosticSwitches.LayerNormHalfCopy || !DiagnosticSwitches.NormHalfCopy || !NormCopyDevice
+            || PrefillCopyCode(value, k) is not { Code: ActivationCode.F16 } code)
+        {
+            return null;
+        }
+
+        long from = NormCopyPrefillMinRows;
+        long to = Math.Min(code.MaxRows, maxRows);
+        if (to < from)
+        {
+            return null;
+        }
+
+        Func<long, bool> written = rows => rows >= from && rows <= to;
+        return ProducerHalfCopy(value, y, written) is { } half ? (half, written, to) : null;
+    }
+
     /// <summary>Rows of <paramref name="k"/> halves after <paramref name="rows"/> f16 rows that hold their range scale words (4 bytes each).</summary>
     private static long RangeScaleRows(long rows, long k) => ((4 * rows) + (2 * k) - 1) / (2 * k);
 

@@ -17,6 +17,15 @@ internal sealed partial class GraphLowerer
     private const long NativeKQuantMaxRows = 64;
 
     /// <summary>
+    /// Largest batch the hand-written K-quant decode GEMM serves for [<paramref name="n"/>, <paramref name="k"/>] weights of
+    /// <paramref name="type"/>: <see cref="NativeKQuantMaxRows"/>, or the row below the int8 GEMMs' first (<see cref="MmqMinRowsFor"/>) where
+    /// those start earlier (Q4Z_G32 on Blackwell from 33 rows, <see cref="NativeQ4zG32MinRows"/>, #1652), so that the K-quant GEMM's single,
+    /// multi-output and dual forms leave those rows to the int8 GEMM's.
+    /// </summary>
+    private long NativeKQuantMaxRowsFor(DataType type, long n, long k)
+        => NativeMmqByDefault(type, n, k) ? Math.Clamp(MmqMinRowsFor(type, n, k) - 1, 0, NativeKQuantMaxRows) : NativeKQuantMaxRows;
+
+    /// <summary>
     /// Fewest rows the hand-written K-quant decode GEMM serves (<c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS</c>): from the first batch past the matvec.
     /// </summary>
     private static long NativeKQuantMinRows => DiagnosticSwitches.NativeKQuantMinRows ?? MatvecMaxRows + 1;
@@ -90,16 +99,18 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Bytes of 256 values of a format the hand-written decode GEMM reads (0: not one of them): the K-quant blocks, and on the CUDA C++ kernel
-    /// (not the cooperative-matrix one) two Q4Z_G128 blocks of GPTQ / AWQ int4 weights (#1448; <c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c> keeps those
-    /// on gemm_cm2 and the skinny GEMM). Qwen3-30B-A3B-GPTQ-Int4 on the RTX 4090, q / k / v + o per layer: 16 rows ~45 → 19.4 µs, 64 rows
-    /// ~46.5 → 34.4 µs; decode steps at 16 / 64 sequences 10.45 → 9.71 / 18.36 → 17.22 GPU ms (docs/benchmarks/1448.md).
+    /// (not the cooperative-matrix one) two Q4Z_G128 blocks of GPTQ / AWQ int4 weights (#1448) or eight Q4Z_G32 blocks (AWQ / compressed-tensors
+    /// int4, #1652; <c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c> keeps both on gemm_cm2, the skinny GEMM and the int-dot matvec). Q4Z_G32 on the RTX PRO 6000,
+    /// Qwen3.8-27B-AWQ-INT4 decode steps: 8 rows 21.1 → 16.9 ms, 16 rows 27.2 → 18.5-19.0, 32 rows 40.6 → 26.5-27.0 (docs/benchmarks/1652.md).
+    /// Q4Z_G128: Qwen3-30B-A3B-GPTQ-Int4 on the RTX 4090, q / k / v + o per layer: 16 rows ~45 → 19.4 µs, 64 rows ~46.5 → 34.4 µs;
+    /// decode steps at 16 / 64 sequences 10.45 → 9.71 / 18.36 → 17.22 GPU ms (docs/benchmarks/1448.md).
     /// </summary>
     private int NativeKQuantBlockBytes(DataType type)
         => type == DataType.Q4_K ? 144 : type == DataType.Q5_K ? 176 : type == DataType.Q6_K ? 210
-            : type == DataType.Q4Z_G128 && DiagnosticSwitches.NativeKQuantQ4z && !CoopKQuantDecode ? 136 : 0;
+            : DiagnosticSwitches.NativeKQuantQ4z && !CoopKQuantDecode ? (type == DataType.Q4Z_G128 ? 136 : type == DataType.Q4Z_G32 ? 160 : 0) : 0;
 
     /// <summary>The <c>KQ_FMT</c> id of a format of <c>gemm_kq_native.cu</c>.</summary>
-    private static int NativeKQuantFormat(DataType type) => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q4Z_G128 ? 62 : 6;
+    private static int NativeKQuantFormat(DataType type) => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q4Z_G128 ? 62 : type == DataType.Q4Z_G32 ? 61 : 6;
 
     /// <summary>
     /// Dynamic shared memory of one stage of <c>gemm_kq_native.cu</c>: <paramref name="tileRows"/> activation rows of 256 f16 values and
@@ -203,11 +214,11 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private int NativeKQuantPlanSplit(DataType type, long n, long k, long rows, bool splitHalf, int split)
         => !splitHalf && split < 2 && UsesNativeKQuantDecode(type) && k % 256 == 0 && n >= NativeKQuantColumns && rows >= NativeKQuantMinRows
-           && rows <= NativeKQuantMaxRows ? 2 : split;
+           && rows <= NativeKQuantMaxRowsFor(type, n, k) ? 2 : split;
 
     /// <summary>
     /// True when K-quant weights of <paramref name="type"/> [<paramref name="n"/>, <paramref name="k"/>] read by the f16 copy of x
-    /// (<paramref name="macros"/>) run their decode batches on a K-quant decode GEMM: Q4_K, Q5_K, Q6_K (or Q4Z_G128 on CUDA C++), whole blocks per row, on a target
+    /// (<paramref name="macros"/>) run their decode batches on a K-quant decode GEMM: Q4_K, Q5_K, Q6_K (or Q4Z_G128 / Q4Z_G32 on CUDA C++), whole blocks per row, on a target
     /// that takes CUDA C++ with room for two stages (<see cref="DeviceFeatures.NativeGemmKQuant"/>, <c>gemm_kq_native.cu</c>), or on one
     /// whose fragments have the MMA layout with room for the cooperative-matrix form's stage (<see cref="CoopKQuantDecode"/>).
     /// </summary>
@@ -271,7 +282,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        long rowsMax = Math.Min(maxRows, p.X.Shape[0]);
+        long rowsMax = Math.Min(Math.Min(maxRows, NativeKQuantMaxRowsFor(p.W.Type, p.N, p.K)), p.X.Shape[0]);
         if (rowsMax < rowsMin)
         {
             return null;
@@ -304,7 +315,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        long rowsMax = Math.Min(NativeKQuantMaxRows, first.RowsMax);
+        long rowsMax = Math.Min(NativeKQuantMaxRowsFor(first.Weight.Type, n, k), first.RowsMax);
         if (rowsMax < NativeKQuantMinRows)
         {
             return null;
@@ -354,7 +365,7 @@ internal sealed partial class GraphLowerer
         }
 
         long minRows = skinnyRows ? fusedBelow + 1 : Math.Max(NativeKQuantMinRows, fusedBelow + 1);
-        long rowsMax = Math.Min(NativeKQuantMaxRows, x.Shape[0]);
+        long rowsMax = Math.Min(NativeKQuantMaxRowsFor(weightA.Type, n, k), x.Shape[0]);
         if (rowsMax < minRows)
         {
             return null;

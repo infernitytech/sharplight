@@ -29,6 +29,13 @@
 // bias + GELU of an encoder's up projection, bias + residual of its down projection) reading H_EPI_ARGS (0-3) f32 tensors e0 .. e2
 // (each a scalar, a row over the outputs or rows of the output's shape; the source indexes them with t and n).
 //
+// H_EPI_F16 (with H_EPI1, #1708): the store also writes the group's output as the f16 copy y16 (rows of Y_STRIDE halves, rounded to nearest
+// even) that the next f16 tensor-core GEMM reads (an encoder's down projection after its up projection's bias + GELU), instead of that
+// GEMM's to_f16_ranged launch reading the f32 rows back. With H_EPI_F16_RANGE the copy is row-ranged (common.slang, f16_range_scale)
+// and written unscaled: rows with a value of 2^15 or more raise rflags[t] to the bits of their largest magnitude (atomic max), and
+// f16_range_fixup (FIXUP_FROM_HALF) completes them after this launch. H_EPI_F16 2 (every reader takes the copy): y keeps only the
+// values whose f16 reaches 2^15 (those the fixup reads), the other f32 stores are left out.
+//
 // Y16_MIN (#1301; prompt tiles, not with DUAL or H_RES): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest
 // even, after H_XRS and H_BIAS) in the first half of its bytes, element (t, c) as 16-bit word t N + c (Y_STRIDE == N; MULTI: the
 // member's width), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs; gemm_fp8_native.cu's Y16_MIN). 0: never,
@@ -149,6 +156,12 @@
 #if defined(H_EPI1) && (DUAL || MULTI || H_BIAS || H_RES || H_Y16)
 #error "gemm_f16_native: H_EPI1 is for single matrices without a bias, residual or bf16 store"
 #endif
+#ifndef H_EPI_F16
+#define H_EPI_F16 0
+#endif
+#if H_EPI_F16 && !defined(H_EPI1)
+#error "gemm_f16_native: H_EPI_F16 is for H_EPI1"
+#endif
 #if H_CFG == 0
 #define H_BM 128
 #define H_BN 256
@@ -227,6 +240,12 @@ struct HParams
 #endif
 #if H_EPI_ARGS > 2
     const float* e2;
+#endif
+#if H_EPI_F16
+    unsigned short* y16;
+#ifdef H_EPI_F16_RANGE
+    h_u32* rflags;
+#endif
 #endif
 #if MULTI
     const unsigned char* w_1;
@@ -331,7 +350,7 @@ static __device__ __forceinline__ void h_st1(float* a, float v, bool live)
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((h_u32)live) : "memory");
 }
 
-#if H_Y16
+#if H_Y16 || H_EPI_F16
 static __device__ __forceinline__ void h_stw2(void* a, h_u32 w0, h_u32 w1, bool live)
 {
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
@@ -352,6 +371,22 @@ static __device__ __forceinline__ h_u32 h_f2bf(float x)
     unsigned short r;
     asm("{ .reg .b16 t; cvt.rn.bf16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
     return r;
+}
+#endif
+
+#if H_EPI_F16
+// f32 -> f16, rounded to nearest even (PTX, as h_f2bf).
+static __device__ __forceinline__ h_u32 h_f2h(float x)
+{
+    unsigned short r;
+    asm("{ .reg .b16 t; cvt.rn.f16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
+    return r;
+}
+
+// Predicated atomic max (no per-lane branch: h_st2).
+static __device__ __forceinline__ void h_redmax(h_u32* a, h_u32 v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q red.global.max.u32 [%0], %1;\n}\n" :: "l"(a), "r"(v), "r"((h_u32)live) : "memory");
 }
 #endif
 
@@ -1066,6 +1101,59 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #ifdef H_XRS
                 const h_u32 scaleWord = *(const h_u32*)(p.x + H_XRS + (h_u64)t * 4);
                 const float rowInverse = scaleWord == 0 ? 1.0f : __uint_as_float(scaleWord);
+#endif
+#if H_EPI_F16
+                {
+                    // The f16 copy as the Y16_MIN store writes bf16: the quad trades column pairs, so lane c4 stores columns
+                    // 4 c4 .. 4 c4 + 3 of fragments j, j + 1 as one 8-byte word (a row's 32 bytes one sector).
+                    unsigned short* yh = p.y16 + (h_u64)t * Y_STRIDE;
+                    const h_u32 s1 = (lane & ~3u) | ((c4 * 2) & 3u), s2 = s1 | 1u;
+                    float largest = 0.0f;
+#pragma unroll
+                    for (int j = 0; j < H_FN; j += 2)
+                    {
+                        const h_u32 nj = n0 + wn * H_TN + j * 8 + c4 * 2;
+                        float u[4] = { acc[i][j][h * 2], acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2], acc[i][j + 1][h * 2 + 1] };
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+#ifdef H_XRS
+                            u[e] *= rowInverse;
+#endif
+                            u[e] = H_EPI1(u[e], t, nj + (e >> 1) * 8 + (e & 1));
+                            largest = fmaxf(largest, fabsf(u[e]));
+                        }
+
+                        const h_u32 a = h_f2h(u[0]) | (h_f2h(u[1]) << 16), b = h_f2h(u[2]) | (h_f2h(u[3]) << 16);
+#if H_EPI_F16 == 2
+                        // Only the values whose f16 reaches 2^15 (f16_range_fixup reads those from y).
+                        const bool keepA = (a & 0x7fffu) >= 0x7800u || ((a >> 16) & 0x7fffu) >= 0x7800u;
+                        const bool keepB = (b & 0x7fffu) >= 0x7800u || ((b >> 16) & 0x7fffu) >= 0x7800u;
+#else
+                        const bool keepA = true, keepB = true;
+#endif
+                        h_st2(yr + nj, u[0], u[1], live && keepA && nj + 1 < m.rows);
+                        h_st1(yr + nj, u[0], live && keepA && nj + 1 == m.rows);
+                        h_st2(yr + nj + 8, u[2], u[3], live && keepB && nj + 9 < m.rows);
+                        h_st1(yr + nj + 8, u[2], live && keepB && nj + 9 == m.rows);
+                        const h_u32 a1 = __shfl_sync(0xffffffffu, a, s1), b1 = __shfl_sync(0xffffffffu, b, s1);
+                        const h_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
+                        const h_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
+                        const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 4;
+                        h_stw2(yh + n, lo, hi, live && n + 3 < m.rows);
+                        const h_u32 hv[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+                            h_sth(yh + n + e, hv[e], live && n + 3 >= m.rows && n + e < m.rows);
+                        }
+                    }
+#ifdef H_EPI_F16_RANGE
+                    h_redmax(p.rflags + t, __float_as_uint(largest), live && largest >= 32768.0f);
+#endif
+                }
+
+                continue;
 #endif
 #if DUAL
 #pragma unroll

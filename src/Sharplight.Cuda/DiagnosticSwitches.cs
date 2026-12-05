@@ -9,7 +9,11 @@ namespace Sharplight.Cuda;
 /// before the application directory (e.g. an unpacked <c>Sharplight.Cuda.Runtime</c> package).</item>
 /// <item><c>SHARPLIGHT_CUDA_DUMP_SOURCE=dir</c>: writes the CUDA C++ and the PTX of every kernel compiled with NVRTC into <c>dir</c>.</item>
 /// <item><c>SHARPLIGHT_CUDA_TRACE=1</c>: prints module loads and recordings.</item>
-/// <item><c>SHARPLIGHT_CUDA_PROFILE=1</c>: times every launch with events and accumulates per-kernel GPU times.</item>
+/// <item><c>SHARPLIGHT_CUDA_PROFILE=1</c>: times every launch and accumulates per-kernel GPU times. The launches are queued behind a
+/// stream gate with a timer stamp kernel between every two and then released, so they run back to back as without the profile (#1721).</item>
+/// <item><c>SHARPLIGHT_CUDA_PROFILE_ISOLATED=1</c>: the profile (also bench tools' <c>--profile</c>) times each launch alone instead (event,
+/// launch, event, wait; the profile before #1721): every launch then reads ~1-3 µs high, the time the device's front end takes to prepare
+/// a launch it could not prepare while the previous one ran (docs/notes/cuda.md "Profiles").</item>
 /// <item><c>SHARPLIGHT_CUDA_MAX_SHARED=bytes</c>: shared memory per block the kernels are lowered for (default: the device's opt-in
 /// maximum; 49152 keeps CUDA's static limit, the size the Vulkan provider has).</item>
 /// <item><c>SHARPLIGHT_CUDA_SYNC=1</c>: waits for the stream after every launch, so a faulting kernel is reported by name.</item>
@@ -39,6 +43,9 @@ internal static class DiagnosticSwitches
     public static bool Trace { get; } = IsSet("SHARPLIGHT_CUDA_TRACE");
 
     public static bool Profile { get; } = IsSet("SHARPLIGHT_CUDA_PROFILE");
+
+    /// <summary><c>SHARPLIGHT_CUDA_PROFILE_ISOLATED=1</c>: profiles time each launch alone (#1721).</summary>
+    public static bool ProfileIsolated { get; } = IsSet("SHARPLIGHT_CUDA_PROFILE_ISOLATED");
 
     /// <summary><c>SHARPLIGHT_CUDA_MIN_BLOCKS=file:entry:blocks[;...]</c>: launch bounds for matching kernels (see NvrtcTranslator.WithMinBlocks).</summary>
     public static string? MinBlocks { get; } = Read("SHARPLIGHT_CUDA_MIN_BLOCKS");

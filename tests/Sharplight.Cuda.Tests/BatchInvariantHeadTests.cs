@@ -10,7 +10,7 @@ namespace Sharplight.Cuda.Tests;
 /// Batch-invariant output heads (#1639): wide products (a vocabulary head) and long K slices under <see cref="CompileOptions.BatchInvariant"/>
 /// stage 128-value K blocks in gemm_cm2's tiles of up to 64 rows (<c>GraphLowerer.InvariantDeepK</c>), while the 128-row tiles and the
 /// in-workgroup slices keep 64-value blocks. The MMAs chain in K order either way, so a row must come out bit-identical alone (deep blocks)
-/// and in a large batch (64-value blocks). Plain compiles on Ada take the deep blocks too (#1657, <c>GraphLowerer.PlainDeepK</c>): bf16 rows
+/// and in a large batch (64-value blocks). Plain compiles on Ada and Blackwell take the deep blocks too (#1657, #1690, <c>GraphLowerer.PlainDeepK</c>): bf16 rows
 /// of 17-64-row batches (gemm_cm2's 32- / 48- / 64-row tiles) match those of 200- / 300-row batches (gemm_f16_native, the same K order).
 /// </summary>
 public sealed class BatchInvariantHeadTests
@@ -31,6 +31,17 @@ public sealed class BatchInvariantHeadTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
+        if (!batchInvariant)
+        {
+            // GraphLowerer.PlainDeepK: only CUDA devices with the int8 MMA GEMM (Ada 8.9, Blackwell 12.x) take 128-value K blocks in plain
+            // compiles; elsewhere (Ampere, Hopper) or with SHARPLIGHT_GEMM_DEEP_K=0, the 17-64-row tiles keep 64-value blocks and their sums
+            // differ from the 128-row tiles' (#1695: the RTX 5090 failed this case before #1690 enabled the rule on 12.x).
+            var cudaDevice = (CudaDevice)device;
+            Assert.SkipUnless(cudaDevice.EnabledFeatures.Contains(DeviceFeatures.NativeGemmInt8)
+                && FeatureToggles.ReadBool("SHARPLIGHT_GEMM_DEEP_K") is not false,
+                $"Plain compiles keep 64-value K blocks on compute capability {cudaDevice.Properties.ComputeCapability} (GraphLowerer.PlainDeepK).");
+        }
+
         const int Rows = 300;
         var random = new Random(1639);
         var x = new float[(long)Rows * k];
@@ -122,6 +133,13 @@ public sealed class BatchInvariantHeadTests
     [InlineData(4096, 32768, "q8_0")]
     [InlineData(4096, 65536, "q8_0")]
     [InlineData(5120, 65536, "q8_0")]
+    [InlineData(4096, 16384, "q8_0")]
+    [InlineData(4096, 20480, "q8_0")]
+    [InlineData(5120, 17408, "q8_0")]
+    [InlineData(5120, 34816, "q8_0")]
+    [InlineData(4096, 6144, "q8_0")]
+    [InlineData(12288, 4096, "q8_0")]
+    [InlineData(4096, 32768, "bf16")]
     public void HeadTiming(int k, int n, string format)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_HEAD_TIMING") == "1", "timing only on request");

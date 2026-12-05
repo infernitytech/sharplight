@@ -1,3 +1,5 @@
+using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -67,6 +69,138 @@ public sealed class EncoderEpilogueGemmTests
         for (int s = 0; s < steps.Count; s++)
         {
             AssertClose(got[s], want[s], $"batch {batches[s]}: ");
+        }
+    }
+
+    /// <summary>
+    /// #1707: rows beyond f16's range (every fifth row scaled by 10^5) go through the row-ranged f16 copy (X_RS), whose scaled rows the
+    /// unsplit gemm_cm2 must undo in its store before the bias and GELU (no f16_range_unscale launch follows it then); checked per row.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 100)]
+    [InlineData(8, 197)]
+    public void RangedRowsMlpBlockMatchesCpu(int batch, int tokens)
+    {
+        Gpu.Require();
+        const int Hidden = 256;
+        const int Inner = 1024;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", batch, tokens, Hidden);
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11, 0.5f), Inner), b.MatMul(x, tg.RandW("w1", DataType.F16, 0.06f, Inner, Hidden)));
+        var gelu = b.Unary("Gelu", up);
+        var down = b.Add(tg.Const("b2", Rnd.F(Hidden, 12, 0.5f), Hidden), b.MatMul(gelu, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner)));
+        b.Output("y", b.Add(down, x));
+        var graph = b.Build();
+        var input = Rnd.F((long)batch * tokens * Hidden, 5);
+        for (int row = 0; row < batch * tokens; row += 5)
+        {
+            for (int k = 0; k < Hidden; k++)
+            {
+                input[row * Hidden + k] *= 1e5f;
+            }
+        }
+
+        var steps = new List<Step> { new(1, 0, (x, input)) };
+
+        var got = Diff.RunVulkan(graph, steps)[0];
+        var want = Diff.RunCpu(graph, steps)[0];
+
+        Assert.Equal(want.Length, got.Length);
+        for (int row = 0; row < batch * tokens; row++)
+        {
+            var w = want.AsSpan(row * Hidden, Hidden);
+            double scale = 0;
+            foreach (float v in w)
+            {
+                scale = Math.Max(scale, Math.Abs((double)v));
+            }
+
+            for (int i = 0; i < Hidden; i++)
+            {
+                float g = got[row * Hidden + i];
+                Assert.True(Math.Abs(g - w[i]) <= 0.01 * scale, $"row {row} [{i}] {g} vs {w[i]} (largest of the row {scale})");
+            }
+        }
+    }
+
+    /// <summary>
+    /// #1708: a pre-norm encoder layer under fast matrix precision (f16 activation copies): the LayerNorms write the row-ranged f16 copies
+    /// their q / k / v-like and up products read (no <c>to_f16_ranged</c> launch runs for them; from the step at which every reader takes the
+    /// copy without their f32 rows), and the up projection's store may write the down projection's f16 input. With <paramref name="large"/>
+    /// one LayerNorm weight is 4·10^4, so every row of the norms' outputs reaches 2^15 and goes through the copy's range scales; checked per
+    /// row (the store's range flags and fixup: <see cref="RangedRowsMlpBlockMatchesCpu"/>).
+    /// </summary>
+    [Theory]
+    [InlineData(8, 197, false)]
+    [InlineData(8, 197, true)]
+    [InlineData(1, 50, true)]
+    public void PreNormLayerMatchesCpu(int batch, int tokens, bool large)
+    {
+        Gpu.Require();
+        // Rows of 512 values or more: the workgroup LayerNorm (layernorm_wg) writes the copy.
+        const int Hidden = 512;
+        const int Inner = 2048;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", batch, tokens, Hidden);
+        var lnWeight = Rnd.F(Hidden, 21, 1f);
+        if (large)
+        {
+            lnWeight[3] = 4e4f;
+        }
+
+        var ln1 = b.Emit1("LayerNorm", [x, tg.Const("ln1w", lnWeight, Hidden), tg.Const("ln1b", Rnd.F(Hidden, 22, 0.2f), Hidden)], Attributes.From(("eps", 1e-6f)));
+        var qkv = b.Add(tg.Const("bq", Rnd.F(3 * Hidden, 23, 0.5f), 3 * Hidden), b.MatMul(ln1, tg.RandW("wq", DataType.F16, 0.06f, 3 * Hidden, Hidden)));
+        var ln2 = b.Emit1("LayerNorm", [x, tg.Const("ln2w", lnWeight, Hidden), tg.Const("ln2b", Rnd.F(Hidden, 24, 0.2f), Hidden)], Attributes.From(("eps", 1e-6f)));
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11, 0.5f), Inner), b.MatMul(ln2, tg.RandW("w1", DataType.F16, 0.06f, Inner, Hidden)));
+        var gelu = b.Unary("Gelu", up);
+        var down = b.Add(tg.Const("b2", Rnd.F(Hidden, 12, 0.5f), Hidden), b.MatMul(gelu, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner)));
+        b.Output("qkv", qkv);
+        b.Output("y", b.Add(down, x));
+        var graph = b.Build();
+        var steps = new List<Step> { new(1, 0, (x, Rnd.F((long)batch * tokens * Hidden, 5))) };
+        ICompiledSegment? segment = null;
+
+        var got = Diff.RunVulkan(graph, steps, precision: MatrixPrecision.Fast, inspect: m =>
+        {
+            segment = m.Segments[0];
+            ConvChannelsLastTests.SetProfile(segment);
+        })[0];
+        var want = Diff.RunCpu(graph, steps)[0];
+
+        // Every f32 output of the step concatenated: q / k / v rows, then y's.
+        long rows = (long)batch * tokens;
+        Assert.Equal(want.Length, got.Length);
+        AssertRowsClose(got.AsSpan(0, (int)(rows * 3 * Hidden)), want.AsSpan(0, (int)(rows * 3 * Hidden)), 3 * Hidden, "qkv ");
+        AssertRowsClose(got.AsSpan((int)(rows * 3 * Hidden)), want.AsSpan((int)(rows * 3 * Hidden)), Hidden, "y ");
+        if (segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } names)
+        {
+            string all = string.Join("; ", names);
+            Assert.False(names.Any(n => n.Contains($"[{Hidden}→{3 * Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
+            Assert.False(names.Any(n => n.Contains($"[{Hidden}→{Inner}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
+            Assert.True(names.Count(n => n.StartsWith("layernorm", StringComparison.Ordinal)) >= 1, all);
+        }
+    }
+
+    /// <summary>Each row of <paramref name="got"/> within 1 % of its largest reference value.</summary>
+    private static void AssertRowsClose(ReadOnlySpan<float> got, ReadOnlySpan<float> want, int width, string what)
+    {
+        Assert.Equal(want.Length, got.Length);
+        for (int row = 0; row < want.Length / width; row++)
+        {
+            var w = want.Slice(row * width, width);
+            double scale = 0;
+            foreach (float v in w)
+            {
+                scale = Math.Max(scale, Math.Abs((double)v));
+            }
+
+            for (int i = 0; i < width; i++)
+            {
+                float g = got[row * width + i];
+                Assert.True(Math.Abs(g - w[i]) <= 0.01 * scale, $"{what}row {row} [{i}] {g} vs {w[i]} (largest of the row {scale})");
+            }
         }
     }
 

@@ -376,7 +376,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
 
 - **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) and
   Q4Z_G128 (GPTQ / AWQ int4 group 128 in the file layout, `KQ_FMT` 62, #1448: two 68-byte blocks per 256-value step, decoded as gemm_cm2
-  does; not on Vulkan's cooperative-matrix form; `SHARPLIGHT_NATIVE_KQ_Q4Z=0` keeps the skinny GEMM and split-K gemm_cm2) projections
+  does; not on Vulkan's cooperative-matrix form; `SHARPLIGHT_NATIVE_KQ_Q4Z=0` keeps the skinny GEMM and split-K gemm_cm2) and Q4Z_G32
+  (AWQ / compressed-tensors int4 group 32, `KQ_FMT` 61, #1652: eight 20-byte blocks per step; 5-32 rows, the int8 MMA GEMM from 33 rows on
+  Blackwell, [benchmarks/1652.md](benchmarks/1652.md); `SHARPLIGHT_NATIVE_KQ_Q4Z=0` restores the matvec, skinny GEMM and split-K gemm_cm2) projections
   at decode batches of 9-64 rows (single matmuls from the first batch past the matvec, `SHARPLIGHT_NATIVE_KQ_MIN_ROWS`), the q / k / v
   multi-output form, and a dual gate / up form (`KQ_DUAL`: the tiles interleave the rows of both matrices, 32 outputs of each per block, and
   the store applies the activation product; `SHARPLIGHT_NATIVE_KQ_DUAL=0` keeps two launches and the elementwise launch); batches whose
@@ -980,7 +982,8 @@ directory with cuBLASLt, searched first); the libraries load once per process, s
 `CudaProviderOptions.IncludeIntegrated = false` leaves out integrated GPUs.
 `DiagnosticSwitches` of `Sharplight.Cuda`:
 `SHARPLIGHT_CUDA_DUMP_SOURCE=dir` (CUDA C++ and PTX of every kernel compiled), `SHARPLIGHT_CUDA_TRACE=1` (module loads, recordings),
-`SHARPLIGHT_CUDA_PROFILE=1` (per-launch event timing in `--bench`, summed per launch kind like the Vulkan profile),
+`SHARPLIGHT_CUDA_PROFILE=1` (per-launch timing in `--bench`, launches back to back between timer stamps since #1721, summed per launch
+kind like the Vulkan profile; `SHARPLIGHT_CUDA_PROFILE_ISOLATED=1` times each launch alone as before, docs/notes/cuda.md "Profiles"),
 `SHARPLIGHT_CUDA_SYNC=1` (synchronize after every launch, so a faulting kernel is named), `SHARPLIGHT_CUDA_MAX_SHARED=bytes` (shared
 memory the kernels are lowered for; 49152 keeps the static limit); of `Sharplight.Shaders`: `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS` (rows from which matmuls take the library GEMM or the hand-written
 f16 GEMM, default 256), `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS` (rows from which the hand-written FP8 GEMM serves, default 65),

@@ -3510,7 +3510,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ..., tiny checks only) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
-| SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; tiny checks only) | [below](#sd3-controlnet) |
+| SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; real InstantX Canny, alimama Inpainting, SD3.5 Large Canny / Depth on CUDA #840) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -4310,8 +4310,8 @@ the first half **83.8 / 83.0 dB**; SD3.5 Large-layout ControlNet (2 image-only b
 **84.8 / 86.0 dB**; two SD3.5 Large-layout ControlNets (2 and 3 blocks, 0.7 / 0.5) **87.8 / 84.8 dB** (also from a `.slm`); the uncontrolled
 images are 12-20 dB away. Inpainting ControlNet (#842; `sd3/controlnet-inpaint/`, InstantX layout with `extra_conditioning_channels` 1, image +
 rectangular mask off the 8-pixel grid) on the tiny SD3 pipeline, Mac mini CPU: 0.7 **86.0 dB**, 1.0 on the first half **80.0 dB** (bound 60 dB: in
-diffusers a mask channel of ones or unshifted latents still give 42-46 dB); uncontrolled 15-20 dB away. Real checkpoints and NVIDIA GPU runs:
-follow-up issues.
+diffusers a mask channel of ones or unshifted latents still give 42-46 dB); uncontrolled 15-20 dB away. Real checkpoints (InstantX Canny and alimama Inpainting on SD3 Medium, SD3.5 Large Canny / Depth:
+40-48 dB vs diffusers on the same files) and the tiny cases on CUDA: [model-support/840.md](model-support/840.md) (#840).
 
 ## 18. Video generation (2026-11-16)
 

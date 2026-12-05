@@ -680,7 +680,10 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
         f4n_u32 item = p.route[F4_ROWBASE + t.offset + min(r, t.rows - 1)];
         return X_TOKEN ? item / S : item;
     };
-    auto xlive = [&](const F4nTile&, f4n_u32) { return true; };
+    // Rows past the routing tile's rows are not copied (#1688, as the dense forms' rows past T, #1176): they are never stored, and at
+    // decode most experts get 1-few rows, so the clamped copies fetched the tile's last row F4_BM - rows times. xrow keeps its clamp for
+    // the epilogue's scale reads.
+    auto xlive = [&](const F4nTile& t, f4n_u32 r) { return r < t.rows; };
     auto yrow = [&](const F4nTile& t, f4n_u32 r) { return r < t.rows ? p.route[F4_ROWBASE + t.offset + r] : ~0u; };
 #elif F4_MOE
     // Activation row read by each tile row, and output row it stores (~0u: none).
@@ -717,7 +720,8 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     __syncthreads();
     // One tile per block.
     auto xrow = [&](const F4nTile&, f4n_u32 r) { return xrows[r]; };
-    auto xlive = [&](const F4nTile&, f4n_u32) { return true; };
+    // Rows past the routing tile's rows are not copied (#1688; xrows keeps the clamp for the epilogue's scale reads).
+    auto xlive = [&](const F4nTile& t, f4n_u32 r) { return r < t.rows; };
     auto yrow = [&](const F4nTile&, f4n_u32 r) { return yrows[r]; };
 #else
 #if F4_PERSIST
@@ -1002,13 +1006,21 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             for (f4n_u32 i = lane; i < F4_BM * 4; i += 32)
             {
                 const f4n_u32 r = i >> 2, c = i & 3;
-                f4n_cp16(dst + r * 64 + ((c ^ ((r >> 1) & 3u)) << 4), f4n_xcodes(p.x, cxrows[r]) + kb * F4_XCODES + c * 16);
+                if (xlive(t, r))
+                {
+                    f4n_cp16(dst + r * 64 + ((c ^ ((r >> 1) & 3u)) << 4), f4n_xcodes(p.x, cxrows[r]) + kb * F4_XCODES + c * 16);
+                }
             }
 #pragma unroll
             for (f4n_u32 r = lane; r < F4_BM; r += 32)
             {
-                f4n_cp8(dst + F4_BM * F4_XCODES + r * 8, f4n_xscales(p.x, cxrows[r], kb));
+                if (xlive(t, r))
+                {
+                    f4n_cp8(dst + F4_BM * F4_XCODES + r * 8, f4n_xscales(p.x, cxrows[r], kb));
+                }
             }
+            // Every lane arrives, with or without copies (#1688): noinc arrivals count lanes (33 per stage with the weights' one), and a
+            // lane's arrival waits only for its own copies.
             asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];\n" :: "r"(bar) : "memory");
         };
         // Everything after the wait (prologue above); all lanes walk the same positions.

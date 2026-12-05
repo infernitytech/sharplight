@@ -522,7 +522,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_GEMM_DEEP_K=0</c>: the gemm_cm2 launches of plain (not batch-invariant) compiles that would stage 128-value K blocks keep
-    /// 64-value blocks (#1657, <c>GraphLowerer.PlainDeepK</c>; measurements).
+    /// 64-value blocks (#1657, #1690, <c>GraphLowerer.PlainDeepK</c>; measurements).
     /// </summary>
     public static bool GemmDeepK { get; } = IsNotZero("SHARPLIGHT_GEMM_DEEP_K");
 
@@ -862,6 +862,19 @@ internal static class DiagnosticSwitches
     public static bool NormSplitCopy { get; } = IsNotZero("SHARPLIGHT_NORM_SPLIT_COPY");
 
     /// <summary>
+    /// Let workgroup LayerNorms whose every reader is an f16 tensor-core GEMM write the row-ranged f16 copy those GEMMs read (no
+    /// <c>to_f16_ranged</c> launch; an encoder's q / k / v and up projections, #1708); <c>SHARPLIGHT_LAYERNORM_HALF_COPY=0</c> disables it.
+    /// </summary>
+    public static bool LayerNormHalfCopy { get; } = IsNotZero("SHARPLIGHT_LAYERNORM_HALF_COPY");
+
+    /// <summary>
+    /// Let the hand-written f16 GEMM with an elementwise group in its store (<c>H_EPI1</c>, CUDA) write the row-ranged f16 copy that the
+    /// next f16 tensor-core GEMM reads (an encoder's up projection with GELU feeding the down projection, #1708) and, where every reader takes
+    /// it, leave out its f32 rows; <c>SHARPLIGHT_EPILOGUE_HALF_COPY=0</c> disables it.
+    /// </summary>
+    public static bool EpilogueHalfCopy { get; } = IsNotZero("SHARPLIGHT_EPILOGUE_HALF_COPY");
+
+    /// <summary>
     /// Let the fused row norms (RmsNorm / L2 norm groups) write the split activation rows of a pass-2 value that a split-f16 GEMM reads as x,
     /// next to its f32 rows (no <c>split_rows</c> launch; #1352: Gemma 4's per-layer-embedding gate input);
     /// <c>SHARPLIGHT_ROW_NORM_SPLIT_COPY=0</c> disables it.
@@ -1157,6 +1170,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionEncoderTiles { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_ENCODER_TILES");
 
     /// <summary>
+    /// True (default): causal prefill on <c>fe</c>'s register softmax over an f16 KV cache (an f32 cache on CUDA) takes 64-query blocks
+    /// with 32-key tiles (#1713); <c>SHARPLIGHT_ATTN_FE_CAUSAL_TILES=0</c> keeps 128 x 64.
+    /// </summary>
+    public static bool AttentionCausalTiles { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_CAUSAL_TILES");
+
+    /// <summary>
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
     /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c>
@@ -1170,6 +1189,14 @@ internal static class DiagnosticSwitches
     /// <c>split_rows</c> launch per layer; <c>SHARPLIGHT_ATTN_SPLIT_OUT=0</c> keeps the f32 output.
     /// </summary>
     public static bool AttentionSplitOutput { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_OUT");
+
+    /// <summary>
+    /// True (default): the single-product split-f16 GEMM (fast matrix precision) on block-scaled x (<c>X_BLOCKS</c>) runs on one
+    /// reference scale per row and rescales the staged x tiles by their blocks' scales (<c>XB_ROW_REF</c> in matmul.slang, #1719)
+    /// instead of adding every 32-value block's products to the accumulators times the rows' block scales;
+    /// <c>SHARPLIGHT_XBLOCKS_ROW_REF=0</c> keeps the per-block accumulation of #835.
+    /// </summary>
+    public static bool BlockScaledRowReference { get; } = IsNotZero("SHARPLIGHT_XBLOCKS_ROW_REF");
 
     /// <summary>
     /// True (default): bidirectional attention on <c>fe</c>'s register softmax whose output only a static quantization
@@ -1704,6 +1731,12 @@ internal static class DiagnosticSwitches
     public static bool SplitKReduceEpilogue { get; } = IsNotZero("SHARPLIGHT_SPLITK_EPILOGUE");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0</c>) keeps the elementwise group after an f16 tensor-core matmul as its own launch for
+    /// the batches whose gemm_cm2 on the f16 activation copy does not split K, instead of applying it in that GEMM's store (#1707).
+    /// </summary>
+    public static bool UnsplitGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE");
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>) keeps a 16-bit-weight matmul's static leading axes ([B, T, K] of a fixed-batch encoder)
     /// as B leads of T rows instead of one [B·T, K] row axis (#1691), so the hand-written f16 GEMM (one row per lead) does not serve them.
     /// </summary>
@@ -1927,7 +1960,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// False (<c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c>) keeps the decode batches (9-64 rows) of Q4Z_G128 weights (GPTQ / AWQ int4) off the
-    /// hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, #1448): they run on the skinny GEMM and split-K gemm_cm2 as before.
+    /// hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, #1448): they run on the skinny GEMM and split-K gemm_cm2 as before. Also
+    /// Q4Z_G32's (AWQ / compressed-tensors int4, #1652): its 5-8 rows go back to the int-dot matvec, 9-32 to the skinny GEMM / split-K gemm_cm2,
+    /// and Blackwell's int8 MMA GEMM starts at 96 (above 128 SMs) or 65 rows again instead of 33.
     /// </summary>
     public static bool NativeKQuantQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_Q4Z");
 
@@ -2192,6 +2227,21 @@ internal static class DiagnosticSwitches
 
     /// <summary>Whether the int8 GEMM picks 64- or 128-row tiles above 64 rows by its cost model (<c>SHARPLIGHT_MMQ_TILE_COST=0</c> off, #1739).</summary>
     public static bool MmqTileCost { get; } = IsNotZero("SHARPLIGHT_MMQ_TILE_COST");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_INTEGER=0</c>: the Slang int8 GEMM scales every 32-value block also for integer products (weights with unit block
+    /// scales times integer codes), instead of summing int32 over all of K (#1704).
+    /// </summary>
+    public static bool MmqInteger { get; } = IsNotZero("SHARPLIGHT_MMQ_INTEGER");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_EPILOGUE=0</c>: the Slang int8 GEMM (Vulkan) stores the products of integer products and the elementwise group after
+    /// them (scale vector, output quantize / dequantize, bias, activation, residual) runs as its own launch (#1704).
+    /// </summary>
+    public static bool MmqEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_EPILOGUE");
+
+    /// <summary><c>SHARPLIGHT_MMQ_PAIRS=0</c>: the Slang int8 GEMM stores its accumulators one element at a time, not as 8-byte column pairs (#1704).</summary>
+    public static bool MmqStorePairs { get; } = IsNotZero("SHARPLIGHT_MMQ_PAIRS");
 
     /// <summary>Disables the tensor-core expert matmul.</summary>
     public static bool MoeNoCoop { get; } = IsSet("SHARPLIGHT_MOE_NO_COOP");

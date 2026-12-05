@@ -164,6 +164,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   takes Q4Z (Vulkan's `gemm_kq.slang` has no Q4Z decode); `SHARPLIGHT_NATIVE_KQ_Q4Z=0`. Also since #1448, `attn_decode_native` at head
   size 128 runs one key range per row from one block per SM when a block takes ≥ 4 query heads (`NativeDecodeOneRangeMinHeads128`; the
   combine launch costs more than the split saves, even at 1,400-4,100 keys on the RTX 4090).
+- Dense Q4Z_G32 projections (AWQ / compressed-tensors int4 group 32, #1652, benchmarks/1652.md) run `gemm_kq_native.cu` `KQ_FMT` 61 (eight
+  20-byte blocks per 256-value step) at 5-32 rows (5-8 replace the int-dot matvec via `KQuantSkinnyFromFiveRows`, which for Q4Z_G32 holds only
+  where this GEMM takes those rows), and on Blackwell the int8 MMA GEMM from 33 rows (`NativeQ4zG32MinRows`; `NativeKQuantMaxRowsFor` caps
+  the K-quant GEMM's single / multi / dual forms below the int8 GEMM's first row for every format). Its 48- / 64-row tiles lose to the int8
+  GEMM (Qwen3.8-27B-AWQ at 64 rows 43.8 vs 40.6 ms per step). Why they do not reach Marlin there: with the MMAs compiled out
+  the 64-row kernel still takes ~115 µs for [5120 → 17408] x 2 (vs ~80 at 16 rows): every 64-weight-row block re-reads all activation rows
+  through L2 (544 blocks x 655 KB). Tried without gain (bench/s77_kq harness, which now generates Q4Z_G32 / Q4Z_G128 blocks): warps split
+  along K inside a block (4x fewer shared-memory A reads), 128-row weight tiles (one stage only fits at 64 token rows; with 128-value
+  half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada keeps the int8 GEMM's 65 rows (Q4Z_G32 on the K-quant GEMM
+  at 5-64 rows, not measured).
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128
@@ -192,8 +202,21 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   common.slang's `wave_sum_f` / `wave_max_f` / `wave_first_lane`: unrolled full-warp shuffles, same order, bit-identical, other masks fall back)
   and CUDA math library calls that are one instruction in SPIR-V (`fmodf` in `round_even` → `rintf`). With these the row norms run as fast as
   their SPIR-V form (layernorm_wg at 1,576 x 768 rows 5.0 µs, the fused LayerNorm + QDQ codes kernel 8.8 → 5.9 µs back to back).
-  `--profile` on CUDA times each launch alone (event pair + synchronize), which adds ~1.5 µs per small launch against launches back to back
-  (fill 3.1 vs 1.4 µs); compare tiny kernels across providers with that in mind (#1721).
+
+- Profiles (`--profile`, `CudaSegment.Profile`, `SHARPLIGHT_CUDA_PROFILE=1`; #1721, docs/benchmarks/1721.md): `CudaQueuedProfile` holds the
+  segment's stream on a host-mapped word (`cuStreamWaitValue32`), queues up to 120 launches with a one-thread `%globaltimer` stamp kernel
+  after each, then releases the stream; a launch's time is the interval between its stamps minus the stamp's own time (17 stamps back to back
+  at each chunk's start). So the launches run back to back and per-launch times add up to the chunk's back-to-back GPU time (ViT-B/16 QDQ b8:
+  2.955 vs 2.954 ms; Llama-3.2-1B 2,048-row step 29.64 ms profiled vs 29.56 unprofiled), like Vulkan's in-command-buffer timestamps.
+  Not events between the launches: an event record stops the front end from preparing the next launch, ~1-3 µs per launch on the RTX 4090
+  (same chunk 3.30 ms) — the cost the old profile paid, not the host's launch gap (queued events measured the same as one launch at a
+  time). Profiled launches are never programmatic dependents and never side by side, so a step's sum can still exceed its unprofiled
+  graph time where those overlap. Profile numbers before #1721 (benchmark docs up to #1711) timed each launch alone (event, launch, event,
+  synchronize): small kernels read ~1-3 µs higher (fill 2.0-3.1 → 0.7 µs, `LayerNorm+fused[Div,Round,Clip]` 7.2 → 5.8, `layernorm_wg` 7.2 →
+  5.0 µs minima); large kernels about the same (Llama `gemm_f16_native` 852 → 849 µs; the RTX 4090's clocks move them ±5 % between
+  processes anyway); `SHARPLIGHT_CUDA_PROFILE_ISOLATED=1` brings that mode back (also used where the
+  driver cannot wait on host memory, and with `SHARPLIGHT_CUDA_SYNC`). The timer counts in ~1 µs steps on the RTX 4090, so read per-kernel
+  means over many launches, not single minima of sub-µs kernels.
 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous

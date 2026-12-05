@@ -21,6 +21,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   scales the control latents without the VAE shift and zeroes the ControlNet's pooled text when `force_zeros_for_pooled_projection` (default true).
   Inpainting ControlNets (#842, `extra_conditioning_channels` 1, `sd3/controlnet-inpaint/`, artifact `models/tiny-sd3-controlnet-inpaint-issue-842.tar.gz` into `~/models`): `control_latent` carries 16 latent + 1 mask channels; the
   request's Image + Mask are the condition (`DiffusionRun.ControlMask`); the inpainting pipeline always shifts and always zeroes pooled text.
+  Real SD3 ControlNets (#840, `Sd3ControlNetRealTests`, docs/model-support/840.md): `tools/make-sd3-controlnet-real-references.py` (f32 on CUDA,
+  `--mask` for the inpainting pipeline); 9031898e6dc8 has `~/models/sd3/stable-diffusion-3-medium-diffusers` (ungated mirror),
+  `stable-diffusion-3.5-large-companions` + `-gguf` (Q8_0), the ControlNets and `*-reference` folders in `~/models/sd3/controlnet`, and the venv
+  `~/venvs/diffusers-cuda` (torch cu130, diffusers 0.43); references: artifact `models/sd3-controlnet-real-refs-issue-840.tar.gz` (into
+  `~/models/sd3/controlnet`). Graph checks need realistic inputs (prompt embeddings, noised control latents): on random ones SD3 ControlNets
+  move the prediction by ~1e-4 only.
   Real-weight checks (#719): 68a2a82ba96a has FLUX.1-dev (city96 Q8_0 GGUF + companions in `~/models/flux/gguf{,-dev}`, the dev folder without
   transformer weights), InstantX's Canny ControlNet, SD3.5 Medium, Z-Image-Turbo and FLUX.2 Klein 4B folders and `~/models/lora/<id>` (RealLoraTests);
   its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)

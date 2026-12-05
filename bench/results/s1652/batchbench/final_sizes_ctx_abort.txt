@@ -1,0 +1,24 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 22.3 | 769 / 0 | 12.80 / 13.63, 12.64; mean 13.54 ± 0.38 |
+| 4 | 23.9 | 839 / 0 | 14.97 / 16.01, 14.91; mean 15.88 ± 0.58 |
+| 8 | 26.1 | 839 / 0 | 21.05 / 21.77, 20.85; mean 21.76 ± 0.43 |
+| 9 | 24.6 | 874 / 0 | 16.94 / 17.73, 16.80; mean 17.75 ± 0.42 |
+| 16 | 24.8 | 874 / 0 | 18.45 / 19.72, 18.38; mean 19.59 ± 0.48 |
+| 24 | 31.2 | 880 / 0 | 24.57 / 25.25, 24.51; mean 25.17 ± 0.39 |
+| 32 | 32.3 | 880 / 0 | 26.97 / 27.50, 26.82; mean 27.53 ± 0.36 |
+| 33 | 37.1 | 986 / 0 | 30.09 / 30.77, 29.85; mean 30.67 ± 0.31 |
+| 40 | 36.2 | 986 / 0 | 31.92 / 32.71, 31.68; mean 32.62 ± 0.43 |
+Unhandled exception. System.InvalidOperationException: Context of slot 0 full (512 + 1 > 512).
+   at Sharplight.Llm.Serving.MultiSequenceDecoder.PackInputs(IReadOnlyList`1 inputs) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/src/Sharplight.Core/Tasks/Llm/Serving/MultiSequenceDecoder.cs:line 1250
+   at Sharplight.Llm.Serving.MultiSequenceDecoder.Step(IReadOnlyList`1 inputs, IReadOnlyList`1 sampling, Span`1 tokens, Span`1 logprobs) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/src/Sharplight.Core/Tasks/Llm/Serving/MultiSequenceDecoder.cs:line 941
+   at Program.<>c__DisplayClass0_0.<<Main>$>g__Step|14(String mode, List`1 inputs) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/BatchBench/Program.cs:line 216
+   at Program.<>c__DisplayClass0_0.<<Main>$>g__Time|15(String mode, List`1 inputs) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/BatchBench/Program.cs:line 254
+   at Program.<>c__DisplayClass0_7.<<Main>$>b__42(String m) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/BatchBench/Program.cs:line 375
+   at System.Linq.Enumerable.ArraySelectIterator`2.Fill(ReadOnlySpan`1 source, Span`1 destination, Func`2 func)
+   at System.Linq.Enumerable.ArraySelectIterator`2.ToList()
+   at Program.<Main>$(String[] args) in /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/BatchBench/Program.cs:line 375
+   at Program.<Main>(String[] args)

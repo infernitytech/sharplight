@@ -163,16 +163,76 @@ internal sealed partial class GraphLowerer
         var extra = new Dictionary<string, string> { ["H_EPI_ARGS"] = args.Count.ToString(inv) };
         string source = src.ToString();
         var variants = new List<KernelVariant>();
-        EmitNativeF16($"{label} native fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]", [p.Node, .. epilogue.Group],
+        string fused = $"{label} native fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]";
+        Node[] nodes = [p.Node, .. epilogue.Group];
+        int storeBytes = 4 + 4 * kinds.Count(kind => kind == 2);
+        var half = EpilogueHalfCopy(epilogue.Output, y, servedRows);
+        if (half is null)
+        {
+            EmitNativeF16(fused, nodes,
+                sk =>
+                {
+                    var forms = NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), NativeBiasGemmMinRows, rangeScales: ranges, extra: extra,
+                        streamK: sk, epilogueSource: source, storeBytes: storeBytes, servedRows: servedRows);
+                    variants.AddRange(forms);
+                    return forms;
+                },
+                [Pointer(x), Pointer(p.W), Pointer(y), .. refs.Select(r => Pointer(r)), TokenArg(p.X)],
+                [x, p.W, .. refs], [y]);
+            return b => variants.Any(v => v.When(b));
+        }
+
+        // #1708: the store also writes the f16 copy the next f16 GEMM reads (H_EPI_F16), and from the row count from which every reader takes
+        // it (decided once every launch is lowered) leaves out the f32 rows except the values the range fixup reads (H_EPI_F16 2).
+        var flags = _rangeScales.ContainsKey(half) ? RangeFlags(p.X.Shape[0] * p.RowsPerLead) : null;
+        long skipFrom = long.MaxValue;
+        _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(epilogue.Output, NativeBiasGemmMinRows));
+        KernelVariant[] Forms(bool? sk, int mode)
+        {
+            var macros = new Dictionary<string, string>(extra) { ["H_EPI_F16"] = mode.ToString(inv) };
+            if (flags is not null)
+            {
+                macros["H_EPI_F16_RANGE"] = "1";
+            }
+
+            var forms = NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), NativeBiasGemmMinRows, rangeScales: ranges, extra: macros,
+                streamK: sk, epilogueSource: source, storeBytes: storeBytes, servedRows: servedRows);
+            return Unless(forms, mode == 2 ? b => p.RowCount(b) >= skipFrom : b => p.RowCount(b) < skipFrom);
+        }
+
+        EmitNativeF16(fused + " f16 copy", nodes,
             sk =>
             {
-                var forms = NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), NativeBiasGemmMinRows, rangeScales: ranges, extra: extra,
-                    streamK: sk, epilogueSource: source, storeBytes: 4 + 4 * kinds.Count(kind => kind == 2), servedRows: servedRows);
+                KernelVariant[] forms = [.. Forms(sk, 1), .. Forms(sk, 2)];
                 variants.AddRange(forms);
                 return forms;
             },
-            [Pointer(x), Pointer(p.W), Pointer(y), .. refs.Select(r => Pointer(r)), TokenArg(p.X)],
-            [x, p.W, .. refs], [y]);
-        return b => variants.Any(v => v.When(b));
+            [Pointer(x), Pointer(p.W), Pointer(y), .. refs.Select(r => Pointer(r)), Pointer(half), .. flags is null ? Array.Empty<KernelArg>() : [Pointer(flags)], TokenArg(p.X)],
+            [x, p.W, .. refs], flags is null ? [y, half] : [y, half, flags]);
+        Func<Bindings, bool> served = b => variants.Any(v => v.When(b));
+        if (flags is not null)
+        {
+            EmitRangeFixup(fused, nodes, y, half, flags, p.N, b => p.RowCount(b), TokenArg(p.X), served, fromHalf: true);
+        }
+
+        return served;
+    }
+
+    /// <summary>
+    /// The f16 copy of <paramref name="output"/> (the group's dense f32 rows <paramref name="y"/>) that the hand-written f16 GEMM's
+    /// <c>H_EPI1</c> store writes at the row counts <paramref name="servedRows"/> holds for (#1708): where every reader of the output is an f16
+    /// tensor-core GEMM at every row count (<see cref="PrefillCopyCode(Value, long)"/>; an encoder's down projection reading the up projection's
+    /// bias + GELU). Null when it does not apply (<c>SHARPLIGHT_EPILOGUE_HALF_COPY=0</c>).
+    /// </summary>
+    private TensorRef? EpilogueHalfCopy(Value output, TensorRef y, Func<long, bool> servedRows)
+    {
+        long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
+        if (!DiagnosticSwitches.EpilogueHalfCopy || !DiagnosticSwitches.NormHalfCopy || k % 4 != 0
+            || PrefillCopyCode(output, k) is not { Code: ActivationCode.F16, MaxRows: long.MaxValue })
+        {
+            return null;
+        }
+
+        return ProducerHalfCopy(output, y, servedRows);
     }
 }
