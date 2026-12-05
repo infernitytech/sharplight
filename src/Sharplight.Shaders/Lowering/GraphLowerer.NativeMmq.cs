@@ -229,12 +229,24 @@ internal sealed partial class GraphLowerer
     /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts (inside the hand-written grouped GEMM's batches), Q4_K / Q5_K / Q4Z_G32 experts
     /// (#1580) and Q6_K experts (#1641; inside gemm_cm2's), which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
     /// token or per (token, slot) item (<paramref name="rowsPerLead"/> 1 or <paramref name="slots"/>), where reduced-precision activations
-    /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate),
+    /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate) and, for
+    /// Q4Z_G128 experts, also on the other GPUs with the int8 GEMM and half-rate f32 accumulation (<see cref="NativeMmqMoeQ4zPreferred"/>),
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
     /// </summary>
     private bool UseNativeMmqMoe(Node n, DataType type, long k, long rowsPerLead, long slots)
-        => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32) && (DiagnosticSwitches.NativeMoeInt8 ?? NativeMmqPreferred) && UseNativeMmq(type, k) && NativeMmqRaw(type)
+        => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32)
+           && (DiagnosticSwitches.NativeMoeInt8 ?? (NativeMmqPreferred || (type == DataType.Q4Z_G128 && NativeMmqMoeQ4zPreferred))) && UseNativeMmq(type, k) && NativeMmqRaw(type)
            && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
+
+    /// <summary>
+    /// Q4Z_G128 experts take the expert-grouped int8 MMA GEMM instead of gemm_moe_native's f16 MMAs (from <see cref="NativeMmqMoeMinItemsPerExpert"/>
+    /// items per expert) on GPUs with the int8 GEMM whose f16 MMAs accumulate in f32 at half rate (GeForce Blackwell 12.x, #1581), not only where
+    /// the int8 GEMM is preferred for every format. RTX 5090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, uniform routing, gate / up + down µs,
+    /// int8 on 128-row tiles vs gemm_moe_native on 64-row tiles): 256 tokens (16 per expert) 213 + 121 vs 201 + 107, 512 tokens 219 + 129 vs
+    /// 232 + 125, 2,048 tokens 369 + 231 vs 588 + 313; prefill of Qwen3-30B-A3B-GPTQ-Int4 in benchmarks/1581.md. Unmeasured on full-rate parts
+    /// (RTX PRO 6000).
+    /// </summary>
+    private bool NativeMmqMoeQ4zPreferred => _opt.Has(DeviceFeatures.NativeGemmInt8) && _opt.Has(DeviceFeatures.HalfRateF32Accumulation);
 
     /// <summary>
     /// Average routed rows per expert from which the expert-grouped int8 MMA GEMM serves expert products without a hand-written grouped

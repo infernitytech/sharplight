@@ -668,8 +668,10 @@ public sealed class CudaCodeTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
-        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmMoe) && info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred),
-            "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        // The int8 form is the default where the int8 GEMM is preferred (GeForce Ada) and, for Q4Z_G128 experts, on GeForce Blackwell (#1581).
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmMoe) && (info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred)
+            || (info.Features.Contains(DeviceFeatures.NativeGemmInt8) && info.Features.Contains(DeviceFeatures.HalfRateF32Accumulation))),
+            "The GPU does not take the int8 MMA GEMM for Q4Z_G128 experts by default (GeForce Ada / Blackwell).");
         var cpuProvider = new Cpu.CpuProvider();
 
         var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, DataType.Q4Z_G128, separate, 768, 512);
