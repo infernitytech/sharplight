@@ -21069,6 +21069,1068 @@
       ]
     },
     {
+      "id": "sd3-medium-controlnet-canny",
+      "name": "SD3 Medium \u002B ControlNet Canny (InstantX)",
+      "kind": "image-generation",
+      "family": "SD3",
+      "architecture": "sd3",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "InstantX",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/InstantX"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "fp16-diffusers",
+          "label": "FP16 diffusers",
+          "format": "diffusers",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 19596017776,
+          "companions": [
+            "controlnet-canny"
+          ],
+          "repository": "v2ray/stable-diffusion-3-medium-diffusers",
+          "revision": "d8ed330875e99b78f76dbd1e13f0e2ad117fdf5a",
+          "include": [
+            "model_index.json",
+            "scheduler/*",
+            "text_encoder/*",
+            "text_encoder_2/*",
+            "text_encoder_3/*",
+            "tokenizer/*",
+            "tokenizer_2/*",
+            "tokenizer_3/*",
+            "transformer/*",
+            "vae/*"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d96854d87970d1223f58b9db5b7ff1aed64400aa"
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "size": 141,
+              "gitOid": "eca5b2eed3727b3ad375eb20e467e4264120fd5d"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 574,
+              "gitOid": "dbda34b6008657d7be7423051c47abd4c94e263a"
+            },
+            {
+              "path": "text_encoder/model.safetensors",
+              "size": 247323896,
+              "sha256": "71e183d11db0c6b6282a4d9e0abb74125edc8692393e89ed8ee5571005f35cb1"
+            },
+            {
+              "path": "text_encoder_2/config.json",
+              "size": 570,
+              "gitOid": "35886d089e214b9e35db394d4d3d122a19baf231"
+            },
+            {
+              "path": "text_encoder_2/model.safetensors",
+              "size": 1389382176,
+              "sha256": "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"
+            },
+            {
+              "path": "text_encoder_3/config.json",
+              "size": 740,
+              "gitOid": "5f020057278e664f8d4875a172b8266a9707c249"
+            },
+            {
+              "path": "text_encoder_3/model-00001-of-00002.safetensors",
+              "size": 4994582104,
+              "sha256": "4f2751ceeb2a96edd693e539dc5d6bba0b8d3814f49a9b3798403a0cec4b2e3d"
+            },
+            {
+              "path": "text_encoder_3/model-00002-of-00002.safetensors",
+              "size": 4530066248,
+              "sha256": "f63154532130422309532ff56f11945fbea8266c958e3133e8e5aef85c6293c7"
+            },
+            {
+              "path": "text_encoder_3/model.safetensors.index.json",
+              "size": 19885,
+              "gitOid": "c8728bc3dca59d2616a2a594cbac3ddb9eb77d5b"
+            },
+            {
+              "path": "tokenizer/merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 588,
+              "gitOid": "cf0682d6de72c1547f41b4f6d7c59f62deffef94"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 705,
+              "gitOid": "180a4e1be2a7d0b38a44108d6f24f585f35147b1"
+            },
+            {
+              "path": "tokenizer/vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "tokenizer_2/merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_2/special_tokens_map.json",
+              "size": 576,
+              "gitOid": "b3b93aa8e7fd8552501067e63e04e2958298c2b2"
+            },
+            {
+              "path": "tokenizer_2/tokenizer_config.json",
+              "size": 856,
+              "gitOid": "f4299b251265219ef1369503c04d837bd9528f0a"
+            },
+            {
+              "path": "tokenizer_2/vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "tokenizer_3/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer_3/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer_3/tokenizer.json",
+              "size": 2424035,
+              "gitOid": "6f055030106071d446e559644b285557a82fefd4"
+            },
+            {
+              "path": "tokenizer_3/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "15377e70a0e43e060a98bbc5cb6245664d906e6c"
+            },
+            {
+              "path": "transformer/config.json",
+              "size": 372,
+              "gitOid": "f6305a08a77fb74e9b21965855abe0ee904eb9c3"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors",
+              "size": 4169981408,
+              "sha256": "8b0e357dd04755fbfb067c63f4a883ac1de2942dd4a3240069874a17022e5418"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 739,
+              "gitOid": "5cc5fb203426bfac5ecee2710115bb1697737211"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 167666654,
+              "sha256": "f9b67a279283625caee39d61eacb5324243848477b4eb535355eaaa8423d4e09"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "controlnet-canny",
+          "role": "controlnet",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "SD3 ControlNet Canny (InstantX/SD3-Controlnet-Canny)",
+          "repository": "InstantX/SD3-Controlnet-Canny",
+          "revision": "e42ecba9741dee3de8c54039eba8a879c0070ced",
+          "include": [
+            "config.json",
+            "diffusion_pytorch_model.safetensors"
+          ],
+          "primary": "diffusion_pytorch_model.safetensors",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 397,
+              "gitOid": "e57033154c0cfbdff29d4e246750ec76d439c576"
+            },
+            {
+              "path": "diffusion_pytorch_model.safetensors",
+              "size": 1190879768,
+              "sha256": "6e2ec71ac97cf9034aebb8a4f1a9143392f459bfd2777b1363aefe0d3eedde47"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "40.2-43.5 dB (CUDA) vs diffusers\u0027 StableDiffusion3ControlNetPipeline on the same files (f32, 1024x1024, 28 steps, guidance 5, ControlScale 0.7, the model card\u0027s Canny map, same latents); ControlNet \u002B transformer 5.6e-4 relative RMS",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-05",
+        "tests": [
+          "Sd3ControlNetRealTests"
+        ]
+      },
+      "notes": "Takes a control image (a Canny edge map; a ControlCondition in ImageGenerationRequest.Controls). The InstantX layout: 6 joint-attention blocks, zero pooled text (force_zeros_for_pooled_projection). Trained at 1024x1024 only. SD3 Medium from an ungated mirror of stabilityai/stable-diffusion-3-medium-diffusers.",
+      "licenseNotice": "Stability AI Community License: free for research and for commercial use while your annual revenue is below 1 million US dollars; above that you need an enterprise licence.",
+      "doc": [
+        {
+          "section": "4",
+          "cells": {
+            "repositories": "InstantX/SD3-Controlnet-Canny (with stabilityai/stable-diffusion-3-medium-diffusers, ungated mirror v2ray/stable-diffusion-3-medium-diffusers)",
+            "formats": "diffusers folder (SD3ControlNetModel) \u002B diffusers (fp16)",
+            "providers": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "sd3-medium-controlnet-inpainting",
+      "name": "SD3 Medium \u002B ControlNet Inpainting (alimama-creative)",
+      "kind": "image-generation",
+      "family": "SD3",
+      "architecture": "sd3",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Alimama Creative",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/alimama-creative"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "fp16-diffusers",
+          "label": "FP16 diffusers",
+          "format": "diffusers",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 23011154974,
+          "companions": [
+            "controlnet-inpainting"
+          ],
+          "repository": "v2ray/stable-diffusion-3-medium-diffusers",
+          "revision": "d8ed330875e99b78f76dbd1e13f0e2ad117fdf5a",
+          "include": [
+            "model_index.json",
+            "scheduler/*",
+            "text_encoder/*",
+            "text_encoder_2/*",
+            "text_encoder_3/*",
+            "tokenizer/*",
+            "tokenizer_2/*",
+            "tokenizer_3/*",
+            "transformer/*",
+            "vae/*"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d96854d87970d1223f58b9db5b7ff1aed64400aa"
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "size": 141,
+              "gitOid": "eca5b2eed3727b3ad375eb20e467e4264120fd5d"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 574,
+              "gitOid": "dbda34b6008657d7be7423051c47abd4c94e263a"
+            },
+            {
+              "path": "text_encoder/model.safetensors",
+              "size": 247323896,
+              "sha256": "71e183d11db0c6b6282a4d9e0abb74125edc8692393e89ed8ee5571005f35cb1"
+            },
+            {
+              "path": "text_encoder_2/config.json",
+              "size": 570,
+              "gitOid": "35886d089e214b9e35db394d4d3d122a19baf231"
+            },
+            {
+              "path": "text_encoder_2/model.safetensors",
+              "size": 1389382176,
+              "sha256": "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"
+            },
+            {
+              "path": "text_encoder_3/config.json",
+              "size": 740,
+              "gitOid": "5f020057278e664f8d4875a172b8266a9707c249"
+            },
+            {
+              "path": "text_encoder_3/model-00001-of-00002.safetensors",
+              "size": 4994582104,
+              "sha256": "4f2751ceeb2a96edd693e539dc5d6bba0b8d3814f49a9b3798403a0cec4b2e3d"
+            },
+            {
+              "path": "text_encoder_3/model-00002-of-00002.safetensors",
+              "size": 4530066248,
+              "sha256": "f63154532130422309532ff56f11945fbea8266c958e3133e8e5aef85c6293c7"
+            },
+            {
+              "path": "text_encoder_3/model.safetensors.index.json",
+              "size": 19885,
+              "gitOid": "c8728bc3dca59d2616a2a594cbac3ddb9eb77d5b"
+            },
+            {
+              "path": "tokenizer/merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 588,
+              "gitOid": "cf0682d6de72c1547f41b4f6d7c59f62deffef94"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 705,
+              "gitOid": "180a4e1be2a7d0b38a44108d6f24f585f35147b1"
+            },
+            {
+              "path": "tokenizer/vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "tokenizer_2/merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_2/special_tokens_map.json",
+              "size": 576,
+              "gitOid": "b3b93aa8e7fd8552501067e63e04e2958298c2b2"
+            },
+            {
+              "path": "tokenizer_2/tokenizer_config.json",
+              "size": 856,
+              "gitOid": "f4299b251265219ef1369503c04d837bd9528f0a"
+            },
+            {
+              "path": "tokenizer_2/vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "tokenizer_3/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer_3/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer_3/tokenizer.json",
+              "size": 2424035,
+              "gitOid": "6f055030106071d446e559644b285557a82fefd4"
+            },
+            {
+              "path": "tokenizer_3/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "15377e70a0e43e060a98bbc5cb6245664d906e6c"
+            },
+            {
+              "path": "transformer/config.json",
+              "size": 372,
+              "gitOid": "f6305a08a77fb74e9b21965855abe0ee904eb9c3"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors",
+              "size": 4169981408,
+              "sha256": "8b0e357dd04755fbfb067c63f4a883ac1de2942dd4a3240069874a17022e5418"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 739,
+              "gitOid": "5cc5fb203426bfac5ecee2710115bb1697737211"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 167666654,
+              "sha256": "f9b67a279283625caee39d61eacb5324243848477b4eb535355eaaa8423d4e09"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "controlnet-inpainting",
+          "role": "controlnet",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "SD3 ControlNet Inpainting (alimama-creative/SD3-Controlnet-Inpainting)",
+          "repository": "alimama-creative/SD3-Controlnet-Inpainting",
+          "revision": "c6763363fb1e9e9d7ce3e608b3999016e07805da",
+          "include": [
+            "config.json",
+            "diffusion_pytorch_model.safetensors"
+          ],
+          "primary": "diffusion_pytorch_model.safetensors",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 442,
+              "gitOid": "391c32d066d8ebc629041ca251a83b5585c28ad1"
+            },
+            {
+              "path": "diffusion_pytorch_model.safetensors",
+              "size": 4160564288,
+              "sha256": "f7e2bcf98ed0989558dd05d857cc49c0aff14dfa3197050d65e51a9d37008dde"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "41.7 dB (CUDA) vs diffusers\u0027 StableDiffusion3ControlNetInpaintingPipeline on the same files (f32, 1024x1024, 28 steps, guidance 7, ControlScale 0.95, the model card\u0027s image and mask, same latents); ControlNet \u002B transformer 5.5e-4 relative RMS",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-05",
+        "tests": [
+          "Sd3ControlNetRealTests"
+        ]
+      },
+      "notes": "Inpaints: the request\u0027s Image \u002B Mask (white = regenerate) are the condition, with one ControlCondition (the same image) for the scale; generator.Capabilities.SupportsInpaintingControl. 23 joint-attention blocks, extra_conditioning_channels 1. SD3 Medium from an ungated mirror of stabilityai/stable-diffusion-3-medium-diffusers.",
+      "licenseNotice": "Stability AI Community License: free for research and for commercial use while your annual revenue is below 1 million US dollars; above that you need an enterprise licence.",
+      "doc": [
+        {
+          "section": "4",
+          "cells": {
+            "repositories": "alimama-creative/SD3-Controlnet-Inpainting (with stabilityai/stable-diffusion-3-medium-diffusers, ungated mirror v2ray/stable-diffusion-3-medium-diffusers)",
+            "formats": "diffusers folder (SD3ControlNetModel, inpainting) \u002B diffusers (fp16)",
+            "providers": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "sd3.5-large-controlnet-canny",
+      "name": "SD3.5 Large \u002B ControlNet Canny",
+      "kind": "image-generation",
+      "family": "SD3",
+      "architecture": "sd3",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Stability AI",
+        "countryOfOrigin": "GB",
+        "url": "https://stability.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 33433349738,
+          "companions": [
+            "clip-l",
+            "clip-g",
+            "t5xxl",
+            "vae",
+            "controlnet-canny"
+          ],
+          "repository": "city96/stable-diffusion-3.5-large-gguf",
+          "revision": "a2f64f3850d78119dbdae7fb81466fb1e2d8e8bd",
+          "include": [
+            "sd3.5_large-Q8_0.gguf"
+          ],
+          "primary": "sd3.5_large-Q8_0.gguf",
+          "files": [
+            {
+              "path": "sd3.5_large-Q8_0.gguf",
+              "size": 8779212512,
+              "sha256": "11d24423a82716c7c677a6fa4315045b9b95aa37d5c75ee3bb75c25cd0c7fb7f"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "clip-l",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "CLIP-L text encoder",
+          "repository": "adamo1139/stable-diffusion-3.5-large-ungated",
+          "revision": "5d868ffde1c2396697cc1ab7555dc5f64e056a63",
+          "include": [
+            "model_index.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "tokenizer/*"
+          ],
+          "primary": "text_encoder/model.safetensors",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d1e85db2887d95ee9e0f6206771a4c52f9233e2f"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 574,
+              "gitOid": "dbda34b6008657d7be7423051c47abd4c94e263a"
+            },
+            {
+              "path": "text_encoder/model.safetensors",
+              "size": 247323896,
+              "sha256": "71e183d11db0c6b6282a4d9e0abb74125edc8692393e89ed8ee5571005f35cb1"
+            },
+            {
+              "path": "tokenizer/merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 588,
+              "gitOid": "cf0682d6de72c1547f41b4f6d7c59f62deffef94"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 705,
+              "gitOid": "180a4e1be2a7d0b38a44108d6f24f585f35147b1"
+            },
+            {
+              "path": "tokenizer/vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            }
+          ]
+        },
+        {
+          "id": "clip-g",
+          "role": "text-encoder-2",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "CLIP-G text encoder",
+          "repository": "adamo1139/stable-diffusion-3.5-large-ungated",
+          "revision": "5d868ffde1c2396697cc1ab7555dc5f64e056a63",
+          "include": [
+            "model_index.json",
+            "text_encoder_2/config.json",
+            "text_encoder_2/model.safetensors",
+            "tokenizer_2/*"
+          ],
+          "primary": "text_encoder_2/model.safetensors",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d1e85db2887d95ee9e0f6206771a4c52f9233e2f"
+            },
+            {
+              "path": "text_encoder_2/config.json",
+              "size": 570,
+              "gitOid": "35886d089e214b9e35db394d4d3d122a19baf231"
+            },
+            {
+              "path": "text_encoder_2/model.safetensors",
+              "size": 1389382176,
+              "sha256": "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"
+            },
+            {
+              "path": "tokenizer_2/merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_2/special_tokens_map.json",
+              "size": 576,
+              "gitOid": "b3b93aa8e7fd8552501067e63e04e2958298c2b2"
+            },
+            {
+              "path": "tokenizer_2/tokenizer_config.json",
+              "size": 856,
+              "gitOid": "f4299b251265219ef1369503c04d837bd9528f0a"
+            },
+            {
+              "path": "tokenizer_2/vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            }
+          ]
+        },
+        {
+          "id": "t5xxl",
+          "role": "text-encoder-3",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "T5-XXL encoder",
+          "repository": "adamo1139/stable-diffusion-3.5-large-ungated",
+          "revision": "5d868ffde1c2396697cc1ab7555dc5f64e056a63",
+          "include": [
+            "model_index.json",
+            "text_encoder_3/config.json",
+            "text_encoder_3/model-0000?-of-00002.safetensors",
+            "text_encoder_3/model.safetensors.index.json",
+            "tokenizer_3/*"
+          ],
+          "primary": "text_encoder_3/model-00001-of-00002.safetensors",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d1e85db2887d95ee9e0f6206771a4c52f9233e2f"
+            },
+            {
+              "path": "text_encoder_3/config.json",
+              "size": 740,
+              "gitOid": "5f020057278e664f8d4875a172b8266a9707c249"
+            },
+            {
+              "path": "text_encoder_3/model-00001-of-00002.safetensors",
+              "size": 4994582104,
+              "sha256": "4f2751ceeb2a96edd693e539dc5d6bba0b8d3814f49a9b3798403a0cec4b2e3d"
+            },
+            {
+              "path": "text_encoder_3/model-00002-of-00002.safetensors",
+              "size": 4530066248,
+              "sha256": "f63154532130422309532ff56f11945fbea8266c958e3133e8e5aef85c6293c7"
+            },
+            {
+              "path": "text_encoder_3/model.safetensors.index.json",
+              "size": 19885,
+              "gitOid": "c8728bc3dca59d2616a2a594cbac3ddb9eb77d5b"
+            },
+            {
+              "path": "tokenizer_3/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer_3/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer_3/tokenizer.json",
+              "size": 2424035,
+              "gitOid": "6f055030106071d446e559644b285557a82fefd4"
+            },
+            {
+              "path": "tokenizer_3/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "15377e70a0e43e060a98bbc5cb6245664d906e6c"
+            }
+          ]
+        },
+        {
+          "id": "vae",
+          "role": "vae",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "SD3 VAE",
+          "repository": "adamo1139/stable-diffusion-3.5-large-ungated",
+          "revision": "5d868ffde1c2396697cc1ab7555dc5f64e056a63",
+          "include": [
+            "model_index.json",
+            "vae/*"
+          ],
+          "primary": "vae/diffusion_pytorch_model.safetensors",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d1e85db2887d95ee9e0f6206771a4c52f9233e2f"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 809,
+              "gitOid": "059ae000f22d9c502030ead3c3f1db2718ae6f1f"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 167666902,
+              "sha256": "8f53304a79335b55e13ec50f63e5157fee4deb2f30d5fae0654e2b2653c109dc"
+            }
+          ]
+        },
+        {
+          "id": "controlnet-canny",
+          "role": "controlnet",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "SD3.5 Large ControlNet Canny (stabilityai/stable-diffusion-3.5-large-controlnet-canny)",
+          "repository": "stabilityai/stable-diffusion-3.5-large-controlnet-canny",
+          "revision": "71511b9db86ecc71b307cf122dc4f8029ef212ec",
+          "include": [
+            "config.json",
+            "diffusion_pytorch_model.safetensors"
+          ],
+          "primary": "diffusion_pytorch_model.safetensors",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 554,
+              "gitOid": "53cb4c14d423b72bb0500cabaa1f21487c1b36c1"
+            },
+            {
+              "path": "diffusion_pytorch_model.safetensors",
+              "size": 8614110992,
+              "sha256": "5f2608a8af55f223250398e04e3c497aa194ddbcb70049f556194c4a2d333865"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "48.0 dB (CUDA) vs diffusers\u0027 StableDiffusion3ControlNetPipeline on the same files (f32 compute on the Q8_0 GGUF, 1024x1024, 28 steps, guidance 3.5, ControlScale 0.8, the model card\u0027s sample Canny map, same latents); ControlNet \u002B transformer 8.3e-4 relative RMS",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-05",
+        "tests": [
+          "Sd3ControlNetRealTests"
+        ]
+      },
+      "notes": "Takes a control image (a Canny edge map) as given: the model card\u0027s diffusers example rescales it with a custom image processor (x * 127.5 \u002B 0.5 instead of 2x - 1), which the engine does not apply, so results match the plain StableDiffusion3ControlNetPipeline. 19 image-only blocks on the transformer\u0027s patch embedding, pooled text. A ControlScale of 0.8 as recommended; the card suggests 50-60 Euler steps.",
+      "licenseNotice": "Stability AI Community License: free for research and for commercial use while your annual revenue is below 1 million US dollars; above that you need an enterprise licence.",
+      "doc": [
+        {
+          "section": "4",
+          "cells": {
+            "repositories": "stabilityai/stable-diffusion-3.5-large-controlnet-canny (with city96/stable-diffusion-3.5-large-gguf, companions from adamo1139/stable-diffusion-3.5-large-ungated)",
+            "formats": "diffusers folder (SD3ControlNetModel) \u002B GGUF Q8_0 \u002B companions",
+            "providers": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "sd3.5-large-controlnet-depth",
+      "name": "SD3.5 Large \u002B ControlNet Depth",
+      "kind": "image-generation",
+      "family": "SD3",
+      "architecture": "sd3",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Stability AI",
+        "countryOfOrigin": "GB",
+        "url": "https://stability.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 33433349738,
+          "companions": [
+            "clip-l",
+            "clip-g",
+            "t5xxl",
+            "vae",
+            "controlnet-depth"
+          ],
+          "repository": "city96/stable-diffusion-3.5-large-gguf",
+          "revision": "a2f64f3850d78119dbdae7fb81466fb1e2d8e8bd",
+          "include": [
+            "sd3.5_large-Q8_0.gguf"
+          ],
+          "primary": "sd3.5_large-Q8_0.gguf",
+          "files": [
+            {
+              "path": "sd3.5_large-Q8_0.gguf",
+              "size": 8779212512,
+              "sha256": "11d24423a82716c7c677a6fa4315045b9b95aa37d5c75ee3bb75c25cd0c7fb7f"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "clip-l",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "CLIP-L text encoder",
+          "repository": "adamo1139/stable-diffusion-3.5-large-ungated",
+          "revision": "5d868ffde1c2396697cc1ab7555dc5f64e056a63",
+          "include": [
+            "model_index.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "tokenizer/*"
+          ],
+          "primary": "text_encoder/model.safetensors",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d1e85db2887d95ee9e0f6206771a4c52f9233e2f"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 574,
+              "gitOid": "dbda34b6008657d7be7423051c47abd4c94e263a"
+            },
+            {
+              "path": "text_encoder/model.safetensors",
+              "size": 247323896,
+              "sha256": "71e183d11db0c6b6282a4d9e0abb74125edc8692393e89ed8ee5571005f35cb1"
+            },
+            {
+              "path": "tokenizer/merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 588,
+              "gitOid": "cf0682d6de72c1547f41b4f6d7c59f62deffef94"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 705,
+              "gitOid": "180a4e1be2a7d0b38a44108d6f24f585f35147b1"
+            },
+            {
+              "path": "tokenizer/vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            }
+          ]
+        },
+        {
+          "id": "clip-g",
+          "role": "text-encoder-2",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "CLIP-G text encoder",
+          "repository": "adamo1139/stable-diffusion-3.5-large-ungated",
+          "revision": "5d868ffde1c2396697cc1ab7555dc5f64e056a63",
+          "include": [
+            "model_index.json",
+            "text_encoder_2/config.json",
+            "text_encoder_2/model.safetensors",
+            "tokenizer_2/*"
+          ],
+          "primary": "text_encoder_2/model.safetensors",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d1e85db2887d95ee9e0f6206771a4c52f9233e2f"
+            },
+            {
+              "path": "text_encoder_2/config.json",
+              "size": 570,
+              "gitOid": "35886d089e214b9e35db394d4d3d122a19baf231"
+            },
+            {
+              "path": "text_encoder_2/model.safetensors",
+              "size": 1389382176,
+              "sha256": "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"
+            },
+            {
+              "path": "tokenizer_2/merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_2/special_tokens_map.json",
+              "size": 576,
+              "gitOid": "b3b93aa8e7fd8552501067e63e04e2958298c2b2"
+            },
+            {
+              "path": "tokenizer_2/tokenizer_config.json",
+              "size": 856,
+              "gitOid": "f4299b251265219ef1369503c04d837bd9528f0a"
+            },
+            {
+              "path": "tokenizer_2/vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            }
+          ]
+        },
+        {
+          "id": "t5xxl",
+          "role": "text-encoder-3",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "T5-XXL encoder",
+          "repository": "adamo1139/stable-diffusion-3.5-large-ungated",
+          "revision": "5d868ffde1c2396697cc1ab7555dc5f64e056a63",
+          "include": [
+            "model_index.json",
+            "text_encoder_3/config.json",
+            "text_encoder_3/model-0000?-of-00002.safetensors",
+            "text_encoder_3/model.safetensors.index.json",
+            "tokenizer_3/*"
+          ],
+          "primary": "text_encoder_3/model-00001-of-00002.safetensors",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d1e85db2887d95ee9e0f6206771a4c52f9233e2f"
+            },
+            {
+              "path": "text_encoder_3/config.json",
+              "size": 740,
+              "gitOid": "5f020057278e664f8d4875a172b8266a9707c249"
+            },
+            {
+              "path": "text_encoder_3/model-00001-of-00002.safetensors",
+              "size": 4994582104,
+              "sha256": "4f2751ceeb2a96edd693e539dc5d6bba0b8d3814f49a9b3798403a0cec4b2e3d"
+            },
+            {
+              "path": "text_encoder_3/model-00002-of-00002.safetensors",
+              "size": 4530066248,
+              "sha256": "f63154532130422309532ff56f11945fbea8266c958e3133e8e5aef85c6293c7"
+            },
+            {
+              "path": "text_encoder_3/model.safetensors.index.json",
+              "size": 19885,
+              "gitOid": "c8728bc3dca59d2616a2a594cbac3ddb9eb77d5b"
+            },
+            {
+              "path": "tokenizer_3/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer_3/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer_3/tokenizer.json",
+              "size": 2424035,
+              "gitOid": "6f055030106071d446e559644b285557a82fefd4"
+            },
+            {
+              "path": "tokenizer_3/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "15377e70a0e43e060a98bbc5cb6245664d906e6c"
+            }
+          ]
+        },
+        {
+          "id": "vae",
+          "role": "vae",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "SD3 VAE",
+          "repository": "adamo1139/stable-diffusion-3.5-large-ungated",
+          "revision": "5d868ffde1c2396697cc1ab7555dc5f64e056a63",
+          "include": [
+            "model_index.json",
+            "vae/*"
+          ],
+          "primary": "vae/diffusion_pytorch_model.safetensors",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 706,
+              "gitOid": "d1e85db2887d95ee9e0f6206771a4c52f9233e2f"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 809,
+              "gitOid": "059ae000f22d9c502030ead3c3f1db2718ae6f1f"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 167666902,
+              "sha256": "8f53304a79335b55e13ec50f63e5157fee4deb2f30d5fae0654e2b2653c109dc"
+            }
+          ]
+        },
+        {
+          "id": "controlnet-depth",
+          "role": "controlnet",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "SD3.5 Large ControlNet Depth (stabilityai/stable-diffusion-3.5-large-controlnet-depth)",
+          "repository": "stabilityai/stable-diffusion-3.5-large-controlnet-depth",
+          "revision": "6bcad403a0aca0d000b3624f751d0c391303e12f",
+          "include": [
+            "config.json",
+            "diffusion_pytorch_model.safetensors"
+          ],
+          "primary": "diffusion_pytorch_model.safetensors",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 554,
+              "gitOid": "53cb4c14d423b72bb0500cabaa1f21487c1b36c1"
+            },
+            {
+              "path": "diffusion_pytorch_model.safetensors",
+              "size": 8614110992,
+              "sha256": "5cd54d6c670ebc864b459f251573bc0f9cb60f2adf644dbd4df4ffab6879b1a1"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "44.2 dB (CUDA) vs diffusers\u0027 StableDiffusion3ControlNetPipeline on the same files (f32 compute on the Q8_0 GGUF, 1024x1024, 28 steps, guidance 4.5, ControlScale 0.8, the model card\u0027s sample depth map, same latents); ControlNet \u002B transformer 2.5e-4 relative RMS",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-05",
+        "tests": [
+          "Sd3ControlNetRealTests"
+        ]
+      },
+      "notes": "Takes a depth map as the control image, as given (the card makes them with Depth Anything V2 / DepthFM, inverted: near = bright). 19 image-only blocks on the transformer\u0027s patch embedding, pooled text.",
+      "licenseNotice": "Stability AI Community License: free for research and for commercial use while your annual revenue is below 1 million US dollars; above that you need an enterprise licence.",
+      "doc": [
+        {
+          "section": "4",
+          "cells": {
+            "repositories": "stabilityai/stable-diffusion-3.5-large-controlnet-depth (with city96/stable-diffusion-3.5-large-gguf, companions from adamo1139/stable-diffusion-3.5-large-ungated)",
+            "formats": "diffusers folder (SD3ControlNetModel) \u002B GGUF Q8_0 \u002B companions",
+            "providers": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "chroma1-hd",
       "name": "Chroma1-HD",
       "kind": "image-generation",

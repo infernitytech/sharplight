@@ -1510,6 +1510,13 @@ internal sealed partial class GraphLowerer
         // Rows are the leading dimension (matmul [N, K], conv [O, CG, KH, KW]); the rest is one reduction row.
         long rows = w.Shape[0];
         long k = w.Shape.Skip(1).Aggregate(1L, (a, b) => a * b);
+        // The split is computed in host arrays (the f32 source and the hi / lo parts, 4 bytes per value each): weights past an array's
+        // limit keep their f32 kernels, e.g. SD3.5 Large ControlNets' 19 f32 modulation projections merged into one 2.7 GB product (#840).
+        if (rows * k * 4 > Array.MaxLength)
+        {
+            return null;
+        }
+
         byte[] Original()
         {
             if (weight.Kind == ValueKind.Constant)
