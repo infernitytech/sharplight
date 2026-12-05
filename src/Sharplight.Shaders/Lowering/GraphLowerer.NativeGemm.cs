@@ -361,6 +361,16 @@ internal sealed partial class GraphLowerer
             }
         }
 
+        if (NativeFp8BlockScaledTiles)
+        {
+            macros["F8N_BLOCK_SCALED"] = "1";
+            macros["SL_FAMILY_ARCH"] = "1";
+            if (DiagnosticSwitches.Fp8MmaAdd)
+            {
+                macros["F8N_KADD"] = "1";
+            }
+        }
+
         int stages = tileRows == 64 ? 4 : 3;
         var kernel = _compiler.CompileCuda("gemm_fp8_native.cu", dualEpilogue ?? "", "gemm_fp8_native", NativeFp8Threads, stages * (tileRows + columns) * 132,
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
@@ -543,8 +553,21 @@ internal sealed partial class GraphLowerer
     /// the GEMM reads (<see cref="NativeFp8GroupedWeight"/>); segments without such weights compile as before. Turned off per load by
     /// disabling the feature (<c>TaskLoadOptions.BlockScaledFp8</c> = false) or for the process by <c>SHARPLIGHT_FP8_BLOCK_SCALED=0</c>.
     /// </summary>
-    private bool Fp8BlockScaled => (DiagnosticSwitches.Fp8BlockScaled ?? true) && NativeGemmFp8 && NativeFp8TensorCopies && !BatchInvariantGemmForms
+    /// <remarks>
+    /// Batch-invariant serving (<see cref="BatchInvariantFp8"/>, #1507) keeps the mode: <c>gemm_fp8_native.cu</c>'s tiles, which serve its
+    /// decode rows (and every row of a product with a fixed K split), then run the block-scaled MMA too (<see cref="NativeFp8BlockScaledTiles"/>),
+    /// so each output sums its K blocks alike on every tile form of both kernels.
+    /// </remarks>
+    private bool Fp8BlockScaled => (DiagnosticSwitches.Fp8BlockScaled ?? true) && NativeGemmFp8 && NativeFp8TensorCopies
         && _opt.Has(DeviceFeatures.BlockScaledFp8) && HasGroupedFp8Weights;
+
+    /// <summary>
+    /// True when the tiles of <c>gemm_fp8_native.cu</c> run the block-scaled MMA (<c>F8N_BLOCK_SCALED</c>, #1507): under batch-invariant serving
+    /// in the block-scaled mode (<see cref="Fp8BlockScaled"/>), where they must sum each output as the block-scaled tiles of <c>gemm_fp8_tma.cu</c>
+    /// do (the decode rows next to the prompt rows). Elsewhere they keep the promoting form on the same power-of-two scales (decode and prompt
+    /// forms need not agree bit for bit there).
+    /// </summary>
+    private bool NativeFp8BlockScaledTiles => Fp8BlockScaled && BatchInvariantGemmForms;
 
     /// <summary>True when some matmul of the segment reads a weight in the FP8 GEMM's 128-row groups (<see cref="NativeFp8GroupedWeight"/>).</summary>
     private bool HasGroupedFp8Weights => _groupedFp8Weights ??= _seg.Nodes.Any(n => n.Op.Name == "MatMul" && n.Inputs.Length > 1

@@ -325,10 +325,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Keep the slice form's GBK equal to the split launch's (both 64: `GemmBlockK` 64, K % 64 == 0) or KS and so the arithmetic differ.
   Block-scaled FP8 (#1472, `BatchInvariantFp8`, `BatchInvariantGemmForms`): the hand-written FP8 GEMM on quantize_fp8's E4M3 rows from one
   row (`Fp8GemmMinRows` / native min 1, gate / up on its dual form from one row, no fused matvec / skinny GEMM): every tile form of
-  `gemm_fp8_native.cu` and the plain (not block-scaled) 128-row tiles of `gemm_fp8_tma.cu` sum a K block's MMAs into a fresh accumulator,
-  then one fma by the two scales, so tile height / width, tensor copies, dual and multi-output agree bit for bit. Off under the option:
-  `gemm_fp8_decode.cu` (K split across warps), the generated gemm_fp8 + split-K, stream-K (`NativeFp8StreamK`), the block-scaled UE8M0
-  mode (`Fp8BlockScaled`: weights keep f32 scales, as on devices without it; the 256-row tile needs it), the E4M3 output store of the dual
+  `gemm_fp8_native.cu` and the tiles of `gemm_fp8_tma.cu` sum an output alike, so tile height / width, tensor copies, dual and multi-output
+  agree bit for bit: in the block-scaled UE8M0 mode (`Fp8BlockScaled`, kept under the option since #1507) every block-scaled MMA into one
+  running accumulator, then the weight rows' mantissa factors (#1339) after the K loop (`gemm_fp8_native.cu` `F8N_BLOCK_SCALED` via
+  `NativeFp8BlockScaledTiles`, only under the option; `gemm_fp8_tma.cu`'s 128- and 256-row `F8N_WIDE` tiles; `BatchInvariantFp8BlockScaledTests`),
+  without it (plain mode) a K block's MMAs into a fresh accumulator, then one fma by the two scales. Off under the option:
+  `gemm_fp8_decode.cu` (K split across warps), the generated gemm_fp8 + split-K, stream-K (`NativeFp8StreamK`), the E4M3 output store of the dual
   pair (`Fp8StoreMinRows`), the residual add in the prompt tiles' store (#1149 `UseResidualFp8Gemm`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
   (`GemmOutputBf16MinRows` with storeMin > 1, `DeltaOutputBf16MinRows`, `PlanConvValueBf16`). FP8 weights the native GEMM does not take
   decode on gemm_cm2 (`BatchInvariantMatMul`).
@@ -337,7 +339,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   row count: up to `BatchInvariantFp8SplitLaunchMaxRows` (16) rows `gemm_fp8_native.cu`'s split launch (`F8N_KS`; the tile's last block
   adds the partials in slice order, arrival counters from `SplitArrivals`), above that every tile form with `F8N_SLICES` (fresh
   accumulators per slice, `__fadd_rn` into a running total): bit-identical (`BatchInvariantFp8SplitTests`). Split launches above 16 rows
-  and splits sized per product alone made steps slower (benchmarks/1508.md). Split products skip `gemm_fp8_tma.cu` (no slice form yet).
+  and splits sized per product alone made steps slower (benchmarks/1508.md). Split products skip `gemm_fp8_tma.cu` (no slice form yet). Block-scaled split products: each slice from a fresh accumulator, the factors on the total (`F8N_KS`: in the fix-up).
   The row norm's `ReductionLanes` forms add squares with an explicit `fma` (`RowNormKernelSource.SquareSum`): NVRTC contracted
   `s += v * v` differently in the 1024- and 256-thread kernels (`fma(v0, v0, v1 * v1)` vs `fma(v1, v1, v0 * v0)`), last-bit apart — any
   sum that must agree across kernel variants needs explicit fma, not source-level equality.
