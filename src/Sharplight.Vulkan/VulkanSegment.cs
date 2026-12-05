@@ -77,6 +77,13 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     private const int MaxLaunchesPerCommandBuffer = 32768;
     private readonly CompileOptions _options;
     private readonly VkFence _fence;
+
+    /// <summary>
+    /// The command buffer of the last <see cref="TryCopyInputFrom"/> copy, submitted without waiting (#1496), and the fence it signals; freed by
+    /// <see cref="ReleaseInputCopy"/>. The fence is created by the first copy.
+    /// </summary>
+    private VkCommandBuffer _inputCopyCb;
+    private VkFence _inputCopyFence;
     /// <summary>This segment's own command pool (pools are externally synchronized; segments of different models run on different threads).</summary>
     private readonly VkCommandPool _pool;
     /// <summary>Command pool on the device's transfer queue family (null handle without one), for the download command buffers.</summary>
@@ -565,6 +572,23 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
 
     private void FreeCb(VkCommandBuffer cb) => _dev.Api.vkFreeCommandBuffers(_pool, 1, &cb);
 
+    /// <summary>
+    /// Waits for the last <see cref="TryCopyInputFrom"/> copy, if one is still held, and frees its command buffer. Called before the next copy,
+    /// before the host writes this segment's upload staging (<see cref="SetInput"/>) and at disposal.
+    /// </summary>
+    private void ReleaseInputCopy()
+    {
+        if (_inputCopyCb == VkCommandBuffer.Null)
+        {
+            return;
+        }
+
+        var fence = _inputCopyFence;
+        _dev.CheckDevice(_dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue));
+        FreeCb(_inputCopyCb);
+        _inputCopyCb = VkCommandBuffer.Null;
+    }
+
     /// <summary>Frees the transfer-queue download of recording <paramref name="key"/>, if it has one.</summary>
     private void FreeDownload(string key)
     {
@@ -985,6 +1009,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
 
         _dev.ThrowIfDisposed();
         WaitForCompletion();
+        ReleaseInputCopy();
         if (_sparse is { } sparse && value == sparse.Ids)
         {
             data = _sparseSelection!.Remap(data);
@@ -1033,9 +1058,16 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
     /// <inheritdoc />
     /// <remarks>
     /// One <c>vkCmdCopyBuffer</c> from the producer's device output buffer into this segment's upload staging of the input, submitted after
-    /// both segments' pending work and waited for. The input takes the bytes where <see cref="SetInput"/> would have written them: the
-    /// recorded command buffers upload the staging memory at the start of each execution, so they stay as recorded (#1425). That still
-    /// saves the host round trip (the producer's download, two CPU copies of the bytes).
+    /// both segments' pending work. The input takes the bytes where <see cref="SetInput"/> would have written them: the recorded command
+    /// buffers upload the staging memory at the start of each execution, so they stay as recorded (#1425). That still saves the host round
+    /// trip (the producer's download, two CPU copies of the bytes). Where the upload memory is device-local (resizable BAR) the staging is
+    /// video memory, so the bytes never cross the bus; a copy straight into the input's device buffer was no faster (#1496).
+    /// <para>
+    /// The copy is not waited for (#1496: a 4 KB copy waited for took 0.6-0.8 ms on the RTX 4090, ~0.2 ms of a 42 MB one were the copy):
+    /// both segments submit to the device's one queue, and the copy's barriers order it after the work submitted before it and before every
+    /// command submitted after it, so the producer's next execution cannot overwrite the rows first and this segment's next execution reads
+    /// them. The host waits for it (<see cref="ReleaseInputCopy"/>) before it writes this segment's staging itself or copies again.
+    /// </para>
     /// </remarks>
     public bool TryCopyInputFrom(Value input, long inputByteOffset, ICompiledSegment producer, Value output, long outputByteOffset, long bytes)
     {
@@ -1064,19 +1096,45 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         }
 
         var to = Staging(r.Buffer);
-        _dev.Immediate(cb =>
+        ReleaseInputCopy();
+        var cb = AllocCb();
+        var begin = new VkCommandBufferBeginInfo { flags = VkCommandBufferUsageFlags.OneTimeSubmit };
+        _dev.CheckDevice(_dev.Api.vkBeginCommandBuffer(cb, &begin));
+        Barrier(cb, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferRead | VkAccessFlags.TransferWrite);
+        var region = new VkBufferCopy
         {
-            Barrier(cb, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferRead | VkAccessFlags.TransferWrite);
-            var region = new VkBufferCopy
-            {
-                srcOffset = from.Offset + (ulong)(o.ByteOffset + outputByteOffset),
-                dstOffset = to.Offset + (ulong)(r.ByteOffset + inputByteOffset),
-                size = (ulong)bytes,
-            };
-            _dev.Api.vkCmdCopyBuffer(cb, from.Buffer, to.Buffer, 1, &region);
-            Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.AllCommands | VkPipelineStageFlags.Host,
-                VkAccessFlags.MemoryRead | VkAccessFlags.HostRead | VkAccessFlags.HostWrite);
-        });
+            srcOffset = from.Offset + (ulong)(o.ByteOffset + outputByteOffset),
+            dstOffset = to.Offset + (ulong)(r.ByteOffset + inputByteOffset),
+            size = (ulong)bytes,
+        };
+        _dev.Api.vkCmdCopyBuffer(cb, from.Buffer, to.Buffer, 1, &region);
+        Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.AllCommands | VkPipelineStageFlags.Host,
+            VkAccessFlags.MemoryRead | VkAccessFlags.HostRead | VkAccessFlags.HostWrite);
+
+        _dev.CheckDevice(_dev.Api.vkEndCommandBuffer(cb));
+        var fence = _inputCopyFence;
+        if (fence == VkFence.Null)
+        {
+            var fci = new VkFenceCreateInfo();
+            _dev.CheckDevice(_dev.Api.vkCreateFence(&fci, null, &fence));
+            _inputCopyFence = fence;
+        }
+        else
+        {
+            _dev.CheckDevice(_dev.Api.vkResetFences(1, &fence));
+        }
+
+        try
+        {
+            _dev.Submit(cb, fence);
+        }
+        catch
+        {
+            FreeCb(cb);
+            throw;
+        }
+
+        _inputCopyCb = cb;
         return true;
     }
 
@@ -1958,6 +2016,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         if (!_dev.IsDisposed)
         {
             WaitForCompletion();
+            ReleaseInputCopy();
         }
 
         if (_inputStatistics is not null)
@@ -2066,6 +2125,11 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
 
         _staging.Clear();
         _dev.Api.vkDestroyFence(_fence, null);
+        if (_inputCopyFence != VkFence.Null)
+        {
+            _dev.Api.vkDestroyFence(_inputCopyFence, null);
+        }
+
         _dev.Api.vkDestroyQueryPool(_stepPool, null);
         _dev.Api.vkDestroyCommandPool(_pool, null);
         if (_transferPool != VkCommandPool.Null)
