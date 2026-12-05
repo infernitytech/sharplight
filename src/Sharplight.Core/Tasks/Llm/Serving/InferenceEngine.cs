@@ -2462,7 +2462,16 @@ public sealed class InferenceEngine : IDisposable
         // decode-only step starved Qwen3.8-27B's prompts to 16 rows per step: 0.2-0.37x the default throughput, TTFT up to 83 s).
         double generation = _paceRequests > 0 ? _paceGenerated / _paceRequests : prefilling > 0 ? (double)maxTokens / prefilling : 0;
         int pace = generation > 0 ? (int)Math.Min(int.MaxValue / 2, Math.Ceiling(waiting / Math.Max(1, generation / LatencyPromptPaceDivisor))) : 0;
-        int floor = Math.Min(tokens, decodeRows + Math.Max(Math.Max(LatencyFloorPromptRows, 2 * _minPromptRun), pace));
+        int granule = Math.Max(1, _opt.BatchTokensGranule);
+        int minimum = Math.Max(LatencyFloorPromptRows, 2 * _minPromptRun);
+        int floor = decodeRows + Math.Max(minimum, pace);
+        if (pace > minimum && floor > granule)
+        {
+            // Whole token tiles: the rows of a started tile cost little more than the tile.
+            floor = (int)Math.Min(int.MaxValue / 2, ((long)floor + granule - 1) / granule * granule);
+        }
+
+        floor = Math.Min(tokens, floor);
         int lo = floor, hi = tokens;
         while (lo < hi)
         {
@@ -2478,7 +2487,6 @@ public sealed class InferenceEngine : IDisposable
         }
 
         // Whole token tiles where the bound spans one: a prompt-sized GEMM pays for the tile it starts.
-        int granule = Math.Max(1, _opt.BatchTokensGranule);
         if (lo >= granule)
         {
             lo = Math.Max(floor, lo / granule * granule);
