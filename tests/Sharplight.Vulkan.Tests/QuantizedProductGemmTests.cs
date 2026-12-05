@@ -14,7 +14,8 @@ namespace Sharplight.Vulkan.Tests;
 /// <c>gemm_mmq</c>, which Q8_0 otherwise takes only for large products), its q8_1 rows are the codes themselves (<c>x→int8 q8</c>), and on
 /// CUDA the hand-written int8 MMA GEMM applies the group after the product in its store (scales, output quantize / dequantize, bias,
 /// GELU, residual). Every case matches the CPU oracle. #1702: the kernel making the codes (with a LayerNorm before them, in its row
-/// kernel) writes their q8_1 rows in the integer form for the int8 GEMM steps, so those launch no quantization of their own.
+/// kernel) writes their q8_1 rows in the integer form for the int8 GEMM steps, so those launch no quantization of their own. #1715: an
+/// encoder attention's output codes come from <c>fe</c>'s epilogue (<c>O_Q8</c>), so no Div·Round·Clip launch runs at those steps.
 /// </summary>
 public sealed class QuantizedProductGemmTests
 {
@@ -453,5 +454,124 @@ public sealed class QuantizedProductGemmTests
         }
 
         Assert.Contains(Launched(4), n => n.Contains("x→int8 q8", StringComparison.Ordinal));
+    }
+
+    private const int AttentionHeads = 4;
+    private const int AttentionHeadSize = 64;
+    private const int AttentionHidden = AttentionHeads * AttentionHeadSize;
+    private const int AttentionTokens = 197;
+
+    /// <summary>
+    /// A QDQ encoder's attention and o projection (#1715): x [T, 3 · 256] → q, k, v slices → 4 heads of 64 → bidirectional attention →
+    /// [T, 256] → QDQ → MatMul (int8 codes × row scales) → + bias, for up to <paramref name="batch"/> sequences of <paramref name="tokens"/>
+    /// rows (one sequence of T rows for 1).
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqAttentionLayer(int batch, int tokens)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", tokens == 1 ? TG.T : TG.T * tokens, 3 * AttentionHidden);
+        Value Part(int i) => b.Reshape(b.Slice(x, -1, i * AttentionHidden, AttentionHidden), 0, AttentionHeads, AttentionHeadSize);
+        var attributes = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(AttentionHeadSize)) };
+        if (batch > 1 && tokens > 1)
+        {
+            attributes.Add((BatchedAttention.RowsAttribute, (long)tokens));
+            attributes.Add((BatchedAttention.KeysAttribute, (long)tokens));
+        }
+
+        var a = b.Reshape(b.Emit1("Attention", [Part(0), Part(1), Part(2)], Attributes.From([.. attributes])), 0, AttentionHidden);
+        var scale = b.Constant("qa", DataType.F32, new Shape([1]), BitConverter.GetBytes(InputScale));
+        var codes = b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", a, scale)])], Attributes.From(("min", -128f), ("max", 127f)));
+        var weightCodes = Rnd.F((long)AttentionHidden * AttentionHidden, 1715, 127f);
+        var weights = new float[weightCodes.Length];
+        for (int r = 0; r < AttentionHidden; r++)
+        {
+            float rowScale = 0.0005f * (1 + r % 7);
+            for (int c = 0; c < AttentionHidden; c++)
+            {
+                weights[r * AttentionHidden + c] = MathF.Round(weightCodes[r * AttentionHidden + c]) * rowScale;
+            }
+        }
+
+        var y = b.Add(b.MatMul(b.Mul(codes, scale), tg.WF("wo", weights, AttentionHidden, AttentionHidden)), tg.Const("bo", Rnd.F(AttentionHidden, 7, 0.5f), AttentionHidden));
+        b.Output("y", y);
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    /// <summary>
+    /// The lowering (SPIR-V with int8 matrices and the MMA fragment layout, fast matrix precision): at the int8 GEMMs' steps the attention
+    /// runs its <c>O_Q8</c> launch (codes only) and neither its f32 launch, the codes' group nor a quantization of the GEMM's own.
+    /// </summary>
+    [Fact]
+    public void AttentionWritesTheInt8GemmsCodes()
+    {
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.AttentionQ8Output && Sharplight.Shaders.DiagnosticSwitches.IntegerQ8Copy,
+            "SHARPLIGHT_ATTN_Q8_OUT=0 or SHARPLIGHT_INTEGER_Q8_COPY=0");
+        var (g, x) = QdqAttentionLayer(8, AttentionTokens);
+        Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
+        var segment = new GraphSegment { Graph = g, Index = 0, Nodes = g.Nodes, Inputs = [x], Outputs = [g.Outputs["y"]], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+        {
+            Target = ShaderTarget.SpirV,
+            Features = new HashSet<string>
+            {
+                DeviceFeatures.MatrixF16, DeviceFeatures.MatrixInt8, DeviceFeatures.MatrixMmaLayout, DeviceFeatures.Float16, DeviceFeatures.SubgroupOps,
+                DeviceFeatures.IntDot,
+            },
+            MaxSharedMemory = 49152,
+            ComputeUnits = 128,
+            SubgroupSize = 32,
+            Compile = new CompileOptions { MaxTokens = 8, MatrixPrecision = MatrixPrecision.Fast },
+        });
+
+        List<string> Launched(long batch)
+        {
+            var bindings = new Bindings(new Dictionary<string, long> { ["T"] = batch, [WellKnown.RowInvariantStepSymbol] = 0 });
+            return [.. program.Launches.Where(l => l.Select(bindings) is not null).Select(l => l.Name)];
+        }
+
+        var names = Launched(8);
+        string all = string.Join("; ", names);
+        Assert.True(names.Count(n => n.StartsWith("attention ", StringComparison.Ordinal)) == 1, all);
+        Assert.Contains(names, n => n.Contains("→int8 q8", StringComparison.Ordinal) && n.StartsWith("attention ", StringComparison.Ordinal));
+        Assert.Contains(names, n => n.Contains("mmq", StringComparison.Ordinal));
+        Assert.DoesNotContain(names, n => n.Contains("fused[Div,Round,Clip]", StringComparison.Ordinal) || n.Contains("quantize_q8_1", StringComparison.Ordinal)
+                                          || n.Contains("x→int8 q8", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The layer on the device under test (fast matrix precision) against the CPU's f32 oracle: images at batch 1 and 8, one sequence of 5
+    /// rows (matvecs: the codes' group runs) and of 120 rows. A code may move by one where the GPU's attention output lands on
+    /// the other side of a rounding boundary than the CPU's (one step of the input scale times a weight). The launches show whether the
+    /// attention wrote the codes.
+    /// </summary>
+    [Theory]
+    [InlineData(1, AttentionTokens)]
+    [InlineData(8, AttentionTokens)]
+    [InlineData(5, 1)]
+    [InlineData(120, 1)]
+    public void AttentionCodesMatchCpu(int batch, int tokens)
+    {
+        Gpu.Require();
+        var (g, x) = QdqAttentionLayer(batch, tokens);
+        ICompiledSegment? segment = null;
+        Diff.Check("Attention.qdq-int8", g, [new Step(batch, 0, (x, Rnd.F((long)batch * tokens * 3 * AttentionHidden, 1715, 2f)))], atol: 3e-2, rtol: 1e-2,
+            maxTokens: batch, precision: MatrixPrecision.Fast, what: $"b={batch} tokens={tokens}", inspect: m =>
+            {
+                segment = m.Segments[0];
+                ConvChannelsLastTests.SetProfile(segment);
+            });
+        var features = Gpu.Device!.Info.Features;
+        bool int8Matrices = features.Contains(DeviceFeatures.MatrixInt8) || features.Contains(DeviceFeatures.NativeGemmInt8);
+        if (Sharplight.Shaders.DiagnosticSwitches.AttentionQ8Output && Sharplight.Shaders.DiagnosticSwitches.IntegerQ8Copy && int8Matrices
+            && features.Contains(DeviceFeatures.MatrixF16) && segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } names)
+        {
+            string all = string.Join("; ", names);
+            TestContext.Current.SendDiagnosticMessage(all);
+            bool written = names.Any(n => n.Contains("→int8 q8", StringComparison.Ordinal) && n.StartsWith("attention ", StringComparison.Ordinal));
+            Assert.True(written || batch * tokens < 8 * AttentionTokens, all);
+            Assert.False(written && batch * tokens <= 8, all);
+            Assert.True(names.Any(n => n.Contains("fused[Div,Round,Clip]", StringComparison.Ordinal)) == !written, all);
+        }
     }
 }

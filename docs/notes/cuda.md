@@ -125,6 +125,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   = 2 blocks per SM = 340 slots on 170 SMs = two waves). The dense 17-64-row tiles (`NativeFp4DecodeTile`) therefore pick the deepest ring
   (2-4 stages) with the fewest waves from the SM count and shared memory; sweeps: `bench/results/s1237/harness` (planar weights, q / k / v,
   a ring past L2). Rows past T are not copied: a clamped last row read by every block is an L2 hot spot.
+- Dense int8 MMA GEMM token tiles (`gemm_mmq_native`, #1718, benchmarks/1718.md): short blocks (K ≤ 1024: encoders) cost mostly a fixed
+  part, so the K split hardly helps them; `NativeMmqTileRows` weighs 64 vs 128-row tiles there with `NativeMmqTileCost` (waves x (fixed +
+  K steps + split)), which takes 64 rows where the 128-row grid is under a wave (ViT / DINOv2 QDQ at batch 1). Longer K keeps 128 above
+  64 rows. One tile function per launch feeds both the variant pick and `NativeMmqSplitOf`, so the split follows the chosen height.
 - Q4Z_G128 MoE experts (#1447, benchmarks/1447.md) run `gemm_moe_native.cu` with `NM_FMT` 62 (4-byte `cp.async` copies of the raw
   68-byte blocks, d / z words in a two-slot per-group ring, so `NM_STAGES` ≤ 4). Tile choice differs from MXFP4R (`Q4zMoe`): no
   skinny GEMM below 1 item per expert, 128 weight rows per tile, and 64-row tiles instead of 128 above the decode tiles — the 128 x 256 dual tile takes 255

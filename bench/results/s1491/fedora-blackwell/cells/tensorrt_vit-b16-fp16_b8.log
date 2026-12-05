@@ -1,0 +1,5 @@
+<repo>/bench/s1491/trt_cell.py:92: DeprecationWarning: Use Deprecated in TensorRT 10.12. Superseded by strong typing. instead.
+  layer.precision = trt.float32
+<repo>/bench/s1491/trt_cell.py:94: DeprecationWarning: Use Deprecated in TensorRT 10.12. Superseded by strong typing. instead.
+  layer.set_output_type(k, trt.float32)
+RESULT {"engine": "tensorrt", "model": "vit-b16", "precision": "fp16", "batch": 8, "trtVersion": "10.16.1.11", "stage": "ok", "fp32Layers": 125, "buildS": 12.93, "engineMB": 169.0, "cosMin": 0.999987, "top1": 1.0, "gateOk": true, "gateNote": "", "warmupRuns": 1209, "runs": 200, "medMs": 1.6728, "p90Ms": 1.6766, "minMs": 1.6648, "imagesPerS": 4782.4}

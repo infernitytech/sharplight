@@ -1,0 +1,14 @@
+# #1491 vision transformer matrix: one line per ONNX file (tab-separated). Hub rows are downloaded by prepare.py at `revision` and
+# checked against `sha256`; repo `local` rows are made by prepare.py (static int8 QDQ of the fp32 file, calibrated on 100 Imagenette
+# val images; their sha256 is what prepare.py produced on fedora-blackwell with onnxruntime 1.32.0 and is only reported, not enforced).
+# Xenova/vit-base-patch16-224 is the transformers.js export of google/vit-base-patch16-224 (rev 3f49326eb077187dfe1c2a2bb15fbd74e6ab91e3);
+# onnx-community/dinov2-large the export of facebook/dinov2-large (rev 47b73eefe95e8d44ec3623f8890bd894b6ea2d6c). Both have a dynamic batch.
+model	precision	repo	revision	path	sha256	size	title
+vit-b16	fp32	Xenova/vit-base-patch16-224	66fef688e8dbe77dd9d5aa256353f9ad8b0ef799	onnx/model.onnx	4bafe23c7e2650856449a792eafcc1d3bab4a2f41bcf58c9f3eac99d98719fcc	224	ViT-B/16 (google/vit-base-patch16-224)
+vit-b16	fp16	Xenova/vit-base-patch16-224	66fef688e8dbe77dd9d5aa256353f9ad8b0ef799	onnx/model_fp16.onnx	cc785e5b1c4d2bbd38354a74eabd0dbe1c1a57d92aeaea3ecf9d2b9ab7ddf18a	224	ViT-B/16 (google/vit-base-patch16-224)
+vit-b16	int8-qdq	local	-	qdq/vit-b16-int8-qdq.onnx	7967e653408ffcf19d04af6901575107b70a6594e0a2a8c187836e5b7420bb3e	224	ViT-B/16 (google/vit-base-patch16-224)
+vit-b16	int8-dyn	Xenova/vit-base-patch16-224	66fef688e8dbe77dd9d5aa256353f9ad8b0ef799	onnx/model_quantized.onnx	fe13a717a54c0f6ef1a966e0dd67a82e532e0898018fc50f7c37d437c225074a	224	ViT-B/16 (google/vit-base-patch16-224)
+dinov2-l14	fp32	onnx-community/dinov2-large	4b3550c593d51ac1a870d48d411f35eff4eaf353	onnx/model.onnx	305351060a1939d944e2dbe97dd64e4937ce5a220dce254e4cd74c7e4777d6ac	224	DINOv2 ViT-L/14 (facebook/dinov2-large)
+dinov2-l14	fp16	onnx-community/dinov2-large	4b3550c593d51ac1a870d48d411f35eff4eaf353	onnx/model_fp16.onnx	b7c36be6c4deee062b08aff382af209da683317d72da61f8b8f0484712855ca7	224	DINOv2 ViT-L/14 (facebook/dinov2-large)
+dinov2-l14	int8-qdq	local	-	qdq/dinov2-l14-int8-qdq.onnx	b72900209905ef9ceeff2fe9d481266309a0046de4bc102bdf45dadf7d8a991c	224	DINOv2 ViT-L/14 (facebook/dinov2-large)
+dinov2-l14	int8-dyn	onnx-community/dinov2-large	4b3550c593d51ac1a870d48d411f35eff4eaf353	onnx/model_int8.onnx	148c5b2d1b4c4313641561be3e32697a501b4ff760784076ca78344488b534eb	224	DINOv2 ViT-L/14 (facebook/dinov2-large)

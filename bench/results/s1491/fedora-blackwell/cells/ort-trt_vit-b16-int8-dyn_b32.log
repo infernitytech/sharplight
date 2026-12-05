@@ -1,0 +1,559 @@
+[0;93m2026-12-05 13:03:52.257991352 [W:onnxruntime:Default, onnxruntime_pybind_state.cc:824 operator()] No registered plugin EP device found for 'CUDAExecutionProvider' with device_id=0[m
+[1;31m2026-12-05 13:03:52.459280110 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 1 [DynamicQuantizeLinear -> "pixel_values_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459704081 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values"
+output: "pixel_values_quantized"
+output: "pixel_values_scale"
+output: "pixel_values_zero_point"
+name: "pixel_values_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:52.459711756 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459714821 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459717035 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 4 [ConvInteger -> "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459731001 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values_quantized"
+input: "vit.embeddings.patch_embeddings.projection.weight_quantized"
+input: "pixel_values_zero_point"
+input: "vit.embeddings.patch_embeddings.projection.weight_zero_point"
+output: "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"
+name: "/vit/embeddings/patch_embeddings/projection/Conv_quant"
+op_type: "ConvInteger"
+attribute {
+  name: "pads"
+  ints: 0
+  ints: 0
+  ints: 0
+  ints: 0
+  type: INTS
+}
+attribute {
+  name: "strides"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "kernel_shape"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "group"
+  i: 1
+  type: INT
+}
+attribute {
+  name: "dilations"
+  ints: 1
+  ints: 1
+  type: INTS
+}
+attribute {
+  name: "auto_pad"
+  s: "NOTSET"
+  type: STRING
+}
+[m
+[1;31m2026-12-05 13:03:52.459733456 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459735400 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1051 In function checkConvInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459737313 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 30 [DynamicQuantizeLinear -> "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459741421 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_scale"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+name: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:52.459743294 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459745018 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459746841 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 34 [MatMulInteger -> "/vit/encoder/layer.0/attention/attention/query/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459760657 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1521_quantized"
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1521_zero_point"
+output: "/vit/encoder/layer.0/attention/attention/query/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/attention/attention/query/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:52.459765786 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459767720 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459769463 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 35 [MatMulInteger -> "/vit/encoder/layer.0/attention/attention/key/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459772449 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1522_quantized"
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1522_zero_point"
+output: "/vit/encoder/layer.0/attention/attention/key/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/attention/attention/key/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:52.459774172 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459775905 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459777618 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 36 [MatMulInteger -> "/vit/encoder/layer.0/attention/attention/value/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459780764 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1525_quantized"
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1525_zero_point"
+output: "/vit/encoder/layer.0/attention/attention/value/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/attention/attention/value/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:52.459782598 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459784471 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459786295 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 58 [DynamicQuantizeLinear -> "/vit/encoder/layer.0/attention/attention/Reshape_3_output_0_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459789661 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/attention/attention/Reshape_3_output_0"
+output: "/vit/encoder/layer.0/attention/attention/Reshape_3_output_0_quantized"
+output: "/vit/encoder/layer.0/attention/attention/Reshape_3_output_0_scale"
+output: "/vit/encoder/layer.0/attention/attention/Reshape_3_output_0_zero_point"
+name: "/vit/encoder/layer.0/attention/attention/Reshape_3_output_0_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:52.459792456 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459794790 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459796564 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 60 [MatMulInteger -> "/vit/encoder/layer.0/attention/output/dense/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459799780 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/attention/attention/Reshape_3_output_0_quantized"
+input: "onnx::MatMul_1531_quantized"
+input: "/vit/encoder/layer.0/attention/attention/Reshape_3_output_0_zero_point"
+input: "onnx::MatMul_1531_zero_point"
+output: "/vit/encoder/layer.0/attention/output/dense/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/attention/output/dense/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:52.459801473 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459803196 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459804909 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 74 [DynamicQuantizeLinear -> "/vit/encoder/layer.0/layernorm_after/Add_1_output_0_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459807895 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_after/Add_1_output_0"
+output: "/vit/encoder/layer.0/layernorm_after/Add_1_output_0_quantized"
+output: "/vit/encoder/layer.0/layernorm_after/Add_1_output_0_scale"
+output: "/vit/encoder/layer.0/layernorm_after/Add_1_output_0_zero_point"
+name: "/vit/encoder/layer.0/layernorm_after/Add_1_output_0_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:52.459809558 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459811271 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459812964 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 76 [MatMulInteger -> "/vit/encoder/layer.0/intermediate/dense/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459815960 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_after/Add_1_output_0_quantized"
+input: "onnx::MatMul_1532_quantized"
+input: "/vit/encoder/layer.0/layernorm_after/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1532_zero_point"
+output: "/vit/encoder/layer.0/intermediate/dense/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/intermediate/dense/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:52.459818274 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459820378 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459822111 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 85 [DynamicQuantizeLinear -> "/vit/encoder/layer.0/intermediate/intermediate_act_fn/Mul_1_output_0_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459825438 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/intermediate/intermediate_act_fn/Mul_1_output_0"
+output: "/vit/encoder/layer.0/intermediate/intermediate_act_fn/Mul_1_output_0_quantized"
+output: "/vit/encoder/layer.0/intermediate/intermediate_act_fn/Mul_1_output_0_scale"
+output: "/vit/encoder/layer.0/intermediate/intermediate_act_fn/Mul_1_output_0_zero_point"
+name: "/vit/encoder/layer.0/intermediate/intermediate_act_fn/Mul_1_output_0_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:52.459827381 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459829094 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459830798 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 87 [MatMulInteger -> "/vit/encoder/layer.0/output/dense/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459833984 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/intermediate/intermediate_act_fn/Mul_1_output_0_quantized"
+input: "onnx::MatMul_1533_quantized"
+input: "/vit/encoder/layer.0/intermediate/intermediate_act_fn/Mul_1_output_0_zero_point"
+input: "onnx::MatMul_1533_zero_point"
+output: "/vit/encoder/layer.0/output/dense/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/output/dense/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:52.459835667 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459837390 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459839103 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 101 [DynamicQuantizeLinear -> "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459841988 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0"
+output: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_quantized"
+output: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_scale"
+output: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_zero_point"
+name: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:52.459843662 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459845986 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459848100 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 105 [MatMulInteger -> "/vit/encoder/layer.1/attention/attention/query/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459850975 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1534_quantized"
+input: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1534_zero_point"
+output: "/vit/encoder/layer.1/attention/attention/query/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.1/attention/attention/query/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:52.459852658 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459854392 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459856075 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 106 [MatMulInteger -> "/vit/encoder/layer.1/attention/attention/key/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459858910 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1535_quantized"
+input: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1535_zero_point"
+output: "/vit/encoder/layer.1/attention/attention/key/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.1/attention/attention/key/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:52.459860583 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:52.459862316 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:52.459864010 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:138: While parsing node number 107 [MatMulInteger -> "/vit/encoder/layer.1/attention/attention/value/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:52.459866715 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:52   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1538_quantized"
+input: "/vit/encoder/layer.1/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1538_zero_point"
+output: "/vit/encoder/layer.1/attention/attention/value/
+... [9839736 bytes cut] ...
+on/Conv_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:56.633171136 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values_quantized"
+input: "vit.embeddings.patch_embeddings.projection.weight_quantized"
+input: "pixel_values_zero_point"
+input: "vit.embeddings.patch_embeddings.projection.weight_zero_point"
+output: "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"
+name: "/vit/embeddings/patch_embeddings/projection/Conv_quant"
+op_type: "ConvInteger"
+attribute {
+  name: "auto_pad"
+  s: "NOTSET"
+  type: STRING
+}
+attribute {
+  name: "dilations"
+  ints: 1
+  ints: 1
+  type: INTS
+}
+attribute {
+  name: "group"
+  i: 1
+  type: INT
+}
+attribute {
+  name: "kernel_shape"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "strides"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "pads"
+  ints: 0
+  ints: 0
+  ints: 0
+  ints: 0
+  type: INTS
+}
+[m
+[1;31m2026-12-05 13:03:56.633173209 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.633175073 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1051 In function checkConvInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:56.633176916 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 30 [DynamicQuantizeLinear -> "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"]:[m
+[1;31m2026-12-05 13:03:56.633180493 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_scale"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+name: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:56.633182337 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.633184080 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:56.633190632 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 34 [MatMulInteger -> "/vit/encoder/layer.0/attention/attention/query/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:56.633198396 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1521_quantized"
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1521_zero_point"
+output: "/vit/encoder/layer.0/attention/attention/query/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/attention/attention/query/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:56.633200250 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.633202013 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:56.633203777 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 35 [MatMulInteger -> "/vit/encoder/layer.0/attention/attention/key/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:56.633206732 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1522_quantized"
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1522_zero_point"
+output: "/vit/encoder/layer.0/attention/attention/key/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/attention/attention/key/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:56.633208445 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.633210158 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:56.634911252 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 1 [DynamicQuantizeLinear -> "pixel_values_quantized"]:[m
+[1;31m2026-12-05 13:03:56.634938843 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values"
+output: "pixel_values_quantized"
+output: "pixel_values_scale"
+output: "pixel_values_zero_point"
+name: "pixel_values_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:56.634941238 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.634943552 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:56.634945456 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 4 [ConvInteger -> "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:56.634954893 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values_quantized"
+input: "vit.embeddings.patch_embeddings.projection.weight_quantized"
+input: "pixel_values_zero_point"
+input: "vit.embeddings.patch_embeddings.projection.weight_zero_point"
+output: "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"
+name: "/vit/embeddings/patch_embeddings/projection/Conv_quant"
+op_type: "ConvInteger"
+attribute {
+  name: "pads"
+  ints: 0
+  ints: 0
+  ints: 0
+  ints: 0
+  type: INTS
+}
+attribute {
+  name: "strides"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "kernel_shape"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "group"
+  i: 1
+  type: INT
+}
+attribute {
+  name: "dilations"
+  ints: 1
+  ints: 1
+  type: INTS
+}
+attribute {
+  name: "auto_pad"
+  s: "NOTSET"
+  type: STRING
+}
+[m
+[1;31m2026-12-05 13:03:56.634961526 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.634967557 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1051 In function checkConvInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:56.634969420 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 30 [DynamicQuantizeLinear -> "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"]:[m
+[1;31m2026-12-05 13:03:56.634973067 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_scale"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+name: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:56.634975311 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.634977085 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:56.634978898 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 34 [MatMulInteger -> "/vit/encoder/layer.0/attention/attention/query/MatMul_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:56.634982345 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+input: "onnx::MatMul_1521_quantized"
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+input: "onnx::MatMul_1521_zero_point"
+output: "/vit/encoder/layer.0/attention/attention/query/MatMul_output_0_output_quantized"
+name: "/vit/encoder/layer.0/attention/attention/query/MatMul_quant"
+op_type: "MatMulInteger"
+[m
+[1;31m2026-12-05 13:03:56.634984088 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.634985821 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1071 In function checkMatMulInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:56.636325160 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 1 [DynamicQuantizeLinear -> "pixel_values_quantized"]:[m
+[1;31m2026-12-05 13:03:56.636346510 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values"
+output: "pixel_values_quantized"
+output: "pixel_values_scale"
+output: "pixel_values_zero_point"
+name: "pixel_values_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:56.636352982 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.636359824 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:56.636361848 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 4 [ConvInteger -> "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:56.636370334 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values_quantized"
+input: "vit.embeddings.patch_embeddings.projection.weight_quantized"
+input: "pixel_values_zero_point"
+input: "vit.embeddings.patch_embeddings.projection.weight_zero_point"
+output: "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"
+name: "/vit/embeddings/patch_embeddings/projection/Conv_quant"
+op_type: "ConvInteger"
+attribute {
+  name: "auto_pad"
+  s: "NOTSET"
+  type: STRING
+}
+attribute {
+  name: "dilations"
+  ints: 1
+  ints: 1
+  type: INTS
+}
+attribute {
+  name: "group"
+  i: 1
+  type: INT
+}
+attribute {
+  name: "kernel_shape"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "strides"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "pads"
+  ints: 0
+  ints: 0
+  ints: 0
+  ints: 0
+  type: INTS
+}
+[m
+[1;31m2026-12-05 13:03:56.636372137 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.636373921 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1051 In function checkConvInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:56.636375734 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 30 [DynamicQuantizeLinear -> "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"]:[m
+[1;31m2026-12-05 13:03:56.636379191 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_quantized"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_scale"
+output: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_zero_point"
+name: "/vit/encoder/layer.0/layernorm_before/Add_1_output_0_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:56.636380984 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.636382707 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:56.637597283 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 1 [DynamicQuantizeLinear -> "pixel_values_quantized"]:[m
+[1;31m2026-12-05 13:03:56.637616870 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values"
+output: "pixel_values_quantized"
+output: "pixel_values_scale"
+output: "pixel_values_zero_point"
+name: "pixel_values_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:56.637622871 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.637629092 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[1;31m2026-12-05 13:03:56.637631106 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 4 [ConvInteger -> "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"]:[m
+[1;31m2026-12-05 13:03:56.637639482 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values_quantized"
+input: "vit.embeddings.patch_embeddings.projection.weight_quantized"
+input: "pixel_values_zero_point"
+input: "vit.embeddings.patch_embeddings.projection.weight_zero_point"
+output: "/vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized"
+name: "/vit/embeddings/patch_embeddings/projection/Conv_quant"
+op_type: "ConvInteger"
+attribute {
+  name: "pads"
+  ints: 0
+  ints: 0
+  ints: 0
+  ints: 0
+  type: INTS
+}
+attribute {
+  name: "strides"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "kernel_shape"
+  ints: 16
+  ints: 16
+  type: INTS
+}
+attribute {
+  name: "group"
+  i: 1
+  type: INT
+}
+attribute {
+  name: "dilations"
+  ints: 1
+  ints: 1
+  type: INTS
+}
+attribute {
+  name: "auto_pad"
+  s: "NOTSET"
+  type: STRING
+}
+[m
+[1;31m2026-12-05 13:03:56.637641315 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.637643078 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1051 In function checkConvInteger:
+[8] false[m
+[1;31m2026-12-05 13:03:56.637813086 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:138: While parsing node number 1 [DynamicQuantizeLinear -> "pixel_values_quantized"]:[m
+[1;31m2026-12-05 13:03:56.637819558 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:140: --- Begin node ---
+input: "pixel_values"
+output: "pixel_values_quantized"
+output: "pixel_values_scale"
+output: "pixel_values_zero_point"
+name: "pixel_values_QuantizeLinear"
+op_type: "DynamicQuantizeLinear"
+[m
+[1;31m2026-12-05 13:03:56.637821471 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:141: --- End node ---[m
+[1;31m2026-12-05 13:03:56.637823385 [E:onnxruntime:Default, tensorrt_execution_provider.h:98 log] [2026-12-05 12:03:56   ERROR] ModelImporter.cpp:149: ERROR: onnxOpCheckers.cpp:1203 In function checkDynamicQuantizeLinear:
+[8] false[m
+[0;93m2026-12-05 13:03:56.637894437 [W:onnxruntime:Default, tensorrt_execution_provider.h:100 log] [2026-12-05 12:03:56 WARNING] ModelImporter.cpp:994: Make sure output /vit/embeddings/Shape_output_0 has Int64 binding.[m
+[0;93m2026-12-05 13:03:56.637996738 [W:onnxruntime:Default, tensorrt_execution_provider.h:100 log] [2026-12-05 12:03:56 WARNING] ModelImporter.cpp:739: Make sure input /vit/embeddings/Shape_output_0 has Int64 binding.[m
+[0;93m2026-12-05 13:03:56.638059996 [W:onnxruntime:Default, tensorrt_execution_provider.h:100 log] [2026-12-05 12:03:56 WARNING] ModelImporter.cpp:994: Make sure output /vit/embeddings/Gather_output_0 has Int64 binding.[m
+[1;31m2026-12-05 13:03:56.865865995 [E:onnxruntime:, inference_session.cc:3437 operator()] Exception during initialization: /onnxruntime_src/onnxruntime/core/providers/tensorrt/tensorrt_execution_provider.cc:2344 SubGraphCollection_t onnxruntime::TensorrtExecutionProvider::GetSupportedList(SubGraphCollection_t, int, int, const onnxruntime::GraphViewer&, bool*) const [ONNXRuntimeError] : 1 : FAIL : TensorRT input: /vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized has no shape specified. Please run shape inference on the onnx model first. Details can be found in https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html#shape-inference-for-tensorrt-subgraphs
+[m
+RESULT {"engine": "ort-trt", "model": "vit-b16", "precision": "int8-dyn", "batch": 32, "ortVersion": "1.32.0", "stage": "session", "error": "Fail: [ONNXRuntimeError] : 1 : FAIL : Exception during initialization: /onnxruntime_src/onnxruntime/core/providers/tensorrt/tensorrt_execution_provider.cc:2344 SubGraphCollection_t onnxruntime::TensorrtExecutionProvider::GetSupportedList(SubGraphCollection_t, int, int, const onnxruntime::GraphViewer&, bool*) const [ONNXRuntimeError] : 1 : FAIL : TensorRT input: /vit/embeddings/patch_embeddings/projection/Conv_output_0_output_quantized has no shape specified. Please run shape inference on the onnx model first. Details can be found in https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html#shape-inference-for-tensorrt-subgraphs "}

@@ -1,0 +1,25 @@
+median 3.616 ms (3 profiled runs below)
+GPU time 11.68 ms
+     2.288 ms  19.6%     36x  min     62.5 us  matmul [768→3072] f32 fused[Div,Round,Clip,Mul,Add,Gelu] →block-split gemm_cm2 T=8,1576
+     1.973 ms  16.9%     36x  min     54.7 us  matmul [3072→768] f32 split-k gemm_cm2 T=8,1576
+     1.546 ms  13.2%     36x  min     42.8 us  matmul [768→2304] f32 split-k gemm_cm2 T=8,1576
+     1.096 ms   9.4%     36x  min     28.6 us  attention fe T=8,1576
+     0.685 ms   5.9%    114x  min      2.0 us  fused[Div,Round,Clip,Mul] main T=8,1576
+     0.662 ms   5.7%    108x  min      5.1 us  fused[Div,Round,Clip,Mul,Add] main T=8,1576
+     0.585 ms   5.0%     36x  min     16.2 us  matmul [768→768] f32 split-k gemm_cm2 T=8,1576
+     0.504 ms   4.3%     75x  min      6.1 us  layernorm layernorm_wg T=8,1576
+     0.442 ms   3.8%     36x  min     12.3 us  attention combine combine T=8,1576
+     0.412 ms   3.5%     36x  min     10.2 us  matmul split-k reduce splitk_reduce T=8,1576
+     0.296 ms   2.5%     36x  min      8.2 us  matmul split-k reduce fused[Add,Add] splitk_reduce T=8,1576
+     0.294 ms   2.5%     36x  min      8.2 us  matmul split-k reduce fused[Div,Round,Clip,Mul,Add,Add] splitk_reduce T=8,1576
+     0.220 ms   1.9%     36x  min      5.1 us  matmul [768→3072] f32 x→scaled f16 split_rows T=8,1576
+     0.220 ms   1.9%     36x  min      5.1 us  matmul [768→2304] f32 x→scaled f16 split_rows T=8,1576
+     0.219 ms   1.9%     36x  min      4.1 us  matmul [768→768] f32 x→scaled f16 split_rows T=8,1576
+     0.111 ms   0.9%      3x  min     36.9 us  conv [3→768 16x16 s16 g1] f32 fused[Div,Round,Clip,Mul] scaled-f16 cm gemm conv_cm T=8,1576
+     0.043 ms   0.4%      3x  min     14.3 us  concat main T=8,1576
+     0.031 ms   0.3%      3x  min     10.2 us  matmul [768→1000] f32 matvec T=8,1576
+     0.027 ms   0.2%      6x  min      2.0 us  fused[Add] main T=8,1576
+     0.018 ms   0.2%      3x  min      6.1 us  conv [3→768 16x16 s16 g1] f32 fused[Div,Round,Clip,Mul] scaled-f16 cm reduce conv_splitk_reduce T=8,1576
+     0.006 ms   0.1%      3x  min      2.0 us  fill main T=8,1576
+     0.006 ms   0.1%      3x  min      2.0 us  fused[Add,Div,Round,Clip,Mul] main T=8,1576
+

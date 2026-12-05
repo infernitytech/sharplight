@@ -1,0 +1,33 @@
+[0;93m2026-12-05 13:36:29.610984531 [W:onnxruntime:Default, onnxruntime_pybind_state.cc:824 operator()] No registered plugin EP device found for 'CUDAExecutionProvider' with device_id=0[m
+ort-cuda vit-b16-fp16 b8: 2524.5 us GPU per inference, 313 kernels per inference
+  gemm                      1564.2 us   62.0 %
+  elementwise / reduce       465.6 us   18.4 %
+  layernorm                  177.4 us    7.0 %
+  gelu                       128.9 us    5.1 %
+  conv                       107.5 us    4.3 %
+  softmax                     81.0 us    3.2 %
+top kernels (us per inference, launches per inference):
+      535.9 us  48.0x  [gemm] nvjet_sm120_hsh_mma_64x120x64_4_16x120x64_tmaAB_alignCD4_bz_NNNN
+      338.1 us  12.0x  [gemm] _ZN7cutlass7Kernel2I66cutlass_80_tensorop_f16_s16816gemm_relu_f16_256x128_32x3_nn_align8EEvNT_6ParamsE
+      323.5 us  12.0x  [gemm] nvjet_sm120_hsh_mma_128x112x64_3_32x56x64_tmaAB_alignCD4_splitK_NNNN
+      291.2 us  72.0x  [elementwise / reduce] _ZN11onnxruntime4cuda18_BinaryElementWiseI6__halfS2_S2_NS0_6OP_AddIS2_S2_S2_EELb1ELb0ELi256ELi4EiEEviNS0_6TArrayIlLi8EEEPKT0_S6_PKT1_NS5_INS0_6DivModI
+      177.4 us  25.0x  [layernorm] _ZN11onnxruntime4cuda16cuApplyLayerNormI6__halffS2_Lb0ELb0EEEvPT1_PT0_S6_PKT_iiS5_PKS3_SB_iS9_S9_PS7_
+      143.1 us  12.0x  [gemm] _ZN7cutlass7Kernel2I54cutlass_75_tensorop_f16_s1688gemm_f16_128x64_nn_align1EEvNT_6ParamsE
+      138.0 us  12.0x  [gemm] _ZN7cutlass7Kernel2I53cutlass_75_tensorop_f16_s1688gemm_f16_64x64_nn_align1EEvNT_6ParamsE
+      128.9 us  12.0x  [gelu] _ZN11onnxruntime4cuda17_UnaryElementWiseI6__halfS2_NS0_7OP_GeluIS2_EELi256ELi4EEEvPKT_PT0_T1_l
+      102.8 us   1.0x  [conv] _Z26precomputed_convolve_sgemmI6__halfiLi512ELi6ELi8ELi3ELi3ELi5ELi1ELb0EEviiiPKT_iPS1_S3_18kernel_conv_paramsyT0_ffibbS3_S3_Pi
+       81.0 us  12.0x  [gemm] _ZN8cublasLt19splitKreduce_kernelILi32ELi16Eif6__halffS1_Lb0EfS1_S1_Lb1ELb0ELb0ELb0EEEvNS_18cublasSplitKParamsIT4_EEPKT2_PKT8_PT7_PT3_PKS3_SG_PKT9_S7_
+       81.0 us  12.0x  [softmax] _ZN11onnxruntime4cuda20softmax_warp_forwardI6__halfS2_fLi8ELb0EEEvPT0_PKT_iii
+       70.5 us  36.0x  [elementwise / reduce] _ZN11onnxruntime4cuda67Transpose4DKernelParallelizeMultipleElementsPerThreadInInnermostDimILi2EEEvNS0_6TArrayIlLi8EEEPKvS3_Pvli
+       55.1 us  24.0x  [elementwise / reduce] _ZN11onnxruntime4cuda24_BinaryElementWiseSimpleILb1ELb1E6__halfS2_S2_NS0_6OP_AddIS2_S2_S2_EELi256ELi4EiEEvPKT2_PKT3_PT1_T4_T7_
+       34.0 us  13.0x  [elementwise / reduce] _ZN11onnxruntime4cuda17Transpose3DKernelIsLj32EEEvlllPKT_PS2_
+        4.5 us   1.0x  [gemm] nvjet_sm120_hsh_mma_64x8x64_10_16x8x64_tmaAB_alignCD4_bx_TNNN
+        4.3 us   1.0x  [elementwise / reduce] _ZN11onnxruntime4cuda17_UnaryElementWiseIf6__halfNS0_7OP_CastIfS2_EELi256ELi4EEEvPKT_PT0_T1_l
+        3.8 us   1.0x  [conv] _Z24op_generic_tensor_kernelILi4E6__halffS0_Li256EL16cudnnGenericOp_t0EL21cudnnNanPropagation_t0ELi0EEv17cudnnTensorStructPT2_S3_PKT0_S3_S8_T1_S9_S9_2
+        2.9 us   1.0x  [elementwise / reduce] _ZN11onnxruntime4cuda18_BinaryElementWiseI6__halfS2_S2_NS0_6OP_AddIS2_S2_S2_EELb0ELb1ELi256ELi4EiEEviNS0_6TArrayIlLi8EEEPKT0_S6_PKT1_NS5_INS0_6DivModI
+        2.1 us   1.0x  [elementwise / reduce] _ZN11onnxruntime4cuda23_ConcatKernelInputMajorIsEEvNS0_6TArrayIPKvLi32EEENS2_IiLi32EEES6_NS2_INS0_6DivModIiEELi32EEEiiPT_
+        1.5 us   1.0x  [elementwise / reduce] _ZN11onnxruntime4cuda19BroadcastBiasKernelI6__halfiLb0EEEvPKT_PS3_lNS0_6DivModIT0_EEiiS3_
+        1.5 us   1.0x  [elementwise / reduce] _ZN11onnxruntime4cuda13_GatherKernelIsEEvllNS0_6DivModIiEES3_PKvmPKT_PS6_i
+        1.2 us   1.0x  [elementwise / reduce] _ZN11onnxruntime4cuda14ExpandKernel2DIsEEviPKT_PS2_NS0_6DivModIiEEii
+        1.2 us   1.0x  [elementwise / reduce] _ZN11onnxruntime4cuda17_UnaryElementWiseI6__halffNS0_7OP_CastIS2_fEELi256ELi4EEEvPKT_PT0_T1_l
+        0.9 us   1.0x  [conv] _ZN5cudnn3cnn23kern_precompute_indicesILb0EEEvPiiiiii

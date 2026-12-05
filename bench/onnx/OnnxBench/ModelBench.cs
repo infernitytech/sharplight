@@ -15,8 +15,6 @@ namespace OnnxBench;
 /// <summary>One model on one provider: import, compile, parity against the reference, timing, optional profile.</summary>
 internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest manifest, Dictionary<string, object?> result)
 {
-    private const int MinRuns = 5;
-
     public int Run()
     {
         result["stage"] = "start";
@@ -259,9 +257,23 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         var wall = new List<double>();
         var gpu = new List<double>();
         var reads = new List<double>();
-        var total = Stopwatch.StartNew();
         var watch = new Stopwatch();
-        while (wall.Count < arguments.Runs && (wall.Count < MinRuns || total.Elapsed.TotalSeconds < arguments.BudgetSeconds))
+        var warmup = Stopwatch.StartNew();
+        int warmupRuns = 0;
+        while (warmup.Elapsed.TotalSeconds < arguments.WarmupSeconds)
+        {
+            compiled.Run(run);
+            foreach (var (name, buffer) in buffers)
+            {
+                compiled.GetOutput(name, buffer);
+            }
+
+            warmupRuns++;
+        }
+
+        result["warmupRuns"] = warmupRuns;
+        var total = Stopwatch.StartNew();
+        while (wall.Count < arguments.Runs && (wall.Count < arguments.MinRuns || total.Elapsed.TotalSeconds < arguments.BudgetSeconds))
         {
             if (arguments.VaryInput)
             {
@@ -288,6 +300,8 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         wall.Sort();
         result["minMs"] = Math.Round(wall[0], 3);
         result["medMs"] = Math.Round(wall[wall.Count / 2], 3);
+        // Nearest-rank p90 (bench/s1491/common.py percentile uses the same rule).
+        result["p90Ms"] = Math.Round(wall[Math.Clamp((int)Math.Ceiling(0.9 * wall.Count), 1, wall.Count) - 1], 3);
         result["runs"] = wall.Count;
         reads.Sort();
         result["readMinMs"] = Math.Round(reads[0], 3);

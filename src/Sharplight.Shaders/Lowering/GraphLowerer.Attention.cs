@@ -503,13 +503,18 @@ internal sealed partial class GraphLowerer
             if (slices == 1 && fp4 is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch)
             {
                 (variants, splitOut) = PlanAttentionSplitOutput(plan, variants, flashVariant, keySplits);
+                if (splitOut is null)
+                {
+                    // #1715: or the codes of the static quantization reading the output, as the int8 GEMM's integer q8_1 rows.
+                    (variants, splitOut) = PlanAttentionQ8Output(plan, variants, flashVariant, keySplits);
+                }
             }
 
             bool splitLaunch = split || decode is not null || keySplits > 1 || tailTiles > 0 || fmScratch;
             EmitAttentionLaunch(plan, variants, part, firstRow, splitLaunch, slice == 0 ? tailArrivals ?? arrivals : null, readsPart: fmConverted);
             if (splitOut is not null)
             {
-                EmitAttentionLaunch(plan, splitOut.Variants, part, firstRow, splitLaunch, splitRows: splitOut.Copy);
+                EmitAttentionLaunch(plan, splitOut.Variants, part, firstRow, splitLaunch, splitRows: splitOut.Copy, codeScale: splitOut.CodeScale);
             }
 
             if (fp4 is not null)
@@ -2239,7 +2244,7 @@ internal sealed partial class GraphLowerer
     /// output, which those kernels never read through it.
     /// </summary>
     private void EmitAttentionLaunch(AttentionPlan plan, List<KernelVariant> variants, TensorRef part, long firstRow, bool split, TensorRef? arrivals = null,
-        TensorRef? lookahead = null, bool readsPart = false, AttentionFp4Store? fp4 = null, TensorRef? splitRows = null)
+        TensorRef? lookahead = null, bool readsPart = false, AttentionFp4Store? fp4 = null, TensorRef? splitRows = null, float? codeScale = null)
     {
         var o = plan.Output;
         var sinks = plan.Sinks;
@@ -2247,13 +2252,16 @@ internal sealed partial class GraphLowerer
         var spans = plan.Spans;
         // The FN_F4OUT launch (#1276) writes the FP4 rows where the f32 launch writes o, and the groups' scales (a last pointer).
         var written = fp4?.Copy ?? o;
-        // The O_SPLIT launch (#1712) also writes the o projection's split rows (its last pointer).
+        // The O_SPLIT launch (#1712) also writes the o projection's split rows (its last pointer), the O_Q8 launch (#1715) the codes'
+        // integer q8_1 rows (its last pointer) with the quantization scale (its last scalar).
         TensorRef[] outputs = [written, .. split ? (TensorRef[])[part] : [], .. fp4 is null ? [] : (TensorRef[])[fp4.Scales], .. splitRows is null ? [] : (TensorRef[])[splitRows]];
-        Emit($"attention {plan.Node.Output.Name}{(fp4 is null ? "" : " fp4")}{(splitRows is null ? "" : " →block-split")}", [plan.Node],
+        string form = splitRows is null ? "" : codeScale is null ? " →block-split" : " →int8 q8";
+        Emit($"attention {plan.Node.Output.Name}{(fp4 is null ? "" : " fp4")}{form}", [plan.Node],
             variants,
             [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(written), Pointer(part), Pointer(sinks ?? o), new PointerArg(_runtime, 0),
              .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],
-             Pointer(arrivals ?? o), .. fp4 is null ? [] : (KernelArg[])[Pointer(fp4.Scales)], .. splitRows is null ? [] : (KernelArg[])[Pointer(splitRows)]],
+             Pointer(arrivals ?? o), .. fp4 is null ? [] : (KernelArg[])[Pointer(fp4.Scales)], .. splitRows is null ? [] : (KernelArg[])[Pointer(splitRows)],
+             .. codeScale is { } scale ? (KernelArg[])[new FloatArg(scale)] : []],
             [plan.Q, plan.K, plan.V, .. readsPart ? (TensorRef[])[part] : [], .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
             arrivals is null ? outputs : [.. outputs, arrivals]);
     }
