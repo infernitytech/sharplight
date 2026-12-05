@@ -19,7 +19,9 @@ internal static class TransducerDecoding
     {
         network.Reset(settings.Blank);
         int skip = 0;
-        return Continue(network, settings, rows, 0, ref skip, cancellationToken);
+        var tokens = new List<AlignedToken>();
+        Continue(network, settings, rows, 0, ref skip, tokens, cancellationToken);
+        return tokens;
     }
 
     /// <summary>
@@ -31,15 +33,15 @@ internal static class TransducerDecoding
     /// <param name="rows">The new projected encoder rows, row-major [count, <see cref="TransducerNetwork.Width"/>].</param>
     /// <param name="firstRow">The stream row of the first new row (the tokens' <see cref="AlignedToken.Row"/> count from the stream's start).</param>
     /// <param name="skip">Rows a TDT duration jumped past the previous rows (0 at the start); updated for the next call.</param>
+    /// <param name="tokens">Receives the decoded tokens (appended; live streams pass the same list every step, #1563).</param>
     /// <param name="cancellationToken">Stops between steps.</param>
-    public static List<AlignedToken> Continue(TransducerNetwork network, FrameDecodingSettings settings, ReadOnlySpan<float> rows, int firstRow, ref int skip,
-        CancellationToken cancellationToken)
+    public static void Continue(TransducerNetwork network, FrameDecodingSettings settings, ReadOnlySpan<float> rows, int firstRow, ref int skip,
+        List<AlignedToken> tokens, CancellationToken cancellationToken)
     {
         int width = network.Width;
         int count = rows.Length / width;
         int durations = settings.Decoding == "tdt" ? settings.Durations.Length : 0;
         int vocabulary = network.Outputs - durations;
-        var tokens = new List<AlignedToken>();
         int row = skip;
         int symbols = 0;
         while (row < count)
@@ -80,7 +82,6 @@ internal static class TransducerDecoding
         }
 
         skip = row - count;
-        return tokens;
     }
 
 }

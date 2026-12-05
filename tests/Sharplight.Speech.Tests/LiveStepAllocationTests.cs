@@ -78,12 +78,16 @@ public sealed class LiveStepAllocationTests
         TestContext.Current.TestOutputHelper?.WriteLine($"{model}: {steps.Count} steps, {updates} updates; steady-state bytes per step: median {median:N0}, "
             + $"min {steady[0]:N0}, max {steady[^1]:N0}; samples per step {recognizer.SampleRate * 320 / 1000:N0} ({recognizer.SampleRate * 320 / 1000 * sizeof(float):N0} B of audio)");
 
-        // Before #1547 the medians were 114 KB (Frame: the per-step feature matrix) and 36 KB (Causal: features, embedding row copies, padding arrays) on fedora-ws.
+        // Before #1547 the medians were 114 KB (Frame: the per-step feature matrix) and 36 KB (Causal: features, embedding row copies, padding arrays) on fedora-ws,
+        // after #1547 69 KB and 15 KB. #1563 reuses the streaming encoder's per-run inputs, the transducer's token list, the CPU attention and strided-copy
+        // scratch, the multimodal pass's token ids and the run parameters, builds the word timings without per-word copies and computes a live step's
+        // log-mel frames on the calling thread: 12.5 KB and 2.5 KB. Frame's rest is mostly the updates themselves (the random tiny model emits ~40 tokens
+        // per step, one string and one WordTiming per word).
         Assert.True(median < Bound(model), $"median {median:N0} B per step (bound {Bound(model):N0})");
     }
 
-    // The bound of a steady-state step's median bytes: 69 KB / 15 KB measured after #1547, with headroom.
-    private static long Bound(string model) => model.Contains("voxtral", StringComparison.Ordinal) ? 25_000 : 95_000;
+    // The bound of a steady-state step's median bytes: 12.5 KB / 2.5 KB measured after #1563 on fedora-ws, with headroom.
+    private static long Bound(string model) => model.Contains("voxtral", StringComparison.Ordinal) ? 6_000 : 20_000;
 
     // The audio one update interval at a time: each piece after the previous one's step ran.
     private static async IAsyncEnumerable<AudioBuffer> Steps(float[] samples, int rate, int piece, SemaphoreSlim stepped)
