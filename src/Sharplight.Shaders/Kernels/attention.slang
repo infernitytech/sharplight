@@ -2975,22 +2975,30 @@ using namespace linalg;
 #define O_Q8_HI 127.0
 #endif
 #if O_Q8
-// Clip(Round(v / s)) as the elementwise group computes it (math_ext.slang's div_ieee and round_even, ClipExpr's max then min), with the
-// quotient from the reciprocal r = 1 / s and div_ieee's correction step instead of a division: q = v · r is within an ulp of v / s, and
-// fma(fma(-q, s, v), r, q) the correctly rounded quotient (Markstein). An exhaustive check on CUDA (every f32 v with |v / s| < 200, 48
-// scales from 1e-4 to 10; #1715) found no code that differs from the group's, while the division and its slow path cost fe 2-4 us per
-// DINOv2-L layer (batch 8).
+// Clip(Round(v / s)) as the elementwise group computes it (math_ext.slang's div_ieee and round_even, rintf on CUDA since #1711; ClipExpr's
+// max then min), with the quotient from the reciprocal r = 1 / s and div_ieee's correction step instead of a division: q = v · r is within
+// an ulp of v / s, and fma(fma(-q, s, v), r, q) the correctly rounded quotient (Markstein). An exhaustive check on CUDA (every f32 v with
+// |v / s| < 200, 48 scales from 1e-4 to 10; #1715) found no code that differs from the group's, while the division and its slow path cost
+// fe 2-4 us per DINOv2-L layer (batch 8).
+#if SL_TARGET_CUDA
+float fe_q8_round(float x)
+{
+    __target_switch { case cuda: __intrinsic_asm "rintf($0)"; }
+}
+#else
+float fe_q8_round(float x)
+{
+    if (abs(x) >= 8388608.0) return x;
+    float rn = floor(x + 0.5);
+    if (rn - x == 0.5 && (int(rn) & 1) != 0) rn -= 1.0;   // fmod(rn, 2.0) != 0 for the integer rn
+    return rn;
+}
+#endif
 float fe_q8_code(float v, float s, float r)
 {
     float q = v * r;
     float x = fma(fma(-q, s, v), r, q);
-    if (abs(x) < 8388608.0)
-    {
-        float rn = floor(x + 0.5);
-        if (rn - x == 0.5 && (int(rn) & 1) != 0) rn -= 1.0;
-        x = rn;
-    }
-    return min(max(x, O_Q8_LO), O_Q8_HI);
+    return min(max(fe_q8_round(x), O_Q8_LO), O_Q8_HI);
 }
 #endif
 #define FE_YS_K (uint64_t(HQ) * DV)
