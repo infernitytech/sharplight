@@ -170,6 +170,13 @@ public sealed class GraphLogMelSpectrogramTests
     /// Host against graph feature time for a 30 s and a 10 min recording (docs/benchmarks.md, #752); best of 5 after a warm-up run.
     /// Run with <c>-method "*FeatureTime" -explicit only -showLiveOutput</c>.
     /// </summary>
+    /// <remarks>
+    /// On NVIDIA Vulkan only the first GPU case of a process is measured at P0: the device's creation and compiles raise the clocks, and
+    /// during the host timing (~1 s) the GPU drops to P5 (810 MHz, PCIe Gen 2), where the short, transfer-bound passes never raise it again.
+    /// A later case then takes 3-4x as long (#1694, docs/benchmarks/1694.md: NeMo 10 min 12 ms first, 35-42 ms second). CUDA holds P2 /
+    /// Gen 4 while its context lives. Compare front ends one per process, or watch <c>nvidia-smi --query-gpu=pstate,pcie.link.gen.current</c>.
+    /// The features are disposed, so the pool hands the same buffer back instead of a fresh one each call that page-faults on first write.
+    /// </remarks>
     [Theory(Explicit = true)]
     [InlineData("whisper-80", "cpu")]
     [InlineData("whisper-80", "vulkan")]
@@ -188,8 +195,8 @@ public sealed class GraphLogMelSpectrogramTests
         foreach (int seconds in new[] { 30, 600 })
         {
             float[] samples = Recording(seconds * host.SampleRate, seed: 1);
-            double hostMs = Best(() => host.Extract(samples));
-            double graphMs = Best(() => graph.Extract(samples));
+            double hostMs = Best(() => host.Extract(samples).Dispose());
+            double graphMs = Best(() => graph.Extract(samples).Dispose());
             TestContext.Current.TestOutputHelper?.WriteLine(
                 $"{frontEnd} {target.Info.Name} {seconds} s: host {hostMs:F1} ms, graph {graphMs:F1} ms ({hostMs / graphMs:F2}x)");
         }
