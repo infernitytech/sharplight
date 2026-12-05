@@ -108,10 +108,13 @@
 #define F8N_BN 128
 #endif
 // 64-row tiles (batches of 65 to a few hundred rows: twice the blocks) keep four stages in the same 99 KB.
+// F8N_STAGES (#1638): the lowering's deeper rings for the fewest rows (one block per SM; the same sums in the same order).
+#ifndef F8N_STAGES
 #if F8N_BM == 64
 #define F8N_STAGES 4
 #else
 #define F8N_STAGES 3
+#endif
 #endif
 #define F8N_WM 2
 #define F8N_WN 4
@@ -348,8 +351,13 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         for (f8n_u32 i = 0; i < F8N_BM * 8 / F8N_THREADS; i++)
         {
             f8n_u32 idx = tid + i * F8N_THREADS, r = idx >> 3, c = idx & 7;
-            f8n_u32 t = min(t0 + r, p.T - 1);
-            f8n_cp16(base + f8n_swz(r, c), p.x + (f8n_u64)t * F8N_RS + k0 + c * 16);
+            // Rows past the batch are not copied (#1638): their stage rows keep whatever they hold, and since an MMA's output rows
+            // depend only on their own A rows, only the outputs of those rows see it, which are never stored. At 1 row of a 32-row
+            // tile, 31 copies of the same 128 bytes per K block cost Qwen3-8B's dual gate / up 137 -> 116 us on the RTX 4090.
+            if (t0 + r < p.T)
+            {
+                f8n_cp16(base + f8n_swz(r, c), p.x + (f8n_u64)(t0 + r) * F8N_RS + k0 + c * 16);
+            }
         }
         f8n_u32 scales = base + (F8N_BM + F8N_BN) * 128;
         if (tid < F8N_BM / 4)

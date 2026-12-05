@@ -1,0 +1,4 @@
+gate/up  M=8192: best 1097.8 us sustained 1301.9 us 746.1 mJ/launch n=7287 573 W clk 2100 1267 TFLOPS
+down     M=8192: best 577.5 us sustained 655.6 us 374.0 mJ/launch n=13851 571 W clk 2239 1258 TFLOPS
+qkv      M=8192: best 292.9 us sustained 338.9 us 194.4 mJ/launch n=27313 573 W clk 2190 1216 TFLOPS
+o        M=8192: best 204.8 us sustained 230.2 us 131.9 mJ/launch n=39056 573 W clk 2257 1194 TFLOPS

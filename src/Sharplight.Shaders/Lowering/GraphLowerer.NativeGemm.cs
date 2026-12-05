@@ -273,8 +273,15 @@ internal sealed partial class GraphLowerer
             variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 64, decodeColumns, b => rows(b) >= minRows && Decode(rows(b)) && rows(b) > NativeFp8ShortTileMaxRows, rows));
             bool streaming = UseFp8DecodeKernel(n, k);
             bool Streams(long r) => streaming && r <= Fp8DecodeKernelMaxRows;
+            int deep = NativeFp8DeepStages(decodeColumns);
+            bool Deep(long r) => deep > 0 && r <= NativeFp8DeepMaxRows;
             variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 32, decodeColumns,
-                b => rows(b) >= minRows && Decode(rows(b)) && rows(b) <= NativeFp8ShortTileMaxRows && !Streams(rows(b)), rows));
+                b => rows(b) >= minRows && Decode(rows(b)) && rows(b) <= NativeFp8ShortTileMaxRows && !Streams(rows(b)) && !Deep(rows(b)), rows));
+            if (deep > 0 && !Streams(Math.Min(NativeFp8DeepMaxRows, NativeFp8ShortTileMaxRows)))
+            {
+                variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 32, decodeColumns,
+                    b => rows(b) >= minRows && Decode(rows(b)) && Deep(rows(b)) && !Streams(rows(b)), rows, stages: deep));
+            }
             if (streaming)
             {
                 variants.AddRange(Fp8DecodeVariants(n, k, dualEpilogue, b => rows(b) >= minRows && Decode(rows(b)) && Streams(rows(b)), rows));
@@ -283,6 +290,32 @@ internal sealed partial class GraphLowerer
 
         return [.. variants];
     }
+
+    /// <summary>
+    /// Most rows of the deeper cp.async ring of <c>gemm_fp8_native.cu</c>'s 32-row decode tiles (<see cref="NativeFp8DeepStages"/>, #1638;
+    /// <c>SHARPLIGHT_NATIVE_FP8_DEEP_MAX_ROWS=n</c>). Only the batches no other decode form serves take it: under batch-invariant serving the
+    /// dual gate / up pairs (single products of these rows run the split launch, where four stages made Qwen3-8B's q / o / down slower,
+    /// 21.5 → 25.6 µs at 1 row); without the option <c>gemm_fp8_decode.cu</c> serves these rows. RTX 4090, Qwen3-8B-FP8 with the option
+    /// (benchmarks/1638.md): decode at 1 / 4 / 8 rows 10.15 / 10.43 / 10.75 → 10.08 / 10.37 / 10.70 ms, 16 and 32 rows within noise.
+    /// </summary>
+    private static long NativeFp8DeepMaxRows => DiagnosticSwitches.NativeFp8DeepMaxRows ?? 16;
+
+    /// <summary>
+    /// Stages of the cp.async ring of <c>gemm_fp8_native.cu</c>'s 32-row decode tiles over <paramref name="columns"/> weight rows for
+    /// batches of at most <see cref="NativeFp8DeepMaxRows"/> rows (#1638): <c>SHARPLIGHT_NATIVE_FP8_DEEP_STAGES</c> (default
+    /// <see cref="NativeFp8DeepStagesDefault"/>), capped by one block's shared memory; 0 (the three-stage ring) when that is 3 or fewer.
+    /// Four stages (50.7 KB) leave one block per SM on 100 KB SMs; 5-8 measured no better. The stages change only when K blocks are
+    /// copied, not the sums, so a batch-invariant product keeps its bits.
+    /// </summary>
+    private int NativeFp8DeepStages(int columns)
+    {
+        int fit = (int)Math.Min(_opt.MaxSharedMemory / ((32L + columns) * 132), 16);
+        int stages = Math.Min(fit, DiagnosticSwitches.NativeFp8DeepStages ?? NativeFp8DeepStagesDefault);
+        return stages > 3 ? stages : 0;
+    }
+
+    /// <summary>Default most stages of the deep decode ring (<see cref="NativeFp8DeepStages"/>).</summary>
+    private const int NativeFp8DeepStagesDefault = 4;
 
     /// <summary>Most rows the hand-written FP8 GEMM's decode form (<see cref="NativeFp8DecodeColumns"/>, one 64-row token tile) serves.</summary>
     private const long NativeFp8DecodeFormMaxRows = 64;
@@ -329,7 +362,8 @@ internal sealed partial class GraphLowerer
     /// </summary>
     /// <paramref name="kSplit"/> above 1 (with <c>F8N_KS</c> in <paramref name="extra"/>): the grid's z covers the K slices.
     private KernelVariant NativeFp8Variant(long n, long k, string? dualEpilogue, long xcap, int tileRows, int columns, Func<Bindings, bool> serves,
-        Func<Bindings, long> rows, IReadOnlyDictionary<string, string>? extra = null, long y16Min = 0, bool y16All = false, int kSplit = 1)
+        Func<Bindings, long> rows, IReadOnlyDictionary<string, string>? extra = null, long y16Min = 0, bool y16All = false, int kSplit = 1,
+        int stages = 0)
     {
         bool dual = dualEpilogue is not null;
         if (y16Min > 0 && (dual || extra is not null))
@@ -371,7 +405,15 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        int stages = tileRows == 64 ? 4 : 3;
+        if (stages > 0)
+        {
+            macros["F8N_STAGES"] = stages.ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            stages = tileRows == 64 ? 4 : 3;
+        }
+
         var kernel = _compiler.CompileCuda("gemm_fp8_native.cu", dualEpilogue ?? "", "gemm_fp8_native", NativeFp8Threads, stages * (tileRows + columns) * 132,
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         if (y16Min > 0)
