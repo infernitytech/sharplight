@@ -364,7 +364,7 @@ internal sealed partial class GraphLowerer
             }
 
             var w = node.Inputs[1];
-            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            var type = ReaderWeightType(w);
             if (type != DataType.F32 && UseIntDotMatvec(node, type, k) && IntDotFirstRow(type) == 1 && IntDotMaxRows(type, k, w.Shape.Dims[0].Fixed) >= 1)
             {
                 return true;
@@ -434,14 +434,16 @@ internal sealed partial class GraphLowerer
         }
 
         // Integer activations in [-128, 127] (the int8 codes of a static quantization, #1692) quantize exactly with unit block scales;
-        // the producers' q8_1 rows scale by block maxima, so these take their own conversion.
+        // the producers' q8_1 rows scale by block maxima, so these take their own conversion, or the integer rows their row kernel
+        // wrote (#1702, AddIntegerQ8CopyOutput).
         bool integerRows = code == ActivationCode.Q8_1 && Graph.Optimization.QuantizedProducts.IsInt8(root);
-        if (code == ActivationCode.Q8_1 && !integerRows && shareable && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
+        if (code == ActivationCode.Q8_1 && (!integerRows || _integerQ8Copies.Contains(root)) && shareable
+            && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
         {
             // The producer writes the rows for some steps only; the others quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, produced.Copy))
             {
-                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written);
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written, integerRows);
             }
 
             return produced.Copy;

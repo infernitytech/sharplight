@@ -1,6 +1,9 @@
 using Sharplight.Graph;
 using Sharplight.Graph.Optimization;
+using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Shaders;
+using Sharplight.Shaders.Lowering;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -10,7 +13,8 @@ namespace Sharplight.Vulkan.Tests;
 /// rows into a product of the codes with a Q8_0 weight of unit block scales; the int8 GEMMs take it at prompt sizes (also Vulkan's
 /// <c>gemm_mmq</c>, which Q8_0 otherwise takes only for large products), its q8_1 rows are the codes themselves (<c>x→int8 q8</c>), and on
 /// CUDA the hand-written int8 MMA GEMM applies the group after the product in its store (scales, output quantize / dequantize, bias,
-/// GELU, residual). Every case matches the CPU oracle.
+/// GELU, residual). Every case matches the CPU oracle. #1702: the kernel making the codes (with a LayerNorm before them, in its row
+/// kernel) writes their q8_1 rows in the integer form for the int8 GEMM steps, so those launch no quantization of their own.
 /// </summary>
 public sealed class QuantizedProductGemmTests
 {
@@ -19,8 +23,10 @@ public sealed class QuantizedProductGemmTests
     private const float InputScale = 0.02f;
     private const float OutputScale = 0.05f;
 
-    /// <summary>x [T, K] → QDQ → MatMul (int8 codes × row scales) → [QDQ] → + bias → GELU or + residual, as an ONNX QDQ file imports.</summary>
-    private static (ComputeGraph Graph, Value X, Value? Residual) QdqLayer(bool outputQdq, bool residual)
+    /// <summary>
+    /// x [T, K] → [LayerNorm] → QDQ → MatMul (int8 codes × row scales) → [QDQ] → + bias → GELU or + residual, as an ONNX QDQ file imports.
+    /// </summary>
+    private static (ComputeGraph Graph, Value X, Value? Residual) QdqLayer(bool outputQdq, bool residual, bool layerNorm = false)
     {
         var tg = new TG();
         var b = tg.B;
@@ -45,7 +51,8 @@ public sealed class QuantizedProductGemmTests
             }
         }
 
-        var y = b.MatMul(Qdq(x, InputScale), tg.WF("w", weights, N, K));
+        var input = layerNorm ? b.Emit1("LayerNorm", [x, Constant("lnw", Rnd.F(K, 11, 1f), K), Constant("lnb", Rnd.F(K, 12, 0.2f), K)], Attributes.From(("eps", 1e-6f))) : x;
+        var y = b.MatMul(Qdq(input, layerNorm ? 0.03f : InputScale), tg.WF("w", weights, N, K));
         if (outputQdq)
         {
             y = Qdq(y, OutputScale);
@@ -68,14 +75,18 @@ public sealed class QuantizedProductGemmTests
     }
 
     [Theory]
-    [InlineData(false, false, 200)]
-    [InlineData(true, false, 200)]
-    [InlineData(true, true, 200)]
-    [InlineData(true, true, 40)]
-    public void QdqProductRunsAsAnInt8Gemm(bool outputQdq, bool residual, int t)
+    [InlineData(false, false, 200, false)]
+    [InlineData(true, false, 200, false)]
+    [InlineData(true, true, 200, false)]
+    [InlineData(true, true, 40, false)]
+    [InlineData(true, true, 200, true)]
+    [InlineData(true, false, 40, true)]
+    [InlineData(true, true, 20, true)]
+    [InlineData(false, true, 4, true)]
+    public void QdqProductRunsAsAnInt8Gemm(bool outputQdq, bool residual, int t, bool layerNorm)
     {
         Gpu.Require();
-        var (g, x, r) = QdqLayer(outputQdq, residual);
+        var (g, x, r) = QdqLayer(outputQdq, residual, layerNorm);
         Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
         var labels = new List<string>();
         var inputs = new List<(Value V, Array Data)> { (x, Rnd.F((long)t * K, 3, 2f)) };
@@ -86,17 +97,69 @@ public sealed class QuantizedProductGemmTests
 
         // A requantized output may move by one step of its scale where the product lands on a rounding tie (f32 rounding of the scales).
         double atol = outputQdq ? OutputScale * 1.01 : 1e-4;
-        Diff.Check("MatMul.qdq-int8", g, [new Step(t, 0, [.. inputs])], atol: atol, rtol: 1e-4, maxTokens: 256, what: $"T={t} output QDQ {outputQdq} residual {residual}",
+        Diff.Check("MatMul.qdq-int8", g, [new Step(t, 0, [.. inputs])], atol: atol, rtol: 1e-4, maxTokens: 256,
+            what: $"T={t} output QDQ {outputQdq} residual {residual} LayerNorm {layerNorm}",
             inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
         bool int8Matrices = Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixInt8) || Gpu.Device.Info.Features.Contains(DeviceFeatures.NativeGemmInt8);
         Assert.SkipUnless(int8Matrices, "The device has no int8 matrix products.");
+        // The quantization launch remains for the steps below the int8 GEMMs (the row kernel writes the rows from there, #1702).
         Assert.Contains(labels, l => l.Contains("x→int8 q8", StringComparison.Ordinal));
         Assert.Contains(labels, l => l.Contains("mmq", StringComparison.Ordinal));
+        if (layerNorm && Sharplight.Shaders.DiagnosticSwitches.LayerNormHead)
+        {
+            Assert.Contains(labels, l => l.Contains("LayerNorm+fused[Div,Round,Clip]", StringComparison.Ordinal));
+            Assert.DoesNotContain(labels, l => l.StartsWith("layernorm ", StringComparison.Ordinal));
+        }
         if (Gpu.Device.Info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred))
         {
             Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? "Add,Add]" : "Gelu]", StringComparison.Ordinal));
         }
+    }
+
+    /// <summary>
+    /// The launches of a LayerNorm → QDQ → int8 product layer per step, lowered without a device for a Vulkan target with int8 matrices
+    /// (#1702): from the int8 GEMMs' first row (33) the LayerNorm, the codes and their q8_1 rows are one row kernel and nothing quantizes
+    /// or converts the codes; below it the GEMM's f16 path converts them (17-32 rows: the row kernel's f16 copy) and the int-dot rows
+    /// quantize them themselves.
+    /// </summary>
+    [Fact]
+    public void LayerNormCodesWriteTheInt8GemmsRows()
+    {
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.IntegerQ8Copy && Sharplight.Shaders.DiagnosticSwitches.LayerNormHead, "SHARPLIGHT_INTEGER_Q8_COPY=0 or SHARPLIGHT_LAYERNORM_HEAD=0");
+        var (g, x, _) = QdqLayer(outputQdq: true, residual: false, layerNorm: true);
+        var y = g.Outputs["y"];
+        var segment = new GraphSegment { Graph = g, Index = 0, Nodes = g.Nodes, Inputs = [x], Outputs = [y], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+        {
+            Target = ShaderTarget.SpirV,
+            Features = new HashSet<string>
+            {
+                DeviceFeatures.MatrixF16, DeviceFeatures.MatrixInt8, DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot,
+            },
+            MaxSharedMemory = 49152,
+            ComputeUnits = 128,
+            SubgroupSize = 32,
+            Compile = new CompileOptions { MaxTokens = 256 },
+        });
+
+        List<string> Launched(long rows)
+        {
+            var b = new Bindings(new Dictionary<string, long> { ["T"] = rows, [WellKnown.RowInvariantStepSymbol] = 0 });
+            return [.. program.Launches.Where(l => l.Select(b) is not null).Select(l => l.Name)];
+        }
+
+        foreach (long rows in new long[] { 33, 200 })
+        {
+            var names = Launched(rows);
+            string all = string.Join(", ", names);
+            Assert.True(names.Count(n => n.StartsWith("LayerNorm+fused[Div,Round,Clip]", StringComparison.Ordinal)) == 1, $"{rows} rows: {all}");
+            Assert.True(names.Any(n => n.Contains("mmq", StringComparison.Ordinal)), $"{rows} rows: {all}");
+            Assert.False(names.Any(n => n.Contains("x→", StringComparison.Ordinal) || n.Contains("f16 range", StringComparison.Ordinal)
+                                        || n.StartsWith("layernorm ", StringComparison.Ordinal)), $"{rows} rows: {all}");
+        }
+
+        Assert.Contains(Launched(4), n => n.Contains("x→int8 q8", StringComparison.Ordinal));
     }
 }

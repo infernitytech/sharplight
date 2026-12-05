@@ -83,7 +83,7 @@ internal sealed partial class GraphLowerer
             return false;
         }
 
-        var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+        var type = ReaderWeightType(w);
         return ((type == DataType.F16 || type == DataType.BF16) && NativeGemmF16)
                || ((type == DataType.F8E4M3_B128 || type == ShaderTypes.F8E4M3_B128R || type == ShaderTypes.F8E4M3_B128G) && NativeGemmFp8)
                || UsesNativeFp4(w.Weight, type);

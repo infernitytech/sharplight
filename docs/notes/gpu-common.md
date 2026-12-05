@@ -444,3 +444,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   A new lowering that holds launch state across segments' buffers must keep `Merge`'s mapping (weights / constants / states by identity, inputs / outputs / scratch by name). Choices a multi-sequence or row-invariant compile makes for larger steps must
   match the session's (#485): `fa_mqa` splits keys up to `DecodeMaxSequenceRows` rows in single- and multi-sequence compiles alike, and shared f16 activation copies are keyed by the plain compile's first row too (`QuantizedActivations(plainMinRows)`, `Plain(...)`),
   since a shared copy forms multi-output GEMMs, which round differently from separate launches.
+- Producer predictions of the readers' activation form (`PrefillCopyCode`, `Int8GemmMinRows`, `Q8ReaderRow`, ...) run before the readers'
+  weights are bound: take the type through `ReaderWeightType` (the repack `ChooseRepack` will choose, e.g. Q8_0 → Q8_0R), never the graph
+  type, and int8 GEMM readers through `TakesInt8Gemm` (also integer QDQ products); #1702 found every Q8_0 prompt reader mispredicted as f16.
