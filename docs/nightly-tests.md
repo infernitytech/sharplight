@@ -186,7 +186,9 @@ machine-readable. Tests of the nightly scripts (no GPU, no .NET, a folder as the
 Triage hint (#1660 / #1664 / #1668 / #1670 / #1673): an `InsufficientMemoryException` "Model does not fit: needs N GiB … no fallback device"
 for a model far smaller than the GPU (e.g. 15 GiB on fedora-blackwell's 96 GB) means the GPU was shared that night (the placement
 planner sizes against free VRAM), not a regression of the blamed merge. Check the merge's diff, rerun the reproduce command on an idle
-GPU, and close it as flaky when it passes. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room" (a tiny-random model, #1673) is the same: no free VRAM at all.
+GPU, and close it as flaky when it passes. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room" (a tiny-random model, #1673) is the same: no free VRAM at all. #1679 (Qwen3-TTS 1.7B VoiceDesign, "needs 0.24 GiB, group 'input' (0.00 GiB) has no room") too: passes on an idle RTX 4090.
+On fedora-ws the checkpoint came from ModelScope (`uvx modelscope download --model Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local_dir
+~/models/tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign`) because Hugging Face answered "not found" for that repo on 2026-12-05.
 
 Where it runs:
 
