@@ -181,7 +181,8 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        Func<Bindings, bool> gathers = stored is null ? skip is null ? _ => true : b => !skip(b) : b => !stored.Serves(b);
+        // (skip: batches whose GEMMs read other rows, as the int8 MMA GEMM's q8_1 rows.)
+        Func<Bindings, bool> gathers = stored is null ? skip is null ? _ => true : b => !skip(b) : b => !stored.Serves(b) && !(skip?.Invoke(b) ?? false);
         Emit($"moe-gather {n.Inputs[0].Name} x→{(ranged ? "ranged " : "")}f16", [n],
             [.. tileSizes.Select(t => new KernelVariant(b => items(b) > matvecMaxItems && tile(b) == t && gathers(b),
                 Lib("moe.slang", "moe_gather_x16", ranged
@@ -791,6 +792,16 @@ internal sealed partial class GraphLowerer
         bool nativeOn = false;
         Func<Bindings, bool> nativeRows = b => nativeMoe && items(b) > mv && items(b) >= nativeMinItems && !isWide(b) && (!skinnyMoe || items(b) > skinnyItems);
         Func<Bindings, bool> isNative = b => nativeOn && nativeRows(b);
+        // Q4Z_G128 experts at prompt sizes (#1455): within the hand-written grouped GEMM's batches, from NativeMmqMoeMinItems on the
+        // expert-grouped int8 MMA GEMM (128-row routing tiles; gate / up 1.4-1.75x, down 1.1-1.6x of gemm_moe_native's f16 MMAs on the
+        // RTX 4090). Its q8_1 rows of x are made here, before the routing, so the tiling is fixed whatever the launches below emit
+        // (batches the int8 launches do not take, as when the group has no CUDA epilogue, run gemm_cm2's 128-row tiles).
+        long int8MinItems = Math.Max(NativeMmqMoeMinItems(E), mv + 1);
+        var int8X = nativeMoe && !skipGrouped && (dual is null || dual.Value.Cuda is not null) && (single is null || single.Value.Cuda is not null)
+                    && UseNativeMmqMoe(n, w, K, rowsPerLead, S)
+            ? NativeMmqMoeActivations(label, n, x, xs, rowsPerLead, S, K, int8MinItems)
+            : null;
+        Func<Bindings, bool> int8Rows = b => int8X is not null && nativeRows(b) && items(b) >= int8MinItems;
         // NVFP4 experts on the block-scaled FP4 MMA (CUDA 12.x): every batch above the matvec range on the grouped FP4 GEMM.
         // A dual pair takes it with the group in its store when the group reads no per-expert tables (its CUDA form as for dense pairs).
         var fp4Dual = dual is { Tables.Length: 0, Halves: false, Cuda: not null, Y.IsDense: true } dd4 && dd4.W2.Type == w.Type ? dd4 : default;
@@ -807,13 +818,17 @@ internal sealed partial class GraphLowerer
             : SmallFragments && !TensorOpsMoe ? SmallFragmentMoeTile(items(b), E)
             : skinnyMoe && items(b) <= skinnyItems ? MoeSkinnyTile
             : isWide(b) ? wideTile
+            : int8Rows(b) ? NativeMmqMoeTileRows
             : nativeRows(b) ? NativeMoeTileRowsFor(items(b), E, Q4zMoe(w.Type))
             : items(b) <= 24 * E ? 32
             : !gemm2 || items(b) <= MoeTallTileMinItems * E ? 64 : 128;
         Func<Bindings, uint> tiles = b => (uint)Math.Max(1, Math.Min(items(b), items(b) / tile(b) + E));
+        // Batches the int8 MMA GEMM serves (nativeOn: its launches are emitted with the hand-written grouped GEMM's).
+        Func<Bindings, bool> isInt8 = b => isNative(b) && int8Rows(b) && tile(b) == NativeMmqMoeTileRows;
         var scratchArg = new PointerArg(_moeScratch, 0);
 
-        string routeKey = string.Create(CultureInfo.InvariantCulture, $"{string.Join(",", routeTiles)} {skinnyItems} {wideItems} {wideTile} {nativeMinItems} {gemm2}");
+        string routeKey = string.Create(CultureInfo.InvariantCulture,
+            $"{string.Join(",", routeTiles)} {skinnyItems} {wideItems} {wideTile} {nativeMinItems} {gemm2} {(int8X is null ? 0 : int8MinItems)}");
         if (_moeRouted is not { } r || r.Ids != n.Inputs[2] || r.E != E || r.MaxTiles != maxTiles || r.Coop != coop || r.MatvecMaxItems != mv
             || !(r.Condition is null || ReferenceEquals(r.Condition, _launchCondition)) || r.Native != nativeMoe || r.Tiling != routeKey)
         {
@@ -868,7 +883,8 @@ internal sealed partial class GraphLowerer
                 if (stored is not null)
                 {
                     var readCondition = _launchCondition;
-                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv;
+                    // (Not the batches of the int8 MMA GEMM: it quantizes the f32 rows, which the gate / up launches then store.)
+                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv && !isInt8(b);
                 }
 
                 _moeSortedStore = null;
@@ -884,8 +900,10 @@ internal sealed partial class GraphLowerer
                 }
 
                 var readsTokens = tokenRead;
+                // (No f16 rows for the batches of the int8 MMA GEMM, which reads q8_1 rows.)
+                bool tokenRows = tokenCopy is not null;
                 gemmX = EmitSortedHalfActivations(n, x, xs, perSlot, S, maxItems, maxTiles, K, routeTiles, mv, items, tile, tiles, scratch, scratchArg, ids,
-                    out long? rangeScales, stored, tokenCopy is null ? null : b => isNative(b) && readsTokens(b));
+                    out long? rangeScales, stored, b => isInt8(b) || (tokenRows && isNative(b) && readsTokens(b)));
                 gargs = [Pointer(gemmX), Pointer(w), scratchArg, Pointer(y), TokenArg(ids)];
                 groupedMacros["X_F16"] = "1";
                 groupedMacros["X_SORTED"] = "1";
@@ -1003,7 +1021,7 @@ internal sealed partial class GraphLowerer
                         RouteSerial = _moeRouteSerial,
                         Width = dualN,
                         MaxItems = maxItems,
-                        Producer = b => (nativeForm && isNative(b)) || (cm2Store && cm2Serves(b)),
+                        Producer = b => (nativeForm && isNative(b) && !isInt8(b)) || (cm2Store && cm2Serves(b)),
                     };
                 }
 
@@ -1126,6 +1144,13 @@ internal sealed partial class GraphLowerer
                                     args, reads, sorted ? [d.Y, store!.Rows] : [groupedOut]);
                             }
                         }
+                    }
+
+                    if (int8X is not null)
+                    {
+                        // The expert-grouped int8 MMA GEMM: f32 rows per item with the same epilogue (the down projection quantizes them).
+                        EmitNativeMmqMoe(groupedLabel.Replace(" gemm-cm2", "", StringComparison.Ordinal), groupedNodes, int8X, rowsPerLead != 1, w, nativeN, isDual, nativeEpilogue!, gm,
+                            [.. groupedArgs.Skip(1)], [.. groupedReads.Skip(1)], [groupedOut], isInt8, tiles);
                     }
 
                 }

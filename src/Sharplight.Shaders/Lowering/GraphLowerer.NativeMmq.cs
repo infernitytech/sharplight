@@ -205,6 +205,86 @@ internal sealed partial class GraphLowerer
             [quantized, p.W], [p.Y, scratch, arrivals]);
     }
 
+    /// <summary>
+    /// Token rows of the routing tiles of the expert-grouped int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455), the dense
+    /// form's 128-row tile. RTX 4090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, uniform routing, µs against gemm_moe_native's 64-row
+    /// tiles): gate / up at 2,048 tokens 611 (64-row tiles) / 547 (128) vs 860, down 409 / 362 vs 458.
+    /// </summary>
+    private const int NativeMmqMoeTileRows = 128;
+
+    /// <summary>
+    /// Average routed rows per expert from which the expert-grouped int8 MMA GEMM serves Q4Z_G128 expert products
+    /// (<c>SHARPLIGHT_NATIVE_MOE_INT8_MIN_ROWS</c>). RTX 4090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, gate / up + down µs against
+    /// gemm_moe_native): 512 tokens (32 per expert) 348 + 203 vs 357 + 208, 1,024 tokens 371 + 236 vs 524 + 281.
+    /// </summary>
+    private const long NativeMmqMoeMinItemsPerExpert = 32;
+
+    /// <summary>
+    /// True when the expert product <paramref name="n"/> of <paramref name="w"/> (K = <paramref name="k"/>) can run on the expert-grouped
+    /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts, which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
+    /// token or per (token, slot) item (<paramref name="rowsPerLead"/> 1 or <paramref name="slots"/>), where reduced-precision activations
+    /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate),
+    /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
+    /// </summary>
+    private bool UseNativeMmqMoe(Node n, TensorRef w, long k, long rowsPerLead, long slots)
+        => w.Type == DataType.Q4Z_G128 && (DiagnosticSwitches.NativeMoeInt8 ?? NativeMmqPreferred) && UseNativeMmq(w.Type, k) && NativeMmqRaw(w.Type)
+           && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
+
+    /// <summary>Routed items from which the expert-grouped int8 MMA GEMM serves a step of <paramref name="experts"/> experts (<see cref="NativeMmqMoeMinItemsPerExpert"/>).</summary>
+    private static long NativeMmqMoeMinItems(long experts) => (DiagnosticSwitches.NativeMoeInt8MinRows ?? NativeMmqMoeMinItemsPerExpert) * experts;
+
+    /// <summary>
+    /// The q8_1 rows of x (<paramref name="rowsPerLead"/> rows per token: 1, or one per (token, slot) item) that the expert-grouped int8 MMA
+    /// GEMM reads for the batches of at least <paramref name="minItems"/> items of <paramref name="slots"/> slots, or null when no batch
+    /// reaches it or the rows are not 16-byte aligned.
+    /// </summary>
+    private TensorRef? NativeMmqMoeActivations(string label, Node n, TensorRef x, long xStride, long rowsPerLead, long slots, long k, long minItems)
+    {
+        long rowsMax = x.Shape[0] * rowsPerLead;
+        long minRows = rowsPerLead == 1 ? (minItems + slots - 1) / slots : minItems;
+        if (rowsMax < minRows)
+        {
+            return null;
+        }
+
+        var quantized = QuantizedActivations(label, [n], n.Inputs[0], x, xStride, rowsPerLead, k, minRows, rowsMax);
+        return quantized.ByteOffset % 16 == 0 ? quantized : null;
+    }
+
+    /// <summary>
+    /// Emits the expert-grouped int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) over <paramref name="w"/> for the batches
+    /// where <paramref name="serves"/> holds, on <see cref="NativeMmqMoeTileRows"/>-row routing tiles (<paramref name="tiles"/> of them):
+    /// the tile rows read the q8_1 rows <paramref name="quantized"/> (<see cref="NativeMmqMoeActivations"/>; one per item with
+    /// <paramref name="perItem"/>, else one per token: row item / S),
+    /// <paramref name="outputs"/> outputs per item (<paramref name="dual"/>: of both matrices, through <c>NM_EPI2</c>) with the CUDA
+    /// <paramref name="epilogue"/> of <c>gemm_moe_native.cu</c> (<c>NM_EPI2</c> / <c>NM_EPI1</c> over <c>NM_EPI_FIELDS</c>; empty for none).
+    /// <paramref name="args"/> / <paramref name="reads"/> follow x as for <c>gemm_moe_native.cu</c> (weights, scratch, y, tables, T);
+    /// <paramref name="moeMacros"/> holds the grouped GEMM's ROW_BYTES, EXPERT_BYTES, MAXTILES and S.
+    /// </summary>
+    private void EmitNativeMmqMoe(string label, Node[] nodes, TensorRef quantized, bool perItem, TensorRef w, long outputs, bool dual, string epilogue,
+        Dictionary<string, string> moeMacros, KernelArg[] args, TensorRef[] reads, TensorRef[] outs, Func<Bindings, bool> serves, Func<Bindings, uint> tiles)
+    {
+        long k = w.Shape[2];
+        var macros = Macros(("K", k), ("N", outputs), ("Y_STRIDE", outputs), ("MQN_FMT", NativeMmqFormat(w.Type)), ("MQN_BM", NativeMmqMoeTileRows),
+            ("MQN_DUAL", dual ? 1 : 0), ("MQN_MOE", 1), ("MQN_X_DIV", perItem ? "1" : moeMacros["S"]), ("MQN_SKIP", 1));
+        foreach (string name in (string[])["ROW_BYTES", "EXPERT_BYTES", "MAXTILES", "S"])
+        {
+            macros[name] = moeMacros[name];
+        }
+
+        foreach (var (name, value) in DiagnosticSwitches.NativeMmqExtraMacros)
+        {
+            macros[name] = value;
+        }
+
+        macros["MQN_RAW"] = "1";
+        var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", epilogue, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(NativeMmqMoeTileRows, raw: true, w.Type),
+            _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+        long columns = Grid.Div(dual ? 2 * outputs : outputs, NativeMmqColumns);
+        Emit(label + " native mmq", nodes, [new KernelVariant(serves, kernel, b => new Grid((uint)columns, tiles(b)))],
+            [Pointer(quantized), .. args], [quantized, .. reads], outs);
+    }
+
     /// <summary>True when the hand-written int8 MMA GEMM can read <paramref name="w"/> (its rows' alignment) and the q8_1 rows of <paramref name="quantized"/>.</summary>
     private static bool NativeMmqAligned(TensorRef w, TensorRef quantized)
         => quantized.ByteOffset % 16 == 0 && (w.Type == DataType.Q6_K ? w.ByteOffset % 2 == 0 : w.ByteOffset % 16 == 0);
