@@ -9,6 +9,18 @@ Writes into <output dir>: info.json (text, tokens, masks, steps, context patches
 rows), noise.bin [steps, 64, 4] (the diffusion start noise of each patch), lm_hidden.bin [steps, hidden] and residual_hidden.bin [steps, hidden] (the
 diffusion conditions), stop.bin [steps, 2] (stop logits), patches.bin [steps, 4, 64] (generated latent patches), embeds.bin [steps, hidden] (the local
 encoder's image of each generated patch), latents.bin [64, frames] (what the AudioVAE decodes, context patches included) and audio.bin (48 kHz, f32).
+
+The VoxCpm2Tests cases (~/models/tts/voxcpm2-ref, artifact models/tts-refs-issue-1539.tar.gz; #1539, voxcpm 2.0.3, weights = the Hub's openbmb/VoxCPM2) were made
+with the defaults (--max-len 24, --seed 1234, --timesteps 10, --cfg 2) and TEXT = "Hello, this is a test of the Vox CPM speech model.":
+  zero:     make_voxcpm2_reference.py VoxCPM2 voxcpm2-ref/zero TEXT
+  clone:    make_voxcpm2_reference.py VoxCPM2 voxcpm2-ref/clone TEXT --reference voxcpm2-ref/jfk-ref.wav
+  ultimate: make_voxcpm2_reference.py VoxCPM2 voxcpm2-ref/ultimate TEXT --reference voxcpm2-ref/jfk-ref.wav --prompt voxcpm2-ref/jfk-ref.wav
+            --prompt-text "And so my fellow Americans, ask not"
+The reference recording jfk-ref.wav is not the original author's recording: it is the first 84,800 samples (5.3 s, cut at the silence after "ask not") of
+~/models/audio/jfk.wav (the JFK inaugural clip of whisper.cpp's samples, 16 kHz mono s16; sha256 59dfb9a4...6ba7860e), written unchanged as a 16 kHz mono s16 wav
+(sha256 49af01a8...26aa5c3900), e.g. python -c "import soundfile as sf; a, r = sf.read('jfk.wav', dtype='int16'); sf.write('jfk-ref.wav', a[:84800], r, 'PCM_16')".
+With it, 6 of the clone case's 22 steps see a scalar-quantizer bin flip on the CPU and one of them (patch 20) is amplified by the diffusion to a patch relative RMS
+of 2e-2; the test bounds the patches at such steps separately (#1644).
 """
 import argparse
 import json
