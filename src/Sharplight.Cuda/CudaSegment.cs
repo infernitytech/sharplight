@@ -1653,10 +1653,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         CopyForwardedInputs(bindings);
     }
 
-    /// <summary>
-    /// Waits for the submitted execution, if any: checks it for errors and records its GPU time and the host's wait
-    /// (<see cref="LastRunTimings"/>). Thread-safe (several threads may read outputs at once).
-    /// </summary>
     /// <summary>Marks the execution just queued as pending: timed by <see cref="_start"/> / <see cref="_end"/>, submitted now.</summary>
     private void MarkPending(string what)
     {
@@ -1689,6 +1685,10 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         }
     }
 
+    /// <summary>
+    /// Waits for the submitted execution, if any: checks it for errors and records its GPU time and the host's wait
+    /// (<see cref="LastRunTimings"/>). Thread-safe (several threads may read outputs at once).
+    /// </summary>
     private void WaitForCompletion()
     {
         if (Volatile.Read(ref _pending) is null)
