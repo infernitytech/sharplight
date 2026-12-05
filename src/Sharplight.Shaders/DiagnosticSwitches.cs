@@ -1129,6 +1129,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 
     /// <summary>
+    /// True (default): bidirectional attention on <c>fe</c>'s register softmax whose output only split-f16 GEMMs read (an encoder's o
+    /// projection) writes their block-scaled (or block-split) rows from its epilogue (<c>O_SPLIT</c>, #1712) instead of f32 rows and a
+    /// <c>split_rows</c> launch per layer; <c>SHARPLIGHT_ATTN_SPLIT_OUT=0</c> keeps the f32 output.
+    /// </summary>
+    public static bool AttentionSplitOutput { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_OUT");
+
+    /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
     /// <c>SHARPLIGHT_ATTN_FE_KCHUNK</c>, default 4096; 0 = one workgroup per query block, as before): a block whose last query sees L keys
     /// splits them into ceil(L / chunk) ranges, at most <see cref="AttentionCausalKeyRanges"/>.

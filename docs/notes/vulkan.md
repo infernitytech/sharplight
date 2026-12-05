@@ -105,6 +105,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `StridedKvReadable` takes f16). The copy rounds as `fe`'s own f32 tile conversion, so the scores are bit-identical. Lane-per-element
   half stores in the staged store cost more than they saved (+3 µs on a 58 µs GEMM): lane pairs swap halves and store 32-bit words.
   `SHARPLIGHT_ATTN_KV_F16_COPY=0` disables it.
+- Encoder attention output as the o projection's split rows (#1712, docs/benchmarks/1712.md, CUDA and Vulkan): `PlanAttentionSplitOutput`
+  (`GraphLowerer.AttentionSplitOut.cs`) gives bidirectional `fe` on the register softmax (FE_DS 1, no key ranges, DV % 32 == 0, no runs) a
+  second launch with `O_SPLIT` (attention.slang; `Params.ys` is one more pointer, hence its own launch, as #1276's FP4 rows) whose epilogue
+  writes `split_blocks`' rows (block-scaled with `O_SPLIT_HALVES` 1, block-split with 2) in gemm_cm2's `Y_SPLIT` mapping and rounding; the
+  rows go into `_splitCopies`, so the o projection reads them with `X_BLOCKS`. The f32 launch's variants are gated off at those steps; once
+  every reader takes the rows (`ReadersUseCopyFrom`, deferred) `O_SPLIT` 2 skips the f32 rows. Only where fe is selected exactly at
+  `FlashRowsWhen` (the launch holds the few-row `main` forms, fe and the scalar kernel: no decode / mixed / fm / native forms) and the output
+  lies in the arena (not a segment output). `SHARPLIGHT_ATTN_SPLIT_OUT=0` disables it.
 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
