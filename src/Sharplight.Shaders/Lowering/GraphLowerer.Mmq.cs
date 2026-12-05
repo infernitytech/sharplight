@@ -252,7 +252,7 @@ internal sealed partial class GraphLowerer
         return layout[1] * layout[3] * 16;
     }
 
-    private Dictionary<string, string> MmqMacros(DataType type, long n, long k, int tileRows, int split)
+    private Dictionary<string, string> MmqMacros(DataType type, long n, long k, int tileRows, int split, bool integer = false)
     {
         var layout = MmqLayout(tileRows);
         if (layout[0] * layout[2] * 16 != tileRows)
@@ -262,7 +262,7 @@ internal sealed partial class GraphLowerer
 
         var macros = Macros(("WFMT", WeightFormat(type)!.Value), ("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"),
             ("MQ_WM", layout[0]), ("MQ_WN", layout[1]), ("MQ_FM", layout[2]), ("MQ_FN", layout[3]), ("MQ_BK", MmqBlockK(type, k)),
-            ("SPLITK", split), ("MQ_GENERIC_LAYOUT", DiagnosticSwitches.MmqGenericLayout));
+            ("SPLITK", split), ("MQ_GENERIC_LAYOUT", DiagnosticSwitches.MmqGenericLayout), ("MQ_INTEGER", integer ? 1 : 0));
         AddTileGroup(macros);
         return macros;
     }
@@ -287,14 +287,20 @@ internal sealed partial class GraphLowerer
     /// </remarks>
     /// <remarks>
     /// With <paramref name="epilogue"/> (the group after the product), the hand-written GEMM applies it in its store where
-    /// <see cref="NativeMmqEpilogueSource"/> gives a CUDA form; the returned condition holds for the batches it does (null: none).
+    /// <see cref="NativeMmqEpilogueSource"/> gives a CUDA form, the Slang GEMM for integer products (<see cref="MmqIntegerProduct"/>) where
+    /// <see cref="MmqEpilogueSource"/> gives one, for the batches it runs without a K split (#1704); the returned condition holds for the
+    /// batches whose group a store applies (null: none).
     /// </remarks>
     private Func<Bindings, bool>? EmitMmq(MatMulPlan p, MatMulEpilogue? epilogue = null)
     {
         Func<Bindings, bool>? served = null;
         var condition = _launchCondition;
-        EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
-            (tileRows, split) => Lib("mmq.slang", "gemm_mmq", MmqMacros(p.W.Type, p.N, p.K, tileRows, split)),
+        bool integer = MmqIntegerProduct(p);
+        var store = epilogue is not null && integer ? MmqEpilogueSource(p, epilogue) : null;
+        var storeServed = EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
+            (tileRows, split) => split == 1 && store is not null
+                ? MmqEpilogueKernel(store, MmqMacros(p.W.Type, p.N, p.K, tileRows, split, integer))
+                : Lib("mmq.slang", "gemm_mmq", MmqMacros(p.W.Type, p.N, p.K, tileRows, split, integer)),
             nativeEmit: UseNativeMmq(p.W.Type, p.K)
                 ? (quantized, min, max) =>
                 {
@@ -319,7 +325,13 @@ internal sealed partial class GraphLowerer
                     return true;
                 }
                 : null,
-            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null);
+            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null, store: store);
+        if (storeServed is not null)
+        {
+            var native = served;
+            served = native is null ? storeServed : b => native(b) || storeServed(b);
+        }
+
         return served;
     }
 
@@ -333,11 +345,19 @@ internal sealed partial class GraphLowerer
     /// split-K form that reduces in the last workgroup of each tile (splitk.slang, SPLITK_FUSED), which then replaces the partial
     /// launch and the reduction. <paramref name="nativeEmit"/>, when given instead of <paramref name="native"/>, emits a hand-written GEMM
     /// with launch arguments of its own for the quantized activations and the same row range, returning false when it does not apply.
+    /// <paramref name="store"/>: the store epilogue <paramref name="kernel"/> compiles in for K split 1 (#1704; not with <paramref name="native"/>
+    /// variants, which share the launch's arguments); the unsplit launch then writes the group's output with the epilogue's arguments, and the
+    /// returned condition holds for the batches it serves (null without <paramref name="store"/> or when the GEMM serves no batch).
     /// </summary>
-    private void EmitQuantizedGemm(MatMulPlan p, string name, ActivationCode code, int blockK, Func<int, int, CompiledKernel> kernel,
+    private Func<Bindings, bool>? EmitQuantizedGemm(MatMulPlan p, string name, ActivationCode code, int blockK, Func<int, int, CompiledKernel> kernel,
         bool tokenTilesFirst = false, Func<TensorRef, long, long, KernelVariant[]?>? native = null, Func<int, int, CompiledKernel>? fusedKernel = null,
-        long? nativeMinRows = null, Func<TensorRef, long, long, bool>? nativeEmit = null)
+        long? nativeMinRows = null, Func<TensorRef, long, long, bool>? nativeEmit = null, MmqEpilogueCode? store = null)
     {
+        if (store is not null && native is not null)
+        {
+            throw new ArgumentException("A store epilogue of the quantized GEMM cannot share its launch with native variants.", nameof(store));
+        }
+
 
         long n = p.N;
         long k = p.K;
@@ -349,7 +369,7 @@ internal sealed partial class GraphLowerer
         long minRows = QuantizedGemmMinRows(p, code);
         if (rowsMax < minRows)
         {
-            return;
+            return null;
         }
 
         string label = MatMulLabel(p);
@@ -379,9 +399,12 @@ internal sealed partial class GraphLowerer
                 b => TileGrid(p.RowCount(b), tileRows, columns)));
         }
 
-        Emit($"{label} {name}", [p.Node], direct,
-            [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
-            [quantized, p.W], [p.Y]);
+        var directY = store?.Output ?? p.Y;
+        Emit($"{label} {name}{store?.Label}", [p.Node, .. store?.Group ?? []], direct,
+            [Pointer(quantized), Pointer(p.W), Pointer(directY), .. store?.Args.Select(a => (KernelArg)Pointer(a)) ?? [], TokenArg(p.X, p.RowsPerLead), .. store?.Scalars ?? []],
+            [quantized, p.W, .. store?.Args ?? []], [directY]);
+        var outerCondition = _launchCondition;
+        Func<Bindings, bool>? storeServed = store is null ? null : b => (outerCondition?.Invoke(b) ?? true) && InRange(b) && Split(b) == 1;
 
         // Split-K: the same tiles summing K ranges into partials, then the reduction of matmul.slang.
         var tiledSplits = new SortedSet<(int TileRows, int Split)>();
@@ -401,7 +424,7 @@ internal sealed partial class GraphLowerer
 
         if (tiledSplits.Count == 0)
         {
-            return;
+            return storeServed;
         }
 
         var scratch = SplitScratch(scratchBytes);
@@ -422,7 +445,7 @@ internal sealed partial class GraphLowerer
             Emit($"{label} {name} split-k", [p.Node], [.. fusedVariants],
                 [Pointer(quantized), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
                 [quantized, p.W], [partial, p.Y, arrivals]);
-            return;
+            return storeServed;
         }
 
         var partialVariants = tiledSplits.Select(ts => new KernelVariant(
@@ -440,5 +463,6 @@ internal sealed partial class GraphLowerer
         Emit($"matmul {p.Node.Output.Name} {name} split-k reduce", [p.Node], [.. reduceVariants],
             [new PointerArg(scratch, 0), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
             [partial], [p.Y]);
+        return storeServed;
     }
 }

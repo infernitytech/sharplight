@@ -17,6 +17,13 @@
 // memory, the next stage prefetched into registers during the MMAs). SPLITK > 1: workgroup z sums its share of K into
 // slice z of y ([SPLITK][T][N], reduced by splitk_reduce in matmul.slang).
 //
+// MQ_INTEGER (#1704, q8_0r only): the weights' block scales are all 1 and x holds integer codes (block scale 1, quantize_q8_1's
+// Q8_INTEGER), so the int32 MMAs chain over all of K into int32 accumulators (no per-block scaling, no scales staged; |sum| < 2^31 for
+// K < 2^17) and the store converts once. The integer products of static int8 QDQ files (QuantizedProducts, WeightInfo.UnitBlockScales).
+// MM_EPI (mm_epi.slang, SPLITK 1 only): the store applies the generated elementwise group (the scale vector, the output's QDQ, bias, GELU,
+// residual) and y is the group's output, dense rows of N; MM_EPI_SCALARS declares the group's one-element constants as float
+// parameters after T (c0, c1, ...; MM_EPI_SCALARS_READ passes them), so layers differing only in their scales share one kernel.
+//
 // Specialization macros: WFMT (q8_0r, q4_k, q5_k, q6_k, iq4_nl, iq4_xs, q4z_g32, q4z_g128), K, N, Y_STRIDE, ROW_BYTES, MQ_WM, MQ_WN, MQ_FM,
 // MQ_FN, MQ_BK, SPLITK, MQ_GENERIC_LAYOUT (1: always use the per-element scale loads; tests).
 // Requires K % MQ_BK == 0, 32-lane subgroups.
@@ -45,6 +52,21 @@ using namespace linalg;
 #endif
 #ifndef MQ_GENERIC_LAYOUT
 #define MQ_GENERIC_LAYOUT 0
+#endif
+#ifndef MQ_INTEGER
+#define MQ_INTEGER 0
+#endif
+#ifndef MM_EPI
+#define MM_EPI 0
+#endif
+#ifndef MM_EPI_SCALARS
+#define MM_EPI_SCALARS
+#endif
+#if MQ_INTEGER && WFMT != FMT_Q8_0R
+#error "gemm_mmq: MQ_INTEGER needs q8_0r weights"
+#endif
+#if MM_EPI && SPLITK > 1
+#error "gemm_mmq: the store epilogue needs SPLITK 1"
 #endif
 
 #define MQ_THREADS (MQ_WM * MQ_WN * 32)
@@ -82,8 +104,19 @@ struct Params
     uint8_t* x;
     uint8_t* w;
     float* y;
+#if MM_EPI && MM_EPI_ARGS > 0
+    float* e0;   // the epilogue's tensors (MM_EPI_ARGS of them)
+#endif
+#if MM_EPI && MM_EPI_ARGS > 1
+    float* e1;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 2
+    float* e2;
+#endif
     uint T;
+    MM_EPI_SCALARS
 };
+#include "mm_epi.slang"
 
 #if SL_TARGET_CUDA
 #include "cuda_mma.slang"
@@ -103,8 +136,10 @@ groupshared uint4 sBh[MQ_B_SIZE];
 #endif
 // Block scales, block-major per buffer: [MQ_BLOCKS][rows] pairs. Activations (d, d * sum q); weights (d, min) or Q6_K
 // (d_lo, d_hi - d_lo).
+#if !MQ_INTEGER
 groupshared float2 sAS[MQ_BLOCKS * MQ_BM];
 groupshared float2 sBS[MQ_BLOCKS * MQ_BN];
+#endif
 
 // 16 bytes from a 2-byte aligned address.
 uint4 load16_a2(uint8_t* p)
@@ -223,6 +258,22 @@ void load_unit(uint8_t* w, uint row, uint b, out uint4 q[2 * MQ_UB], out float2 
 #endif
 }
 
+#if WFMT == FMT_Q8_0R
+// The int8 codes of 32-value block `b` of repacked Q8_0 weight row `row` (MQ_INTEGER: no scale).
+void load_codes(uint8_t* w, uint row, uint b, out uint4 q[2])
+{
+    uint8_t* r = rowStart(w, ROW_BYTES, row);
+#if SL_TARGET_CUDA
+    q[0] = LOAD_U4_ALIGNED(r + (ROW_BYTES / 17 + b * 32), Q8R_ALIGN);
+    q[1] = LOAD_U4_ALIGNED(r + (ROW_BYTES / 17 + b * 32 + 16), Q8R_ALIGN);
+#else
+    uint4* codes = (uint4*)(r + (ROW_BYTES / 17 + b * 32));
+    q[0] = codes[0];
+    q[1] = codes[1];
+#endif
+}
+#endif
+
 // int32 -> f32 without the slow conversion instruction: the MMAs start from the bias 0x4B400000 (the bits of 1.5 * 2^23), so
 // a block product |c| < 2^22 (at most 32 * 128 * 128 = 2^19) sits in the mantissa and one subtraction recovers it.
 #define I2F_BIAS 0x4B400000
@@ -269,15 +320,42 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
     float* yb = p.y;
 #endif
 
+#if MQ_INTEGER
+    AccI iacc[MQ_FM][MQ_FN];
+    [ForceUnroll] for (int i = 0; i < MQ_FM; i++) [ForceUnroll] for (int j = 0; j < MQ_FN; j++) iacc[i][j] = AccI(0);
+#else
     float acc[MQ_FM][MQ_FN][8];
     [ForceUnroll] for (int i = 0; i < MQ_FM; i++) [ForceUnroll] for (int j = 0; j < MQ_FN; j++) [ForceUnroll] for (int e = 0; e < 8; e++) acc[i][j][e] = 0;
+#endif
 
     uint4 xa[MQ_A_ITEMS];
     float2 xsc[MQ_AS_ITEMS];
     uint4 wq[MQ_B_ITEMS][2 * MQ_UB];
     float2 wsc[MQ_B_ITEMS][MQ_UB];
 
-    // Rows past T or N are clamped for loading (their results are never stored).
+    // Rows past T or N are clamped for loading (their results are never stored). MQ_INTEGER loads and stages no block scales.
+#if MQ_INTEGER
+    #define FETCH_SCALES(k0)
+    #define LOAD_UNIT(row, b, q, sc) load_codes(p.w, row, b, q)
+    #define STAGE_SCALES()
+    #define STAGE_WSCALES()
+#else
+    #define FETCH_SCALES(k0)                                                                            \
+    [ForceUnroll] for (uint it = 0; it < MQ_AS_ITEMS; it++)                                             \
+    {                                                                                                   \
+        uint idx = tid + it * MQ_THREADS, r = idx % MQ_BM, bl = idx / MQ_BM;                             \
+        uint t = min(t0 + r, p.T - 1);                                                                  \
+        if (idx < MQ_BM * MQ_BLOCKS) xsc[it] = *(float2*)byteAt(p.x, uint64_t(t) * QROW + K + ((k0) / 32 + bl) * 8); \
+    }
+    #define LOAD_UNIT(row, b, q, sc) load_unit(p.w, row, b, q, sc)
+    #define STAGE_SCALES()                                                                              \
+    [ForceUnroll] for (uint it = 0; it < MQ_AS_ITEMS; it++)                                             \
+    {                                                                                                   \
+        uint idx = tid + it * MQ_THREADS;                                                               \
+        if (idx < MQ_BM * MQ_BLOCKS) sAS[idx] = xsc[it];                                                \
+    }
+    #define STAGE_WSCALES() [ForceUnroll] for (uint u = 0; u < MQ_UB; u++) sBS[(bl + u) * MQ_BN + r] = wsc[it][u];
+#endif
     #define FETCH(k0)                                                                                   \
     [ForceUnroll] for (uint it = 0; it < MQ_A_ITEMS; it++)                                              \
     {                                                                                                   \
@@ -285,16 +363,11 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
         uint t = min(t0 + r, p.T - 1);                                                                  \
         if (idx < MQ_BM * MQ_BK / 16) xa[it] = LOAD_U4_ALIGNED(byteAt(p.x, uint64_t(t) * QROW + (k0) + q * 16), ALIGN_OF(QROW)); \
     }                                                                                                   \
-    [ForceUnroll] for (uint it = 0; it < MQ_AS_ITEMS; it++)                                             \
-    {                                                                                                   \
-        uint idx = tid + it * MQ_THREADS, r = idx % MQ_BM, bl = idx / MQ_BM;                             \
-        uint t = min(t0 + r, p.T - 1);                                                                  \
-        if (idx < MQ_BM * MQ_BLOCKS) xsc[it] = *(float2*)byteAt(p.x, uint64_t(t) * QROW + K + ((k0) / 32 + bl) * 8); \
-    }                                                                                                   \
+    FETCH_SCALES(k0)                                                                                    \
     [ForceUnroll] for (uint it = 0; it < MQ_B_ITEMS; it++)                                              \
     {                                                                                                   \
         uint idx = tid + it * MQ_THREADS, r = idx / (MQ_BLOCKS / MQ_UB), bl = idx % (MQ_BLOCKS / MQ_UB) * MQ_UB; \
-        if (idx < MQ_BN * (MQ_BLOCKS / MQ_UB)) load_unit(p.w, min(n0 + r, uint(N) - 1), (k0) / 32 + bl, wq[it], wsc[it]); \
+        if (idx < MQ_BN * (MQ_BLOCKS / MQ_UB)) LOAD_UNIT(min(n0 + r, uint(N) - 1), (k0) / 32 + bl, wq[it], wsc[it]); \
     }
 #if MQ_SPLIT16
     #define STAGE_HI(o) sBh[o] = uint4(0); sBh[(o) + 1] = wq[it][1];
@@ -307,11 +380,7 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
         uint idx = tid + it * MQ_THREADS, r = idx / (MQ_BK / 16), q = idx % (MQ_BK / 16);                \
         if (idx < MQ_BM * MQ_BK / 16) sA[r * MQ_RS + q] = xa[it];                   \
     }                                                                                                   \
-    [ForceUnroll] for (uint it = 0; it < MQ_AS_ITEMS; it++)                                             \
-    {                                                                                                   \
-        uint idx = tid + it * MQ_THREADS;                                                               \
-        if (idx < MQ_BM * MQ_BLOCKS) sAS[idx] = xsc[it];                    \
-    }                                                                                                   \
+    STAGE_SCALES()                                                                                      \
     [ForceUnroll] for (uint it = 0; it < MQ_B_ITEMS; it++)                                              \
     {                                                                                                   \
         uint idx = tid + it * MQ_THREADS, r = idx / (MQ_BLOCKS / MQ_UB), bl = idx % (MQ_BLOCKS / MQ_UB) * MQ_UB; \
@@ -320,11 +389,30 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
             uint o = r * MQ_RS + bl * 2;                                            \
             [ForceUnroll] for (uint u = 0; u < 2 * MQ_UB; u++) sB[o + u] = wq[it][u];                   \
             STAGE_HI(o)                                                                                 \
-            [ForceUnroll] for (uint u = 0; u < MQ_UB; u++) sBS[(bl + u) * MQ_BN + r] = wsc[it][u]; \
+            STAGE_WSCALES()                                                                             \
         }                                                                                               \
     }
 
     // The MMAs and the scaling of one staged K step (consumer warps).
+#if MQ_INTEGER
+    #define COMPUTE()                                                                                     \
+    [MaxIters(MQ_BLOCKS)] [loop]                                                                        \
+    for (uint bl = 0; bl < MQ_BLOCKS; bl++)                                                             \
+    {                                                                                                   \
+        MatB8 b[MQ_FN];                                                                                 \
+        [ForceUnroll]                                                                                   \
+        for (int j = 0; j < MQ_FN; j++)                                                                 \
+            b[j] = MatB8.Load<CoopMatMatrixLayout.ColumnMajor>(sB, bl * 2 + (wn + j * 16) * MQ_RS, MQ_RS); \
+        [ForceUnroll]                                                                                   \
+        for (int i = 0; i < MQ_FM; i++)                                                                 \
+        {                                                                                               \
+            MatA8 a = MatA8.Load<CoopMatMatrixLayout.RowMajor>(sA, bl * 2 + (wm + i * 16) * MQ_RS, MQ_RS); \
+            [ForceUnroll]                                                                               \
+            for (int j = 0; j < MQ_FN; j++)                                                             \
+                iacc[i][j] = coopMatMulAdd<int, false>(a, b[j], iacc[i][j]);                            \
+        }                                                                                               \
+    }
+#else
     #define COMPUTE()                                                                                     \
     [MaxIters(MQ_BLOCKS)] [loop]                                                                        \
     for (uint bl = 0; bl < MQ_BLOCKS; bl++)                                                             \
@@ -375,6 +463,7 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
             }                                                                                           \
         }                                                                                               \
     }
+#endif
 
     // The next K step is prefetched into registers during the MMAs and staged once every subgroup is done with the current one.
     // A split-K slice may be empty (K steps not divisible by SPLITK): never prefetch at or past K.
@@ -401,6 +490,10 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
         }
     }
     #undef FETCH
+    #undef FETCH_SCALES
+    #undef LOAD_UNIT
+    #undef STAGE_SCALES
+    #undef STAGE_WSCALES
     #undef STAGE
     #undef STAGE_HI
     #undef COMPUTE
@@ -417,7 +510,12 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
             {
                 uint t = t0 + wm + i * 16 + (uint(index[e]) >> 4);
                 uint n = n0 + wn + j * 16 + (uint(index[e]) & 15);
-                if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = acc[i][j][e];
+#if MQ_INTEGER
+                float v = float(iacc[i][j][e]);
+#else
+                float v = acc[i][j][e];
+#endif
+                if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(v, t, n);
             }
         }
     }
@@ -442,7 +540,8 @@ void gemm_mmq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     for (uint e = 0; e < 8; e++)
         pairLane = pairLane && uint(index[e]) == (r0 + 8 * (e >> 2)) * 16 + c0 + (e & 1) + 8 * ((e >> 1) & 1);
     // Uniform over the workgroup: every subgroup sees the same layout.
-    if (!MQ_GENERIC_LAYOUT && WaveActiveAllTrue(pairLane))
+    // MQ_INTEGER scales nothing per block: the generic form only stores through `index`.
+    if (!MQ_INTEGER && !MQ_GENERIC_LAYOUT && WaveActiveAllTrue(pairLane))
         mmq_tile<true>(gid, tid, p, index);
     else
         mmq_tile<false>(gid, tid, p, index);
