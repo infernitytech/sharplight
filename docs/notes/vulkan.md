@@ -97,6 +97,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   leave compute units idle, at least 256 keys per range. At 197-257 keys the combine cost as much as the attention. Skipping the MMAs
   of padded key fragments / row groups was slower (branches around the products). `SHARPLIGHT_ATTN_FE_ENCODER_TILES=0` restores the old form.
   The remaining gap to TensorRT's fused MHA (1.45-1.7x on the RTX 5090) is the f32 Q / K / V reads.
+- Encoder K / V as f16 rows (#1705, docs/benchmarks/1705.md, CUDA and Vulkan): under single f16 products a fused Q / K / V projection
+  whose every reader is `Attention` (through `Slice` + `Reshape` views, queries before keys / values) gets a `KvHalfCopy`
+  (`GraphLowerer.AttentionKvHalf.cs`): gemm_cm2's staged split-f16 store and `splitk_reduce` write columns `Y_HALF_C0`.. as f16 rows
+  (`Y_HALF` 1, or 2 = without their f32 rows once every reader took the copy; checked after lowering through `KvHalfCopy.HalfOnly`),
+  matvec steps convert their rows in a launch of their own, and `PlanAttention` swaps K / V for strided f16 views (`KV_F16`,
+  `StridedKvReadable` takes f16). The copy rounds as `fe`'s own f32 tile conversion, so the scores are bit-identical. Lane-per-element
+  half stores in the staged store cost more than they saved (+3 µs on a 58 µs GEMM): lane pairs swap halves and store 32-bit words.
+  `SHARPLIGHT_ATTN_KV_F16_COPY=0` disables it.
 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an

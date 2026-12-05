@@ -1233,6 +1233,7 @@ internal sealed partial class GraphLowerer
     {
         var activations = plan.X;
         BlockSplitStore? blockStore = null;
+        KvHalfCopy? kvStore = null;
         if (plan.Coop && !plan.SplitHalf && DiagnosticSwitches.Gemm2 && DiagnosticSwitches.GemmHalfActivations)
         {
             // Tensor-core GEMMs (more than 8 rows) read an f16 copy of x made by a small conversion kernel: half the
@@ -1264,7 +1265,7 @@ internal sealed partial class GraphLowerer
         }
         else if (plan.SplitHalf)
         {
-            activations = EmitSplitHalfMatMul(plan, epilogue, out blockStore);
+            activations = EmitSplitHalfMatMul(plan, epilogue, out blockStore, out kvStore);
         }
         else if (plan.SmallMatrix)
         {
@@ -1275,16 +1276,19 @@ internal sealed partial class GraphLowerer
             EmitDirectMatMul(plan);
         }
 
-        return EmitSplitKMatMul(plan, activations, epilogue, multiBias, blockStore);
+        return EmitSplitKMatMul(plan, activations, epilogue, multiBias, blockStore, kvStore);
     }
 
     /// <summary>
     /// Emits the f32 matvec launch, the split of x into row-scaled f16 hi / lo parts (shared by the matmuls reading the same
     /// rows) and the split-f16 GEMM. Returns the split activations and, in <paramref name="blockStore"/>, the block-split rows of the
-    /// output the GEMM's store writes (<see cref="ProducerBlockSplitCopy"/>; the split-K reduction writes them too).
+    /// output the GEMM's store writes (<see cref="ProducerBlockSplitCopy"/>; the split-K reduction writes them too) and, in
+    /// <paramref name="kvStore"/>, the f16 K / V rows it writes for attention instead (<see cref="ProducerKvHalfCopy"/>, #1705).
     /// </summary>
-    private TensorRef EmitSplitHalfMatMul(MatMulPlan p, MatMulEpilogueCode? epilogue, out BlockSplitStore? blockStore)
+    private TensorRef EmitSplitHalfMatMul(MatMulPlan p, MatMulEpilogueCode? epilogue, out BlockSplitStore? blockStore, out KvHalfCopy? kvStore)
     {
+        var y = epilogue?.Output ?? p.Y;
+        kvStore = ProducerKvHalfCopy(p, epilogue?.OutputValue ?? p.Node.Output, y);
         if (MinRows(p.X) * p.RowsPerLead <= MatvecMaxRows)
         {
             var matvecs = MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), WithoutSplit(p.Macros), p.N, p.K, p.RowCount, p.W.Type);
@@ -1299,6 +1303,12 @@ internal sealed partial class GraphLowerer
                 _launchCondition = b => (outer?.Invoke(b) ?? true) && p.RowCount(b) <= MatvecMaxRows;
                 LowerElementwise(epilogue.Group, [epilogue.OutputValue]);
                 _launchCondition = outer;
+            }
+
+            if (kvStore is not null)
+            {
+                // The matvec rows' K / V columns into the f16 copy attention reads (#1705).
+                EmitKvHalfConversion(kvStore, [p.Node, .. epilogue?.Group ?? []], b => p.RowCount(b) <= MatvecMaxRows);
             }
         }
 
@@ -1315,8 +1325,8 @@ internal sealed partial class GraphLowerer
         // the f32 rows (#1384): a norm skipping its f32 rows must see this reader take the split rows only from there.
         var split = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, WideFewRowMmaRows(p) + 1,
             p.X.Shape[0] * p.RowsPerLead, code);
-        var y = epilogue?.Output ?? p.Y;
-        blockStore = ProducerBlockSplitCopy(p, epilogue?.OutputValue ?? p.Node.Output, y);
+        // Exclusive: block-split rows have split-f16 GEMM readers, the K / V copy attention readers only.
+        blockStore = kvStore is null ? ProducerBlockSplitCopy(p, epilogue?.OutputValue ?? p.Node.Output, y) : null;
         var weights = p.WeightParts ?? p.W;
         KernelArg[] scaleArgs = p.WeightScales is { } weightScales ? [Pointer(weightScales)] : [];
         TensorRef[] scaleReads = p.WeightScales is { } scaleRead ? [scaleRead] : [];
@@ -1338,14 +1348,19 @@ internal sealed partial class GraphLowerer
             variants = [.. Gemm2Variants(p, store.With(p.Macros, 1), b => gemmRows(b) && !store.SplitOnly(), compile),
                         .. Gemm2Variants(p, store.With(p.Macros, 2), b => gemmRows(b) && store.SplitOnly(), compile)];
         }
+        else if (kvStore is { } kv)
+        {
+            variants = [.. Gemm2Variants(p, kv.With(p.Macros, 1), b => gemmRows(b) && !kv.HalfOnly, compile),
+                        .. Gemm2Variants(p, kv.With(p.Macros, 2), b => gemmRows(b) && kv.HalfOnly, compile)];
+        }
         else
         {
             variants = Gemm2Variants(p, p.Macros, gemmRows, compile);
         }
 
-        KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : [];
-        TensorRef[] storeWrites = blockStore is { } copyWrite ? [copyWrite.Copy] : [];
-        Emit(MatMulLabel(p) + (epilogue?.Label ?? "") + (blockStore is null ? "" : " →block-split"), [p.Node, .. epilogue?.Group ?? []],
+        KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : kvStore is { } kvCopy ? [Pointer(kvCopy.Copy)] : [];
+        TensorRef[] storeWrites = blockStore is { } copyWrite ? [copyWrite.Copy] : kvStore is { } kvWrite ? [kvWrite.Copy] : [];
+        Emit(MatMulLabel(p) + (epilogue?.Label ?? "") + (blockStore is null ? "" : " →block-split") + (kvStore is null ? "" : " →f16 k/v"), [p.Node, .. epilogue?.Group ?? []],
             variants,
             [Pointer(split), Pointer(weights), Pointer(y), .. scaleArgs, .. MatMulEpilogueArgs(epilogue), .. storeArgs, TokenArg(p.X, p.RowsPerLead)],
             [split, weights, .. scaleReads, .. epilogue?.Args ?? []], [y, .. storeWrites]);
@@ -1859,7 +1874,7 @@ internal sealed partial class GraphLowerer
     /// scratch buffer, then a reduction. Both launches only run when the chosen split is greater than one.
     /// </summary>
     private Func<Bindings, bool>? EmitSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue = null,
-        MatMulEpilogueCode? multiBias = null, BlockSplitStore? blockStore = null)
+        MatMulEpilogueCode? multiBias = null, BlockSplitStore? blockStore = null, KvHalfCopy? kvStore = null)
     {
         if (!p.Coop)
         {
@@ -1994,6 +2009,15 @@ internal sealed partial class GraphLowerer
                 new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && store.SplitOnly(),
                     Reduce(store.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
             })
+            : kvStore is { } kv
+            ? splits.SelectMany(split => new[]
+            {
+                // The reduction also writes the f16 K / V rows attention reads (#1705; Y_HALF 2: their f32 rows not).
+                new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && !kv.HalfOnly,
+                    Reduce(kv.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+                new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && kv.HalfOnly,
+                    Reduce(kv.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+            })
             : splits.Select(split => new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && splitBatch(b),
                 Reduce(splitMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));
         var y = epilogue?.Output ?? p.Y;
@@ -2001,15 +2025,15 @@ internal sealed partial class GraphLowerer
         // the lookup grid of an IQ weight still leads the arguments (the kernel is built for the weight's format).
         bool ranged = p.Macros.ContainsKey("X_RS");
         KernelArg weightArg = Pointer(p.WeightParts ?? p.W);
-        KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : [];
+        KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : kvStore is { } kvCopy ? [Pointer(kvCopy.Copy)] : [];
         KernelArg[] reduceArgs = [new PointerArg(scratch, 0), ranged ? Pointer(activations) : weightArg, Pointer(y), .. MatMulEpilogueArgs(epilogue), .. storeArgs, TokenArg(p.X, rowsPerLead)];
         if (ranged && UsesGrid((p.WeightParts ?? p.W).Type))
         {
             reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];
         }
 
-        TensorRef[] reduceWrites = blockStore is { } copyWrite ? [y, copyWrite.Copy] : [y];
-        Emit($"matmul {p.Node.Output.Name} split-k reduce{epilogue?.Label}{(blockStore is null ? "" : " →block-split")}", [p.Node, .. epilogue?.Group ?? []],
+        TensorRef[] reduceWrites = blockStore is { } copyWrite ? [y, copyWrite.Copy] : kvStore is { } kvWrite ? [y, kvWrite.Copy] : [y];
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{epilogue?.Label}{(blockStore is null ? "" : " →block-split")}{(kvStore is null ? "" : " →f16 k/v")}", [p.Node, .. epilogue?.Group ?? []],
             [.. reduceVariants], reduceArgs,
             ranged ? [partial, activations, .. epilogue?.Args ?? []] : [partial, .. epilogue?.Args ?? []], reduceWrites);
         var condition = _launchCondition;
