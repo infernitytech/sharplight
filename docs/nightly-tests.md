@@ -287,7 +287,7 @@ Where it runs:
       - Speech: `hf/Voxtral-Mini-3B-2507`, `hf/Voxtral-Mini-4B-Realtime-2602` (HF-format weights, without `consolidated.safetensors`).
       - Import.Onnx: the survey and zoo models (`bench/onnx/download_models.py` names), with onnxruntime 1.32 CPU references from
         `bench/onnx/make_survey_refs.py`, `scripts/make_zoo_refs.py` and `make_zoo_synth.py` / `make_dynamic_synth.py`.
-        - The ssd-12-int8 reference is held back (#1646).
+        - The ssd-12-int8 reference was held back until #1646 merged; made since with ORT 1.32 on fedora-ws (#1675), it passes on CPU and Vulkan.
         - The `.work/onnx_ref` scripts don't exist anymore, and deit-tiny is gated.
     - CPU-only re-runs (24 GB scope, pass / fail / skip):
 
