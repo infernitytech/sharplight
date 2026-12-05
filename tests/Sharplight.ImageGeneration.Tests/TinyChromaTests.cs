@@ -98,7 +98,9 @@ public sealed class TinyChromaTests
             (DiffusionGraphs.Context, Tensor("transformer_context")),
             (DiffusionGraphs.ContextMask, Tensor("transformer_context_mask")));
         var (transformerMax, transformerRms) = Env.Compare(prediction, Tensor(source == "gguf" ? "transformer_q8_out" : "transformer_out"));
-        double tolerance = source == "gguf" ? 5e-3 : 1e-4;
+        // Q8_0 matrices: the CPU's integer dot products quantize the activations to 8 bits as well (#1585: relative RMS 8.2e-3 against
+        // the dequantized-weight reference, whose own distance to the f32 output is 7.4e-3), as in the other tiny GGUF tests.
+        double tolerance = source == "gguf" ? (device == "cpu" ? 3e-2 : 5e-3) : 1e-4;
         Assert.True(transformerRms < tolerance, $"transformer: max {transformerMax}, relative RMS {transformerRms}");
 
         const float scaling = 0.3611f;

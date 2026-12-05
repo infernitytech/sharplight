@@ -1673,6 +1673,19 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NativeMoeQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_MOE_Q4Z");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MOE_INT8=0|1</c>: Q4Z_G128 expert products at prompt sizes on the expert-grouped int8 MMA GEMM
+    /// (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) off, or on also where the int8 GEMM is not preferred (Blackwell); null for the
+    /// default (on where <c>DeviceFeatures.NativeGemmInt8Preferred</c>: GeForce Ada).
+    /// </summary>
+    public static bool? NativeMoeInt8 { get; } = ReadBool("SHARPLIGHT_NATIVE_MOE_INT8");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MOE_INT8_MIN_ROWS=n</c>: average routed rows per expert from which the expert-grouped int8 MMA GEMM serves
+    /// Q4Z_G128 expert products (#1455), or null for the default.
+    /// </summary>
+    public static long? NativeMoeInt8MinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_MOE_INT8_MIN_ROWS");
+
     /// <summary><c>SHARPLIGHT_NATIVE_MOE_TABLE=1</c>: the short dual tiles of the grouped MXFP4 GEMM keep the E8M0 factor table (three stages), or null for the default.</summary>
     public static int? NativeMoeTable { get; } = ReadInt("SHARPLIGHT_NATIVE_MOE_TABLE");
 
