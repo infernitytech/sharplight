@@ -507,11 +507,9 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         }
         finally
         {
-            // The flow caches' ~390 MB go back at once; not while the prefetch may still write into them (an early end: the finalizer frees them then).
-            if (prefetch.IsCompleted)
-            {
-                stream.ReleaseBuffers();
-            }
+            // The flow caches' ~390 MB go back at once, after the prefetch stopped writing into them (it stops between blocks when cancelled).
+            await prefetch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            stream.ReleaseBuffers();
         }
     }
 
@@ -528,7 +526,16 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
             return new AudioBuffer(Array.Empty<float>(), SampleRate);
         }
 
-        return AudioBuffer.CopyOf(DecodeChunk(OpenStream(voice), tokens, true, cancellationToken: cancellationToken), SampleRate, 1, _model.BufferPool);
+        var stream = OpenStream(voice);
+        try
+        {
+            return AudioBuffer.CopyOf(DecodeChunk(stream, tokens, true, cancellationToken: cancellationToken), SampleRate, 1, _model.BufferPool);
+        }
+        finally
+        {
+            // The flow caches are native (#1566): free them now, not in the finalizer.
+            stream.ReleaseBuffers();
+        }
     }
 
     /// <summary>Starts a stream at a voice's prompt cache (<see cref="DecodeChunk"/>).</summary>
@@ -771,7 +778,17 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
     /// <param name="voice">The voice.</param>
     /// <param name="cancellationToken">Cancels the lazy compilation of the estimator on the first call.</param>
     public float[] Velocity(int step, bool conditional, float[] x, float[] mu, float[] speaker, float t, string voice = DefaultVoice, CancellationToken cancellationToken = default)
-        => Velocity(OpenStream(voice), step, conditional, x, mu, speaker, t, false, cancellationToken);
+    {
+        var stream = OpenStream(voice);
+        try
+        {
+            return Velocity(stream, step, conditional, x, mu, speaker, t, false, cancellationToken);
+        }
+        finally
+        {
+            stream.ReleaseBuffers();
+        }
+    }
 
     /// <summary>The mel spectrogram [2 · tokens, 80] of speech tokens decoded as one last chunk in a voice, starting from the given noise (or the noise source's), time-major.</summary>
     /// <param name="tokens">The speech tokens.</param>
@@ -779,7 +796,17 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
     /// <param name="noise">The starting noise [2 · tokens, 80], or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Stops between steps.</param>
     public float[] Mel(int[] tokens, string voice = DefaultVoice, float[]? noise = null, CancellationToken cancellationToken = default)
-        => MelChunk(OpenStream(voice), tokens, true, noise, cancellationToken);
+    {
+        var stream = OpenStream(voice);
+        try
+        {
+            return MelChunk(stream, tokens, true, noise, cancellationToken);
+        }
+        finally
+        {
+            stream.ReleaseBuffers();
+        }
+    }
 
     /// <summary>HiFT's F0 per mel frame.</summary>
     /// <param name="mel">The mel frames [frames, 80].</param>
