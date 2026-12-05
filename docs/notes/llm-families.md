@@ -7,7 +7,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
   and docs/model-support.md section 26. A CPU-only build of llama.cpp HEAD (`cmake -B build -DGGML_CUDA=OFF`, target
   `llama-completion`) takes a few minutes and is the reference for architectures the pin lacks; fedora-blackwell has one in
-  `~/scratch/llama.cpp-up` (#22). `llama-completion` refuses GGUFs whose tokenizer adds EOS (ZAYA1: `GGML_ASSERT(!add_eos)`, and a prompt
+  `~/scratch/llama.cpp-up` (#22). CPU references from a GPU build (CUDA / Vulkan release archives) need `-dev none` (or `--no-op-offload`):
+  `-ngl 0` alone still runs the host weights' matrix products of batches of >= 32 tokens on the GPU (op offload), ~2e-3 off f32 (#1649). `llama-completion` refuses GGUFs whose tokenizer adds EOS (ZAYA1: `GGML_ASSERT(!add_eos)`, and a prompt
   ending in an EOG token stops at once); `llama-simple -m X -n N "prompt"` tokenizes like transformers (BOS and EOS added) and is the reference
   there, `--override-kv tokenizer.ggml.add_eos_token=bool:false` makes `llama-completion` usable for chat prompts. ZAYA1 tiny models come from
   `tools/mk_tiny_zaya1.py` (#82; transformers resets the skip expert's class bias to -1 on load). The pre-mainline fork's `zaya` GGUFs (80 blocks, #120) load through `ZayaGgufMapping`; tiny ones come from

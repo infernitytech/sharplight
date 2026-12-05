@@ -126,6 +126,36 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// True when the gemm_cm2 launches of batch-invariant plan <paramref name="p"/> on <paramref name="tileRows"/>-row token tiles with
+    /// <paramref name="split"/> K slices (1: unsplit; the split-K launch, not the in-workgroup slices) stage K blocks of <see cref="DeepBlockK"/>
+    /// values with the unconditional prefetch (#1639). Those launches serve decode batches of wide products (the output head, which does not
+    /// split) and of long K slices, where a step's weight loads (2 units of 16 values per thread at the 64-value block, one block in flight)
+    /// left gemm_cm2 streaming the weights at half the matvec's rate: the Q8_0 head of Qwen3-8B [4096 → 151936] took 1,388 µs at 1 row
+    /// against 700 for the matvec (no-MMA ablation: the same 1,383, no weight loads: 281; RTX 4090). With 128-value blocks 766 µs (16 rows
+    /// 788, 64 rows 932 against 1,428), K-quant heads split in 2 1,190 → 827 µs (Q4_K) and 1,170 → 932 (Q6_K), f16 1,381 → 1,318
+    /// (benchmarks/1639.md). The MMAs still chain in K order into one accumulator per slice, so every output sums exactly as with 64-value
+    /// blocks: the other launches of the plan (128-row tiles, in-workgroup slices, where deeper blocks spill or lose) give bit-identical rows.
+    /// Q8_0 [4096 → 24576] (split in 2, 3 waves of workgroups) 202 → 129 µs, [4096 → 65536] 606 → 331. Grids under
+    /// <see cref="DeepBlockKMinWaves"/> waves of workgroups (<see cref="GemmWaveTiles"/>) lost ([4096 → 12288], 1.5 waves: 47 → 51 µs), and so
+    /// did short slices (narrow projections' deep splits), so only grids of at least that many waves and slices of at least
+    /// <see cref="DeepBlockKMinValues"/> values; slices must be whole deep blocks so that the split's K ranges stay those of 64-value blocks.
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_DEEP_K=0</c> keeps 64-value blocks.
+    /// </summary>
+    private bool InvariantDeepK(MatMulPlan p, int tileRows, int split)
+        => p.BatchInvariant && DiagnosticSwitches.BatchInvariantDeepK && DiagnosticSwitches.GemmBlockK == 64 && tileRows <= 64 && !p.SplitHalf
+           && !p.WorkgroupMatrix && !p.TensorOpsSplit && p.K % (DeepBlockK * split) == 0 && p.K / split >= DeepBlockKMinValues
+           && Grid.Div(p.N, Gemm2Columns(tileRows)) * split >= DeepBlockKMinWaves * GemmWaveTiles;
+
+    /// <summary>Fewest waves of workgroups (<see cref="GemmWaveTiles"/>) a deep-K gemm_cm2 launch has (<see cref="InvariantDeepK"/>).</summary>
+    private const long DeepBlockKMinWaves = 2;
+
+    /// <summary>K block (values) of the deep-K gemm_cm2 launches (<see cref="InvariantDeepK"/>).</summary>
+    private const int DeepBlockK = 128;
+
+    /// <summary>Fewest K values per slice that take the deep-K gemm_cm2 launches (<see cref="InvariantDeepK"/>).</summary>
+    private const long DeepBlockKMinValues = 2048;
+
+    /// <summary>
     /// Scratch the split partials of batch-invariant decode attention may take (<see cref="PerRunAttention"/>): every row of a step may split
     /// as a single row does, so the split count (the same for every step, as the split rule must be) is capped where the partials of all rows
     /// would need more. The decoder's memory fit does not count this scratch; it comes out of the device reserve (1 GiB by default, of which
