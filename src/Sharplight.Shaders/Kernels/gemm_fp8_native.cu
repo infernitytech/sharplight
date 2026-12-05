@@ -233,6 +233,36 @@ static __device__ __forceinline__ void f8n_mma(float* c, const f8n_u32* a, f8n_u
 }
 #endif
 
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
+// lane's row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a
+// per-lane condition ..."; gemm_fp4_native.cu's f4n_st2). st2: two f32 (8-byte aligned), st1: one f32.
+static __device__ __forceinline__ void f8n_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((f8n_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void f8n_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f8n_u32)live) : "memory");
+}
+
+#if Y16_MIN
+// Two 32-bit words (8-byte aligned).
+static __device__ __forceinline__ void f8n_stw2(void* a, f8n_u32 w0, f8n_u32 w1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "r"(w0), "r"(w1), "r"((f8n_u32)live) : "memory");
+}
+
+// One 16-bit value (the low half of v).
+static __device__ __forceinline__ void f8n_sth(void* a, f8n_u32 v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.u16.u32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "r"(v), "r"((f8n_u32)live) : "memory");
+}
+#endif
+
 #if Y16_MIN
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
 static __device__ __forceinline__ f8n_u32 f8n_f2bf(float x)
@@ -634,8 +664,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-                unsigned short* yr = yh + (f8n_u64)t * ys;
+                // Rows past the batch store nothing: predicated stores, no per-lane branch around the accumulator reads (f8n_st2).
+                const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
+                const bool live = t < p.T;
+                unsigned short* yr = yh + (f8n_u64)(live ? t : p.T - 1) * ys;
 #pragma unroll
                 for (int j = 0; j < F8N_FN; j += 2)
                 {
@@ -645,26 +677,12 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
                     f8n_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
                     f8n_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
                     f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 4;
-                    if (t >= p.T)
-                    {
-                        continue;
-                    }
-
-                    if (n + 3 < nb)
-                    {
-                        *(uint2*)(yr + n) = make_uint2(lo, hi);
-                    }
-                    else
-                    {
-                        f8n_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
+                    f8n_stw2(yr + n, lo, hi, live && n + 3 < nb);
+                    const f8n_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
 #pragma unroll
-                        for (int e = 0; e < 4; e++)
-                        {
-                            if (n + e < nb)
-                            {
-                                yr[n + e] = (unsigned short)v[e];
-                            }
-                        }
+                    for (int e = 0; e < 4; e++)
+                    {
+                        f8n_sth(yr + n + e, v[e], live && n + 3 >= nb && n + e < nb);
                     }
                 }
             }
@@ -695,13 +713,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #pragma unroll
         for (int h = 0; h < 2; h++)
         {
-            f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
-            if (t >= p.T)
-            {
-                continue;
-            }
-
-            float* yr = yb + (f8n_u64)t * ys;
+            // Rows past the batch store nothing: predicated stores, no per-lane branch around the accumulator reads (f8n_st2).
+            const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
+            const bool live = t < p.T;
+            float* yr = yb + (f8n_u64)(live ? t : p.T - 1) * ys;
 #if DUAL
 #pragma unroll
             for (int j = 0; j < F8N_FN; j += 2)
@@ -720,14 +735,8 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
                 v1 = __fadd_rn(rv[h][j].y, v1);
 #endif
 #endif
-                if (n + 1 < nb)
-                {
-                    *(float2*)(yr + n) = make_float2(v0, v1);
-                }
-                else if (n < nb)
-                {
-                    yr[n] = v0;
-                }
+                f8n_st2(yr + n, v0, v1, live && n + 1 < nb);
+                f8n_st1(yr + n, v0, live && n + 1 == nb);
             }
         }
     }

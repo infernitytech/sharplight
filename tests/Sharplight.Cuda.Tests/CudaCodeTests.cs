@@ -737,16 +737,19 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
-    /// Batched decode of K-quant experts (#1642): from the first item count above the per-item matvec (half the expert count) the
-    /// expert-grouped int8 MMA GEMM serves the step, not the skinny GEMM's staged path (which took up to one item per expert). 64 experts,
-    /// 4 slots: 10 / 12 / 16 tokens = 0.625 / 0.75 / 1 items per expert, separate gate / up and the fused gate_up halves.
+    /// Batched decode of K-quant experts (#1642, #1658): up to <c>IntDotBeforeInt8Items</c> (80 items but at most 1.25 per expert, at least
+    /// half the expert count) the per-item int-dot matvec serves the step, from the next item count the expert-grouped int8 MMA GEMM, never
+    /// the skinny GEMM's staged path (which took up to one item per expert before #1642). 4 slots: 64 experts at 20 tokens (80 items, the
+    /// matvec's last count) and 21 / 24 / 32 tokens (1.3 / 1.5 / 2 items per expert), 128 experts at 21 tokens (0.66 per expert); separate
+    /// gate / up and the fused gate_up halves.
     /// </summary>
     [Theory]
-    [InlineData("Q4_K", 10, true)]
-    [InlineData("Q4_K", 12, false)]
-    [InlineData("Q5_K", 16, true)]
-    [InlineData("Q4_K+Q6_K", 12, true)]
-    public void KQuantMoeDecodeBelowOneItemPerExpertTakesTheInt8Gemm(string format, int tokens, bool separate)
+    [InlineData("Q4_K", 20, true, 64, false)]
+    [InlineData("Q4_K", 21, true, 64, true)]
+    [InlineData("Q4_K", 24, false, 64, true)]
+    [InlineData("Q5_K", 32, true, 64, true)]
+    [InlineData("Q4_K+Q6_K", 21, true, 128, true)]
+    public void KQuantMoeDecodeAboveTheMatvecTakesTheInt8Gemm(string format, int tokens, bool separate, int experts, bool int8)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
@@ -758,11 +761,21 @@ public sealed class CudaCodeTests
         var downType = Parse(formats[^1]);
         var cpuProvider = new Cpu.CpuProvider();
 
-        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, type, separate, 768, 512, downType: downType, experts: 64);
+        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, type, separate, 768, 512, downType: downType, experts: experts);
         var launches = new List<string>();
-        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, type, separate, 768, 512, launches, downType, experts: 64);
-        Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
-            $"the expert products did not run the int8 MMA GEMM: {string.Join(" | ", launches)}");
+        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, type, separate, 768, 512, launches, downType, experts: experts);
+        if (int8)
+        {
+            Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
+                $"the expert products did not run the int8 MMA GEMM: {string.Join(" | ", launches)}");
+        }
+        else
+        {
+            Assert.DoesNotContain(launches, l => l.Contains("native mmq", StringComparison.Ordinal));
+            Assert.True(launches.Count(l => l.Contains("int-dot", StringComparison.Ordinal)) >= 2,
+                $"the expert products did not run the per-item matvec: {string.Join(" | ", launches)}");
+        }
+
         Assert.DoesNotContain(launches, l => l.Contains("skinny", StringComparison.Ordinal));
         double scale = expected.Max(MathF.Abs);
         for (int i = 0; i < expected.Length; i++)
