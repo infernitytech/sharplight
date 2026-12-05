@@ -14,8 +14,11 @@ namespace Sharplight.Vision.Tests;
 /// moon-644x476.png is a 2×2 canvas (black padding) plus the global view (5 × 144 rows): the tiles' pixels are identical, the global view's resize
 /// differs from torchvision's by one 8-bit step at a few pixels, and the tower amplifies such differences in a few rows (a padding row of the last
 /// tile moves by 1 % between transformers' own float32 and float64 runs; fed the engine's pixels, transformers matches the engine to a median of
-/// 7e-6 per row), so that case checks the median row (2e-3). The untiled case allows 2e-3 on the CPU and 1e-2 on Vulkan, whose float16 matmuls
-/// accumulate over the 34 layers (measured 5e-5 and 7e-3). Only the tower is built, straight from the mmproj source (the release's text GGUF is ~65 GB).
+/// 7e-6 per row), so that case checks the median row (2e-3). The untiled case checks the median row (2e-3) and the relative rms of the whole,
+/// 2e-3 on the CPU (measured 5e-5) and 2e-2 on a GPU, whose float16 matmuls accumulate over the 34 layers. The GPU's rms is dominated by its few
+/// amplified rows and moves with any change of the f32 summation order: Vulkan on the RTX PRO 6000 went 7.0e-3 -> 1.03e-2 (median row 7.4e-4 ->
+/// 8.4e-4, worst row 7.0e-2 -> 9.3e-2) when #791 split K deeper for batches ending in a part-filled 128-row tile (577 rows = 4 tiles + 65; #1681),
+/// CUDA on the RTX 5090 measures 7.95e-3 (median 7.1e-4). Only the tower is built, straight from the mmproj source (the release's text GGUF is ~65 GB).
 /// </summary>
 public class Llama4VisionTests
 {
@@ -47,7 +50,7 @@ public class Llama4VisionTests
                 Graphs = new Dictionary<string, Graph.ComputeGraph> { [WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(p, src.Weight) },
             };
             using var vision = VisionEncoder.Create(def, [slot!], cancellationToken: TestContext.Current.CancellationToken);
-            Check(vision, png, refPath, $"{size} ({(gpu ? "Vulkan" : "CPU")})", gpu ? 1e-2 : 2e-3);
+            Check(vision, png, refPath, $"{size} ({(gpu ? "Vulkan" : "CPU")})", gpu ? 2e-2 : 2e-3);
         }
         finally
         {
@@ -84,13 +87,10 @@ public class Llama4VisionTests
         }).Order().ToArray();
         double median = rows[rows.Length / 2];
         Console.Error.WriteLine($"Llama 4 Scout tower {label}: embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}, median row {median:E2}, worst row {rows[^1]:E2}");
+        Assert.True(median < 2e-3, $"median row relative rms {median}");
         if (image.TileColumns == 0)
         {
             Assert.True(rms < tolerance, $"embeddings relative rms {rms}");
-        }
-        else
-        {
-            Assert.True(median < 2e-3, $"median row relative rms {median}");
         }
     }
 }
