@@ -283,7 +283,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   wave costs ~10 % of a decode step at depth 8,192. Profiles of known families have no core count, so their lowering keeps 1024.
   The single form of models without a few-row form (GQA groups up to 4) aims at GPU cores x 4 while a launch's rows x workgroups per range
   fit in that wave (`DEC_WAVE_WG`, `DecodeAttentionPlan.WaveWorkgroups`), the configured 1024 above (#1478, benchmarks/1478.md): one
-  4,000-key range per row for Llama-3.1-8B's 8 rows cost 3.5 %, while Gemma 4's sliding layers would gain from it (#1478 follow-up).
+  4,000-key range per row for Llama-3.1-8B's 8 rows cost 3.5 %. Where 4 or more workgroups share a KV head (GQA group / heads per
+  workgroup, e.g. Gemma 4's 512-wide global heads at 2 per workgroup) the wave target holds at every row count (`DEC_WAVE_ALL`,
+  `DecodeAttentionPlan.WaveAtEveryRow`, `GraphLowerer.SharedKvWaveGroups`; #1556, benchmarks/1556.md): one range per row beyond the wave,
+  since splitting such rows slows the split kernel itself (Gemma 4 12B, 8 rows at depth 4,000: 91.2 → 84.1 ms per step). The gain #1478
+  saw for Gemma's pure wave rule came from those global layers, not the sliding ones (one range for the 1,024-key windows: −0.7 %, not adopted).
   Measure split targets with `SHARPLIGHT_ATTN_DECODE_CFG=<target>,128,64` (append `,2` for head sizes >= 256, the default's two rows
   per batch), which disables both wave rules; per-layer split + combine from the profile: `bench/results/s1478/parse.py`.
   `SHARPLIGHT_PROFILE_TOP=n` lists more than 30 profile lines (attention of short contexts falls below the top 30).

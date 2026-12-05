@@ -1,6 +1,9 @@
 namespace Sharplight.Shaders.Lowering;
 
-/// <summary>Device-friendly weight layouts the lowering may choose (same byte size as the source format).</summary>
+/// <summary>
+/// Device-friendly weight layouts the lowering may choose (same byte size as the source format, except <see cref="Nvfp4GsPlanar"/>:
+/// <see cref="WeightRepacker.RepackedRowBytes"/>).
+/// </summary>
 internal enum WeightRepack
 {
     /// <summary>No repacking: the weight is used in its stored layout.</summary>
@@ -55,8 +58,10 @@ internal enum WeightRepack
     Nvfp4Planar,
     /// <summary>
     /// <see cref="Nvfp4Planar"/> for NVFP4_GS rows ({ f32 g; u8 d[4]; u8 qs[32] }, g the same in every block of a row): after the
-    /// scale blocks the 128 rows' f32 g, then 128 · (K/16 − 4) unused bytes (same byte size as the source). Kernels see
-    /// <see cref="ShaderTypes.NVFP4P_GS"/>.
+    /// scale blocks the 128 rows' f32 g. A group takes 128 · (K/2 + K/16 + 4) bytes (<see cref="WeightRepacker.PlanarFp4GsGroupBytes"/>)
+    /// instead of the source's 128 · K/64 · 40: the source repeats g in every block (#1269, ~9 % of the weight). Kernels see
+    /// <see cref="ShaderTypes.NVFP4P_GS"/>, whose type size is the source's and must not be used for addressing
+    /// (<see cref="WeightRepacker.DeviceRowsBytes"/>).
     /// </summary>
     Nvfp4GsPlanar,
     /// <summary>

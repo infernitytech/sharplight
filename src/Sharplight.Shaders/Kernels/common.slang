@@ -680,10 +680,11 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
     return uint(*(uint8_t*)(uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + 256 * (rowBytes / 17) + uint64_t(block) * 16 + (row & 15)));
 }
 
-// NVFP4P / NVFP4P_GS (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar): rows in groups of 128, each group (128 rowBytes; rowBytes = 36 or 40
-// bytes per 64 values as in NVFP4 / NVFP4_GS) [128 rows x K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]
-// [NVFP4P_GS: 128 rows' f32 second-level scales][unused], the layout of the FP4 activation rows (quantize_fp4.cu). Each 16-value
-// sub-block's 8 code bytes hold value i in the low nibble of byte i and i + 8 in the high one. `table` is the start of the matrix.
+// NVFP4P / NVFP4P_GS (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar): rows in groups of 128 (rowBytes = 36 or 40 bytes per 64 values as in
+// NVFP4 / NVFP4_GS, the type's row size), each group [128 rows x K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]
+// [NVFP4P_GS: 128 rows' f32 second-level scales], the layout of the FP4 activation rows (quantize_fp4.cu): 128 rowBytes for NVFP4P,
+// 128 (K/2 + K/16 + 4) for NVFP4P_GS (not 128 rowBytes, #1269). Each 16-value sub-block's 8 code bytes hold value i in the low nibble of
+// byte i and i + 8 in the high one. `table` is the start of the matrix.
 #if WFMT == FMT_NVFP4P_GS
 #define NVFP4P_BLOCK 40
 #else
@@ -691,7 +692,11 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 #endif
 uint64_t nvfp4p_group(uint8_t* table, uint64_t rowBytes, uint row)
 {
+#if WFMT == FMT_NVFP4P_GS
+    return uint64_t(table) + uint64_t(row >> 7) * 128 * (rowBytes / NVFP4P_BLOCK * 36 + 4);
+#else
     return uint64_t(table) + uint64_t(row >> 7) * 128 * rowBytes;
+#endif
 }
 
 // The row's code bytes (16-byte aligned).

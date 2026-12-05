@@ -306,6 +306,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? RopeQkvWarpRows { get; } = ReadInt("SHARPLIGHT_ROPE_QKV_WARP");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ROPE_Q16=0</c>) keeps <c>rope_qkv</c>'s query rows f32 at steps whose attention runs on <c>attn_prefill_native.cu</c>
+    /// instead of storing them as f16 Q · scale (#1571, <c>Q_F16</c> / <c>FN_Q16</c>; the attention computes the same bits either way).
+    /// </summary>
+    public static bool RopeQueryHalf { get; } = IsNotZero("SHARPLIGHT_ROPE_Q16");
+
     /// <summary>Names the attention layers whose ropes and cache writes stay separate launches, and why (<c>SHARPLIGHT_ROPE_QKV_DEBUG=1</c>).</summary>
     public static bool RopeQkvDebug { get; } = ReadBool("SHARPLIGHT_ROPE_QKV_DEBUG") is true;
 

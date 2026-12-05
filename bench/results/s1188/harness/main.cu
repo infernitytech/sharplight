@@ -22,8 +22,9 @@ int main(int argc,char**argv){
 #ifndef F4_WP
 #define F4_WP 0
 #endif
-  size_t WMB = WRB*Nv; // bytes per weight matrix on the device
-  size_t WGB=(size_t)128*WRB; // planar group stride: the source's 128 rows
+  // planar group stride: the source's 128 rows for NVFP4, the activation groups' 128 (K/2 + K/16 + 4) for NVFP4_GS (#1269)
+  size_t WGB = F4_GS ? XGB : (size_t)128*WRB;
+  size_t WMB = F4_WP ? (size_t)Nv/128*WGB : WRB*Nv; // bytes per weight matrix on the device
   if(F4_WP && Nv%128){ printf("F4_WP needs N %% 128 == 0\n"); return 1; }
   for(int m=0;m<NW;m++){
     if(!F4_WP){ cudaMemcpy(dw+m*WRB*Nv,w[m].data(),WRB*Nv,cudaMemcpyHostToDevice); continue; }

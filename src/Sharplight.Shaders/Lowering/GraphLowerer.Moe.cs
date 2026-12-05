@@ -308,7 +308,7 @@ internal sealed partial class GraphLowerer
             long S = ids.Shape[1];
             var y = Produce(output);
             var m = Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
-                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", w.Type.ByteSize(K) * N + "ull"));
+                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
             string source = DualExpertEpilogueSource(a, bNode, gathers, group, output, N)!;
             long mv = IntDotPerItemMaxItems(w, K, S);
             var tids = ids;
@@ -403,7 +403,7 @@ internal sealed partial class GraphLowerer
         if (DiagnosticSwitches.MoeDual != 0 && gy.IsDense && (add is null) == (gather is null))
         {
             string source = HalvesEpilogueSource(product, add, gather, halves, n)!;
-            var w2 = w with { ByteOffset = w.ByteOffset + half * w.Type.ByteSize(w.Shape[2]) };
+            var w2 = w with { ByteOffset = w.ByteOffset + WeightRepacker.DeviceRowsBytes(w.Type, w.Shape[2], half) };
             Node[] nodes = [.. gather is null ? Array.Empty<Node>() : [gather], product, .. add is null ? Array.Empty<Node>() : [add], halves.Low, halves.High,
                 .. group.Fused!];
             served = LowerMatMulId(product, (w2, gy, gather is null ? [] : [Ref(gather.Inputs[0])], source, nodes, true,
@@ -515,7 +515,7 @@ internal sealed partial class GraphLowerer
                 .Select(Ref).ToList();
             var y = Produce(reduce.Output);
             var m = Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
-                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", w.Type.ByteSize(K) * N + "ull"));
+                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
             string source = ExpertSumEpilogueSource(product, gathers, [.. group.SelectMany(g => g.Inputs).Where(v => v != product.Output && !inGroup.Contains(v)
                 && !gathered.Contains(v)).Distinct()], scalars, group, summed, N)!;
             long mv = IntDotPerItemMaxItems(w, K, S);
@@ -736,7 +736,7 @@ internal sealed partial class GraphLowerer
         int fmt = WeightFormat(w.Type)!.Value;
         long rowBytes = w.Type.ByteSize(K);
         var m = Macros(("WFMT", fmt), ("K", K), ("N", N), ("E", E), ("S", S), ("PER_SLOT", perSlot), ("X_STRIDE", xs),
-            ("ROW_BYTES", rowBytes + "ull"), ("EXPERT_BYTES", rowBytes * N + "ull"));
+            ("ROW_BYTES", rowBytes + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
         var tids = ids;
         var tx = x;
         long maxItems = ids.Shape[0] * S;
