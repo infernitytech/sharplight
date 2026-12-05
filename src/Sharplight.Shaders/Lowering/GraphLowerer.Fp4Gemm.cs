@@ -408,6 +408,11 @@ internal sealed partial class GraphLowerer
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", yStride), ("F4_BM", tile.Bm), ("F4_BN", tile.Bn), ("F4_WM", tile.Wm), ("F4_WN", tile.Wn),
                 ("F4_STAGES", tile.Stages), ("F4_MINB", tile.MinBlocks), ("F4_GS", HasFp4RowScale(type) ? 1 : 0), ("DUAL", dual ? 1 : 0),
                 ("F4_WP", IsPlanarFp4(type) ? 1 : 0));
+            if (DiagnosticSwitches.NativeFp4MmaAdd)
+            {
+                macros["F4_KADD"] = "1";
+            }
+
             foreach (var (name, value) in extra ?? new Dictionary<string, string>())
             {
                 macros[name] = value;
@@ -729,6 +734,11 @@ internal sealed partial class GraphLowerer
             if (bf16Y)
             {
                 macros["Y_BF16"] = "1";
+            }
+
+            if (DiagnosticSwitches.NativeFp4MmaAdd)
+            {
+                macros["F4_KADD"] = "1";
             }
 
             int columns = isDual ? shape.Bn / 2 : shape.Bn;

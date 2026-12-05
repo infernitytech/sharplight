@@ -135,8 +135,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   batches of gemm_cm2 instead: `NativeMmqMoeFirstItems` is the one rule for both cases (also used by the gate / up form to decide from
   which count it stores the down projection's q8_1 rows); `int8On` (set where the int8 launches are emitted) gates gemm_cm2, the f16
   gather and the sorted store off its batches. Against gemm_cm2 it starts right above the matvec / skinny range
-  (`NativeMmqMoeCm2MinItemsPerExpert` = 0: it won from 1.25 items per expert on the RTX 4090). Q6_K experts (the down projection of some
-  Q4_K_M layers) stay on gemm_cm2: Q6_K's ring has its own layout (`#error` in `MQN_MOE`).
+  (`NativeMmqMoeCm2MinItemsPerExpert` = 0: it won from 1.25 items per expert on the RTX 4090). Q6_K experts (the down projection of half
+  the Q4_K_M layers) take it too (#1641, benchmarks/1641.md): Q6_K's own raw ring already reads rows through `MQN_XROW` / `mq_wrow`, and its
+  2-byte row offsets come from the expert's row addresses, so only the `#error` and the lowering's 16-byte weight check (Q6_K: 2) changed.
 - Dense Q4Z_G128 projections at 9-64 rows (#1448, benchmarks/1448.md) run `gemm_kq_native.cu` with `KQ_FMT` 62 (a 256-value step =
   two 68-byte blocks). `NativeKQuantBlockBytes` makes the lowering treat them as a K-quant, so the skinny GEMM stops at 8 rows. The int8 MMA
   `gemm_mmq_native` from 9 rows was tried and barely moved the step: its prompt tiles are slow at decode sizes. Only the CUDA C++ kernel
@@ -173,6 +174,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Σ|x·w| (3e-7 at K = 17,408), far below the f16 rounding of the activations and without measurable model effect
   (docs/benchmarks/1358.md). Where sums must match split-K or exact sums, chunk K (`H_KCHUNK`, decode / narrow form) or add each MMA
   into the accumulators (`H_KADD`, prompt tiles, `SHARPLIGHT_NATIVE_F16_MMA_ADD=1`; 3-9 % slower); `GemmAccumulationTests` measures it.
+  The sm_120 block-scaled MMAs drift the same way (#1361, docs/benchmarks/1361.md: `gemm_fp4_native` ~1e-9 · √K, block-scaled `gemm_fp8_tma`
+  ~0.6e-9 · √K on its test inputs); their per-MMA adds (`F4_KADD` / `F8N_KADD`, `SHARPLIGHT_NATIVE_FP4_MMA_ADD=1` / `SHARPLIGHT_FP8_MMA_ADD=1`)
+  cost 17-42 % / 8-19 % and move Qwen3-8B NVFP4 / FP8 only as far as any rounding change, so they stay off; `BlockScaledGemmAccumulationTests`
+  measures them. Exact-sum tests of FP4 need inputs whose sums exceed 24 bits (many distinct scales), or every partial sum is exact in f32.
   Never branch on a per-lane condition (a row past T / past the routing tile) around code that reads `mma.sync` accumulators, when that is
   their only reader: ptxas may sink the producing MMAs into the branch (with a `WARPSYNC.ALL`), and where lanes split the warp-collective MMA runs
   on half-warps — wrong products only on partial tiles, nondeterministic, hangs with a `printf`, right with `ptxas -O0`, sanitizers clean
