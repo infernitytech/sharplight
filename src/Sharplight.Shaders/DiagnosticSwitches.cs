@@ -1731,7 +1731,7 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_KQ_BM=32|64</c>: token rows per tile of the hand-written K-quant decode GEMM, or null for the default.</summary>
     public static int? NativeKQuantTileRows { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_BM");
 
-    /// <summary><c>SHARPLIGHT_NATIVE_KQ_WM=1|2</c>: warps along the token rows of the hand-written K-quant decode GEMM's tile, or null for the default (chosen per tile).</summary>
+    /// <summary><c>SHARPLIGHT_NATIVE_KQ_WM=1|2</c>: warps along the token rows of the hand-written K-quant decode GEMM's tile, or null for the default (chosen per tile). 2 applies only to tiles whose half is a multiple of 16 rows (32 and 64); 16- and 48-row tiles keep 1.</summary>
     public static int? NativeKQuantWarpRows { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_WM");
 
     /// <summary>

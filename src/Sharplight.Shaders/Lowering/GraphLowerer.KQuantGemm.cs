@@ -171,7 +171,15 @@ internal sealed partial class GraphLowerer
     /// (<c>SHARPLIGHT_NATIVE_KQ_WM</c>, <c>KQ_WM</c>): 2 for 64-row tiles, where eight warps reading every token row's activations from
     /// shared memory cost more than dequantizing each weight value twice; 1 otherwise.
     /// </summary>
-    private static int NativeKQuantWarpRows(int tileRows) => tileRows < 32 ? 1 : DiagnosticSwitches.NativeKQuantWarpRows ?? 1;
+    private static int NativeKQuantWarpRows(int tileRows) => NativeKQuantWarpRows(tileRows, DiagnosticSwitches.NativeKQuantWarpRows);
+
+    /// <summary>
+    /// Warps along the token rows for a tile of <paramref name="tileRows"/> rows when <paramref name="requested"/> asks for some
+    /// (<c>SHARPLIGHT_NATIVE_KQ_WM</c>): 2 only where each warp's half of the tile is a whole number of 16-row fragments (32- and 64-row
+    /// tiles; gemm_kq_native rejects <c>KQ_TM</c> = 24 of a 48-row tile, #1578); 1 for every other tile or request.
+    /// </summary>
+    internal static int NativeKQuantWarpRows(int tileRows, int? requested)
+        => requested == 2 && tileRows >= 32 && tileRows / 2 % 16 == 0 ? 2 : 1;
 
     /// <summary>
     /// True when a K-quant decode GEMM (<c>gemm_kq_native.cu</c> on CUDA, <c>gemm_kq.slang</c> on other targets with the MMA fragment
