@@ -229,22 +229,62 @@ Where it runs:
     - Moirai references: a `~/venvs/uni2ts` venv. moirai-moe-1.0-R-base takes about 2 h, and MoiraiTests runs 25-38 min.
   - Extra venvs that reference tools need: `~/venvs/{qwen3tts,chatterbox,xtts,f5tts,tts-voxcpm,uni2ts,quant}`. Run reference
     tools with `python -I` from `/`: a stray `/tmp/dis.py` shadows the stdlib.
-  - `gguf/quant-test/qwen3-0.6b-*.gguf`: made with llama-quantize b11177 (`--pure --imatrix`). The IQ1_S / IQ1_M pair needs the fixture's own
-    calibration (#1539) and is not provisioned.
+  - `gguf/quant-test/qwen3-0.6b-*.gguf`: made with llama-quantize b11177 (`--pure --imatrix`). The IQ1_S / IQ1_M pair is chaotic in the
+    calibration text, and the files behind the original fixture exist on no machine. #1539 re-baselined their fixture entries for a pair made
+    from a pinned calibration (artifact `models/quant-test-iq1-issue-1539.tar.gz`, with `imatrix-iq1.gguf` and `calibration-iq1.txt`).
+    Extract it after #1539 is on main (#1650).
   - Audio suite: `libsharplight_audio.so` is built locally and named by `SHARPLIGHT_AUDIO_LIBRARY` in `~/.config/sharplight/nightly.env`:
     `ZIG=$(bash native/sharplight_audio/install-zig.sh /tmp/audio_zig | tail -1) SLA_OUT=/tmp/audio_native bash native/sharplight_audio/build.sh linux-x64`,
     then copy it to `~/models/native-audio/`.
   - Left out:
     - Gated: stable-audio-open-1.0, cohere-transcribe-03-2026, gemma-2/3, pocket-tts (#739).
-    - Over ~8 GB: Voxtral 3B / 4B, VibeVoice-ASR / 1.5B, Dia, CSM, orpheus, musicgen-medium / large, stable-audio-3-medium,
-      ace-step15, ColPali / ColQwen, Wan 14B / FLUX-dev / SD3 real checkpoints.
+    - Over ~8 GB: VibeVoice-ASR / 1.5B, Dia, CSM, orpheus, musicgen-medium / large, stable-audio-3-medium,
+      ace-step15, ColPali / ColQwen, Wan 14B / FLUX-dev / SD3 real checkpoints. (Voxtral came in #1539.)
     - No generator: kokoro-ref, snac-ref, orpheus-ref.
-    - No published references: VoxCPM2 (`voxcpm2-ref`), Fun-CosyVoice3-0.5B (`cosyvoice3-ref`), so their checkpoints were not
-      downloaded either.
+    - No published references: Fun-CosyVoice3-0.5B (`cosyvoice3-ref`), so its checkpoint was not downloaded either.
   - Added in a second pass: Qwen2.5-Omni-3B (12 GB) with the #869 / #870 / #1028 references from `refs/qwen25-omni-3b-*`,
     rwkv-6-world-1b6 Q8_0 (`latestissue/rwkv-6-world-1b6-gguf`), raon1-mini-steer `reference_efforts.json` (#124 artifact),
     bge-reranker-v2-m3 (HF + `gpustack` Q8_0 GGUF), opensearch-neural-sparse-encoding-multilingual-v1 and gliner-multitask-v1.0. Their
     CPU cases pass (the five Qwen2.5-Omni classes: 43 passed, 8 GPU skips, 33 min in a 24 GB scope). The Embeddings references are in-repo fixtures, so for those suites the checkpoint alone is enough.
+  - Third pass (#1539, 2026-12-05). Artifacts: extract each into `~/models` with `--skip-old-files`.
+    - `models/tiny-quant-checkpoints-issue-1539.tar.gz` holds 54 `hf/quant/tiny/tiny-llama-*` folders, each with
+      `sharplight-reference/`: ct-*, awq-gemm/gemv(-fast), bnb-*, gptq-*, mlx-*, hqq-*, quark-*, quanto-*, autoround-*, eetq-int8, bf16.
+      - Made by `tests/Sharplight.Families.Tests/tools/mk_tiny_quantized{,_formats,_formats3}.py` and `hf_quant_reference_formats3.py` on CPU.
+      - Venvs: `~/venvs/quant` (amd-quark, hqq, optimum-quanto, mlx-cpu), plus `~/venvs/quant-llmc` for llmcompressor 0.15 / auto-round 0.17.
+      - awq-gemm / gemv needed the GPU.
+    - `models/families-tiny-random-issue-1539.tar.gz` holds the Families generators' output:
+      - gemma4-assistant (+ target), qwen3.5, glm-4.5, aion-instruct, bailing-moe-v2, bailing-hybrid / minimax GGUF names,
+        qwen3.8-flash-next-sparse (seed 8 reproduces the case ids), inkling GGUF (converter from `unslothai/llama.cpp` `inkling1-b12533`).
+      - GGUFs: gemma-embedding2 and t5encoder (transformers references), and llama-server b11177 references for the tiny embed GGUFs.
+      - Withheld: the neo-bert / llama-embed / modern-bert references miss on the 40-token input (#1649).
+      - `models/families-real-embed-issue-1539.tar.gz` holds ModernBERT-base, EuroBERT-210m and jina-embeddings-v2-small-en.
+      - Not made: mpt, hunyuan-v1-moe and mistral4 GGUFs.
+    - `models/tts-refs-issue-1539.tar.gz` holds `tts/omnivoice-ref` (venv `~/venvs/omnivoice`, omnivoice 0.2.1), `tts/f5tts-ref`
+      (f5-tts 1.2.0) and `tts/voxcpm2-ref/{zero,clone,ultimate}` (voxcpm 2.0.3, `tts/VoxCPM2` checked against the Hub sha256).
+      - `make_f5tts_reference.py` has to run from a copy without `tools/stubs/`, whose `datasets` stub shadows the real package.
+      - Held in `~/scratch/i1539/held` until their issues are fixed: `f5tts-ref` (#1643: F5 doesn't load since #1089) and
+        `voxcpm2-ref/clone` (#1644).
+    - Hub downloads, checked against the Hub's sha256:
+      - Studio: `vision/{depth-anything-v2-small, vit-base-patch16-224, detr-resnet-50, trocr-base-printed, rtdetr_r18vd,
+        sam2.1-hiera-tiny}`, each with a `sharplight-sample.png`.
+      - Speech: `hf/Voxtral-Mini-3B-2507`, `hf/Voxtral-Mini-4B-Realtime-2602` (HF-format weights, without `consolidated.safetensors`).
+      - Import.Onnx: the survey and zoo models (`bench/onnx/download_models.py` names), with onnxruntime 1.32 CPU references from
+        `bench/onnx/make_survey_refs.py`, `scripts/make_zoo_refs.py` and `make_zoo_synth.py` / `make_dynamic_synth.py`.
+        - The ssd-12-int8 reference is held back (#1646).
+        - The `.work/onnx_ref` scripts don't exist anymore, and deit-tiny is gated.
+    - CPU-only re-runs (24 GB scope, pass / fail / skip):
+
+      | suite or classes | result |
+      |---|---|
+      | Import.HuggingFace | 501 / 0 / 144 (was 439 / 0 / 205) |
+      | Families | 605 / 3 / 1233 (was 544 / 0 / 1272); the 3 are the withheld #1649 references |
+      | Import.Onnx | 187 / 1 / 127; the 1 is ssd-12-int8 (#1646) |
+      | Studio | 1307 / 2 / 36; both failures are unrelated (#1647 flaky, the live feed's smallest model) |
+      | Speech Voxtral classes | 28 / 0 / 26 (GPU rows) |
+      | TextToSpeech OmniVoice / F5 / VoxCPM2 | 20 / 4 / 14; the 4 are #1643 / #1644 |
+
+    - Peak RSS: TextToSpeech's three classes 43 GB (file-backed weight pages; the 24 GB scope held), Voxtral classes 19.4 GB,
+      Families 12.3 GB, Studio 18.5 GB.
   - Downloads: `huggingface_hub` and single-stream curl stalled at well under 1 MB/s here. Parallel 16 MB range requests against
     `https://huggingface.co/<repo>/resolve/main/<file>`, 16 at a time with a retry on slow chunks, reached the line rate.
     - SD 1.5 single files: the Hub ran at 1-2 MB/s.
