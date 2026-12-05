@@ -58,6 +58,8 @@
 // row of the item (Y_STRIDE floats): dual NM_EPI2(gate, up, expert, output), single NM_EPI1(m, expert, n, token, slot) when defined
 // (gemm_moe_native's CUDA epilogues over NM_EPI_FIELDS); MQN_Y8 stores the dual form's q8_1 rows per item instead (y8 + item (N + N / 4)).
 // Each product is summed as by the dense form. Parameters: x, w, (w_1), scratch, y, (y8), NM_EPI_FIELDS, T. Raw ring only, no K split.
+// Q6_K (#1641) too: its ring reads the rows through MQN_XROW / mq_wrow as well, and the 2-byte aligned rows' offsets (m, mrow / mb)
+// come from the expert's own row addresses (EXPERT_BYTES = N * ROW_BYTES is even).
 //
 // Specialization macros: K (a multiple of 256; Q8_0R: 64, see MQN_KTAIL), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
 // MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP; MQN_MOE, MQN_X_DIV, S, MAXTILES, EXPERT_BYTES.
@@ -149,8 +151,8 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #ifndef MQN_MOE
 #define MQN_MOE 0
 #endif
-#if MQN_MOE && (!MQN_RAW || MQN_FMT == 6 || MQN_SPLIT > 1 || MQN_MULTI || MQN_Y8_ARG)
-#error "gemm_mmq_native: MQN_MOE is a raw-ring form (not Q6_K's) without K split, multi-output form or MQN_Y8_ARG"
+#if MQN_MOE && (!MQN_RAW || MQN_SPLIT > 1 || MQN_MULTI || MQN_Y8_ARG)
+#error "gemm_mmq_native: MQN_MOE is a raw-ring form without K split, multi-output form or MQN_Y8_ARG"
 #endif
 #if MQN_MOE
 // The q8_1 row of activation row r of the routing tile (rows past the tile clamped to its last).
