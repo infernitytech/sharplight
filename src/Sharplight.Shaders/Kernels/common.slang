@@ -252,7 +252,9 @@ void load8_q8_0r(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v
 {
     uint8_t* r = base + rowBytes * row;
     float d = h2f(*(uint16_t*)(r + (g >> 2) * 2));
-    uint2 q = *(uint2*)(r + rowBytes / 17 + uint64_t(g) * 8);
+    // K % 64 == 0 keeps the quants 4-byte aligned; 8-byte aligned only where the row bytes (17 K / 16) are a multiple of 8 (K % 128 == 0).
+    uint8_t* qp = r + rowBytes / 17 + uint64_t(g) * 8;
+    uint2 q = (rowBytes & 7) == 0 ? *(uint2*)qp : uint2(*(uint*)qp, *(uint*)(qp + 4));
     [ForceUnroll]
     for (int i = 0; i < 4; i++)
     {

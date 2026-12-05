@@ -45,6 +45,10 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE=&lt;0..0.9&gt;</c> (#1495, default 0.7): the share of the device a holding request gets while other requests run
 /// beside it: after each step the serving scheduler waits <c>share / (1 - share)</c> of the step's time while some running request holds; 0 steps back to back.
 /// Read when an engine is created.</item>
+/// <item><c>SHARPLIGHT_T2W_TIMING=1</c> (#1566): MiniCPM-o's token2wav writes one line per decoded chunk to stderr: per graph (encoder, flow estimator passes,
+/// HiFT's F0 graph and vocoder) runs, wall, device and wait time, and the host time outside the runs. Diagnostics only. Read once per process.</item>
+/// <item><c>SHARPLIGHT_T2W_DEVICE_FLOW=0</c> (#1575): MiniCPM-o's token2wav keeps every streamed answer's flow caches on the host (13 graph runs per chunk)
+/// instead of giving one stream at a time device-resident caches and the whole flow as one graph run. A/B measurements only. Read once per process.</item>
 /// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
 /// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
 /// </list>

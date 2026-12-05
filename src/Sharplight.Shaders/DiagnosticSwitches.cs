@@ -471,6 +471,16 @@ internal static class DiagnosticSwitches
     /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471; default: the split of 32 rows), or null.</summary>
     public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
 
+    /// <summary>
+    /// Forced first row count from which batch-invariant matmuls sum their K slices inside one gemm_cm2 workgroup (<c>GEMM_SLICES</c>, #1484)
+    /// instead of the split-K launch and its reduction (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_ROWS=n</c>; 0: never), or null for the rule
+    /// (<c>GraphLowerer.BatchInvariantSliceMinRows</c>).
+    /// </summary>
+    public static long? BatchInvariantSliceRows { get; } = ReadLong("SHARPLIGHT_BATCH_INVARIANT_SLICE_ROWS");
+
+    /// <summary>Forced token tile (32, 48, 64 or 128) of the in-workgroup K slices of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE</c>, #1484), or null.</summary>
+    public static int? BatchInvariantSliceTile { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE") is { } tile && tile is 32 or 48 or 64 or 128 ? tile : null;
+
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = ReadLong("SHARPLIGHT_MMVQ_MAX_ROWS");
 
@@ -1851,6 +1861,13 @@ internal static class DiagnosticSwitches
     /// its codes differ from <c>quantize_fp4</c>'s, so steps above and below 65 rows computed a row differently.
     /// </summary>
     public static long? Fp4StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_FP4_MIN_ROWS=n</c>: the prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_F4OUT</c>, then <c>fp4_rescale.cu</c>)
+    /// writes the o projection's FP4 activation rows from n rows on instead of f32 rows that <c>quantize_fp4</c> converts (0: never; minimum 65;
+    /// #1276). Unset: from 65 rows, unless the load is batch-invariant (its codes differ from <c>quantize_fp4</c>'s, as the dual GEMM's store's).
+    /// </summary>
+    public static long? AttentionFp4MinRows { get; } = ReadLong("SHARPLIGHT_ATTN_FP4_MIN_ROWS");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MOE=0</c>: keep NVFP4 expert products off the grouped FP4 GEMM (the dense ones keep it).</summary>
     public static bool NativeFp4Moe { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE");

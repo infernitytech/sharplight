@@ -93,6 +93,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   shuffles, stores) — F4_QOUT 591 → 570 µs. FP4 PPL moves ±0.1-0.2 % with tie-breaking alone (the same criterion summed in another order),
   so compare bit-exact replicas when a change should not alter numerics. Wide (1024-thread) decode norms can code FP4 four threads per group
   (`Fp4QuadCoding`, `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS`; opt-in: no decode gain measured).
+- Attention-written FP4 rows (#1276, docs/benchmarks/1276.md): from 65 rows the prompt attention (`attn_prefill_native.cu`'s `FN_F4OUT`,
+  then `fp4_rescale.cu`) writes the o projection's FP4 rows when every reader of the attention output is the FP4 GEMM (found through the
+  `[T, HQ · DV]` reshape: `PrefillCopyCode(..., throughReshapes: true)`). It is a launch of its own (`attention <name> fp4`, the native
+  variants' `FN_F4OUT` forms, extra pointer `ys` last) selected exactly where the f32 launch would pick a native variant and no mixed-step
+  decode launch writes rows (`PlanAttentionFp4`); every other step from 65 rows runs `quantize_fp4` into the same rows (`attention <name> y→fp4`).
+  Codes as `F4_QOUT` (exact scales, rescale), so off for batch-invariant loads; `SHARPLIGHT_ATTN_FP4_MIN_ROWS=0` turns it off. `FN_F4OUT`
+  needs `SL_FAMILY_ARCH` as a *macro* from the lowering: `NvrtcTranslator.FamilySpecific` matches the source text, so a `#define SL_FAMILY_ARCH 1`
+  line inside an `#if` in a kernel shared with non-FP4 GPUs would make every variant family-specific. Epilogue stores: whole groups per lane
+  (quad transpose of the code pieces) instead of 2-byte pieces.
 - NVFP4 batch invariance (#1110, docs/benchmarks/1110.md): dense NVFP4 matmuls run the FP4 GEMM from one row (`NativeFp4TakesAllRows`
   keeps them off the int8 matvec, the dual matvec and the biased single-row matvec), and the dual gate / up's `F4_QOUT` store is off by
   default (its codes differ from `quantize_fp4`'s). Every FP4 GEMM tile, `quantize_fp4` and the norm-written FP4 rows compute a row bit for
@@ -252,7 +261,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   behind the MMAs, a per-warp scale table (two steps in flight) and register prefetch of the next K32 block's fragments all measured slower.
   Q6_K runs it too (#378 §196, 98304 B: 2-byte-aligned blocks, so the copies take the 16-byte chunks around ql / qh / scales and readers
   add the block's offset m = (row address + 2 sb) & 15; ql with the activations in 2 stages, qh + scales + d in two superblock slots;
-  10-15 % fewer cycles); Q8_0R stays staged but its scales arrive by cp.async two steps ahead (no WRegs). `bench_mmq.cu -DMQN_FMT=8`
+  10-15 % fewer cycles); Q8_0R stays staged but its scales arrive by cp.async two steps ahead (no WRegs). Q8_0 repacks to Q8_0R from
+  K % 64 == 0 (#1449; was 128): rows of 17 K / 16 bytes are then only 4-byte aligned (8 at K % 256 == 128), every Q8_0R kernel reads them
+  through `Q8R_ALIGN` / `LOAD_U*_ALIGNED` (CUDA faults on a misaligned vector load), and `gemm_mmq_native` copies them in 4 / 8-byte
+  cp.async parts (`MQN_Q8A`) with a 64-value last K step (`MQN_KTAIL`: copies stop at the row ends, the MMAs take 2 of 4 blocks). On Ada
+  Q8_0R runs it from 33 rows (the generated `mmq.slang` before, 33-64): gpt-oss-20b's q8_0 LM head [2880 → 201088] at 64 rows 1.66 ms
+  (`gemm_cm2`, stored blocks) → 0.97 ms, Qwen3-8B Q8_0 decode at 33-64 rows -4..-8 % (benchmarks/1449.md). `bench_mmq.cu -DMQN_FMT=8`
   writes Q8_0R weights; `bench/results/s378/harness.sh` takes `CCBIN` and `@<kernel file>` variants (A/B against main's kernel copy).
   On fedora-ws nvcc 13.3 needs `-ccbin g++-15` (the default gcc 16 is too new). q / k / v groups of one format run as one launch
   (`MQN_MULTI`, `EmitNativeMmqMultiGemm`, #353 §192); each member splits K by `NativeMmqSplitOf` whether or not that form runs (the

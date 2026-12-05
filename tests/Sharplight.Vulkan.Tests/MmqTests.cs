@@ -6,7 +6,7 @@ namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
 /// The int8 tensor-core GEMMs (<c>mmq.slang</c> from 33 rows, needs <c>matrix_int8</c>; on CUDA with <c>native_gemm_int8</c> the
-/// hand-written <c>gemm_mmq_native.cu</c> from 65 rows) against the CPU oracle,
+/// hand-written <c>gemm_mmq_native.cu</c> from 65 rows, Q8_0 from 33 where it is preferred) against the CPU oracle,
 /// and the f16 tensor-core GEMM that replaces it when the feature is disabled. Every supported weight format is switched to
 /// the int8 GEMM for these tests (by default only some formats use it).
 /// </summary>
@@ -140,6 +140,22 @@ public sealed class MmqTests
         const int T = 1000;
         Run(fmt, T, 3001, K, Rnd.ExactInt8((long)T * K, 17), atol: 2e-3, rtol: 1e-3, disabled: s_noHalfOperands);
     }
+
+    /// <summary>
+    /// Q8_0 rows that are not multiples of 16 bytes (#1449): K % 128 == 64 repacks them to Q8_0R with 4-byte aligned codes (K = 1344:
+    /// 10.5 steps of the hand-written GEMM, whose last step holds 64 values) and K % 256 == 128 with 8-byte aligned ones (K = 1408), as
+    /// gpt-oss's LM head [2880 → 201088]. The 64-row token tile (40 / 64 rows), the 128-row tile with a partial column tile (150 rows, 520
+    /// outputs) and a narrow grid that splits K (100 rows, 96 outputs: the tail in the last split only).
+    /// </summary>
+    [Theory]
+    [InlineData(1344, 40, 520)]
+    [InlineData(1344, 64, 520)]
+    [InlineData(1344, 150, 520)]
+    [InlineData(1344, 100, 96)]
+    [InlineData(1408, 64, 520)]
+    [InlineData(1408, 100, 97)]
+    public void Q8UnalignedRows(int k, int t, int n)
+        => Run("q8_0", t, n, k, Rnd.ExactInt8((long)t * k, 19), atol: 4e-3, rtol: 1e-3, disabled: s_noHalfOperands);
 
     /// <summary>With <c>matrix_int8</c> disabled the same batches run on the f16 tensor-core GEMM.</summary>
     [Theory]

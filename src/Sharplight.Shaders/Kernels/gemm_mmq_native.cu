@@ -59,13 +59,14 @@
 // (gemm_moe_native's CUDA epilogues over NM_EPI_FIELDS); MQN_Y8 stores the dual form's q8_1 rows per item instead (y8 + item (N + N / 4)).
 // Each product is summed as by the dense form. Parameters: x, w, (w_1), scratch, y, (y8), NM_EPI_FIELDS, T. Raw ring only, no K split.
 //
-// Specialization macros: K (a multiple of 256; Q8_0R: 128), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
+// Specialization macros: K (a multiple of 256; Q8_0R: 64, see MQN_KTAIL), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
 // MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP; MQN_MOE, MQN_X_DIV, S, MAXTILES, EXPERT_BYTES.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
 // Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks; IQ4_XS: 136-byte
 // superblocks, so rows are only 8-byte aligned when K % 512 != 0, and it loads 8 bytes at a time; Q4Z_G32 rows are multiples of 160
 // bytes and load 8 bytes at a time, Q4Z_G128's 68-byte blocks only 4-byte aligned, loaded as words in the staged form, as the 16-byte
-// chunks around them in the raw ring). Grid: x = token
+// chunks around them in the raw ring; Q8_0R rows of 17 K / 16 bytes: 8-byte aligned at K % 256 == 128, 4-byte at K % 128 == 64, copied
+// in 8 / 4-byte cp.async parts, MQN_Q8A). Grid: x = token
 // tiles, y = weight tiles (128 rows; the dual form 64 outputs), z = K splits.
 #ifndef MQN_BM
 #define MQN_BM 128
@@ -204,7 +205,15 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #else
 #define MQN_SMEM_BYTES (2 * MQN_STAGE)
 #endif
-#define MQN_STEPS (K / MQN_BK)
+// K steps of MQN_BK values; Q8_0R takes K % 128 == 64 too (#1449: gpt-oss's LM head, K = 2880): its last step holds 64 values
+// (MQN_KTAIL), whose copies stop at the row ends and whose MMAs run the first two 32-value blocks only.
+#define MQN_STEPS ((K + MQN_BK - 1) / MQN_BK)
+#define MQN_KTAIL (K % MQN_BK)
+#if MQN_KTAIL != 0 && !(MQN_FMT == 8 && !MQN_RAW && MQN_KTAIL == 64)
+#error "gemm_mmq_native: K % 128 == 64 only for Q8_0R"
+#endif
+// True in the 64-value last step of a K % 128 == 64 matmul.
+#define MQN_TAIL(s) (MQN_KTAIL != 0 && (s) == MQN_STEPS - 1)
 #define MQN_MAGIC 0x4B400000
 #define MQN_MAGICF 12582912.0f
 #if MQN_DUAL
@@ -722,13 +731,39 @@ static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32
 #else
 // Q8_0R: [K/32 f16 scales][K int8] per row; the codes and the scales go to shared memory by cp.async (codes into the stage, the
 // step's 8 scale bytes per row two steps ahead into a slot, decoded into the stage's scale words one step ahead, see the main loop).
+// The codes are 16-byte aligned for K % 256 == 0, else 8 (K % 128 == 0) or 4 (K % 64 == 0; MQN_Q8A): copies of that size. The tail
+// step (MQN_TAIL) copies the row's last 64 codes only.
+// (rows of 17 K / 16 bytes and the K / 16 scale bytes before the codes: both multiples of 16 / 8 / 4 at K % 256 / 128 / 64 == 0)
+#define MQN_Q8A ((K % 256) == 0 ? 16 : (K % 128) == 0 ? 8 : 4)
+static __device__ __forceinline__ void mq_cp4(mq_u32 dst, const void* src)
+{
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 4;\n" :: "r"(dst), "l"(src));
+}
+
 static __device__ __forceinline__ void wcopy(const MqnW& p, mq_u32 tid, mq_u32 s, mq_u32 ws)
 {
 #pragma unroll
     for (int i = 0; i < 4; i++)
     {
         const mq_u32 u = tid + i * MQN_THREADS, row = u >> 3, c = u & 7;
-        mq_cp16(ws + row * MQN_RS + c * 16, mq_wrow(p, row) + K / 16 + s * MQN_BK + c * 16);
+        if (MQN_TAIL(s) && c >= 4)
+        {
+            continue;
+        }
+        const mq_u32 dst = ws + row * MQN_RS + c * 16;
+        const unsigned char* src = mq_wrow(p, row) + K / 16 + s * MQN_BK + c * 16;
+#if MQN_Q8A == 16
+        mq_cp16(dst, src);
+#elif MQN_Q8A == 8
+        mq_cp8(dst, src);
+        mq_cp8(dst + 8, src + 8);
+#else
+#pragma unroll
+        for (int q = 0; q < 4; q++)
+        {
+            mq_cp4(dst + 4 * q, src + 4 * q);
+        }
+#endif
     }
 }
 #endif
@@ -860,12 +895,19 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
                 if (u < MQN_BM * 8)
                 {
                     const mq_u32 r = u >> 3, c = u & 7;
-                    mq_cp16(xs + r * MQN_RS + c * 16, MQN_XROW(r) + s * MQN_BK + c * 16);
+                    if (!MQN_TAIL(s) || c < 4)
+                    {
+                        mq_cp16(xs + r * MQN_RS + c * 16, MQN_XROW(r) + s * MQN_BK + c * 16);
+                    }
                 }
                 else
                 {
                     const mq_u32 v = u - MQN_BM * 8, r = v >> 1, c = v & 1;
-                    mq_cp16(xd + r * 32 + c * 16, MQN_XROW(r) + K + s * 32 + c * 16);
+                    // The tail step's two blocks end the row's scales (the next 16 bytes are the next row's codes, or past the buffer).
+                    if (!MQN_TAIL(s) || c == 0)
+                    {
+                        mq_cp16(xd + r * 32 + c * 16, MQN_XROW(r) + K + s * 32 + c * 16);
+                    }
                 }
             }
         }
@@ -1433,7 +1475,13 @@ MQN_UNROLL(MQN_RKB_UNROLL)
     auto dcopy = [&](mq_u32 s) {
         if (tid < MQN_BN)
         {
+#if MQN_Q8A >= 8
             mq_cp8(base + MQN_R8D0 + (s & 1) * (MQN_BN * 8) + tid * 8, drow + s * 8);
+#else
+            // 4-byte aligned rows (K % 128 == 64); the tail step's scales are its first word (the second, codes, is not read).
+            mq_cp4(base + MQN_R8D0 + (s & 1) * (MQN_BN * 8) + tid * 8, drow + s * 8);
+            mq_cp4(base + MQN_R8D0 + (s & 1) * (MQN_BN * 8) + tid * 8 + 4, drow + s * 8 + 4);
+#endif
         }
     };
     auto dstore = [&](mq_u32 s, mq_u32 st) {
@@ -1511,8 +1559,11 @@ MQN_UNROLL(MQN_RKB_UNROLL)
 #define MQN_KB_UNROLL 1
 #endif
 #endif
+        // The tail step (K % 128 == 64) has two blocks.
+        const mq_u32 kbn = MQN_TAIL(s) ? 2 : 4;
+        (void)kbn;
 MQN_UNROLL(MQN_KB_UNROLL)
-            for (mq_u32 kb = 0; kb < 4; kb++)
+            for (mq_u32 kb = 0; kb < (MQN_KTAIL != 0 ? kbn : 4u); kb++)
             {
                 mq_u32 a[MQN_FM][4];
 #pragma unroll

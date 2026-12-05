@@ -33,11 +33,13 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when prompt batches of [<paramref name="k"/>] weights of <paramref name="type"/> run on the hand-written int8 MMA GEMM: one of
-    /// its formats, whole 256-value superblocks per row (K % 256 == 0, which also keeps Q8_0R rows 16-byte aligned), and room for its
-    /// 128-token tiles (Q8_0R's scale slots take 2 KiB beyond the two stages).
+    /// its formats, whole 256-value superblocks per row (K % 256 == 0, which also keeps Q8_0R rows 16-byte aligned; Q8_0R from K % 64 == 0,
+    /// its rows 8 / 4-byte aligned and a 64-value last K step, #1449), and room for its 128-token tiles (Q8_0R's scale slots take 2 KiB
+    /// beyond the two stages).
     /// </summary>
     private bool UseNativeMmq(DataType type, long k)
-        => NativeMmqAvailable && NativeMmqServes(type) && k % 256 == 0 && NativeMmqSharedBytes(128, NativeMmqRaw(type), type) <= _opt.MaxSharedMemory;
+        => NativeMmqAvailable && NativeMmqServes(type) && k % (type == ShaderTypes.Q8_0R ? 64 : 256) == 0
+           && NativeMmqSharedBytes(128, NativeMmqRaw(type), type) <= _opt.MaxSharedMemory;
 
     /// <summary>
     /// True when the hand-written int8 MMA GEMM serves weights of <paramref name="type"/> on this target: one of its formats (from
@@ -117,9 +119,12 @@ internal sealed partial class GraphLowerer
     /// (§223) —, but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256)
     /// and Q6_K from 1024 (§198: Qwen3-8B Q4_K_M prefill with Q6_K on it from 65 rows −1..−2 % up to 512 tokens, +0.4..+1.1 % from 1024;
     /// §199: from 1024 rows, with the smaller batches lowered as with Q6_K off, ±0.2 % up to 512 and +0.9..+1.2 % at 1024-8192).
+    /// Where it is preferred (Ada), Q8_0R takes it from the generated int8 GEMM's first row (<see cref="MmqMinRows"/>, 33; Q8_0 has no
+    /// K-quant decode GEMM, #1449): RTX 4090, Qwen3-8B Q8_0 decode steps at 33 / 48 / 64 sequences 13.76 / 15.34 / 17.35 → 13.23 / 14.53 /
+    /// 15.90 GPU ms; gpt-oss-20b's q8_0 LM head [2880 → 201088] at 64 rows 1.49 (gemm_cm2) / 1.43 ms (generated) → ~1.0 ms.
     /// </summary>
     private long NativeMmqMinRowsFor(DataType type)
-        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? 65 : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
+        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? (type == ShaderTypes.Q8_0R ? MmqMinRows : 65) : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
             : _opt.ComputeUnits > NativeMmqWideUnits ? NativeMmqWideMinRows : 65);
 
     /// <summary>
@@ -477,7 +482,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private Func<long, int> NativeMmqSplitOf(Node? matmul, long n, long k)
     {
-        long steps = k / 128;
+        long steps = Grid.Div(k, 128);
         long sms = Math.Max(1, _opt.ComputeUnits);
         long ownColumns = Grid.Div(n, NativeMmqColumns);
         if (matmul is null || NativeMmqGroupWidths(matmul) is not { } widths)

@@ -116,7 +116,8 @@ public class MiniCpmoToken2WavVoiceTests
                 for (int block = 0; block < blocks; block++)
                 {
                     int index = (((batch * steps) + step) * blocks) + block;
-                    var (kv, conv) = voice.ReadBlockCache(batch, step, block);
+                    var kv = new float[frames * Heads * Width];
+                    var conv = voice.ReadBlockCache(batch, step, block, kv);
                     conv.CopyTo(estimatorConv, index * conv.Length);
                     for (int h = 0; h < Heads; h++)
                     {

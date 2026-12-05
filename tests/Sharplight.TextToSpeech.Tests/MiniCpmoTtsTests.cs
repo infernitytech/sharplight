@@ -7,6 +7,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.TextToSpeech.Tests;
@@ -224,6 +225,32 @@ public class MiniCpmoTtsTests
     }
 
     /// <summary>
+    /// A streaming chunk whose speech does not end (#1577): teacher-forced past the default bound, a chunk stops after <see cref="MiniCpmoTts.StreamingChunkLimit"/>
+    /// tokens of its text (the reference's only bound is its 500 steps); an explicit <c>chunkMaxTokens</c> still takes them all.
+    /// </summary>
+    [Fact]
+    public void Streaming_chunk_stops_at_the_text_bound()
+    {
+        Assert.Equal(MiniCpmoTts.StreamingChunkAllowance, MiniCpmoTts.StreamingChunkLimit(0));
+        Assert.Equal(260, MiniCpmoTts.StreamingChunkLimit(MiniCpmoTts.StreamingTextChunk));
+        Assert.Equal(MiniCpmoTts.StreamingChunkMaxTokens, MiniCpmoTts.StreamingChunkLimit(1000));
+        TtsModels.Require(Model, Path.Combine(StreamReference, "stream_tokens.bin"));
+        var text = MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(StreamReference, "text_tokens.bin"))).ToArray();
+        var hidden = MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(StreamReference, "hidden.bin"))).ToArray();
+        var reference = MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(StreamReference, "stream_tokens.bin"))).ToArray();
+        using var model = TtsModels.Load(TtsModels.Open(false), Model);
+        using var tts = Generator(model);
+        int n = Math.Min(MiniCpmoTts.StreamingTextChunk, text.Length);
+        (int[] Tokens, float[] Hidden, bool Last)[] chunk = [(text[..n], hidden[..(n * tts.LlmHiddenSize)], false)];
+        int[] babble = [.. Enumerable.Range(0, 400).Select(i => reference[i % reference.Length])];
+        var ct = TestContext.Current.CancellationToken;
+        var bounded = tts.StreamSpeechTokens(chunk, cancellationToken: ct, forced: [babble]);
+        Assert.Equal(babble[..MiniCpmoTts.StreamingChunkLimit(n)], bounded);
+        var explicitBound = tts.StreamSpeechTokens(chunk, chunkMaxTokens: MiniCpmoTts.StreamingChunkMaxTokens, cancellationToken: ct, forced: [babble]);
+        Assert.Equal(babble, explicitBound);
+    }
+
+    /// <summary>
     /// Text → tokens → audio: the MiniCPM-o LLM (Q4_K_M) reads a teacher-forced answer (<c>&lt;|tts_bos|&gt;</c> sentence <c>&lt;|tts_eos|&gt;</c>, as
     /// <c>MiniCPMO.chat(teacher_forcing=True)</c> builds it); its final hidden states at the sentence's tokens condition the generator (seeded sampling with the
     /// release's settings); token2wav decodes the tokens after the silence prefix, and whisper.cpp base.en hears the sentence.
@@ -346,7 +373,7 @@ public class MiniCpmoTtsTests
 
         var audio = new AudioBuffer(samples.ToArray(), rate);
         // The check's recognizer on the CPU: beside the language and speech models the GPU's budget has no room for it on a 16 GB Mac.
-        using var whisper = TtsModels.Load(TtsModels.Open(false), Whisper);
+        using var whisper = TtsModels.LoadChecker(Whisper);
         using var recognizer = TtsModels.Recognizer(whisper);
         string heard = (await recognizer.TranscribeAsync(audio, null, ct)).Text;
         var said = Words(text);
@@ -431,7 +458,7 @@ public class MiniCpmoTtsTests
         string text = result.Choices[0].Text;
 
         var audio = new AudioBuffer(samples.ToArray(), rate);
-        using var whisper = TtsModels.Load(TtsModels.Open(false), Whisper);
+        using var whisper = TtsModels.LoadChecker(Whisper);
         using var recognizer = TtsModels.Recognizer(whisper);
         string heard = (await recognizer.TranscribeAsync(audio, null, ct)).Text;
         var said = Words(text);
@@ -462,22 +489,7 @@ public class MiniCpmoTtsTests
         TtsModels.Require(Model, Llm, Path.Combine(Token2Wav, "prompt_cache.gguf"));
         var ct = TestContext.Current.CancellationToken;
         var slot = TtsModels.Open(gpu);
-        int[] spoken;
-        float[] hidden;
-        using (var llmModel = TtsModels.Load(slot, Llm))
-        {
-            using var llm = new LlmModel(llmModel, leaveOpen: true);
-            string prefix = "<|im_start|>user\nSay this text.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<|tts_bos|>";
-            int[] head = llm.Tokenizer.Encode(prefix, addSpecial: false, parseSpecial: true);
-            spoken = llm.Tokenizer.Encode(LongAnswer, addSpecial: false, parseSpecial: false);
-            using var session = llm.CreateSession();
-            session.CaptureHidden = true;
-            int[] prompt = [.. head, .. spoken];
-            Assert.True(prompt.Length <= session.MaxBatchTokens, "the prompt must run in one pass");
-            session.Process(prompt);
-            int width = session.LastHidden.Length / prompt.Length;
-            hidden = session.LastHidden.Slice(head.Length * width, spoken.Length * width).ToArray();
-        }
+        var (spoken, hidden) = AnswerRows(slot, LongAnswer);
 
         using var model = TtsModels.Load(slot, Model);
         using var tts = Generator(model);
@@ -558,6 +570,72 @@ public class MiniCpmoTtsTests
         ParityReport.Write($"MiniCPM-o first audio chunk {(gpu ? "gpu" : "cpu")}: TTS first text chunk ({textChunk} tokens) prefill + first token {prefill:F0} ms,"
             + $" {perStep:F1} ms per step, {needed} tokens after {ttsFirst:F0} ms ({speech.Length} tokens in the chunk); token2wav {t2w.FlowSteps} flow steps; "
             + string.Join("; ", lines));
+    }
+
+    /// <summary>
+    /// The streaming TTS's speech length over many seeds (#1577): the LLM's hidden states for <see cref="LongAnswer"/> (teacher-forced), streamed in
+    /// <see cref="MiniCpmoTts.StreamingTextChunk"/>-token chunks with the release's sampling, one seed per run (<c>SHARPLIGHT_MINICPMO_TTS_SEEDS</c>, default 4).
+    /// Reports the speech tokens per chunk.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Streaming_speech_length_over_seeds(bool gpu)
+    {
+        TtsModels.Require(Model, Llm);
+        var ct = TestContext.Current.CancellationToken;
+        var slot = TtsModels.Open(gpu);
+        var (spoken, hidden) = AnswerRows(slot, LongAnswer);
+        using var model = TtsModels.Load(slot, Model);
+        using var tts = Generator(model);
+        int width = tts.LlmHiddenSize;
+        int textChunk = MiniCpmoTts.StreamingTextChunk;
+        int seeds = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_MINICPMO_TTS_SEEDS"), out int n) ? n : 4;
+        var lines = new List<string>();
+        for (int seed = 0; seed < seeds; seed++)
+        {
+            var perChunk = new List<int>();
+            int produced = 0;
+            int before = 0;
+            IEnumerable<(int[] Tokens, float[] Hidden, bool Last)> Chunks()
+            {
+                for (int begin = 0; begin < spoken.Length; begin += textChunk)
+                {
+                    int end = Math.Min(begin + textChunk, spoken.Length);
+                    if (begin > 0)
+                    {
+                        perChunk.Add(produced - before);
+                        before = produced;
+                    }
+
+                    yield return (spoken[begin..end], hidden[(begin * width)..(end * width)], end == spoken.Length);
+                }
+            }
+
+            var tokens = tts.StreamSpeechTokens(Chunks(), tts.DefaultSampling with { Seed = seed }, cancellationToken: ct, produced: _ => produced++);
+            perChunk.Add(produced - before);
+            lines.Add($"seed {seed}: {tokens.Length} tokens [{string.Join(' ', perChunk)}]");
+            TestContext.Current.SendDiagnosticMessage(lines[^1]);
+        }
+
+        ParityReport.Write($"MiniCPM-o streaming speech length {(gpu ? "gpu" : "cpu")} ({spoken.Length} text tokens): " + string.Join("; ", lines));
+    }
+
+    /// <summary>The LLM's final hidden states at a teacher-forced spoken answer's tokens (after <c>&lt;|tts_bos|&gt;</c>).</summary>
+    private static (int[] Tokens, float[] Hidden) AnswerRows(DeviceSlot slot, string answer)
+    {
+        using var llmModel = TtsModels.Load(slot, Llm);
+        using var llm = new LlmModel(llmModel, leaveOpen: true);
+        string prefix = "<|im_start|>user\nSay this text.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<|tts_bos|>";
+        int[] head = llm.Tokenizer.Encode(prefix, addSpecial: false, parseSpecial: true);
+        int[] spoken = llm.Tokenizer.Encode(answer, addSpecial: false, parseSpecial: false);
+        using var session = llm.CreateSession();
+        session.CaptureHidden = true;
+        int[] prompt = [.. head, .. spoken];
+        Assert.True(prompt.Length <= session.MaxBatchTokens, "the prompt must run in one pass");
+        session.Process(prompt);
+        int width = session.LastHidden.Length / prompt.Length;
+        return (spoken, session.LastHidden.Slice(head.Length * width, spoken.Length * width).ToArray());
     }
 
     /// <summary>A spoken answer of about 70 LLM tokens, long enough for the streaming mode's head start to show (#1207).</summary>
