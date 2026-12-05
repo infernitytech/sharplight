@@ -151,6 +151,24 @@ public class BatchNormFoldingTests
         Assert.Same(g, new BatchNormFolding().Run(g));
     }
 
+    /// <summary>
+    /// A requantization (ONNX QLinearConv: <c>round(Conv(x, W) · m)</c> over integer values) keeps its multiplier separate: folded into
+    /// the weight it changes the exact integer accumulation by f32 roundings and moves values across rounding ties (#1646).
+    /// </summary>
+    [Fact]
+    public void RoundedScaleStays()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 1, C, Hw, Hw);
+        var w = tg.WF("w", Kit.Rand(O * C * 9, 3, 0.3f), O, C, 3, 3);
+        var scaled = b.Mul(b.Emit1("Conv", [x, w], ConvAttributes), Vector(tg, "s", "constant", 5, 1, O, 1, 1));
+        b.Output("y", b.Emit1("Round", [scaled]));
+        var g = b.Build();
+
+        Assert.Same(g, new BatchNormFolding().Run(g));
+    }
+
     [Fact]
     public void ComputedScaleStays()
     {

@@ -183,7 +183,9 @@ public sealed class AutoKvCacheTests
     {
         var panel = new LoadOptionsViewModel(new LibraryEntryViewModel(Entry()), services.Services, _ => { }, () => { });
         await panel.WeightProbe.WaitAsync(TestContext.Current.CancellationToken);
-        await panel.Estimate.WaitAsync(TestContext.Current.CancellationToken);
+        // Not just the first estimate: a newer one (the memory watch's figures, the runtime changed) supersedes it before it reaches the runtime,
+        // and waiting for the superseded one alone left Runtime.Estimates empty in a loaded full-suite run (#1647).
+        await Settle(panel);
         return panel;
     }
 
@@ -194,6 +196,7 @@ public sealed class AutoKvCacheTests
         new DeviceMemory(FakeRuntime.Cpu.Id, FakeRuntime.Cpu.Name, false, 62 * GiB, 48 * GiB, true),
     ];
 
+    /// <summary>Waits until the latest estimate is done (an estimate can be superseded by a newer one) and asserts it produced a verdict.</summary>
     private static async Task Settle(LoadOptionsViewModel panel)
     {
         for (int i = 0; i < 50; i++)
