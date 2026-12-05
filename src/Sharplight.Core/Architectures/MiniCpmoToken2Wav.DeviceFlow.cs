@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 
@@ -70,13 +71,15 @@ internal sealed partial class MiniCpmoToken2Wav
             }
 
             regionRows = _flowStates!.RegionRows;
-            LoadPromptCache(stream, regionRows, cancellationToken);
+            double compiledMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            var (readMs, initCompileMs, loadMs) = LoadPromptCache(stream, regionRows, cancellationToken);
             stream.UseDeviceFlow(regionRows, DeviceFlowFrames);
             _flowOwner = stream;
             if (MiniCpmoToken2WavChunkTiming.Enabled)
             {
-                Console.Error.WriteLine($"[t2w-timing] device flow for a stream: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms "
-                    + $"(compile and prompt cache, regions of {regionRows} rows, {_flowStates.Bytes / (1 << 20)} MiB of states)");
+                Console.Error.WriteLine($"[t2w-timing] device flow for a stream: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms (flow compile "
+                    + $"{compiledMs:F1}, prompt cache read {readMs:F1} + its graph's compile beyond the read {initCompileMs:F1} + upload and run {loadMs:F1} ms; "
+                    + $"regions of {regionRows} rows, {_flowStates.Bytes / (1 << 20)} MiB of states)");
             }
 
             return true;
@@ -104,45 +107,81 @@ internal sealed partial class MiniCpmoToken2Wav
             return;
         }
 
+        long started = Stopwatch.GetTimestamp();
         stream.Prefetch((2 * ChunkTokens) + MiniCpmoToken2WavStream.HistoryFrames, cancellationToken);
+        if (MiniCpmoToken2WavChunkTiming.Enabled)
+        {
+            Console.Error.WriteLine($"[t2w-timing] host flow caches for a stream: prompt cache read {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms");
+        }
     }
 
     // The voice's prompt cache into the states, at the end of each region (rows R − P … R − 1), through a graph sharing the flow graph's states. The graph's
-    // inputs hold the whole prompt cache (~200 MB for openbmb's voice), so it is compiled per stream and disposed right after its run.
-    private void LoadPromptCache(MiniCpmoToken2WavStream stream, int regionRows, CancellationToken cancellationToken)
+    // inputs hold the whole prompt cache (~200 MB for openbmb's voice), so it is compiled per stream (while the cache is read from the voice into native
+    // staging memory) and disposed right after its run. Returns the read, compile and upload + run times for the timing line.
+    private unsafe (double ReadMs, double CompileMs, double LoadMs) LoadPromptCache(MiniCpmoToken2WavStream stream, int regionRows, CancellationToken cancellationToken)
     {
         var voice = stream.Voice;
         int prompt = voice.PromptFrames;
         var states = _flowStates!;
-        using var init = _model.CompileSharingStates(MiniCpmoToken2WavFlowGraph.BuildInit(states), _flow!,
-            new Dictionary<string, long> { [MiniCpmoToken2WavFlowGraph.PromptSymbol] = prompt }, cancellationToken)
-            ?? throw new InvalidOperationException("The prompt-cache graph could not share the flow graph's states.");
-        int width = MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim;
-        var kv = new float[prompt * width];
-        var conv = new float[8 * MiniCpmoToken2WavGraphs.Hidden];
-        for (int step = 0; step < states.Steps; step++)
+        var flow = _flow!;
+        long started = Stopwatch.GetTimestamp();
+        var compile = Task.Run(() => _model.CompileSharingStates(MiniCpmoToken2WavFlowGraph.BuildInit(states), flow,
+            new Dictionary<string, long> { [MiniCpmoToken2WavFlowGraph.PromptSymbol] = prompt }, cancellationToken), cancellationToken);
+        int length = prompt * MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim;
+        int convLength = 4 * MiniCpmoToken2WavGraphs.Hidden;
+        int caches = 2 * states.Steps * states.Blocks;
+        // Native, so the ~200 MB go back at once (#1566: large managed arrays waited for a GC and paged the 16 GB Mac).
+        float* staged = (float*)NativeMemory.Alloc((nuint)caches * (nuint)length, sizeof(float));
+        CompiledModel? init = null;
+        try
         {
-            for (int block = 0; block < states.Blocks; block++)
+            var conv = new float[caches * convLength];
+            for (int c = 0; c < caches; c++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                for (int batch = 0; batch < 2; batch++)
-                {
-                    voice.ReadBlockCache(batch, step, block, kv).CopyTo(conv.AsSpan(batch * 4 * MiniCpmoToken2WavGraphs.Hidden));
-                    init.SetInput<float>(Input(init, MiniCpmoToken2WavFlowGraph.InitKvInput(batch, step, block)), kv);
-                }
-
-                init.SetInput<float>(Input(init, MiniCpmoToken2WavFlowGraph.InitConvInput(step, block)), conv);
+                int batch = c % 2;
+                int step = c / 2 / states.Blocks;
+                int block = c / 2 % states.Blocks;
+                voice.ReadBlockCache(batch, step, block, new Span<float>(staged + ((long)c * length), length)).CopyTo(conv.AsSpan(c * convLength));
             }
-        }
 
-        var run = new RunParameters();
-        run.Symbols[MiniCpmoToken2WavFlowGraph.PromptSymbol] = prompt;
-        run.Scalars[MiniCpmoToken2WavFlowGraph.InitConditionalScalar] = regionRows - prompt;
-        run.Scalars[MiniCpmoToken2WavFlowGraph.InitUnconditionalScalar] = (2L * regionRows) - prompt;
-        run.Scalars[MiniCpmoToken2WavFlowGraph.ZeroScalar] = 0;
-        init.Run(run);
-        // Reading the output waits for the writes.
-        init.GetOutput<float>("done", new float[8 * MiniCpmoToken2WavGraphs.Hidden]);
+            double readMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            init = compile.GetAwaiter().GetResult() ?? throw new InvalidOperationException("The prompt-cache graph could not share the flow graph's states.");
+            double compiledMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            for (int c = 0; c < caches; c++)
+            {
+                int batch = c % 2;
+                int step = c / 2 / states.Blocks;
+                int block = c / 2 % states.Blocks;
+                init.SetInput<float>(Input(init, MiniCpmoToken2WavFlowGraph.InitKvInput(batch, step, block)), new ReadOnlySpan<float>(staged + ((long)c * length), length));
+                if (batch == 1)
+                {
+                    init.SetInput<float>(Input(init, MiniCpmoToken2WavFlowGraph.InitConvInput(step, block)), conv.AsSpan((c - 1) * convLength, 2 * convLength));
+                }
+            }
+
+            var run = new RunParameters();
+            run.Symbols[MiniCpmoToken2WavFlowGraph.PromptSymbol] = prompt;
+            run.Scalars[MiniCpmoToken2WavFlowGraph.InitConditionalScalar] = regionRows - prompt;
+            run.Scalars[MiniCpmoToken2WavFlowGraph.InitUnconditionalScalar] = (2L * regionRows) - prompt;
+            run.Scalars[MiniCpmoToken2WavFlowGraph.ZeroScalar] = 0;
+            init.Run(run);
+            // Reading the output waits for the writes.
+            init.GetOutput<float>("done", new float[8 * MiniCpmoToken2WavGraphs.Hidden]);
+            return (readMs, compiledMs - readMs, Stopwatch.GetElapsedTime(started).TotalMilliseconds - compiledMs);
+        }
+        finally
+        {
+            if (init is null)
+            {
+                // Failed or cancelled before the compiled graph was taken: wait for the compilation (it stops on the token) and dispose its result.
+                ((IAsyncResult)compile).AsyncWaitHandle.WaitOne();
+                init = compile.IsCompletedSuccessfully ? compile.Result : null;
+            }
+
+            init?.Dispose();
+            NativeMemory.Free(staged);
+        }
     }
 
     // The whole flow of a device-flow stream's chunk: the chunk's mel [F, 80] from the starting noise x.
