@@ -6,7 +6,7 @@ namespace Sharplight.Graph;
 /// (W columns: the row's query against the W projected relative embeddings) followed by the p2c row (the row's key against them). The
 /// score of query row t and key row j of head h gains <c>bias[t, h, c] + bias[j, h, W + c]</c>, where c = index[clamp(t − j, −R, R) + R]
 /// is the column of their distance. Only self-attention (as many key rows as query rows, row distances as position distances: dense
-/// rows or packed sequences with i32 spans) takes it; the bias is added after <c>scale</c>, so it comes scaled.
+/// rows, packed sequences with i32 spans, or the batched form with as many key as query rows per sequence) takes it; the bias is added after <c>scale</c>, so it comes scaled.
 /// </summary>
 public static class DisentangledAttention
 {

@@ -715,8 +715,12 @@ internal sealed unsafe partial class AttentionOp
         }
     }
 
-    /// <summary>Query row <paramref name="t"/>'s position on the key axis, the origin of its position bias distances (as in the general path).</summary>
-    private long QueryPosition(long t) => _sequenceRows > 0 || _spans is not null ? t : _offsetScalar is not null ? _past + t : t + _s - _t;
+    /// <summary>
+    /// Query row <paramref name="t"/>'s position on the key axis, the origin of its position bias distances (as in the general path; the batched
+    /// form: its sequence's first key row plus t mod R, so distances are within the sequence).
+    /// </summary>
+    private long QueryPosition(long t) => _sequenceRows > 0 ? t / _sequenceRows * _sequenceKeys + t % _sequenceRows
+        : _spans is not null ? t : _offsetScalar is not null ? _past + t : t + _s - _t;
 
     /// <summary>The disentangled bias of query row <paramref name="t"/>, head <paramref name="h"/> and key row <paramref name="j"/>.</summary>
     private float DisentangledBias(long t, int h, long j)

@@ -91,13 +91,16 @@ public class AttentionBiasFusionTests
         Assert.Same(g, new AttentionFusion().Run(g));
     }
 
-    [Fact]
-    public void PerHeadDistanceBiasOfALargerBatchDoesNotFuse()
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public void PerHeadDistanceBiasOfALargerBatchBecomesThePositionBias(int batch, bool keyMask)
     {
-        // The batched form of the op takes no position bias.
-        var g = T5(batch: 2);
+        // The batched form measures the distances within each sequence (#1569).
+        var attention = AssertFused(T5(keyMask, batch: batch));
 
-        Assert.Same(g, new AttentionFusion().Run(g));
+        Assert.Equal(S, BatchedAttention.SequenceRows(attention));
+        Assert.Equal(3, attention.Attributes.Get("position_bias_range", 0));
     }
 
     [Fact]
@@ -133,10 +136,10 @@ public class AttentionBiasFusionTests
     /// <summary>What a DeBERTa-v2 export's attention variant looks like (see <see cref="Deberta"/>).</summary>
     private sealed record DebertaForm(
         bool C2p = true, bool P2c = true, bool Fill = true, bool ZeroFill = true, bool ConstantCondition = false, bool TransposeP2c = true,
-        bool DistanceIndex = true, int P2cSpan = Span, bool C2pOfOtherRows = false, bool OtherZeroCondition = false);
+        bool DistanceIndex = true, int P2cSpan = Span, bool C2pOfOtherRows = false, bool OtherZeroCondition = false, int Batch = 1);
 
     /// <summary>
-    /// transformers' DisentangledSelfAttention as exported to ONNX: rank-3 heads [H, S, D], scores Q·Kᵀ · α plus c2p =
+    /// transformers' DisentangledSelfAttention as exported to ONNX: rank-3 heads [B·H, S, D] (the relative tables repeated per batch entry), scores Q·Kᵀ · α plus c2p =
     /// GatherElements(Q · Krᵀ, c2p index) / c and p2c = GatherElements(K · Qrᵀ, p2c index)ᵀ / c, reshaped to [1, H, S, S], then XSoftmax: a fill
     /// of finfo.min where the condition holds, Softmax, and the probabilities zeroed there.
     /// </summary>
@@ -144,12 +147,14 @@ public class AttentionBiasFusionTests
     {
         var tg = new TestGraph();
         var b = tg.B;
-        Value Heads(string name) => b.Reshape(tg.InF(name, 1, H, S, D), H, S, D);
+        int bh = f.Batch * H;
+        Value Heads(string name) => b.Reshape(tg.InF(name, f.Batch, H, S, D), bh, S, D);
+        int[] Index(int[] perHead) => [.. Enumerable.Repeat(perHead, f.Batch).SelectMany(x => x)];
         var q = Heads("q");
         var k = Heads("k");
         var v = Heads("v");
-        var relativeKeys = tg.InF("relative_keys", H, 2 * Span, D);
-        var relativeQueries = tg.InF("relative_queries", H, 2 * f.P2cSpan, D);
+        var relativeKeys = tg.InF("relative_keys", bh, 2 * Span, D);
+        var relativeQueries = tg.InF("relative_queries", bh, 2 * f.P2cSpan, D);
         var c = Scalar(b, 4.9f);
         Value scores = b.Emit1("BatchMatMul", [q, k], Attributes.From(("trans_b", true), ("alpha", 0.12f)));
         Value relative = Scalar(b, 0f);
@@ -157,14 +162,14 @@ public class AttentionBiasFusionTests
         {
             var rows = f.C2pOfOtherRows ? Heads("other") : q;
             var c2p = b.Emit1("GatherElements", [b.Emit1("BatchMatMul", [rows, relativeKeys], Attributes.From(("trans_b", true))),
-                ConstI(b, "c2p_index", Columns(false, Span, f.DistanceIndex), H, S, S)], Attributes.From(("axis", -1)));
+                ConstI(b, "c2p_index", Index(Columns(false, Span, f.DistanceIndex)), bh, S, S)], Attributes.From(("axis", -1)));
             relative = b.Add(b.Binary("Div", c2p, c), relative);
         }
 
         if (f.P2c)
         {
             Value p2c = b.Emit1("GatherElements", [b.Emit1("BatchMatMul", [k, relativeQueries], Attributes.From(("trans_b", true))),
-                ConstI(b, "p2c_index", Columns(f.TransposeP2c, f.P2cSpan), H, S, S)], Attributes.From(("axis", -1)));
+                ConstI(b, "p2c_index", Index(Columns(f.TransposeP2c, f.P2cSpan)), bh, S, S)], Attributes.From(("axis", -1)));
             if (f.TransposeP2c)
             {
                 p2c = b.Permute(p2c, [0, 2, 1]);
@@ -173,13 +178,13 @@ public class AttentionBiasFusionTests
             relative = b.Add(relative, b.Binary("Div", p2c, c));
         }
 
-        scores = b.Reshape(b.Add(scores, relative), 1, H, S, S);
+        scores = b.Reshape(b.Add(scores, relative), f.Batch, H, S, S);
         Value Condition(string name)
         {
             if (!f.ConstantCondition)
             {
                 // A key mask: about half of the keys removed, different for every row.
-                return b.Binary("Less", tg.InF(name, 1, 1, S, S), Scalar(b, 0f));
+                return b.Binary("Less", tg.InF(name, f.Batch, 1, S, S), Scalar(b, 0f));
             }
 
             // Padding: the last two rows and columns removed, so those query rows see no key.
@@ -207,7 +212,7 @@ public class AttentionBiasFusionTests
             p = b.Emit1("Where", [f.OtherZeroCondition ? Condition("other_mask") : condition, Scalar(b, 0f), p]);
         }
 
-        b.Output("y", b.Emit1("BatchMatMul", [b.Reshape(p, H, S, S), v]));
+        b.Output("y", b.Emit1("BatchMatMul", [b.Reshape(p, bh, S, S), v]));
         return b.Build();
     }
 
@@ -227,6 +232,18 @@ public class AttentionBiasFusionTests
         Assert.Equal(expected, DisentangledAttention.Index(attention));
         Assert.Equal(new Shape(S, H, 4 * Span), attention.Inputs[^1].Shape);
         Assert.Equal(fill ? 5 : 4, attention.Inputs.Length);
+    }
+
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public void DisentangledTermsOfALargerBatchBecomeTheDisentangledBias(int batch, bool constantCondition)
+    {
+        // The batched form takes the disentangled bias as [B·S, H, 2W] rows (#1569).
+        var attention = AssertFused(Deberta(new DebertaForm(ConstantCondition: constantCondition, Batch: batch)));
+
+        Assert.Equal(S, BatchedAttention.SequenceRows(attention));
+        Assert.Equal(new Shape(batch * S, H, 4 * Span), attention.Inputs[^1].Shape);
     }
 
     public static TheoryData<string> NearMisses => ["p2c not transposed", "index not by distance", "c2p of other rows", "p2c of another span", "other zero condition"];
