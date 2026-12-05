@@ -26,7 +26,7 @@ internal static unsafe class Mem
 
     /// <summary>N-d strided copy into a row-major (or strided) destination. Effective dims[0] is <paramref name="dim0"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static void CopyStrided(byte* src, long[] srcStrides, byte* dst, long[] dstStrides, long[] dims, long dim0, int es)
+    public static void CopyStrided(byte* src, ReadOnlySpan<long> srcStrides, byte* dst, ReadOnlySpan<long> dstStrides, ReadOnlySpan<long> dims, long dim0, int es)
     {
         int rank = dims.Length;
         if (rank == 0)
@@ -37,9 +37,10 @@ internal static unsafe class Mem
         if (rank >= 2 && UnitInnerAxes(dims) is int units and > 0)
         {
             // Size-1 axes (other than the leading one) only cost index steps, and a size-1 last axis makes every run one element.
-            var ss1 = new long[rank - units];
-            var ds1 = new long[rank - units];
-            var dims1 = new long[rank - units];
+            // On the stack, not the heap (#1563: Concat and Copy views run this per op and per parallel task).
+            Span<long> ss1 = stackalloc long[rank - units];
+            Span<long> ds1 = stackalloc long[rank - units];
+            Span<long> dims1 = stackalloc long[rank - units];
             ss1[0] = srcStrides[0];
             ds1[0] = dstStrides[0];
             dims1[0] = dims[0];
@@ -62,9 +63,9 @@ internal static unsafe class Mem
         {
             // An inner axis is contiguous on both sides (e.g. the channels of channels-last views): copy along it, walking the
             // other axes in their order (for channels-last, row by row).
-            var ss2 = new long[rank];
-            var ds2 = new long[rank];
-            var dims2 = new long[rank];
+            Span<long> ss2 = stackalloc long[rank];
+            Span<long> ds2 = stackalloc long[rank];
+            Span<long> dims2 = stackalloc long[rank];
             for (int k = 0, j = 0; k < rank; k++)
             {
                 if (k != unit)
@@ -153,7 +154,7 @@ internal static unsafe class Mem
     }
 
     /// <summary>The number of size-1 axes after the leading one.</summary>
-    private static int UnitInnerAxes(long[] dims)
+    private static int UnitInnerAxes(ReadOnlySpan<long> dims)
     {
         int n = 0;
         for (int k = 1; k < dims.Length; k++)
@@ -169,7 +170,7 @@ internal static unsafe class Mem
 
     /// <summary>An axis in [1, rank - 1) with unit stride on both sides and more than one index, or -1.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static int UnitAxis(long[] srcStrides, long[] dstStrides, long[] dims)
+    private static int UnitAxis(ReadOnlySpan<long> srcStrides, ReadOnlySpan<long> dstStrides, ReadOnlySpan<long> dims)
     {
         for (int k = dims.Length - 2; k >= 1; k--)
         {
@@ -191,7 +192,7 @@ internal static unsafe class Mem
     /// and writing whole cache lines instead of one element per line. False when no source axis has unit stride.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static bool TryCopyTransposed(byte* src, long[] srcStrides, byte* dst, long[] dstStrides, Span<long> dims)
+    private static bool TryCopyTransposed(byte* src, ReadOnlySpan<long> srcStrides, byte* dst, ReadOnlySpan<long> dstStrides, Span<long> dims)
     {
         int rank = dims.Length;
         int a = -1;

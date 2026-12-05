@@ -171,6 +171,9 @@ internal sealed partial class FrameSpeechRecognizer
         private readonly float[]? _prompt;
         private readonly LiveWords _words;
         private readonly List<float> _samples = [];
+
+        // The tokens one Advance decodes (LiveWords.Collect copies them), reused across steps (#1563).
+        private readonly List<AlignedToken> _tokens = [];
         private long _sampleBase;
         private int _skip;
 
@@ -203,7 +206,8 @@ internal sealed partial class FrameSpeechRecognizer
             long reach = Received + front.Lead - front.Span;
             long frames = end ? Math.Max(1, Received / hop) : reach < 0 ? 0 : (reach / hop) + 1;
             int ready = _encoder.ReadyRows(frames, end);
-            var tokens = new List<AlignedToken>();
+            var tokens = _tokens;
+            tokens.Clear();
             while (_encoder.Rows < ready)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -216,7 +220,7 @@ internal sealed partial class FrameSpeechRecognizer
                 try
                 {
                     var rows = _encoder.Encode(window.AsSpan(0, _owner._features.Channels * count), count, last, _prompt);
-                    tokens.AddRange(TransducerDecoding.Continue(_owner._transducer!, _owner._settings, rows, first, ref _skip, cancellationToken));
+                    TransducerDecoding.Continue(_owner._transducer!, _owner._settings, rows, first, ref _skip, tokens, cancellationToken);
                 }
                 finally
                 {

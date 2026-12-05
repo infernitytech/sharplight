@@ -20,10 +20,10 @@ namespace Sharplight.Graph.Optimization;
 /// <c>Where(cond, fill, 0)</c>;</item>
 /// <item>at batch 1, a constant causal mask (0 on and below the diagonal, removed above it; what a Range / Less / Where mask folds to)
 /// becomes the op's <c>causal</c> form without a mask operand;</item>
-/// <item>at batch 1, a constant per-head bias [1, H, S, S] that depends only on the key − query distance (T5's relative position bias,
+/// <item>for self-attention at any batch, a constant per-head bias [1, H, S, S] that depends only on the key − query distance (T5's relative position bias,
 /// which the exporter folds to a tensor; also summed with a mask) becomes the op's <c>position_bias</c> / <c>position_bias_range</c>
 /// (<see cref="AttentionScoreTerms.DistanceBias"/>);</item>
-/// <item>at batch 1, DeBERTa's disentangled terms, c2p <c>GatherElements(Q · Krᵀ, index) / c</c> and p2c
+/// <item>for self-attention at any batch, DeBERTa's disentangled terms, c2p <c>GatherElements(Q · Krᵀ, index) / c</c> and p2c
 /// <c>GatherElements(K · Qrᵀ, index)ᵀ / c</c> with a constant index by distance, become the op's <see cref="DisentangledAttention"/> bias;
 /// the probabilities zeroed after the softmax where the fill applies (XSoftmax) become the output zeroed for rows without a visible key.</item>
 /// </list>
@@ -402,9 +402,9 @@ internal sealed class AttentionFusion : IGraphPass
     /// <summary>
     /// Bidirectional attention of q [B, Hq, S, D] over k [B, Hkv, T, D] / v [B, Hkv, T, Dv] with the score terms <paramref name="bias"/> as one
     /// Attention node (the batched form for B ≠ 1). The masks (broadcastable to [B, Hq, S, T]) and the fill become the mask operand, except at
-    /// batch 1 a constant causal mask (the op's causal form) and a constant per-head distance bias (<c>position_bias</c>,
-    /// <see cref="AttentionScoreTerms.DistanceBias"/>); the disentangled terms become the <see cref="DisentangledAttention"/> bias (batch 1,
-    /// self-attention). Returns the output as [B, S, Hq, Dv] (<c>Unpermuted</c>) and [B, Hq, S, Dv] (<c>Permuted</c>, a view), or null when the
+    /// batch 1 a constant causal mask (the op's causal form) and, for self-attention at any batch, a constant per-head distance bias
+    /// (<c>position_bias</c>, <see cref="AttentionScoreTerms.DistanceBias"/>; the batched form measures it within each sequence); the
+    /// disentangled terms become the <see cref="DisentangledAttention"/> bias (self-attention, [B·S, H, 2W] rows at batch B). Returns the output as [B, S, Hq, Dv] (<c>Unpermuted</c>) and [B, Hq, S, Dv] (<c>Permuted</c>, a view), or null when the
     /// shapes or the terms do not fit the fused op.
     /// </summary>
     private static (Value Unpermuted, Value Permuted)? Fused(NodeEmitter e, GraphRewriter rewriter, Value q4, Value k4, Value v4, float scale, ScoreBias bias)
@@ -429,12 +429,14 @@ internal sealed class AttentionFusion : IGraphPass
             return null;
         }
 
-        bool single = batch == Dim.Of(1) && s == t;
+        // Self-attention (as many keys as queries per sequence): distance biases measure within each sequence, also in the batched form.
+        bool self = s == t;
+        bool single = batch == Dim.Of(1) && self;
         var masks = new List<Value>();
         (float[] Table, int Range)? distance = null;
         foreach (var term in bias.Masks)
         {
-            if (distance is null && single && AttentionScoreTerms.DistanceBias(term, heads, s) is { } table)
+            if (distance is null && self && AttentionScoreTerms.DistanceBias(term, heads, s) is { } table)
             {
                 distance = table;
             }
@@ -478,7 +480,7 @@ internal sealed class AttentionFusion : IGraphPass
 
         if (bias.C2p is not null || bias.P2c is not null)
         {
-            if (!single || causal || distance is not null || heads != kvHeads || DisentangledBias(e, bias.C2p, bias.P2c, heads, s) is not var (relative, index))
+            if (!self || causal || distance is not null || heads != kvHeads || DisentangledBias(e, bias.C2p, bias.P2c, batch, heads, s) is not var (relative, index))
             {
                 return null;
             }
@@ -506,12 +508,12 @@ internal sealed class AttentionFusion : IGraphPass
     }
 
     /// <summary>
-    /// The disentangled bias [rows, heads, 2W] of the fused op from the c2p and p2c terms (a missing one contributes zeros) and its column table
-    /// (distances −(rows − 1)..rows − 1); null when the terms disagree on the width or the columns or their products are not [heads, rows, W]
-    /// (batch 1).
+    /// The disentangled bias [batch · rows, heads, 2W] of the fused op from the c2p and p2c terms (a missing one contributes zeros) and its column
+    /// table (distances −(rows − 1)..rows − 1); null when the terms disagree on the width or the columns or their products are not
+    /// [batch · heads, rows, W] (leading axes in batch-major order, as DeBERTa's [B·H, S, W] or [B, H, S, W]).
     /// </summary>
     private static (Value Bias, long[] Index)? DisentangledBias(NodeEmitter e, AttentionScoreTerms.Gathered? c2p, AttentionScoreTerms.Gathered? p2c,
-        long heads, long rows)
+        Dim batch, long heads, long rows)
     {
         if (c2p is not null && p2c is not null && (c2p.Width != p2c.Width || !c2p.Columns.AsSpan().SequenceEqual(p2c.Columns)))
         {
@@ -527,15 +529,19 @@ internal sealed class AttentionFusion : IGraphPass
             }
 
             var product = g.Product.Output;
-            if (!GraphFacts.IsFullyStatic(product.Shape) || product.Shape.Elements() != heads * rows * g.Width
+            var leading = product.Shape.Dims.SkipLast(2).Aggregate(Dim.Of(1), (x, y) => x * y);
+            if (product.Shape[-1] != Dim.Of(g.Width) || product.Shape[-2] != Dim.Of(rows)
+                || (GraphFacts.IsFullyStatic(product.Shape) && !batch.IsSymbolic ? leading.Fixed != batch.Fixed * heads : leading != batch * Dim.Of(heads))
                 || (g.ScaleNode is { } sn && sn.Inputs.Any(i => i.Rank > 3)))
             {
                 fits = false;
                 return null;
             }
 
-            // [.., heads, rows, W] → [rows, heads, W], then the term's own scale.
-            var r = e.Permute(e.ReshapeOuter(product, Dim.Of(heads), rows, g.Width), [1, 0, 2]);
+            // [.., heads, rows, W] → [batch · rows, heads, W] (batch 1: [rows, heads, W]), then the term's own scale.
+            var r = batch == Dim.Of(1)
+                ? e.Permute(e.ReshapeOuter(product, Dim.Of(heads), rows, g.Width), [1, 0, 2])
+                : e.ReshapeOuter(e.Permute(e.ReshapeOuter(product, batch, heads, rows, g.Width), [0, 2, 1, 3]), batch * Dim.Of(rows), heads, g.Width);
             if (g.ScaleNode is { } scaleNode)
             {
                 bool first = PatternValues.Scalar(scaleNode.Inputs[0]) is null;
@@ -582,7 +588,8 @@ internal sealed class AttentionFusion : IGraphPass
 
     /// <summary>
     /// The mask operand of the fused attention for an additive mask broadcast to scores [B, H, S, T]: a key bias [B·T] when the mask only
-    /// varies by batch entry and key, or the [S, T] mask at batch 1; null when the mask has another shape.
+    /// varies by batch entry and key, the [S, T] mask at batch 1, or a per-sequence mask [B, 1, S, T] as the batched form's [B·S, T] (each
+    /// row the keys of its own sequence, <see cref="BatchedAttention.HasSequenceMask"/>); null when the mask has another shape.
     /// </summary>
     private static Value? MaskOperand(NodeEmitter e, Value mask, Dim batch, long s, long t)
     {
@@ -603,7 +610,24 @@ internal sealed class AttentionFusion : IGraphPass
             return e.ReshapeOuter(mask, batch * Dim.Of(t));
         }
 
-        return dims[2] == Dim.Of(s) && dims[0] == Dim.Of(1) && batch == Dim.Of(1) ? e.ReshapeOuter(mask, Dim.Of(s), t) : null;
+        if (dims[2] != Dim.Of(s))
+        {
+            return null;
+        }
+
+        if (dims[0] == batch)
+        {
+            return e.ReshapeOuter(mask, batch * Dim.Of(s), t);
+        }
+
+        // One [S, T] mask for every sequence of a fixed batch: repeated per sequence (a constant folds).
+        if (dims[0] != Dim.Of(1) || batch.IsSymbolic)
+        {
+            return null;
+        }
+
+        var repeated = e.Insert(StandardOps.Expand, Attributes.From(("shape", new[] { batch.Fixed, s, t })), e.ReshapeOuter(mask, Dim.Of(1), s, t));
+        return e.ReshapeOuter(repeated, batch * Dim.Of(s), t);
     }
 
     /// <summary>

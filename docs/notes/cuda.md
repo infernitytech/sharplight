@@ -337,9 +337,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   fallback (Mistral Small 4 119B Q4_K_M: first decoder 53 GPU groups, later ones 52, logits differ). Unmeasured: events, page-locked
   staging mappings (~8 MiB stayed on that model). Debugging a "first run differs" report: compare `Plan.Describe()` of the decoders first.
 
+- Memory-bound passes of long prompt steps (#1554, docs/benchmarks/1554.md): from ~1,000 rows a hidden-4096 f32 plane (16 MB per 1,024 rows)
+  stops staying in the 96 MB L2 of the RTX 5090 between launches, so a pass reading a GEMM's f32 output also pays for the write-back of
+  that output's dirty lines. The norm, `quantize_fp4` and `rope_qkv` at 8,192 rows run at ~1.7-1.9 TB/s counting that, i.e. at the DRAM
+  ceiling: they only get faster by moving fewer bytes (fold a pass into the producer's store, keep values in registers instead of reading
+  twice, 16-bit planes: #1483 / #1572 / #1571). No performance counters in the 9031898e6dc8 container (`ncu`: ERR_NVGPUCTRPERM).
 - Residual add in the GEMM's store (#1149, docs/benchmarks/1149.md, `GraphLowerer.ResidualGemm.cs`): a `fused[Add]+RmsNorm` whose Add sums a
   weight matmul's product (read nowhere else) and the f32 residual stream takes the matmul as its `MatMulHead` (`FoldResidualMatMuls`, after
-  `FoldMatMulEpilogues`; f16 / bf16 weights with `native_gemm_f16`, block-scaled E4M3 with `native_gemm_fp8`). `LowerMatMul(..., residualNorm: true)`
+  `FoldMatMulEpilogues`; f16 / bf16 weights with `native_gemm_f16`, block-scaled E4M3 with `native_gemm_fp8`, NVFP4 with the FP4 GEMM: `F4_RES`
+  of `gemm_fp4_native.cu` from `Fp4ResidualMinRows` = 768 rows, #1554 — below that the planes stay in L2 and the GEMM's residual read costs more). `LowerMatMul(..., residualNorm: true)`
   gives the Add only to the prompt GEMMs (`H_RES` of `gemm_f16_native.cu` from `LibraryGemmMinRows`, `F8N_RES` of the FP8 prompt tiles
   above 64 rows incl. `gemm_fp8_tma.cu` and stream-K; not the decode forms nor the generic skinny / split-K epilogues: at decode sizes the
   residual read cost the GEMM 2-3 µs and the norm saved nothing) and returns the steps none applied it; the norm stays **one** launch with a stored form (`RowNormStoredForm`: reads the Add's output, loads neither operand, skips its

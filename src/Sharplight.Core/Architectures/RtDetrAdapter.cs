@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sharplight.Graph;
@@ -186,7 +185,7 @@ internal sealed class RtDetrAdapter : IModelAdapter
             var b = _b;
             int n = shape.H * shape.W;
             var x = b.Contiguous(b.Permute(b.Reshape(map, _e, n), 1, 0));
-            var pos = b.Constant("aifi_position", DataType.F32, new Shape(n, _e), Bytes(Position(shape.H, shape.W, _e)));
+            var pos = b.Constant("aifi_position", new Shape(n, _e), Position(shape.H, shape.W, _e));
             int layers = _src.Arch("aifi.layer_count", 1);
             string act = _src.Arch("aifi.mlp.activation", "gelu");
             for (int l = 0; l < layers; l++)
@@ -205,10 +204,10 @@ internal sealed class RtDetrAdapter : IModelAdapter
         {
             var b = _b;
             var (anchors, valid) = Anchors(shapes);
-            var memory = b.Mul(source, b.Constant("valid_mask", DataType.F32, new Shape(total, 1), Bytes(valid)));
+            var memory = b.Mul(source, b.Constant("valid_mask", new Shape(total, 1), valid));
             var outputMemory = LayerNorm(b.Linear(memory, "enc_output.linear.weight", "enc_output.linear.bias"), "enc_output.norm");
             var scores = b.Linear(outputMemory, "enc_score_head.weight", "enc_score_head.bias");
-            var coordinates = b.Add(Mlp(outputMemory, "enc_box_head.", 3), b.Constant("anchors", DataType.F32, new Shape(total, 4), Bytes(anchors)));
+            var coordinates = b.Add(Mlp(outputMemory, "enc_box_head.", 3), b.Constant("anchors", new Shape(total, 4), anchors));
             int queries = _src.Arch<int>("query_count");
             var best = b.Reshape(b.Emit1("ReduceMax", [scores]), total);
             var top = b.Emit("TopK", [best], Attributes.From(("k", (long)queries)));
@@ -307,7 +306,7 @@ internal sealed class RtDetrAdapter : IModelAdapter
             return x;
         }
 
-        protected Value LayerNorm(Value x, string name) => TowerBlocks.LayerNorm(_b, x, name, _eps);
+        protected Value LayerNorm(Value x, string name) => _b.LayerNormModule(x, name, _eps);
 
         // [sin(h) | cos(h) | sin(w) | cos(w)] with geometric frequencies, row-major over the grid.
         protected static float[] Position(int height, int width, int channels)
@@ -356,6 +355,5 @@ internal sealed class RtDetrAdapter : IModelAdapter
             return ([.. anchors], [.. valid]);
         }
 
-        protected static byte[] Bytes(float[] values) => MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
     }
 }

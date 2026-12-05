@@ -106,6 +106,41 @@ public sealed class PackedSequenceTests
             what: $"H={H} D={D} T={T} perRow={perRow}");
     }
 
+    /// <summary>
+    /// The disentangled bias in the batched form (#1569: DeBERTa exports at batch B, bias rows [B·R, H, 2W]) beside a per-sequence mask
+    /// [B·R, R] or a key mask [B·R]: few rows on the per-(head, query) kernel, more on the flash kernels (<c>fe</c> / <c>fa</c>, grid z the sequences).
+    /// </summary>
+    [Theory]
+    [InlineData(4, 64, 3, 7, true)]
+    [InlineData(12, 64, 2, 150, true)]
+    [InlineData(12, 64, 4, 70, false)]
+    public void BatchedAttentionDisentangled(int H, int D, int batch, int R, bool perRow)
+    {
+        int W = 24;
+        int T = batch * R;
+        long[] index = [.. Enumerable.Range(-(R - 1), 2 * R - 1).Select(d => (long)Math.Clamp(d + W / 2, 0, W - 1))];
+        var tg = new TG();
+        var q = tg.InF("q", T, H, D);
+        var k = tg.InF("k", T, H, D);
+        var v = tg.InF("v", T, H, D);
+        var mask = perRow ? tg.InF("mask", T, R) : tg.InF("mask", T);
+        var bias = tg.InF("bias", T, H, 2 * W);
+        var attrs = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", false), (DisentangledAttention.IndexAttribute, index),
+            (BatchedAttention.RowsAttribute, (long)R), (BatchedAttention.KeysAttribute, (long)R));
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, mask, bias], attrs));
+        int maskElements = perRow ? T * R : T;
+        var maskValues = Rnd.F(maskElements, 5);
+        for (int i = 0; i < maskElements; i++)
+        {
+            maskValues[i] = maskValues[i] < -0.5f ? -1e9f : maskValues[i];   // about a quarter of the keys removed
+        }
+
+        var step = new Step(T, 0, (q, Rnd.F(T * H * D, 1)), (k, Rnd.F(T * H * D, 2)), (v, Rnd.F(T * H * D, 3)), (mask, maskValues),
+            (bias, Rnd.F(T * H * 2 * W, 4)));
+        Diff.Check("Attention.batched.disentangled", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 512,
+            what: $"H={H} D={D} B={batch} R={R} perRow={perRow}");
+    }
+
     private static void CheckDisentangled(int Hq, int Hkv, int D, int[] lengths, bool f16Products)
     {
         int T = lengths.Sum();

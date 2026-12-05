@@ -9,7 +9,10 @@ namespace Sharplight.Cpu.Tests;
 /// </summary>
 public class BatchedAttentionTests
 {
-    /// <summary>mask: 0 none, 1 one bias per key row, 2 a [rows, keys] mask per query (batch 1).</summary>
+    /// <summary>
+    /// mask: 0 none, 1 one bias per key row, 2 a [rows, keys] mask per query (batch 1), 3 a [batch · rows, keys] mask per query of its own
+    /// sequence's keys (#1569). Value width 8 runs the tiled kernel, 12 the general one.
+    /// </summary>
     [Theory]
     [InlineData(1, 1, 1, 4, 0)]
     [InlineData(3, 7, 7, 4, 0)]
@@ -20,10 +23,14 @@ public class BatchedAttentionTests
     [InlineData(5, 1, 6, 2, 1)]
     [InlineData(1, 40, 33, 2, 2)]
     [InlineData(1, 2, 5, 2, 2)]
-    public void MatchesPerSequenceReference(int batch, int rows, int keys, int heads, int mask)
+    [InlineData(3, 7, 7, 4, 3)]
+    [InlineData(2, 37, 37, 3, 3)]
+    [InlineData(4, 20, 9, 2, 3)]
+    [InlineData(2, 37, 37, 3, 3, 12)]
+    [InlineData(3, 2, 5, 2, 3, 12)]
+    public void MatchesPerSequenceReference(int batch, int rows, int keys, int heads, int mask, int Dv = 8)
     {
         const int D = 16;
-        const int Dv = 8;
         float scale = 0.3f;
         int t = batch * rows;
         int s = batch * keys;
@@ -34,6 +41,7 @@ public class BatchedAttentionTests
         {
             1 => [.. Enumerable.Range(0, s).Select(j => j % 4 == 3 ? -10000f : 0.2f * (j % 3))],
             2 => [.. Enumerable.Range(0, rows * keys).Select(i => 0.1f * (i % 5) - (i % 7 == 0 ? 50f : 0f))],
+            3 => [.. Enumerable.Range(0, t * keys).Select(i => 0.1f * (i % 5) - (i % 7 == 0 ? 50f : 0f))],
             _ => null,
         };
         var tg = new TestGraph();
@@ -44,7 +52,12 @@ public class BatchedAttentionTests
         Value? mi = null;
         if (maskData is not null)
         {
-            mi = mask == 1 ? tg.InF("mask", Dim.Of(s)) : tg.InF("mask", Dim.Of(rows), Dim.Of(keys));
+            mi = mask switch
+            {
+                1 => tg.InF("mask", Dim.Of(s)),
+                2 => tg.InF("mask", Dim.Of(rows), Dim.Of(keys)),
+                _ => tg.InF("mask", TestGraph.T, Dim.Of(keys)),
+            };
             operands = [.. operands, mi];
         }
 
@@ -69,6 +82,7 @@ public class BatchedAttentionTests
             {
                 1 => [.. Enumerable.Range(0, rows * keys).Select(i => maskData![b * keys + i % keys])],
                 2 => maskData,
+                3 => Slice(maskData!, b * rows, rows, keys),
                 _ => null,
             };
             expected.AddRange(Ref.Attention(Slice(q, b * rows, rows, heads * D), rows, heads, D, Slice(k, b * keys, keys, heads * D),

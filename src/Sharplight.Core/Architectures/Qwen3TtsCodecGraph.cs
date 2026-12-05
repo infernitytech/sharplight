@@ -12,7 +12,6 @@ namespace Sharplight.Architectures;
 /// </summary>
 internal static class Qwen3TtsCodecGraph
 {
-    private const float SnakeEpsilon = 1e-9f;
 
     /// <summary>Builds the decoder graph: the codes of the codebooks (each masked in or out) to <c>audio</c> [T · samples per frame, 1].</summary>
     /// <param name="p">The decoder hyper-parameters.</param>
@@ -107,7 +106,7 @@ internal static class Qwen3TtsCodecGraph
     {
         var h = b.Emit1("Conv1d", [x, b.Weight(name + ".dwconv.weight"), b.Weight(name + ".dwconv.bias")],
             Attributes.From(("stride", 1L), ("dilation", 1L), ("pad_left", 6L), ("pad_right", 0L), ("groups", (long)p.Latent)));
-        h = TowerBlocks.LayerNorm(b, h, name + ".norm", 1e-6f);
+        h = b.LayerNormModule(h, name + ".norm", 1e-6f);
         h = b.Add(b.MatMul(h, b.Weight(name + ".pwconv1.weight")), b.Weight(name + ".pwconv1.bias"));
         h = b.Add(b.MatMul(b.Unary("Gelu", h), b.Weight(name + ".pwconv2.weight")), b.Weight(name + ".pwconv2.bias"));
         return b.Add(x, b.Mul(h, b.Weight(name + ".gamma")));
@@ -116,19 +115,13 @@ internal static class Qwen3TtsCodecGraph
     // SnakeBeta: x + sin²(x · e^alpha) / (e^beta + 1e-9), with alpha and beta stored as logarithms, or already as e^alpha (.alpha_exp) and 1 / (e^beta + 1e-9)
     // (.beta_inverse), as llama.cpp's converter folds them.
     private static Value Snake(GraphBuilder b, Func<string, WeightInfo?> weights, Value x, string name)
-    {
-        bool folded = weights(name + ".alpha_exp") is not null;
-        var alpha = folded ? b.Weight(name + ".alpha_exp") : b.Unary("Exp", b.Weight(name + ".alpha"));
-        var inverse = folded ? b.Weight(name + ".beta_inverse") : b.Unary("Recip", b.Scale(b.Unary("Exp", b.Weight(name + ".beta")), 1f, SnakeEpsilon));
-        return b.Add(x, b.Mul(inverse, b.Unary("Square", b.Unary("Sin", b.Mul(alpha, x)))));
-    }
+        => weights(name + ".alpha_exp") is not null
+            ? SnakeActivation.ApplyBeta(b, x, b.Weight(name + ".alpha_exp"), b.Weight(name + ".beta_inverse"))
+            : SnakeActivation.ApplyBeta(b, x, name);
 
     private static Value Pointwise(GraphBuilder b, Value x, string weight) => b.Emit1("Conv1d", [x, b.Weight(weight)]);
 
     // The causal convolution with zero padding on the left ((kernel - 1) · dilation); stride 1.
     private static Value Conv(GraphBuilder b, Value x, string name, int kernel, long dilation = 1)
-    {
-        long total = (kernel - 1) * dilation;
-        return b.Emit1("Conv1d", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("stride", 1L), ("dilation", dilation), ("pad_left", total), ("pad_right", 0L)));
-    }
+        => b.Conv1dModule(x, name, (kernel - 1) * dilation, 0, dilation: dilation);
 }

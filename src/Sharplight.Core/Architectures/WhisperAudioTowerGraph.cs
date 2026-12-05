@@ -58,12 +58,12 @@ internal static class WhisperAudioTowerGraph
         }
 
         x = AudioTowerLayers.Build(b, x, p, spans: null);
-        x = TowerBlocks.LayerNorm(b, x, P + "output_norm", p.Eps);
+        x = b.LayerNormModule(x, P + "output_norm", p.Eps);
         long rows = x.Shape[0].Fixed;
         x = b.Reshape(x, rows / p.Downsample, (long)p.Hidden * p.Downsample);
-        x = AudioTowerLayers.Linear(b, x, P + "projector.1", "audio.projector1");
+        x = b.LinearModule(x, P + "projector.1", "audio.projector1");
         x = TowerBlocks.Activation(b, x, p.Activation);
-        x = AudioTowerLayers.Linear(b, x, P + "projector.2", ChunkedAudioTowerGraph.EmbeddingsOutput);
+        x = b.LinearModule(x, P + "projector.2", ChunkedAudioTowerGraph.EmbeddingsOutput);
         b.Output(ChunkedAudioTowerGraph.EmbeddingsOutput, x);
         return b.Build();
     }

@@ -51,21 +51,21 @@ internal static class StableAudioGraph
         {
             using var _ = b.Group($"dit.layers.{il}");
             string n = $"dit.layers.{il}.";
-            var h = Norm(b, x, n + "attention_norm", p.NormEps);
+            var h = b.LayerNormModule(x, n + "attention_norm", p.NormEps);
             var q = b.Emit1("Rope", [Heads(b, h, n + "attention.q.weight", p.Heads, p.HeadDim), positions], rope);
             var k = b.Emit1("Rope", [Heads(b, h, n + "attention.k.weight", p.Heads, p.HeadDim), positions], rope);
             var v = Heads(b, h, n + "attention.v.weight", p.Heads, p.HeadDim);
             var attended = b.Emit1("Attention", [q, k, v], attention);
             x = b.Add(x, b.MatMul(b.Reshape(attended, 0, p.Heads * p.HeadDim), b.Weight(n + "attention.o.weight")));
 
-            h = Norm(b, x, n + "cross_attention_norm", p.NormEps);
+            h = b.LayerNormModule(x, n + "cross_attention_norm", p.NormEps);
             q = Heads(b, h, n + "cross_attention.q.weight", p.Heads, p.HeadDim);
             k = Heads(b, context, n + "cross_attention.k.weight", p.KvHeads, p.HeadDim);
             v = Heads(b, context, n + "cross_attention.v.weight", p.KvHeads, p.HeadDim);
             attended = b.Emit1("Attention", [q, k, v], attention);
             x = b.Add(x, b.MatMul(b.Reshape(attended, 0, p.Heads * p.HeadDim), b.Weight(n + "cross_attention.o.weight")));
 
-            h = Norm(b, x, n + "mlp_norm", p.NormEps);
+            h = b.LayerNormModule(x, n + "mlp_norm", p.NormEps);
             var up = b.Linear(h, n + "mlp.up.weight", n + "mlp.up.bias");
             long inner = b.Weight(n + "mlp.down.weight").Shape[1].Fixed;
             var gated = b.Mul(b.Slice(up, 1, 0, inner), b.Silu(b.Slice(up, 1, inner, inner)));
@@ -113,9 +113,6 @@ internal static class StableAudioGraph
     // Two bias-free linear layers with SiLU between (the conditioning projections).
     private static Value Mlp2(GraphBuilder b, Value x, string n)
         => b.MatMul(b.Silu(b.MatMul(x, b.Weight(n + "linear_1.weight"))), b.Weight(n + "linear_2.weight"));
-
-    private static Value Norm(GraphBuilder b, Value x, string n, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(n + ".weight"), b.Weight(n + ".bias")], Attributes.From(("eps", eps)));
 
     private static Value Heads(GraphBuilder b, Value x, string weight, int heads, int headDim) => b.Reshape(b.MatMul(x, b.Weight(weight)), 0, heads, headDim);
 }

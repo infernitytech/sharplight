@@ -1,0 +1,1 @@
+[N=8192] prefill 8192 tok: best 225 ms = 36420.6 tok/s | decode: best 236.29, median 234.66, mean 233.79 tok/s | GPU ms/step: best 4.09, median 4.10, wall best 4.23 | prefill median of 5: 228.6 ms = 35833.3 tok/s | per run: prefill 35900.6 ± 368.4 tok/s of 5, decode 233.79 ± 0.00 tok/s of 1 (233.79)

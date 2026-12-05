@@ -528,7 +528,7 @@ internal static class VisionTowerGraph
 
         var values = Norm(b, p, Linear(b, x, w + "kv_proj.weight"), w + "kv_norm");
         var pos = b.Emit1("Cast", [positions], Attributes.From(("type", DataType.F32.Name)));
-        var cw = b.Constant("resampler_omega", DataType.F32, new Shape(1, f), Bytes(omega));
+        var cw = b.Constant("resampler_omega", new Shape(1, f), omega);
         var col = b.Mul(b.Slice(pos, 1, 1, 1), cw);
         var row = b.Mul(b.Slice(pos, 1, 0, 1), cw);
         var sincos = b.Concat(1, b.Unary("Sin", col), b.Unary("Cos", col), b.Unary("Sin", row), b.Unary("Cos", row));
@@ -632,8 +632,8 @@ internal static class VisionTowerGraph
             signs[i] = (interleaved ? i % 2 == 0 : split ? i % (D / 2) < F : i < D / 2) ? -1f : 1f;
         }
 
-        var cf = b.Constant("rope_freqs", DataType.F32, new Shape(1, F), Bytes(freqs));
-        var cs = b.Constant("rope_signs", DataType.F32, new Shape(1, 1, D), Bytes(signs));
+        var cf = b.Constant("rope_freqs", new Shape(1, F), freqs);
+        var cs = b.Constant("rope_signs", new Shape(1, 1, D), signs);
 
         var pos = b.Emit1("Cast", [positions], Attributes.From(("type", DataType.F32.Name)));
         if (p.ClassToken && trunkOrder is not null)
@@ -661,7 +661,7 @@ internal static class VisionTowerGraph
         }
         else if (interleaved)
         {
-            var col = b.Mul(b.Slice(pos, 1, 1, 1), b.Constant("rope_freqs_odd", DataType.F32, new Shape(1, F), Bytes(oddFreqs)));
+            var col = b.Mul(b.Slice(pos, 1, 1, 1), b.Constant("rope_freqs_odd", new Shape(1, F), oddFreqs));
             var pairs = b.Reshape(b.Concat(1, row, col), 0, 2 * F, 1);
             angle = b.Reshape(b.Concat(2, pairs, pairs), 0, 1, D);
         }
@@ -699,12 +699,5 @@ internal static class VisionTowerGraph
         }
 
         return b.Add(b.Mul(x, cos), b.Mul(swapped, sinSigned));
-    }
-
-    private static byte[] Bytes(float[] v)
-    {
-        var r = new byte[v.Length * 4];
-        Buffer.BlockCopy(v, 0, r, 0, r.Length);
-        return r;
     }
 }

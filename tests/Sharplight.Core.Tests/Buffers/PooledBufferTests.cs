@@ -122,7 +122,10 @@ public sealed class PooledBufferTests
     /// <summary>
     /// Allocation check of the hottest path of this template area (#1505): a spoken answer encoded to WAV for the HTTP response. One second of
     /// 24 kHz mono is a 48 KB file; in steady state the pooled encode allocates only the owner object, where the array result allocated the
-    /// file (plus, before #1505, a growing MemoryStream and a copy of the sample data).
+    /// file (plus, before #1505, a growing MemoryStream and a copy of the sample data). Each call is measured on its own and the median is checked
+    /// (#1573, as #1551 did for the vision preprocessing check): the pool is <see cref="System.Buffers.ArrayPool{T}.Shared"/>, which drops its
+    /// cached arrays on a gen-2 GC under memory pressure (a loaded machine running the full suite), so one call in a run may legitimately
+    /// reallocate — averaged over 20 calls that read as a few hundred bytes per call.
     /// </summary>
     [Fact]
     public void Pooled_wav_encoding_allocates_only_the_owner()
@@ -134,24 +137,34 @@ public sealed class PooledBufferTests
             encoder.Encode(audio).Dispose();
         }
 
-        const int Runs = 20;
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        const int Runs = 21;
+        var pooled = new long[Runs];
+        var copied = new long[Runs];
         for (int i = 0; i < Runs; i++)
         {
-            using var encoded = encoder.Encode(audio);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            encoder.Encode(audio).Dispose();
+            pooled[i] = GC.GetAllocatedBytesForCurrentThread() - before;
         }
 
-        long pooled = (GC.GetAllocatedBytesForCurrentThread() - before) / Runs;
-        before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < Runs; i++)
         {
-            using var encoded = encoder.Encode(audio);
-            _ = encoded.ToArray();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            using (var encoded = encoder.Encode(audio))
+            {
+                _ = encoded.ToArray();
+            }
+
+            copied[i] = GC.GetAllocatedBytesForCurrentThread() - before;
         }
 
-        long copied = (GC.GetAllocatedBytesForCurrentThread() - before) / Runs;
-        TestContext.Current.SendDiagnosticMessage($"WAV encode of 1 s at 24 kHz: pooled {pooled} B / call, array result {copied} B / call");
-        Assert.True(pooled < 256, $"pooled encode allocated {pooled} B per call");
-        Assert.True(copied >= 48_000, $"array result allocated {copied} B per call");
+        Array.Sort(pooled);
+        Array.Sort(copied);
+        long pooledMedian = pooled[Runs / 2];
+        long copiedMedian = copied[Runs / 2];
+        TestContext.Current.SendDiagnosticMessage(
+            $"WAV encode of 1 s at 24 kHz: pooled median {pooledMedian} B / call (min {pooled[0]}, max {pooled[^1]}), array result {copiedMedian} B / call");
+        Assert.True(pooledMedian < 256, $"pooled encode allocated {pooledMedian} B per call (median of {Runs}; per call: {string.Join(", ", pooled)})");
+        Assert.True(copiedMedian >= 48_000, $"array result allocated {copiedMedian} B per call");
     }
 }

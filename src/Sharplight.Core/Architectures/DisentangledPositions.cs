@@ -203,7 +203,7 @@ internal sealed class DisentangledPositions
                     result[((o / _headDim) * rows + r) * _headDim + o % _headDim] = (float)sum;
                 }
             });
-            return Bytes(result);
+            return WeightValues.ToBytes(result);
         });
     }
 
@@ -244,12 +244,5 @@ internal sealed class DisentangledPositions
         }
 
         return e;
-    }
-
-    private static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * sizeof(float)];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 }

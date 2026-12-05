@@ -9,7 +9,8 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The residual add of a fused <c>[Add]+RmsNorm</c> in the producing GEMM's store (#1149, <c>SHARPLIGHT_RESIDUAL_GEMM</c>): two transformer-style
 /// sublayers (a projection added to the residual stream, then the row norm a second projection reads; its product added again and normalized)
-/// over bf16, f16 and block-scaled E4M3 weights (the prompt GEMMs add the residual from 65 rows, smaller steps keep the norm's add). Checked
+/// over bf16, f16, block-scaled E4M3 and NVFP4 weights (the prompt GEMMs add the residual from 65 rows, smaller steps keep the norm's add;
+/// NVFP4: the FP4 GEMM's <c>F4_RES</c> from 768 rows, #1554, so its cases take the long-K steps). Checked
 /// against the CPU at step sizes every GEMM form serves (matvec, skinny GEMM, split-K, the decode and prompt tiles; a K for which the prompt
 /// tiles run stream-K) and, in child runs with the switch on and off, bit for bit: the
 /// GEMM's store computes the same f32 add the norm's launch did. On devices without the hand-written GEMMs (not CUDA) nothing changes.
@@ -66,6 +67,28 @@ public sealed class ResidualGemmTests
         }
     }
 
+    /// <summary>
+    /// Each step's outputs against the CPU's within the FP4 activations' error, which single outputs of random activations do not keep to a
+    /// fraction of the largest output (up to ~8 %, with the switch on and off alike): the step's relative L2 error (0.104-0.106 on CUDA). The switch's exactness is
+    /// <see cref="SwitchChangesNoBit"/>'s.
+    /// </summary>
+    private static void AssertCloseFp4(IReadOnlyList<float[]> got, IReadOnlyList<float[]> want, string what)
+    {
+        for (int s = 0; s < want.Count; s++)
+        {
+            double error = 0, norm = 0;
+            for (int i = 0; i < want[s].Length; i++)
+            {
+                double d = got[s][i] - want[s][i];
+                error += d * d;
+                norm += (double)want[s][i] * want[s][i];
+            }
+
+            double relative = Math.Sqrt(error / Math.Max(norm, 1e-30));
+            Assert.True(relative <= 0.15, $"{what} step {s}: relative L2 error {relative}");
+        }
+    }
+
     /// <summary>The steps against the CPU; a child run also writes the outputs to a file.</summary>
     [Theory]
     [InlineData("bf16", 1024)]
@@ -73,6 +96,8 @@ public sealed class ResidualGemmTests
     [InlineData("f8e4m3_b128", 1024)]
     [InlineData("bf16", 4096)]
     [InlineData("f8e4m3_b128", 4096)]
+    [InlineData("nvfp4_gs", 4096)]
+    [InlineData("nvfp4", 4096)]
     public void MatchesCpu(string format, int k)
     {
         Require(format);
@@ -82,7 +107,15 @@ public sealed class ResidualGemmTests
         var graph = tg.B.Build();
         int maxTokens = rows.Max();
         var got = Diff.RunVulkan(graph, steps, maxTokens: maxTokens);
-        AssertClose(got, Diff.RunCpu(graph, steps, maxTokens: maxTokens), $"{format} K {k}");
+        var want = Diff.RunCpu(graph, steps, maxTokens: maxTokens);
+        if (format.StartsWith("nvfp4", StringComparison.Ordinal))
+        {
+            AssertCloseFp4(got, want, $"{format} K {k}");
+        }
+        else
+        {
+            AssertClose(got, want, $"{format} K {k}");
+        }
         if (Environment.GetEnvironmentVariable(OutVariable) is { } path)
         {
             for (int s = 0; s < got.Count; s++)
@@ -140,7 +173,7 @@ public sealed class ResidualGemmTests
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains("Total: 5,", output);
+        Assert.Contains("Total: 7,", output);
         Assert.Contains("Failed: 0,", output);
     }
 }

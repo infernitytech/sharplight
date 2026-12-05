@@ -210,9 +210,9 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
             {
                 using var _ = b.Group("prompt");
                 var prompt = b.Input("prompt", InputRole.Other, DataType.F32, new Shape(1, src.Arch<int>("prompt.count")));
-                var hiddenPart = Linear(b, x, "prompt.linear_1.hidden");
+                var hiddenPart = b.LinearModule(x, "prompt.linear_1.hidden");
                 var promptPart = b.Linear(prompt, "prompt.linear_1.prompt.weight", null);
-                fused = Linear(b, b.Unary("Relu", b.Add(hiddenPart, promptPart)), "prompt.linear_2");
+                fused = b.LinearModule(b.Unary("Relu", b.Add(hiddenPart, promptPart)), "prompt.linear_2");
             }
 
             using (b.Group("output"))
@@ -220,11 +220,11 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
                 b.Output(WellKnown.HiddenOutput, x);
                 if (transducer)
                 {
-                    b.Output(WellKnown.EncoderOutput, Linear(b, fused, "joint.encoder", "encoder_output"));
+                    b.Output(WellKnown.EncoderOutput, b.LinearModule(fused, "joint.encoder", "encoder_output"));
                 }
                 else
                 {
-                    b.Output(WellKnown.LogitsOutput, Linear(b, x, "ctc", "logits"));
+                    b.Output(WellKnown.LogitsOutput, b.LinearModule(x, "ctc", "logits"));
                 }
             }
         }
@@ -252,7 +252,7 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
                 string p = $"decoder.lstm.{l}.";
                 var h = b.Slice(hidden, 0, l, 1);
                 var c = b.Slice(cell, 0, l, 1);
-                var gates = b.Add(Linear(b, x, p + "input"), Linear(b, h, p + "hidden"));
+                var gates = b.Add(b.LinearModule(x, p + "input"), b.LinearModule(h, p + "hidden"));
                 var input = b.Unary("Sigmoid", b.Slice(gates, 1, 0, jointSize));
                 var forget = b.Unary("Sigmoid", b.Slice(gates, 1, jointSize, jointSize));
                 var candidate = b.Unary("Tanh", b.Slice(gates, 1, 2 * jointSize, jointSize));
@@ -264,7 +264,7 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
 
             using (b.Group("output"))
             {
-                b.Output(WellKnown.TransducerPrediction, Linear(b, x, "decoder.projection", "prediction"));
+                b.Output(WellKnown.TransducerPrediction, b.LinearModule(x, "decoder.projection", "prediction"));
                 b.Output(WellKnown.TransducerHiddenState, lstmLayers == 1 ? hiddenOut[0] : b.Concat(0, hiddenOut));
                 b.Output(WellKnown.TransducerCellState, lstmLayers == 1 ? cellOut[0] : b.Concat(0, cellOut));
             }
@@ -292,13 +292,10 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
                     "tanh" => b.Unary("Tanh", joint),
                     var other => throw new NotSupportedException($"{Architecture}: unknown joint.activation '{other}'."),
                 };
-                b.Output(WellKnown.LogitsOutput, Linear(b, joint, "joint.output", "logits"));
+                b.Output(WellKnown.LogitsOutput, b.LinearModule(joint, "joint.output", "logits"));
             }
 
             return b.Build();
         }
-
-        static Value Linear(GraphBuilder b, Value v, string module, string? name = null)
-            => b.Linear(v, module + ".weight", b.HasWeight(module + ".bias") ? module + ".bias" : null, name);
     }
 }
