@@ -73,6 +73,39 @@ public sealed class PackedSequenceTests
     public void AttentionWithinSpansDisentangledF16Products(int Hq, int Hkv, int D, int[] lengths)
         => CheckDisentangled(Hq, Hkv, D, lengths, f16Products: true);
 
+    /// <summary>
+    /// The disentangled bias beside an f32 mask instead of spans (#1550: ONNX DeBERTa exports fused by AttentionFusion, one sequence with an
+    /// [T, T] or a key mask [T]): short sequences on the per-(head, query) kernel, long ones on the flash kernels.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 64, 7, true)]
+    [InlineData(12, 64, 150, true)]
+    [InlineData(12, 64, 150, false)]
+    public void AttentionDisentangledWithMask(int H, int D, int T, bool perRow)
+    {
+        int W = 24;
+        long[] index = [.. Enumerable.Range(-(T - 1), 2 * T - 1).Select(d => (long)Math.Clamp(d + W / 2, 0, W - 1))];
+        var tg = new TG();
+        var q = tg.InF("q", T, H, D);
+        var k = tg.InF("k", T, H, D);
+        var v = tg.InF("v", T, H, D);
+        var mask = perRow ? tg.InF("mask", T, T) : tg.InF("mask", T);
+        var bias = tg.InF("bias", T, H, 2 * W);
+        var attrs = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", false), (DisentangledAttention.IndexAttribute, index));
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, mask, bias], attrs));
+        int maskElements = perRow ? T * T : T;
+        var maskValues = Rnd.F(maskElements, 5);
+        for (int i = 0; i < maskElements; i++)
+        {
+            maskValues[i] = maskValues[i] < -0.5f ? -1e9f : maskValues[i];   // about a quarter of the keys removed
+        }
+
+        var step = new Step(T, 0, (q, Rnd.F(T * H * D, 1)), (k, Rnd.F(T * H * D, 2)), (v, Rnd.F(T * H * D, 3)), (mask, maskValues),
+            (bias, Rnd.F(T * H * 2 * W, 4)));
+        Diff.Check("Attention.mask.disentangled", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 512,
+            what: $"H={H} D={D} T={T} perRow={perRow}");
+    }
+
     private static void CheckDisentangled(int Hq, int Hkv, int D, int[] lengths, bool f16Products)
     {
         int T = lengths.Sum();
