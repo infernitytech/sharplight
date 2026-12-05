@@ -56,6 +56,10 @@ using namespace linalg;
 #ifndef MQ_INTEGER
 #define MQ_INTEGER 0
 #endif
+// MQ_Y_PAIRS: y rows (Y_STRIDE) and y itself are 8-byte aligned, so the pair layout stores two columns at once.
+#ifndef MQ_Y_PAIRS
+#define MQ_Y_PAIRS 0
+#endif
 #ifndef MM_EPI
 #define MM_EPI 0
 #endif
@@ -505,17 +509,39 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
         [ForceUnroll]
         for (int j = 0; j < MQ_FN; j++)
         {
+#if MQ_INTEGER
+            float v[8];
+            [ForceUnroll] for (uint e = 0; e < 8; e++) v[e] = float(iacc[i][j][e]);
+#else
+            float v[8] = acc[i][j];
+#endif
+#if MQ_Y_PAIRS
+            if (PAIR)
+            {
+                // Elements 2u, 2u + 1 are columns c, c + 1 of one row (c even): one 8-byte store.
+                [ForceUnroll]
+                for (uint u = 0; u < 4; u++)
+                {
+                    uint t = t0 + wm + i * 16 + (uint(index[2 * u]) >> 4);
+                    uint n = n0 + wn + j * 16 + (uint(index[2 * u]) & 15);
+                    if (t < p.T && n + 1 < N)
+                    {
+                        *(float2*)(yb + (uint64_t(t) * Y_STRIDE + n)) = float2(MM_STORE(v[2 * u], t, n), MM_STORE(v[2 * u + 1], t, n + 1));
+                    }
+                    else if (t < p.T && n < N)
+                    {
+                        yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(v[2 * u], t, n);
+                    }
+                }
+                continue;
+            }
+#endif
             [ForceUnroll]
             for (uint e = 0; e < 8; e++)
             {
                 uint t = t0 + wm + i * 16 + (uint(index[e]) >> 4);
                 uint n = n0 + wn + j * 16 + (uint(index[e]) & 15);
-#if MQ_INTEGER
-                float v = float(iacc[i][j][e]);
-#else
-                float v = acc[i][j][e];
-#endif
-                if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(v, t, n);
+                if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(v[e], t, n);
             }
         }
     }
@@ -540,8 +566,7 @@ void gemm_mmq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     for (uint e = 0; e < 8; e++)
         pairLane = pairLane && uint(index[e]) == (r0 + 8 * (e >> 2)) * 16 + c0 + (e & 1) + 8 * ((e >> 1) & 1);
     // Uniform over the workgroup: every subgroup sees the same layout.
-    // MQ_INTEGER scales nothing per block: the generic form only stores through `index`.
-    if (!MQ_INTEGER && !MQ_GENERIC_LAYOUT && WaveActiveAllTrue(pairLane))
+    if (!MQ_GENERIC_LAYOUT && (!MQ_INTEGER || MQ_Y_PAIRS) && WaveActiveAllTrue(pairLane))
         mmq_tile<true>(gid, tid, p, index);
     else
         mmq_tile<false>(gid, tid, p, index);

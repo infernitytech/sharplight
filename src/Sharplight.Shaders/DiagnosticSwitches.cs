@@ -2205,6 +2205,9 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool MmqEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_EPILOGUE");
 
+    /// <summary><c>SHARPLIGHT_MMQ_PAIRS=0</c>: the Slang int8 GEMM stores its accumulators one element at a time, not as 8-byte column pairs (#1704).</summary>
+    public static bool MmqStorePairs { get; } = IsNotZero("SHARPLIGHT_MMQ_PAIRS");
+
     /// <summary>Disables the tensor-core expert matmul.</summary>
     public static bool MoeNoCoop { get; } = IsSet("SHARPLIGHT_MOE_NO_COOP");
 
