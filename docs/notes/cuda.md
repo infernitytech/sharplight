@@ -93,6 +93,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   shuffles, stores) — F4_QOUT 591 → 570 µs. FP4 PPL moves ±0.1-0.2 % with tie-breaking alone (the same criterion summed in another order),
   so compare bit-exact replicas when a change should not alter numerics. Wide (1024-thread) decode norms can code FP4 four threads per group
   (`Fp4QuadCoding`, `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS`; opt-in: no decode gain measured).
+- Attention-written FP4 rows (#1276, docs/benchmarks/1276.md): from 65 rows the prompt attention (`attn_prefill_native.cu`'s `FN_F4OUT`,
+  then `fp4_rescale.cu`) writes the o projection's FP4 rows when every reader of the attention output is the FP4 GEMM (found through the
+  `[T, HQ · DV]` reshape: `PrefillCopyCode(..., throughReshapes: true)`). It is a launch of its own (`attention <name> fp4`, the native
+  variants' `FN_F4OUT` forms, extra pointer `ys` last) selected exactly where the f32 launch would pick a native variant and no mixed-step
+  decode launch writes rows (`PlanAttentionFp4`); every other step from 65 rows runs `quantize_fp4` into the same rows (`attention <name> y→fp4`).
+  Codes as `F4_QOUT` (exact scales, rescale), so off for batch-invariant loads; `SHARPLIGHT_ATTN_FP4_MIN_ROWS=0` turns it off. `FN_F4OUT`
+  needs `SL_FAMILY_ARCH` as a *macro* from the lowering: `NvrtcTranslator.FamilySpecific` matches the source text, so a `#define SL_FAMILY_ARCH 1`
+  line inside an `#if` in a kernel shared with non-FP4 GPUs would make every variant family-specific. Epilogue stores: whole groups per lane
+  (quad transpose of the code pieces) instead of 2-byte pieces.
 - NVFP4 batch invariance (#1110, docs/benchmarks/1110.md): dense NVFP4 matmuls run the FP4 GEMM from one row (`NativeFp4TakesAllRows`
   keeps them off the int8 matvec, the dual matvec and the biased single-row matvec), and the dual gate / up's `F4_QOUT` store is off by
   default (its codes differ from `quantize_fp4`'s). Every FP4 GEMM tile, `quantize_fp4` and the norm-written FP4 rows compute a row bit for
