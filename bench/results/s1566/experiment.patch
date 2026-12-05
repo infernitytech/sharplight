@@ -1,5 +1,5 @@
 diff --git a/tests/Sharplight.TextToSpeech.Tests/MiniCpmoTtsTests.cs b/tests/Sharplight.TextToSpeech.Tests/MiniCpmoTtsTests.cs
-index 6559ed3ce..bc476f691 100644
+index 6559ed3ce..baba607b9 100644
 --- a/tests/Sharplight.TextToSpeech.Tests/MiniCpmoTtsTests.cs
 +++ b/tests/Sharplight.TextToSpeech.Tests/MiniCpmoTtsTests.cs
 @@ -286,6 +286,11 @@ public class MiniCpmoTtsTests
@@ -23,7 +23,55 @@ index 6559ed3ce..bc476f691 100644
          using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: streaming);
          var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
          Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(cancellationToken: ct));
-@@ -376,7 +381,7 @@ public class MiniCpmoTtsTests
+@@ -340,6 +345,7 @@ public class MiniCpmoTtsTests
+         }
+ 
+         var allAudio = clock.Elapsed;
++        Console.Error.WriteLine($"[t1566] first audio after {firstAudio.TotalSeconds:F2} s, all audio after {allAudio.TotalSeconds:F2} s");
+         var result = await completion;
+         var textTime = await textDone;
+         string text = result.Choices[0].Text;
+@@ -360,6 +366,39 @@ public class MiniCpmoTtsTests
+         Assert.True(matched >= 0.7 * said.Length, $"whisper heard {matched} of {said.Length} words");
+     }
+ 
++    [Fact]
++    public async Task T1566_engine_memory()
++    {
++        var ct = TestContext.Current.CancellationToken;
++        var slot = TtsModels.Open(true);
++        using var llmModel = TtsModels.Load(slot, Llm);
++        using var llm = new LlmModel(llmModel, leaveOpen: true);
++        static string Footprint()
++        {
++            var psi = new System.Diagnostics.ProcessStartInfo("footprint", $"-p {Environment.ProcessId}") { RedirectStandardOutput = true };
++            using var p = System.Diagnostics.Process.Start(psi)!;
++            string o = p.StandardOutput.ReadToEnd();
++            p.WaitForExit();
++            var line = o.Split('\n').FirstOrDefault(l => l.Contains("Footprint:")) ?? "?";
++            return line.Trim() + $" rss {System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / 1048576} MiB";
++        }
++
++        Console.Error.WriteLine($"[t1566] loaded: {Footprint()}");
++        foreach (int slots in (int[])[1, 2, 1, 2])
++        {
++            Console.Error.WriteLine($"[t1566] estimate slots {slots}: {llm.EstimateFootprint(slots, null, 2048)}");
++            using (var engine = llm.CreateEngine(new ChatModelOptions { Slots = slots, KvCacheTokens = 2048, RgbImage = false, AudioInput = false }))
++            {
++                var service = new ModelService(engine, new ModelServiceOptions());
++                await service.Submit(new ChatRequest { Messages = [new ChatTurn("user", "Say hi.")], MaxTokens = 8, Sampling = SamplingOptions.Greedy }, ct).CompleteAsync(ct);
++                Console.Error.WriteLine($"[t1566] engine slots {slots}: {Footprint()}");
++            }
++
++            GC.Collect();
++            Console.Error.WriteLine($"[t1566] after engine slots {slots}: {Footprint()}");
++        }
++    }
++
+     /// <summary>
+     /// A streaming spoken answer beside another user's text-only request on one engine (#1495): the other request never holds, so the engine keeps stepping
+     /// while the voice works on its first audio; with <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE</c> (default 0.7) it yields the device for a share of each step.
+@@ -376,7 +415,7 @@ public class MiniCpmoTtsTests
          using var llmModel = TtsModels.Load(slot, Llm);
          using var llm = new LlmModel(llmModel, leaveOpen: true);
          // Text only and a small KV cache (16 GB Mac, #1207); two slots for the two users.
@@ -32,7 +80,7 @@ index 6559ed3ce..bc476f691 100644
          using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: true);
          var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
          using (var warmup = await speech.BeginAnswerAsync(cancellationToken: ct))
-@@ -401,7 +406,7 @@ public class MiniCpmoTtsTests
+@@ -401,7 +440,7 @@ public class MiniCpmoTtsTests
          var other = new ChatRequest
          {
              Messages = [new ChatTurn("user", "Write a short story about a lighthouse keeper and a storm.")],
@@ -41,3 +89,11 @@ index 6559ed3ce..bc476f691 100644
          };
          var samples = new List<float>();
          int chunks = 0;
+@@ -424,6 +463,7 @@ public class MiniCpmoTtsTests
+         }
+ 
+         var allAudio = clock.Elapsed;
++        Console.Error.WriteLine($"[t1566] first audio after {firstAudio.TotalSeconds:F2} s, all audio after {allAudio.TotalSeconds:F2} s");
+         var result = await completion;
+         var otherResult = await otherCompletion;
+         var textTime = await textDone;

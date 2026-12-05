@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Sharplight.Architectures;
 
 /// <summary>
@@ -19,11 +21,14 @@ internal sealed class MiniCpmoToken2WavStream
     private const int RowWidth = MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim;
     private readonly MiniCpmoToken2WavVoice _voice;
     private readonly int _layers;
-    // Per block: its keys | values [rows, heads, 128] in a buffer with room for a chunk's rows (rows in _blockRows); the cache is updated in place, so a
-    // chunk allocates nothing once the buffers exist (#1566: new arrays per chunk were ~0.8 GB of large-object garbage per chunk).
-    private readonly float[]?[] _blockKv;
+    // Per block: its keys | values [rows, heads, 128] in a native buffer of _blockCapacity floats with room for a chunk's rows (rows in _blockRows),
+    // updated in place, so a chunk allocates nothing (#1566: new arrays per chunk were ~0.8 GB of large-object garbage per chunk). Native, so that
+    // the ~390 MB go back to the system when the stream ends (ReleaseBuffers, else the finalizer) instead of waiting for a GC.
+    private readonly nint[] _blockKv;
+    private readonly int[] _blockCapacity;
     private readonly int[] _blockRows;
     private readonly float[]?[] _blockConv;
+    private bool _released;
 
     /// <summary>Starts a stream at a voice's prompt cache.</summary>
     /// <param name="voice">The voice.</param>
@@ -42,7 +47,8 @@ internal sealed class MiniCpmoToken2WavStream
         LookaheadCache = voice.LookaheadCache;
         UpsampleCache = voice.UpsampleCache;
         LayerCaches = [.. Enumerable.Range(0, layers + upLayers).Select(voice.LayerCache)];
-        _blockKv = new float[]?[2 * steps * blocks];
+        _blockKv = new nint[2 * steps * blocks];
+        _blockCapacity = new int[2 * steps * blocks];
         _blockRows = new int[2 * steps * blocks];
         _blockConv = new float[]?[2 * steps * blocks];
     }
@@ -97,16 +103,16 @@ internal sealed class MiniCpmoToken2WavStream
     public ReadOnlySpan<float> BlockKv(int batch, int step, int block, int reserveRows = 0)
     {
         int index = Index(batch, step, block);
-        if (_blockKv[index] is not { } kv)
+        ObjectDisposedException.ThrowIf(_released, this);
+        if (_blockKv[index] == 0)
         {
             int rows = _voice.PromptFrames;
-            kv = new float[(rows + reserveRows) * RowWidth];
-            _blockConv[index] = _voice.ReadBlockCache(batch, step, block, kv.AsSpan(0, rows * RowWidth));
-            _blockKv[index] = kv;
+            Allocate(index, (rows + reserveRows) * RowWidth);
+            _blockConv[index] = _voice.ReadBlockCache(batch, step, block, Buffer(index)[..(rows * RowWidth)]);
             _blockRows[index] = rows;
         }
 
-        return kv.AsSpan(0, _blockRows[index] * RowWidth);
+        return Buffer(index)[..(_blockRows[index] * RowWidth)];
     }
 
     /// <summary>
@@ -131,6 +137,18 @@ internal sealed class MiniCpmoToken2WavStream
         }
     }
 
+    /// <summary>
+    /// Frees the block buffers (~390 MB for MiniCPM-o's default voice); the stream is unusable afterwards. Called when a streaming decode ends; streams
+    /// nobody releases free them in their finalizer.
+    /// </summary>
+    public void ReleaseBuffers()
+    {
+        _released = true;
+        Finished = true;
+        Free();
+        GC.SuppressFinalize(this);
+    }
+
     /// <summary>The convolution rows [2, 1024] of a block's cache (after <see cref="BlockKv"/>).</summary>
     /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
     /// <param name="step">The Euler step.</param>
@@ -151,23 +169,22 @@ internal sealed class MiniCpmoToken2WavStream
     {
         BlockKv(batch, step, block);
         int index = Index(batch, step, block);
-        var kv = _blockKv[index]!;
         int rows = _blockRows[index];
-        if ((rows + frames) * RowWidth > kv.Length)
+        if ((rows + frames) * RowWidth > _blockCapacity[index])
         {
-            var grown = new float[(rows + frames + HistoryFrames) * RowWidth];
-            kv.AsSpan(0, rows * RowWidth).CopyTo(grown.AsSpan(frames * RowWidth));
-            kv = grown;
-            _blockKv[index] = kv;
-        }
-        else
-        {
-            kv.AsSpan(0, rows * RowWidth).CopyTo(kv.AsSpan(frames * RowWidth));
+            unsafe
+            {
+                _blockKv[index] = (nint)NativeMemory.Realloc((void*)_blockKv[index], (nuint)((rows + frames + HistoryFrames) * RowWidth) * sizeof(float));
+            }
+
+            _blockCapacity[index] = (rows + frames + HistoryFrames) * RowWidth;
         }
 
+        var kv = Buffer(index);
+        kv[..(rows * RowWidth)].CopyTo(kv[(frames * RowWidth)..]);
         _blockRows[index] = rows + frames;
         _blockConv[index] = conv;
-        return kv.AsSpan(0, frames * RowWidth);
+        return kv[..(frames * RowWidth)];
     }
 
     /// <summary>Appends a chunk's conformer rows after the cached ones and replaces the convolution rows.</summary>
@@ -206,7 +223,7 @@ internal sealed class MiniCpmoToken2WavStream
             for (int i = 0; i < _blockKv.Length; i++)
             {
                 // The first `prompt` and the last HistoryFrames rows, in place.
-                var kv = _blockKv[i]!.AsSpan();
+                var kv = Buffer(i);
                 int rows = _blockRows[i];
                 kv.Slice((rows - HistoryFrames) * RowWidth, HistoryFrames * RowWidth).CopyTo(kv[(prompt * RowWidth)..]);
                 _blockRows[i] = prompt + HistoryFrames;
@@ -237,6 +254,28 @@ internal sealed class MiniCpmoToken2WavStream
         VocoderMel = mel;
         VocoderSource = source;
         VocoderSpeech = speech;
+    }
+
+    /// <summary>Frees the block buffers nobody released.</summary>
+    ~MiniCpmoToken2WavStream() => Free();
+
+    // A block's whole native buffer.
+    private unsafe Span<float> Buffer(int index) => new((void*)_blockKv[index], _blockCapacity[index]);
+
+    private unsafe void Allocate(int index, int floats)
+    {
+        _blockKv[index] = (nint)NativeMemory.Alloc((nuint)floats, sizeof(float));
+        _blockCapacity[index] = floats;
+    }
+
+    private unsafe void Free()
+    {
+        for (int i = 0; i < _blockKv.Length; i++)
+        {
+            NativeMemory.Free((void*)_blockKv[i]);
+            _blockKv[i] = 0;
+            _blockCapacity[i] = 0;
+        }
     }
 
     // The first `head` and the last `tail` of `rows` rows.
