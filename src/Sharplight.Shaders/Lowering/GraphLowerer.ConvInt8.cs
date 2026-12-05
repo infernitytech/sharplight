@@ -33,18 +33,24 @@ internal sealed partial class GraphLowerer
     private const int ConvInt8SharedBytes = 4 * (128 + 64) * 80;
 
     /// <summary>
-    /// True when convolution <paramref name="n"/> runs on the CUDA int8 implicit-GEMM convolution (<c>conv_int8.cu</c>, #1709): a
-    /// <c>Conv</c> with <see cref="StandardOps.Int8CodesAttribute"/> (x integer codes, weight rows int8 codes times one scale; written by
+    /// True when convolution <paramref name="n"/> runs on an int8 implicit-GEMM convolution (#1709): a <c>Conv</c> with
+    /// <see cref="StandardOps.Int8CodesAttribute"/> (x integer codes, weight rows int8 codes times one scale; written by
     /// <see cref="QuantizedProducts"/> for static int8 QDQ files), one group, a static f32 weight [O, C, kh, kw] with an even O, an f32
-    /// input whose C / H / W are fixed, on CUDA with <see cref="DeviceFeatures.NativeGemmInt8"/> (int8 <c>mma.sync</c>) unless
-    /// <c>SHARPLIGHT_CONV_INT8=0</c>. The products are exact integer sums, so every matrix precision takes it. Decided on the graph alone
-    /// (the fusion, the planning and the lowering agree).
+    /// input whose C / H / W are fixed, unless <c>SHARPLIGHT_CONV_INT8=0</c>; on CUDA with <see cref="DeviceFeatures.NativeGemmInt8"/>
+    /// (int8 <c>mma.sync</c>, <c>conv_int8.cu</c>), on Vulkan with <see cref="DeviceFeatures.MatrixInt8"/> (int8 cooperative matrices,
+    /// <c>conv_int8.slang</c>, #1723: 32-lane subgroups, O a multiple of 4; <see cref="ConvInt8Vulkan"/>). The products are exact integer
+    /// sums, so every matrix precision takes it. Decided on the graph alone (the fusion, the planning and the lowering agree).
     /// </summary>
     private bool UseConvInt8(Node n)
     {
-        if (n.Op.Name != "Conv" || !n.Attributes.Get(StandardOps.Int8CodesAttribute, false) || !DiagnosticSwitches.ConvInt8 || !_compiler.CompilesCuda(_opt.Target)
-            || !_opt.Has(DeviceFeatures.NativeGemmInt8) || ConvInt8SharedBytes > _opt.MaxSharedMemory || n.Writes.Length > 0 || n.Outputs.Length != 1
-            || n.Inputs.Length is not (2 or 3) || n.Attributes.Get("groups", 1L) != 1)
+        if (n.Op.Name != "Conv" || !n.Attributes.Get(StandardOps.Int8CodesAttribute, false) || !DiagnosticSwitches.ConvInt8 || n.Writes.Length > 0
+            || n.Outputs.Length != 1 || n.Inputs.Length is not (2 or 3) || n.Attributes.Get("groups", 1L) != 1)
+        {
+            return false;
+        }
+
+        bool cuda = _compiler.CompilesCuda(_opt.Target) && _opt.Has(DeviceFeatures.NativeGemmInt8) && ConvInt8SharedBytes <= _opt.MaxSharedMemory;
+        if (!cuda && !ConvInt8Vulkan)
         {
             return false;
         }
@@ -54,10 +60,26 @@ internal sealed partial class GraphLowerer
         var y = n.Output;
         return x.Rank == 4 && x.Type == DataType.F32 && !x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) && QuantizedProducts.IsInt8(x)
                && w.Rank == 4 && w.Type == DataType.F32 && w.Kind is ValueKind.Weight or ValueKind.Constant && GraphFacts.IsFullyStatic(w.Shape)
-               && w.Shape[0].Fixed % 2 == 0 && w.Shape[1].Fixed == x.Shape[1].Fixed
+               && w.Shape[0].Fixed % (cuda ? 2 : 4) == 0 && w.Shape[1].Fixed == x.Shape[1].Fixed
                && y.Rank == 4 && y.Type == DataType.F32 && !y.Shape.Dims.Skip(1).Any(d => d.IsSymbolic)
                && (n.Inputs.Length == 2 || n.Inputs[2] is { Rank: 1, Type.IsQuantized: false });
     }
+
+    /// <summary>
+    /// True when int8 convolutions run on <c>conv_int8.slang</c> (#1723): SPIR-V compiles (not the CUDA provider's) for a device with
+    /// <see cref="DeviceFeatures.MatrixInt8"/> (16x16x32 int8 cooperative matrices) and 32-lane subgroups with
+    /// <see cref="DeviceFeatures.SubgroupOps"/> (the elementwise producers of the int8 input join 4 lanes' codes by shuffles,
+    /// <see cref="TryLowerElementwiseInt8"/>), and the kernel's largest shared tile fits.
+    /// </summary>
+    private bool ConvInt8Vulkan
+        => _opt.Target == ShaderTarget.SpirV && !_compiler.CompilesCuda(_opt.Target) && _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps)
+           && _opt.SubgroupSize == 32 && ConvInt8SlangSharedBytes <= _opt.MaxSharedMemory;
+
+    /// <summary>
+    /// Shared memory of <c>conv_int8.slang</c>'s largest tiles (192 rows of pixels and channels): the int32 sums of a 128 x 64 tile and its
+    /// codes, which reuse the two staging buffers.
+    /// </summary>
+    private const int ConvInt8SlangSharedBytes = 128 * 64 * 4 + 128 * 64;
 
     /// <summary>
     /// The channels of the int8 channels-last form of an input with <paramref name="c"/> channels: 4 or 8 for few channels (an image),
@@ -149,9 +171,13 @@ internal sealed partial class GraphLowerer
         long c = x.Shape[1];
         long pixels = x.Shape[2] * x.Shape[3];
         long items = pixels * (cp / 4);
+        bool cuda = _compiler.CompilesCuda(_opt.Target);
+        string suffix = cuda ? "ull" : "";
         var macros = Macros(("KERNEL_CONV_INT8_STAGE", 1), ("C", c), ("CP", cp), ("H", x.Shape[2]), ("W", x.Shape[3]),
-            ("XS_N", x.Strides[0] + "ull"), ("XS_C", x.Strides[1] + "ull"), ("XS_H", x.Strides[2] + "ull"), ("XS_W", x.Strides[3] + "ull"));
-        var kernel = _compiler.CompileCuda("conv_int8.cu", "", "conv_int8_stage", 256, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+            ("XS_N", x.Strides[0] + suffix), ("XS_C", x.Strides[1] + suffix), ("XS_H", x.Strides[2] + suffix), ("XS_W", x.Strides[3] + suffix));
+        var kernel = cuda
+            ? _compiler.CompileCuda("conv_int8.cu", "", "conv_int8_stage", 256, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken)
+            : Lib("conv_int8.slang", "conv_int8_stage", macros);
         var source = x;
         Emit($"conv {n.Output.Name} stage int8 channels-last", [n], [Always(kernel, b => new Grid(Grid.Div(Rows(b, source) * items, 256)))],
             [Pointer(x), Pointer(y), CountArg(x, pixels), CountArg(x, items)], [x], [y]);
@@ -232,7 +258,9 @@ internal sealed partial class GraphLowerer
     /// <paramref name="steps"/> K steps (RTX 5090, ResNet-18 QDQ shapes at batch 1 / 8 / 32 in a stand-alone harness, #1709): 8-warp tiles
     /// (128 pixels x 64 channels; 64 x 128 from 256 channels) where they make at least half as many blocks as the GPU has SMs, else 4-warp
     /// tiles of 64 x 64 with a K split towards two blocks per three SMs (at most 8 ways, at least 6 steps each; the splits' int32 partial
-    /// sums cost about as much as an idle third of the SMs, so smaller splits measured best).
+    /// sums cost about as much as an idle third of the SMs, so smaller splits measured best). <c>conv_int8.slang</c> (#1723) takes the same tiles
+    /// (2 x 2 fragments of 16 x 16 per subgroup) with at least 12 steps per split (its cross-workgroup hand-off costs more: ResNet-18 QDQ
+    /// batch 1 on an RTX 4090 0.217 → 0.203 ms against 6, unchanged at batch 8 / 32) and no split without cross-workgroup fences.
     /// </summary>
     private ConvInt8Config ChooseConvInt8(long pixels, long o, long steps)
     {
@@ -243,18 +271,26 @@ internal sealed partial class GraphLowerer
             return wide;
         }
 
+        // conv_int8.slang's split hands its partial tiles across workgroups (#1723): only where the target has those fences.
+        if (!_compiler.CompilesCuda(_opt.Target) && !_opt.CrossWorkgroupFences)
+        {
+            return new ConvInt8Config(2, 2, 1, (int)steps);
+        }
+
         long blocks = Grid.Div(pixels, 64) * Grid.Div(o, 64);
-        long split = Math.Clamp(Math.Min((2 * units / 3 + blocks / 2) / blocks, steps / 6), 1, 8);
+        long split = Math.Clamp(Math.Min((2 * units / 3 + blocks / 2) / blocks, steps / (_compiler.CompilesCuda(_opt.Target) ? 6 : 12)), 1, 8);
         long perSplit = (steps + split - 1) / split;
         return new ConvInt8Config(2, 2, (int)((steps + perSplit - 1) / perSplit), (int)perSplit);
     }
 
     /// <summary>
-    /// The CUDA store epilogue of <paramref name="fused"/> over int8 convolution <paramref name="conv"/>'s output (<c>CI8_EPI</c> over
-    /// <c>CI8_EPI_FIELDS</c>): the source before the kernel file, the tensors it reads and its float scalars. One-element constants are
-    /// float kernel arguments after the batch count (<see cref="EpilogueScalars"/>, <c>CI8_EPI_SCALARS</c>, #1740: convolutions differing
-    /// only in their scales share one kernel), other operands per output channel or residuals of the output's shape (dense [N, O, HO, WO]);
-    /// null for an operation without a CUDA form.
+    /// The store epilogue of <paramref name="fused"/> over int8 convolution <paramref name="conv"/>'s output (<c>CI8_EPI</c> over
+    /// <c>CI8_EPI_FIELDS</c>): the source before the kernel file, the tensors it reads and its float scalars; other operands per output
+    /// channel or residuals of the output's shape (dense [N, O, HO, WO]); null for an operation without a CUDA form. CUDA C++ for
+    /// <c>conv_int8.cu</c> (the dense int8 MMA GEMM's expressions, <see cref="NativeMmqEpilogueExpression"/>; one-element constants are
+    /// float kernel arguments after the batch count, <see cref="EpilogueScalars"/>, <c>CI8_EPI_SCALARS</c>, #1740: convolutions differing
+    /// only in their scales share one kernel), else Slang for <c>conv_int8.slang</c> (the elementwise launch's expressions, <see cref="OpExpr"/>,
+    /// one-element constants as literals).
     /// </summary>
     private (string Source, TensorRef[] Args, KernelArg[] Scalars)? ConvInt8EpilogueSource(Node conv, ConvEpilogue fused)
     {
@@ -263,6 +299,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
+        bool cuda = _compiler.CompilesCuda(_opt.Target);
         var name = new Dictionary<Value, string> { [conv.Output] = "m0" };
         var inGroup = fused.Group.Select(n => n.Output).ToHashSet();
         var args = new List<TensorRef>();
@@ -270,9 +307,9 @@ internal sealed partial class GraphLowerer
         var scalars = new EpilogueScalars();
         foreach (var v in fused.Group.SelectMany(n => n.Inputs).Where(v => v != conv.Output && !inGroup.Contains(v)).Distinct())
         {
-            if (EpilogueLiteral(v) is not null)
+            if (EpilogueLiteral(v) is { } literal)
             {
-                name[v] = scalars.Of(v);
+                name[v] = cuda ? scalars.Of(v) : literal;
                 continue;
             }
 
@@ -296,16 +333,22 @@ internal sealed partial class GraphLowerer
         foreach (var node in fused.Group)
         {
             var local = "v" + name.Count;
-            body.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {NativeMmqEpilogueExpression(node, name, scalars)};");
+            string expression = cuda ? NativeMmqEpilogueExpression(node, name, scalars) : OpExpr(node, [.. node.Inputs.Select(i => name[i])]);
+            body.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {expression};");
             name[node.Output] = local;
         }
 
         var src = new StringBuilder();
-        src.Append(NativeMmqEpilogueHelpers);
-        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((_, i) => $"const float* e{i}; "))}");
-        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_SCALARS {scalars.Fields}");
-        string codesParam = fused.Codes is null ? "" : ", float& codes";
-        src.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))}{scalars.Parameters}{codesParam})");
+        src.Append(cuda ? NativeMmqEpilogueHelpers : "#include \"math_ext.slang\"\n");
+        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((_, i) => cuda ? $"const float* e{i}; " : $"float* e{i}; "))}");
+        if (cuda)
+        {
+            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_SCALARS {scalars.Fields}");
+        }
+
+        string codesParam = fused.Codes is null ? "" : cuda ? ", float& codes" : ", out float codes";
+        string qualifiers = cuda ? "static __device__ __forceinline__ " : "";
+        src.AppendLine(CultureInfo.InvariantCulture, $"{qualifiers}float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))}{scalars.Parameters}{codesParam})");
         src.AppendLine("{");
         src.Append(body);
 
@@ -329,9 +372,9 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Lowers int8 convolution <paramref name="n"/> (<see cref="UseConvInt8"/>) through <c>conv_int8.cu</c>, with <paramref name="fused"/>'s
-    /// group in its store; false (nothing emitted) when the group has no CUDA form (the caller then takes the float kernels without it...
-    /// which the fusion prevents: <see cref="ConvInt8EpilogueFits"/>).
+    /// Lowers int8 convolution <paramref name="n"/> (<see cref="UseConvInt8"/>) through <c>conv_int8.cu</c> (Vulkan: <c>conv_int8.slang</c>),
+    /// with <paramref name="fused"/>'s group in its store; false (nothing emitted) when the group has no CUDA form (the caller then takes
+    /// the float kernels without it... which the fusion prevents: <see cref="ConvInt8EpilogueFits"/>).
     /// </summary>
     private bool LowerConvInt8(Node n, ConvEpilogue? fused)
         => fused?.Codes is not null ? LowerConvInt8WithCodes(n, fused) : LowerConvInt8Launch(n, fused);
@@ -342,7 +385,7 @@ internal sealed partial class GraphLowerer
     /// for the others the convolution alone and the group as its own launch (<see cref="LowerElementwise"/> with the codes), which writes the
     /// same int8 tensor. A split's last block runs the store for its whole tile after the other slices arrive, so the group's residual reads
     /// and f32 store lengthen the convolution's tail by more than the separate launch costs (ResNet-18 QDQ batch 1, RTX 4090: 128→128 3x3
-    /// 9.2 → 14.1 µs with the group, 3.1 µs on its own).
+    /// 9.2 → 14.1 µs with the group, 3.1 µs on its own; Vulkan's <c>conv_int8.slang</c> the same: ResNet-18 QDQ batch 1 0.203 → 0.198 ms, #1723).
     /// </summary>
     private bool LowerConvInt8WithCodes(Node n, ConvEpilogue fused)
     {
@@ -426,15 +469,18 @@ internal sealed partial class GraphLowerer
         long bound = y.Symbol is null ? y.Shape[0] : Bound(Dim.Sym(y.Symbol));
         Func<long, ConvInt8Config> choose = batch => ChooseConvInt8(batch * hwo, o, steps);
 
-        // Split-K partial slices ([split][M][O] int32) and arrival counters, sized for the largest batch that splits.
+        // Split-K partial slices and arrival counters, sized for the largest batch that splits: [split][M][O] int32 on CUDA, whole tiles
+        // [split][tiles][BN * BM] on Vulkan.
+        bool cuda = _compiler.CompilesCuda(_opt.Target);
         long partBytes = 16, tiles = 1;
         for (long b = y.Symbol is null ? bound : 1; b <= bound; b++)
         {
             var cfg = choose(b);
             if (cfg.Split > 1)
             {
-                partBytes = Math.Max(partBytes, cfg.Split * b * hwo * o * 4);
-                tiles = Math.Max(tiles, Grid.Div(b * hwo, cfg.TileRows) * Grid.Div(o, cfg.TileColumns));
+                long tileCount = Grid.Div(b * hwo, cfg.TileRows) * Grid.Div(o, cfg.TileColumns);
+                partBytes = Math.Max(partBytes, cuda ? cfg.Split * b * hwo * o * 4 : cfg.Split * tileCount * cfg.TileRows * cfg.TileColumns * 4);
+                tiles = Math.Max(tiles, tileCount);
             }
         }
 
@@ -462,7 +508,22 @@ internal sealed partial class GraphLowerer
         var variants = ChooseVariants(y.Symbol, bound, choose, cfg =>
         {
             var macros = Macros([.. common, ("WARPS_M", cfg.WarpsM), ("WARPS_N", cfg.WarpsN), ("SPLIT", cfg.Split), ("KPS", cfg.StepsPerSplit)]);
-            var kernel = _compiler.CompileCuda("conv_int8.cu", prefix, "conv_int8", cfg.Threads, cfg.SharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+            CompiledKernel kernel;
+            if (cuda)
+            {
+                kernel = _compiler.CompileCuda("conv_int8.cu", prefix, "conv_int8", cfg.Threads, cfg.SharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+            }
+            else
+            {
+                if (cfg.Split > 1)
+                {
+                    AddCrossWorkgroupMacros(macros);
+                }
+
+                kernel = _compiler.Compile("conv_int8_epi.slang", prefix + "#include \"conv_int8.slang\"\n", "conv_int8", _opt.Target, macros, _opt.Cache,
+                    cancellationToken: _opt.Compile.CancellationToken);
+            }
+
             return (kernel, batch => new Grid(Grid.Div(batch * hwo, cfg.TileRows), Grid.Div(o, cfg.TileColumns), (uint)cfg.Split));
         });
 

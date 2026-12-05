@@ -189,22 +189,58 @@ internal sealed partial class GraphLowerer
     };
 
     /// <summary>
-    /// Token rows of the int8 / fp8 GEMM tile for a batch of <paramref name="rows"/>: 64 up to 64 rows. With
-    /// <c>SHARPLIGHT_FP8_SHORT_TILES=1</c> (opt-in) the fp8 GEMM also takes 64-row tiles up to <see cref="Fp8ShortTileMaxRows"/> rows
-    /// where they pad fewer rows than 128-row tiles (rows mod 128 in 1-64), which also leaves grids large enough to need no K split.
-    /// RTX PRO 4500, Qwen3-8B-FP8 BatchBench steps of 64 decode rows plus a prompt chunk, GPU ms: 150 / 171 / 300 rows 31.1 / 31.7 /
-    /// 42.0 → 27.0 / 27.7 / 36.8 (104 / 128 rows: 128-row tiles faster); serving at 16 / 64 streams moved by +4 % / +1 %, within the
-    /// session spread, and greedy outputs of 129-384-token prompts round differently, so it is not the default (benchmarks section 47).
-    /// <c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: 64-row tiles exactly up to n rows.
+    /// Token rows of the int8 / fp8 GEMM tile for a batch of <paramref name="rows"/> rows of [<paramref name="n"/>, <paramref name="k"/>]
+    /// weights staged <paramref name="blockK"/> K values per step: 64 up to 64 rows, else 128, but for the int8 GEMM's short reductions
+    /// (K up to <see cref="MmqShortTileMaxK"/>) the height of the lower <see cref="MmqTileCost"/> (128 on a tie, #1739): grids of a
+    /// static int8 QDQ encoder's GEMMs at batch 1 are a few dozen 128-row tiles on 128-188 compute units, and a short tile's time is
+    /// mostly fixed cost. With <c>SHARPLIGHT_FP8_SHORT_TILES=1</c> (opt-in) the fp8 GEMM also takes 64-row tiles up to
+    /// <see cref="Fp8ShortTileMaxRows"/> rows where they pad fewer rows than 128-row tiles (rows mod 128 in 1-64), which also leaves grids
+    /// large enough to need no K split. RTX PRO 4500, Qwen3-8B-FP8 BatchBench steps of 64 decode rows plus a prompt chunk, GPU ms: 150 / 171 /
+    /// 300 rows 31.1 / 31.7 / 42.0 → 27.0 / 27.7 / 36.8 (104 / 128 rows: 128-row tiles faster); serving at 16 / 64 streams moved by +4 % /
+    /// +1 %, within the session spread, and greedy outputs of 129-384-token prompts round differently, so it is not the default
+    /// (benchmarks section 47). <c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: 64-row tiles exactly up to n rows.
     /// </summary>
-    private static int MmqTileRowsFor(long rows, bool fp8 = false)
+    private int MmqTileRowsFor(long rows, long n, long k, int blockK, bool fp8 = false)
     {
         if (DiagnosticSwitches.MmqShortTileMaxRows is { } forced)
         {
             return rows <= forced ? 64 : 128;
         }
 
-        return rows <= 64 || (fp8 && DiagnosticSwitches.Fp8ShortTiles && rows <= Fp8ShortTileMaxRows && (rows - 1) % 128 < 64) ? 64 : 128;
+        if (rows <= 64 || (fp8 && DiagnosticSwitches.Fp8ShortTiles && rows <= Fp8ShortTileMaxRows && (rows - 1) % 128 < 64))
+        {
+            return 64;
+        }
+
+        return !fp8 && k <= MmqShortTileMaxK && DiagnosticSwitches.MmqTileCost
+            && MmqTileCost(64, rows, n, k, blockK) < MmqTileCost(128, rows, n, k, blockK) ? 64 : 128;
+    }
+
+    /// <summary>
+    /// Longest reduction for which <see cref="MmqTileRowsFor"/> weighs 64-row tiles above 64 rows: the encoder shapes
+    /// <see cref="MmqTileCost"/> is fitted to (K 768 and 1,024). Longer reductions (LLM prompt GEMMs) keep 128-row tiles, unmeasured against 64.
+    /// </summary>
+    private const long MmqShortTileMaxK = 1024;
+
+    /// <summary>
+    /// Modelled time (µs, RTX 4090 Vulkan) of the int8 GEMM (<c>gemm_mmq</c>) on <paramref name="tileRows"/>-row tiles for
+    /// <paramref name="rows"/> rows of [<paramref name="n"/>, <paramref name="k"/>] weights: waves of one workgroup per compute unit
+    /// (<see cref="GemmWaveTiles"/>, with the grid's K split from <see cref="ChooseSplit"/>) times a workgroup's time, 15 µs plus 1 µs per
+    /// 128 K values of its slice on 128-row tiles, 2 + 1.75 µs on 64-row tiles (the split partials' reduction is a launch of its own and not
+    /// counted). Fitted to the static int8 QDQ encoders' GEMMs (#1739; ViT-B/16, K = 768, and DINOv2-L, K = 1,024, at batch 1-32;
+    /// OnnxBench --profile launch minima with <c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS</c> 0 vs 100000): every one of 33 shapes picks the faster
+    /// height or a tie, e.g. ViT-B/16 [768 → 768] / [768 → 2304] / [768 → 3072] at 197 rows 18.4 / 18.4 / 19.5 vs 12.1 / 13.3 / 15.4 µs on
+    /// 128- vs 64-row tiles, at 591 rows 18.4 / 25.6 / 26.6 vs 13.3 / 28.7 / 31.7; DINOv2-L [1024 → 3072] at 2,056 rows 132 (split 2) vs
+    /// 106.5 (unsplit), [1024 → 4096] at 771 rows 60.4 vs 70.7, at 8,224 rows 438 vs 506 (full table in docs/benchmarks/1739.md).
+    /// </summary>
+    private double MmqTileCost(int tileRows, long rows, long n, long k, int blockK)
+    {
+        long wave = Math.Max(1, GemmWaveTiles);
+        long tiles = Grid.Div(n, MmqColumns(tileRows)) * Grid.Div(rows, tileRows);
+        int split = ChooseSplit(n, k, rows, tileRows, MmqColumns(tileRows), blockK, wave);
+        double steps = Grid.Div(Grid.Div(k, 128), split);
+        double workgroup = tileRows == 64 ? 2 + 1.75 * steps : 15 + steps;
+        return Grid.Div(tiles * split, wave) * workgroup;
     }
 
     /// <summary>Rows up to which the fp8 GEMM may take 64-row tiles above 64 rows (see <see cref="MmqTileRowsFor"/>).</summary>
@@ -237,7 +273,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private int QuantizedGemmSplit(long n, long k, long rows, int blockK, bool fp8 = false)
     {
-        int tileRows = MmqTileRowsFor(rows, fp8);
+        int tileRows = MmqTileRowsFor(rows, n, k, blockK, fp8);
         return ChooseSplit(n, k, rows, tileRows, MmqColumns(tileRows), blockK, GemmWaveTiles);
     }
 
@@ -338,7 +374,7 @@ internal sealed partial class GraphLowerer
         foreach (int tileRows in new[] { 64, 128 })
         {
             int columns = MmqColumns(tileRows);
-            direct.Add(new KernelVariant(b => InRange(b) && MmqTileRowsFor(p.RowCount(b), fp8) == tileRows && Split(b) == 1,
+            direct.Add(new KernelVariant(b => InRange(b) && MmqTileRowsFor(p.RowCount(b), n, k, blockK, fp8) == tileRows && Split(b) == 1,
                 kernel(tileRows, 1),
                 b => TileGrid(p.RowCount(b), tileRows, columns)));
         }
@@ -358,7 +394,7 @@ internal sealed partial class GraphLowerer
             int split = QuantizedGemmSplit(n, k, rows, blockK, fp8);
             if (split > 1)
             {
-                tiledSplits.Add((MmqTileRowsFor(rows, fp8), split));
+                tiledSplits.Add((MmqTileRowsFor(rows, n, k, blockK, fp8), split));
                 scratchBytes = Math.Max(scratchBytes, split * rows * n * 4);
             }
         }
@@ -380,7 +416,7 @@ internal sealed partial class GraphLowerer
             long tiles = tiledSplits.Max(ts => Grid.Div(n, MmqColumns(ts.TileRows)) * Grid.Div(splitMax, ts.TileRows));
             var arrivals = SplitArrivals(tiles);
             var fusedVariants = tiledSplits.Select(ts => new KernelVariant(
-                b => InRange(b) && MmqTileRowsFor(p.RowCount(b), fp8) == ts.TileRows && Split(b) == ts.Split && notMulti(b),
+                b => InRange(b) && MmqTileRowsFor(p.RowCount(b), n, k, blockK, fp8) == ts.TileRows && Split(b) == ts.Split && notMulti(b),
                 fusedKernel(ts.TileRows, ts.Split),
                 b => TileGrid(p.RowCount(b), ts.TileRows, MmqColumns(ts.TileRows), (uint)ts.Split)));
             Emit($"{label} {name} split-k", [p.Node], [.. fusedVariants],
@@ -390,7 +426,7 @@ internal sealed partial class GraphLowerer
         }
 
         var partialVariants = tiledSplits.Select(ts => new KernelVariant(
-            b => InRange(b) && MmqTileRowsFor(p.RowCount(b), fp8) == ts.TileRows && Split(b) == ts.Split && notMulti(b),
+            b => InRange(b) && MmqTileRowsFor(p.RowCount(b), n, k, blockK, fp8) == ts.TileRows && Split(b) == ts.Split && notMulti(b),
             kernel(ts.TileRows, ts.Split),
             b => TileGrid(p.RowCount(b), ts.TileRows, MmqColumns(ts.TileRows), (uint)ts.Split)));
         Emit($"{label} {name} split-k", [p.Node], [.. partialVariants],

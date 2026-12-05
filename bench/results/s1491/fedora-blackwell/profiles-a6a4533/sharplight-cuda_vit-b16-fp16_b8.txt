@@ -1,0 +1,25 @@
+median 2.984 ms (3 profiled runs below)
+GPU time 10.16 ms
+     1.630 ms  16.1%     36x  min     44.4 us  matmul [768→3072] f16 gemm_cm2 N=8,197*N=1576
+     1.578 ms  15.5%     36x  min     42.5 us  matmul [768→2304] f16 gemm_cm2 N=8,197*N=1576
+     1.551 ms  15.3%     36x  min     42.1 us  matmul [3072→768] f16 split-k gemm_cm2 N=8,197*N=1576
+     0.888 ms   8.7%     36x  min     23.6 us  fused[Add,Gelu] main N=8,197*N=1576
+     0.716 ms   7.1%     42x  min      3.9 us  fused[Add] main N=8,197*N=1576
+     0.597 ms   5.9%     36x  min     15.6 us  attention fe N=8,197*N=1576
+     0.595 ms   5.9%     72x  min      7.6 us  matmul split-k reduce fused[Add,Add] splitk_reduce N=8,197*N=1576
+     0.592 ms   5.8%     36x  min     15.6 us  matmul [768→768] f16 split-k gemm_cm2 N=8,197*N=1576
+     0.587 ms   5.8%     75x  min      6.2 us  layernorm layernorm_wg N=8,197*N=1576
+     0.228 ms   2.2%     36x  min      5.8 us  matmul [3072→768] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.210 ms   2.1%     36x  min      4.4 us  matmul [768→3072] f16 f16 range f16_range_unscale N=8,197*N=1576
+     0.208 ms   2.0%     36x  min      4.5 us  matmul [768→2304] f16 f16 range f16_range_unscale N=8,197*N=1576
+     0.169 ms   1.7%      3x  min     55.3 us  conv [3→768 16x16 s16 g1] f32 scaled-f16 cm gemm conv_cm N=8,197*N=1576
+     0.158 ms   1.6%     36x  min      3.7 us  matmul [768→3072] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.154 ms   1.5%     36x  min      3.7 us  matmul [768→2304] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.152 ms   1.5%     36x  min      3.6 us  matmul [768→768] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+     0.041 ms   0.4%      3x  min     12.7 us  concat main N=8,197*N=1576
+     0.033 ms   0.3%      3x  min      7.7 us  fused[Narrow] main N=8,197*N=1576
+     0.025 ms   0.3%      3x  min      7.7 us  conv [3→768 16x16 s16 g1] f32 scaled-f16 cm reduce conv_splitk_reduce N=8,197*N=1576
+     0.019 ms   0.2%      3x  min      6.0 us  matmul [768→1000] f16 fused[Add] skinny gemm_sk N=8,197*N=1576
+     0.013 ms   0.1%      3x  min      1.8 us  fill main N=8,197*N=1576
+     0.011 ms   0.1%      3x  min      3.2 us  matmul [768→1000] f16 x→ranged f16 to_f16_ranged N=8,197*N=1576
+

@@ -1,0 +1,25 @@
+median 15.962 ms (3 profiled runs below)
+GPU time 40.91 ms
+     9.620 ms  23.5%     72x  min    130.5 us  matmul [4096→1024] f32 split-k gemm_cm2 T=8,2056
+     8.095 ms  19.8%     72x  min    109.6 us  matmul [1024→4096] f32 fused[Div,Round,Clip,Mul,Add,Gelu] →block-split gemm_cm2 T=8,2056
+     6.028 ms  14.7%     72x  min     81.8 us  matmul [1024→3072] f32 split-k gemm_cm2 T=8,2056
+     3.303 ms   8.1%     72x  min     44.0 us  attention fe T=8,2056
+     2.489 ms   6.1%     72x  min     32.7 us  matmul [1024→1024] f32 split-k gemm_cm2 T=8,2056
+     1.924 ms   4.7%    144x  min      8.1 us  matmul split-k reduce splitk_reduce T=8,2056
+     1.776 ms   4.3%    219x  min      5.8 us  fused[Div,Round,Clip,Mul] main T=8,2056
+     1.770 ms   4.3%    216x  min      7.2 us  fused[Div,Round,Clip,Mul,Add] main T=8,2056
+     1.560 ms   3.8%     72x  min     20.5 us  attention combine combine T=8,2056
+     1.205 ms   2.9%    147x  min      8.2 us  layernorm layernorm_wg T=8,2056
+     0.736 ms   1.8%     72x  min      9.2 us  fused[Div,Round,Clip,Mul,Add,Mul,Add] main T=8,2056
+     0.589 ms   1.4%     72x  min      8.2 us  matmul split-k reduce fused[Add,Add] splitk_reduce T=8,2056
+     0.444 ms   1.1%     72x  min      6.1 us  matmul [1024→3072] f32 x→scaled f16 split_rows T=8,2056
+     0.443 ms   1.1%     72x  min      6.1 us  matmul [1024→4096] f32 x→scaled f16 split_rows T=8,2056
+     0.442 ms   1.1%     72x  min      5.8 us  matmul [1024→1024] f32 x→scaled f16 split_rows T=8,2056
+     0.141 ms   0.3%      3x  min     47.1 us  conv [3→1024 14x14 s14 g1] f32 fused[Div,Round,Clip,Mul] scaled-f16 cm gemm conv_cm T=8,2056
+     0.098 ms   0.2%      3x  min     32.8 us  bmm [37x37x16] bmm T=8,2056
+     0.098 ms   0.2%      3x  min     32.7 us  bmm [16x37x16] bmm T=8,2056
+     0.086 ms   0.2%      6x  min      6.1 us  concat main T=8,2056
+     0.031 ms   0.1%      6x  min      2.0 us  fused[Add] main T=8,2056
+     0.025 ms   0.1%      3x  min      8.2 us  conv [3→1024 14x14 s14 g1] f32 fused[Div,Round,Clip,Mul] scaled-f16 cm reduce conv_splitk_reduce T=8,2056
+     0.006 ms   0.0%      3x  min      2.0 us  fill main T=8,2056
+

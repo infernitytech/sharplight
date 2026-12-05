@@ -11,7 +11,7 @@ internal sealed partial class GraphLowerer
     /// #1722: the image's QDQ before a stem, the QDQ after a max pool, the residual Add + ReLU + QDQ of a ResNet stage's first block) into a
     /// generated kernel that also writes the value's int8 channels-last form [N][H][W][CP] (registered in <see cref="_int8Staged"/>), so the
     /// readers skip <c>conv_int8_stage</c>. One element per thread as the plain kernel, but 4 lanes per pixel (4 channels) and 8 pixels per
-    /// warp, so the lanes of a pixel join their codes into one 32-bit word by shuffles (32-lane warps: CUDA only, as the readers); channels
+    /// warp, so the lanes of a pixel join their codes into one 32-bit word by shuffles (32-lane warps: CUDA, and Vulkan with 32-lane subgroups, as the readers); channels
     /// past C are 0. The per-element expressions and f32 stores are those of the plain kernel, so every stored value is the same. The codes' own f32 store is
     /// left out where only int8 convolutions read them outside the group. False (nothing emitted) when no output qualifies.
     /// <paramref name="codes"/>: a group value that is not among <paramref name="outputs"/> (no f32 store) and its expression, whose int8

@@ -1,0 +1,193 @@
+model	precision	engine	batch	status	images_per_s	median_ms	p90_ms	note
+dinov2-l14	fp16	ort-cpu	1	ok	5.55	180.2503	188.5119	
+dinov2-l14	fp16	ort-cpu	8	ok	6.46	1239.2565	1289.3909	
+dinov2-l14	fp16	ort-cpu	32	ok	5.24	6103.6337	6235.0175	
+dinov2-l14	fp16	ort-cuda	1	ok	347.3	2.8793	2.8884	
+dinov2-l14	fp16	ort-cuda	8	ok	775.35	10.3179	10.409	
+dinov2-l14	fp16	ort-cuda	32	ok	836.44	38.2575	38.4328	
+dinov2-l14	fp16	ort-trt	1	ok	564.72	1.7708	1.7795	
+dinov2-l14	fp16	ort-trt	8	ok	1050.17	7.6178	7.6425	
+dinov2-l14	fp16	ort-trt	32	ok	1178.48	27.1536	27.3135	
+dinov2-l14	fp16	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp16	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp16	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp16	sharplight-cpu	1	ok	11.19	89.347	92.004	
+dinov2-l14	fp16	sharplight-cpu	8	ok	14.71	543.849	561.436	
+dinov2-l14	fp16	sharplight-cpu	32	ok	10.73	2983.553	3188.649	
+dinov2-l14	fp16	sharplight-cuda	1	ok	304.41	3.285	3.466	
+dinov2-l14	fp16	sharplight-cuda	8	ok	591.15	13.533	13.581	
+dinov2-l14	fp16	sharplight-cuda	32	ok	656.29	48.759	56.434	
+dinov2-l14	fp16	sharplight-vulkan	1	ok	235.24	4.251	4.273	
+dinov2-l14	fp16	sharplight-vulkan	8	ok	459.22	17.421	18.761	
+dinov2-l14	fp16	sharplight-vulkan	32	ok	512.49	62.44	68.117	
+dinov2-l14	fp16	tensorrt	1	ok	595.18	1.6802	1.6832	
+dinov2-l14	fp16	tensorrt	8	ok	1084.2	7.3787	7.3906	
+dinov2-l14	fp16	tensorrt	32	ok	1232.13	25.9714	26.0605	
+dinov2-l14	fp32	ort-cpu	1	ok	6.62	151.0238	158.3728	
+dinov2-l14	fp32	ort-cpu	8	ok	8.15	981.6544	1014.4693	
+dinov2-l14	fp32	ort-cpu	32	ok	7.21	4435.5216	4541.9215	
+dinov2-l14	fp32	ort-cuda	1	ok	235.3	4.2499	4.2562	
+dinov2-l14	fp32	ort-cuda	8	ok	436.03	18.3472	18.4392	
+dinov2-l14	fp32	ort-cuda	32	ok	457.99	69.87	70.4444	
+dinov2-l14	fp32	ort-trt	1	ok	294.51	3.3954	3.4022	
+dinov2-l14	fp32	ort-trt	8	ok	493.06	16.2253	16.4312	
+dinov2-l14	fp32	ort-trt	32	ok	497.01	64.385	64.8108	
+dinov2-l14	fp32	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp32	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp32	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	fp32	sharplight-cpu	1	ok	10.87	91.981	95.875	
+dinov2-l14	fp32	sharplight-cpu	8	ok	14.05	569.351	600.719	
+dinov2-l14	fp32	sharplight-cpu	32	ok	13.23	2419.204	2497.617	
+dinov2-l14	fp32	sharplight-cuda	1	ok	316.56	3.159	3.17	
+dinov2-l14	fp32	sharplight-cuda	8	ok	613.4	13.042	13.101	
+dinov2-l14	fp32	sharplight-cuda	32	ok	771.47	41.479	44.79	
+dinov2-l14	fp32	sharplight-vulkan	1	ok	289.77	3.451	3.47	
+dinov2-l14	fp32	sharplight-vulkan	8	ok	591.02	13.536	13.604	
+dinov2-l14	fp32	sharplight-vulkan	32	ok	716.7	44.649	48.733	
+dinov2-l14	fp32	tensorrt	1	ok	299.67	3.337	3.3406	
+dinov2-l14	fp32	tensorrt	8	ok	498.73	16.0408	16.0765	
+dinov2-l14	fp32	tensorrt	32	ok	505.49	63.3046	63.6395	
+dinov2-l14	int8-dyn	ort-cpu	1	ok	11.36	88.0296	93.27	
+dinov2-l14	int8-dyn	ort-cpu	8	ok	17.18	465.7446	480.9219	
+dinov2-l14	int8-dyn	ort-cpu	32	ok	14.64	2185.1314	2254.0206	
+dinov2-l14	int8-dyn	ort-cuda	1	ok	7.24	138.1577	146.838	
+dinov2-l14	int8-dyn	ort-cuda	8	ok	13.31	601.2652	838.3462	
+dinov2-l14	int8-dyn	ort-cuda	32	ok	11.28	2836.709	3076.265	
+dinov2-l14	int8-dyn	ort-trt	1	n/a				the TensorRT EP rejects the file (its integer-op outputs have no shapes: 'run shape inference first')
+dinov2-l14	int8-dyn	ort-trt	8	n/a				the TensorRT EP rejects the file (its integer-op outputs have no shapes: 'run shape inference first')
+dinov2-l14	int8-dyn	ort-trt	32	n/a				the TensorRT EP rejects the file (its integer-op outputs have no shapes: 'run shape inference first')
+dinov2-l14	int8-dyn	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-dyn	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-dyn	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-dyn	sharplight-cpu	1	ok	6.46	154.899	158.961	
+dinov2-l14	int8-dyn	sharplight-cpu	8	ok	7.26	1101.255	1428.567	
+dinov2-l14	int8-dyn	sharplight-cpu	32	ok	6.34	5047.711	5117.94	
+dinov2-l14	int8-dyn	sharplight-cuda	1	ok	157.43	6.352	6.37	
+dinov2-l14	int8-dyn	sharplight-cuda	8	ok	217.36	36.805	40.93	
+dinov2-l14	int8-dyn	sharplight-cuda	32	ok	178.61	179.158	211.203	
+dinov2-l14	int8-dyn	sharplight-vulkan	1	ok	32.25	31.003	31.794	
+dinov2-l14	int8-dyn	sharplight-vulkan	8	ok	34.93	229.044	269.892	
+dinov2-l14	int8-dyn	sharplight-vulkan	32	ok	21.58	1483.008	1489.895	
+dinov2-l14	int8-dyn	tensorrt	1	n/a				TensorRT does not parse DynamicQuantizeLinear / MatMulInteger / ConvInteger
+dinov2-l14	int8-dyn	tensorrt	8	n/a				TensorRT does not parse DynamicQuantizeLinear / MatMulInteger / ConvInteger
+dinov2-l14	int8-dyn	tensorrt	32	n/a				TensorRT does not parse DynamicQuantizeLinear / MatMulInteger / ConvInteger
+dinov2-l14	int8-qdq	ort-cpu	1	ok	3.41	292.9712	331.5289	
+dinov2-l14	int8-qdq	ort-cpu	8	ok	7.34	1090.0004	1141.7755	
+dinov2-l14	int8-qdq	ort-cpu	32	ok	7.26	4409.9424	4504.3552	
+dinov2-l14	int8-qdq	ort-cuda	1	ok	167.47	5.9711	5.9806	
+dinov2-l14	int8-qdq	ort-cuda	8	ok	366.84	21.8082	21.9288	
+dinov2-l14	int8-qdq	ort-cuda	32	ok	384.34	83.2606	83.6408	
+dinov2-l14	int8-qdq	ort-trt	1	ok	395.92	2.5258	2.5319	
+dinov2-l14	int8-qdq	ort-trt	8	ok	770.57	10.3819	10.4223	
+dinov2-l14	int8-qdq	ort-trt	32	ok	744.51	42.981	43.221	
+dinov2-l14	int8-qdq	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-qdq	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-qdq	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+dinov2-l14	int8-qdq	sharplight-cpu	1	ok	10.77	92.854	95.279	
+dinov2-l14	int8-qdq	sharplight-cpu	8	ok	10.78	742.378	768.658	
+dinov2-l14	int8-qdq	sharplight-cpu	32	ok	7.58	4219.334	7344.914	
+dinov2-l14	int8-qdq	sharplight-cuda	1	ok	271.08	3.689	3.755	
+dinov2-l14	int8-qdq	sharplight-cuda	8	ok	680.68	11.753	12.91	
+dinov2-l14	int8-qdq	sharplight-cuda	32	ok	737.82	43.371	47.541	
+dinov2-l14	int8-qdq	sharplight-vulkan	1	ok	279.8	3.574	3.585	
+dinov2-l14	int8-qdq	sharplight-vulkan	8	ok	542.15	14.756	14.848	
+dinov2-l14	int8-qdq	sharplight-vulkan	32	ok	594.45	53.831	57.252	
+dinov2-l14	int8-qdq	tensorrt	1	ok	406.16	2.4621	2.4674	
+dinov2-l14	int8-qdq	tensorrt	8	ok	783.99	10.2043	10.2274	
+dinov2-l14	int8-qdq	tensorrt	32	ok	767.27	41.7062	41.8823	
+vit-b16	fp16	ort-cpu	1	ok	28.21	35.4543	36.9758	
+vit-b16	fp16	ort-cpu	8	ok	34.67	230.7443	238.8813	
+vit-b16	fp16	ort-cpu	32	ok	27.21	1175.8377	1213.1529	
+vit-b16	fp16	ort-cuda	1	ok	918.73	1.0885	1.0912	
+vit-b16	fp16	ort-cuda	8	ok	2839.74	2.8172	2.8258	
+vit-b16	fp16	ort-cuda	32	ok	3669.1	8.7215	8.7385	
+vit-b16	fp16	ort-trt	1	ok	1728.52	0.5785	0.5817	
+vit-b16	fp16	ort-trt	8	ok	4780.25	1.6736	1.6762	
+vit-b16	fp16	ort-trt	32	ok	5532.82	5.7837	5.7911	
+vit-b16	fp16	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp16	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp16	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp16	sharplight-cpu	1	ok	48.57	20.589	21.552	
+vit-b16	fp16	sharplight-cpu	8	ok	62.74	127.511	130.387	
+vit-b16	fp16	sharplight-cpu	32	ok	48.37	661.523	695.218	
+vit-b16	fp16	sharplight-cuda	1	ok	982.32	1.018	1.175	
+vit-b16	fp16	sharplight-cuda	8	ok	2196.6	3.642	3.757	
+vit-b16	fp16	sharplight-cuda	32	ok	2640.7	12.118	13.028	
+vit-b16	fp16	sharplight-vulkan	1	ok	517.87	1.931	1.947	
+vit-b16	fp16	sharplight-vulkan	8	ok	1638.67	4.882	5.114	
+vit-b16	fp16	sharplight-vulkan	32	ok	2045.64	15.643	17.98	
+vit-b16	fp16	tensorrt	1	ok	1775.9	0.5631	0.5653	
+vit-b16	fp16	tensorrt	8	ok	4782.4	1.6728	1.6766	
+vit-b16	fp16	tensorrt	32	ok	5532.17	5.7843	5.7934	
+vit-b16	fp32	ort-cpu	1	ok	36.58	27.337	28.1761	
+vit-b16	fp32	ort-cpu	8	ok	42.32	189.0514	195.7126	
+vit-b16	fp32	ort-cpu	32	ok	37.43	854.8375	886.054	
+vit-b16	fp32	ort-cuda	1	ok	736.92	1.357	1.3669	
+vit-b16	fp32	ort-cuda	8	ok	1852.16	4.3193	4.3281	
+vit-b16	fp32	ort-cuda	32	ok	2067.99	15.474	15.5087	
+vit-b16	fp32	ort-trt	1	ok	990.07	1.01	1.0134	
+vit-b16	fp32	ort-trt	8	ok	2078.84	3.8483	3.8522	
+vit-b16	fp32	ort-trt	32	ok	2386.39	13.4094	13.452	
+vit-b16	fp32	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp32	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp32	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	fp32	sharplight-cpu	1	ok	43.06	23.221	25.178	
+vit-b16	fp32	sharplight-cpu	8	ok	67.22	119.017	128.448	
+vit-b16	fp32	sharplight-cpu	32	ok	63.37	504.974	513.657	
+vit-b16	fp32	sharplight-cuda	1	ok	1085.78	0.921	0.932	
+vit-b16	fp32	sharplight-cuda	8	ok	2486.79	3.217	3.221	
+vit-b16	fp32	sharplight-cuda	32	ok	3328.83	9.613	9.635	
+vit-b16	fp32	sharplight-vulkan	1	ok	770.42	1.298	1.456	
+vit-b16	fp32	sharplight-vulkan	8	ok	2341.24	3.417	3.723	
+vit-b16	fp32	sharplight-vulkan	32	ok	3151.78	10.153	11.007	
+vit-b16	fp32	tensorrt	1	ok	1023.74	0.9768	0.9842	
+vit-b16	fp32	tensorrt	8	ok	2083.65	3.8394	3.8472	
+vit-b16	fp32	tensorrt	32	ok	2391.57	13.3803	13.4	
+vit-b16	int8-dyn	ort-cpu	1	ok	50.24	19.9035	20.7426	
+vit-b16	int8-dyn	ort-cpu	8	ok	63.69	125.6028	136.1829	
+vit-b16	int8-dyn	ort-cpu	32	ok	53.23	601.12	608.1947	
+vit-b16	int8-dyn	ort-cuda	1	ok	21.84	45.7867	52.1446	
+vit-b16	int8-dyn	ort-cuda	8	ok	43.54	183.7596	287.4648	
+vit-b16	int8-dyn	ort-cuda	32	ok	32.52	984.1403	1029.3049	
+vit-b16	int8-dyn	ort-trt	1	n/a				the TensorRT EP rejects the file (its integer-op outputs have no shapes: 'run shape inference first')
+vit-b16	int8-dyn	ort-trt	8	n/a				the TensorRT EP rejects the file (its integer-op outputs have no shapes: 'run shape inference first')
+vit-b16	int8-dyn	ort-trt	32	n/a				the TensorRT EP rejects the file (its integer-op outputs have no shapes: 'run shape inference first')
+vit-b16	int8-dyn	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-dyn	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-dyn	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-dyn	sharplight-cpu	1	ok	28.34	35.285	36.758	
+vit-b16	int8-dyn	sharplight-cpu	8	ok	33.28	240.392	249.588	
+vit-b16	int8-dyn	sharplight-cpu	32	ok	27.23	1175.367	1385.975	
+vit-b16	int8-dyn	sharplight-cuda	1	ok	484.26	2.065	2.071	
+vit-b16	int8-dyn	sharplight-cuda	8	ok	771.53	10.369	10.386	
+vit-b16	int8-dyn	sharplight-cuda	32	ok	842.04	38.003	38.862	
+vit-b16	int8-dyn	sharplight-vulkan	1	ok	107.77	9.279	10.832	
+vit-b16	int8-dyn	sharplight-vulkan	8	ok	120.64	66.313	75.559	
+vit-b16	int8-dyn	sharplight-vulkan	32	ok	116.8	273.972	278.483	
+vit-b16	int8-dyn	tensorrt	1	n/a				TensorRT does not parse DynamicQuantizeLinear / MatMulInteger / ConvInteger
+vit-b16	int8-dyn	tensorrt	8	n/a				TensorRT does not parse DynamicQuantizeLinear / MatMulInteger / ConvInteger
+vit-b16	int8-dyn	tensorrt	32	n/a				TensorRT does not parse DynamicQuantizeLinear / MatMulInteger / ConvInteger
+vit-b16	int8-qdq	ort-cpu	1	ok	14.05	71.181	85.6473	
+vit-b16	int8-qdq	ort-cpu	8	ok	32.04	249.6503	266.4317	
+vit-b16	int8-qdq	ort-cpu	32	ok	33.43	957.2716	986.7451	
+vit-b16	int8-qdq	ort-cuda	1	ok	460.12	2.1734	2.1813	
+vit-b16	int8-qdq	ort-cuda	8	ok	1456.75	5.4917	5.5061	
+vit-b16	int8-qdq	ort-cuda	32	ok	1781.14	17.9661	17.9907	
+vit-b16	int8-qdq	ort-trt	1	ok	1151.53	0.8684	0.873	
+vit-b16	int8-qdq	ort-trt	8	ok	3212.16	2.4905	2.4961	
+vit-b16	int8-qdq	ort-trt	32	ok	3609.57	8.8653	8.883	
+vit-b16	int8-qdq	ort-vulkan	1	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-qdq	ort-vulkan	8	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-qdq	ort-vulkan	32	n/a				ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)
+vit-b16	int8-qdq	sharplight-cpu	1	ok	36.58	27.336	30.129	
+vit-b16	int8-qdq	sharplight-cpu	8	ok	47.07	169.968	184.726	
+vit-b16	int8-qdq	sharplight-cpu	32	ok	32.28	991.266	1031.573	
+vit-b16	int8-qdq	sharplight-cuda	1	ok	798.72	1.252	1.263	
+vit-b16	int8-qdq	sharplight-cuda	8	ok	2574.83	3.107	3.12	
+vit-b16	int8-qdq	sharplight-cuda	32	ok	3045.01	10.509	10.538	
+vit-b16	int8-qdq	sharplight-vulkan	1	ok	646.83	1.546	1.56	
+vit-b16	int8-qdq	sharplight-vulkan	8	ok	2256.7	3.545	3.582	
+vit-b16	int8-qdq	sharplight-vulkan	32	ok	2608.62	12.267	12.323	
+vit-b16	int8-qdq	tensorrt	1	ok	1266.77	0.7894	0.7924	
+vit-b16	int8-qdq	tensorrt	8	ok	3219.26	2.485	2.4923	
+vit-b16	int8-qdq	tensorrt	32	ok	3613.17	8.8565	8.8709	

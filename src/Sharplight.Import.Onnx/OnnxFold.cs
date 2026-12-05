@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Runtime.InteropServices;
 using Sharplight.Tensors;
 
 namespace Sharplight.Import.Onnx;
@@ -770,7 +771,6 @@ internal static partial class OnnxFold
             axis += x.Rank;
         }
 
-        var f = x.Floats();
         var s = sc.Floats();
         var z = zp?.Floats();
         long inner = 1;
@@ -780,6 +780,13 @@ internal static partial class OnnxFold
         }
 
         long ax = x.Rank == 0 ? 1 : x.Dims[axis];
+        if (x.ElemType is OnnxType.Int8 or OnnxType.UInt8 && sc.ElemType == OnnxType.Float && x.Count >= MinLazyDequantize
+            && (s.Length == 1 || s.Length == ax) && (z is null || z.Length == 1 || z.Length == ax))
+        {
+            return LazyDequantize(x, s, z, axis, inner, ax);
+        }
+
+        var f = x.Floats();
         var r = new double[f.Length];
         for (long i = 0; i < f.Length; i++)
         {
@@ -787,6 +794,56 @@ internal static partial class OnnxFold
             r[i] = (float)((f[i] - (z is null ? 0 : z[z.Length == 1 ? 0 : c])) * s[s.Length == 1 ? 0 : c]);
         }
         return OnnxConst.FromFloats(sc.IsFloat ? sc.ElemType : OnnxType.Float, x.Dims, r);
+    }
+
+    /// <summary>Elements from which <see cref="Dequantize"/> of 8-bit integers is computed when read instead of at once (weights, not shape values).</summary>
+    private const long MinLazyDequantize = 4096;
+
+    /// <summary>
+    /// <see cref="Dequantize"/> of int8 / uint8 values with f32 scales, computed when read (in parallel) and carrying the codes (#1743): the
+    /// values minus their zero point as int8 when they all fit (int8 with zero points 0, uint8 with zero points 128), so that int8 products
+    /// take the codes instead of recovering them from the f32 values.
+    /// </summary>
+    private static OnnxConst LazyDequantize(OnnxConst x, double[] s, double[]? z, int axis, long inner, long ax)
+    {
+        bool signed = x.ElemType == OnnxType.Int8;
+        var produce = () =>
+        {
+            var q = x.ReadBytes();
+            var bytes = new byte[q.LongLength * sizeof(float)];
+            const int Chunk = 1 << 16;
+            Parallel.For(0L, (q.LongLength + Chunk - 1) / Chunk, chunk =>
+            {
+                var values = MemoryMarshal.Cast<byte, float>(bytes.AsSpan());
+                long end = Math.Min(q.LongLength, (chunk + 1) * Chunk);
+                for (long i = chunk * Chunk; i < end; i++)
+                {
+                    long c = (i / inner) % ax;
+                    double v = signed ? (sbyte)q[i] : q[i];
+                    values[(int)i] = (float)((v - (z is null ? 0 : z[z.Length == 1 ? 0 : c])) * s[s.Length == 1 ? 0 : c]);
+                }
+            });
+            return bytes;
+        };
+
+        OnnxConst? codes = null;
+        if (signed ? z is null || z.All(v => v == 0) : z is not null && z.All(v => v == 128))
+        {
+            codes = signed ? x : OnnxConst.Lazy(OnnxType.Int8, x.Dims, () =>
+            {
+                var q = x.ReadBytes();
+                var shifted = new byte[q.Length];
+                for (int i = 0; i < q.Length; i++)
+                {
+                    shifted[i] = (byte)(q[i] ^ 0x80);
+                }
+
+                return shifted;
+            });
+        }
+
+        var scaled = codes is null ? null : new OnnxScaledCodes(codes, [.. s.Select(v => (float)v)], axis);
+        return OnnxConst.Lazy(OnnxType.Float, x.Dims, produce, "", scaled);
     }
 
     public static OnnxConst ConstantValue(OnnxNode n)

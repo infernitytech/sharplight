@@ -663,7 +663,7 @@ internal sealed partial class GraphLowerer
         long o2 = parts.Count > 2 ? widths[0] + widths[1] : n;
         long rowsMax = Math.Min(first.RowsMax, MultiGemmMaxRows);
         int blockK = DiagnosticSwitches.GemmBlockK == 64 && k % 64 == 0 ? 64 : 32;
-        int TileRows(long rows) => fp8 ? MmqTileRowsFor(rows, fp8: true) : Gemm2TileRowsFor(rows);
+        int TileRows(long rows) => fp8 ? MmqTileRowsFor(rows, n, k, 128, fp8: true) : Gemm2TileRowsFor(rows);
         int Columns(int tileRows) => fp8 ? MmqColumns(tileRows) : Gemm2Columns(tileRows);
         int Split(long rows) => DiagnosticSwitches.MultiGemmSplit ?? (fp8 ? QuantizedGemmSplit(n, k, rows, 128, fp8: true)
             : ChooseSplit(n, k, rows, TileRows(rows), Columns(TileRows(rows)), blockK, GemmWaveTiles));
