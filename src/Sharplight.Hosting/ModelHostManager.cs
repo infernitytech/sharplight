@@ -218,7 +218,7 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
         var targets = new List<DeviceMemory>();
         foreach (var part in DeviceSpecifications.Split(device ?? _options.Defaults.Device ?? DeviceSpecifications.Auto))
         {
-            if (FindTarget(memory, part, footprint.Total, cpuOffload) is { } target && !targets.Contains(target))
+            if (FindTarget(memory, part, footprint.Total, cpuOffload) is { } target && !targets.Any(known => PhysicalIdOf(known) == PhysicalIdOf(target)))
             {
                 targets.Add(target);
             }
@@ -315,12 +315,20 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
             return memory.First(entry => entry.Id == named.Id);
         }
 
-        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu), Rank, entry => (entry.PlanningFreeBytes, entry.UsableBytes), bytes,
+        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu && !IsAlias(entry)), Rank, entry => (entry.PlanningFreeBytes, entry.UsableBytes), bytes,
                 entry => entry.ReserveBytes ?? _options.ReserveFor(null),
                 offload && Devices.Cpu is not null)
             ?? (Devices.Cpu is { } cpu ? memory.FirstOrDefault(entry => entry.Id == cpu.Id) : null)
             ?? memory.FirstOrDefault(entry => !entry.IsGpu);
     }
+
+    /// <summary>The physical device of a memory entry (<see cref="DeviceInfo.PhysicalId"/>; pools that are no inventory device: their id).</summary>
+    private string PhysicalIdOf(DeviceMemory entry)
+        => Devices.Devices.FirstOrDefault(device => device.Id == entry.Id)?.Info.PhysicalId ?? entry.Id;
+
+    /// <summary>Whether a memory entry is another provider's view of a GPU an earlier inventory device lists (<see cref="DeviceInventory.IsAlias"/>).</summary>
+    private bool IsAlias(DeviceMemory entry)
+        => Devices.Devices.FirstOrDefault(device => device.Id == entry.Id) is { } device && Devices.IsAlias(device);
 
     // Pools that are no device of this machine (segment workers) come after every local GPU: the placement does not choose them.
     private int Rank(DeviceMemory entry)

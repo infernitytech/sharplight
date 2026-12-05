@@ -16,6 +16,7 @@ public sealed class DeviceInventory : IDisposable
     private readonly StorageLayout? _storage;
     private readonly DevicePool _pool = new();
     private readonly Lazy<IReadOnlyList<HostDevice>> _devices;
+    private readonly Lazy<IReadOnlyList<HostDevice>> _physical;
 
     /// <summary>Creates the inventory.</summary>
     /// <param name="providers">The execution providers (<c>services.AddSharplight()</c>).</param>
@@ -29,6 +30,7 @@ public sealed class DeviceInventory : IDisposable
         _options = options.Value;
         _storage = storage;
         _devices = new(Discover);
+        _physical = new(() => [.. Devices.DistinctBy(device => device.Info.PhysicalId, StringComparer.Ordinal)]);
     }
 
     /// <summary>
@@ -36,6 +38,24 @@ public sealed class DeviceInventory : IDisposable
     /// GPU may come before a discrete one); providers that fail to enumerate are skipped.
     /// </summary>
     public IReadOnlyList<HostDevice> Devices => _devices.Value;
+
+    /// <summary>
+    /// <see cref="Devices"/> with each physical device once (#1754): a GPU that several providers list (the same <see cref="DeviceInfo.PhysicalId"/>,
+    /// e.g. <c>cuda:0</c> and <c>vulkan:0</c> on one NVIDIA card) is kept under the first of them in <see cref="Devices"/>' order, i.e. the provider
+    /// registered first. Automatic placement chooses among these; the other entries stay addressable by id.
+    /// </summary>
+    public IReadOnlyList<HostDevice> PhysicalDevices => _physical.Value;
+
+    /// <summary>
+    /// Whether <paramref name="device"/> is another provider's view of a physical device that <see cref="PhysicalDevices"/> lists under an
+    /// earlier entry (the same <see cref="DeviceInfo.PhysicalId"/>).
+    /// </summary>
+    /// <param name="device">The device.</param>
+    public bool IsAlias(HostDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        return !PhysicalDevices.Contains(device) && Devices.Contains(device);
+    }
 
     /// <summary>The devices opened so far.</summary>
     public IReadOnlyList<IComputeDevice> OpenedDevices => _pool.Devices;
@@ -110,14 +130,14 @@ public sealed class DeviceInventory : IDisposable
     /// <summary>
     /// The device <see cref="DeviceSpecifications.Auto"/> places a model of <paramref name="requiredBytes"/> on: the GPU of the best class
     /// (<see cref="DevicePreference"/>) with the most free memory beyond the reserve, one where the model fits first, and the CPU when
-    /// there is no GPU. Opens the GPUs it compares.
+    /// there is no GPU. Each physical GPU is compared once (<see cref="PhysicalDevices"/>). Opens the GPUs it compares.
     /// </summary>
     /// <param name="requiredBytes">The estimated footprint, or 0 when no model is known yet.</param>
     /// <param name="cpuOffload">What does not fit runs on the CPU, so the best class takes every model.</param>
     /// <returns>The device.</returns>
     /// <exception cref="InvalidOperationException">No device is available.</exception>
     public HostDevice ChooseAuto(long requiredBytes = 0, bool cpuOffload = false)
-        => AutoPlacement.Choose(Devices.Where(device => device.IsGpu), device => DevicePreference.Rank(device.Info.Kind), FreeMemory, requiredBytes,
+        => AutoPlacement.Choose(PhysicalDevices.Where(device => device.IsGpu), device => DevicePreference.Rank(device.Info.Kind), FreeMemory, requiredBytes,
             device => _options.ReserveFor(device.Info), cpuOffload)
             ?? Cpu ?? throw new InvalidOperationException("No device is available.");
 
