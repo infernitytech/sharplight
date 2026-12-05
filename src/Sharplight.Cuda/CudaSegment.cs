@@ -352,7 +352,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// <remarks>True unless every execution is profiled (<see cref="Profile"/>) or synchronized per launch.</remarks>
     public bool ExecutesAsynchronously => !Profile && !DiagnosticSwitches.SyncEachLaunch && _program.ProducedSymbols.Count == 0;
 
-    /// <summary>Per-launch GPU timing with events. Defaults to on with <c>SHARPLIGHT_CUDA_PROFILE=1</c>.</summary>
+    /// <summary>Per-launch GPU timing (launches back to back between timer stamps, #1721). Defaults to on with <c>SHARPLIGHT_CUDA_PROFILE=1</c>.</summary>
     public bool Profile { get; set; } = DiagnosticSwitches.Profile;
 
     /// <summary>Accumulated GPU time per launch name (key: "&lt;launch&gt; T=&lt;tokens&gt;").</summary>
@@ -2563,7 +2563,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         }
     }
 
-    /// <summary>Runs each launch between its own pair of events and accumulates its GPU time in <see cref="ProfileData"/>.</summary>
     /// <summary>
     /// The launch name as profiles show it: without the node name (its second word), with the kernel's entry point, so launches of
     /// the same kind add up as in the Vulkan provider's profile.
@@ -2574,14 +2573,40 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         return $"{parts[0]}{(parts.Length > 2 ? " " + string.Join(" ", parts[2..]) : "")} {entryPoint}";
     }
 
+    /// <summary>
+    /// Runs the recording once for the profile and accumulates each launch's GPU time in <see cref="ProfileData"/>: queued behind a stream
+    /// gate with a timer stamp between every two launches (<see cref="CudaQueuedProfile"/>, #1721), so the launches run back to back as in an
+    /// unprofiled execution (without the programmatic dependent launches and concurrent graph branches of one), or with <c>SHARPLIGHT_CUDA_PROFILE_ISOLATED=1</c> (or where the gate is unavailable) each between its own pair
+    /// of events with a wait after it (the profile before #1721: every launch then also pays launch latency and the idle device's ramp-up; also
+    /// with <c>SHARPLIGHT_CUDA_SYNC</c>, whose waits would never end on a held stream).
+    /// </summary>
     private void RunProfiled(CudaRecordedLaunch[] launches, string key)
     {
-        double total = 0;
-        foreach (var launch in launches)
+        if (!DiagnosticSwitches.ProfileIsolated && !_queuedProfileTried)
         {
-            double ms = Run(new ReadOnlySpan<CudaRecordedLaunch>(in launch));
+            _queuedProfileTried = true;
+            _queuedProfile = CudaQueuedProfile.TryCreate(_dev, _stream);
+        }
+
+        var times = new double[launches.Length];
+        if (_queuedProfile is { } profile && !DiagnosticSwitches.ProfileIsolated && !DiagnosticSwitches.SyncEachLaunch)
+        {
+            RunQueued(launches, profile, times);
+        }
+        else
+        {
+            for (int i = 0; i < launches.Length; i++)
+            {
+                times[i] = Run(new ReadOnlySpan<CudaRecordedLaunch>(in launches[i]));
+            }
+        }
+
+        double total = 0;
+        for (int i = 0; i < launches.Length; i++)
+        {
+            double ms = times[i];
             total += ms;
-            string name = $"{launch.ProfileName} {key}";
+            string name = $"{launches[i].ProfileName} {key}";
             ProfileData[name] = ProfileData.TryGetValue(name, out var entry)
                 ? (entry.Ms + ms, entry.Count + 1, Math.Min(entry.MinMs, ms))
                 : (ms, 1, ms);
@@ -2589,6 +2614,41 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
         LastGpuMs = total;
     }
+
+    /// <summary>
+    /// The queued profile of <see cref="RunProfiled"/>: chunks of at most <see cref="CudaQueuedProfile.MaxLaunches"/> launches, each queued
+    /// on the held stream with a stamp kernel after every launch, then released and waited for. Launches stay plain (never programmatic
+    /// dependents: a dependent would start before the stamp after its predecessor) and in program order.
+    /// </summary>
+    private void RunQueued(CudaRecordedLaunch[] launches, CudaQueuedProfile profile, double[] times)
+    {
+        for (int begin = 0; begin < launches.Length; begin += CudaQueuedProfile.MaxLaunches)
+        {
+            int count = Math.Min(CudaQueuedProfile.MaxLaunches, launches.Length - begin);
+            profile.Hold(_stream);
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    _previousOneWave = false;
+                    Launch(launches[begin + i]);
+                    profile.Stamp(_stream);
+                }
+            }
+            finally
+            {
+                profile.Release();
+            }
+
+            profile.Download(_stream);
+            Synchronize("the launches of segment " + Segment.Index);
+            profile.Elapsed(times.AsSpan(begin, count));
+        }
+    }
+
+    /// <summary>The gate and stamps of the queued profile (#1721), created at the first profiled run; null where the device has none.</summary>
+    private CudaQueuedProfile? _queuedProfile;
+    private bool _queuedProfileTried;
 
     /// <summary>Number of launches of a step with the given token count (all on one stream, so no barriers).</summary>
     /// <param name="tokens">Value of every symbol.</param>
@@ -2716,6 +2776,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         }
 
         _staging?.Dispose();
+        _queuedProfile?.Dispose();
 
         if (_start != 0)
         {

@@ -121,6 +121,9 @@ public sealed record HostedModelSettings
     /// <summary>The inter-token latency engine steps are bounded to while some sequence decodes, or null (off).</summary>
     public TimeSpan? MaxInterTokenLatency { get; init; }
 
+    /// <summary>The relative step bound while some sequence decodes (multiple of the decode-only step), or null (the engine's default).</summary>
+    public double? MaxStepStretch { get; init; }
+
     /// <summary>How a paged KV cache admits requests when it runs short, or null (the engine's default: queue).</summary>
     public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; init; }
 
@@ -194,6 +197,7 @@ public sealed record HostedModelSettings
             StepTokens = model.StepTokens ?? defaults.StepTokens,
             MinStepTokens = model.MinStepTokens ?? defaults.MinStepTokens,
             MaxInterTokenLatency = (model.MaxInterTokenLatency ?? defaults.MaxInterTokenLatency) is { } itl && itl > TimeSpan.Zero ? itl : null,
+            MaxStepStretch = (model.MaxStepStretch ?? defaults.MaxStepStretch) is { } stretch && stretch >= 0 ? stretch : null,
             KvAdmission = model.KvAdmission ?? defaults.KvAdmission,
             NgramDraftTokens = model.NgramDraftTokens ?? defaults.NgramDraftTokens ?? 0,
             MtpDraftTokens = model.MtpDraftTokens ?? defaults.MtpDraftTokens ?? 0,
