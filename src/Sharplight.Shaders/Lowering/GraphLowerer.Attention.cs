@@ -2047,14 +2047,16 @@ internal sealed partial class GraphLowerer
     private const long FewRowDecodeMaxHeads = 4;
 
     /// <summary>
-    /// Workgroups per key range from which the hand-written CUDA decode kernel of head size 64 runs one key range per row
-    /// (<c>DEC_ONE_RANGE_WG</c>, <see cref="NativeDecodeOneRangeBlocksPerSm"/> per SM), or 0 where another kernel serves the rows, the
-    /// device has no compute-unit count or <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=0</c>.
+    /// Workgroups per key range from which the hand-written CUDA decode kernel of head size 64 (or 128 with at least
+    /// <see cref="NativeDecodeOneRangeMinHeads128"/> query heads per block) runs one key range per row (<c>DEC_ONE_RANGE_WG</c>,
+    /// <see cref="NativeDecodeOneRangeBlocksPerSm"/> per SM), or 0 where another kernel serves the rows, the device has no compute-unit
+    /// count or <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=0</c>.
     /// </summary>
     private long NativeDecodeOneRangeWorkgroups(AttentionPlan plan, long headsPerGroup)
     {
         long perSm = DiagnosticSwitches.AttentionDecodeOneRange ?? NativeDecodeOneRangeBlocksPerSm;
-        bool native = plan.D == 64 && NativeDecodeForm(plan) && headsPerGroup <= 8 && !FusedDecodeCombine(plan, headsPerGroup);
+        bool native = (plan.D == 64 || (plan.D == 128 && headsPerGroup >= NativeDecodeOneRangeMinHeads128)) && NativeDecodeForm(plan) && headsPerGroup <= 8
+                      && !FusedDecodeCombine(plan, headsPerGroup);
         return native && perSm > 0 && _opt.ComputeUnits > 0 ? perSm * _opt.ComputeUnits : 0;
     }
 
@@ -2071,6 +2073,17 @@ internal sealed partial class GraphLowerer
     /// sequences the PTX split target already gives one range).
     /// </summary>
     private const int NativeDecodeOneRangeBlocksPerSm = 1;
+
+    /// <summary>
+    /// Fewest query heads per block (<c>HPW</c>) for which the hand-written CUDA decode kernel of head size 128 takes the one-range rule of
+    /// <see cref="NativeDecodeOneRangeWorkgroups"/> (#1448). RTX 4090 (128 SMs), BatchBench GPU ms per step, split → one range: Qwen3-30B-A3B-GPTQ-Int4
+    /// (8 heads per block) at 64 rows x ~300 keys 17.22 → 16.81 and x 768 keys 19.88 → 19.38, at 32 rows x 768 keys 14.30 → 14.07;
+    /// Llama-3.1-8B bf16 (4 heads per block) at 32 rows x 1,400 keys 25.99 → 25.70, at 16 rows 20.60 → 20.46. The kernel's time is unchanged
+    /// (one range at one block per SM: +1-2 µs), the combine launch (5-11 µs per layer) is gone. Qwen3-0.6B's 2-head blocks keep the split:
+    /// on the RTX PRO 4500 its 32 rows x 4,096 keys lost on one range (#713, above), although the RTX 4090 gains there too (18.23 → 18.08).
+    /// docs/benchmarks/1448.md.
+    /// </summary>
+    private const long NativeDecodeOneRangeMinHeads128 = 4;
 
     /// <summary>
     /// The kernel of <paramref name="decode"/>'s decode rows for the macros <paramref name="macros"/>: its tensor-core <c>fa_mqa</c> form, the

@@ -151,19 +151,21 @@ public sealed class PagedAttentionTests
     /// <summary>
     /// Decode rows of 64 sequences of 520-620 keys at head size 64 with 8 workgroups per row (Llama-3.2-1B's 32 / 8 heads): on CUDA the
     /// hand-written decode kernel runs one key range per row there (at least one block per SM, <c>DEC_ONE_RANGE_WG</c>, #713 / #896) where its
-    /// split rule alone gives two ranges and the combine; also the rows of 8 sequences (several ranges).
+    /// split rule alone gives two ranges and the combine; also the rows of 8 sequences (several ranges). Head size 128 with 8 query heads per
+    /// KV head (Qwen3-30B-A3B's 32 / 4: 4 blocks per row) takes the same rule from 4 heads per block (#1448).
     /// </summary>
     [Theory]
-    [InlineData("f16")]
-    [InlineData("f8e4m3_b32")]
-    public void ManySequencesLongContextsDecode(string cacheType)
+    [InlineData("f16", 64, 32, 8)]
+    [InlineData("f8e4m3_b32", 64, 32, 8)]
+    [InlineData("f16", 128, 32, 4)]
+    public void ManySequencesLongContextsDecode(string cacheType, int D, int Hq, int Hkv)
     {
         const int slots = 64;
         var prompt = Enumerable.Range(0, slots).Select(s => (s, 170 + s % 7 * 15)).ToArray();
         var decode = Enumerable.Range(0, slots).Select(s => (s, 1)).ToArray();
         var few = Enumerable.Range(0, 8).Select(s => (s * 8, 1)).ToArray();
         var script = new List<(int Slot, int Tokens)[]> { prompt, prompt, prompt, decode, few, decode };
-        Check(cacheType, 64, 64, 32, 8, slots, 1024, slots * 1024 / BlockSize, script, resetStep: -1, maxTokens: slots * 260);
+        Check(cacheType, D, D, Hq, Hkv, slots, 1024, slots * 1024 / BlockSize, script, resetStep: -1, maxTokens: slots * 260);
     }
 
     /// <summary>

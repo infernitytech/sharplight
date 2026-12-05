@@ -1,0 +1,10 @@
+ 03:40:19 up 5 days,  8:51,  1 user,  load average: 50.53, 48.94, 43.47
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24109 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 8 | 49.8 | 822 / 0 | 8.91 / 9.42, 8.85; mean 9.48 ± 0.27 |
+| 16 | 27.8 | 774 / 0 | 11.08 / 11.64, 11.00; mean 11.69 ± 0.33 |
+| 32 | 23.8 | 727 / 0 | 13.50 / 14.62, 13.23; mean 14.46 ± 0.41 |
+| 64 | 24.1 | 726 / 0 | 18.52 / 18.96, 18.27; mean 18.96 ± 0.24 |
