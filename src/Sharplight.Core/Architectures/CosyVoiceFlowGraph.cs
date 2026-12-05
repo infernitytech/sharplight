@@ -109,8 +109,8 @@ internal static class CosyVoiceFlowGraph
 
         var h = b.Linear(b.Concat(1, x, cond, mu, KokoroBlocks.StyleRows(b, spks, x)), E + "input_embed.proj.weight", E + "input_embed.proj.bias", "flow.input");
         h = b.Add(h, CausalConvPosition(b, h));
-        var ones = b.Constant("flow.norm_ones", DataType.F32, new Shape(dim), KokoroBlocks.Bytes([.. Enumerable.Repeat(1f, dim)]));
-        var zeros = b.Constant("flow.norm_zeros", DataType.F32, new Shape(dim), KokoroBlocks.Bytes(new float[dim]));
+        var ones = b.Constant("flow.norm_ones", new Shape(dim), [.. Enumerable.Repeat(1f, dim)]);
+        var zeros = b.Constant("flow.norm_zeros", new Shape(dim), new float[dim]);
         Value Norm(Value v) => b.Emit1("LayerNorm", [v, ones, zeros], Attributes.From(("eps", 1e-6f)));
         int timeChannels = (int)weights(E + "time_embed.time_mlp.0.weight")!.Shape[1].Fixed;
         var timeAct = b.Silu(F5TransformerGraph.TimeEmbedding(b, E, timeChannels, t));

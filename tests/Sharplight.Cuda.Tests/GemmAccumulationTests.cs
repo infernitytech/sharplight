@@ -91,15 +91,21 @@ public sealed class GemmAccumulationTests
     /// <summary>The exact sums of every <paramref name="stride"/>-th row (f64) and their Σ|x·w|.</summary>
     internal static (double[] Exact, double[] Magnitude) ExactSums(float[] x, ushort[] w, int rows, int k, int n, int stride)
     {
-        int sampled = (rows + stride - 1) / stride;
-        var exact = new double[(long)sampled * n];
-        var magnitude = new double[exact.Length];
         var wf = new float[w.Length];
         for (long i = 0; i < w.Length; i++)
         {
             wf[i] = BitConverter.UInt32BitsToSingle((uint)w[i] << 16);
         }
 
+        return ExactSums(x, wf, rows, k, n, stride);
+    }
+
+    /// <summary>The exact sums of every <paramref name="stride"/>-th row (f64) and their Σ|x·w| for weights <paramref name="wf"/> ([n, k]).</summary>
+    internal static (double[] Exact, double[] Magnitude) ExactSums(float[] x, float[] wf, int rows, int k, int n, int stride)
+    {
+        int sampled = (rows + stride - 1) / stride;
+        var exact = new double[(long)sampled * n];
+        var magnitude = new double[exact.Length];
         Parallel.For(0, sampled * n, index =>
         {
             int r = index / n * stride, c = index % n;
@@ -135,14 +141,17 @@ public sealed class GemmAccumulationTests
     }
 
     /// <summary>y = x · Wᵀ on <paramref name="device"/> with bf16 weights; <paramref name="launches"/> gets the CUDA launches' profile labels.</summary>
-    internal static float[] Run(IComputeDevice device, float[] x, ushort[] w, int rows, int k, int n, List<string> launches)
+    internal static float[] Run(IComputeDevice device, float[] x, ushort[] w, int rows, int k, int n, List<string> launches) =>
+        Run(device, x, DataType.BF16, System.Runtime.InteropServices.MemoryMarshal.AsBytes(w.AsSpan()).ToArray(), rows, k, n, launches);
+
+    /// <summary>y = x · Wᵀ on <paramref name="device"/> with weights of <paramref name="type"/> (<paramref name="bytes"/>, [n, k]).</summary>
+    internal static float[] Run(IComputeDevice device, float[] x, DataType type, byte[] bytes, int rows, int k, int n, List<string> launches)
     {
         using (device)
         {
             var tg = new TG("cuda-gemm-accumulation");
             var input = tg.InF("x", TG.T, k);
-            var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(w.AsSpan()).ToArray();
-            tg.B.Output("y", tg.B.MatMul(input, tg.W("w", DataType.BF16, new Shape((Dim)n, (Dim)k), bytes)));
+            tg.B.Output("y", tg.B.MatMul(input, tg.W("w", type, new Shape((Dim)n, (Dim)k), bytes)));
             var graph = tg.B.Build();
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {

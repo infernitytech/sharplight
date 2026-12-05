@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -48,9 +49,9 @@ internal static class HfSpqrWeights
             return tensors;
         }
 
-        int bits = HfPackedBits.Int(settings, "bits", 3);
-        int beta1 = HfPackedBits.Int(settings, "beta1", Tile);
-        int beta2 = HfPackedBits.Int(settings, "beta2", Tile);
+        int bits = settings.Int("bits", 3);
+        int beta1 = settings.Int("beta1", Tile);
+        int beta2 = settings.Int("beta2", Tile);
         if (bits != 3 || beta1 != Tile || beta2 != Tile)
         {
             throw new NotSupportedException($"SpQR with {bits} bits and {beta1} x {beta2} tiles (only 3 bits with 16 x 16 tiles are read).");

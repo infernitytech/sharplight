@@ -333,8 +333,8 @@ public sealed class ServingChatClient : IChatClient
         var parts = message.Contents
             .Select(content => content switch
             {
-                DataContent data when data.HasTopLevelMediaType("image") => ChatPart.FromImage(new ImageData(data.Data.ToArray(), data.MediaType, null)),
-                DataContent data when data.HasTopLevelMediaType("audio") => ChatPart.FromAudio(new AudioData(data.Data.ToArray(), data.MediaType)),
+                DataContent data when data.HasTopLevelMediaType("image") => ChatPart.FromImage(new ImageData(data.Data, data.MediaType, null)),
+                DataContent data when data.HasTopLevelMediaType("audio") => ChatPart.FromAudio(new AudioData(data.Data, data.MediaType)),
                 TextContent t => ChatPart.FromText(t.Text),
                 _ => null,
             })

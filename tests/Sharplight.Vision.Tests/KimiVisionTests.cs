@@ -210,7 +210,7 @@ public class KimiVisionTests
     {
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
-        var embeddings = vision.Encode(pre);
+        var embeddings = vision.EncodeToArray(pre);
         using var file = File.OpenRead(reference);
         using var reader = new BinaryReader(file);
         int rows = reader.ReadInt32();

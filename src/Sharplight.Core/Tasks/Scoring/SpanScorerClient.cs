@@ -69,6 +69,11 @@ internal sealed class SpanScorerClient : ISpanScorer
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Scores a two-option prompt (#1468): the first run of the span scoring graph happens at load (the vision tower of <see cref="ScoreWithImagesAsync"/> still compiles on its first image request).</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => ScoreAsync([new PromptSegment("Answer:", PromptSegmentRole.Question), new PromptSegment(" yes", PromptSegmentRole.Option), new PromptSegment(" no", PromptSegmentRole.Option)], null, cancellationToken);
+
     /// <summary>
     /// Tokenizes <paramref name="segments"/> one by one (BOS first when the tokenizer adds one) and marks the question and option segments as
     /// spans (see <see cref="ISpanScorer.ScoreAsync"/>).
@@ -158,7 +163,7 @@ internal sealed class SpanScorerClient : ISpanScorer
         {
             _vision ??= CompileVision();
             var preprocessed = images.Select(_vision.Preprocess).ToList();
-            var assembled = Assemble(prompt, preprocessed, i => _vision.Encode(preprocessed[i]), _vision.EmbeddingSize);
+            var assembled = Assemble(prompt, preprocessed, i => _vision.EncodeToArray(preprocessed[i]), _vision.EmbeddingSize);
             return Score(assembled);
         }, cancellationToken);
     }
@@ -168,7 +173,7 @@ internal sealed class SpanScorerClient : ISpanScorer
         var o = _model.Options;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var vision = VisionEncoder.Create(_model.Definition, [.. o.Devices], o.Fallback, null, o.CompileDisabledFeatures(), _model.Artifacts.For, _multimodal,
-            o.CompileMatrixPrecision(), _model.CancellationToken);
+            o.CompileMatrixPrecision(), _model.CancellationToken, _model.BufferPool);
         o.Log?.Invoke($"Compiled '{WellKnown.VisionEncodeGraph}' (up to {vision.MaxPatches / vision.Parameters.MergeUnit} image tokens) in {sw.ElapsedMilliseconds} ms");
         return vision;
     }

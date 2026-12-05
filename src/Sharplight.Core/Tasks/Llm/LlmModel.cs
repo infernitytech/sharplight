@@ -993,6 +993,7 @@ public sealed class LlmModel : IDisposable
             TimingLog = _options.CompileTimingLog(),
             WeightWarmup = _options.EffectiveWeightWarmup(),
             ExactSingleRowActivations = _options.ExactSingleRowActivations,
+            BatchInvariant = ProcessOverrides.BatchInvariant ?? _options.BatchInvariant,
             CacheFor = CacheFor,
             Progress = _statistics,
             CancellationToken = _cancellation.Token,
@@ -1235,7 +1236,7 @@ public sealed class LlmModel : IDisposable
         var sw = Stopwatch.StartNew();
         Architectures.TryFindMultimodal(Definition.Architecture, out var multimodal);
         var enc = VisionEncoder.Create(Definition, [.. _options.Devices], _options.Fallback, _options.ImageTokens,
-            _options.CompileDisabledFeatures(), CacheFor, multimodal, _options.CompileMatrixPrecision(), _cancellation.Token);
+            _options.CompileDisabledFeatures(), CacheFor, multimodal, _options.CompileMatrixPrecision(), _cancellation.Token, _options.BufferPool);
         _options.Log?.Invoke($"Compiled '{WellKnown.VisionEncodeGraph}' (up to {enc.MaxPatches / enc.Parameters.MergeUnit} image tokens) in {sw.ElapsedMilliseconds} ms\n{enc.Compiled.Plan.Describe()}");
         return enc;
     }

@@ -9,6 +9,9 @@
     <PackageReference Include="System.CommandLine" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Sharplight.AudioModels.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Sharplight.Samples.Common/Sharplight.Samples.Common.csproj" />
     <ProjectReference Include="../../src/Sharplight.Core/Sharplight.Core.csproj" />
     <ProjectReference Include="../../src/Sharplight.Import.Onnx/Sharplight.Import.Onnx.csproj" />

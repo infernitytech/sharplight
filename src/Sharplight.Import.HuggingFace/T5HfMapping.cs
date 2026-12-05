@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -98,10 +99,10 @@ internal sealed partial class T5HfMapping : IHfArchitectureMapping
 
                     continue;
                 case "encoder.final_layer_norm.weight":
-                    collector.Add(HfTransforms.Plain(info, "encoder.output_norm.weight"));
+                    collector.Add(WeightTransforms.Plain(info, "encoder.output_norm.weight"));
                     continue;
                 case "decoder.final_layer_norm.weight":
-                    collector.Add(HfTransforms.Plain(info, "decoder.output_norm.weight"));
+                    collector.Add(WeightTransforms.Plain(info, "decoder.output_norm.weight"));
                     continue;
             }
 
@@ -118,7 +119,7 @@ internal sealed partial class T5HfMapping : IHfArchitectureMapping
             if (rest == "SelfAttention.relative_attention_bias.weight")
             {
                 string target = layer == "0" ? $"{stack}.attention.relative_bias.weight" : $"{stack}.layers.{layer}.attention.relative_bias.weight";
-                collector.Add(HfTransforms.ToF32(info, target));
+                collector.Add(WeightValues.ToF32(info, target));
                 continue;
             }
 
@@ -141,7 +142,7 @@ internal sealed partial class T5HfMapping : IHfArchitectureMapping
             }
 
             string canonical = $"{stack}.layers.{layer}.{module}";
-            collector.Add(module.EndsWith("norm.weight", StringComparison.Ordinal) ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(module.EndsWith("norm.weight", StringComparison.Ordinal) ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         return collector.Weights;

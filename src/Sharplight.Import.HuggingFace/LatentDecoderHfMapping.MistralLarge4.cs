@@ -203,10 +203,10 @@ internal sealed partial class LatentDecoderHfMapping
         switch (suffix)
         {
             case "self_attn.softmax_scaling.scale":
-                collector.Add(HfTransforms.ToF32(w, prefix + "attention.ssmax.weight"));
+                collector.Add(WeightValues.ToF32(w, prefix + "attention.ssmax.weight"));
                 return true;
             case "self_attn.softmax_scaling.bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "attention.ssmax.bias"));
+                collector.Add(WeightValues.ToF32(w, prefix + "attention.ssmax.bias"));
                 return true;
             case "self_attn.kv_b_proj.weight":
                 // NoPE layers: the whole query/key head (nope + rope) is non-rotary, so their key rows per head are nope + rope. The key part keeps
@@ -214,13 +214,13 @@ internal sealed partial class LatentDecoderHfMapping
                 bool rope = IntArray(c, "no_rope_layers") is not { } flags || layer >= flags.Length || flags[layer] != 0;
                 var (keyUp, valueUp) = LatentAttentionWeights.SplitKeyValueUp(
                     w, c.Int("num_attention_heads"), NopeDims(c) + (rope ? 0 : RopeDims(c)), c.Int("v_head_dim"),
-                    prefix + "attention.k_up.weight", prefix + "attention.v_up.weight", static t => HfTransforms.DecodeF32(t), keepKeyType: true);
+                    prefix + "attention.k_up.weight", prefix + "attention.v_up.weight", static t => WeightValues.ReadFloats(t), keepKeyType: true);
                 collector.Add(keyUp);
                 collector.Add(valueUp);
                 return true;
             case "mlp.experts.gate_up_proj":
                 // [E, 2I, H], gate rows first: stored as separate gate and up experts, as llama.cpp's conversion writes them.
-                var fused = HfTransforms.Elementwise(w);
+                var fused = WeightTransforms.Elementwise(w);
                 var (gate, up) = HfFusedProjections.SplitSecondAxis(
                     fused, prefix + "mlp.experts.gate.weight", prefix + "mlp.experts.up.weight", fused.Shape[1].Fixed / 2);
                 collector.Add(gate);
@@ -252,7 +252,7 @@ internal sealed partial class LatentDecoderHfMapping
         var yarn = Yarn(c)?.Factors;
         collector.Add(WeightInfo.Derived("rope.freq_factors", DataType.F32, new Shape(pairs), () =>
         {
-            var a = HfTransforms.DecodeF32(alpha);
+            var a = WeightValues.ReadFloats(alpha);
             var factors = new float[pairs];
             for (int i = 0; i < pairs; i++)
             {
@@ -260,7 +260,7 @@ internal sealed partial class LatentDecoderHfMapping
                 factors[i] = yarn is null ? learned : learned * yarn[i];
             }
 
-            return HfTransforms.EncodeF32(factors);
+            return WeightValues.ToBytes(factors);
         }));
     }
 }

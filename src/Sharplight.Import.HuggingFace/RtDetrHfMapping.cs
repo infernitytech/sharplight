@@ -1,13 +1,14 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
 /// Hugging Face RT-DETR (<c>rt_detr</c>: RTDetrForObjectDetection with the ResNet-D backbone) → canonical <c>rt_detr</c> (documented on
-/// <c>RtDetrAdapter</c>). Every convolution is stored with its batch norm folded in as <c>name.weight</c> and <c>name.bias</c>:
+/// <c>RtDetrAdapter</c>). Every convolution is stored as <c>name.weight</c> with its batch norm as <c>name.norm.scale</c> / <c>name.norm.shift</c> (folded at load):
 /// <c>backbone.stem.i</c>, <c>backbone.stages.s.b.conv{k}</c> / <c>.short</c>, <c>encoder_proj.i</c>, <c>decoder_proj.i</c>, <c>hybrid.lateral.i</c>,
 /// <c>hybrid.down.i</c>, <c>hybrid.{fpn,pan}.i.conv{1,2,3}</c> and <c>hybrid.{fpn,pan}.i.rep.j.conv{1,2}</c>. The remaining weights:
 /// <c>aifi.l.</c> and <c>decoder.layers.i.</c> (attention <c>self_attn.{q,k,v,o}</c>, deformable <c>cross_attn.{sampling_offsets,attention_weights,
@@ -131,11 +132,7 @@ internal sealed partial class RtDetrHfMapping : IHfArchitectureMapping
             var info = tensor.ToWeightInfo();
             if (info.Shape.Rank == 4 && ConvName(rawName) is { } conv)
             {
-                SafetensorsTensor Norm(string suffix) => tensors[conv.Norm + suffix];
-                var (w, b) = HfBatchNormFolding.Fold(info, Norm(".weight").ToWeightInfo(), Norm(".bias").ToWeightInfo(),
-                    Norm(".running_mean").ToWeightInfo(), Norm(".running_var").ToWeightInfo(), eps, conv.Canonical);
-                collector.Add(w);
-                collector.Add(b);
+                HfConvBatchNorm.Add(collector, conv.Canonical, info, null, p => tensors[conv.Norm + "." + p].ToWeightInfo(), eps);
                 continue;
             }
 
@@ -145,7 +142,7 @@ internal sealed partial class RtDetrHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -155,7 +152,7 @@ internal sealed partial class RtDetrHfMapping : IHfArchitectureMapping
     private static bool IsBatchNorm(string name)
         => name.Contains(".normalization.", StringComparison.Ordinal) || BatchNormInSequence().IsMatch(name) || EncoderNorm().IsMatch(name);
 
-    // A convolution weight, the name of its batch norm and the canonical name of the folded convolution.
+    // A convolution weight, the name of its batch norm and the canonical name of the convolution.
     private static (string Norm, string Canonical)? ConvName(string name)
     {
         if (Match(@"^model\.backbone\.model\.embedder\.embedder\.(\d+)\.convolution\.weight$", name) is { } stem)

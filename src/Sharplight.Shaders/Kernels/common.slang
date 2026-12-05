@@ -252,7 +252,9 @@ void load8_q8_0r(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float v
 {
     uint8_t* r = base + rowBytes * row;
     float d = h2f(*(uint16_t*)(r + (g >> 2) * 2));
-    uint2 q = *(uint2*)(r + rowBytes / 17 + uint64_t(g) * 8);
+    // K % 64 == 0 keeps the quants 4-byte aligned; 8-byte aligned only where the row bytes (17 K / 16) are a multiple of 8 (K % 128 == 0).
+    uint8_t* qp = r + rowBytes / 17 + uint64_t(g) * 8;
+    uint2 q = (rowBytes & 7) == 0 ? *(uint2*)qp : uint2(*(uint*)qp, *(uint*)(qp + 4));
     [ForceUnroll]
     for (int i = 0; i < 4; i++)
     {
@@ -680,10 +682,11 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
     return uint(*(uint8_t*)(uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + 256 * (rowBytes / 17) + uint64_t(block) * 16 + (row & 15)));
 }
 
-// NVFP4P / NVFP4P_GS (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar): rows in groups of 128, each group (128 rowBytes; rowBytes = 36 or 40
-// bytes per 64 values as in NVFP4 / NVFP4_GS) [128 rows x K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]
-// [NVFP4P_GS: 128 rows' f32 second-level scales][unused], the layout of the FP4 activation rows (quantize_fp4.cu). Each 16-value
-// sub-block's 8 code bytes hold value i in the low nibble of byte i and i + 8 in the high one. `table` is the start of the matrix.
+// NVFP4P / NVFP4P_GS (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar): rows in groups of 128 (rowBytes = 36 or 40 bytes per 64 values as in
+// NVFP4 / NVFP4_GS, the type's row size), each group [128 rows x K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]
+// [NVFP4P_GS: 128 rows' f32 second-level scales], the layout of the FP4 activation rows (quantize_fp4.cu): 128 rowBytes for NVFP4P,
+// 128 (K/2 + K/16 + 4) for NVFP4P_GS (not 128 rowBytes, #1269). Each 16-value sub-block's 8 code bytes hold value i in the low nibble of
+// byte i and i + 8 in the high one. `table` is the start of the matrix.
 #if WFMT == FMT_NVFP4P_GS
 #define NVFP4P_BLOCK 40
 #else
@@ -691,7 +694,11 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 #endif
 uint64_t nvfp4p_group(uint8_t* table, uint64_t rowBytes, uint row)
 {
+#if WFMT == FMT_NVFP4P_GS
+    return uint64_t(table) + uint64_t(row >> 7) * 128 * (rowBytes / NVFP4P_BLOCK * 36 + 4);
+#else
     return uint64_t(table) + uint64_t(row >> 7) * 128 * rowBytes;
+#endif
 }
 
 // The row's code bytes (16-byte aligned).
@@ -727,7 +734,8 @@ float nvfp4p_g(uint8_t* table, uint64_t rowBytes, uint row)
 // On Metal (SL_METAL_COHERENT, #934), plain device accesses and threadgroup_barrier(mem_device) only order memory within a threadgroup:
 // MSL 3.2's coherent(device) accesses and device-scope fences (atomic_thread_fence, thread_scope_device) hand data across threadgroups.
 // XWG_FENCE is the device-scope fence of a hand-off (publish before counting an arrival, acquire after the last one).
-// Metal has no XWG_STORE_MATRIX: the cooperative-matrix GEMMs that store partials with it (gemm_cm2, gemm_fp8) don't run there (#1232).
+// Metal has no XWG_STORE_MATRIX: the cooperative-matrix GEMMs that store partials with it (gemm_cm2, gemm_fp8) don't run there (#1232);
+// the fused split-K gemm_sg stores its partials with scalar XWG_STORE (#1436).
 #ifndef SL_METAL_COHERENT
 #define SL_METAL_COHERENT 0
 #endif

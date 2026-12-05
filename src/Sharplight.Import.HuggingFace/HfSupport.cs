@@ -95,13 +95,13 @@ public static class HfSupport
         if (modelOpt is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("quantization", out var quantization)
             && quantization.ValueKind == JsonValueKind.Object)
         {
-            return ModelOptAlgorithm(String(quantization, "quant_algo"));
+            return ModelOptAlgorithm(quantization.StringOrNull("quant_algo"));
         }
 
         // MLX writes {"group_size": 64, "bits": 4} without a method (as "quantization", and often also as "quantization_config").
         if (HfMlxWeights.Settings(config) is { } mlx)
         {
-            string mode = String(mlx, "mode") ?? "affine";
+            string mode = mlx.StringOrNull("mode") ?? "affine";
             return new HfQuantizationSupport(mode == "affine" ? $"mlx ({mlx.GetProperty("bits").GetRawText()}-bit)" : $"mlx ({mode})",
                 mode == "affine" || HfMlxFloatWeights.IsFloatMode(mode) ? SupportLevel.Supported : SupportLevel.Unsupported);
         }
@@ -109,14 +109,14 @@ public static class HfSupport
         if (!config.TryGetQuantization("quantization_config", out var settings))
         {
             return config.TryGetQuantization("quantization", out var other)
-                ? new HfQuantizationSupport($"mlx ({String(other, "mode") ?? "unknown"})", SupportLevel.Unsupported)
+                ? new HfQuantizationSupport($"mlx ({other.StringOrNull("mode") ?? "unknown"})", SupportLevel.Unsupported)
                 : new HfQuantizationSupport(null, SupportLevel.Supported);
         }
 
-        string? method = String(settings, "quant_method");
+        string? method = settings.StringOrNull("quant_method");
         if (method is null)
         {
-            return new HfQuantizationSupport(settings.TryGetProperty("mode", out _) ? $"mlx ({String(settings, "mode")})" : null,
+            return new HfQuantizationSupport(settings.TryGetProperty("mode", out _) ? $"mlx ({settings.StringOrNull("mode")})" : null,
                 settings.TryGetProperty("mode", out _) ? SupportLevel.Unsupported : null);
         }
 
@@ -130,7 +130,7 @@ public static class HfSupport
             case "compressed-tensors":
                 return CompressedTensors(settings);
             case "modelopt":
-                return ModelOptAlgorithm(String(settings, "quant_algo"));
+                return ModelOptAlgorithm(settings.StringOrNull("quant_algo"));
             case "gptq":
                 return Gptq(method, settings);
             case "awq":
@@ -140,7 +140,7 @@ public static class HfSupport
             case "hqq":
                 return Hqq(settings);
             case "eetq":
-                return new HfQuantizationSupport(method, String(settings, "weights") is null or "int8" ? SupportLevel.Supported : SupportLevel.Unsupported);
+                return new HfQuantizationSupport(method, settings.StringOrNull("weights") is null or "int8" ? SupportLevel.Supported : SupportLevel.Unsupported);
             case "quanto" or "optimum-quanto":
                 return Quanto(method, settings);
             case "torchao":
@@ -149,12 +149,12 @@ public static class HfSupport
                 return new HfQuantizationSupport(method, SupportLevel.Supported);
             case "fp_quant":
                 // MXFP4 / NVFP4 with a Hadamard rotation, folded into dense BF16 weights (HfFpQuantWeights).
-                return new HfQuantizationSupport($"{method} ({String(settings, "forward_dtype") ?? "mxfp4"})",
-                    String(settings, "forward_dtype") is null or "mxfp4" or "nvfp4" ? SupportLevel.Supported : SupportLevel.Unsupported);
+                return new HfQuantizationSupport($"{method} ({settings.StringOrNull("forward_dtype") ?? "mxfp4"})",
+                    settings.StringOrNull("forward_dtype") is null or "mxfp4" or "nvfp4" ? SupportLevel.Supported : SupportLevel.Unsupported);
             case "higgs":
                 // 4-bit two-dimensional grids in FLUTE's layout, rotated back into dense weights (HfHiggsWeights).
-                return new HfQuantizationSupport($"{method} ({HfPackedBits.Int(settings, "bits", 4)}-bit)",
-                    HfPackedBits.Int(settings, "bits", 4) == 4 && HfPackedBits.Int(settings, "p", 2) == 2 ? SupportLevel.Supported : SupportLevel.Unsupported);
+                return new HfQuantizationSupport($"{method} ({settings.Int("bits", 4)}-bit)",
+                    settings.Int("bits", 4) == 4 && settings.Int("p", 2) == 2 ? SupportLevel.Supported : SupportLevel.Unsupported);
             case "exl2":
                 // ExLlamaV2 checkpoints rarely declare a method; their q_weight / q_groups tensors are decoded to F16 (HfExl2Weights).
                 return new HfQuantizationSupport(method, SupportLevel.Supported);
@@ -166,8 +166,8 @@ public static class HfSupport
                 return new HfQuantizationSupport(method, SupportLevel.Supported);
             case "spqr":
                 // 3-bit 16 x 16 tiles with second-order statistics, sparse outliers and an input permutation, decoded to F16 (HfSpqrWeights).
-                return new HfQuantizationSupport($"{method} ({HfPackedBits.Int(settings, "bits", 3)}-bit)",
-                    HfPackedBits.Int(settings, "bits", 3) == 3 && HfPackedBits.Int(settings, "beta1", 16) == 16 && HfPackedBits.Int(settings, "beta2", 16) == 16
+                return new HfQuantizationSupport($"{method} ({settings.Int("bits", 3)}-bit)",
+                    settings.Int("bits", 3) == 3 && settings.Int("beta1", 16) == 16 && settings.Int("beta2", 16) == 16
                         ? SupportLevel.Supported : SupportLevel.Unsupported);
             case "aqlm":
                 // Dequantized to the codebook dtype while the weights are read (HfAqlmWeights).
@@ -186,7 +186,7 @@ public static class HfSupport
         if (settings.TryGetProperty("quant_config", out var quantConfig) && quantConfig.ValueKind == JsonValueKind.Object
             && quantConfig.TryGetProperty("weight_quant_params", out var weight) && weight.ValueKind == JsonValueKind.Object)
         {
-            bits = HfPackedBits.Int(weight, "nbits", 0);
+            bits = weight.Int("nbits", 0);
         }
 
         string label = bits == 0 ? "hqq" : string.Create(CultureInfo.InvariantCulture, $"hqq ({bits}-bit)");
@@ -197,7 +197,7 @@ public static class HfSupport
     /// <summary>optimum-quanto: <c>qint8</c>, <c>qint4</c>, <c>qint2</c> and <c>qfloat8</c> weights (<see cref="HfQuantoLayouts"/>); activations are not quantized.</summary>
     private static HfQuantizationSupport Quanto(string method, JsonElement settings)
     {
-        string weights = String(settings, "weights") ?? "int8";
+        string weights = settings.StringOrNull("weights") ?? "int8";
         bool read = weights is "int8" or "int4" or "int2" or "float8" or "qint8" or "qint4" or "qint2" or "qfloat8";
         return new HfQuantizationSupport($"{method} ({weights})", read ? SupportLevel.Supported : SupportLevel.Unsupported);
     }
@@ -227,8 +227,8 @@ public static class HfSupport
     /// </summary>
     private static HfQuantizationSupport Gptq(string method, JsonElement settings)
     {
-        int bits = HfPackedBits.Int(settings, "bits", 4);
-        string format = String(settings, "checkpoint_format") ?? "gptq";
+        int bits = settings.Int("bits", 4);
+        string format = settings.StringOrNull("checkpoint_format") ?? "gptq";
         bool marlin = HfMarlinLayouts.IsMarlin(settings);
         bool read = marlin ? bits is 4 or 8 : bits is 2 or 3 or 4 or 8 && format is "gptq" or "gptq_v2";
         return new HfQuantizationSupport(string.Create(CultureInfo.InvariantCulture, $"{method} ({(marlin ? "marlin, " : "")}{bits}-bit)"),
@@ -239,14 +239,14 @@ public static class HfSupport
     private static HfQuantizationSupport AutoRound(JsonElement settings)
     {
         string? layout = HfAutoRound.Layout(settings);
-        int bits = HfPackedBits.Int(settings, "bits", 4);
+        int bits = settings.Int("bits", 4);
         bool read = layout switch
         {
             "gptq" => bits is 2 or 3 or 4 or 8,
             "awq" => bits == 4,
             _ => false,
         };
-        return new HfQuantizationSupport(string.Create(CultureInfo.InvariantCulture, $"auto-round ({layout ?? String(settings, "packing_format") ?? "unknown"}, {bits}-bit)"),
+        return new HfQuantizationSupport(string.Create(CultureInfo.InvariantCulture, $"auto-round ({layout ?? settings.StringOrNull("packing_format") ?? "unknown"}, {bits}-bit)"),
             read ? SupportLevel.Supported : SupportLevel.Unsupported);
     }
 
@@ -257,8 +257,8 @@ public static class HfSupport
     /// </summary>
     private static HfQuantizationSupport Awq(string method, JsonElement settings)
     {
-        int bits = HfPackedBits.Int(settings, "bits", HfPackedBits.Int(settings, "w_bit", 4));
-        string version = (String(settings, "version") ?? "gemm").ToLowerInvariant();
+        int bits = settings.Int("bits", settings.Int("w_bit", 4));
+        string version = (settings.StringOrNull("version") ?? "gemm").ToLowerInvariant();
         bool read = bits == 4 && version is "gemm" or "gemv" or "gemv_fast" or "marlin" or "exllama";
         return new HfQuantizationSupport($"{method} ({version})", read ? SupportLevel.Supported : SupportLevel.Unsupported);
     }
@@ -270,7 +270,7 @@ public static class HfSupport
     /// </summary>
     private static HfQuantizationSupport CompressedTensors(JsonElement settings)
     {
-        bool mxfp4Pack = String(settings, "format") == Mxfp4PackFormat;
+        bool mxfp4Pack = settings.StringOrNull("format") == Mxfp4PackFormat;
         if (!settings.TryGetProperty("config_groups", out var groups) || groups.ValueKind != JsonValueKind.Object)
         {
             return new HfQuantizationSupport("compressed-tensors", null);
@@ -285,11 +285,11 @@ public static class HfSupport
                 continue;
             }
 
-            string type = String(weights, "type") ?? "int";
-            int bits = weights.TryGetProperty("num_bits", out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : 0;
+            string type = weights.StringOrNull("type") ?? "int";
+            int bits = weights.Int("num_bits", 0);
             bool isFloat = string.Equals(type, "float", StringComparison.OrdinalIgnoreCase);
             bool read = isFloat ? bits is 4 or 8 : bits is >= 1 and <= 8;
-            bool mxfp4Packed = isFloat && bits == 4 && (mxfp4Pack || String(group.Value, "format") == Mxfp4PackFormat);
+            bool mxfp4Packed = isFloat && bits == 4 && (mxfp4Pack || group.Value.StringOrNull("format") == Mxfp4PackFormat);
             label = mxfp4Packed ? "compressed-tensors (mxfp4)" : string.Create(CultureInfo.InvariantCulture, $"compressed-tensors ({type} {bits}-bit)");
             if (!read)
             {
@@ -298,7 +298,7 @@ public static class HfSupport
         }
 
         if (settings.TryGetProperty("sparsity_config", out var sparsity) && sparsity.ValueKind == JsonValueKind.Object
-            && String(sparsity, "format") is { } sparseFormat && sparseFormat != "dense")
+            && sparsity.StringOrNull("format") is { } sparseFormat && sparseFormat != "dense")
         {
             return new HfQuantizationSupport($"compressed-tensors ({sparseFormat})", SupportLevel.Unsupported);
         }
@@ -337,7 +337,7 @@ public static class HfSupport
                 continue;
             }
 
-            string? type = weight.ValueKind == JsonValueKind.Object ? String(weight, "dtype") : null;
+            string? type = weight.ValueKind == JsonValueKind.Object ? weight.StringOrNull("dtype") : null;
             string? label = weight.ValueKind != JsonValueKind.Object ? null : QuarkWeightType(weight, type);
             if (label is null)
             {
@@ -355,25 +355,25 @@ public static class HfSupport
     /// <summary>The name of a Quark weight spec the importer reads, or null: MXFP4 / MXFP6 (<see cref="HfFp4Weights"/>, <see cref="HfQuarkFloatWeights"/>), FP8 and 4 / 8-bit integers.</summary>
     private static string? QuarkWeightType(JsonElement weight, string? type)
     {
-        if (type == "fp4" && HfPackedBits.Int(weight, "group_size", 0) == 32 && String(weight, "scale_format") == "e8m0")
+        if (type == "fp4" && weight.Int("group_size", 0) == 32 && weight.StringOrNull("scale_format") == "e8m0")
         {
             return "mxfp4";
         }
 
-        if (type is "fp6_e3m2" or "fp6_e2m3" && HfPackedBits.Int(weight, "group_size", 0) == 32 && String(weight, "scale_format") == "e8m0")
+        if (type is "fp6_e3m2" or "fp6_e2m3" && weight.Int("group_size", 0) == 32 && weight.StringOrNull("scale_format") == "e8m0")
         {
             return "mxfp6";
         }
 
         if (type == "mx")
         {
-            return String(weight, "mx_element_dtype") switch { "fp4" => "mxfp4", "fp6_e3m2" or "fp6_e2m3" => "mxfp6", _ => null };
+            return weight.StringOrNull("mx_element_dtype") switch { "fp4" => "mxfp4", "fp6_e3m2" or "fp6_e2m3" => "mxfp6", _ => null };
         }
 
         if (type is "int4" or "uint4" or "int8" or "uint8")
         {
-            bool floatZero = String(weight, "zero_point_type") == "float32";
-            string scheme = String(weight, "qscheme") ?? "per_tensor";
+            bool floatZero = weight.StringOrNull("zero_point_type") == "float32";
+            string scheme = weight.StringOrNull("qscheme") ?? "per_tensor";
             return !floatZero && scheme is "per_group" or "per_channel" or "per_tensor" ? type : null;
         }
 
@@ -418,9 +418,6 @@ public static class HfSupport
             return null;
         }
     }
-
-    private static string? String(JsonElement element, string name)
-        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     /// <summary>
     /// The reasons importing a checkpoint fails, from its <c>config.json</c> alone (before the checkpoint is downloaded): no mapping for

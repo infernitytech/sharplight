@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.PyTorch;
 using Sharplight.Import.VoxCpm;
 
@@ -15,10 +14,6 @@ public static class VoxCpmServiceCollectionExtensions
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddVoxCpmImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new VoxCpmImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+            => services.AddTorchModelImporter(torch => new VoxCpmImporter(torch));
     }
 }

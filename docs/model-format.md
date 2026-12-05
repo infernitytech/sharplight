@@ -35,12 +35,23 @@ A pass pipeline over `ComputeGraph`, independent of devices:
 - Importers keep their own source-level folding (e.g. ONNX `OnnxFold`), the IR phase catches what remains and what every importer
   shares.
 
-Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/1`): `GraphOptimizer.Default` runs `IdentityElimination`,
-`ViewChainSimplification`, `ConstantFolding` (bit-exact with the CPU backend, results up to 256 KiB), `CommonSubexpressionElimination`
-and `DeadNodeElimination`, also inside `If` branches. Values that are graph outputs, nodes that read or write state, own
-data-dependent symbols or run subgraphs are never removed or merged; graph inputs are kept as they are.
+Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/5`, #1526, #1527, #1549, #1646): `GraphOptimizer.Default` runs `IdentityElimination`,
+`ViewChainSimplification`, `ConstantFolding` (bit-exact with the CPU backend, results up to 256 KiB), `TransposeSinking` (permutations
+moved past elementwise ops / last-axis normalizations until they cancel, merge or become a `BatchMatMul`'s `trans_a` / `trans_b`;
+bit-exact), `BatchNormFolding` (per-channel `· s + t` after a `Conv` / `MatMul` folded into its weight and bias as lazily derived f32
+weights; importers emit inference batch normalization that way instead of folding it themselves), the pattern fusions
+`ScaleFolding` (also scales applied to Q / K before the product), `GeluFusion`, `LayerNormFusion` (also channels-first, a mean over a non-last axis, as `Permute → LayerNorm → Permute`), `ActivationFusion` (SiLU / Swish,
+HardSwish, Mish), `RmsNormFusion`, `AttentionFusion` (also masked_fill masks, constant causal masks as `causal`, rank-3 products with
+the mask added at rank 4) and `ProjectionMerge` (what exporters and traced modules write out
+with elementary ops, for every importer and hand-built graph; results within f32 rounding of the decomposed form),
+`CommonSubexpressionElimination` and `DeadNodeElimination`, also inside `If` branches. Values that are graph outputs, nodes that read
+or write state, own data-dependent symbols or run subgraphs are never removed or merged; graph inputs are kept as they are.
+`ProjectionMerge` and `BatchNormFolding` skip definitions with states (decoders); their derived weights (`a+b+c` merged views,
+`w*s#hash` folded weights) are referenced by the graphs only, and a package stores them with the graphs.
+Backend-specific fusions (elementwise chains, matmul epilogues, convolution layouts) stay in the backends' lowering.
 `ModelLoader.Build` (and so every load) and `OnnxGraphAdapter.Build` call `GraphOptimizer.PrepareForLoad`; `AdapterOptions.OptimizeGraphs = false`
-or `SHARPLIGHT_NO_GRAPH_OPT=1` skips the phase. A converter calls `GraphOptimizer.Default.Optimize(definition)` and gets per-pass
+or `SHARPLIGHT_NO_GRAPH_OPT=1` skips the phase, `AdapterOptions.DisabledGraphPasses` (names in `GraphPasses`) single passes
+(`GraphOptimizer.Without`; the recorded id then names them, so a later full load optimizes again). A converter calls `GraphOptimizer.Default.Optimize(definition)` and gets per-pass
 node counts (`ModelOptimizationResult.Statistics`).
 
 ## Container (version 3)
@@ -153,6 +164,20 @@ same `CompilationArtifacts` routing as `LlmModel` (a view of the `TaskModel`), a
 **Inspection.** `PackageInfo.Attachments` lists the attachments, `DefinitionInfo.Description` gives the (resolved) description and
 `DefinitionInfo.HasDescription` tells whether the package stores one. `sharplight-convert info` prints the kind and components; the
 Studio package inspector shows them on the overview tab and lists DESC and ATCH in the section view.
+
+## Paired models: packages beside a package
+
+Some models speak through separate models that are loaded beside them on demand (`ModelImporterCatalog.FindPairedModels`, by role):
+Qwen2.5-Omni's thinker through its talker (`speech-generator`) and token2wav (`speech-decoder`), MiniCPM-o's text model through its TTS
+and token2wav. Each is a model of its own kind, so it is stored as a package of its own rather than as sections of the chat model's
+package (#1503): `<folder>/<name>.<role>.slm` beside `<folder>/<name>.slm` (`ModelPackageImporter.PairedPackagePath`), e.g.
+`omni.slm`, `omni.speech-generator.slm`, `omni.speech-decoder.slm`. The package importer pairs the packages of the known roles
+(`speech-generator`, `speech-decoder`) that exist beside a package, so a converted speaking chat model keeps its voice wherever only
+`.slm` is read (the C API). `PackageTools.Convert` writes them with `ConversionOptions.PairedModels` (off by default; callers that move
+the destination afterwards must move the paired packages with it), `sharplight-convert convert` by default (`--no-paired`: the model
+alone), and Hub pulls into the model store (`model.speech-generator.slm` / `model.speech-decoder.slm` beside `model.slm`, #1511). The paired packages take the destination's graph options, not its KV cache type and context length. A failed paired conversion
+deletes the packages written by the call. Move, copy or delete the files together; a package named like another's paired package
+(`x.speech-generator.slm`) is paired with `x.slm`.
 
 ## Rebuilding packages: build record (BILD)
 

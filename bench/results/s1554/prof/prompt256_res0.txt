@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 32 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x1: 26.8 ms; recorded False replayed True record 0.0 submit 11.5 wait 6.5 gpu 7.4
+[run 2] 0+256x1: 7.5 ms; recorded False replayed True record 0.0 submit 0.0 wait 7.2 gpu 7.2
+[run 3] 0+256x1: 7.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 7.2 gpu 7.2
+[run 4] 0+256x1: 7.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 7.2 gpu 7.2
+| 0 | 256 (1) | 26.8 | 400 / 0 | 7.29 / 7.31, 7.22; mean 7.54 ± 0.57 |  |
+--- profile mixed 0+256x1 (greedy)
+GPU time 87.11 ms
+    23.627 ms  27.1%    360x  min     60.2 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 gemm_fp4_native T=256,U=1,R=1,empty_runs=0|2,3
+    16.998 ms  19.5%    360x  min     45.8 us  matmul [12288→4096] nvfp4p_gs fp4 gemm_fp4_native T=256,U=1,R=1,empty_runs=0|2,3
+     8.929 ms  10.2%    720x  min      7.4 us  fused[Add]+RmsNorm main T=256,U=1,R=1,empty_runs=0|2,3
+     8.073 ms   9.3%    360x  min     20.4 us  matmul [4096→4096+1024+1024] nvfp4p_gs fp4 gemm_fp4_native T=256,U=1,R=1,empty_runs=0|2,3
+     7.759 ms   8.9%    360x  min     20.0 us  matmul [4096→4096] nvfp4p_gs fp4 gemm_fp4_native T=256,U=1,R=1,empty_runs=0|2,3
+     6.976 ms   8.0%    360x  min     16.7 us  attention attn_prefill_native T=256,U=1,R=1,empty_runs=0|2,3
+     4.155 ms   4.8%    360x  min      9.9 us  rope+qkv+cache_write rope_qkv T=256,U=1,R=1,empty_runs=0|2,3
+     4.072 ms   4.7%     10x  min    405.9 us  matmul [4096→151936] q8_0r matvec_sk T=256,U=1,R=1,empty_runs=0|2,3
+     3.505 ms   4.0%    360x  min      8.6 us  matmul [12288→4096] nvfp4p_gs x→fp4 quantize_fp4 T=256,U=1,R=1,empty_runs=0|2,3
+     2.404 ms   2.8%    360x  min      4.8 us  matmul [4096→4096] nvfp4p_gs x→fp4 quantize_fp4 T=256,U=1,R=1,empty_runs=0|2,3
+

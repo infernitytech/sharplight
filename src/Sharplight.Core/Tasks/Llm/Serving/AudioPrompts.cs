@@ -444,7 +444,13 @@ internal sealed class AudioPrompts : IMediaEncoder, IDisposable
     private AudioRecording Prepare(AudioBuffer audio)
     {
         ArgumentNullException.ThrowIfNull(audio);
-        var samples = audio.ConvertTo(SampleRate, 1).Samples.ToArray();
+        // The recording keeps its own array (it outlives the call); the converted intermediate goes back to its pool.
+        float[] samples;
+        using (var mono = audio.ConvertTo(SampleRate, 1))
+        {
+            samples = mono.Samples.ToArray();
+        }
+
         int rows = _encoder.RowsFor(samples.Length);
         if (rows == 0)
         {

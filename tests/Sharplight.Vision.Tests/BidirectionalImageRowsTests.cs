@@ -48,7 +48,7 @@ public class BidirectionalImageRowsTests
         int height = r.GetProperty("height").GetInt32();
         using var vision = model.CreateVisionEncoder();
         var image = vision.Preprocessor.Patchify(TinyQwenVlImageTests.SineImage(width, height), width, height);
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var promptIds = r.GetProperty("prompt_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         Assert.True(model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal));
         var mm = multimodal.Assemble(new MultimodalContext(model.Definition, t => Single(model, t)), promptIds, [image], 0);

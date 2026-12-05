@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -97,15 +98,15 @@ internal sealed partial class GraniteHybridHfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "model.norm.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -119,7 +120,7 @@ internal sealed partial class GraniteHybridHfMapping : IHfArchitectureMapping
         string prefix = $"layers.{layer}.";
         if (s_layer.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
@@ -134,11 +135,11 @@ internal sealed partial class GraniteHybridHfMapping : IHfArchitectureMapping
         {
             case "shared_mlp.input_linear.weight":
                 long half = w.Shape[0].Fixed / 2;
-                collector.Add(HfTransforms.Plain(w.RowSlice("", 0, half), prefix + mlp + "gate.weight"));
-                collector.Add(HfTransforms.Plain(w.RowSlice("", half, half), prefix + mlp + "up.weight"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, half), prefix + mlp + "gate.weight"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice("", half, half), prefix + mlp + "up.weight"));
                 return true;
             case "shared_mlp.output_linear.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + mlp + "down.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + mlp + "down.weight"));
                 return true;
             case "block_sparse_moe.input_linear.weight":
                 SplitExpertGateUp(w, prefix, collector);
@@ -157,14 +158,14 @@ internal sealed partial class GraniteHybridHfMapping : IHfArchitectureMapping
         var shape = new Shape(experts, half, columns);
         WeightInfo Half(string name, long firstRow) => WeightInfo.Derived(name, DataType.F32, shape, () =>
         {
-            var values = HfTransforms.DecodeF32(w);
+            var values = WeightValues.ReadFloats(w);
             var result = new float[experts * half * columns];
             for (long e = 0; e < experts; e++)
             {
                 Array.Copy(values, (e * 2 * half + firstRow) * columns, result, e * half * columns, half * columns);
             }
 
-            return HfTransforms.EncodeF32(result);
+            return WeightValues.ToBytes(result);
         });
         collector.Add(Half(prefix + "mlp.experts.gate.weight", 0));
         collector.Add(Half(prefix + "mlp.experts.up.weight", half));

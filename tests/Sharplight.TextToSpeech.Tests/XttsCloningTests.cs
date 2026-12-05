@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Architectures;
+using Sharplight.Models;
 
 namespace Sharplight.TextToSpeech.Tests;
 
@@ -122,7 +123,7 @@ public class XttsCloningTests
     }
 
     private static float[] Stats(Sharplight.Tasks.TaskModel model)
-        => WeightConversions.ReadFloats(model.Definition.Weights["gpt.mel_stats"]);
+        => WeightValues.ReadFloats(model.Definition.Weights["gpt.mel_stats"]);
 
     private static double Dot(float[] a, float[] b) => a.Zip(b, (x, y) => (double)x * y).Sum();
 

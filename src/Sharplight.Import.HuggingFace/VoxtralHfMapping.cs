@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -29,15 +30,15 @@ internal sealed class VoxtralHfMapping : IHfArchitectureMapping
         var audio = AudioConfig(config);
         var features = Features(config.Directory);
         string a = Architecture + ".audio.";
-        int hidden = Int(audio, "hidden_size", 1280);
+        int hidden = audio.Int("hidden_size", 1280);
         md[a + "tower"] = "whisper";
-        md[a + "layer_count"] = Int(audio, "num_hidden_layers", 32);
+        md[a + "layer_count"] = audio.Int("num_hidden_layers", 32);
         md[a + "hidden_size"] = hidden;
-        md[a + "head_count"] = Int(audio, "num_attention_heads", 20);
+        md[a + "head_count"] = audio.Int("num_attention_heads", 20);
         md[a + "activation"] = config.Root.TryGetProperty("projector_hidden_act", out var act) && act.GetString() is { } name ? name : "gelu";
-        md[a + "downsample"] = Int(audio, "intermediate_size", 4 * hidden) / hidden;
-        md[a + "mel_bins"] = Int(audio, "num_mel_bins", 128);
-        md[a + "window_frames"] = 2 * Int(audio, "max_source_positions", 1500);
+        md[a + "downsample"] = audio.Int("intermediate_size", 4 * hidden) / hidden;
+        md[a + "mel_bins"] = audio.Int("num_mel_bins", 128);
+        md[a + "window_frames"] = 2 * audio.Int("max_source_positions", 1500);
         md[a + "sample_rate"] = features.Rate;
         md[a + "fft_size"] = features.Fft;
         md[a + "hop_length"] = features.Hop;
@@ -63,8 +64,8 @@ internal sealed class VoxtralHfMapping : IHfArchitectureMapping
 
             string canonical = AudioName(name) ?? throw new NotSupportedException($"voxtral: tensor '{name}' has no canonical mapping.");
             var info = tensor.ToWeightInfo();
-            var w = canonical == "audio.position_embedding.weight" ? HfTransforms.ToF32(info, canonical)
-                : info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical);
+            var w = canonical == "audio.position_embedding.weight" ? WeightValues.ToF32(info, canonical)
+                : info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical);
             weights[w.Name] = w;
         }
 
@@ -79,7 +80,7 @@ internal sealed class VoxtralHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
     {
-        int mels = Int(AudioConfig(config), "num_mel_bins", 128);
+        int mels = AudioConfig(config).Int("num_mel_bins", 128);
         var features = Features(directory);
         return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
         {
@@ -135,9 +136,6 @@ internal sealed class VoxtralHfMapping : IHfArchitectureMapping
     private static JsonElement AudioConfig(HfConfig config)
         => config.Root.TryGetProperty("audio_config", out var audio) ? audio : throw new NotSupportedException("voxtral: config.json has no audio_config.");
 
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
     private static (int Rate, int Fft, int Hop, int Samples) Features(string directory)
     {
         string path = Path.Combine(directory, "preprocessor_config.json");
@@ -148,7 +146,7 @@ internal sealed class VoxtralHfMapping : IHfArchitectureMapping
 
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var root = document.RootElement;
-        int rate = Int(root, "sampling_rate", 16000);
-        return (rate, Int(root, "n_fft", 400), Int(root, "hop_length", 160), Int(root, "n_samples", 30 * rate));
+        int rate = root.Int("sampling_rate", 16000);
+        return (rate, root.Int("n_fft", 400), root.Int("hop_length", 160), root.Int("n_samples", 30 * rate));
     }
 }

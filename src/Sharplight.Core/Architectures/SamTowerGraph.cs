@@ -185,7 +185,7 @@ internal static class SamTowerGraph
         int len = side * side;
         int batch = windows * heads;
 
-        var h = LayerNorm(b, x, w + "input_norm", sam.NormEps);
+        var h = b.LayerNormModule(x, w + "input_norm", sam.NormEps);
         int[]? back = null;
         if (windowed)
         {
@@ -213,7 +213,7 @@ internal static class SamTowerGraph
         }
 
         x = b.Add(x, o, $"{w}attn_residual");
-        h = LayerNorm(b, x, w + "post_attention_norm", sam.NormEps);
+        h = b.LayerNormModule(x, w + "post_attention_norm", sam.NormEps);
         var up = b.Unary("Gelu", b.Linear(h, w + "mlp.up.weight", w + "mlp.up.bias"));
         return b.Add(x, b.Linear(up, w + "mlp.down.weight", w + "mlp.down.bias"), $"{w}l_out");
     }
@@ -326,8 +326,5 @@ internal static class SamTowerGraph
 
     /// <summary>LayerNorm over the channels of a [1, C, H, W] map.</summary>
     private static Value ChannelNorm(GraphBuilder b, Value map, string name, float eps)
-        => b.Permute(LayerNorm(b, b.Permute(map, 0, 2, 3, 1), name, eps), 0, 3, 1, 2);
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
+        => b.Permute(b.LayerNormModule(b.Permute(map, 0, 2, 3, 1), name, eps), 0, 3, 1, 2);
 }

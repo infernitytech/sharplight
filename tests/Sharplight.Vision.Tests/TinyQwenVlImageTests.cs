@@ -249,7 +249,7 @@ public class TinyQwenVlImageTests
             ? TiledImage(vision.Preprocessor, width, height, tileColumns.GetInt32(), r.GetProperty("tile_rows").GetInt32())
             : vision.Preprocessor.Patchify(SineImage(width, height), width, height);
         Assert.Equal(r.GetProperty("image_tokens").GetInt32(), image.TokenCount);
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         Console.Error.WriteLine($"{name} ({(gpu ? TestGpu.ProviderName : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         // The GPU's reduced-precision accumulation leaves ~5e-4 relative rms on the GLM-4V and HunyuanVL towers (O(1) outputs after their norms).

@@ -1,3 +1,4 @@
+using Sharplight.Tensors;
 using Sharplight.Video;
 
 namespace Sharplight.Vision;
@@ -317,8 +318,8 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
             {
                 for (int c = 0; c < 3; c++)
                 {
-                    float rescaled = Bfloat16(px[i + c] * (1f / 255f));
-                    values[i + c] = Bfloat16((rescaled - Bfloat16(p.ImageMean[c])) / Bfloat16(p.ImageStd[c]));
+                    float rescaled = BFloat16.Round(px[i + c] * (1f / 255f));
+                    values[i + c] = BFloat16.Round((rescaled - BFloat16.Round(p.ImageMean[c])) / BFloat16.Round(p.ImageStd[c]));
                 }
             }
 
@@ -334,14 +335,6 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
         }
 
         return values;
-    }
-
-    // A float rounded to the nearest bfloat16 (ties to even), as a float.
-    private static float Bfloat16(float v)
-    {
-        uint bits = BitConverter.SingleToUInt32Bits(v);
-        bits = (bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u;
-        return BitConverter.UInt32BitsToSingle(bits);
     }
 
     /// <summary>
@@ -1342,17 +1335,33 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
     /// </remarks>
     internal static byte[] Resize(byte[] src, int sw, int sh, int dw, int dh, ImageResampleFilter filter, bool pillowOrder = false)
     {
+        var dst = new byte[(long)dw * dh * 3];
+        ResizeInto(src, sw, sh, dw, dh, filter, dst, pillowOrder);
+        return dst;
+    }
+
+    /// <summary>
+    /// <see cref="Resize"/> into <paramref name="dst"/> (at least <c>3 · dw · dh</c> bytes; <paramref name="src"/> needs at least <c>3 · sw · sh</c>, so
+    /// rented arrays that are longer work). The intermediate pass runs in a pooled buffer.
+    /// </summary>
+    internal static void ResizeInto(byte[] src, int sw, int sh, int dw, int dh, ImageResampleFilter filter, byte[] dst, bool pillowOrder = false)
+    {
         if (pillowOrder && sh - dh > 0 && sh - dh > 2 * (sw - dw) && sw != dw)
         {
             // The vertical pass first: the first call's horizontal pass is the identity.
-            return Resize(Resize(src, sw, sh, sw, dh, filter), sw, dh, dw, dh, filter);
+            using var vertical = BufferPool.Shared.Rent<byte>(checked(sw * dh * 3));
+            var array = MemoryArrays.Indexable<byte>(vertical.Memory);
+            ResizeInto(src, sw, sh, sw, dh, filter, array);
+            ResizeInto(array, sw, dh, dw, dh, filter, dst);
+            return;
         }
 
         var (hs, hc, hw, hm) = ImageResampling.Coefficients(sw, dw, filter);
         var (vs, vc, vw, vm) = ImageResampling.Coefficients(sh, dh, filter);
         // Both passes round and clamp to 8 bits, as PIL (and torchvision's antialiased resize of uint8 images) does; the intermediate clamp
         // matters next to sharp edges, where the kernel overshoots.
-        var tmp = new float[(long)sh * dw * 3];
+        using var tmpBuffer = BufferPool.Shared.Rent<float>(checked(sh * dw * 3));
+        var tmp = MemoryArrays.Indexable<float>(tmpBuffer.Memory);
         Parallel.For(0, sh, y =>
         {
             for (int x = 0; x < dw; x++)
@@ -1374,7 +1383,6 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
                 tmp[o + 2] = Clamp8(b);
             }
         });
-        var dst = new byte[(long)dw * dh * 3];
         Parallel.For(0, dh, y =>
         {
             for (int x = 0; x < dw; x++)
@@ -1396,7 +1404,6 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
                 dst[o + 2] = Clamp8(b);
             }
         });
-        return dst;
     }
 
     private static byte Clamp8(float v) => (byte)Math.Clamp((int)MathF.Round(v, MidpointRounding.AwayFromZero), 0, 255);

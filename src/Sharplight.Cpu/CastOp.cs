@@ -64,7 +64,7 @@ internal sealed unsafe class CastOp : CpuOp
 
         if (t == DataType.BF16)
         {
-            return Simd.BFloatToFloat(((ushort*)p)[i]);
+            return BFloat16.ToFloat(((ushort*)p)[i]);
         }
 
         if (t == DataType.I32)
@@ -107,7 +107,7 @@ internal sealed unsafe class CastOp : CpuOp
         }
         else if (t == DataType.BF16)
         {
-            ((ushort*)p)[i] = Simd.FloatToBFloat(v);
+            ((ushort*)p)[i] = BFloat16.FromFloat(v);
         }
         else if (t == DataType.I32)
         {

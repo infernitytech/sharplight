@@ -166,7 +166,7 @@ internal sealed class DepthEstimationAdapter : IModelAdapter
         {
             int i = stemTaps + t;
             using var _ = b.Group($"neck.reassemble.{i}");
-            var normed = tapNorm ? TowerBlocks.LayerNorm(b, tapped[t], "backbone.output_norm", tower.Eps) : tapped[t];
+            var normed = tapNorm ? b.LayerNormModule(tapped[t], "backbone.output_norm", tower.Eps) : tapped[t];
             var patchRows = b.Slice(normed, 0, rows - grid * grid, grid * grid);
             if (readout == "project")
             {
@@ -243,10 +243,9 @@ internal sealed class DepthEstimationAdapter : IModelAdapter
         return b.Add(y, x);
     }
 
-    // The bias is optional (DPT on DINOv2 has bias-free fusion convolutions).
+    // The bias is optional (DPT on DINOv2 has bias-free fusion convolutions), so is the batch normalization (DPT's use_batch_norm_in_fusion_residual).
     private static Value Conv(GraphBuilder b, Value x, string name, int stride, int pad)
-        => b.Emit1("Conv", b.TryWeight(name + ".bias") is { } bias ? [x, b.Weight(name + ".weight"), bias] : [x, b.Weight(name + ".weight")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
+        => ConvNormalization.Conv(b, x, name, Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
 
     /// <summary>
     /// BiT (ResNet v2 with bottleneck blocks, transformers' <c>layer_type</c> "bottleneck"): convolutions with standardized weights (standardized at import,

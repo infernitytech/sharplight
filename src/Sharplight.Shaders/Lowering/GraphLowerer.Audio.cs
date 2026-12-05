@@ -182,6 +182,12 @@ internal sealed partial class GraphLowerer
         var strides = a.Get("strides", new long[] { 1, 1 });
         var pads = a.Get("pads", new long[] { 0, 0, 0, 0 });
         long groups = a.Get("groups", 1L);
+        if (PointwiseSequenceConv2dGemm(n, w, strides, pads, groups))
+        {
+            LowerPointwiseSequenceConv2d(n, x, w, bias, y);
+            return;
+        }
+
         long channels = x.Shape[1];
         long width = x.Shape[2];
         long outputs = w.Shape[0];
@@ -214,7 +220,42 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
+    /// True when SequenceConv2d <paramref name="n"/> is a pointwise (1×1, stride 1, no padding, one group) convolution of a constant kernel
+    /// the matmul kernels can read (#1420): output channels for a GEMM tile, input channels in 32-value blocks. <c>SHARPLIGHT_SEQCONV2D_GEMM=0</c>
+    /// keeps the direct kernel.
+    /// </summary>
+    private static bool PointwiseSequenceConv2dGemm(Node n, TensorRef w, long[] strides, long[] pads, long groups)
+        => DiagnosticSwitches.SequenceConv2dGemm && groups == 1 && w.Shape[2] == 1 && w.Shape[3] == 1 && strides.All(s => s == 1) && pads.All(p => p == 0)
+           && n.Inputs[1].Kind is ValueKind.Weight or ValueKind.Constant && w.Shape[0] >= 32 && w.Shape[1] >= 64 && w.Shape[1] % 32 == 0
+           && WeightFormat(w.Type) is not null;
+
+    /// <summary>
+    /// Pointwise SequenceConv2d <paramref name="n"/> (<see cref="PointwiseSequenceConv2dGemm"/>) as one GEMM over every (time step, feature
+    /// position) (#1420): y[t, o, u] = Σ_c w[o, c] · x[t, c, u] + b[o]. One launch transposes x [T, C, W] to rows [T, W, C], the matmul kernels
+    /// of the weight's type multiply them with the [O, C] view of the kernel into [T, W, O], and one launch transposes that back to [T, O, W]
+    /// with the bias. FastConformer's second subsampling convolution (256 → 256 over [735, 256, 32], 3.1 GFLOP) took 9.5 ms of the M6's
+    /// encoder on the direct kernel.
+    /// </summary>
+    private void LowerPointwiseSequenceConv2d(Node n, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y)
+    {
+        long channels = x.Shape[1];
+        long width = x.Shape[2];
+        long outputs = w.Shape[0];
+        var rows = Temp(DataType.F32, [x.Shape[0], width, channels], x.Symbol);
+        EmitGen($"seqconv2d-rows {n.Output.Name}", [n], rows.Shape, rows.Symbol, [x], [rows],
+            $"p.out0[idx] = p.in0[(d0 * {channels}u + d2) * {width}u + d1];");
+        var product = Temp(DataType.F32, [y.Shape[0], width, outputs], y.Symbol);
+        var weight = w with { Shape = [outputs, channels], Strides = [channels, 1] };
+        var plan = WithDenseOutput(PlanMatMul(n, rows, weight, gemmOnly: width > MatvecMaxRows), product);
+        EmitMatMulLaunches(plan, half: null);
+        string biasTerm = bias is null ? "" : " + p.in1[d1]";
+        TensorRef[] inputs = bias is null ? [product] : [product, bias];
+        EmitGen($"seqconv2d-cols {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y],
+            $"p.out0[idx] = p.in0[(d0 * {width}u + d2) * {outputs}u + d1]{biasTerm};");
+    }
+
+    /// <summary>
+    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): the 8x8 f32 simdgroup-matrix kernel on Metal (<see cref="RelativeAttentionFragments"/>), else the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
     /// otherwise one workgroup per (query row, head). The scores are computed twice
     /// (once for the softmax maximum and sum, once per tile of keys whose weights the threads then apply to their output dimensions), so
     /// nothing scales with the row count but the loop trip counts.
@@ -229,6 +270,12 @@ internal sealed partial class GraphLowerer
         var pos = AsDenseF32(Ref(n.Inputs[4]), "relattn-p");
         var spans = n.Inputs.Length > 5 ? DenseInput(n.Inputs[5], "relattn-spans") : null;
         var y = Produce(n.Output);
+        if (RelativeAttentionFragments(v.Shape[2]))
+        {
+            LowerFragmentRelativeAttention(n, qc, qp, k, v, pos, spans, y);
+            return;
+        }
+
         if (RelativeAttentionTiled(v.Shape[2]))
         {
             LowerTiledRelativeAttention(n, qc, qp, k, v, pos, spans, y);

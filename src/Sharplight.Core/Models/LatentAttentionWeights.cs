@@ -61,7 +61,8 @@ internal static class LatentAttentionWeights
             int size = (int)kvUp.Type.ByteSize(1);
             var keyMoved = WeightInfo.Derived(keyName, kvUp.Type, new Shape(heads, latent, nopeDims), () =>
             {
-                var src = kvUp.ReadAll();
+                using var buffer = kvUp.ReadPooled();
+                ReadOnlySpan<byte> src = buffer.Span;
                 var dst = new byte[(long)heads * latent * nopeDims * size];
                 for (int h = 0; h < heads; h++)
                 {
@@ -70,7 +71,7 @@ internal static class LatentAttentionWeights
                         long source = ((long)h * headRows + n) * latent;
                         for (int c = 0; c < latent; c++)
                         {
-                            Buffer.BlockCopy(src, (int)((source + c) * size), dst, (int)((((long)h * latent + c) * nopeDims + n) * size), size);
+                            src.Slice((int)((source + c) * size), size).CopyTo(dst.AsSpan((int)((((long)h * latent + c) * nopeDims + n) * size), size));
                         }
                     }
                 }
@@ -108,12 +109,13 @@ internal static class LatentAttentionWeights
         int latent = checked((int)kvUp.Shape[1].Fixed);
         return WeightInfo.Derived(valueName, kvUp.Type, new Shape(heads, valueDims, latent), () =>
         {
-            var src = kvUp.ReadAll();
+            using var buffer = kvUp.ReadPooled();
+            ReadOnlySpan<byte> src = buffer.Span;
             var dst = new byte[(long)heads * valueDims * rowBytes];
             for (int h = 0; h < heads; h++)
             {
                 long from = ((long)h * headRows + nopeDims) * rowBytes;
-                Buffer.BlockCopy(src, (int)from, dst, (int)((long)h * valueDims * rowBytes), (int)(valueDims * rowBytes));
+                src.Slice((int)from, (int)(valueDims * rowBytes)).CopyTo(dst.AsSpan((int)((long)h * valueDims * rowBytes), (int)(valueDims * rowBytes)));
             }
 
             return dst;

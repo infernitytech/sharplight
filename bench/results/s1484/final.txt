@@ -1,0 +1,36 @@
+off 1 decode  1   2.22 / 2.41, 2.00; mean 2.54 ± 0.37 
+off 1 decode  4   3.41 / 6.41, 2.28; mean 6.62 ± 2.29 
+off 1 decode  16   6.41 / 10.52, 3.09; mean 11.36 ± 5.95 
+off 1 decode  64   18.10 / 19.95, 5.51; mean 20.90 ± 2.62 
+off 1 prompt  512 (1)   7.44 / 7.88, 6.77; mean 7.82 ± 0.34 
+off 1 prompt  2048 (1)   23.14 / 24.75, 22.25; mean 24.38 ± 0.85 
+split 1 decode  1   2.61 / 2.63, 2.40; mean 2.63 ± 0.02 
+split 1 decode  4   3.34 / 3.39, 2.54; mean 3.42 ± 0.12 
+split 1 decode  16   6.52 / 7.80, 3.16; mean 10.05 ± 5.12 
+split 1 decode  64   18.33 / 20.47, 5.75; mean 20.66 ± 1.24 
+split 1 prompt  512 (1)   9.75 / 9.85, 9.50; mean 9.89 ± 0.16 
+split 1 prompt  2048 (1)   47.45 / 47.59, 47.09; mean 47.66 ± 0.18 
+slices 1 decode  1   2.67 / 2.83, 2.40; mean 2.86 ± 0.13 
+slices 1 decode  4   4.22 / 7.20, 2.54; mean 6.73 ± 1.41 
+slices 1 decode  16   13.12 / 20.16, 3.16; mean 19.76 ± 2.44 
+slices 1 decode  64   44.74 / 60.26, 5.67; mean 60.22 ± 7.53 
+slices 1 prompt  512 (1)   7.82 / 8.65, 7.33; mean 8.48 ± 0.42 
+slices 1 prompt  2048 (1)   26.00 / 26.79, 25.19; mean 26.70 ± 0.55 
+off 2 decode  1   2.34 / 2.93, 2.00; mean 3.05 ± 0.61 
+off 2 decode  4   3.52 / 6.46, 2.28; mean 6.06 ± 1.40 
+off 2 decode  16   9.55 / 13.69, 3.09; mean 14.11 ± 4.51 
+off 2 decode  64   43.10 / 57.83, 5.52; mean 58.51 ± 5.95 
+off 2 prompt  512 (1)   7.18 / 8.08, 6.77; mean 7.94 ± 0.44 
+off 2 prompt  2048 (1)   22.88 / 23.64, 22.26; mean 23.84 ± 0.96 
+split 2 decode  1   2.73 / 2.92, 2.40; mean 2.96 ± 0.22 
+split 2 decode  4   3.80 / 5.38, 2.54; mean 5.36 ± 1.31 
+split 2 decode  16   10.73 / 13.40, 3.15; mean 14.01 ± 2.31 
+split 2 decode  64   42.90 / 62.34, 5.76; mean 62.70 ± 7.49 
+split 2 prompt  512 (1)   9.98 / 10.90, 9.50; mean 10.71 ± 0.53 
+split 2 prompt  2048 (1)   47.79 / 49.11, 47.08; mean 49.00 ± 0.81 
+slices 2 decode  1   2.78 / 3.47, 2.40; mean 3.48 ± 0.59 
+slices 2 decode  4   3.75 / 5.41, 2.54; mean 5.72 ± 1.35 
+slices 2 decode  16   10.83 / 17.64, 3.14; mean 17.47 ± 3.10 
+slices 2 decode  64   49.31 / 61.12, 5.67; mean 60.85 ± 5.95 
+slices 2 prompt  512 (1)   7.55 / 7.58, 7.32; mean 7.58 ± 0.01 
+slices 2 prompt  2048 (1)   25.61 / 25.67, 25.31; mean 25.67 ± 0.03 

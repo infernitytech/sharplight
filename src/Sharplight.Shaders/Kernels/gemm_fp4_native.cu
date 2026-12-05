@@ -50,14 +50,14 @@
 // and the 256-row tile copies 3/4 of the 128-row tile's bytes per output; the order of every sum stays the same.
 //
 // F4_WP (#1188, benchmarks.md section 361; with F4_MOE #1267): W in the planar 128-row groups of WeightRepack.Nvfp4Planar / Nvfp4GsPlanar
-// (groups 128 * F4_WRB bytes apart, the source blocks' bytes, each [128 rows of K / 2 code bytes][a 1 KB block of the rows' 8 UE4M3 scales
+// (groups F4_WGB bytes apart: 128 * F4_WRB for NVFP4, 128 * (K / 2 + K / 16 + 4) for NVFP4_GS, #1269; each [128 rows of K / 2 code bytes][a 1 KB block of the rows' 8 UE4M3 scales
 // per 128 values of K][F4_GS: the rows' f32 g], the offsets of x's groups; N % 128 == 0). The B tile is then copied and read like the A
 // tile: 64 (tensor copies) or 128 code bytes per row, swizzled, and 8 scale bytes per row per 128 values (with tensor copies one box of the
 // codes and one bulk copy of the tile's part of the scale block per matrix; else 16-byte copies of the tile's rows' adjacent scales), and
 // B fragments by ldmatrix.x4 per two fragments instead of three 32-bit loads each. 72 instead of 96 bytes per weight row per 128 values
 // with tensor copies (CUTLASS's 64 codes + 8 scales), and NVFP4_GS streams 36 instead of 40 bytes per 64 values. The same products in the
-// same order: the same results bit for bit. With F4_MOE each expert's [N, K] matrix is repacked on its own (N % 128 == 0, so EXPERT_BYTES
-// apart as the blocks): the cp.async copies address the expert's base t.wb / t.wb2, the tensor copies the stacks as E x N rows in 128-row
+// same order: the same results bit for bit. With F4_MOE each expert's [N, K] matrix is repacked on its own (N % 128 == 0, EXPERT_BYTES =
+// N / 128 group strides apart): the cp.async copies address the expert's base t.wb / t.wb2, the tensor copies the stacks as E x N rows in 128-row
 // groups, and with tensor copies the stage's activation part and the stage are rounded up to 512 bytes for the B box's swizzle.
 //
 // F4_MOE: the expert-grouped form of a MatMulId with NVFP4 expert stacks [E, N, K] (EXPERT_BYTES per expert): each block computes one
@@ -88,11 +88,16 @@
 // t * Y_STRIDE + e of y's bytes (the bf16 planes of the lowering): the down projection's per-item rows of an MoE layer, which the fused
 // residual Add + RmsNorm sums over the slots, at half the bytes.
 //
+// F4_RES (#1554; a dense single product with an f32 store: not DUAL, F4_QOUT, MULTI, Y_BF16 or F4_MOE): the store adds res[t, n] (rows of
+// Y_STRIDE, the residual stream a following row norm reads; the argument after y): y = res + product, one round-to-nearest f32 add (no
+// contraction), the Add the row norm's group computed before (#1149's F8N_RES / H_RES for the FP4 GEMM); y may be res. A fragment's
+// residual pairs are loaded before any of its stores (in place, a load issued after a store waits for it).
+//
 // MULTI (2 or 3): the q / k / v group sharing x as one launch over the concatenated rows of its matrices (N all rows, MULTI_O1 /
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.
 //
 // Specialization macros: K, N, Y_STRIDE, F4_BM, F4_BN, F4_WM, F4_WN, F4_STAGES, F4_GS, F4_WP, DUAL, F4N_EPI2 (DUAL), F4_MINB, F4_MOE (with
-// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16. Grid: x = token tiles,
+// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16, F4_RES, F4_KADD. Grid: x = token tiles,
 // y = weight tiles; F4_MOE: x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the
 // tiles); F4_TMA: (F4_WM x F4_WN + 1) warps.
 #define SL_FAMILY_ARCH 1
@@ -142,6 +147,12 @@ typedef unsigned long long f4n_u64;
 #endif
 #if Y_BF16 && (DUAL || F4_QOUT || MULTI)
 #error "gemm_fp4_native: Y_BF16 needs a single product without F4_QOUT"
+#endif
+#ifndef F4_RES
+#define F4_RES 0
+#endif
+#if F4_RES && (DUAL || F4_QOUT || MULTI || Y_BF16 || F4_MOE)
+#error "gemm_fp4_native: F4_RES needs a dense single product with an f32 store"
 #endif
 #ifndef F4_WP
 #define F4_WP 0
@@ -268,6 +279,9 @@ struct F4nParams
     float* y;
 #if F4_QOUT
     float* ys;
+#endif
+#if F4_RES
+    const float* res;
 #endif
 #if F4_MOE && defined(NM_EPI_FIELDS)
     NM_EPI_FIELDS
@@ -421,6 +435,28 @@ static __device__ __forceinline__ void f4n_mma(float* c, const f4n_u32* a, f4n_u
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(sa), "r"(sb));
 }
 
+#ifndef F4_KADD
+#define F4_KADD 0
+#endif
+
+// F4_KADD (#1361, measurement switch SHARPLIGHT_NATIVE_FP4_MMA_ADD=1): every MMA multiplies into zeroed registers and its 64-value
+// sums are added to the accumulators by f32 adds (round to nearest) instead of keeping the whole K in the tensor-core accumulator
+// (benchmarks/1361.md: against exact sums the error stops growing with K, at +17-42 % of the GEMM's time on the RTX 5090). Off by default.
+static __device__ __forceinline__ void f4n_mma_acc(float* c, const f4n_u32* a, f4n_u32 b0, f4n_u32 b1, f4n_u32 sa, f4n_u32 sb)
+{
+#if F4_KADD
+    float part[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f4n_mma(part, a, b0, b1, sa, sb);
+#pragma unroll
+    for (int e = 0; e < 4; e++)
+    {
+        c[e] += part[e];
+    }
+#else
+    f4n_mma(c, a, b0, b1, sa, sb);
+#endif
+}
+
 // Byte offset of 16-byte code chunk c of activation row r in a stage (chunk c ^ (r % 8): conflict-free ldmatrix; a sector's two
 // chunks 2j, 2j + 1 stay a pair).
 static __device__ __forceinline__ f4n_u32 f4n_swz(f4n_u32 r, f4n_u32 c)
@@ -474,9 +510,14 @@ static __device__ __forceinline__ f4n_u32 f4n_wsi(f4n_u32 r)
 #endif
 }
 
-// Planar weights (WeightRepack.Nvfp4Planar): groups of 128 rows F4_WGB bytes apart (the source blocks' bytes), each [codes][scale
-// plane][F4_GS: the rows' f32 g] with the offsets of the activation groups.
+// Planar weights (WeightRepack.Nvfp4Planar): groups of 128 rows F4_WGB bytes apart, each [codes][scale plane][F4_GS: the rows' f32 g]
+// with the offsets of the activation groups. NVFP4P: the source blocks' bytes (128 * F4_WRB); NVFP4P_GS: the activation groups' size
+// 128 * (K / 2 + K / 16 + 4), not the source's 40 bytes per 64 values (#1269).
+#if F4_GS
+#define F4_WGB F4_XGB
+#else
 #define F4_WGB ((f4n_u64)F4_XG * F4_WRB)
+#endif
 
 static __device__ __forceinline__ const f4n_u8* f4n_wcodes(const f4n_u8* w, f4n_u32 n)
 {
@@ -1187,12 +1228,25 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 16 + kk * 4);
 #endif
             }
+#pragma unroll
+            for (int i = 0; i < F4_FM; i++)
+            {
+#pragma unroll
+                for (int j = 0; j < F4_FN; j++)
+                {
+                    f4n_mma_acc(acc[i][j], a[i], b[j][0], b[j][1], scaleA[i], b[j][2]);
+                }
+            }
 #if F4_TMA
             if (kk == F4_KS / 64 - 1)
             {
-                // The warp holds its last fragments of the stage. Its reads (generic proxy) are ordered before the copy thread's next
-                // tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four stages) read
-                // stale steps now and then (benchmarks.md section 348).
+                // The warp has issued the products of its last fragments of the stage. Its reads (generic proxy) are ordered before the
+                // copy thread's next tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four
+                // stages) read stale steps now and then (benchmarks.md section 348). The fence compiles to MEMBAR.ALL.CTA, which waits for
+                // the warp's outstanding memory operations, so it follows the stage's products instead of preceding them: 256 x 128 tile at
+                // 8,192 rows on the RTX 5090, dual [4096 -> 12288] x 2 1,188 -> 1,167 µs, [4096 -> 4096] -1.5 % sustained (#1553). Measured
+                // and not kept (#1564, docs/benchmarks/1564.md): releasing after the last fragment loads, CUTLASS's named barrier over the
+                // computing warps with one arrive (1-3 % slower), loading the next stage's fragments before the last products (2-3 % slower).
                 __syncwarp();
                 if (lane == 0)
                 {
@@ -1201,15 +1255,6 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 }
             }
 #endif
-#pragma unroll
-            for (int i = 0; i < F4_FM; i++)
-            {
-#pragma unroll
-                for (int j = 0; j < F4_FN; j++)
-                {
-                    f4n_mma(acc[i][j], a[i], b[j][0], b[j][1], scaleA[i], b[j][2]);
-                }
-            }
         }
 
     };
@@ -1310,6 +1355,23 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
         for (int i = 0; i < F4_FM; i++)
         {
+#if F4_RES
+            // The fragment's residual pairs, loaded before any of its stores (y may be res: a load after a store waits to be issued). Rows
+            // without an output read row 0's (in bounds) and store nothing.
+            float2 rv[2][F4_FN];
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const f4n_u32 rt = yrow(ct, wm * F4_TM + i * 16 + g + h * 8);
+                const float* rr = p.res + (f4n_u64)(rt != ~0u ? rt : 0u) * ct.ys;
+#pragma unroll
+                for (int j = 0; j < F4_FN; j++)
+                {
+                    const f4n_u32 n = ct.n0 + wn * F4_TN + j * 8 + c4 * 2;
+                    rv[h][j] = n + 1 < ct.nb ? *(const float2*)(rr + n) : make_float2(rr[min(n, ct.nb - 1)], 0.0f);
+                }
+            }
+#endif
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
@@ -1338,6 +1400,10 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 {
                     f4n_u32 n = ct.n0 + wn * F4_TN + j * 8 + c4 * 2;
                     float v0 = acc[i][j][h * 2] * (gx * ws[j][0]), v1 = acc[i][j][h * 2 + 1] * (gx * ws[j][1]);
+#if F4_RES
+                    v0 = __fadd_rn(rv[h][j].x, v0);
+                    v1 = __fadd_rn(rv[h][j].y, v1);
+#endif
 #endif
 #ifdef NM_EPI1
                     // Columns past the matrix read the clamped last ones' tables.

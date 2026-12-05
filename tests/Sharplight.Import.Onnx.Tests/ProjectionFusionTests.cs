@@ -1,3 +1,4 @@
+using Sharplight.Graph.Optimization;
 using Sharplight.Models;
 using Xunit;
 
@@ -41,7 +42,7 @@ public sealed class ProjectionFusionTests
         var ops = Ops(Model(biases).Build()).ToList();
         Assert.Single(ops, o => o == "MatMul");
         Assert.Equal(3, ops.Count(o => o == "Slice"));
-        Assert.Equal(3, Ops(Model(biases).Build(new OnnxImportOptions { FuseProjections = false })).Count(o => o == "MatMul"));
+        Assert.Equal(3, Ops(Model(biases).Build(disabledGraphPasses: [GraphPasses.ProjectionMerge])).Count(o => o == "MatMul"));
     }
 
     [Theory]
@@ -59,7 +60,7 @@ public sealed class ProjectionFusionTests
         try
         {
             var fused = OnnxExec.Run(path, new OnnxImportOptions(), device, batch, inputs);
-            var plain = OnnxExec.Run(path, new OnnxImportOptions { FuseProjections = false }, device, batch, inputs);
+            var plain = OnnxExec.Run(path, new OnnxImportOptions(), device, batch, inputs, disabledGraphPasses: [GraphPasses.ProjectionMerge]);
             Assert.Equal(plain.Outputs.Length, fused.Outputs.Length);
             for (int o = 0; o < fused.Outputs.Length; o++)
             {

@@ -1,3 +1,4 @@
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -37,6 +38,28 @@ public sealed class Fp4GemmTests
         tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, N, K)));
         Diff.Check("Fp4Gemm.exact." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 7))), atol: Atol(fmt), rtol: Rtol(fmt), maxTokens: 300,
             what: $"T={t}");
+    }
+
+    /// <summary>
+    /// <see cref="ExactActivations"/> at row lengths that take each form of <c>quantize_fp4</c> (#1554, <c>Q4N_THREADS</c> /
+    /// <c>Q4N_CACHE</c>): 4,096 (128 threads, two groups each kept in registers), 12,288 (256 threads, three groups: the down projection's
+    /// input of Qwen3-8B), 20,480 (512 threads, the last round of groups partly past the row) and 40,960 (128 threads reading the row twice).
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4", 4096)]
+    [InlineData("nvfp4_gs", 12288)]
+    [InlineData("nvfp4", 20480)]
+    [InlineData("nvfp4_gs", 40960)]
+    public void ExactActivationsWideRows(string fmt, int k)
+    {
+        const int N = 136;
+        const int T = 33;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, N, k)));
+        double grow = Math.Sqrt(k / 1280.0);
+        Diff.Check("Fp4Gemm.wide." + fmt, tg.B.Build(), new Step(T, 0, (x, ExactFp4(T, k, 11))), atol: Atol(fmt) * grow, rtol: Rtol(fmt), maxTokens: 64,
+            what: $"K={k}");
     }
 
     public static IEnumerable<object[]> PlanarCases()
@@ -353,6 +376,63 @@ public sealed class Fp4GemmTests
         double stored = Relative(gpu[1], cpu[1], t * K);
         Assert.True(stored < 0.2, $"{fmt}, T={t}: {stored:E2} (relative L2) away from the oracle");
         Assert.True(storedSameRows < separate * 1.1 + 1e-3, $"{fmt}, T={t}: stored rows {storedSameRows:E2} vs quantize_fp4 {separate:E2} from the oracle");
+    }
+
+    /// <summary>
+    /// Cached attention followed by an NVFP4 o projection (the attention's [T, HQ, DV] rows reshaped to [T, HQ · DV]): on CUDA with
+    /// <c>block_scaled_fp4</c>, from 65 rows the prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_F4OUT</c>, then <c>fp4_rescale</c>;
+    /// #1276) writes the projection's FP4 activation rows itself instead of f32 rows that <c>quantize_fp4</c> converts, as at 64 rows.
+    /// The 64-row step and the longer one start at the same position with the same rows, so their first 64 attention rows agree; there
+    /// the codes written by the attention (each group coded against its exact scale) must be about as close to the oracle as
+    /// <c>quantize_fp4</c>'s, while a wrong code, scale, row or head layout is of order 1. Head sizes 64 / 128 / 256, f16 and f8e4m3_b32 caches.
+    /// </summary>
+    [Theory]
+    [InlineData(128, "f16", 130)]
+    [InlineData(128, "f8e4m3_b32", 300)]
+    [InlineData(64, "f16", 300)]
+    [InlineData(256, "f8e4m3_b32", 130)]
+    public void AttentionWrittenFp4Rows(int d, string cache, int t)
+    {
+        Gpu.Require();
+        const int Hq = 8;
+        const int Hkv = 2;
+        const int Small = 64;
+        const int N = 512;
+        var tg = new TG();
+        var qi = tg.InF("q", TG.T, Hq, d);
+        var ki = tg.InF("k", TG.T, Hkv, d);
+        var vi = tg.InF("v", TG.T, Hkv, d);
+        var cacheType = DataType.Get(cache);
+        var kc = tg.State("kc", cacheType, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, d);
+        var vc = tg.State("vc", cacheType, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, d);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        var o = tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(d));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Reshape(o, 0, Hq * d), tg.RandW("wo", DataType.Get("nvfp4_gs"), 0.2f, N, Hq * d)));
+        var graph = tg.B.Build();
+        var q = Rnd.F((long)t * Hq * d, 41);
+        var k = Rnd.F((long)t * Hkv * d, 42);
+        var v = Rnd.F((long)t * Hkv * d, 43);
+        Step[] steps =
+        [
+            new Step(Small, 0, (qi, q[..(Small * Hq * d)]), (ki, k[..(Small * Hkv * d)]), (vi, v[..(Small * Hkv * d)])),
+            new Step(t, 0, (qi, q), (ki, k), (vi, v)),
+        ];
+        (string Label, int Variants)[] launches = [];
+        var gpu = Diff.RunVulkan(graph, steps, maxTokens: t, ctx: t + 64,
+            inspect: m => launches = [.. (m.Segments[0] as Sharplight.Cuda.CudaSegment)?.LaunchVariantCounts ?? []]);
+        var cpu = Diff.RunCpu(graph, steps, maxTokens: t, ctx: t + 64);
+        double separate = RelativeL2(gpu[0], cpu[0], Small * N);
+        double writtenSameRows = RelativeL2(gpu[1], cpu[0], Small * N);
+        double written = RelativeL2(gpu[1], cpu[1], t * N);
+        string what = $"D={d} {cache}, T={t}";
+        Assert.True(written < 0.2, $"{what}: {written:E2} (relative L2) away from the oracle");
+        Assert.True(writtenSameRows < separate * 1.1 + 1e-3, $"{what}: attention-written rows {writtenSameRows:E2} vs quantize_fp4 {separate:E2} from the oracle");
+        if (Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4) && Gpu.Device.EnabledFeatures.Contains(DeviceFeatures.NativeAttention)
+            && Sharplight.Shaders.DiagnosticSwitches.AttentionFp4MinRows is null or > 0 && launches.Length > 0)
+        {
+            Assert.Contains(launches, l => l.Label.StartsWith("attention ", StringComparison.Ordinal) && l.Label.EndsWith(" fp4", StringComparison.Ordinal));
+        }
     }
 
     /// <summary>

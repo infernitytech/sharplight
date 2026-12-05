@@ -34,6 +34,15 @@ internal sealed class MiniCpmoTts : ITaskClient
 
     /// <summary>The most speech tokens one text chunk generates in the streaming mode (<c>TTSStreamingGenerator.generate_with_buffer</c>'s <c>max_new_token</c>).</summary>
     public const int StreamingChunkMaxTokens = 500;
+
+    /// <summary>
+    /// The speech tokens a streaming chunk may generate per text token (0.64 s of speech) before <see cref="StreamingChunkAllowance"/>; see
+    /// <see cref="StreamingChunkLimit"/>.
+    /// </summary>
+    public const int StreamingTokensPerTextToken = 16;
+
+    /// <summary>The speech tokens a streaming chunk may generate beyond <see cref="StreamingTokensPerTextToken"/> per text token (4 s: the catch-up and tail of the last chunk).</summary>
+    public const int StreamingChunkAllowance = 100;
     private bool _disposed;
 
     /// <summary>Creates the generator; nothing is compiled until the first request.</summary>
@@ -247,7 +256,7 @@ internal sealed class MiniCpmoTts : ITaskClient
     /// </summary>
     /// <param name="chunks">The text chunks: the LLM tokens, their hidden states [T, <see cref="LlmHiddenSize"/>] and whether the chunk is the text's last.</param>
     /// <param name="sampling">The sampling settings (default <see cref="DefaultSampling"/>; a temperature of zero is greedy).</param>
-    /// <param name="chunkMaxTokens">The most tokens per chunk (default <see cref="StreamingChunkMaxTokens"/>).</param>
+    /// <param name="chunkMaxTokens">The most tokens per chunk (default <see cref="StreamingChunkLimit"/> of the chunk's text tokens).</param>
     /// <param name="cancellationToken">Stops generation between tokens.</param>
     /// <param name="observe">Receives each step's logits (before any processing), or <see langword="null"/>.</param>
     /// <param name="forced">Per chunk, feeds these tokens instead of the chosen ones and then ends the chunk (teacher forcing), or <see langword="null"/>.</param>
@@ -258,7 +267,6 @@ internal sealed class MiniCpmoTts : ITaskClient
         ArgumentNullException.ThrowIfNull(chunks);
         ObjectDisposedException.ThrowIf(_disposed, this);
         sampling ??= DefaultSampling;
-        int maxPerChunk = chunkMaxTokens ?? StreamingChunkMaxTokens;
         lock (_gate)
         {
             var tables = _tables.Value;
@@ -278,6 +286,7 @@ internal sealed class MiniCpmoTts : ITaskClient
                     break;
                 }
 
+                int maxPerChunk = chunkMaxTokens ?? StreamingChunkLimit(text.Length);
                 var logits = Process(session, condition, rows, position);
                 var chunkForced = forced is not null && index < forced.Count ? forced[index] : null;
                 int generated = 0;
@@ -319,6 +328,19 @@ internal sealed class MiniCpmoTts : ITaskClient
 
             return [.. tokens];
         }
+    }
+
+    /// <summary>
+    /// The most speech tokens a streaming chunk of <paramref name="textTokens"/> text tokens generates by default (#1577): <see cref="StreamingTokensPerTextToken"/>
+    /// per text token plus <see cref="StreamingChunkAllowance"/>, at most the reference's <see cref="StreamingChunkMaxTokens"/>. The reference bounds a chunk only by
+    /// its 500 steps, so a sampled turn that misses its end token speaks up to 20 s of babble per chunk; the release's voice speaks about 4-13 tokens per text
+    /// token (a 10-token chunk 41-131 tokens), so the bound (260 for 10 tokens) leaves the turn's speech alone and cuts such a chunk at about 10 s.
+    /// </summary>
+    /// <param name="textTokens">The chunk's text tokens (0 for a last chunk without text).</param>
+    public static int StreamingChunkLimit(int textTokens)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(textTokens);
+        return (int)Math.Min(StreamingChunkMaxTokens, (long)StreamingTokensPerTextToken * textTokens + StreamingChunkAllowance);
     }
 
     /// <summary>A turn's tokens as token2wav takes them: <see cref="SilenceTokens"/> silence tokens (0.04 s each) before the generated ones.</summary>
@@ -423,13 +445,13 @@ internal sealed class MiniCpmoTts : ITaskClient
             var w = definition.Weights;
             _width = width;
             _llmWidth = llmWidth;
-            _code = WeightConversions.ReadFloats(w["token_embedding.weight"]);
+            _code = WeightValues.ReadFloats(w["token_embedding.weight"]);
             _text = w[MiniCpmoTtsAdapter.TextEmbeddingWeight];
             string p = MiniCpmoTtsAdapter.ProjectorPrefix;
-            _w1 = WeightConversions.ReadFloats(w[p + "linear1.weight"]);
-            _b1 = WeightConversions.ReadFloats(w[p + "linear1.bias"]);
-            _w2 = WeightConversions.ReadFloats(w[p + "linear2.weight"]);
-            _b2 = WeightConversions.ReadFloats(w[p + "linear2.bias"]);
+            _w1 = WeightValues.ReadFloats(w[p + "linear1.weight"]);
+            _b1 = WeightValues.ReadFloats(w[p + "linear1.bias"]);
+            _w2 = WeightValues.ReadFloats(w[p + "linear2.weight"]);
+            _b2 = WeightValues.ReadFloats(w[p + "linear2.bias"]);
         }
 
         public ReadOnlySpan<float> CodeEmbedding(int token) => _code.AsSpan(token * _width, _width);
@@ -442,7 +464,7 @@ internal sealed class MiniCpmoTts : ITaskClient
                 return;
             }
 
-            _textAll ??= WeightConversions.ReadFloats(_text);
+            _textAll ??= WeightValues.ReadFloats(_text);
             _textAll.AsSpan(token * _width, _width).CopyTo(target);
         }
 

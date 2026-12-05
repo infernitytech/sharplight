@@ -113,13 +113,9 @@ internal static class VoiceApi
         string? referenceText = form["reference_text"].FirstOrDefault() is { Length: > 0 } t ? t : null;
         var file = form.Files.GetFile("file") ?? throw ApiException.BadRequest("Missing the 'file' field (the recording).", "file");
         library.EnsureRoomFor(name);   // before the model pass; the save checks again with the voice's size
-        AudioBuffer recording;
-        await using (var upload = file.OpenReadStream())
-        {
-            var buffer = new MemoryStream();
-            await upload.CopyToAsync(buffer, http.RequestAborted);
-            recording = ServerAudioFiles.Decode(http, buffer);
-        }
+        AudioBuffer recording = await ServerBuffers.DecodeAudioAsync(http, file);
+
+        using var owned = recording;
 
         VoiceProfile profile;
         if (await HostTaskModels.TryAcquireVoiceClonerAsync(http, model) is { } cloner)

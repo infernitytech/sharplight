@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -57,9 +59,9 @@ internal static unsafe class HfCompressedIntLayouts
             foreach (var group in groups.EnumerateObject())
             {
                 if (group.Value.ValueKind == JsonValueKind.Object && group.Value.TryGetProperty("weights", out var weights)
-                    && HfPackedBits.String(weights, "type") is null or "int")
+                    && weights.StringOrNull("type") is null or "int")
                 {
-                    return HfPackedBits.Int(weights, "num_bits", 4);
+                    return weights.Int("num_bits", 4);
                 }
             }
         }
@@ -73,7 +75,7 @@ internal static unsafe class HfCompressedIntLayouts
         int perWord = 32 / bits;
         long rows = packed.Shape[0];
         long columns = packed.Shape[1] * perWord;
-        if (tensors.TryGetValue(stem + ".weight_shape", out var shape) && HfTransforms.DecodeF32(shape.ToWeightInfo()) is { Length: 2 } dims)
+        if (tensors.TryGetValue(stem + ".weight_shape", out var shape) && WeightValues.ReadFloats(shape.ToWeightInfo()) is { Length: 2 } dims)
         {
             columns = (long)dims[1];
         }

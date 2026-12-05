@@ -66,6 +66,10 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     public bool CanDetectLanguage => _protocol.IsMultilingual && _protocol.DefaultLanguage is null;
 
     /// <inheritdoc/>
+    /// <remarks>See <see cref="SpeechTokenProtocol.CanTranslate"/>.</remarks>
+    public bool CanTranslate => _protocol.CanTranslate;
+
+    /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
         ArgumentNullException.ThrowIfNull(serviceType);
@@ -129,14 +133,15 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             }
 
             long requestStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            var samples = audio.ConvertTo(SampleRate, 1).Samples;
+            using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+            var samples = mono.Samples;
             // Without timestamp tokens a window cannot continue where its text ended, so long recordings are cut at quiet points (#1461).
             double windowSeconds = (double)network.FeatureFrames * _features.HopLength / SampleRate;
             var chunking = Chunking ?? (_protocol.HasTimestamps || samples.Length <= windowSeconds * SampleRate ? null
                 : WaveformChunking.ForWindow(_model.Metadata(ModelComponentRoles.Decoder), windowSeconds, SampleRate));
             if (chunking is not null)
             {
-                await foreach (var segment in TranscribeChunksAsync(network, samples.AsArray(), chunking, options, cancellationToken).ConfigureAwait(false))
+                await foreach (var segment in TranscribeChunksAsync(network, samples, chunking, options, cancellationToken).ConfigureAwait(false))
                 {
                     yield return segment;
                 }
@@ -145,7 +150,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 yield break;
             }
 
-            var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
+            using var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
             var state = new RecognitionState(options, samples.Length / _features.HopLength, PromptHistory(options));
             while (state.Seek < state.ContentFrames)
             {
@@ -184,7 +189,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     /// (<see cref="WaveformChunking.OverlapSamples"/>) become one segment each, held back until the next chunk's text is aligned with it
     /// (<see cref="OverlapTextMerge"/>): each segment ends at its cut and keeps the words up to the middle of the aligned words.
     /// </summary>
-    private async IAsyncEnumerable<TranscriptionSegment> TranscribeChunksAsync(SpeechEncoderDecoder network, float[] samples, WaveformChunking chunking,
+    private async IAsyncEnumerable<TranscriptionSegment> TranscribeChunksAsync(SpeechEncoderDecoder network, ReadOnlyMemory<float> samples, WaveformChunking chunking,
         SpeechRecognitionOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var history = PromptHistory(options);
@@ -192,9 +197,9 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         bool first = true;
         bool overlapping = chunking.OverlapSamples > 0;
         TranscriptionSegment? pending = null;
-        foreach (var (start, end) in chunking.Split(samples))
+        foreach (var (start, end) in chunking.Split(samples.Span))
         {
-            var features = await Task.Run(() => ExtractFeatures(network, samples.AsSpan(start, end - start)), cancellationToken).ConfigureAwait(false);
+            using var features = await Task.Run(() => ExtractFeatures(network, samples.Span.Slice(start, end - start)), cancellationToken).ConfigureAwait(false);
             var state = new RecognitionState(options, (end - start) / _features.HopLength, history) { Language = language };
             var offset = TimeSpan.FromSeconds((double)start / SampleRate);
             var chunk = new List<TranscriptionSegment>();

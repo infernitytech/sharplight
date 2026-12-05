@@ -19,7 +19,7 @@ internal static class HfExpertLayouts
     /// </summary>
     public static WeightInfo Transposed(WeightInfo w, string name, int[]? rowOrder = null)
     {
-        w = HfTransforms.Elementwise(w);
+        w = WeightTransforms.Elementwise(w);
         long experts = w.Shape[0].Fixed;
         long inner = w.Shape[1].Fixed;
         long outer = w.Shape[2].Fixed;
@@ -27,7 +27,8 @@ internal static class HfExpertLayouts
         int elementBytes = checked((int)w.Type.ByteSize(1));
         return WeightInfo.Derived(name, w.Type, new Shape(experts, rows.Length, inner), () =>
         {
-            var source = w.ReadAll();
+            using var pooled = w.ReadPooled();
+            ReadOnlySpan<byte> source = pooled.Span;
             var result = new byte[experts * rows.Length * inner * elementBytes];
             for (long e = 0; e < experts; e++)
             {
@@ -37,8 +38,8 @@ internal static class HfExpertLayouts
                 {
                     for (long i = 0; i < inner; i++)
                     {
-                        Buffer.BlockCopy(source, checked((int)((sourceBase + i * outer + rows[r]) * elementBytes)),
-                            result, checked((int)((resultBase + r * inner + i) * elementBytes)), elementBytes);
+                        source.Slice(checked((int)((sourceBase + i * outer + rows[r]) * elementBytes)), elementBytes)
+                            .CopyTo(result.AsSpan(checked((int)((resultBase + r * inner + i) * elementBytes)), elementBytes));
                     }
                 }
             }
@@ -54,7 +55,7 @@ internal static class HfExpertLayouts
         long width = w.Shape[1].Fixed;
         return WeightInfo.Derived(name, DataType.F32, new Shape(experts, columns.Length), () =>
         {
-            var values = HfTransforms.DecodeF32(w);
+            var values = WeightValues.ReadFloats(w);
             var result = new float[experts * columns.Length];
             for (long e = 0; e < experts; e++)
             {
@@ -64,7 +65,7 @@ internal static class HfExpertLayouts
                 }
             }
 
-            return HfTransforms.EncodeF32(result);
+            return WeightValues.ToBytes(result);
         });
     }
 
@@ -86,8 +87,10 @@ internal static class HfExpertLayouts
         int[] rows = rowOrder ?? [.. Enumerable.Range(0, checked((int)sourceRows))];
         return WeightInfo.Derived(name, DataType.MXFP4, new Shape(experts, rows.Length, groups * 32), () =>
         {
-            var packed = blocks.ReadAll();
-            var scale = scales.ReadAll();
+            using var packedBuffer = blocks.ReadPooled();
+            using var scaleBuffer = scales.ReadPooled();
+            ReadOnlySpan<byte> packed = packedBuffer.Span;
+            ReadOnlySpan<byte> scale = scaleBuffer.Span;
             var result = new byte[experts * rows.Length * groups * 17];
             Span<byte> values = stackalloc byte[32];
             long target = 0;
@@ -101,12 +104,12 @@ internal static class HfExpertLayouts
                         long group = sourceRow * groups + g;
                         for (int i = 0; i < 16; i++)
                         {
-                            byte b = packed[group * 16 + i];
+                            byte b = packed[checked((int)(group * 16 + i))];
                             values[2 * i] = (byte)(b & 0x0F);
                             values[2 * i + 1] = (byte)(b >> 4);
                         }
 
-                        result[target++] = scale[group];
+                        result[target++] = scale[checked((int)group)];
                         for (int j = 0; j < 16; j++)
                         {
                             result[target++] = (byte)(values[j] | (values[j + 16] << 4));

@@ -166,21 +166,21 @@ public class Qwen3TtsGgufTests
             {
                 foreach (var (name, weight) in hf.Weights)
                 {
-                    var expected = WeightConversions.ReadFloats(weight);
+                    var expected = WeightValues.ReadFloats(weight);
                     if (name.EndsWith(".alpha", StringComparison.Ordinal) && gguf.Weights.TryGetValue(name + "_exp", out var alpha))
                     {
                         var folded = expected.Select(MathF.Exp).ToArray();
-                        Assert.True(RelativeRms(WeightConversions.ReadFloats(alpha), folded) < 1e-6, name);
+                        Assert.True(RelativeRms(WeightValues.ReadFloats(alpha), folded) < 1e-6, name);
                     }
                     else if (name.EndsWith(".beta", StringComparison.Ordinal) && gguf.Weights.TryGetValue(name + "_inverse", out var beta))
                     {
                         var folded = expected.Select(v => 1f / (MathF.Exp(v) + 1e-9f)).ToArray();
-                        Assert.True(RelativeRms(WeightConversions.ReadFloats(beta), folded) < 1e-6, name);
+                        Assert.True(RelativeRms(WeightValues.ReadFloats(beta), folded) < 1e-6, name);
                     }
                     else if (gguf.Weights.TryGetValue(name, out var other))
                     {
                         Assert.Equal(weight.Shape.Elements(), other.Shape.Elements());
-                        var actual = WeightConversions.ReadFloats(other);
+                        var actual = WeightValues.ReadFloats(other);
                         Assert.Equal(expected.Length, actual.Length);
                         if (!expected.AsSpan().SequenceEqual(actual))
                         {
@@ -207,15 +207,15 @@ public class Qwen3TtsGgufTests
             var embedding = hfModel.Weights[Qwen3TtsAdapter.Architecture + ".text_embedding.weight"];
             Assert.Equal(embedding.Shape[0].Fixed, rows.Shape[0].Fixed);
             string p = Qwen3TtsAdapter.Architecture + ".text_projection.";
-            var fc1 = WeightConversions.ReadFloats(hfModel.Weights[p + "linear_fc1.weight"]);
-            var fc1Bias = WeightConversions.ReadFloats(hfModel.Weights[p + "linear_fc1.bias"]);
-            var fc2 = WeightConversions.ReadFloats(hfModel.Weights[p + "linear_fc2.weight"]);
-            var fc2Bias = WeightConversions.ReadFloats(hfModel.Weights[p + "linear_fc2.bias"]);
+            var fc1 = WeightValues.ReadFloats(hfModel.Weights[p + "linear_fc1.weight"]);
+            var fc1Bias = WeightValues.ReadFloats(hfModel.Weights[p + "linear_fc1.bias"]);
+            var fc2 = WeightValues.ReadFloats(hfModel.Weights[p + "linear_fc2.weight"]);
+            var fc2Bias = WeightValues.ReadFloats(hfModel.Weights[p + "linear_fc2.bias"]);
             int width = (int)embedding.Shape[1].Fixed;
             double worst = 0;
             foreach (int token in new[] { 0, 13, 198, 9707, 77091, 151643, 151644, 151671, 151672, 151673, (int)embedding.Shape[0].Fixed - 1 })
             {
-                var x = WeightConversions.ReadFloats(embedding.RowSlice("row", token, 1));
+                var x = WeightValues.ReadFloats(embedding.RowSlice("row", token, 1));
                 var inner = Linear(fc1, fc1Bias, x);
                 for (int i = 0; i < inner.Length; i++)
                 {
@@ -223,7 +223,7 @@ public class Qwen3TtsGgufTests
                 }
 
                 var expected = Linear(fc2, fc2Bias, inner);
-                var actual = WeightConversions.ReadFloats(rows.RowSlice("row", token, 1));
+                var actual = WeightValues.ReadFloats(rows.RowSlice("row", token, 1));
                 Assert.Equal(expected.Length, actual.Length);
                 worst = Math.Max(worst, RelativeRms(actual, expected));
             }

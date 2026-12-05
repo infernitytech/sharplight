@@ -39,6 +39,18 @@ internal sealed partial class GraphLowerer
     private static int NativeAttentionFragments(long headSize) => DiagnosticSwitches.NativeAttentionFragments ?? (headSize <= 64 ? 2 : 1);
 
     /// <summary>
+    /// 16-key steps per f16 chunk of the P · V products of <c>attn_prefill_native.cu</c> (<c>FN_PV16</c>, #1548), 0 for f32 sums: 2 on devices
+    /// whose f32-accumulating f16 MMAs run at half rate (<see cref="DeviceFeatures.HalfRateF32Accumulation"/>, GeForce cards), unless the
+    /// precision is <see cref="MatrixPrecision.Full"/>. Each chunk of 32 keys sums its products in an f16 accumulator and is then added to
+    /// the f32 output accumulators. RTX 5090, 8,192 causal rows of 32 / 8 heads at head size 128 (bench/s58_attn): 2.46 → 2.08 ms; mean
+    /// error 1.3e-5 → 5e-5 (the reference rounded to f16: 4.7e-5, to bf16: 3.7e-4; docs/benchmarks/1548.md). The bound of a chunk is
+    /// 32 times the largest value magnitude (probabilities ≤ 1), so values above ~2,000 could overflow it. <c>SHARPLIGHT_ATTN_PV16=n</c> sets it.
+    /// </summary>
+    private int NativeAttentionHalfPv()
+        => Math.Max(0, DiagnosticSwitches.NativeAttentionHalfPv
+                       ?? (_opt.Has(DeviceFeatures.HalfRateF32Accumulation) && _opt.Compile.MatrixPrecision != MatrixPrecision.Full ? 2 : 0));
+
+    /// <summary>
     /// Stages of the key / value ring of <c>attn_prefill_native.cu</c> (<c>FN_STAGES</c>): three above head size 64, where one block has
     /// the SM to itself and a tile's copy takes about as long as its multiplication, when they fit the shared memory; else two (at head
     /// size 64 a third stage would leave room for two blocks per SM instead of three). <c>SHARPLIGHT_ATTN_STAGES=n</c> sets the count.
@@ -142,7 +154,8 @@ internal sealed partial class GraphLowerer
     /// with runs, ceil(rows / tile rows) + runs, a bound on the tiles of all runs together, which the kernel enumerates (no empty blocks for
     /// the tiles a short run does not have). <paramref name="mixRun"/> &gt; 0 skips runs shorter than that (mixed steps, where split-K decoding takes them).
     /// </summary>
-    private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false, bool tail = false)
+    private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false, bool tail = false,
+        bool queryHalf = false, bool fp4Out = false)
     {
         var q = plan.Q;
         var runs = plan.Runs;
@@ -170,6 +183,7 @@ internal sealed partial class GraphLowerer
         macros["FN_STAGES"] = NativeAttentionStages(plan).ToString(CultureInfo.InvariantCulture);
         macros["FN_MR"] = fragments.ToString(CultureInfo.InvariantCulture);
         macros["FN_BC"] = NativeAttentionKeys(Math.Max(plan.D, plan.DV)).ToString(CultureInfo.InvariantCulture);
+        macros["FN_PV16"] = NativeAttentionHalfPv().ToString(CultureInfo.InvariantCulture);
         bool headGroups = headBlocks && NativeAttentionHeadGroups(plan);
         macros["FN_HG"] = headGroups ? "1" : "0";
         if (NativeAttentionFp8(plan))
@@ -180,6 +194,18 @@ internal sealed partial class GraphLowerer
         else if (NativeAttentionQ8(plan))
         {
             macros["FN_KVQ8"] = "1";
+        }
+
+        if (queryHalf)
+        {
+            macros["FN_Q16"] = "1";
+        }
+
+        if (fp4Out)
+        {
+            // #1276: the o projection's FP4 rows (E2M1 conversions of the family-specific architecture).
+            macros["FN_F4OUT"] = "1";
+            macros["SL_FAMILY_ARCH"] = "1";
         }
 
         if (tail)
@@ -272,10 +298,10 @@ internal sealed partial class GraphLowerer
     /// selects whose pass has <see cref="NativeTailMinTiles"/> to <paramref name="tiles"/> query tiles and gains from the split
     /// (<see cref="NativeTailPays"/>); grid y = tiles + extra rows.
     /// </summary>
-    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles)
+    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles, bool queryHalf = false, bool fp4Out = false)
     {
         var q = plan.Q;
-        var plain = NativeFlashVariant(plan, when, tail: true);
+        var plain = NativeFlashVariant(plan, when, tail: true, queryHalf: queryHalf, fp4Out: fp4Out);
         var pays = new bool[tiles + 1];
         for (int n = NativeTailMinTiles; n <= tiles; n++)
         {

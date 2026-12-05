@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// takes a voice from a recording (<see cref="MiniCpmoToken2WavCloning"/>) and <see cref="EncodeAsync"/> gives a recording's speech tokens; the GGUF set
 /// alone holds neither. One chunk runs at a time; streams are independent.
 /// </summary>
-internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudioCodec
+internal sealed partial class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudioCodec
 {
     /// <summary>The name of the built-in voice.</summary>
     public const string DefaultVoice = "default";
@@ -58,6 +58,8 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
     private CompiledModel? _estimator;
     private CompiledModel? _f0;
     private CompiledModel? _vocoder;
+    // The running chunk's timing (SHARPLIGHT_T2W_TIMING=1, #1566), else null.
+    private MiniCpmoToken2WavChunkTiming? _timing;
     private bool _disposed;
 
     /// <summary>Creates the client; nothing is compiled until the first request.</summary>
@@ -478,21 +480,38 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         ArgumentNullException.ThrowIfNull(voice);
         ObjectDisposedException.ThrowIf(_disposed, this);
         var stream = OpenStream(voice);
-        var buffer = new List<int>();
-        await foreach (int token in tokens.WithCancellation(cancellationToken).ConfigureAwait(false))
+        // The voice's flow caches are loaded while the first chunk's tokens are produced, not in the first chunk (#1566): into the device caches when
+        // the stream gets them (#1575), else into the stream's buffers.
+        var prefetch = Task.Run(() => PrepareStream(stream, cancellationToken), cancellationToken);
+        try
         {
-            buffer.Add(token);
-            if (buffer.Count >= ChunkTokens + _lookahead)
+            var buffer = new List<int>();
+            await foreach (int token in tokens.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                var chunk = buffer.GetRange(0, ChunkTokens + _lookahead).ToArray();
-                buffer.RemoveRange(0, ChunkTokens);
-                yield return new AudioBuffer(await RunChunkAsync(stream, chunk, false, cancellationToken).ConfigureAwait(false), SampleRate);
+                buffer.Add(token);
+                if (buffer.Count >= ChunkTokens + _lookahead)
+                {
+                    var chunk = buffer.GetRange(0, ChunkTokens + _lookahead).ToArray();
+                    buffer.RemoveRange(0, ChunkTokens);
+                    await prefetch.ConfigureAwait(false);
+                    var audio = await RunChunkAsync(stream, chunk, false, cancellationToken).ConfigureAwait(false);
+                    yield return AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool);
+                }
+            }
+
+            await prefetch.ConfigureAwait(false);
+            if (buffer.Count > 0)
+            {
+                var audio = await RunChunkAsync(stream, [.. buffer], true, cancellationToken).ConfigureAwait(false);
+                yield return AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool);
             }
         }
-
-        if (buffer.Count > 0)
+        finally
         {
-            yield return new AudioBuffer(await RunChunkAsync(stream, [.. buffer], true, cancellationToken).ConfigureAwait(false), SampleRate);
+            // The flow caches' ~390 MB go back at once, after the prefetch stopped writing into them (it stops between blocks when cancelled).
+            await prefetch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ReleaseDeviceFlow(stream);
+            stream.ReleaseBuffers();
         }
     }
 
@@ -509,7 +528,16 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
             return new AudioBuffer(Array.Empty<float>(), SampleRate);
         }
 
-        return new AudioBuffer(DecodeChunk(OpenStream(voice), tokens, true, cancellationToken: cancellationToken), SampleRate);
+        var stream = OpenStream(voice);
+        try
+        {
+            return AudioBuffer.CopyOf(DecodeChunk(stream, tokens, true, cancellationToken: cancellationToken), SampleRate, 1, _model.BufferPool);
+        }
+        finally
+        {
+            // The flow caches are native (#1566): free them now, not in the finalizer.
+            stream.ReleaseBuffers();
+        }
     }
 
     /// <summary>Starts a stream at a voice's prompt cache (<see cref="DecodeChunk"/>).</summary>
@@ -544,9 +572,24 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
     public float[] DecodeChunk(MiniCpmoToken2WavStream stream, int[] tokens, bool last, float[]? flowNoise = null, float[]? sourceNoise = null,
         CancellationToken cancellationToken = default)
     {
-        var mel = MelChunk(stream, tokens, last, flowNoise, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        return VocodeChunk(stream, mel, last, sourceNoise, cancellationToken);
+        bool first = stream.VocoderSpeech.Length == 0;
+        _timing = MiniCpmoToken2WavChunkTiming.CreateIfEnabled();
+        try
+        {
+            var mel = MelChunk(stream, tokens, last, flowNoise, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            var audio = VocodeChunk(stream, mel, last, sourceNoise, cancellationToken);
+            if (_timing is { } timing)
+            {
+                Console.Error.WriteLine(timing.Report(mel.Length / MiniCpmoToken2WavGraphs.MelBins, first));
+            }
+
+            return audio;
+        }
+        finally
+        {
+            _timing = null;
+        }
     }
 
     /// <summary>The flow's part of <see cref="DecodeChunk"/>: the chunk's mel [2T, 80], time-major; the stream's flow cache advances (and is trimmed).</summary>
@@ -568,6 +611,13 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         if (x.Length != mu.Length)
         {
             throw new ArgumentException($"The flow noise has {x.Length} values, {mu.Length} are needed.", nameof(noise));
+        }
+
+        if (stream.DeviceFlow)
+        {
+            var mel = FlowChunk(stream, x, mu, speaker, last, cancellationToken);
+            stream.CompleteChunk(mel.Length / MiniCpmoToken2WavGraphs.MelBins, last);
+            return mel;
         }
 
         x = (float[])x.Clone();
@@ -618,7 +668,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         bool first = held.Length == 0;
         if (!first)
         {
-            var window = _fade ??= Hamming(2 * overlap);
+            var window = _fade ??= Window.Hamming(2 * overlap);
             int n = Math.Min(overlap, Math.Min(held.Length, speech.Length));
             for (int i = 0; i < n; i++)
             {
@@ -676,7 +726,10 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         }
 
         const int hidden = MiniCpmoToken2WavGraphs.Hidden;
-        var encoder = _encoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EncoderRole, null, null, cancellationToken: cancellationToken);
+        // A stream with device caches runs the encoder over the device conformer caches (#1583).
+        var encoder = stream.DeviceFlow
+            ? _stateEncoder ?? throw new InvalidOperationException("The device encoder is not compiled.")
+            : _encoder ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EncoderRole, null, null, cancellationToken: cancellationToken);
         int prompt = stream.ConformerTokens;
         var padded = new int[count + _lookahead];
         tokens.CopyTo(padded, 0);
@@ -693,14 +746,22 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LookaheadCacheInput), stream.LookaheadCache);
         encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.UpsampleCacheInput), stream.UpsampleCache);
         encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.SpeakerInput), stream.Speaker);
-        for (int i = 0; i < _layers + _upLayers; i++)
-        {
-            encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LayerCacheInput(i)), stream.LayerCaches[i]);
-        }
-
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = count;
         run.Symbols[MiniCpmoToken2WavGraphs.PromptSymbol] = prompt;
+        if (stream.DeviceFlow)
+        {
+            SetDeviceConformer(encoder, stream, count, last, run);
+        }
+        else
+        {
+            for (int i = 0; i < _layers + _upLayers; i++)
+            {
+                encoder.SetInput<float>(Input(encoder, MiniCpmoToken2WavGraphs.LayerCacheInput(i)), stream.LayerCaches[i]);
+            }
+        }
+
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         encoder.Run(run);
         var mu = new float[2 * count * MiniCpmoToken2WavGraphs.MelBins];
         var speaker = new float[MiniCpmoToken2WavGraphs.MelBins];
@@ -712,16 +773,21 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
             var upsample = new float[4 * hidden];
             encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.LookaheadCacheOutput, lookahead);
             encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.UpsampleCacheOutput, upsample);
-            var layers = new float[_layers + _upLayers][];
-            for (int i = 0; i < layers.Length; i++)
+            float[][]? layers = null;
+            if (!stream.DeviceFlow)
             {
-                layers[i] = new float[(i < _layers ? count : 2 * count) * MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim];
-                encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.LayerCacheOutput(i), layers[i]);
+                layers = new float[_layers + _upLayers][];
+                for (int i = 0; i < layers.Length; i++)
+                {
+                    layers[i] = new float[(i < _layers ? count : 2 * count) * MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim];
+                    encoder.GetOutput<float>(MiniCpmoToken2WavGraphs.LayerCacheOutput(i), layers[i]);
+                }
             }
 
             stream.AppendConformer(count, lookahead, upsample, layers);
         }
 
+        _timing?.Add(MiniCpmoToken2WavChunkTiming.Part.Encoder, started, encoder);
         return (mu, speaker);
     }
 
@@ -735,7 +801,17 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
     /// <param name="voice">The voice.</param>
     /// <param name="cancellationToken">Cancels the lazy compilation of the estimator on the first call.</param>
     public float[] Velocity(int step, bool conditional, float[] x, float[] mu, float[] speaker, float t, string voice = DefaultVoice, CancellationToken cancellationToken = default)
-        => Velocity(OpenStream(voice), step, conditional, x, mu, speaker, t, false, cancellationToken);
+    {
+        var stream = OpenStream(voice);
+        try
+        {
+            return Velocity(stream, step, conditional, x, mu, speaker, t, false, cancellationToken);
+        }
+        finally
+        {
+            stream.ReleaseBuffers();
+        }
+    }
 
     /// <summary>The mel spectrogram [2 · tokens, 80] of speech tokens decoded as one last chunk in a voice, starting from the given noise (or the noise source's), time-major.</summary>
     /// <param name="tokens">The speech tokens.</param>
@@ -743,7 +819,17 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
     /// <param name="noise">The starting noise [2 · tokens, 80], or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Stops between steps.</param>
     public float[] Mel(int[] tokens, string voice = DefaultVoice, float[]? noise = null, CancellationToken cancellationToken = default)
-        => MelChunk(OpenStream(voice), tokens, true, noise, cancellationToken);
+    {
+        var stream = OpenStream(voice);
+        try
+        {
+            return MelChunk(stream, tokens, true, noise, cancellationToken);
+        }
+        finally
+        {
+            stream.ReleaseBuffers();
+        }
+    }
 
     /// <summary>HiFT's F0 per mel frame.</summary>
     /// <param name="mel">The mel frames [frames, 80].</param>
@@ -752,12 +838,14 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
     {
         var f0Graph = _f0 ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.VocoderRole, MiniCpmoToken2WavAdapter.F0Graph, null, cancellationToken: cancellationToken);
         int frames = mel.Length / MiniCpmoToken2WavGraphs.MelBins;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         f0Graph.SetInput<float>(Input(f0Graph, ChatterboxVocoderGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;
         f0Graph.Run(run);
         var f0 = new float[frames];
         f0Graph.GetOutput<float>(ChatterboxVocoderGraph.F0Output, f0);
+        _timing?.Add(MiniCpmoToken2WavChunkTiming.Part.F0, started, f0Graph);
         return f0;
     }
 
@@ -827,6 +915,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         _disposed = true;
         _encoder?.Dispose();
         _estimator?.Dispose();
+        DisposeDeviceFlow();
         _f0?.Dispose();
         _vocoder?.Dispose();
         _cloning?.Dispose();
@@ -844,18 +933,6 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         }
 
         return span;
-    }
-
-    // numpy's hamming(n): 0.54 − 0.46 · cos(2πi / (n − 1)), in double as the reference's float64 window.
-    private static double[] Hamming(int n)
-    {
-        var window = new double[n];
-        for (int i = 0; i < n; i++)
-        {
-            window[i] = 0.54 - (0.46 * Math.Cos(2 * Math.PI * i / (n - 1)));
-        }
-
-        return window;
     }
 
     // The distance table of a relative-position attention whose T queries sit after P cached keys: row r holds P + (P + T) − 1 − r.
@@ -881,6 +958,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(step, _steps);
         var estimator = _estimator ??= _model.CompileComponent(MiniCpmoToken2WavAdapter.EstimatorRole, null, null, cancellationToken: cancellationToken);
         int frames = x.Length / MiniCpmoToken2WavGraphs.MelBins;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.SampleInput), x);
         estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.MeanInput), mu);
         estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.ConditionSpeakerInput), speaker);
@@ -888,13 +966,22 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.TimeInput), [t]);
         estimator.SetInput<int>(Input(estimator, MiniCpmoToken2WavGraphs.ConvTailInput), [frames, frames + 1]);
         int batch = conditional ? 0 : 1;
-        var cached = new float[_blocks][];
+        long readTicks = 0;
+        long inputStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         for (int i = 0; i < _blocks; i++)
         {
-            var (kv, conv) = stream.BlockCache(batch, step, i);
-            cached[i] = kv;
-            estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.BlockCacheInput(i)), kv);
-            estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.BlockConvInput(i)), conv);
+            long read = System.Diagnostics.Stopwatch.GetTimestamp();
+            var kv = stream.BlockKv(batch, step, i, collect ? frames + MiniCpmoToken2WavStream.HistoryFrames : 0);
+            readTicks += System.Diagnostics.Stopwatch.GetTimestamp() - read;
+            estimator.SetInput(Input(estimator, MiniCpmoToken2WavGraphs.BlockCacheInput(i)), kv);
+            estimator.SetInput<float>(Input(estimator, MiniCpmoToken2WavGraphs.BlockConvInput(i)), stream.BlockConv(batch, step, i));
+        }
+
+        if (_timing is { } timing)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            timing.Add(MiniCpmoToken2WavChunkTiming.Part.CacheRead, now - readTicks, null);
+            timing.Add(MiniCpmoToken2WavChunkTiming.Part.CacheInput, inputStarted + readTicks, null);
         }
 
         var run = new RunParameters();
@@ -903,18 +990,19 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         estimator.Run(run);
         var output = new float[x.Length];
         estimator.GetOutput<float>(MiniCpmoToken2WavGraphs.VelocityOutput, output);
+        long appendStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         if (collect)
         {
             for (int i = 0; i < _blocks; i++)
             {
-                var kv = new float[frames * MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim];
                 var conv = new float[4 * MiniCpmoToken2WavGraphs.Hidden];
-                estimator.GetOutput<float>(MiniCpmoToken2WavGraphs.BlockCacheOutput(i), kv);
                 estimator.GetOutput<float>(MiniCpmoToken2WavGraphs.BlockConvOutput(i), conv);
-                stream.AppendBlock(batch, step, i, cached[i], kv, conv);
+                estimator.GetOutput(MiniCpmoToken2WavGraphs.BlockCacheOutput(i), stream.PrependBlockRows(batch, step, i, frames, conv));
             }
         }
 
+        _timing?.Add(MiniCpmoToken2WavChunkTiming.Part.CacheAppend, appendStarted, null);
+        _timing?.Add(MiniCpmoToken2WavChunkTiming.Part.Estimator, started, estimator);
         return output;
     }
 
@@ -936,8 +1024,10 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         var keep = new float[samples];
         sourceCache.AsSpan(0, cachedSamples).CopyTo(cache);
         keep.AsSpan(cachedSamples).Fill(1f);
+        var sines = Sines(f0, _samplesPerFrame, _harmonics, SampleRate);
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.MelInput), mel);
-        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SinesInput), Sines(f0, _samplesPerFrame, _harmonics, SampleRate));
+        vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SinesInput), sines);
         vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.NoiseInput), noise);
         vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SourceCacheInput), cache);
         vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.SourceKeepInput), keep);
@@ -949,6 +1039,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
         vocoder.GetOutput<float>(ChatterboxVocoderGraph.FramesOutput, spectrum);
         var source = new float[samples];
         vocoder.GetOutput<float>(ChatterboxVocoderGraph.SourceOutput, source);
+        _timing?.Add(MiniCpmoToken2WavChunkTiming.Part.Vocoder, started, vocoder);
         var audio = OverlapAdd.Synthesize(spectrum, stftFrames, _fftSize, _hop, Window.Hann(_fftSize), _fftSize / 2);
         if (audio.Length > samples)
         {

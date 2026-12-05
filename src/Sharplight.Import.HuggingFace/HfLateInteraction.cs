@@ -51,13 +51,13 @@ internal static class HfLateInteraction
         using (doc)
         {
             var root = doc?.RootElement;
-            md[CanonicalKeys.LateInteractionQueryMarker] = String(root, "query_token_id") ?? "[unused0]";
-            md[CanonicalKeys.LateInteractionDocumentMarker] = String(root, "doc_token_id") ?? "[unused1]";
-            md[CanonicalKeys.LateInteractionQueryLength] = Int(root, "query_maxlen") ?? 32;
-            md[CanonicalKeys.LateInteractionDocumentLength] = Int(root, "doc_maxlen") ?? 180;
+            md[CanonicalKeys.LateInteractionQueryMarker] = root?.StringOrNull("query_token_id") ?? "[unused0]";
+            md[CanonicalKeys.LateInteractionDocumentMarker] = root?.StringOrNull("doc_token_id") ?? "[unused1]";
+            md[CanonicalKeys.LateInteractionQueryLength] = root?.IntOrNull("query_maxlen") ?? 32;
+            md[CanonicalKeys.LateInteractionDocumentLength] = root?.IntOrNull("doc_maxlen") ?? 180;
             md[CanonicalKeys.LateInteractionQueryExpansion] = true;
-            md[CanonicalKeys.LateInteractionAttendExpansion] = Bool(root, "attend_to_mask_tokens") ?? false;
-            if (Bool(root, "mask_punctuation") ?? true)
+            md[CanonicalKeys.LateInteractionAttendExpansion] = root?.BoolOrNull("attend_to_mask_tokens") ?? false;
+            if (root?.BoolOrNull("mask_punctuation") ?? true)
             {
                 md[CanonicalKeys.LateInteractionSkiplist] = Punctuation.Select(c => c.ToString()).ToArray();
             }
@@ -66,12 +66,12 @@ internal static class HfLateInteraction
 
     private static void AddPyLate(IDictionary<string, object> md, JsonElement root)
     {
-        md[CanonicalKeys.LateInteractionQueryMarker] = String(root, "query_prefix") ?? "[Q] ";
-        md[CanonicalKeys.LateInteractionDocumentMarker] = String(root, "document_prefix") ?? "[D] ";
-        md[CanonicalKeys.LateInteractionQueryLength] = Int(root, "query_length") ?? 32;
-        md[CanonicalKeys.LateInteractionDocumentLength] = Int(root, "document_length") ?? 180;
-        md[CanonicalKeys.LateInteractionQueryExpansion] = Bool(root, "do_query_expansion") ?? true;
-        md[CanonicalKeys.LateInteractionAttendExpansion] = Bool(root, "attend_to_expansion_tokens") ?? false;
+        md[CanonicalKeys.LateInteractionQueryMarker] = root.StringOrNull("query_prefix") ?? "[Q] ";
+        md[CanonicalKeys.LateInteractionDocumentMarker] = root.StringOrNull("document_prefix") ?? "[D] ";
+        md[CanonicalKeys.LateInteractionQueryLength] = root.IntOrNull("query_length") ?? 32;
+        md[CanonicalKeys.LateInteractionDocumentLength] = root.IntOrNull("document_length") ?? 180;
+        md[CanonicalKeys.LateInteractionQueryExpansion] = root.BoolOrNull("do_query_expansion") ?? true;
+        md[CanonicalKeys.LateInteractionAttendExpansion] = root.BoolOrNull("attend_to_expansion_tokens") ?? false;
         if (root.TryGetProperty("skiplist_words", out var words) && words.ValueKind == JsonValueKind.Array)
         {
             md[CanonicalKeys.LateInteractionSkiplist] = words.EnumerateArray().Select(w => w.GetString() ?? "").Where(w => w.Length > 0).ToArray();
@@ -88,7 +88,7 @@ internal static class HfLateInteraction
         }
 
         var doc = JsonDocument.Parse(File.ReadAllBytes(path));
-        if (String(doc.RootElement, "similarity_fn_name") == "MaxSim" && doc.RootElement.TryGetProperty("query_prefix", out _))
+        if (doc.RootElement.StringOrNull("similarity_fn_name") == "MaxSim" && doc.RootElement.TryGetProperty("query_prefix", out _))
         {
             return doc;
         }
@@ -96,13 +96,4 @@ internal static class HfLateInteraction
         doc.Dispose();
         return null;
     }
-
-    private static string? String(JsonElement? e, string key)
-        => e is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-    private static int? Int(JsonElement? e, string key)
-        => e is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
-
-    private static bool? Bool(JsonElement? e, string key)
-        => e is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
 }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -11,7 +12,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// timm MobileNetV3 and EfficientNet / EfficientNetV2 checkpoints (<c>timm/mobilenetv3_small_100.lamb_in1k</c>, <c>timm/efficientnet_b0.ra_in1k</c>, <c>timm/tf_efficientnetv2_s.in21k_ft_in1k</c>: reported by
 /// <see cref="HfConfig.ModelType"/> as <c>timm_mbconv</c>) → canonical <c>mbconvnet</c> (documented on <c>MbConvClassifierAdapter</c>). The block kinds follow from the weights of each block; the strides,
-/// activations and padding style are per architecture family (the stride sits on the first block of a stage). Batch norms are folded into the convolutions. The processor follows
+/// activations and padding style are per architecture family (the stride sits on the first block of a stage). Batch norms are stored as the convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load). The processor follows
 /// <c>pretrained_cfg</c> with timm's rounded crop offsets. Only the architectures listed in <c>s_families</c> are mapped.
 /// </summary>
 internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
@@ -117,12 +118,12 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
             }
             else if (rawName is "conv_head.bias")
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), "head.conv.bias"));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), "head.conv.bias"));
                 continue;
             }
             else if (rawName.StartsWith("classifier.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), rawName));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), rawName));
                 continue;
             }
             else if (Block().Match(rawName) is { Success: true } m)
@@ -134,7 +135,7 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
                 if (part.StartsWith("se.", StringComparison.Ordinal))
                 {
                     var info = tensor.ToWeightInfo();
-                    var se = HfTransforms.ToF32(info, index + "se." + (part.EndsWith("reduce", StringComparison.Ordinal) ? "reduce" : "expand") + "." + leaf,
+                    var se = WeightValues.ToF32(info, index + "se." + (part.EndsWith("reduce", StringComparison.Ordinal) ? "reduce" : "expand") + "." + leaf,
                         leaf == "weight" ? new Shape(info.Shape[0].Fixed, info.Shape[1].Fixed) : null);
                     collector.Add(se);
                     continue;
@@ -168,15 +169,11 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
 
             if (bn is null)
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), canonical + ".weight"));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), canonical + ".weight"));
                 continue;
             }
 
-            SafetensorsTensor T(string suffix) => tensors[bn + suffix];
-            var (w, b) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), T(".weight").ToWeightInfo(), T(".bias").ToWeightInfo(),
-                T(".running_mean").ToWeightInfo(), T(".running_var").ToWeightInfo(), family.Eps, canonical);
-            collector.Add(w);
-            collector.Add(b);
+            HfConvBatchNorm.Add(collector, canonical, tensor.ToWeightInfo(), null, p => tensors[bn + "." + p].ToWeightInfo(), family.Eps);
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -214,15 +211,15 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
         int size = 224;
         double cropPct = 0.875;
         var filter = ImageResampleFilter.Bicubic;
-        float[] mean = [0.485f, 0.456f, 0.406f];
-        float[] std = [0.229f, 0.224f, 0.225f];
+        float[] mean = ImageNormalization.ImageNetMean;
+        float[] std = ImageNormalization.ImageNetStd;
         if (c.Get("pretrained_cfg") is { ValueKind: JsonValueKind.Object } p)
         {
             size = p.TryGetProperty("input_size", out var inputSize) && inputSize.GetArrayLength() == 3 ? inputSize[1].GetInt32() : size;
             cropPct = p.TryGetProperty("crop_pct", out var crop) ? crop.GetDouble() : cropPct;
             filter = p.TryGetProperty("interpolation", out var interpolation) && interpolation.GetString() == "bilinear" ? ImageResampleFilter.Bilinear : ImageResampleFilter.Bicubic;
-            mean = p.TryGetProperty("mean", out var m) ? [.. m.EnumerateArray().Select(v => v.GetSingle())] : mean;
-            std = p.TryGetProperty("std", out var s) ? [.. s.EnumerateArray().Select(v => v.GetSingle())] : std;
+            mean = p.FloatsOrNull("mean") ?? mean;
+            std = p.FloatsOrNull("std") ?? std;
         }
 
         return new ImageProcessorConfig

@@ -215,15 +215,15 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         ArgumentNullException.ThrowIfNull(frames);
         int chunk = DiaAdapter.CodecDecodeFrames - (2 * DiaAdapter.CodecContextFrames);
-        var samples = new List<float>(frames.Count * _frameSamples);
+        using var slices = new AudioParts();
         for (int start = 0; start < frames.Count; start += chunk)
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + chunk);
-            samples.AddRange(DecodeSlice(frames, start, end, DiaAdapter.CodecContextFrames, DiaAdapter.CodecContextFrames, cancellationToken).Samples.Span);
+            slices.Add(DecodeSlice(frames, start, end, DiaAdapter.CodecContextFrames, DiaAdapter.CodecContextFrames, cancellationToken));
         }
 
-        return new AudioBuffer(samples.ToArray(), SampleRate);
+        return slices.ToBuffer(SampleRate, _model.BufferPool);
     }
 
     /// <summary>Encodes a recording into frames of codes (the codec's encoder at 44.1 kHz; the recording is padded to whole frames).</summary>
@@ -231,7 +231,8 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cancellationToken">Stops before the encoder runs.</param>
     internal List<int[]> EncodePrompt(AudioBuffer recording, CancellationToken cancellationToken = default)
     {
-        var mono = recording.ConvertTo(SampleRate, 1).Samples;
+        using var monoAudio = recording.ConvertTo(SampleRate, 1);
+        var mono = monoAudio.Samples;
         int frames = (mono.Length + _frameSamples - 1) / _frameSamples;
         if (frames < 1)
         {
@@ -480,6 +481,6 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
         codec.GetOutput<float>(AudioCodecGraphs.AudioOutput, samples);
         int skip = (first - begin) * _frameSamples;
         int take = (end - first) * _frameSamples;
-        return new AudioBuffer(samples.AsSpan(skip, take).ToArray(), SampleRate);
+        return AudioBuffer.CopyOf(samples.AsSpan(skip, take), SampleRate, 1, _model.BufferPool);
     }
 }

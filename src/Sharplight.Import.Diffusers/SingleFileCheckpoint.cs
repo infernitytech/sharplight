@@ -1,6 +1,6 @@
 using Sharplight.Import.PyTorch;
 using Sharplight.Import.Gguf;
-using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
@@ -166,7 +166,7 @@ internal static partial class SingleFileCheckpoint
                     + "encoder files are not supported yet; use a full single-file checkpoint (UNet, VAE and text encoders in one file).");
             }
 
-            string format = CheckpointTensors.IsGguf(path) ? "gguf" : TorchCheckpoints.HasExtension(path) ? "pytorch" : "safetensors";
+            string format = CheckpointTensors.IsGguf(path) ? "gguf" : CheckpointFiles.IsTorch(path) ? "pytorch" : "safetensors";
             if (names.Any(n => n.StartsWith(SdxlPrefix, StringComparison.Ordinal)))
             {
                 var second = OpenClipNames.ToTransformers(tensors.Tensors, SdxlOpenClipPrefix, droppedLayers: 0, projection: true);
@@ -183,7 +183,7 @@ internal static partial class SingleFileCheckpoint
                 bool fromDiffusers = names.Any(n => n.StartsWith(UNetPrefix + "output_blocks.", StringComparison.Ordinal) && n.EndsWith(".1.conv.weight", StringComparison.Ordinal)
                     && names.Contains(n[..^"conv.weight".Length] + "proj_in.weight"));
                 var second = ClipTensors(tensors, names, SdCppXlOpenClipPrefix).Select(pair => pair.Name != SdCppTextProjection ? pair
-                    : ("text_projection.weight", fromDiffusers ? pair.Weight : OpenClipNames.Transposed(pair.Weight, "text_projection.weight")));
+                    : ("text_projection.weight", fromDiffusers ? pair.Weight : WeightTransforms.Transpose2D(pair.Weight, "text_projection.weight")));
                 return OpenXl(path, format, tensors, weights, ClipTensors(tensors, names, OpenAiClipPrefix), second);
             }
 
@@ -350,7 +350,7 @@ internal static partial class SingleFileCheckpoint
             return [.. gguf.Tensors.Select(t => t.Name)];
         }
 
-        if (TorchCheckpoints.HasExtension(path))
+        if (CheckpointFiles.IsTorch(path))
         {
             using var checkpoint = TorchCheckpoints.Open(path, torch);
             return [.. checkpoint.Tensors.Keys];

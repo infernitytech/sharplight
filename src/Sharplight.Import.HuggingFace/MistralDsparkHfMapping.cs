@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -269,7 +270,7 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
     }
 
     // Norms and biases are element-wise operands: f32, as llama.cpp's converter writes them.
-    private static WeightInfo Store(WeightInfo info, string name) => info.Shape.Rank <= 1 ? HfTransforms.ToF32(info, name) : info.As(name);
+    private static WeightInfo Store(WeightInfo info, string name) => info.Shape.Rank <= 1 ? WeightValues.ToF32(info, name) : info.As(name);
 
     /// <summary>
     /// <c>wkv_b</c> [H·(nope + v), latent] → <c>attention.k_up.weight</c> [H, latent, nope] (transposed per head) and <c>attention.v_up.weight</c>
@@ -278,7 +279,7 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
     /// </summary>
     private static (WeightInfo KeyUp, WeightInfo ValueUp) SplitKeyValueUp(WeightInfo kvUp, int heads, int nope, int value, string keyName, string valueName)
     {
-        var split = LatentAttentionWeights.SplitKeyValueUp(kvUp, heads, nope, value, keyName, valueName, static t => HfTransforms.DecodeF32(t));
+        var split = LatentAttentionWeights.SplitKeyValueUp(kvUp, heads, nope, value, keyName, valueName, static t => WeightValues.ReadFloats(t));
         if (kvUp.Type != DataType.F32 && kvUp.Type != DataType.F16 && kvUp.Type != DataType.BF16)
         {
             return split;
@@ -289,7 +290,8 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
         int headRows = nope + value;
         var keyUp = WeightInfo.Derived(keyName, kvUp.Type, new Shape(heads, latent, nope), () =>
         {
-            var src = kvUp.ReadAll();
+            using var pooled = kvUp.ReadPooled();
+            ReadOnlySpan<byte> src = pooled.Span;
             var dst = new byte[(long)heads * latent * nope * size];
             for (int h = 0; h < heads; h++)
             {
@@ -298,7 +300,7 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
                     long row = ((long)h * headRows + n) * latent;
                     for (int l = 0; l < latent; l++)
                     {
-                        Buffer.BlockCopy(src, (int)((row + l) * size), dst, (int)((((long)h * latent + l) * nope + n) * size), size);
+                        src.Slice((int)((row + l) * size), size).CopyTo(dst.AsSpan((int)((((long)h * latent + l) * nope + n) * size), size));
                     }
                 }
             }

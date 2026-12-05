@@ -18,5 +18,5 @@ internal sealed class NemotronDenseHfMapping : HfDecoderFamilyMapping
     protected override bool Gated => false;
 
     /// <inheritdoc/>
-    protected override WeightInfo NormWeight(WeightInfo w, string name) => HfTransforms.NormPlusOne(w, name);
+    protected override WeightInfo NormWeight(WeightInfo w, string name) => WeightTransforms.NormPlusOne(w, name);
 }

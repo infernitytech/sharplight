@@ -87,8 +87,12 @@
 // when no step the launch serves has fewer rows). MULTI: Y16_MIN is member 0's (y), Y16_MIN_1 member 1's (y_1), Y16_MIN_2 member 2's
 // (y_2), so only the members whose reader loads bf16 store it. The tile epilogue is the stream-K fix-up's too: both store so.
 //
-// Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WIDE, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL, F8N_SK and
-// Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
+// F8N_RES (#1149; single-matrix f32 form: not with DUAL, MULTI, QOUT or Y16_MIN): the store (the tile epilogue and the stream-K fix-up's)
+// adds res[t, n] (rows of Y_STRIDE, the residual stream a following row norm reads): y = res + product, one round-to-nearest f32 add (no
+// contraction), the Add the row norm's group computed before; y may be res (in place).
+//
+// Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WIDE, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL, F8N_SK, F8N_KADD and
+// Y16_MIN (Y16_MIN_1, Y16_MIN_2), F8N_RES. Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
 // even Y_STRIDE. Grid: x = persistent blocks (at most the number of tiles), 288 threads (F8N_WG: 384), F8N_SHARED bytes of dynamic shared memory.
 //
 // SL_NVRTC_SASS: NVRTC also compiles this kernel to machine code for the GPU (compute capability 12.x), which the device loads instead
@@ -131,6 +135,12 @@
 #define F8N_Y16 (Y16_MIN || Y16_MIN_1 || Y16_MIN_2)
 #if F8N_Y16 && (DUAL || QOUT)
 #error "gemm_fp8_tma: Y16_MIN with DUAL or QOUT"
+#endif
+#ifndef F8N_RES
+#define F8N_RES 0
+#endif
+#if F8N_RES && (DUAL || MULTI || QOUT || F8N_Y16)
+#error "gemm_fp8_tma: F8N_RES with DUAL, MULTI, QOUT or Y16_MIN"
 #endif
 #if (Y16_MIN_1 && MULTI < 2) || (Y16_MIN_2 && MULTI < 3)
 #error "gemm_fp8_tma: Y16_MIN_1 / Y16_MIN_2 without that member"
@@ -220,6 +230,9 @@ struct F8nParams
     const f8n_u8* w2;
 #endif
     float* y;
+#if F8N_RES
+    const float* res;
+#endif
 #if MULTI
     const f8n_u8* w_1;
 #if MULTI > 2
@@ -319,6 +332,27 @@ static __device__ __forceinline__ void f8n_mma(float* c, const f8n_u32* a, f8n_u
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1),
                    "r"(sa), "h"((unsigned short)0), "h"((unsigned short)0), "r"(sb), "h"((unsigned short)0), "h"((unsigned short)0));
+}
+
+#ifndef F8N_KADD
+#define F8N_KADD 0
+#endif
+// F8N_KADD (#1361, measurement switch SHARPLIGHT_FP8_MMA_ADD=1): every block-scaled MMA multiplies into zeroed registers and its
+// 32-value sums are added to the accumulators by f32 adds (round to nearest) instead of keeping the whole K in the tensor-core
+// accumulator (benchmarks/1361.md). Off by default.
+static __device__ __forceinline__ void f8n_mma_acc(float* c, const f8n_u32* a, f8n_u32 b0, f8n_u32 b1, f8n_u32 sa, f8n_u32 sb)
+{
+#if F8N_KADD
+    float part[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f8n_mma(part, a, b0, b1, sa, sb);
+#pragma unroll
+    for (int e = 0; e < 4; e++)
+    {
+        c[e] += part[e];
+    }
+#else
+    f8n_mma(c, a, b0, b1, sa, sb);
+#endif
 }
 #else
 static __device__ __forceinline__ void f8n_mma(float* c, const f8n_u32* a, f8n_u32 b0, f8n_u32 b1)
@@ -967,7 +1001,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
                         for (int j = 0; j < F8N_FN; j++)
                         {
-                            f8n_mma(acc[i][j], a, b[j][0], b[j][1], xe[i], we[j]);
+                            f8n_mma_acc(acc[i][j], a, b[j][0], b[j][1], xe[i], we[j]);
                         }
                     }
                 }
@@ -1063,7 +1097,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
                         for (int j = 0; j < F8N_FN; j++)
                         {
-                            f8n_mma(acc[i][j], a, b[kk][j][0], b[kk][j][1], xe[i], we[j]);
+                            f8n_mma_acc(acc[i][j], a, b[kk][j][0], b[kk][j][1], xe[i], we[j]);
                         }
                     }
                 }
@@ -1395,6 +1429,20 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #pragma unroll
         for (int i = 0; i < F8N_FM; i++)
         {
+#if F8N_RES
+            // The fragment's residual pairs, loaded before any of its stores (y may be res: a load after a store waits to be issued).
+            float2 rv[2][F8N_FN];
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const float* rr = p.res + (f8n_u64)min(t0 + wm * F8N_TM + i * 16 + g + h * 8, p.T - 1) * ys;
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j++)
+                {
+                    rv[h][j] = *(const float2*)(rr + n0 + wn * F8N_TN + j * 8 + c4 * 2);
+                }
+            }
+#endif
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
@@ -1415,7 +1463,11 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                     for (int j = 0; j < F8N_FN; j++)
                     {
                         const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+#if F8N_RES
+                        *(float2*)(yr + n) = make_float2(__fadd_rn(rv[h][j].x, acc[i][j][h * 2]), __fadd_rn(rv[h][j].y, acc[i][j][h * 2 + 1]));
+#else
                         *(float2*)(yr + n) = make_float2(acc[i][j][h * 2], acc[i][j][h * 2 + 1]);
+#endif
                     }
 #endif
                 }

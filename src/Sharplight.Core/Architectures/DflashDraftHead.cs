@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -102,20 +103,22 @@ internal static class DflashDraftHead
         long rowBytes = w1.Type.ByteSize(w1.Shape[1].Fixed);
         return WeightInfo.Derived(MarkovDraftRowsWeight, w1.Type, new Shape(rows, w1.Shape[1]), () =>
         {
-            var map = draftToTarget.ReadAll();
-            var table = w1.ReadAll();
+            using var mapBuffer = draftToTarget.ReadPooled();
+            using var tableBuffer = w1.ReadPooled();
+            ReadOnlySpan<byte> map = mapBuffer.Span;
+            ReadOnlySpan<byte> table = tableBuffer.Span;
             var result = new byte[rows * rowBytes];
             for (long i = 0; i < rows; i++)
             {
-                long id = draftToTarget.Type == DataType.I64 ? BitConverter.ToInt64(map, (int)(i * 8))
-                    : draftToTarget.Type == DataType.I32 ? BitConverter.ToInt32(map, (int)(i * 4))
+                long id = draftToTarget.Type == DataType.I64 ? BinaryPrimitives.ReadInt64LittleEndian(map[(int)(i * 8)..])
+                    : draftToTarget.Type == DataType.I32 ? BinaryPrimitives.ReadInt32LittleEndian(map[(int)(i * 4)..])
                     : throw new InvalidDataException($"dflash: draft_to_target must be i32 or i64, not {draftToTarget.Type}.");
                 if ((ulong)id >= (ulong)targetRows)
                 {
                     throw new InvalidDataException($"dflash: draft_to_target maps draft token {i} to {id}, outside the {targetRows} rows of markov.w1.");
                 }
 
-                Buffer.BlockCopy(table, (int)(id * rowBytes), result, (int)(i * rowBytes), (int)rowBytes);
+                table.Slice((int)(id * rowBytes), (int)rowBytes).CopyTo(result.AsSpan((int)(i * rowBytes), (int)rowBytes));
             }
 
             return result;

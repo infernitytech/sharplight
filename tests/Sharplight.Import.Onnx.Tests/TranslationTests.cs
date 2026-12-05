@@ -1,10 +1,11 @@
 using Sharplight.Graph;
+using Sharplight.Graph.Optimization;
 using Sharplight.Models;
 using Xunit;
 
 namespace Sharplight.Import.Onnx.Tests;
 
-/// <summary>Graph-level checks of the ONNX → IR translation (no execution).</summary>
+/// <summary>Graph-level checks of the ONNX → IR translation (execution only where a rewrite needs numeric parity).</summary>
 public class TranslationTests
 {
     private static float[] Rnd(int n, int seed = 1)
@@ -231,15 +232,46 @@ public class TranslationTests
         Assert.DoesNotContain("Gelu", Ops(def));
     }
 
+    /// <summary>Layer normalization written out over the given ReduceMean axes of [N, 5, 8] (no affine).</summary>
+    private static TestModel DecomposedLayerNorm(params long[] axes) =>
+        new TestModel().Opset(13).Input("x", "N", 5, 8).Output("y", "N", 5, 8).InitF32("two", [], [2f]).InitF32("eps", [], [1e-5f])
+            .Node("ReduceMean", ["x"], ["m"], TestModel.AttrInts("axes", axes)).Node("Sub", ["x", "m"], ["d"]).Node("Pow", ["d", "two"], ["p"])
+            .Node("ReduceMean", ["p"], ["v"], TestModel.AttrInts("axes", axes)).Node("Add", ["v", "eps"], ["e"]).Node("Sqrt", ["e"], ["s"])
+            .Node("Div", ["d", "s"], ["y"]);
+
+    /// <summary>
+    /// A mean over one static non-last axis is the channels-first form (#1549): it fuses to Permute → LayerNorm → Permute and computes
+    /// the same as the elementary graph.
+    /// </summary>
     [Fact]
-    public void DecomposedLayerNorm_OverOtherAxis_IsNotFused()
+    public void DecomposedLayerNorm_OverOtherAxis_BecomesPermutedLayerNorm()
     {
-        var def = new TestModel().Opset(13).Input("x", "N", 5, 8).Output("y", "N", 5, 8).InitF32("two", [], [2f]).InitF32("eps", [], [1e-5f])
-            .Node("ReduceMean", ["x"], ["m"], TestModel.AttrInts("axes", 1)).Node("Sub", ["x", "m"], ["d"]).Node("Pow", ["d", "two"], ["p"])
-            .Node("ReduceMean", ["p"], ["v"], TestModel.AttrInts("axes", 1)).Node("Add", ["v", "eps"], ["e"]).Node("Sqrt", ["e"], ["s"])
-            .Node("Div", ["d", "s"], ["y"]).Build();
-        Assert.DoesNotContain("LayerNorm", Ops(def));
+        var model = DecomposedLayerNorm(1);
+        Assert.Equal(["Permute", "LayerNorm", "Permute"], Ops(model.Build()));
+
+        const int batch = 2;
+        float[] x = Rnd(batch * 5 * 8, 7);
+        string path = Path.Combine(Path.GetTempPath(), $"sl-layernorm-axis1-{Guid.NewGuid():N}.onnx");
+        File.WriteAllBytes(path, model.ToBytes());
+        try
+        {
+            var fused = OnnxExec.Run(path, new OnnxImportOptions(), Providers.Cpu, batch, [x]).Outputs[0];
+            var plain = OnnxExec.Run(path, new OnnxImportOptions(), Providers.Cpu, batch, [x], disabledGraphPasses: [GraphPasses.LayerNormFusion]).Outputs[0];
+            Assert.Equal(plain.Length, fused.Length);
+            for (int i = 0; i < fused.Length; i++)
+            {
+                Assert.True(Math.Abs(fused[i] - plain[i]) <= 1e-5 + 1e-5 * Math.Abs(plain[i]), $"[{i}] fused {fused[i]} vs elementary {plain[i]}");
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
+
+    /// <summary>A mean over two axes is not a layer normalization the pass knows: it stays elementary.</summary>
+    [Fact]
+    public void DecomposedLayerNorm_OverTwoAxes_IsNotFused() => Assert.DoesNotContain("LayerNorm", Ops(DecomposedLayerNorm(1, 2).Build()));
 
     [Fact]
     public void ConvBatchNorm_IsFoldedIntoDerivedWeights()
@@ -250,8 +282,9 @@ public class TranslationTests
         var g = def.Graph("main");
         var conv = Assert.Single(g.Nodes);
         Assert.Equal("Conv", conv.Op.Name);
-        Assert.Equal(3, conv.Inputs.Length);   // weight + folded bias
-        Assert.Contains(def.Weights.Keys, k => k.EndsWith(".bnfold"));   // derived conv weight
+        Assert.Equal(3, conv.Inputs.Length);   // weight + folded bias (the Core optimizer's BatchNormFolding)
+        Assert.Equal(ValueKind.Weight, conv.Inputs[1].Kind);   // derived conv weight, referenced by the graph only
+        Assert.DoesNotContain(conv.Inputs[1].Name, def.Weights.Keys);
         // bias' = beta - mean * scale/sqrt(var)
         var f = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(conv.Inputs[2].ConstantData!).ToArray();
         Assert.Equal([0f, 1f, -1.5f, -1f], f, new FloatCmp());

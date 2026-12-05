@@ -77,6 +77,13 @@ public class HostedModelTuning
     public Runtime.MatrixPrecision? MatrixPrecision { get; set; }
 
     /// <summary>
+    /// Batch-invariant serving (<see cref="Llm.LlmLoadOptions.BatchInvariant"/>, #1453): a serving step chooses its attention form per sequence
+    /// instead of per step (CUDA), so a sequence's logits depend less on the requests beside it; matmul forms are not covered yet. Default false.
+    /// The toggle <c>SHARPLIGHT_BATCH_INVARIANT=0|1</c> overrides it.
+    /// </summary>
+    public bool? BatchInvariant { get; set; }
+
+    /// <summary>
     /// What loading an <c>.slm</c> package does with its stored graphs: <c>auto</c> (built-in default; rebuilt from the package's weights and metadata
     /// when the load options or a newer builder call for it and it can be), <c>stored</c> (always the stored graphs) or <c>rebuild</c> (always rebuilt;
     /// fails when the package cannot be); see <see cref="Models.AdapterOptions.PackageGraphs"/>. Other model files ignore it.

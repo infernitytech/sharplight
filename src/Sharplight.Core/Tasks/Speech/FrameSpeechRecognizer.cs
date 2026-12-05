@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Sharplight.Audio;
 using Sharplight.Models;
@@ -138,7 +140,8 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
                 throw new InvalidDataException($"The encoder takes {encoder.Channels} feature channels, the feature extractor makes {_features.Channels}.");
             }
 
-            var samples = audio.ConvertTo(SampleRate, 1).Samples;
+            using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+            var samples = mono.Samples;
             int hop = _features.HopLength;
             var state = new WindowState
             {
@@ -146,7 +149,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
             };
             if (samples.Length / hop <= encoder.MaxFrames)
             {
-                var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
+                using var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
                 int content = Math.Max(Math.Min(features.Frames, samples.Length / hop), 1);
                 var segment = await Task.Run(() => RecognizeWindow(encoder, features, 0, new FrameWindow(0, content, int.MaxValue, int.MaxValue), state, options, cancellationToken),
                     cancellationToken).ConfigureAwait(false);
@@ -168,7 +171,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
                 int end = (int)Math.Min(samples.Length, ((long)window.Start + window.Frames + 4) * hop);
                 var segment = await Task.Run(() =>
                 {
-                    var features = _features.Extract(samples.Span[first..end]);
+                    using var features = _features.Extract(samples.Span[first..end]);
                     return RecognizeWindow(encoder, features, window.Start, window, state, options, cancellationToken);
                 }, cancellationToken).ConfigureAwait(false);
                 if (segment is not null)
@@ -234,7 +237,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
         double start = timestamps ? Math.Max(offset + (tokens[0].Row * rowSeconds), state.End) : first;
         double end = timestamps ? offset + ((tokens[^1].Row + tokens[^1].Rows) * rowSeconds) : last;
         end = Math.Max(start, Math.Min(end, offset + (frames * frameSeconds)));
-        var words = options.Timestamps == TimestampGranularity.Word ? Words(tokens, offset, rowSeconds, state.End) : [];
+        var words = options.Timestamps == TimestampGranularity.Word ? Words(CollectionsMarshal.AsSpan(tokens), offset, rowSeconds, state.End) : [];
         state.End = end;
         return new TranscriptionSegment
         {
@@ -338,28 +341,50 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
     private bool IsWordStart(int token) => _tokenizer.TokenString(token) is { Length: > 0 } piece && (piece[0] == WordStart || char.IsWhiteSpace(piece[0]));
 
     // Words start at word-start tokens (see IsWordStart); a word spans its tokens' rows, and starts no earlier than the previous window's last word ended.
-    private List<WordTiming> Words(List<AlignedToken> tokens, double offset, double rowSeconds, double earliest)
+    // The first word's text is as decoded, later ones get one leading space; with `live` set every word's text is trimmed and gets one leading space,
+    // the first one `firstPrefix` instead (the live updates' word texts, #1563: one string and one WordTiming per word, no per-word copies).
+    private List<WordTiming> Words(ReadOnlySpan<AlignedToken> tokens, double offset, double rowSeconds, double earliest, bool live = false, string firstPrefix = "")
     {
         var words = new List<WordTiming>();
-        int first = 0;
-        for (int i = 1; i <= tokens.Count; i++)
+        int[]? rented = null;
+        Span<int> ids = tokens.Length <= 256 ? stackalloc int[tokens.Length] : (rented = ArrayPool<int>.Shared.Rent(tokens.Length));
+        try
         {
-            if (i < tokens.Count && !IsWordStart(tokens[i].Token))
+            int first = 0;
+            for (int i = 1; i <= tokens.Length; i++)
             {
-                continue;
-            }
+                if (i < tokens.Length && !IsWordStart(tokens[i].Token))
+                {
+                    continue;
+                }
 
-            var word = tokens.GetRange(first, i - first);
-            string text = _tokenizer.Decode(word.Select(t => t.Token).ToArray(), skipSpecial: true);
-            if (!string.IsNullOrWhiteSpace(text))
+                var word = tokens[first..i];
+                double logProbability = 0;
+                for (int t = 0; t < word.Length; t++)
+                {
+                    ids[t] = word[t].Token;
+                    logProbability += word[t].LogProbability;
+                }
+
+                string text = _tokenizer.Decode(ids[..word.Length], skipSpecial: true);
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    double start = Math.Max(offset + (word[0].Row * rowSeconds), earliest);
+                    double end = Math.Max(start, offset + ((word[^1].Row + word[^1].Rows) * rowSeconds));
+                    string shown = live ? string.Concat(words.Count == 0 ? firstPrefix : " ", text.AsSpan().Trim())
+                        : first == 0 ? text : string.Concat(" ", text.AsSpan().TrimStart());
+                    words.Add(new WordTiming(shown, TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), (float)Math.Exp(logProbability)));
+                }
+
+                first = i;
+            }
+        }
+        finally
+        {
+            if (rented is not null)
             {
-                double probability = Math.Exp(word.Sum(t => (double)t.LogProbability));
-                double start = Math.Max(offset + (word[0].Row * rowSeconds), earliest);
-                double end = Math.Max(start, offset + ((word[^1].Row + word[^1].Rows) * rowSeconds));
-                words.Add(new WordTiming(first == 0 ? text : " " + text.TrimStart(), TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), (float)probability));
+                ArrayPool<int>.Shared.Return(rented);
             }
-
-            first = i;
         }
 
         return words;

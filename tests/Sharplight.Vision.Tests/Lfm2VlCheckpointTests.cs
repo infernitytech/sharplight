@@ -60,7 +60,7 @@ public class Lfm2VlCheckpointTests
         {
             using var vision = model.CreateVisionEncoder();
             var image = vision.Preprocessor.Process(input);
-            var embeddings = vision.Encode(image);
+            var embeddings = vision.EncodeToArray(image);
             var ids = model.Tokenizer.Encode(prompt, addSpecial: false, parseSpecial: true);
             Assert.True(model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal));
             var mm = multimodal.Assemble(new MultimodalContext(model.Definition, t => Single(model, t)), ids, [image], 0);

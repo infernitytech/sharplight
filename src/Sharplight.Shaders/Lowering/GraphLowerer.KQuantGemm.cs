@@ -88,11 +88,18 @@ internal sealed partial class GraphLowerer
         return EmitNativeKQuantDecodeGemm(plan, half, null, _ => true, range.Min, range.Max);
     }
 
-    /// <summary>Bytes of one block of 256 values of a K-quant format the hand-written decode GEMM reads (0: not one of them).</summary>
-    private static int NativeKQuantBlockBytes(DataType type) => type == DataType.Q4_K ? 144 : type == DataType.Q5_K ? 176 : type == DataType.Q6_K ? 210 : 0;
+    /// <summary>
+    /// Bytes of 256 values of a format the hand-written decode GEMM reads (0: not one of them): the K-quant blocks, and on the CUDA C++ kernel
+    /// (not the cooperative-matrix one) two Q4Z_G128 blocks of GPTQ / AWQ int4 weights (#1448; <c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c> keeps those
+    /// on gemm_cm2 and the skinny GEMM). Qwen3-30B-A3B-GPTQ-Int4 on the RTX 4090, q / k / v + o per layer: 16 rows ~45 → 19.4 µs, 64 rows
+    /// ~46.5 → 34.4 µs; decode steps at 16 / 64 sequences 10.45 → 9.71 / 18.36 → 17.22 GPU ms (docs/benchmarks/1448.md).
+    /// </summary>
+    private int NativeKQuantBlockBytes(DataType type)
+        => type == DataType.Q4_K ? 144 : type == DataType.Q5_K ? 176 : type == DataType.Q6_K ? 210
+            : type == DataType.Q4Z_G128 && DiagnosticSwitches.NativeKQuantQ4z && !CoopKQuantDecode ? 136 : 0;
 
-    /// <summary>The <c>KQ_FMT</c> id of a K-quant format of <c>gemm_kq_native.cu</c>.</summary>
-    private static int NativeKQuantFormat(DataType type) => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : 6;
+    /// <summary>The <c>KQ_FMT</c> id of a format of <c>gemm_kq_native.cu</c>.</summary>
+    private static int NativeKQuantFormat(DataType type) => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q4Z_G128 ? 62 : 6;
 
     /// <summary>
     /// Dynamic shared memory of one stage of <c>gemm_kq_native.cu</c>: <paramref name="tileRows"/> activation rows of 256 f16 values and
@@ -171,7 +178,15 @@ internal sealed partial class GraphLowerer
     /// (<c>SHARPLIGHT_NATIVE_KQ_WM</c>, <c>KQ_WM</c>): 2 for 64-row tiles, where eight warps reading every token row's activations from
     /// shared memory cost more than dequantizing each weight value twice; 1 otherwise.
     /// </summary>
-    private static int NativeKQuantWarpRows(int tileRows) => tileRows < 32 ? 1 : DiagnosticSwitches.NativeKQuantWarpRows ?? 1;
+    private static int NativeKQuantWarpRows(int tileRows) => NativeKQuantWarpRows(tileRows, DiagnosticSwitches.NativeKQuantWarpRows);
+
+    /// <summary>
+    /// Warps along the token rows for a tile of <paramref name="tileRows"/> rows when <paramref name="requested"/> asks for some
+    /// (<c>SHARPLIGHT_NATIVE_KQ_WM</c>): 2 only where each warp's half of the tile is a whole number of 16-row fragments (32- and 64-row
+    /// tiles; gemm_kq_native rejects <c>KQ_TM</c> = 24 of a 48-row tile, #1578); 1 for every other tile or request.
+    /// </summary>
+    internal static int NativeKQuantWarpRows(int tileRows, int? requested)
+        => requested == 2 && tileRows >= 32 && tileRows / 2 % 16 == 0 ? 2 : 1;
 
     /// <summary>
     /// True when a K-quant decode GEMM (<c>gemm_kq_native.cu</c> on CUDA, <c>gemm_kq.slang</c> on other targets with the MMA fragment
@@ -192,7 +207,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when K-quant weights of <paramref name="type"/> [<paramref name="n"/>, <paramref name="k"/>] read by the f16 copy of x
-    /// (<paramref name="macros"/>) run their decode batches on a K-quant decode GEMM: Q4_K, Q5_K or Q6_K, whole blocks per row, on a target
+    /// (<paramref name="macros"/>) run their decode batches on a K-quant decode GEMM: Q4_K, Q5_K, Q6_K (or Q4Z_G128 on CUDA C++), whole blocks per row, on a target
     /// that takes CUDA C++ with room for two stages (<see cref="DeviceFeatures.NativeGemmKQuant"/>, <c>gemm_kq_native.cu</c>), or on one
     /// whose fragments have the MMA layout with room for the cooperative-matrix form's stage (<see cref="CoopKQuantDecode"/>).
     /// </summary>

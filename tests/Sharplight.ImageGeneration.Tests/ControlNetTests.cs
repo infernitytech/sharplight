@@ -128,8 +128,8 @@ public sealed class ControlNetTests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, $"{family}-{device}-sharplight.png"), PngCodec.Encode(result.Images[0]));
-            File.WriteAllBytes(Path.Combine(output, $"{family}-diffusers.png"), PngCodec.Encode(expected));
+            File.WriteAllBytes(Path.Combine(output, $"{family}-{device}-sharplight.png"), PngCodec.Encode(result.Images[0]).ToArray());
+            File.WriteAllBytes(Path.Combine(output, $"{family}-diffusers.png"), PngCodec.Encode(expected).ToArray());
         }
 
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
@@ -157,7 +157,7 @@ public sealed class ControlNetTests
             foreach (var (key, weight) in fromFolder.Weights)
             {
                 Assert.Equal(weight.Shape, fromOriginal.Weights[key].Shape);
-                Assert.Equal(weight.ReadAll(), fromOriginal.Weights[key].ReadAll());
+                Assert.Equal(weight.ReadArray(), fromOriginal.Weights[key].ReadArray());
             }
 
             foreach (var (key, value) in fromFolder.Metadata.Where(pair => pair.Key.StartsWith("controlnet.", StringComparison.Ordinal)

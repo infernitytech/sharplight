@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using Sharplight.Models;
@@ -33,6 +34,9 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <summary>The feature-extractor type this class implements.</summary>
     public const string Type = "log-mel";
 
+    // Frames up to which Extract computes on the calling thread (~1.3 s at a 10 ms hop: live steps; longer stretches run in parallel).
+    private const int SerialFrames = 128;
+
     private readonly int _fftSize;
     private readonly int _bins;
     private readonly bool _center;
@@ -62,9 +66,11 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <param name="component">The component (configuration keys in the remarks).</param>
     /// <param name="filters">The <c>mel-filters</c> attachment bytes.</param>
     /// <param name="window">The <c>window</c> attachment bytes, or empty for the computed window.</param>
+    /// <param name="pool">The pool of the feature values (the model's <see cref="BufferPool"/>), or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
     /// <exception cref="InvalidDataException">The configuration, filter bank or window is inconsistent.</exception>
-    public LogMelSpectrogram(ModelComponent component, ReadOnlySpan<byte> filters, ReadOnlySpan<byte> window = default)
+    public LogMelSpectrogram(ModelComponent component, ReadOnlySpan<byte> filters, ReadOnlySpan<byte> window = default, BufferPool? pool = null)
     {
+        Pool = pool ?? BufferPool.Shared;
         SampleRate = component.ConfigValue("sampleRate", 0);
         _fftSize = component.ConfigValue("fftSize", 0);
         HopLength = component.ConfigValue("hopLength", 0);
@@ -161,24 +167,43 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <inheritdoc/>
     public int Channels { get; }
 
+    /// <summary>The pool the feature values are rented from.</summary>
+    internal BufferPool Pool { get; }
+
     /// <inheritdoc/>
+    /// <remarks>
+    /// The padded signal, the mel energies and the per-thread frame buffers are rented from <see cref="ArrayPool{T}.Shared"/> and returned
+    /// before it returns; the features are rented from <see cref="Pool"/> (the caller disposes them).
+    /// </remarks>
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
-        double[] signal = PaddedSignal(samples);
-        int frames = FrameCount(signal.Length);
-        var mel = new double[Channels * frames];
-        Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
+        int length = PaddedLength(samples.Length);
+        double[] signal = ArrayPool<double>.Shared.Rent(length);
+        double[]? mel = null;
+        try
         {
-            ComputeFrame(signal, frame, frames, mel, scratch);
-            return scratch;
-        }, static _ => { });
-        var features = Normalize(mel);
-        if (_normalizeChannels)
-        {
-            NormalizeChannels(features, frames);
-        }
+            PadSignal(samples, signal.AsSpan(0, length));
+            int frames = FrameCount(length);
+            int count = Channels * frames;
+            double[] energies = mel = ArrayPool<double>.Shared.Rent(count);
+            ComputeFrames(signal, frames, energies);
+            var features = Pool.Rent<float>(count);
+            Normalize(mel.AsSpan(0, count), features.Span);
+            if (_normalizeChannels)
+            {
+                NormalizeChannels(features.Span, frames);
+            }
 
-        return new AudioFeatures(features, Channels, frames);
+            return new AudioFeatures(features, Channels, frames);
+        }
+        finally
+        {
+            ArrayPool<double>.Shared.Return(signal);
+            if (mel is not null)
+            {
+                ArrayPool<double>.Shared.Return(mel);
+            }
+        }
     }
 
     /// <summary>The FFT size (frame length in samples).</summary>
@@ -202,7 +227,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <summary>The logarithm: <c>10</c>, <c>e</c> or none (the mel energies themselves).</summary>
     internal (bool Linear, bool Log10, double Floor, double Guard) Logarithm => (_linear, _log10, _logFloor, _logGuard);
 
-    /// <summary>The frames of a padded signal of <paramref name="length"/> samples (see <see cref="PaddedSignal"/>).</summary>
+    /// <summary>The frames of a padded signal of <paramref name="length"/> samples (see <see cref="PadSignal"/>).</summary>
     /// <param name="length">The padded signal's length.</param>
     internal int FrameCount(int length)
     {
@@ -216,7 +241,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// </summary>
     /// <param name="values">Channel-major [<see cref="Channels"/>, frames] values after the logarithm.</param>
     /// <param name="frames">The frames.</param>
-    internal void Finish(float[] values, int frames)
+    internal void Finish(Span<float> values, int frames)
     {
         double lowest = double.NegativeInfinity;
         if (_dynamicRange > 0)
@@ -241,13 +266,28 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
     }
 
-    /// <summary>The recording with the trailing padding and, for centered frames, fftSize / 2 samples of padding on both sides.</summary>
+    /// <summary>The length of the padded signal of <paramref name="samples"/> samples (see <see cref="PadSignal"/>).</summary>
+    /// <param name="samples">The recording's samples.</param>
+    internal int PaddedLength(int samples) => samples + _trailingPadding + (2 * (_center ? _fftSize / 2 : _edgePadding));
+
+    /// <summary>
+    /// Writes the recording with the trailing padding and, for centered frames, fftSize / 2 samples of padding on both sides into
+    /// <paramref name="signal"/> (exactly <see cref="PaddedLength"/> values, all written).
+    /// </summary>
+    /// <param name="samples">The recording.</param>
+    /// <param name="signal">Receives the padded signal.</param>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal double[] PaddedSignal(ReadOnlySpan<float> samples)
+    internal void PadSignal(ReadOnlySpan<float> samples, Span<double> signal)
     {
         int margin = _center ? _fftSize / 2 : _edgePadding;
         int content = samples.Length + _trailingPadding;
-        var signal = new double[content + (2 * margin)];
+        if (signal.Length != content + (2 * margin))
+        {
+            throw new ArgumentException($"The padded signal of {samples.Length} samples has {content + (2 * margin)} values, not {signal.Length}.", nameof(signal));
+        }
+
+        signal[..margin].Clear();
+        signal[(margin + samples.Length)..].Clear();
         for (int i = 0; i < samples.Length; i++)
         {
             signal[margin + i] = samples[i];
@@ -269,7 +309,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
 
         if (!_reflect || margin == 0)
         {
-            return signal;
+            return;
         }
 
         for (int i = 1; i <= margin; i++)
@@ -277,24 +317,26 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             signal[margin - i] = i < content ? signal[margin + i] : 0;
             signal[margin + content - 1 + i] = content - 1 - i >= 0 ? signal[margin + content - 1 - i] : 0;
         }
-
-        return signal;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ComputeFrame(double[] signal, int frame, int frames, double[] mel, FrameScratch scratch)
     {
         int offset = frame * HopLength;
+        Span<double> input = scratch.Frame;
+        Span<double> real = scratch.Real;
+        Span<double> imaginary = scratch.Imaginary;
+        Span<double> powers = scratch.Power;
         for (int i = 0; i < _fftSize; i++)
         {
-            scratch.Frame[i] = signal[offset + i] * _window[i];
+            input[i] = signal[offset + i] * _window[i];
         }
 
-        _transform.Forward(scratch.Frame, scratch.Real, scratch.Imaginary, scratch.Work);
+        _transform.Forward(input, real, imaginary, scratch.Work);
         for (int k = 0; k < _bins; k++)
         {
-            double power = (scratch.Real[k] * scratch.Real[k]) + (scratch.Imaginary[k] * scratch.Imaginary[k]);
-            scratch.Power[k] = _magnitude ? Math.Sqrt(power + _magnitudeGuard) : power;
+            double power = (real[k] * real[k]) + (imaginary[k] * imaginary[k]);
+            powers[k] = _magnitude ? Math.Sqrt(power + _magnitudeGuard) : power;
         }
 
         for (int m = 0; m < Channels; m++)
@@ -303,7 +345,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             var filter = _filters.AsSpan(m * _bins, _bins);
             for (int k = 0; k < _bins; k++)
             {
-                sum += filter[k] * scratch.Power[k];
+                sum += filter[k] * powers[k];
             }
 
             mel[(m * frames) + frame] = sum;
@@ -311,7 +353,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private float[] Normalize(double[] mel)
+    private void Normalize(Span<double> mel, Span<float> features)
     {
         double peak = double.NegativeInfinity;
         for (int i = 0; i < mel.Length; i++)
@@ -326,21 +368,18 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
 
         double lowest = _dynamicRange > 0 ? (_logPeak ?? peak) - _dynamicRange : double.NegativeInfinity;
-        var features = new float[mel.Length];
         for (int i = 0; i < mel.Length; i++)
         {
             features[i] = (float)((Math.Max(mel[i], lowest) + _logOffset) * _logScale);
         }
-
-        return features;
     }
 
     // Each channel to zero mean and unit standard deviation over the frames (sample variance, the epsilon added to the deviation).
-    private void NormalizeChannels(float[] features, int frames)
+    private void NormalizeChannels(Span<float> features, int frames)
     {
         for (int channel = 0; channel < Channels; channel++)
         {
-            var row = features.AsSpan(channel * frames, frames);
+            var row = features.Slice(channel * frames, frames);
             double mean = 0;
             foreach (float v in row)
             {
@@ -363,13 +402,58 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
     }
 
-    /// <summary>Per-thread work buffers of one frame.</summary>
-    private sealed class FrameScratch(int size)
+    // The mel energies of every frame: on this thread for a short stretch (a live step's frames; Parallel.For's per-call delegates, state and
+    // per-worker scratch would cost more than the frames themselves, #1563), else in parallel with one scratch per worker.
+    private void ComputeFrames(double[] signal, int frames, double[] energies)
     {
-        public double[] Frame { get; } = new double[size];
-        public double[] Real { get; } = new double[size];
-        public double[] Imaginary { get; } = new double[size];
-        public double[] Work { get; } = new double[2 * size];
-        public double[] Power { get; } = new double[(size / 2) + 1];
+        if (frames <= SerialFrames)
+        {
+            var scratch = new FrameScratch(_fftSize);
+            try
+            {
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    ComputeFrame(signal, frame, frames, energies, scratch);
+                }
+            }
+            finally
+            {
+                scratch.Return();
+            }
+
+            return;
+        }
+
+        Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
+        {
+            ComputeFrame(signal, frame, frames, energies, scratch);
+            return scratch;
+        }, static scratch => scratch.Return());
+    }
+
+    /// <summary>Per-thread work buffers of one frame, rented from <see cref="ArrayPool{T}.Shared"/> (one array, sliced) until <see cref="Return"/>.</summary>
+    private sealed class FrameScratch
+    {
+        private readonly double[] _array;
+
+        public FrameScratch(int size)
+        {
+            Size = size;
+            _array = ArrayPool<double>.Shared.Rent((5 * size) + (size / 2) + 1);
+        }
+
+        public int Size { get; }
+
+        public Span<double> Frame => _array.AsSpan(0, Size);
+
+        public Span<double> Real => _array.AsSpan(Size, Size);
+
+        public Span<double> Imaginary => _array.AsSpan(2 * Size, Size);
+
+        public Span<double> Work => _array.AsSpan(3 * Size, 2 * Size);
+
+        public Span<double> Power => _array.AsSpan(5 * Size, (Size / 2) + 1);
+
+        public void Return() => ArrayPool<double>.Shared.Return(_array);
     }
 }

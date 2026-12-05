@@ -154,7 +154,8 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var samples = audio.ConvertTo(SampleRate, 1).Samples;
+            using var converted = audio.ConvertTo(SampleRate, 1);
+            var samples = converted.Samples;
             var session = await Task.Run(Session, cancellationToken).ConfigureAwait(false);
             int window = (session.ContextLength - _prefixFrames - _delayFrames) * FrameSamples;
             if (window <= 0)
@@ -219,7 +220,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
             }
 
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token);
+            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token, _model.BufferPool);
             try
             {
                 var encoder = await Task.Run(() => EncodeStepper(cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -228,7 +229,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
                 bool running = true;
                 while (running)
                 {
-                    running = await LiveTranscription.WaitForAsync(reader, stream.Append, () => stream.Received, stepped, chunk, cancellationToken).ConfigureAwait(false);
+                    running = await LiveTranscription.ReceiveAsync(reader, stream.Append, () => stream.Received, stepped, chunk, cancellationToken).ConfigureAwait(false);
                     stepped = stream.Received;
                     bool end = !running;
                     var updates = await Task.Run(() => stream.Advance(end, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -313,7 +314,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         /// <summary>Samples received so far.</summary>
         public long Received { get; private set; }
 
-        public void Append(float[] samples)
+        public void Append(ReadOnlySpan<float> samples)
         {
             _received.AddRange(samples);
             Received += samples.Length;

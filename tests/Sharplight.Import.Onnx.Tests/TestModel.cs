@@ -228,5 +228,6 @@ internal sealed class TestModel
         return OnnxImporter.FromModel(model);
     }
 
-    public Models.ModelDefinition Build(OnnxImportOptions? options = null) => OnnxGraphAdapter.Build(Source(options));
+    public Models.ModelDefinition Build(OnnxImportOptions? options = null, IEnumerable<string>? disabledGraphPasses = null)
+        => OnnxGraphAdapter.Build(Source(options), disabledGraphPasses: disabledGraphPasses);
 }

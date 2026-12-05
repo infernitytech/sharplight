@@ -88,6 +88,13 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Embeds one short text (#1468): the first run of the graph happens at load.</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        using var warmUp = await EmbedAsync(["warm-up"], null, cancellationToken).ConfigureAwait(false);
+    }
+
     public ITokenizer Tokenizer => _tokenizer;
 
     /// <summary>Token ids of one query or document as the model sees it (marker, special tokens, truncation, query expansion).</summary>
@@ -153,34 +160,52 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
 
     private MultiVectorEmbeddingResult Run(IReadOnlyList<PackedSequence> seqs, bool query)
     {
-        var rows = _runner.Run(seqs);
-        var result = new MultiVectorEmbedding[rows.Length];
-        for (int i = 0; i < rows.Length; i++)
+        var pool = _model.BufferPool;
+        var result = new List<MultiVectorEmbedding>(seqs.Count);
+        try
         {
-            var tokens = seqs[i].Tokens;
-            if (query || _skiplist.Count == 0)
+            // One block for the whole batch (each pass reads its rows straight into it), then one pooled owner per embedding.
+            using var block = _runner.Run(seqs, pool);
+            var all = block.Span;
+            int offset = 0;
+            for (int i = 0; i < seqs.Count; i++)
             {
-                result[i] = new MultiVectorEmbedding(rows[i], Dimensions, tokens);
-                continue;
-            }
-
-            // Documents drop the vectors of skiplist tokens (punctuation).
-            var keep = new List<int>(tokens.Length);
-            for (int t = 0; t < tokens.Length; t++)
-            {
-                if (!_skiplist.Contains(tokens[t]))
+                var tokens = seqs[i].Tokens;
+                var rows = all.Slice(offset, tokens.Length * Dimensions);
+                offset += rows.Length;
+                if (query || _skiplist.Count == 0)
                 {
-                    keep.Add(t);
+                    result.Add(new MultiVectorEmbedding(pool.RentCopy<float>(rows), Dimensions, tokens));
+                    continue;
                 }
-            }
 
-            var values = new float[keep.Count * Dimensions];
-            for (int k = 0; k < keep.Count; k++)
+                // Documents drop the vectors of skiplist tokens (punctuation).
+                var keep = new List<int>(tokens.Length);
+                for (int t = 0; t < tokens.Length; t++)
+                {
+                    if (!_skiplist.Contains(tokens[t]))
+                    {
+                        keep.Add(t);
+                    }
+                }
+
+                var values = pool.Rent<float>(keep.Count * Dimensions);
+                for (int k = 0; k < keep.Count; k++)
+                {
+                    rows.Slice(keep[k] * Dimensions, Dimensions).CopyTo(values.Span.Slice(k * Dimensions));
+                }
+
+                result.Add(new MultiVectorEmbedding(values, Dimensions, [.. keep.Select(t => tokens[t])]));
+            }
+        }
+        catch
+        {
+            foreach (var embedding in result)
             {
-                rows[i].AsSpan(keep[k] * Dimensions, Dimensions).CopyTo(values.AsSpan(k * Dimensions));
+                embedding.Dispose();
             }
 
-            result[i] = new MultiVectorEmbedding(values, Dimensions, [.. keep.Select(t => tokens[t])]);
+            throw;
         }
 
         return new MultiVectorEmbeddingResult(result, [.. seqs.Select(s => s.Tokens.Length)]);
@@ -200,8 +225,9 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
         var docs = documents.Select(d => Encode(d ?? throw new ArgumentNullException(nameof(documents)), false, o)).ToList();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var qe = Run([q], query: true).Embeddings[0];
-            var de = Run(docs, query: false);
+            using var qr = Run([q], query: true);
+            using var de = Run(docs, query: false);
+            var qe = qr.Embeddings[0];
             var logits = de.Embeddings.Select(d => LateInteraction.MaxSim(qe, d)).ToArray();
             return new TextRerankingResult([.. logits.Select(l => l / Math.Max(1, qe.Count))], logits, [.. de.TokenCounts.Select(c => c + q.Tokens.Length)]);
         }, cancellationToken);

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -72,41 +73,28 @@ public sealed partial class PocketTtsImporter : IModelImporter
     public ModelSource Open(string path)
     {
         string folder = Locate(path) ?? throw new NotSupportedException($"'{path}' is not a Pocket TTS model folder (model.safetensors with flow_lm.* tensors and tokenizer.json, no config.json).");
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        var file = scope.Own(SafetensorsFile.Open(Path.Combine(folder, WeightsFile)));
+        var tensors = file.Tensors;
+        var (weights, metadata) = Map(tensors);
+        string language = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        string a = ArchitectureName + ".";
+        Architectures.PocketTtsLanguages.AddTo(metadata, language);
+        metadata[CanonicalKeys.Architecture] = ArchitectureName;
+        metadata[CanonicalKeys.Name] = "pocket-tts-" + language;
+        HfTokenizerTranslator.AddWithoutConfig(metadata, folder);
+        var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
+        AddVoices(Path.Combine(folder, "embeddings"), (int)metadata[a + "layer_count"], attachments, scope.Resources);
+        return new ModelSource
         {
-            var file = SafetensorsFile.Open(Path.Combine(folder, WeightsFile));
-            owned.Add(file);
-            var tensors = file.Tensors;
-            var (weights, metadata) = Map(tensors);
-            string language = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            string a = ArchitectureName + ".";
-            Architectures.PocketTtsLanguages.AddTo(metadata, language);
-            metadata[CanonicalKeys.Architecture] = ArchitectureName;
-            metadata[CanonicalKeys.Name] = "pocket-tts-" + language;
-            HfTokenizerTranslator.AddTo(metadata, folder, HfConfig.Parse("{}", folder));
-            var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-            AddVoices(Path.Combine(folder, "embeddings"), (int)metadata[a + "layer_count"], attachments, owned);
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = ArchitectureName,
-                Metadata = metadata,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = owned,
-                Path = folder,
-            };
-        }
-        catch
-        {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
-        }
+            Format = FormatName,
+            Architecture = ArchitectureName,
+            Metadata = metadata,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = folder,
+        };
     }
 
     // The language folder a path names, or null when it is not a Pocket TTS model.
@@ -124,7 +112,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
             folder = Path.Combine(folder, "languages", "english");
         }
 
-        if (!File.Exists(Path.Combine(folder, WeightsFile)) || !File.Exists(Path.Combine(folder, "tokenizer.json")) || File.Exists(Path.Combine(folder, "config.json")))
+        if (!File.Exists(Path.Combine(folder, WeightsFile)) || !HfTokenizerTranslator.HasTokenizer(folder) || File.Exists(Path.Combine(folder, "config.json")))
         {
             return null;
         }
@@ -204,7 +192,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
             {
                 if (name != SpeakerProjection || cloning)
                 {
-                    Add(weights, HfTransforms.Plain(tensor.ToWeightInfo(), name));
+                    Add(weights, WeightTransforms.Plain(tensor.ToWeightInfo(), name));
                 }
 
                 continue;
@@ -217,13 +205,13 @@ public sealed partial class PocketTtsImporter : IModelImporter
                 {
                     string stem = target[..^"in_proj.weight".Length];
                     long rows = info.Shape[0].Fixed / 3;
-                    Add(weights, HfTransforms.ToF32(info.RowSlice(stem + "q_proj.weight", 0, rows), stem + "q_proj.weight"));
-                    Add(weights, HfTransforms.ToF32(info.RowSlice(stem + "k_proj.weight", rows, rows), stem + "k_proj.weight"));
-                    Add(weights, HfTransforms.ToF32(info.RowSlice(stem + "v_proj.weight", 2 * rows, rows), stem + "v_proj.weight"));
+                    Add(weights, WeightValues.ToF32(info.RowSlice(stem + "q_proj.weight", 0, rows), stem + "q_proj.weight"));
+                    Add(weights, WeightValues.ToF32(info.RowSlice(stem + "k_proj.weight", rows, rows), stem + "k_proj.weight"));
+                    Add(weights, WeightValues.ToF32(info.RowSlice(stem + "v_proj.weight", 2 * rows, rows), stem + "v_proj.weight"));
                 }
                 else
                 {
-                    Add(weights, HfTransforms.ToF32(info, target));
+                    Add(weights, WeightValues.ToF32(info, target));
                 }
             }
         }
@@ -336,7 +324,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
                 var info = cache.ToWeightInfo();
                 if (info.Type != DataType.F32)
                 {
-                    info = HfTransforms.ToF32(info, info.Name);
+                    info = WeightValues.ToF32(info, info.Name);
                 }
 
                 attachments[$"voices/{name}/{il.ToString(CultureInfo.InvariantCulture)}.f32"] = info.Source;

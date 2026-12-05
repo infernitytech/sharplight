@@ -65,7 +65,7 @@ public class ArtifactSetTests
             // Newest first: the replacement and the new set come before the untouched binary set.
             Assert.Equal(["spirv_1_5", "spirv_1_6", ""], f.ArtifactSets.Select(s => ArtifactDescriptor.Get(s.Descriptor, ArtifactDescriptorKeys.Target)));
             Assert.Equal(new byte[] { 9 }, Get(f.ArtifactSets[1].Entries, "kernel/1"));
-            Assert.Equal(PackageTests.SmallDefinition().Weights["w"].ReadAll(), f.Weights["w"].ReadAll());
+            Assert.Equal(PackageTests.SmallDefinition().Weights["w"].ReadArray(), f.Weights["w"].ReadArray());
         }
 
         Assert.Equal(ModelPackage.Version, ModelPackage.Inspect(p).Version);
@@ -200,7 +200,7 @@ public class ArtifactSetTests
         var source = new ModelPackageImporter().Open(p);
         try
         {
-            Assert.Equal(PackageTests.SmallDefinition().Weights["w"].ReadAll(), source.Weights["w"].ReadAll());
+            Assert.Equal(PackageTests.SmallDefinition().Weights["w"].ReadArray(), source.Weights["w"].ReadArray());
             var sets = source.Artifacts!.ArtifactSets;
             Assert.Equal(new byte[] { 1 }, Get(sets.Single(s => s.Descriptor[ArtifactDescriptorKeys.Provider] == "fake").Entries, "kernel/1"));
             Assert.Equal(new byte[] { 5 }, Get(sets.Single(s => s.Descriptor[ArtifactDescriptorKeys.Provider] == "cuda").Entries, "kernel/c"));

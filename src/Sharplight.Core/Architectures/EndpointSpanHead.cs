@@ -19,8 +19,8 @@ internal static class EndpointSpanHead
         using var _ = b.Group("span_head");
         var options = b.Emit1("SequencePool", [hidden, spans.OptionSpans], Attributes.From(("mode", "last")), "span_option_rows");        // [O, H]
         var questions = b.Emit1("SequencePool", [hidden, spans.QuestionSpans], Attributes.From(("mode", "last")), "span_question_rows");  // [Q, H]
-        var o = SpanScoring.LayerNorm(b, options, "span_head.option_norm", eps);
-        var q = SpanScoring.LayerNorm(b, b.Gather(questions, spans.OptionQuestions), "span_head.question_norm", eps);                    // [O, H]
+        var o = b.LayerNormModule(options, "span_head.option_norm", eps);
+        var q = b.LayerNormModule(b.Gather(questions, spans.OptionQuestions), "span_head.question_norm", eps);                    // [O, H]
 
         var key = b.Linear(o, "span_head.key.weight");
         var query = b.Linear(q, "span_head.query.weight");

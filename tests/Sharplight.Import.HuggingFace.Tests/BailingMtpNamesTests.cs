@@ -42,7 +42,7 @@ public sealed class BailingMtpNamesTests : IDisposable
         Assert.All(expected.Weights.Keys, name => Assert.Contains(name, actual.Weights.Keys));
         Assert.Equal(["mtp.layers.0.embedding_norm.weight", "mtp.layers.0.fc.weight", "mtp.layers.0.hidden_norm.weight", "mtp.layers.0.output_norm.weight"],
             actual.Weights.Keys.Except(expected.Weights.Keys).Order(StringComparer.Ordinal));
-        float[] norm = MemoryMarshal.Cast<byte, float>(actual.Weights["mtp.layers.0.output_norm.weight"].ReadAll()).ToArray();
+        float[] norm = MemoryMarshal.Cast<byte, float>(actual.Weights["mtp.layers.0.output_norm.weight"].ReadArray()).ToArray();
         Assert.All(norm, value => Assert.Equal(0.5f, value));
     }
 }

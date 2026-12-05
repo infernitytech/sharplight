@@ -226,11 +226,13 @@ public class FamilyGenerationTests
             "gguf/Qwen3.8-Flash-Next-UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf", "The capital of France is", "text", [],
             " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n\n", NeedsCpuFallback: true, Large: true, Tokens: 16),
         // Qwen4-35B-A3B (the release's qwen4_moe is qwen4exp in GGUF; "qwen4" pre-tokenizer = qwen35 split + ignore_merges), ggml-org's Q4_K_M
-        // (36 GB, imatrix): llama.cpp b12973's text (llama-completion and llama-server CPU agree, and Sharplight's CPU run gives it too). Other
-        // prompts hit near-ties that llama.cpp itself resolves differently between its own runs (docs/model-support/1396.md).
-        new("Qwen4-35B-A3B Q4_K_M GGUF (llama.cpp)", "gguf/Qwen4-35B-A3B/Qwen4-35B-A3B-Q4_K_M.gguf", "def fibonacci(n):", "text", [],
-            "\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    n = int(input(\"Enter the number of terms: \"))",
-            NeedsCpuFallback: true, Large: true, Tokens: 48),
+        // (33 GB in 3 shards, ggml-org/Qwen4-35B-A3B-GGUF@06c1bf24; the single imatrix file #1396 checked was replaced on 2026-12-04): 32 tokens,
+        // which llama.cpp b13001 (CUDA, --fit and --n-cpu-moe 20) and Sharplight (CUDA, Vulkan) all give. Token 33 is a near-tie
+        // (" print" -1.319 vs " main" -1.458 in llama.cpp) that llama.cpp and Sharplight each resolve differently between placements; the
+        // prompt-logit KL to llama.cpp equals llama.cpp's own -ub noise (docs/model-support/1396.md, #1402 section).
+        new("Qwen4-35B-A3B Q4_K_M GGUF (llama.cpp)", "gguf/Qwen4-35B-A3B/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf", "def fibonacci(n):", "text", [],
+            "\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef",
+            NeedsCpuFallback: true, Large: true, Tokens: 32),
         // Generic-decoder families (waves 0 and 2 of docs/model-support.md section 5).
         .. DecoderFamilyCases.All,
         // Routed-MoE families, gpt-oss and BitNet (waves 3 and 6).

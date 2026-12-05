@@ -69,7 +69,7 @@ public class TinyMistralLarge4VisionTests
         var pre = vision.Preprocess(input);
         Assert.Equal(r.GetProperty("image_rows").GetInt32(), pre.TokenCount);
 
-        var embeddings = vision.Encode(pre);
+        var embeddings = vision.EncodeToArray(pre);
         var expected = Read(refBin, pre.TokenCount, vision.EmbeddingSize);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         string what = $"{form} {image} ({(gpu ? TestGpu.ProviderName : "CPU")})";
@@ -86,7 +86,7 @@ public class TinyMistralLarge4VisionTests
 
             using var hf = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = HfDir, Devices = [slot!], ContextLength = 128 }, cancellationToken: TestContext.Current.CancellationToken));
             using var hfVision = hf.CreateVisionEncoder();
-            Assert.Equal(hfVision.Encode(hfVision.Preprocess(input)), embeddings);
+            Assert.Equal(hfVision.EncodeToArray(hfVision.Preprocess(input)), embeddings);
             return;
         }
 

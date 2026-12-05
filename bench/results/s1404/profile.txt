@@ -1,0 +1,50 @@
+# Qwen2.5-0.5B
+vulkan d=512 default:  decode 5.0 µs/launch; combine decode_combine 3.0 µs/launch; total 8.1 µs per layer
+vulkan d=512 SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 6.4 µs/launch; total 6.4 µs per layer
+vulkan d=512 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  decode 6.5 µs/launch; combine decode_combine 2.5 µs/launch; total 9.0 µs per layer
+vulkan d=512 SHARPLIGHT_ATTN_DECODE_HPW=1+SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  decode 18.0 µs/launch; total 18.0 µs per layer
+vulkan d=512 SHARPLIGHT_NATIVE_DECODE=0:  decode 7.2 µs/launch; combine decode_combine 4.4 µs/launch; total 11.5 µs per layer
+vulkan d=512 SHARPLIGHT_NATIVE_DECODE=0+SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 10.0 µs/launch; total 10.0 µs per layer
+vulkan d=2048 default:  decode 5.6 µs/launch; combine decode_combine 3.0 µs/launch; total 8.5 µs per layer
+vulkan d=2048 SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 10.7 µs/launch; total 10.7 µs per layer
+vulkan d=2048 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  decode 9.3 µs/launch; combine decode_combine 3.2 µs/launch; total 12.5 µs per layer
+vulkan d=2048 SHARPLIGHT_ATTN_DECODE_HPW=1+SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  decode 14.2 µs/launch; total 14.2 µs per layer
+vulkan d=2048 SHARPLIGHT_NATIVE_DECODE=0:  decode 5.1 µs/launch; combine decode_combine 2.8 µs/launch; total 7.9 µs per layer
+vulkan d=2048 SHARPLIGHT_NATIVE_DECODE=0+SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 7.6 µs/launch; total 7.6 µs per layer
+vulkan d=8192 default:  decode 8.7 µs/launch; combine decode_combine 2.6 µs/launch; total 11.3 µs per layer
+vulkan d=8192 SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 10.8 µs/launch; total 10.8 µs per layer
+vulkan d=8192 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  decode 8.7 µs/launch; combine decode_combine 2.6 µs/launch; total 11.3 µs per layer
+vulkan d=8192 SHARPLIGHT_ATTN_DECODE_HPW=1+SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  decode 17.1 µs/launch; total 17.1 µs per layer
+vulkan d=8192 SHARPLIGHT_NATIVE_DECODE=0:  decode 8.7 µs/launch; combine decode_combine 2.6 µs/launch; total 11.3 µs per layer
+vulkan d=8192 SHARPLIGHT_NATIVE_DECODE=0+SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 10.8 µs/launch; total 10.8 µs per layer
+cuda d=512 default:  attn_decode_native 8.6 µs/launch; combine decode_combine 7.8 µs/launch; total 16.4 µs per layer
+cuda d=512 SHARPLIGHT_ATTN_DECODE_HPW=1:  attn_decode_native 11.7 µs/launch; combine decode_combine 10.3 µs/launch; total 21.9 µs per layer
+cuda d=512 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  attn_decode_native 10.4 µs/launch; combine decode_combine 9.7 µs/launch; total 20.1 µs per layer
+cuda d=512 SHARPLIGHT_ATTN_DECODE_HPW=1+SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  attn_decode_native 10.0 µs/launch; combine decode_combine 7.4 µs/launch; total 17.4 µs per layer
+cuda d=512 SHARPLIGHT_NATIVE_DECODE=0:  decode 12.7 µs/launch; combine decode_combine 7.9 µs/launch; total 20.7 µs per layer
+cuda d=512 SHARPLIGHT_NATIVE_DECODE=0+SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 11.1 µs/launch; total 11.1 µs per layer
+cuda d=2048 default:  attn_decode_native 6.8 µs/launch; combine decode_combine 5.3 µs/launch; total 12.2 µs per layer
+cuda d=2048 SHARPLIGHT_ATTN_DECODE_HPW=1:  attn_decode_native 8.5 µs/launch; combine decode_combine 6.3 µs/launch; total 14.8 µs per layer
+cuda d=2048 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  attn_decode_native 7.0 µs/launch; combine decode_combine 5.4 µs/launch; total 12.3 µs per layer
+cuda d=2048 SHARPLIGHT_ATTN_DECODE_HPW=1+SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  attn_decode_native 10.1 µs/launch; combine decode_combine 6.2 µs/launch; total 16.3 µs per layer
+cuda d=2048 SHARPLIGHT_NATIVE_DECODE=0:  decode 13.2 µs/launch; combine decode_combine 7.6 µs/launch; total 20.8 µs per layer
+cuda d=2048 SHARPLIGHT_NATIVE_DECODE=0+SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 11.1 µs/launch; total 11.1 µs per layer
+cuda d=8192 default:  attn_decode_native 10.4 µs/launch; combine decode_combine 6.0 µs/launch; total 16.4 µs per layer
+cuda d=8192 SHARPLIGHT_ATTN_DECODE_HPW=1:  attn_decode_native 13.7 µs/launch; combine decode_combine 5.4 µs/launch; total 19.1 µs per layer
+cuda d=8192 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  attn_decode_native 10.9 µs/launch; combine decode_combine 6.6 µs/launch; total 17.5 µs per layer
+cuda d=8192 SHARPLIGHT_ATTN_DECODE_HPW=1+SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  attn_decode_native 13.2 µs/launch; combine decode_combine 6.2 µs/launch; total 19.3 µs per layer
+cuda d=8192 SHARPLIGHT_NATIVE_DECODE=0:  decode 15.6 µs/launch; combine decode_combine 3.8 µs/launch; total 19.4 µs per layer
+cuda d=8192 SHARPLIGHT_NATIVE_DECODE=0+SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 12.2 µs/launch; total 12.2 µs per layer
+# Qwen2.5-7B
+vulkan d=2048 default:  decode 9.4 µs/launch; combine decode_combine 3.0 µs/launch; total 12.3 µs per layer
+vulkan d=2048 SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 13.7 µs/launch; total 13.7 µs per layer
+vulkan d=2048 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  decode 18.6 µs/launch; combine decode_combine 2.9 µs/launch; total 21.5 µs per layer
+vulkan d=8192 default:  decode 22.2 µs/launch; combine decode_combine 3.2 µs/launch; total 25.4 µs per layer
+vulkan d=8192 SHARPLIGHT_ATTN_DECODE_HPW=1:  decode 25.3 µs/launch; total 25.3 µs per layer
+vulkan d=8192 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  decode 24.2 µs/launch; combine decode_combine 3.0 µs/launch; total 27.2 µs per layer
+cuda d=2048 default:  attn_decode_native 11.4 µs/launch; combine decode_combine 4.4 µs/launch; total 15.8 µs per layer
+cuda d=2048 SHARPLIGHT_ATTN_DECODE_HPW=1:  attn_decode_native 14.4 µs/launch; combine decode_combine 4.9 µs/launch; total 19.3 µs per layer
+cuda d=2048 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  attn_decode_native 10.3 µs/launch; combine decode_combine 4.0 µs/launch; total 14.3 µs per layer
+cuda d=8192 default:  attn_decode_native 23.4 µs/launch; combine decode_combine 4.6 µs/launch; total 28.1 µs per layer
+cuda d=8192 SHARPLIGHT_ATTN_DECODE_HPW=1:  attn_decode_native 32.2 µs/launch; combine decode_combine 4.7 µs/launch; total 36.9 µs per layer
+cuda d=8192 SHARPLIGHT_ATTN_DECODE_CFG=1024,512,64:  attn_decode_native 24.0 µs/launch; combine decode_combine 4.6 µs/launch; total 28.6 µs per layer

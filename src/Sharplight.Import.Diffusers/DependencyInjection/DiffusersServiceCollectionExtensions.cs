@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.Diffusers;
 using Sharplight.Import.PyTorch;
 
@@ -17,10 +16,6 @@ public static class DiffusersServiceCollectionExtensions
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddDiffusersImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new DiffusersImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+            => services.AddTorchModelImporter(torch => new DiffusersImporter(torch));
     }
 }

@@ -13,7 +13,7 @@ namespace Sharplight.Metal;
 /// the buffers the kernels read, and outputs are read from the buffers they write. With <see cref="CompileOptions.StreamWeights"/> the
 /// weights live in memory the graph's streamed segments share and are copied in (by the CPU) before an execution.
 /// </summary>
-internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
+internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IDeviceInputCopySegment, IProfiledSegment
 {
     /// <summary>Most steps kept recorded per segment (one per distinct symbol binding).</summary>
     private const int MaxRecordings = 64;
@@ -67,6 +67,8 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
     private nint[] _resources = [];
     /// <summary>The committed, not yet waited for work of this segment's graph (see <see cref="MetalDevice.PendingWork"/>).</summary>
     private readonly MetalPendingWork _pending;
+    /// <summary>The command queue of the segment's model (<see cref="MetalDevice.AcquireQueue"/>; 0 until acquired).</summary>
+    private nint _queue;
     /// <summary>Orders the command buffers of one execution (<c>MTLFence</c>): buffers are untracked, so Metal does not order them.</summary>
     private nint _fence;
     private double _lastGpuMs;
@@ -83,6 +85,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         _pending = options.StateScope is { } pendingScope ? dev.PendingWork.GetValue(pendingScope, _ => new MetalPendingWork()) : new MetalPendingWork();
         try
         {
+            _queue = dev.AcquireQueue(options.SharedWeights);
             _fence = ObjCRuntime.Send(dev.Properties.Handle, Selectors.NewFence);
             if (_fence == 0)
             {
@@ -617,7 +620,10 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
     private static void CopyWeight(BufferDecl buffer, MetalBuffer destination) =>
         CopyWeightRange(buffer, destination, 0, buffer.Weight?.ByteSize ?? buffer.InitialData!.Length);
 
-    /// <summary>Copies bytes [<paramref name="start"/>, + <paramref name="length"/>) of a weight to the same place in its buffer.</summary>
+    /// <summary>
+    /// Copies bytes [<paramref name="start"/>, + <paramref name="length"/>) of a weight to the same place in its buffer (for a repacked
+    /// weight, the place of those units in the device layout, <see cref="WeightCopier.DeviceBytes"/>).
+    /// </summary>
     private static void CopyWeightRange(BufferDecl buffer, MetalBuffer destination, long start, long length)
     {
         var source = buffer.Weight?.Source;
@@ -628,7 +634,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         for (long done = start; done < end; done += chunkBytes)
         {
             long chunk = Math.Min(chunkBytes, end - done);
-            WeightCopier.CopyChunk(buffer, source, pointer, done, chunk, destination.Contents + done, rowBytes);
+            WeightCopier.CopyChunk(buffer, source, pointer, done, chunk, destination.Contents + WeightCopier.DeviceBytes(buffer, done), rowBytes);
         }
     }
 
@@ -667,6 +673,41 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         }
 
         _forwarded[r.Buffer] = (source._alloc[o.Buffer], o.ByteOffset - r.ByteOffset, source);
+        return true;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Every buffer is in shared storage (unified memory): after both segments' pending work the CPU copies the bytes from the producer's
+    /// output buffer into the input buffer, where <see cref="SetInput"/> would have written them (#1425).
+    /// </remarks>
+    public bool TryCopyInputFrom(Value input, long inputByteOffset, ICompiledSegment producer, Value output, long outputByteOffset, long bytes)
+    {
+        if (producer is not MetalSegment source || source._dev != _dev
+            || !_program.InputRefs.TryGetValue(input, out var r) || !source._program.OutputRefs.TryGetValue(output, out var o)
+            || _forwarded.ContainsKey(r.Buffer) || !source._alloc.TryGetValue(o.Buffer, out var from)
+            || inputByteOffset < 0 || outputByteOffset < 0 || bytes < 0
+            || r.ByteOffset + inputByteOffset + bytes > _alloc[r.Buffer].Bytes
+            || o.ByteOffset + outputByteOffset + bytes > from.Bytes)
+        {
+            return false;
+        }
+
+        if (bytes == 0)
+        {
+            return true;
+        }
+
+        // The producer's last execution writes the bytes; this segment's pending execution may still read the input buffer.
+        source._pending.Wait();
+        _pending.Wait();
+        byte* at = from.Contents + o.ByteOffset + outputByteOffset;
+        byte* to = _alloc[r.Buffer].Contents + r.ByteOffset + inputByteOffset;
+        if (at != to)
+        {
+            Buffer.MemoryCopy(at, to, bytes, bytes);
+        }
+
         return true;
     }
 
@@ -980,7 +1021,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
     /// <param name="signalNext">Update the segment's fence at the end (a later command buffer of the execution waits for it).</param>
     private nint Encode(ReadOnlySpan<MetalRecordedLaunch> launches, bool waitForPrevious, bool signalNext)
     {
-        nint commandBuffer = ObjCRuntime.Send(_dev.Queue, Selectors.CommandBufferWithUnretainedReferences);
+        nint commandBuffer = ObjCRuntime.Send(_queue, Selectors.CommandBufferWithUnretainedReferences);
         nint encoder = ObjCRuntime.SendIndex(commandBuffer, Selectors.ComputeCommandEncoderWithDispatchType,
             DiagnosticSwitches.Serial ? MetalConstants.DispatchSerial : MetalConstants.DispatchConcurrent);
         if (commandBuffer == 0 || encoder == 0)
@@ -1107,5 +1148,10 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         _resources = [];
         Foundation.Release(_fence);
         _fence = 0;
+        if (_queue != 0)
+        {
+            _dev.ReleaseQueue(_options.SharedWeights, _queue);
+            _queue = 0;
+        }
     }
 }

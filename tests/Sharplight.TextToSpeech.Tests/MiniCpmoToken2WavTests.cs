@@ -232,6 +232,51 @@ public class MiniCpmoToken2WavTests
         Assert.Contains("what your country can do for you", text, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The device flow (#1575: the flow caches in the flow graph's states, all Euler steps and both evaluations in one run; #1583: the conformer caches in
+    /// states too) against the host caches, chunk by chunk over the same tokens and noise as MiniCPM-o streams them (the caches trim from the third chunk
+    /// on and move within their regions). The two streams run interleaved, and a second stream does not get the device caches while the first holds them.
+    /// Once the first is released, the second stream of the same voice starts from the resident copy of its prompt cache (#1583) over the first one's
+    /// leftover rows and must match a fresh host stream as well.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Device_flow_matches_the_host_caches(bool gpu)
+    {
+        RequireAll();
+        var tokens = Ints("tokens");
+        using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
+        using var codec = Codec(model);
+        var device = codec.OpenStream();
+        var other = codec.OpenStream();
+        try
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.True(codec.TryUseDeviceFlow(device, TestContext.Current.CancellationToken));
+            ParityReport.Write($"MiniCPM-o token2wav device flow {Provider(gpu)}: compiled and loaded the prompt cache in {stopwatch.Elapsed.TotalSeconds:F2} s");
+            Assert.False(codec.LastDeviceFlowFromResidentCopy);
+            Assert.False(codec.TryUseDeviceFlow(other, TestContext.Current.CancellationToken));
+            Assert.True(device.DeviceFlow);
+            CompareWithHost(codec, device, tokens, new Random(1575), gpu, "");
+            codec.ReleaseDeviceFlow(device);
+
+            stopwatch.Restart();
+            Assert.True(codec.TryUseDeviceFlow(other, TestContext.Current.CancellationToken));
+            ParityReport.Write($"MiniCPM-o token2wav device flow {Provider(gpu)}: second stream set up in {stopwatch.Elapsed.TotalMilliseconds:F1} ms "
+                + $"({(codec.LastDeviceFlowFromResidentCopy ? "from the resident copy" : "prompt cache loaded again")})");
+            Assert.Equal(MiniCpmoToken2Wav.ResidentVoiceEnabled, codec.LastDeviceFlowFromResidentCopy);
+            CompareWithHost(codec, other, tokens, new Random(1583), gpu, " (second stream)");
+        }
+        finally
+        {
+            codec.ReleaseDeviceFlow(device);
+            codec.ReleaseDeviceFlow(other);
+            device.ReleaseBuffers();
+            other.ReleaseBuffers();
+        }
+    }
+
     [Fact]
     public void A_chunk_without_its_lookahead_or_after_the_last_one_is_rejected()
     {
@@ -243,6 +288,65 @@ public class MiniCpmoToken2WavTests
         codec.MelChunk(stream, [1, 2, 3], true, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(stream.Finished);
         Assert.Throws<InvalidOperationException>(() => codec.MelChunk(stream, [1], true, cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    // Streams the tokens through a device-flow stream and a fresh host stream, interleaved, with the same noise, and checks every chunk's mel and audio.
+    private static void CompareWithHost(MiniCpmoToken2Wav codec, MiniCpmoToken2WavStream device, int[] tokens, Random random, bool gpu, string label)
+    {
+        var host = codec.OpenStream();
+        try
+        {
+            Assert.False(host.DeviceFlow);
+            double worstMel = 0;
+            double worstAudio = 0;
+            int lookahead = codec.LookaheadTokens;
+            int chunk = 0;
+            for (int at = 0; ; chunk++)
+            {
+                bool last = tokens.Length - at < MiniCpmoToken2Wav.ChunkTokens + lookahead;
+                var part = last ? tokens[at..] : tokens[at..(at + MiniCpmoToken2Wav.ChunkTokens + lookahead)];
+                int frames = 2 * (last ? part.Length : MiniCpmoToken2Wav.ChunkTokens);
+                var noise = new float[frames * 80];
+                for (int i = 0; i < noise.Length; i++)
+                {
+                    noise[i] = (float)(Math.Sqrt(-2 * Math.Log(1 - random.NextDouble())) * Math.Cos(2 * Math.PI * random.NextDouble()));
+                }
+
+                var hostMel = codec.MelChunk(host, part, last, noise, TestContext.Current.CancellationToken);
+                var deviceMel = codec.MelChunk(device, part, last, noise, TestContext.Current.CancellationToken);
+                Assert.Equal(host.EstimatorFrames, device.EstimatorFrames);
+                Assert.Equal(host.ConformerTokens, device.ConformerTokens);
+                double melError = RelativeError(hostMel, deviceMel);
+                var sourceNoise = new float[(host.VocoderMel.Length / 80 + frames) * 480 * 9];
+                for (int i = 0; i < sourceNoise.Length; i++)
+                {
+                    sourceNoise[i] = (float)(random.NextDouble() - 0.5);
+                }
+
+                var hostAudio = codec.VocodeChunk(host, hostMel, last, sourceNoise, TestContext.Current.CancellationToken);
+                var deviceAudio = codec.VocodeChunk(device, deviceMel, last, sourceNoise, TestContext.Current.CancellationToken);
+                double audioError = RelativeError(hostAudio, deviceAudio);
+                ParityReport.Write($"MiniCPM-o token2wav device flow {Provider(gpu)}{label} chunk {chunk}{(last ? " (last)" : "")}: {host.EstimatorFrames} cached frames, "
+                    + $"mel relative RMS error {melError:E2} ({(hostMel.AsSpan().SequenceEqual(deviceMel) ? "bit-identical" : "differs")}), audio {audioError:E2}");
+                worstMel = Math.Max(worstMel, melError);
+                worstAudio = Math.Max(worstAudio, audioError);
+                if (last)
+                {
+                    break;
+                }
+
+                at += MiniCpmoToken2Wav.ChunkTokens;
+            }
+
+            Assert.True(chunk >= 4, "the tokens should make enough chunks for the caches to trim and move");
+            Assert.True(device.Finished);
+            Assert.True(worstMel < (gpu ? 1e-4 : 1e-6), $"worst chunk mel relative RMS error {worstMel:E2}");
+            Assert.True(worstAudio < 2e-2, $"worst chunk audio relative RMS error {worstAudio:E2}");
+        }
+        finally
+        {
+            host.ReleaseBuffers();
+        }
     }
 
     private static string Provider(bool gpu) => gpu ? "gpu" : "cpu";

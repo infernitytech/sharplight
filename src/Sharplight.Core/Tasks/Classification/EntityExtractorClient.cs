@@ -184,6 +184,11 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Extracts one entity type from one short text (#1468): the first runs of the graphs (and of the entity-type encoder of bi-encoder models) happen at load.</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => ExtractAsync(["Paris is in France."], ["location"], null, cancellationToken);
+
     public Task<IReadOnlyList<EntityExtractionResult>> ExtractAsync(IReadOnlyList<string> texts, IReadOnlyList<string> entityTypes,
         EntityExtractionOptions? options = null, CancellationToken cancellationToken = default)
         => Extract(texts, entityTypes, null, options, cancellationToken);

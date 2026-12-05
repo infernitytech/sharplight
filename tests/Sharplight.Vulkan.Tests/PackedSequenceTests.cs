@@ -73,6 +73,74 @@ public sealed class PackedSequenceTests
     public void AttentionWithinSpansDisentangledF16Products(int Hq, int Hkv, int D, int[] lengths)
         => CheckDisentangled(Hq, Hkv, D, lengths, f16Products: true);
 
+    /// <summary>
+    /// The disentangled bias beside an f32 mask instead of spans (#1550: ONNX DeBERTa exports fused by AttentionFusion, one sequence with an
+    /// [T, T] or a key mask [T]): short sequences on the per-(head, query) kernel, long ones on the flash kernels.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 64, 7, true)]
+    [InlineData(12, 64, 150, true)]
+    [InlineData(12, 64, 150, false)]
+    public void AttentionDisentangledWithMask(int H, int D, int T, bool perRow)
+    {
+        int W = 24;
+        long[] index = [.. Enumerable.Range(-(T - 1), 2 * T - 1).Select(d => (long)Math.Clamp(d + W / 2, 0, W - 1))];
+        var tg = new TG();
+        var q = tg.InF("q", T, H, D);
+        var k = tg.InF("k", T, H, D);
+        var v = tg.InF("v", T, H, D);
+        var mask = perRow ? tg.InF("mask", T, T) : tg.InF("mask", T);
+        var bias = tg.InF("bias", T, H, 2 * W);
+        var attrs = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", false), (DisentangledAttention.IndexAttribute, index));
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, mask, bias], attrs));
+        int maskElements = perRow ? T * T : T;
+        var maskValues = Rnd.F(maskElements, 5);
+        for (int i = 0; i < maskElements; i++)
+        {
+            maskValues[i] = maskValues[i] < -0.5f ? -1e9f : maskValues[i];   // about a quarter of the keys removed
+        }
+
+        var step = new Step(T, 0, (q, Rnd.F(T * H * D, 1)), (k, Rnd.F(T * H * D, 2)), (v, Rnd.F(T * H * D, 3)), (mask, maskValues),
+            (bias, Rnd.F(T * H * 2 * W, 4)));
+        Diff.Check("Attention.mask.disentangled", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 512,
+            what: $"H={H} D={D} T={T} perRow={perRow}");
+    }
+
+    /// <summary>
+    /// The disentangled bias in the batched form (#1569: DeBERTa exports at batch B, bias rows [B·R, H, 2W]) beside a per-sequence mask
+    /// [B·R, R] or a key mask [B·R]: few rows on the per-(head, query) kernel, more on the flash kernels (<c>fe</c> / <c>fa</c>, grid z the sequences).
+    /// </summary>
+    [Theory]
+    [InlineData(4, 64, 3, 7, true)]
+    [InlineData(12, 64, 2, 150, true)]
+    [InlineData(12, 64, 4, 70, false)]
+    public void BatchedAttentionDisentangled(int H, int D, int batch, int R, bool perRow)
+    {
+        int W = 24;
+        int T = batch * R;
+        long[] index = [.. Enumerable.Range(-(R - 1), 2 * R - 1).Select(d => (long)Math.Clamp(d + W / 2, 0, W - 1))];
+        var tg = new TG();
+        var q = tg.InF("q", T, H, D);
+        var k = tg.InF("k", T, H, D);
+        var v = tg.InF("v", T, H, D);
+        var mask = perRow ? tg.InF("mask", T, R) : tg.InF("mask", T);
+        var bias = tg.InF("bias", T, H, 2 * W);
+        var attrs = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", false), (DisentangledAttention.IndexAttribute, index),
+            (BatchedAttention.RowsAttribute, (long)R), (BatchedAttention.KeysAttribute, (long)R));
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, mask, bias], attrs));
+        int maskElements = perRow ? T * R : T;
+        var maskValues = Rnd.F(maskElements, 5);
+        for (int i = 0; i < maskElements; i++)
+        {
+            maskValues[i] = maskValues[i] < -0.5f ? -1e9f : maskValues[i];   // about a quarter of the keys removed
+        }
+
+        var step = new Step(T, 0, (q, Rnd.F(T * H * D, 1)), (k, Rnd.F(T * H * D, 2)), (v, Rnd.F(T * H * D, 3)), (mask, maskValues),
+            (bias, Rnd.F(T * H * 2 * W, 4)));
+        Diff.Check("Attention.batched.disentangled", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 512,
+            what: $"H={H} D={D} B={batch} R={R} perRow={perRow}");
+    }
+
     private static void CheckDisentangled(int Hq, int Hkv, int D, int[] lengths, bool f16Products)
     {
         int T = lengths.Sum();
@@ -146,6 +214,55 @@ public sealed class PackedSequenceTests
         }
         var step = new Step(S, 0, (q, Rnd.F(queries * H * D, 1)), (k, Rnd.F(S * H * D, 2)), (v, Rnd.F(S * H * D, 3)), (s, spans)) { R = queries };
         Diff.Check("Attention.cross", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 128, what: $"queries={queries}");
+    }
+
+    /// <summary>
+    /// #1582: two packed evaluations over a longer K/V buffer (token2wav's flow caches): rows 0..F-1 attend
+    /// [A - F, A + C), rows F..2F-1 [R + A - F, R + A + C), so the first 64-query block holds rows of both spans and its key range (the
+    /// union) covers the K/V rows between them, which are zero (an unwritten state) — tiles with no visible key for half the block's rows.
+    /// </summary>
+    [Theory]
+    [InlineData(50, 302, false)]
+    [InlineData(50, 402, false)]
+    [InlineData(50, 302, true)]
+    [InlineData(50, 402, true)]
+    public void AttentionSpansOverZeroKeysBetweenSpans(int F, int C, bool f16Products)
+    {
+        int H = 8;
+        int D = 64;
+        int R = 514;
+        int A = 100;
+        int rows = 2 * F, keys = 2 * R;
+        var tg = new TG();
+        var Qm = Dim.Sym("R");
+        var q = tg.InF("q", Qm, H, D);
+        var k = tg.InF("k", TG.T, H, D);
+        var v = tg.InF("v", TG.T, H, D);
+        var s = tg.In("spans", DataType.I32, Qm, 2);
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, s],
+            Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", false), (StandardOps.F16ProductsAttribute, f16Products))));
+        var spans = new int[rows * 2];
+        for (int t = 0; t < rows; t++)
+        {
+            spans[t * 2] = (t < F ? 0 : R) + A - F;
+            spans[t * 2 + 1] = F + C;
+        }
+
+        // Keys / values only where a span reads them; the rest stays zero.
+        float[] kd = Rnd.F(keys * H * D, 2), vd = Rnd.F(keys * H * D, 3);
+        for (int j = 0; j < keys; j++)
+        {
+            bool read = (j >= A - F && j < A + C) || (j >= R + A - F && j < R + A + C);
+            if (!read)
+            {
+                Array.Clear(kd, j * H * D, H * D);
+                Array.Clear(vd, j * H * D, H * D);
+            }
+        }
+
+        var step = new Step(keys, 0, (q, Rnd.F(rows * H * D, 1)), (k, kd), (v, vd), (s, spans)) { R = rows };
+        Diff.Check("Attention.spans.gap", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: keys,
+            what: $"F={F} C={C} f16={f16Products}");
     }
 
     [Theory]

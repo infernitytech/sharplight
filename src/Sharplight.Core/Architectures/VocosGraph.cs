@@ -35,7 +35,7 @@ internal static class VocosGraph
         var mel = b.Input(MelInput, InputRole.Other, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), mels));
         string p = prefix + "backbone.";
         var x = b.Emit1("Conv1d", [mel, b.Weight(p + "embed.weight"), b.Weight(p + "embed.bias")], Attributes.From(("pad_left", 3L), ("pad_right", 3L)));
-        x = Norm(b, x, p + "norm");
+        x = b.LayerNormModule(x, p + "norm", 1e-6f);
         long dim = x.Shape[1].Fixed;
         for (int i = 0; i < layers; i++)
         {
@@ -43,12 +43,12 @@ internal static class VocosGraph
             using var _ = b.Group(m.TrimEnd('.'));
             var y = b.Emit1("Conv1d", [x, b.Weight(m + "dwconv.weight"), b.Weight(m + "dwconv.bias")],
                 Attributes.From(("pad_left", 3L), ("pad_right", 3L), ("groups", dim)));
-            y = Norm(b, y, m + "norm");
+            y = b.LayerNormModule(y, m + "norm", 1e-6f);
             y = b.Linear(b.Unary("Gelu", b.Linear(y, m + "pwconv1.weight", m + "pwconv1.bias")), m + "pwconv2.weight", m + "pwconv2.bias");
             x = b.Add(x, b.Mul(y, b.Weight(m + "gamma")));
         }
 
-        x = Norm(b, x, p + "final_layer_norm");
+        x = b.LayerNormModule(x, p + "final_layer_norm", 1e-6f);
         x = b.Linear(x, prefix + "head.out.weight", prefix + "head.out.bias");
         int bins = (nFft / 2) + 1;
         var magnitude = b.Emit1("Clip", [b.Unary("Exp", b.Slice(x, 1, 0, bins))], Attributes.From(("min", float.NegativeInfinity), ("max", 100f)));
@@ -57,11 +57,8 @@ internal static class VocosGraph
         var imag = b.Mul(magnitude, b.Unary("Sin", phase));
         var stacked = b.Concat(2, b.Reshape(real, 0, bins, 1), b.Reshape(imag, 0, bins, 1));
         var inverse = b.Emit1("Dft", [stacked], Attributes.From(("length", (long)nFft), ("out_bins", (long)nFft), ("inverse", true), ("real_output", true)));
-        var window = b.Constant("vocos.window", DataType.F32, new Shape(nFft), KokoroBlocks.Bytes(Window.Hann(nFft)));
+        var window = VocoderBlocks.HannWindow(b, "vocos.window", nFft);
         b.Output(FramesOutput, b.Mul(b.Reshape(inverse, 0, nFft), window));
         return b.Build();
     }
-
-    private static Value Norm(GraphBuilder b, Value x, string module)
-        => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", 1e-6f)));
 }

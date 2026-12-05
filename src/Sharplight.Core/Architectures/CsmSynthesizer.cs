@@ -255,15 +255,15 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
     public AudioBuffer Decode(IReadOnlyList<int[]> frames, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(frames);
-        var samples = new List<float>(frames.Count * _frameSamples);
+        using var slices = new AudioParts();
         for (int start = 0; start < frames.Count; start += CsmAdapter.CodecChunkFrames)
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + CsmAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(CsmAdapter.CodecContextFrames, start), cancellationToken).Samples.Span);
+            slices.Add(DecodeSlice(frames, start, end, Math.Min(CsmAdapter.CodecContextFrames, start), cancellationToken));
         }
 
-        return new AudioBuffer(samples.ToArray(), SampleRate);
+        return slices.ToBuffer(SampleRate, _model.BufferPool);
     }
 
     /// <summary>Decodes frames <c>[first, end)</c> with <paramref name="context"/> frames before them whose audio is dropped.</summary>
@@ -307,7 +307,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         _codec.Run(parameters);
         var samples = new float[count * _frameSamples];
         _codec.GetOutput<float>(AudioCodecGraphs.AudioOutput, samples);
-        return new AudioBuffer(samples[(context * _frameSamples)..], SampleRate);
+        return AudioBuffer.CopyOf(samples.AsSpan(context * _frameSamples), SampleRate, 1, _model.BufferPool);
     }
 
     private Value Input(string name) => _codec!.Graph.Inputs.First(i => i.Input!.Name == name);
@@ -392,7 +392,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
             _text = w[Prefix + "text_embedding.weight"];
             _audio = w[Prefix + "audio_embedding.weight"];
             Hidden = (int)_text.Shape[1].Fixed;
-            _projector = WeightConversions.ReadFloats(w[Prefix + "depth.projector.weight"]);
+            _projector = WeightValues.ReadFloats(w[Prefix + "depth.projector.weight"]);
             DepthHidden = _projector.Length / Hidden;
             _headWeight = w[Prefix + "depth.heads.weight"];
             _heads = new float[codebooks - 1][];
@@ -446,9 +446,9 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         private float[] ReadHead(int head)
         {
             long count = (long)DepthHidden * _vocabulary;
-            return WeightConversions.ReadFloats(_headWeight, head * count, count);
+            return WeightValues.ReadFloats(_headWeight, head * count, count);
         }
 
-        private static float[] ReadRow(WeightInfo weight, int row, int width) => WeightConversions.ReadFloats(weight, (long)row * width, width);
+        private static float[] ReadRow(WeightInfo weight, int row, int width) => WeightValues.ReadFloats(weight, (long)row * width, width);
     }
 }

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -48,9 +49,9 @@ internal static class HfHiggsWeights
             return tensors;
         }
 
-        int bits = HfPackedBits.Int(settings, "bits", 4);
-        int dimensions = HfPackedBits.Int(settings, "p", 2);
-        int hadamard = HfPackedBits.Int(settings, "hadamard_size", 512);
+        int bits = settings.Int("bits", 4);
+        int dimensions = settings.Int("p", 2);
+        int hadamard = settings.Int("hadamard_size", 512);
         if (bits != 4 || dimensions != 2)
         {
             throw new NotSupportedException($"HIGGS with {bits} bits and {dimensions}-dimensional grids is not supported (4 bits, p = 2).");
@@ -98,18 +99,14 @@ internal static class HfHiggsWeights
             throw new NotSupportedException($"{name}: HIGGS tensors of shapes weight [{string.Join(", ", codes.Shape)}], scales [{string.Join(", ", scales.Shape)}], tables2 [{string.Join(", ", grid.Shape)}] are not a known layout.");
         }
 
-        var type = scales.DType switch
-        {
-            "F16" => DataType.F16,
-            "BF16" => DataType.BF16,
-            _ => throw new NotSupportedException($"{name}: HIGGS scales of dtype {scales.DType} are not supported (F16 or BF16)."),
-        };
+        var type = scales.Type is { } stored && (stored == DataType.F16 || stored == DataType.BF16) ? stored
+            : throw new NotSupportedException($"{name}: HIGGS scales of dtype {scales.DType} are not supported (F16 or BF16).");
         if (grid.DType != scales.DType)
         {
             throw new NotSupportedException($"{name}: HIGGS grid dtype {grid.DType} differs from the scales' {scales.DType}.");
         }
 
-        var values = HfTransforms.DecodeF32(grid.ToWeightInfo());
+        var values = WeightValues.ReadFloats(grid.ToWeightInfo());
         var decoder = new Decoder(codes, scales, values, type, tileP, hadamard, columns, columns / scales.Shape[1]);
         var converted = new WeightInfo
         {
@@ -185,26 +182,14 @@ internal static class HfHiggsWeights
                 }
                 else
                 {
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(i * 2)..], ToBf16(values[i]));
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(i * 2)..], BFloat16.FromFloat(values[i]));
                 }
             }
         }
 
         private float Scale(byte* scaleRow, long index)
         {
-            ushort bits = BinaryPrimitives.ReadUInt16LittleEndian(new ReadOnlySpan<byte>(scaleRow + index * 2, 2));
-            return type == DataType.F16 ? (float)BitConverter.UInt16BitsToHalf(bits) : BitConverter.Int32BitsToSingle(bits << 16);
-        }
-
-        private static ushort ToBf16(float value)
-        {
-            if (float.IsNaN(value))
-            {
-                return 0x7FC0;
-            }
-
-            uint bits = BitConverter.SingleToUInt32Bits(value);
-            return (ushort)((bits + 0x7FFFu + ((bits >> 16) & 1)) >> 16);
+            return WeightValues.DecodeAt(type, new ReadOnlySpan<byte>(scaleRow + index * 2, 2), 0);
         }
     }
 }

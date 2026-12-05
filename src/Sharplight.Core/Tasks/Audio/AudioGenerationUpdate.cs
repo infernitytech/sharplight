@@ -8,4 +8,12 @@ namespace Sharplight.Audio;
 /// Audio decoded while the request is still running, otherwise <see langword="null"/>: an autoregressive model's next piece (decoded in windows with
 /// some context on both sides, so the concatenated pieces differ slightly from <see cref="Result"/> at the window borders).
 /// </param>
-public sealed record AudioGenerationUpdate(int Step, int TotalSteps, AudioGenerationResult? Result = null, AudioBuffer? Preview = null);
+public sealed record AudioGenerationUpdate(int Step, int TotalSteps, AudioGenerationResult? Result = null, AudioBuffer? Preview = null) : IDisposable
+{
+    /// <summary>Disposes <see cref="Result"/> and <see cref="Preview"/> (pooled samples, docs/api/buffers.md). Idempotent.</summary>
+    public void Dispose()
+    {
+        Result?.Dispose();
+        Preview?.Dispose();
+    }
+}

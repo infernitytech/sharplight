@@ -111,7 +111,7 @@ public sealed class MatMulTests
                 ("q4_k", 200, 1024, false), ("q4_k", 200, 1024, true), ("q6_k", 2056, 2048, false), ("q5_k", 72, 512, false),
                 ("q8_0", 136, 1024, true), ("q4_0", 8200, 256, false), ("f16", 96, 576, false), ("f32", 40, 64, true),
                 ("q4_k", 72, 8192, true), ("iq4_xs", 2056, 2048, false), ("iq4_xs", 200, 1024, true), ("iq4_nl", 136, 1024, true),
-                ("q8_0", 2056, 2048, false), ("q8_0", 136, 576, false),
+                ("q8_0", 2056, 2048, false), ("q8_0", 136, 576, false), ("q8_0", 136, 544, false),
             }
            from t in new[] { 3, 4, 5, 8, 9, 12, 16 }
            select new object[] { c.Fmt, c.N, c.K, c.Dual, t };
@@ -122,7 +122,8 @@ public sealed class MatMulTests
     /// there (and Metal's from 17) read weights rounded to f16. Weight rows that fill no whole 8-row tile or workgroup (N = 200, 2056, 8200),
     /// pairs (gate / up with SiLU), K of one to a few 64-weight chunks per SIMD-group, and K = 8192 (8-16 chunks per SIMD-group: matvec_mma
     /// must not carry its MMA accumulator across chunks, #907). Q8_0 with K % 128 == 0 (K = 1024, 2048) runs on its repacked layout Q8_0R
-    /// (<c>WeightRepack.Q8_0Split</c>), K = 576 on the stored blocks (#1256: both have a per-block <c>matvec_mma</c> form, <c>MM_BLK</c>).
+    /// (<c>WeightRepack.Q8_0Split</c>), K = 576 too since #1449 (K % 64 == 0: 4-byte aligned codes), K = 544 on the stored blocks (#1256: both
+    /// have a per-block <c>matvec_mma</c> form, <c>MM_BLK</c>).
     /// </summary>
     [Theory]
     [MemberData(nameof(FewRowCases))]

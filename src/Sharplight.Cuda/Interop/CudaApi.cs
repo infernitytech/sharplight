@@ -148,6 +148,16 @@ internal static unsafe partial class CudaApi
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuMemHostUnregister(void* pointer);
 
+    /// <summary>
+    /// Prefetches a range of managed or (with <c>CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS</c>) pageable memory to a location. Of a
+    /// shared file mapping it migrates nothing but sets up the device's mappings of the pages, so that kernels then read them without faults (#1432).
+    /// </summary>
+    [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuMemPrefetchAsync_v2")]
+    public static partial int cuMemPrefetchAsync(ulong pointer, nuint bytes, CuMemLocation location, uint flags, nint stream);
+
+    /// <summary><c>CU_MEM_LOCATION_TYPE_DEVICE</c>.</summary>
+    public const int MemLocationTypeDevice = 1;
+
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuEventElapsedTime(float* milliseconds, nint start, nint end);
 

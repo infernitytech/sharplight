@@ -28,9 +28,13 @@ public static class ModelFileSelector
     private const string PoolingDirectorySuffix = "_Pooling";
     private const string WeightMapProperty = "weight_map";
     private static readonly string[] s_metadataExtensions = [".json", ".jinja"];
-    private static readonly string[] s_metadataFiles = ["tokenizer.model"];
+    // spk_dict.pt: the speakers of a checkpoint's own voice (Qwen2.5-Omni's token2wav, a paired model the pull stores beside the package, #1511).
+    private static readonly string[] s_metadataFiles = ["tokenizer.model", "spk_dict.pt"];
     private static readonly string[] s_whisperPreference = ["base.en-q5_1", "base-q5_1", "small.en-q5_1", "small-q5_1", "base.en", "base", "small.en", "small", "tiny.en", "tiny"];
     private static readonly string[] s_projectorPreference = ["F16", "BF16", "F32", "Q8_0"];
+
+    // openbmb's token2wav GGUF set (MiniCPM-o 4.5), as MiniCpmoToken2WavImporter opens it: all five files or none.
+    private static readonly string[] s_token2WavFiles = ["encoder.gguf", "flow_extra.gguf", "flow_matching.gguf", "hifigan2.gguf", "prompt_cache.gguf"];
 
     /// <summary>
     /// GGUF quantizations tried in order when no tag is given: a good quality/size balance first, then near-lossless 8-bit,
@@ -172,10 +176,16 @@ public static class ModelFileSelector
         => GgufFileName.IsGguf(path) && !GgufFileName.IsProjector(path) && !GgufFileName.IsDraft(path) && !GgufFileName.IsImportanceMatrix(path);
 
     /// <summary>The GGUF language models of a repository: <see cref="IsGgufModel"/> files that are not chat audio towers.</summary>
+    /// <remarks>
+    /// Files in a speech-output directory (<see cref="GgufFileName.InSpeechDirectory"/>: MiniCPM-o's <c>tts/</c> and <c>token2wav-gguf/</c>) are pulled with the model
+    /// (<see cref="SelectSpeech"/>), not models of their own, unless the repository has nothing else.
+    /// </remarks>
     private static List<string> GgufModels(IReadOnlyList<string> paths)
     {
         var towers = AudioTowers(paths).ToHashSet(StringComparer.Ordinal);
-        return [.. paths.Where(path => IsGgufModel(path) && !towers.Contains(path))];
+        var models = paths.Where(path => IsGgufModel(path) && !towers.Contains(path)).ToList();
+        var outside = models.Where(path => !GgufFileName.InSpeechDirectory(path)).ToList();
+        return outside.Count > 0 ? outside : models;
     }
 
     /// <summary>
@@ -220,7 +230,41 @@ public static class ModelFileSelector
             files.Add(audio);
         }
 
+        files.AddRange(SelectSpeech(repository, primary));
         return new ModelSelection(ModelFormat.Gguf, chosen.Label, files, primary, projector?.Path) { AudioPath = audio?.Path };
+    }
+
+    /// <summary>
+    /// The model's own voice (MiniCPM-o 4.5, #1520): one TTS GGUF from the <c>tts/</c> directory beside the model (not its <c>*projector*</c> file, the TTS quantization
+    /// chosen like the vision projector's) and the whole <c>token2wav-gguf/</c> set, when both are there — what <c>GgufImporter.FindPairedModels</c> pairs with the
+    /// downloaded model, so the conversion writes the speech packages. Empty when the repository has no complete set.
+    /// </summary>
+    private static List<HubFile> SelectSpeech(HubRepository repository, string modelPath)
+    {
+        var directory = RepoPath.Directory(modelPath);
+        string Beside(string name) => directory.Length == 0 ? name : directory + "/" + name;
+        var decoderDirectory = Beside(GgufFileName.SpeechDecoderDirectory);
+        var decoder = s_token2WavFiles.Select(name => repository.Files.FirstOrDefault(file => file.Path == decoderDirectory + "/" + name)).ToList();
+        if (decoder.Any(file => file is null))
+        {
+            return [];
+        }
+
+        var generatorDirectory = Beside(GgufFileName.SpeechGeneratorDirectory);
+        var generators = repository.Files
+            .Where(file => file.Directory == generatorDirectory && GgufFileName.IsGguf(file.Path)
+                && !RepoPath.Name(file.Path).Contains("projector", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(file => file.Path, StringComparer.Ordinal)
+            .ToList();
+        if (generators.Count == 0)
+        {
+            return [];
+        }
+
+        var generator = s_projectorPreference
+            .Select(label => generators.FirstOrDefault(file => string.Equals(GgufFileName.QuantLabel(file.Path), label, StringComparison.OrdinalIgnoreCase)))
+            .FirstOrDefault(file => file is not null) ?? generators[0];
+        return [generator, .. decoder.Select(file => file!)];
     }
 
     /// <summary>Returns the first shard after checking that every shard of a split model is present.</summary>

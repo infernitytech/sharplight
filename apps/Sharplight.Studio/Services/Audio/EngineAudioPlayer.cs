@@ -36,7 +36,7 @@ internal sealed class EngineAudioPlayer(IAudioDeviceProvider devices, ISettingsS
         }
 
         using IAudioOutput output = Open(audio);
-        AudioBuffer converted = await Task.Run(() => audio.ConvertTo(output.SampleRate, output.Channels), cancellationToken).ConfigureAwait(false);
+        using AudioBuffer converted = await Task.Run(() => audio.ConvertTo(output.SampleRate, output.Channels), cancellationToken).ConfigureAwait(false);
         int channels = output.Channels;
         int rate = output.SampleRate;
         long total = converted.FrameCount;
@@ -126,13 +126,14 @@ internal sealed class EngineAudioPlayer(IAudioDeviceProvider devices, ISettingsS
             float[] scratch = [];
             await foreach (AudioBuffer buffer in audio.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
+                using AudioBuffer received = buffer;
                 output ??= Open(buffer);
                 if (scratch.Length == 0)
                 {
                     scratch = new float[LeadFrames(output.SampleRate) * output.Channels];
                 }
 
-                AudioBuffer converted = buffer.ConvertTo(output.SampleRate, output.Channels);
+                using AudioBuffer converted = buffer.ConvertTo(output.SampleRate, output.Channels);
                 output.Start();
                 await QueueAsync(output, converted.Samples, scratch, cancellationToken).ConfigureAwait(false);
             }

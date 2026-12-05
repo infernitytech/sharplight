@@ -79,10 +79,10 @@ internal sealed partial class GraphLowerer
     /// device where the FP4 GEMM serves those matmuls (<see cref="UsesNativeFp4"/>). Its readers are then the FP4 GEMM (<c>F4_WP</c>: weight
     /// tiles copied and read like the activation tiles) and the integer-dot matvec; the decoding kernels (<c>load8</c>, <c>load16h</c>) read
     /// the layout too. Isolated on the RTX PRO 6000 Max-Q, 2,048 rows, sustained µs: dual [4096 → 12288] x 2 550 → 508, down 226 → 210,
-    /// q / k / v 133 → 124, o 84 → 77; Qwen3-8B-FP4 prefill +4-6 %, decode +4 % (benchmarks.md section 361). Same byte size, the same
-    /// results bit for bit. <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps the stored blocks.
+    /// q / k / v 133 → 124, o 84 → 77; Qwen3-8B-FP4 prefill +4-6 %, decode +4 % (benchmarks.md section 361). The same results bit for
+    /// bit; the same byte size for NVFP4, ~9 % less for NVFP4_GS (one g per row, #1269). <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps the stored blocks.
     /// Expert stacks [E, N, K] (N % 128 == 0) read only by expert products (MatMulId) are repacked per expert (#1267): the repacker's
-    /// 128-row groups never span two experts, so each expert's matrix is planar at its own offset (the blocks' EXPERT_BYTES apart), which
+    /// 128-row groups never span two experts, so each expert's matrix is planar at its own offset (EXPERT_BYTES = DeviceRowsBytes apart), which
     /// every expert reader addresses from the expert's base with the expert's row: the grouped FP4 GEMM (<c>F4_MOE</c> with <c>F4_WP</c>),
     /// the integer-dot expert matvec (<c>moe_mmvq</c>, <c>load_chunk</c>) and the decoding kernels (<c>moe_matvec</c>, <c>moe_gemm*</c>,
     /// grouped <c>gemm_cm2</c>, skinny GEMM; <c>load8</c> / <c>load16h</c>).
@@ -129,20 +129,47 @@ internal sealed partial class GraphLowerer
     /// after its weight copies) no wait at its entry, and this kernel reads the previous launch's rows from its first instruction.
     /// </remarks>
     private CompiledKernel QuantizeFp4Kernel(long k, long xStride)
-        => _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", 128, 0, _opt.Target, Macros(("K", k), ("X_STRIDE", xStride)), _opt.Cache, null, _opt.Compile.CancellationToken);
+    {
+        int threads = QuantizeFp4Threads(k);
+        return _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", threads, 0, _opt.Target, Macros(("K", k), ("X_STRIDE", xStride), ("Q4N_THREADS", threads)),
+            _opt.Cache, null, _opt.Compile.CancellationToken);
+    }
+
+    /// <summary>
+    /// Threads per row of <c>quantize_fp4</c> for rows of <paramref name="k"/> values: the fewest of 128, 256 and 512 that leave each thread at
+    /// most four 16-value groups, which it then keeps in registers between the kernel's maximum and coding passes (<c>Q4N_CACHE</c>, #1554);
+    /// 128 (two reads of each row) for wider rows.
+    /// </summary>
+    internal static int QuantizeFp4Threads(long k)
+    {
+        foreach (int threads in (ReadOnlySpan<int>)[128, 256, 512])
+        {
+            if (k / 16 <= 4L * threads)
+            {
+                return threads;
+            }
+        }
+
+        return 128;
+    }
 
     /// <summary>
     /// Emits the FP4 activation quantization and the FP4 GEMM launches of planned matmul <paramref name="p"/> for batches from
     /// <see cref="NativeFp4MinRows"/> rows. A member of a q / k / v group without an epilogue (<paramref name="hasEpilogue"/> false)
     /// leaves the batches the group's multi-output launch serves to it (<see cref="EmitNativeFp4MultiGemm"/>).
     /// </summary>
-    private void EmitNativeFp4Gemm(MatMulPlan p, bool hasEpilogue)
+    /// <remarks>
+    /// With <paramref name="residual"/> (#1554, <see cref="UseResidualFp4Gemm"/>; the residual Add of a fused row norm) the launches from
+    /// <see cref="Fp4ResidualMinRows"/> rows add the residual rows in their store (<c>F4_RES</c>, the Add's output instead of the product);
+    /// returns the row counts they serve (the norm reads the stored sum there), or null without <paramref name="residual"/>.
+    /// </remarks>
+    private Func<Bindings, bool>? EmitNativeFp4Gemm(MatMulPlan p, bool hasEpilogue, MatMulEpilogue? residual = null)
     {
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
         long minRows = NativeFp4MinRows;
         if (rowsMax < minRows)
         {
-            return;
+            return residual is null ? null : _ => false;
         }
 
         string label = MatMulLabel(p);
@@ -156,10 +183,44 @@ internal sealed partial class GraphLowerer
             variants = Unless(variants, b => !(group.Fp4Serves?.Invoke(b) ?? false));
         }
 
+        long residualMin = residual is null ? long.MaxValue : Math.Max(minRows, Fp4ResidualMinRows);
+        if (residualMin <= rowsMax)
+        {
+            variants = Unless(variants, b => p.RowCount(b) < residualMin);
+        }
+
         Emit($"{label} fp4", [p.Node], variants,
             [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W], [p.Y]);
+        if (residual is null)
+        {
+            return null;
+        }
+
+        if (residualMin > rowsMax)
+        {
+            return _ => false;
+        }
+
+        // The residual rows are the argument after y (pointer 3; the tensor maps cover pointers 0 and 1).
+        var add = residual.Group[0];
+        var res = Ref(ResidualInput(add, p.Node));
+        var y = Produce(residual.Output);
+        var store = new Dictionary<string, string> { ["F4_RES"] = "1" };
+        Emit($"{label} fp4 +residual", [p.Node, add], NativeFp4Variants(p.W.Type, p.N, p.K, yStride, null, residualMin, rowsMax, p.RowCount, [p.N], store),
+            [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)],
+            [quantized, p.W, res], [y]);
+        return b => p.RowCount(b) >= residualMin;
     }
+
+    /// <summary>
+    /// Rows from which the FP4 GEMM adds the residual rows of a fused <c>[Add]+RmsNorm</c> in its store (#1554, <c>F4_RES</c>). The GEMM then
+    /// reads one f32 plane more and the norm two fewer (it reads the stored sum instead of the residual and the product and skips its own
+    /// store), which pays once the planes no longer stay in L2 between the launches. RTX 5090, Qwen3-8B-FP4 (hidden 4096), the norm and the o /
+    /// down projections per layer with against without it (docs/benchmarks/1554.md): 96 rows +1.1 µs, 256 +3.6, 512 +0.4, 768 -0.6, 1,024 -18,
+    /// 2,048 -6, 8,192 -163 (the norm 263 → 136 µs per launch, o 240 → 292, down 680 → 718).
+    /// </summary>
+    private const long Fp4ResidualMinRows = 768;
 
     /// <summary>
     /// The multi-output form of the FP4 GEMM (<c>MULTI</c>) over the concatenated weight rows of a q / k / v group whose members all run
@@ -327,7 +388,7 @@ internal sealed partial class GraphLowerer
                 : NativeFp4Tile(low, dual, tma);
             long from = low, to = high;
             // Above 256 rows the 256-row tile where it covers the batch in fewer SM-rounds of work (NativeFp4WideRows), else the 128-row one.
-            if (tma && to > 256 && NativeFp4WideTile(type) is { } wide)
+            if (tma && to > 256 && NativeFp4WideTile(type, extra?.ContainsKey("F4_QOUT") == true) is { } wide)
             {
                 int wideOutputs = dual ? wide.Bn / 2 : wide.Bn;
                 variants.Add(Variant(wide, true, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs)));
@@ -347,6 +408,11 @@ internal sealed partial class GraphLowerer
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", yStride), ("F4_BM", tile.Bm), ("F4_BN", tile.Bn), ("F4_WM", tile.Wm), ("F4_WN", tile.Wn),
                 ("F4_STAGES", tile.Stages), ("F4_MINB", tile.MinBlocks), ("F4_GS", HasFp4RowScale(type) ? 1 : 0), ("DUAL", dual ? 1 : 0),
                 ("F4_WP", IsPlanarFp4(type) ? 1 : 0));
+            if (DiagnosticSwitches.NativeFp4MmaAdd)
+            {
+                macros["F4_KADD"] = "1";
+            }
+
             foreach (var (name, value) in extra ?? new Dictionary<string, string>())
             {
                 macros[name] = value;
@@ -373,16 +439,20 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The 256-row tensor-copy tile of the dense FP4 GEMM (#1340, docs/benchmarks/1340.md): 256 token rows (two activation groups, one
-    /// tensor copy) over 128 weight rows of 2 x 4 warps (128 x 32 outputs per warp), three stages of 128 values of K, with a producer
+    /// tensor copy) over 128 weight rows of 4 x 2 warps (64 x 64 outputs per warp: 12 instead of 14 fragment loads per 32 products; the
+    /// FP4 row store (<paramref name="quantizedStore"/>, <c>F4_QOUT</c>: 32 outputs per warp) keeps 2 x 4 warps of 128 x 32; RTX 5090,
+    /// Qwen3-8B shapes, sustained µs at 8,192 / 2,048 rows: dual [4096 → 12288] x 2 1,341 → 1,307 / 357 → 347, [12288 → 4096] 681 → 668 /
+    /// 169 → 165, [4096 → 4096] 239 → 224 / 62.2 → 60.7, [4096 → 6144] 344 → 335 / 94.5 → 93.7; #1553, docs/benchmarks/1553.md), three
+    /// stages of 128 values of K, with a producer
     /// warpgroup (<c>F4_WG</c>: its 128 accumulators per thread need the copy warps' registers); null where <c>SHARPLIGHT_NATIVE_FP4_WIDE=0</c>,
     /// without the producer warpgroup, or where its stages do not fit in shared memory. Per output it copies 3/4 of the 128-row tile's
     /// bytes from L2, and those copies are the GEMM's largest energy cost: RTX PRO 6000 Max-Q (300 W cap), [17408 → 5120] at 2,048 rows,
     /// 130 mJ per launch of which ~55 mJ go to the tensor copies and ~22 mJ to the MMAs (ablations). Sustained there: down 397 → 372 µs,
     /// dual gate / up [5120 → 17408] x 2 with its FP4 rows 855 → 828 µs. The same products in the same order: the same results bit for bit.
     /// </summary>
-    private (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks)? NativeFp4WideTile(DataType type)
+    private (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks)? NativeFp4WideTile(DataType type, bool quantizedStore)
     {
-        (int, int, int, int, int, int) tile = (256, 128, 2, 4, 3, 1);
+        (int, int, int, int, int, int) tile = quantizedStore ? (256, 128, 2, 4, 3, 1) : (256, 128, 4, 2, 3, 1);
         return DiagnosticSwitches.NativeFp4Wide && DiagnosticSwitches.NativeFp4Warpgroup
                && NativeFp4Shared(tile, true, IsPlanarFp4(type)) <= _opt.MaxSharedMemory
             ? tile
@@ -508,9 +578,11 @@ internal sealed partial class GraphLowerer
     {
         var inv = CultureInfo.InvariantCulture;
         long wRow = type.ByteSize(k);
-        // Planar weights (WeightRepack.Nvfp4Planar): the codes of their 128-row groups (128 · wRow bytes apart) like the activations'.
+        // Planar weights (WeightRepack.Nvfp4Planar): the codes of their 128-row groups (DeviceRowsBytes of 128 rows apart: 128 · wRow, for
+        // NVFP4P_GS 128 · (K/2 + K/16 + 4)) like the activations'.
+        long groupBytes = IsPlanarFp4(type) ? WeightRepacker.DeviceRowsBytes(type, k, WeightRepacker.Fp4GroupRows) : 0;
         string Map(int pointer, long bytes, long rows, long box) => IsPlanarFp4(type)
-            ? string.Create(inv, $"{pointer} 3 {k / 2},{WeightRepacker.Fp4GroupRows},{rows / WeightRepacker.Fp4GroupRows} {k / 2},{WeightRepacker.Fp4GroupRows * wRow} 64,{box},1 64")
+            ? string.Create(inv, $"{pointer} 3 {k / 2},{WeightRepacker.Fp4GroupRows},{rows / WeightRepacker.Fp4GroupRows} {k / 2},{groupBytes} 64,{box},1 64")
             : string.Create(inv, $"{pointer} 2 {bytes},{rows} {bytes} 96,{box} 0");
         var maps = new List<string> { Map(1, wRow, weightRows[0], outputs) };
         if (dual)
@@ -658,10 +730,15 @@ internal sealed partial class GraphLowerer
             var shape = NativeFp4MoeTile(bm, isDual, tma);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", HasFp4RowScale(w.Type) ? 1 : 0), ("F4_WP", planar ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
-                ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
+                ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, n) + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
             if (bf16Y)
             {
                 macros["Y_BF16"] = "1";
+            }
+
+            if (DiagnosticSwitches.NativeFp4MmaAdd)
+            {
+                macros["F4_KADD"] = "1";
             }
 
             int columns = isDual ? shape.Bn / 2 : shape.Bn;

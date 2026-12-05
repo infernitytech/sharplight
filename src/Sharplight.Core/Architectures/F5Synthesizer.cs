@@ -122,13 +122,14 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
             throw new ArgumentException("F5-TTS needs the words of the recording to make a voice.", nameof(referenceText));
         }
 
+        using var mono = recording.ConvertTo(SampleRate, 1);
         return Task.FromResult(new VoiceProfile
         {
             Name = name,
             Architecture = VoiceArchitecture,
             ReferenceText = referenceText,
             SampleRate = SampleRate,
-            Tensors = new Dictionary<string, VoiceTensor> { ["reference_audio"] = VoiceTensor.From(recording.ConvertTo(SampleRate, 1).Samples.ToArray()) },
+            Tensors = new Dictionary<string, VoiceTensor> { ["reference_audio"] = VoiceTensor.From(mono.Samples.ToArray()) },
         });
     }
 
@@ -150,7 +151,8 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
             "F5-TTS speaks with the voice of a reference recording: set SpeechSynthesisOptions.Voice = SpeechVoice.FromRecording(recording, text).");
         string referenceText = options.Voice?.RecordingText ?? throw new NotSupportedException("F5-TTS needs the words of the reference recording (the text of SpeechVoice.FromRecording).");
         text = options.NormalizedText(text);
-        var samples = reference.ConvertTo(SampleRate, 1).Samples.ToArray();
+        using var converted = reference.ConvertTo(SampleRate, 1);
+        var samples = converted.Samples.ToArray();
         double energy = 0;
         foreach (float s in samples)
         {
@@ -166,13 +168,13 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
             }
         }
 
-        var mel = _features.Extract(samples);
+        using var mel = _features.Extract(samples);
         var cond = new float[mel.Frames * _melBins];
         for (int t = 0; t < mel.Frames; t++)
         {
             for (int m = 0; m < _melBins; m++)
             {
-                cond[(t * _melBins) + m] = mel.Values[((long)m * mel.Frames) + t];
+                cond[(t * _melBins) + m] = mel.Values[(m * mel.Frames) + t];
             }
         }
 
@@ -345,7 +347,7 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
             }
         }
 
-        return new AudioBuffer(samples, SampleRate);
+        return AudioBuffer.CopyOf(samples, SampleRate, 1, _model.BufferPool);
     }
 
     private void Evaluate(CompiledModel transformer, float[] x, float[] cond, int[] text, float[] mask, int[] positions, float t, float[] output)

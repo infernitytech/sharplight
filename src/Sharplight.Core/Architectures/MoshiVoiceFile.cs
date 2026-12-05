@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Architectures;
 
@@ -55,15 +57,7 @@ internal static class MoshiVoiceFile
 
         var values = new float[count];
         var data = bytes.AsSpan((int)start, (int)(count * size));
-        for (int i = 0; i < count; i++)
-        {
-            values[i] = type switch
-            {
-                "F32" => BinaryPrimitives.ReadSingleLittleEndian(data[(4 * i)..]),
-                "BF16" => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(data[(2 * i)..]) << 16),
-                _ => (float)BinaryPrimitives.ReadHalfLittleEndian(data[(2 * i)..]),
-            };
-        }
+        WeightValues.Decode(type == "F32" ? DataType.F32 : type == "BF16" ? DataType.BF16 : DataType.F16, data, values);
 
         return values;
     }

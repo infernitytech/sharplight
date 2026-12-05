@@ -1,5 +1,6 @@
 using System.Net;
 using Sharplight.Package;
+using Sharplight.Vision;
 
 namespace Sharplight.Hub.Tests;
 
@@ -162,10 +163,89 @@ public sealed class PullerTests : IDisposable
         Assert.Contains(HubClientOptions.TokenVariable, error.Message, StringComparison.Ordinal);
     }
 
-    private ModelPuller CreatePuller(Func<string, string?, string?, string, Action<string>?, ConversionResult>? convert = null, long freeSpace = PlentyOfSpace)
+    [Fact]
+    public async Task PairedPackagesAreStoredBesideThePackageAndDroppedWhenARebuildHasNone()
+    {
+        var puller = CreatePuller(convert: (primary, projector, audio, destination, log) =>
+        {
+            var result = FakeConvert(primary, projector, audio, destination, log);
+            var paired = new Dictionary<string, ConversionResult>();
+            foreach (var role in new[] { AuxiliaryRoles.SpeechGenerator, AuxiliaryRoles.SpeechDecoder })
+            {
+                var path = ModelPackageImporter.PairedPackagePath(destination, role);
+                File.WriteAllText(path, role);
+                paired[role] = result with { PackagePath = path, PackageBytes = role.Length };
+            }
+
+            return result with { PairedPackages = paired };
+        });
+
+        var manifest = (await puller.PullAsync(ModelReference.Parse(RepositoryId), cancellationToken: TestContext.Current.CancellationToken)).Manifest;
+
+        var generator = Path.Combine(manifest.Directory, "model.speech-generator.slm");
+        var decoder = Path.Combine(manifest.Directory, "model.speech-decoder.slm");
+        Assert.Equal(AuxiliaryRoles.SpeechGenerator, File.ReadAllText(generator));
+        Assert.Equal(AuxiliaryRoles.SpeechDecoder, File.ReadAllText(decoder));
+        Assert.Equal(generator, ModelPackageImporter.PairedPackagePath(manifest.PackagePath, AuxiliaryRoles.SpeechGenerator));
+        Assert.Equal(decoder, ModelPackageImporter.PairedPackagePath(manifest.PackagePath, AuxiliaryRoles.SpeechDecoder));
+        Assert.Equal([ModelStore.ManifestFileName, "model.slm", "model.speech-decoder.slm", "model.speech-generator.slm"],
+            Directory.GetFiles(manifest.Directory).Select(Path.GetFileName).Where(name => !name!.StartsWith('.')).Order(StringComparer.Ordinal));
+        var stored = _store.Find("model")!;
+        Assert.Equal(new Dictionary<string, string>
+        {
+            [AuxiliaryRoles.SpeechDecoder] = "model.speech-decoder.slm",
+            [AuxiliaryRoles.SpeechGenerator] = "model.speech-generator.slm",
+        }, stored.PairedPackages);
+        Assert.Equal(new FileInfo(manifest.PackagePath).Length + new FileInfo(generator).Length + new FileInfo(decoder).Length, stored.PackageBytes);
+
+        // A paired package deleted from the store makes the next pull rebuild the model.
+        File.Delete(decoder);
+        var rebuilt = await CreatePuller().PullAsync(ModelReference.Parse(RepositoryId), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(rebuilt.UpToDate);
+        Assert.Empty(rebuilt.Manifest.PairedPackages);
+        Assert.False(File.Exists(generator));
+        Assert.Equal(new FileInfo(rebuilt.Manifest.PackagePath).Length, rebuilt.Manifest.PackageBytes);
+    }
+
+    [Fact]
+    public async Task PulledQwen25OmniKeepsItsVoiceInTheStore()
+    {
+        var tiny = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "hf", "tiny-random-qwen2_5-omni-speech");
+        Assert.SkipUnless(File.Exists(Path.Combine(tiny, "spk_dict.pt")) && File.Exists(Path.Combine(tiny, "model.safetensors")), $"{tiny} not present");
+        var repository = _hub.Add("tiny/Omni");
+        foreach (var file in Directory.GetFiles(tiny))
+        {
+            repository.With(Path.GetFileName(file), File.ReadAllBytes(file));
+        }
+
+        var manifest = (await CreatePuller(convert: null, useConverter: true).PullAsync(ModelReference.Parse("tiny/Omni"),
+            cancellationToken: TestContext.Current.CancellationToken)).Manifest;
+
+        Assert.Contains(manifest.SourceFiles, file => file.Path == "spk_dict.pt");
+        var paired = TestHost.Loader.Importers.FindPairedModels(manifest.PackagePath);
+        Assert.Equal(Path.Combine(manifest.Directory, "model.speech-generator.slm"), paired[AuxiliaryRoles.SpeechGenerator]);
+        Assert.Equal(Path.Combine(manifest.Directory, "model.speech-decoder.slm"), paired[AuxiliaryRoles.SpeechDecoder]);
+        Assert.Equal("qwen25_omni_talker", ModelPackage.Inspect(paired[AuxiliaryRoles.SpeechGenerator]).Definition.Architecture);
+        Assert.Equal("qwen25_omni_token2wav", ModelPackage.Inspect(paired[AuxiliaryRoles.SpeechDecoder]).Definition.Architecture);
+        Assert.Equal(2, manifest.PairedPackages.Count);
+        Assert.Equal(manifest.PairedPackagePaths.Append(manifest.PackagePath).Sum(path => new FileInfo(path).Length), manifest.PackageBytes);
+        Assert.False(Directory.Exists(Path.Combine(manifest.Directory, ModelStore.SourceDirectoryName)));
+        Assert.Empty(Directory.GetFiles(manifest.Directory, "*.pending*"));
+    }
+
+    private ModelPuller CreatePuller(Func<string, string?, string?, string, Action<string>?, ConversionResult>? convert = null, long freeSpace = PlentyOfSpace,
+        bool useConverter = false)
     {
         var options = _hub.Options();
-        return new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Packages)
+        var hub = new HubClient(_http, options);
+        var downloader = new FileDownloader(_http, options);
+        if (useConverter)
+        {
+            return new ModelPuller(hub, downloader, _store, TestHost.Packages) { FreeSpace = _ => freeSpace };
+        }
+
+        return new ModelPuller(hub, downloader, _store, TestHost.Packages)
         {
             FreeSpace = _ => freeSpace,
             Converter = convert ?? FakeConvert,

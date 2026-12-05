@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
+using Sharplight.Audio;
 using Sharplight.Models;
 
 namespace Sharplight.Speech;
@@ -53,7 +55,7 @@ internal sealed partial class FrameSpeechRecognizer
         public long Received { get; private set; }
 
         /// <inheritdoc/>
-        public void Append(float[] samples)
+        public void Append(ReadOnlySpan<float> samples)
         {
             _samples.AddRange(samples);
             Received += samples.Length;
@@ -124,8 +126,8 @@ internal sealed partial class FrameSpeechRecognizer
                 var output = _encoder.Output;
                 int width = _encoder.Width;
                 var network = _owner._transducer!;
-                tokens.AddRange(TransducerDecoding.Continue(network, _owner._settings, output.Slice(leftRows * width, decode * width), _decodedRows, ref _skip,
-                    cancellationToken));
+                TransducerDecoding.Continue(network, _owner._settings, output.Slice(leftRows * width, decode * width), _decodedRows, ref _skip, tokens,
+                    cancellationToken);
                 _decodedRows += decode;
                 tentativeEnd = _decodedRows;
                 if (!last && available > decode)
@@ -133,8 +135,9 @@ internal sealed partial class FrameSpeechRecognizer
                     // The right context's rows, decoded from a copy of the state: they are encoded again (with more context) as the next chunk.
                     var snapshot = network.Snapshot();
                     int skip = _skip;
-                    tentative = TransducerDecoding.Continue(network, _owner._settings, output.Slice((leftRows + decode) * width, (available - decode) * width), _decodedRows,
-                        ref skip, cancellationToken);
+                    tentative = [];
+                    TransducerDecoding.Continue(network, _owner._settings, output.Slice((leftRows + decode) * width, (available - decode) * width), _decodedRows,
+                        ref skip, tentative, cancellationToken);
                     network.Restore(snapshot);
                     tentativeEnd = _decodedRows + available - decode;
                 }
@@ -147,18 +150,30 @@ internal sealed partial class FrameSpeechRecognizer
         }
 
         // The features of samples [start, start + total) (silence past the received ones), normalized over the window, and the encoder over the frames of its
-        // whole rows; returns the encoded rows.
+        // whole rows; returns the encoded rows. The window's samples and the encoder input are rented from ArrayPool<float>.Shared for the step.
         private int Encode(long start, long total, int validRows)
         {
-            var window = new float[total];
-            long from = Math.Max(start, _sampleBase);
-            long to = Math.Min(start + total, Received);
-            if (to > from)
+            AudioFeatures features;
+            float[] window = ArrayPool<float>.Shared.Rent((int)total);
+            try
             {
-                CollectionsMarshal.AsSpan(_samples)[(int)(from - _sampleBase)..(int)(to - _sampleBase)].CopyTo(window.AsSpan((int)(from - start)));
+                var samples = window.AsSpan(0, (int)total);
+                samples.Clear();
+                long from = Math.Max(start, _sampleBase);
+                long to = Math.Min(start + total, Received);
+                if (to > from)
+                {
+                    CollectionsMarshal.AsSpan(_samples)[(int)(from - _sampleBase)..(int)(to - _sampleBase)].CopyTo(samples[(int)(from - start)..]);
+                }
+
+                features = _owner._features.Extract(samples);
+            }
+            finally
+            {
+                ArrayPool<float>.Shared.Return(window);
             }
 
-            var features = _owner._features.Extract(window);
+            using var owned = features;
             int frames = Math.Min(features.Frames, validRows * _owner._settings.RowFrames);
             while (frames > _encoder.MinFrames && _encoder.RowsOf(frames) > validRows)
             {
@@ -171,9 +186,18 @@ internal sealed partial class FrameSpeechRecognizer
             }
 
             int rows = (int)_encoder.RowsOf(frames);
-            var buffer = new float[_encoder.Channels * frames];
-            features.CopyWindow(0, frames, buffer);
-            _encoder.Encode(buffer, frames, Spans(rows));
+            int length = _encoder.Channels * frames;
+            float[] buffer = ArrayPool<float>.Shared.Rent(length);
+            try
+            {
+                features.CopyWindow(0, frames, buffer.AsSpan(0, length));
+                _encoder.Encode(buffer.AsSpan(0, length), frames, Spans(rows));
+            }
+            finally
+            {
+                ArrayPool<float>.Shared.Return(buffer);
+            }
+
             return rows;
         }
 

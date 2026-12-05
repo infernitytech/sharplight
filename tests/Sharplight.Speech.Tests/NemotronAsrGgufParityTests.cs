@@ -154,7 +154,7 @@ public sealed class NemotronAsrGgufParityTests
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         using var encoder = new SpeechEncoder(model, WellKnown.HiddenOutput);
         encoder.SelectLanguage(null);
-        encoder.Encode(features.Values.AsSpan(), features.Frames);
+        encoder.Encode(features.Values, features.Frames);
         rows = encoder.Rows;
         return encoder.Output.ToArray();
     }

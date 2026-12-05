@@ -5,7 +5,7 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// PP-LCNetV3 backbones (the PP-OCRv5 mobile detector and recognizer) over [1, 3, H, W] with every re-parameterizable layer folded at import into one
-/// convolution: <c>{prefix}stem</c> (batch norm folded, no activation), then per block s, layer l a depthwise <c>{prefix}blocks.{s}.{l}.dw</c> and a pointwise
+/// convolution: <c>{prefix}stem</c> (with its batch norm as <c>.norm.scale</c> / <c>.shift</c>, <see cref="ConvNormalization"/>; packages before #1552 store it folded; no activation), then per block s, layer l a depthwise <c>{prefix}blocks.{s}.{l}.dw</c> and a pointwise
 /// <c>{prefix}blocks.{s}.{l}.pw</c> convolution (the k x k, 1 x 1 and identity branches with their batch norms and the learnable affine block summed into one
 /// <c>.weight</c> / <c>.bias</c>), each followed by hard-swish and the activation's learnable affine block (<c>.act_scale</c>, <c>.act_bias</c>, [1]) except a
 /// depthwise layer with the plain stride 2, and an optional squeeze-and-excitation <c>{prefix}blocks.{s}.{l}.se.{0,1}</c> (ReLU, hard-sigmoid) between them.
@@ -88,13 +88,17 @@ internal static class PpLcNetV3Backbone
             ? b.Add(b.Mul(b.Unary("HardSwish", x), scale), b.Weight(name + ".act_bias"))
             : b.Unary("HardSwish", x);
 
-    /// <summary>A convolution with a bias; the padding is half the kernel per axis, the kernel taken from the weight.</summary>
+    /// <summary>
+    /// A convolution with its optional bias and batch normalization (<see cref="ConvNormalization.Normalize"/>); the padding is half the kernel per
+    /// axis, the kernel taken from the weight.
+    /// </summary>
     internal static Value Conv(GraphBuilder b, Value x, string name, (int H, int W) stride, int groups)
     {
         var weight = b.Weight(name + ".weight");
         long padH = weight.Shape[2].Fixed / 2;
         long padW = weight.Shape[3].Fixed / 2;
         var inputs = b.TryWeight(name + ".bias") is { } bias ? new[] { x, weight, bias } : [x, weight];
-        return b.Emit1("Conv", inputs, Attributes.From(("strides", new long[] { stride.H, stride.W }), ("pads", new long[] { padH, padW, padH, padW }), ("groups", (long)groups)));
+        var y = b.Emit1("Conv", inputs, Attributes.From(("strides", new long[] { stride.H, stride.W }), ("pads", new long[] { padH, padW, padH, padW }), ("groups", (long)groups)));
+        return ConvNormalization.Normalize(b, y, name);
     }
 }

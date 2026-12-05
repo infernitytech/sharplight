@@ -36,7 +36,7 @@ public class NarrowIq1Tests
                 GgmlNarrowIq1.Widen(ggmlType, narrow.AsSpan(b * stored, stored), wide.AsSpan(b * GgmlNarrowIq1.WideBlockBytes));
             }
 
-            var actual = GgmlBlockDecoder.Decode(DataType.IQ1_S, wide);
+            var actual = BlockDecoder.Decode(DataType.IQ1_S, wide);
             for (int j = 0; j < expected.Length; j++)
             {
                 float e = expected[j];

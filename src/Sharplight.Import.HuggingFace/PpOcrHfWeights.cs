@@ -3,13 +3,15 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Sharplight.Architectures;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Weight mapping shared by the PP-OCR detector and recognizer: plain renames, batch norms folded into (transposed) convolutions and PP-LCNetV3's
+/// Weight mapping shared by the PP-OCR detector and recognizer: plain renames, (transposed) convolutions with their batch norms as per-channel
+/// scales and shifts the graph optimizer folds (#1552), and PP-LCNetV3's
 /// re-parameterizable layers folded into one convolution each. Every source tensor must be consumed (<see cref="Finish"/>).
 /// </summary>
 internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTensor> tensors, float eps)
@@ -34,7 +36,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     public void Plain(string name, string canonical)
     {
         var info = tensors[name].ToWeightInfo();
-        _collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+        _collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         _consumed.Add(name);
     }
 
@@ -43,14 +45,18 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     {
         var shape = tensors[name].ToWeightInfo().Shape;
         Use(name);
-        _collector.Add(WeightInfo.Derived(canonical, DataType.F32, shape, () => HfTransforms.EncodeF32([.. Decode(name).Select(v => v * factor)])));
+        _collector.Add(WeightInfo.Derived(canonical, DataType.F32, shape, () => WeightValues.ToBytes([.. Decode(name).Select(v => v * factor)])));
     }
 
-    /// <summary>A convolution (<c>{conv}.weight</c>, optional <c>{conv}.bias</c>) with its batch norm folded in, as <c>{canonical}.weight</c> / <c>.bias</c>.</summary>
+    /// <summary>
+    /// A convolution (<c>{conv}.weight</c>, optional <c>{conv}.bias</c>) with its batch norm, as <c>{canonical}.weight</c> / <c>.bias</c> and the
+    /// normalization <c>{canonical}.norm.scale</c> / <c>.shift</c> (<see cref="HfConvBatchNorm"/>; the graph optimizer folds it, #1552).
+    /// </summary>
     /// <remarks>A 1-D convolution's weight [out, in, k] is stored as a 2-D one, [out, in, 1, k], when <paramref name="asConv2d"/> is set.</remarks>
-    public void FoldConv(string conv, string norm, string canonical, bool reverseInputChannels = false, bool asConv2d = false)
+    public void ConvNorm(string conv, string norm, string canonical, bool reverseInputChannels = false, bool asConv2d = false)
     {
-        var shape = tensors[conv + ".weight"].ToWeightInfo().Shape;
+        var info = tensors[conv + ".weight"].ToWeightInfo();
+        var shape = info.Shape;
         if (asConv2d && shape.Rank == 3)
         {
             shape = new Shape(shape[0].Fixed, shape[1].Fixed, 1, shape[2].Fixed);
@@ -58,60 +64,49 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
 
         Use(conv + ".weight", conv + ".bias");
         UseNorm(norm);
-        Add(canonical, shape, shape[0].Fixed, () =>
-        {
-            var w = Decode(conv + ".weight");
-            var (scale, shift) = Norm(norm);
-            var b = TryDecode(conv + ".bias");
-            int outputs = (int)shape[0].Fixed;
-            int inputs = (int)shape[1].Fixed;
-            int kernel = w.Length / outputs / inputs;
-            var weight = new float[w.Length];
-            for (int o = 0; o < outputs; o++)
-            {
-                for (int i = 0; i < inputs; i++)
-                {
-                    int from = reverseInputChannels ? inputs - 1 - i : i;
-                    for (int k = 0; k < kernel; k++)
-                    {
-                        weight[((o * inputs) + i) * kernel + k] = w[((o * inputs) + from) * kernel + k] * scale[o];
-                    }
-                }
-            }
-
-            return (weight, [.. shift.Select((s, o) => s + (b is null ? 0 : b[o] * scale[o]))]);
-        });
+        var weight = reverseInputChannels ? WeightInfo.Derived(info.Name, DataType.F32, shape, () => WeightValues.ToBytes(ReverseInputChannels(Decode(conv + ".weight"), shape))) : info.As(info.Name, shape);
+        HfConvBatchNorm.Add(_collector, canonical, weight, tensors.TryGetValue(conv + ".bias", out var bias) ? bias.ToWeightInfo() : null,
+            parameter => tensors[norm + "." + parameter].ToWeightInfo(), eps);
     }
 
-    /// <summary>A transposed convolution (weight [in, out, kh, kw] and bias) with its batch norm folded in per output channel.</summary>
-    public void FoldTransposed(string conv, string norm, string canonical)
+    /// <summary>
+    /// A transposed convolution (weight [in, out, kh, kw], optional bias) with its batch norm per output channel, as <c>{canonical}.weight</c> /
+    /// <c>.bias</c> and <c>{canonical}.norm.scale</c> / <c>.shift</c> [out, 1, 1] (folded by the graph optimizer, #1552).
+    /// </summary>
+    public void TransposedNorm(string conv, string norm, string canonical)
     {
-        var shape = tensors[conv + ".weight"].ToWeightInfo().Shape;
+        var info = tensors[conv + ".weight"].ToWeightInfo();
         Use(conv + ".weight", conv + ".bias");
         UseNorm(norm);
-        Add(canonical, shape, shape[1].Fixed, () =>
+        _collector.Add(WeightValues.ToF32(info, canonical + ".weight"));
+        if (tensors.TryGetValue(conv + ".bias", out var bias))
         {
-            var w = Decode(conv + ".weight");
-            var (scale, shift) = Norm(norm);
-            var b = TryDecode(conv + ".bias");
-            int inputs = (int)shape[0].Fixed;
-            int outputs = (int)shape[1].Fixed;
-            int kernel = w.Length / outputs / inputs;
-            var weight = new float[w.Length];
+            _collector.Add(WeightValues.ToF32(bias.ToWeightInfo(), canonical + ".bias"));
+        }
+
+        WeightInfo T(string parameter) => tensors[norm + "." + parameter].ToWeightInfo();
+        var (scale, shift) = BatchNormValues.Weights(T("weight"), T("bias"), T("running_mean"), T("running_var"), eps, canonical + ConvNormalization.Suffix,
+            new Shape(info.Shape[1].Fixed, 1, 1));
+        _collector.Add(scale);
+        _collector.Add(shift);
+    }
+
+    // A convolution weight [out, in, ...] with its input channels in reverse order (BGR models fed RGB images).
+    private static float[] ReverseInputChannels(float[] w, Shape shape)
+    {
+        int outputs = (int)shape[0].Fixed;
+        int inputs = (int)shape[1].Fixed;
+        int kernel = w.Length / outputs / inputs;
+        var weight = new float[w.Length];
+        for (int o = 0; o < outputs; o++)
+        {
             for (int i = 0; i < inputs; i++)
             {
-                for (int o = 0; o < outputs; o++)
-                {
-                    for (int k = 0; k < kernel; k++)
-                    {
-                        int at = ((i * outputs) + o) * kernel + k;
-                        weight[at] = w[at] * scale[o];
-                    }
-                }
+                Array.Copy(w, ((o * inputs) + inputs - 1 - i) * kernel, weight, ((o * inputs) + i) * kernel, kernel);
             }
+        }
 
-            return (weight, [.. shift.Select((s, o) => s + (b is null ? 0 : b[o] * scale[o]))]);
-        });
+        return weight;
     }
 
     /// <summary>
@@ -125,7 +120,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
             return;
         }
 
-        FoldConv(source + "convolution.convolution", source + "convolution.normalization", target + "stem", reverseStemChannels);
+        ConvNorm(source + "convolution.convolution", source + "convolution.normalization", target + "stem", reverseStemChannels);
         foreach (var name in tensors.Keys.ToList())
         {
             if (Regex.Match(name, "^" + Regex.Escape(source) + @"blocks\.(\d+)\.layers\.(\d+)\.(depthwise|pointwise)_convolution\.lab\.scale$") is { Success: true } rep)
@@ -153,7 +148,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
             {
                 string part = stem.Groups[1].Value;
                 string conv = name[..^".weight".Length];
-                FoldConv(conv, conv[..^".convolution".Length] + ".normalization", target + "stem." + part, reverseStemChannels && part is "stem1" or "conv1");
+                ConvNorm(conv, conv[..^".convolution".Length] + ".normalization", target + "stem." + part, reverseStemChannels && part is "stem1" or "conv1");
             }
             else if (Regex.Match(name, "^" + Regex.Escape(source) + @"blocks\.(\d+)\.blocks\.(\d+)\.(.+)$") is { Success: true } layer)
             {
@@ -167,13 +162,13 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
                         Plain(path + "token_conv.bias", canonical + "dw.bias");
                         break;
                     case "token_conv.convolution.weight":
-                        FoldConv(path + "token_conv.convolution", path + "token_conv.normalization", canonical + "dw");
+                        ConvNorm(path + "token_conv.convolution", path + "token_conv.normalization", canonical + "dw");
                         break;
                     case "channel_conv1.convolution.weight":
-                        FoldConv(path + "channel_conv1.convolution", path + "channel_conv1.normalization", canonical + "pw1");
+                        ConvNorm(path + "channel_conv1.convolution", path + "channel_conv1.normalization", canonical + "pw1");
                         break;
                     case "channel_conv2.convolution.weight":
-                        FoldConv(path + "channel_conv2.convolution", path + "channel_conv2.normalization", canonical + "pw2");
+                        ConvNorm(path + "channel_conv2.convolution", path + "channel_conv2.normalization", canonical + "pw2");
                         break;
                     case var se when Regex.Match(se, @"^token_squeeze_excitation\.convolutions\.(\d+)\.(weight|bias)$") is { Success: true } m:
                         Plain(name, $"{canonical}se.{(m.Groups[1].Value == "0" ? 0 : 1)}.{m.Groups[2].Value}");
@@ -185,7 +180,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
 
     /// <summary>
     /// A transformers HGNetV2 backbone under <c>model.backbone.</c> (<c>embedder.stem*</c>, <c>encoder.stages.{s}</c>) as <see cref="HgNetV2Backbone"/> reads it,
-    /// every convolution with its batch norm folded; the first stem convolution's input channels reversed when <paramref name="reverseStemChannels"/>.
+    /// every convolution with its batch norm; the first stem convolution's input channels reversed when <paramref name="reverseStemChannels"/>.
     /// </summary>
     public void HgNet(string target, bool reverseStemChannels)
     {
@@ -197,7 +192,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
             }
 
             string conv = name[..^".weight".Length];
-            FoldConv(conv, conv[..^".convolution".Length] + ".normalization", target + canonical, reverseStemChannels && canonical == "stem.stem1");
+            ConvNorm(conv, conv[..^".convolution".Length] + ".normalization", target + canonical, reverseStemChannels && canonical == "stem.stem1");
         }
     }
 
@@ -383,8 +378,8 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     private void Add(string canonical, Shape shape, long outputs, Func<(float[] Weight, float[] Bias)> fold)
     {
         var folded = new Lazy<(float[] Weight, float[] Bias)>(fold);
-        _collector.Add(WeightInfo.Derived(canonical + ".weight", DataType.F32, shape, () => HfTransforms.EncodeF32(folded.Value.Weight)));
-        _collector.Add(WeightInfo.Derived(canonical + ".bias", DataType.F32, new Shape(outputs), () => HfTransforms.EncodeF32(folded.Value.Bias)));
+        _collector.Add(WeightInfo.Derived(canonical + ".weight", DataType.F32, shape, () => WeightValues.ToBytes(folded.Value.Weight)));
+        _collector.Add(WeightInfo.Derived(canonical + ".bias", DataType.F32, new Shape(outputs), () => WeightValues.ToBytes(folded.Value.Bias)));
     }
 
     private void Use(params string[] names) => _consumed.UnionWith(names);
@@ -393,16 +388,9 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
 
     // A batch norm as scale γ / √(σ² + ε) and shift β − μ · scale.
     private (float[] Scale, float[] Shift) Norm(string norm)
-    {
-        var gamma = Decode(norm + ".weight");
-        var beta = Decode(norm + ".bias");
-        var mean = Decode(norm + ".running_mean");
-        var variance = Decode(norm + ".running_var");
-        var scale = gamma.Select((g, i) => g / MathF.Sqrt(variance[i] + eps)).ToArray();
-        return (scale, [.. beta.Select((b, i) => b - (mean[i] * scale[i]))]);
-    }
+        => BatchNormValues.ScaleShift(Decode(norm + ".weight"), Decode(norm + ".bias"), Decode(norm + ".running_mean"), Decode(norm + ".running_var"), eps);
 
-    private float[] Decode(string name) => HfTransforms.DecodeF32(tensors[name].ToWeightInfo());
+    private float[] Decode(string name) => WeightValues.ReadFloats(tensors[name].ToWeightInfo());
 
     private float[]? TryDecode(string name) => tensors.ContainsKey(name) ? Decode(name) : null;
 

@@ -31,7 +31,7 @@ public class PipelineTests
     private static float[] Encode(ModelDefinition def, DeviceSlot slot, RgbImage image)
     {
         using var enc = VisionEncoder.Create(def, [slot], limits: new ImageTokenLimits(null, 64));
-        return enc.Encode(image);
+        return enc.EncodeToArray(image);
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public class PipelineTests
     {
         var def = Tiny.Build(true, false);
         var tokens = new[] { 3, 17, 5, 9, 21 };
-        var table = def.Weights["token_embedding.weight"].ReadAll();
+        var table = def.Weights["token_embedding.weight"].ReadArray();
         var emb = new float[tokens.Length * Tiny.Hidden];
         for (int t = 0; t < tokens.Length; t++)
         {

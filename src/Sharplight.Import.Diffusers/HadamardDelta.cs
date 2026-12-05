@@ -42,7 +42,7 @@ internal sealed class HadamardDelta(WeightInfo w1a, WeightInfo w1b, WeightInfo w
     {
         long rank = b.Shape[0].Fixed;
         return core is null
-            ? Multiply(DiffusionLoraPatch.Decode(a), DiffusionLoraPatch.Decode(b), Rows, rank, Columns)
-            : Tucker(DiffusionLoraPatch.Decode(core), DiffusionLoraPatch.Decode(b), DiffusionLoraPatch.Decode(a), rank, Rows, b.Shape[1].Fixed, Kernel(core));
+            ? Multiply(WeightValues.ReadFloats(a), WeightValues.ReadFloats(b), Rows, rank, Columns)
+            : Tucker(WeightValues.ReadFloats(core), WeightValues.ReadFloats(b), WeightValues.ReadFloats(a), rank, Rows, b.Shape[1].Fixed, Kernel(core));
     }
 }

@@ -18,7 +18,7 @@ namespace Sharplight.Architectures;
 /// (comma-separated per stage), <c>mlp_ratio</c> (per stage list), <c>decoder_hidden_size</c>, <c>norm_eps</c>, <c>mlp.activation</c>; canonical keys
 /// <see cref="CanonicalKeys.ClassifierLabels"/> and <see cref="CanonicalKeys.ImageProcessor"/>. Weights: <c>stages.{i}.embed</c> (convolution), <c>stages.{i}.embed_norm</c>,
 /// <c>stages.{i}.blocks.{j}.{norm1, attn.q, attn.k, attn.v, attn.o, attn.sr (convolution, absent when the ratio is 1), attn.sr_norm, norm2, mlp.up, mlp.dw (depthwise convolution),
-/// mlp.down}</c>, <c>stages.{i}.norm</c>, <c>decode.proj.{i}</c>, <c>decode.fuse</c> (convolution with the batch norm folded in), <c>decode.classifier</c> (convolution).
+/// mlp.down}</c>, <c>stages.{i}.norm</c>, <c>decode.proj.{i}</c>, <c>decode.fuse</c> (convolution with its batch norm, <see cref="ConvNormalization"/>), <c>decode.classifier</c> (convolution).
 /// </remarks>
 internal sealed class SegformerAdapter : IModelAdapter
 {
@@ -95,21 +95,21 @@ internal sealed class SegformerAdapter : IModelAdapter
             map = Conv(b, map, $"stages.{s}.embed", strides[s], pad, 1);
             h = (h + 2 * pad - patches[s]) / strides[s] + 1;
             w = (w + 2 * pad - patches[s]) / strides[s] + 1;
-            var x = TowerBlocks.LayerNorm(b, ToRows(b, map, c, h * w), $"stages.{s}.embed_norm", eps);
+            var x = b.LayerNormModule(ToRows(b, map, c, h * w), $"stages.{s}.embed_norm", eps);
             for (int j = 0; j < depths[s]; j++)
             {
                 using var block = b.Group($"stages.{s}.blocks.{j}");
                 string p = $"stages.{s}.blocks.{j}.";
-                var normed = TowerBlocks.LayerNorm(b, x, p + "norm1", eps);
+                var normed = b.LayerNormModule(x, p + "norm1", eps);
                 x = b.Add(x, Attention(b, normed, p + "attn.", c, heads[s], reductions[s], h, w, eps));
-                var m = TowerBlocks.LayerNorm(b, x, p + "norm2", eps);
+                var m = b.LayerNormModule(x, p + "norm2", eps);
                 int inner = c * mlpRatios[s];
                 var up = ToMap(b, b.Linear(m, p + "mlp.up.weight", p + "mlp.up.bias"), inner, h, w);
                 var dw = Conv(b, up, p + "mlp.dw", 1, 1, inner);
                 x = b.Add(x, b.Linear(TowerBlocks.Activation(b, ToRows(b, dw, inner, h * w), activation), p + "mlp.down.weight", p + "mlp.down.bias"));
             }
 
-            x = TowerBlocks.LayerNorm(b, x, $"stages.{s}.norm", eps);
+            x = b.LayerNormModule(x, $"stages.{s}.norm", eps);
             rowsPerStage[s] = x;
             sizes[s] = (h, w);
             map = ToMap(b, x, c, h, w);
@@ -148,7 +148,7 @@ internal sealed class SegformerAdapter : IModelAdapter
         {
             var reduced = Conv(b, ToMap(b, x, c, h, w), p + "sr", reduction, 0, 1);
             kvRows = (h / reduction) * (w / reduction);
-            kv = TowerBlocks.LayerNorm(b, ToRows(b, reduced, c, kvRows), p + "sr_norm", eps);
+            kv = b.LayerNormModule(ToRows(b, reduced, c, kvRows), p + "sr_norm", eps);
         }
 
         var q = b.Reshape(b.Linear(x, p + "q.weight", p + "q.bias"), rows, heads, hd);
@@ -166,7 +166,6 @@ internal sealed class SegformerAdapter : IModelAdapter
 
     private static Value Conv(GraphBuilder b, Value x, string name, int stride, int pad, int groups)
     {
-        var inputs = b.HasWeight(name + ".bias") ? new[] { x, b.Weight(name + ".weight"), b.Weight(name + ".bias") } : [x, b.Weight(name + ".weight")];
-        return b.Emit1("Conv", inputs, Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
+        return ConvNormalization.Conv(b, x, name, Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
     }
 }

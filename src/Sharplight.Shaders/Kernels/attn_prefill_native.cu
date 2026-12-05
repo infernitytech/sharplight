@@ -50,7 +50,19 @@
 // HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED, PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, FN_WARPS (4 or 8), FN_MR (16-row fragments per
 // warp, default 1; the lowering takes 2 at head size 64, where deep contexts gain 7-12 %, and 1 at 128, where 2 spills), FN_STAGES
 // (2 or 3, default 2), FN_BC (keys per tile, 16, 32 or 64; default 64 up to head size 128, 32 up to 256, else 16), FN_TAIL and
-// FN_SLOTS (the tail split of single-sequence passes, see fn_tail_makespan; p.part holds the pieces' partials, p.arrivals their counters).
+// FN_SLOTS (the tail split of single-sequence passes, see fn_tail_makespan; p.part holds the pieces' partials, p.arrivals their counters),
+// FN_PV16 (#1548; 0: P · V summed in f32; n: in f16 chunks of n 16-key steps added to the f32 accumulators, for GPUs whose
+// f32-accumulating MMAs run at half the f16-accumulating rate).
+// FN_Q16 (#1571): p.q holds f16 words, element e of the query tensor (its QS0 / QS1 element strides) as the 16-bit word e of its bytes,
+// already Q · SCALE rounded to nearest (rope_qkv's Q_F16 stores them so): the fragments load them as they are, the bits fn_pack(q * FN_SCALE)
+// would give.
+// FN_F4OUT (#1276; compute capability 12.x, family-specific PTX for the E2M1 conversion: the lowering defines SL_FAMILY_ARCH): instead of f32 rows, p.o receives the FP4 activation rows of
+// the o projection (the layout of quantize_fp4.cu with K = HQ * DV values per row: groups of 128 rows of K / 2 code bytes, the scale plane,
+// the f32 global scales) and p.ys the f32 scales of their 16-value groups (K / 16 per row, dense). A 16-value group is output fragments
+// 2m, 2m + 1 of a warp's rows: the lane holds its values 2 c4, 2 c4 + 1 and 2 c4 + 8, 2 c4 + 9, i.e. the group's code bytes 2 c4 and
+// 2 c4 + 1, as gemm_fp4_native.cu's F4_QOUT. The row's maximum spans all heads, so each group is coded against its own exact scale,
+// amax / 6 or amax / 4 (the smaller squared error; ties keep amax / 6), in F4_QOUT's arithmetic and in phases over all the lane's rows
+// (maxima, quad shuffles, codes and errors, quad shuffles, stores); fp4_rescale.cu then sets the global scales and the E4M3 scale plane.
 // Dynamic shared memory: FN_STAGES stages of FN_BC key and value rows, then (FN_DS = 2) the score exchange of FN_XCH floats.
 // Grid: x = HQ, y = query tiles: without MULTI_SEQ those of the T rows (FN_TAIL: plus ceil(tiles / 2) rows for pieces); with MULTI_SEQ
 // ceil(T / FN_BR) + runs, a bound on the tiles of all runs together, which the blocks enumerate run by run (the run count is grid y minus
@@ -100,6 +112,18 @@
 #ifndef FN_TAIL
 #define FN_TAIL 0
 #endif
+#ifndef FN_PV16
+#define FN_PV16 0
+#endif
+#ifndef FN_Q16
+#define FN_Q16 0
+#endif
+#ifndef FN_F4OUT
+#define FN_F4OUT 0
+#endif
+#if FN_F4OUT && !defined(SL_FAMILY_ARCH)
+#error "attn_prefill_native: FN_F4OUT needs the family-specific architecture (the lowering defines SL_FAMILY_ARCH)"
+#endif
 #define FN_THREADS (FN_WARPS * 32)
 #define FN_DS ((D > 256 || DV > 256) ? 2 : 1)   // warps sharing a row group (head dimensions split between them)
 #define FN_WR (FN_MR * 16)          // query rows per warp
@@ -113,6 +137,7 @@
 #endif
 #define FN_NB (FN_BC / 8)           // 8-key score fragments of a tile
 #define FN_KK (FN_BC / 16)          // 16-key K steps of P · V
+#define FN_PVC (FN_PV16 < FN_KK ? FN_PV16 : FN_KK)   // FN_PV16: 16-key steps per f16 chunk of P · V
 #define FN_KCH (D / 8)              // 16-byte chunks per key row
 #define FN_VCH (DV / 8)
 #define FN_KT (FN_BC * D)           // halves of a K tile
@@ -188,6 +213,9 @@ struct FnParams
     const int* look;   // [T] rows of the pass each query row also sees after its own (see LOOKAHEAD)
 #endif
     fn_u32* arrivals;
+#if FN_F4OUT
+    float* ys;   // the FP4 rows' f32 group scales (K / 16 per row), for fp4_rescale.cu
+#endif
     fn_u32 T;
     fn_u32 row0;
 };
@@ -210,6 +238,29 @@ __device__ __forceinline__ fn_u32 fn_look_back(const int* look, fn_u32 t)
         }
     }
     return t - lo;
+}
+#endif
+
+#if FN_F4OUT
+// Bytes between the groups of 128 FP4 rows of the output (rows of HQ * DV values; quantize_fp4.cu's layout).
+#define FN_QK (HQ * DV)
+#define FN_QGB ((fn_u64)128 * (FN_QK / 2 + FN_QK / 16 + 4))
+
+// The byte of two E2M1 codes (round to nearest even, saturating): lo in the low nibble, hi in the high one.
+__device__ __forceinline__ fn_u32 fn_e2m1x2(float lo, float hi)
+{
+    unsigned short r;
+    asm("{\n.reg .b8 t;\ncvt.rn.satfinite.e2m1x2.f32 t, %1, %2;\ncvt.u16.u8 %0, t;\n}" : "=h"(r) : "f"(hi), "f"(lo));
+    return r;
+}
+
+// The values of the two E2M1 codes of byte c (low nibble first; cvt.rn.f16x2.e2m1x2: exact in f16).
+__device__ __forceinline__ float2 fn_e2m1x2_value(fn_u32 c)
+{
+    float lo, hi;
+    asm("{\n.reg .b8 t;\n.reg .b32 h;\n.reg .b16 l, u;\ncvt.u8.u32 t, %2;\ncvt.rn.f16x2.e2m1x2 h, t;\nmov.b32 {l, u}, h;\n"
+        "cvt.f32.f16 %0, l;\ncvt.f32.f16 %1, u;\n}" : "=f"(lo), "=f"(hi) : "r"(c));
+    return make_float2(lo, hi);
 }
 #endif
 
@@ -240,6 +291,23 @@ __device__ __forceinline__ void fn_mma(float* c, const fn_u32* a, fn_u32 b0, fn_
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
+
+#if FN_PV16
+// f16-accumulating MMA (c: two f16x2, rows g and g + 8): twice the f32-accumulating rate on GeForce cards (half_rate_f32_accumulation).
+__device__ __forceinline__ void fn_mma16(fn_u32* c, const fn_u32* a, fn_u32 b0, fn_u32 b1)
+{
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3,%4,%5}, {%6,%7}, {%0,%1};\n"
+                 : "+r"(c[0]), "+r"(c[1])
+                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+}
+
+// An f16x2 as two floats (lo: the low half).
+__device__ __forceinline__ void fn_unpack(fn_u32 x, float& lo, float& hi)
+{
+    asm("cvt.f32.f16 %0, %1;\n" : "=f"(lo) : "h"((unsigned short)(x & 0xFFFFu)));
+    asm("cvt.f32.f16 %0, %1;\n" : "=f"(hi) : "h"((unsigned short)(x >> 16)));
+}
+#endif
 
 // Two floats as f16x2 (lo in the low half), round to nearest.
 __device__ __forceinline__ fn_u32 fn_pack(float lo, float hi)
@@ -647,7 +715,12 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #pragma unroll
         for (fn_u32 r = 0; r < FN_WR; r += 8)
         {
-            const float* q = p.q + (fn_u64)min(t + r, qT - 1) * QS0 + (fn_u64)h * QS1 + (lane & 3) * (D / 4);
+            const fn_u64 qe = (fn_u64)min(t + r, qT - 1) * QS0 + (fn_u64)h * QS1 + (lane & 3) * (D / 4);
+#if FN_Q16
+            const void* q = (const unsigned short*)p.q + qe;
+#else
+            const void* q = p.q + qe;
+#endif
             asm volatile("prefetch.global.L1 [%0];\n" :: "l"(q));
         }
     }
@@ -785,8 +858,15 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     for (fn_u32 mr = 0; mr < FN_MR; mr++)
     {
         const fn_u32 ta = tw0 + mr * 16 + g, tb = ta + 8;
-        const float* qra = p.q + (fn_u64)(qRow0 + min(ta, qT - 1)) * QS0 + (fn_u64)h * QS1;
-        const float* qrb = p.q + (fn_u64)(qRow0 + min(tb, qT - 1)) * QS0 + (fn_u64)h * QS1;
+        const fn_u64 qea = (fn_u64)(qRow0 + min(ta, qT - 1)) * QS0 + (fn_u64)h * QS1;
+        const fn_u64 qeb = (fn_u64)(qRow0 + min(tb, qT - 1)) * QS0 + (fn_u64)h * QS1;
+#if FN_Q16
+        const unsigned short* qha = (const unsigned short*)p.q + qea;
+        const unsigned short* qhb = (const unsigned short*)p.q + qeb;
+#else
+        const float* qra = p.q + qea;
+        const float* qrb = p.q + qeb;
+#endif
 #pragma unroll
         for (fn_u32 kc = 0; kc < FN_ND; kc++)
         {
@@ -799,12 +879,20 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             fn_u32 d = part * (D / FN_DS) + kc * 16 + 2 * c4;
             const fn_u32 hi = 8;
 #endif
+#if FN_Q16
+            // Two f16 words of consecutive elements: the f16x2 fn_pack builds (lo = the first element).
+            qa[mr][kc][0] = *(const fn_u32*)(qha + d);
+            qa[mr][kc][1] = *(const fn_u32*)(qhb + d);
+            qa[mr][kc][2] = *(const fn_u32*)(qha + d + hi);
+            qa[mr][kc][3] = *(const fn_u32*)(qhb + d + hi);
+#else
             float2 a0 = *(const float2*)(qra + d), a1 = *(const float2*)(qrb + d);
             float2 a2 = *(const float2*)(qra + d + hi), a3 = *(const float2*)(qrb + d + hi);
             qa[mr][kc][0] = fn_pack(a0.x * FN_SCALE, a0.y * FN_SCALE);
             qa[mr][kc][1] = fn_pack(a1.x * FN_SCALE, a1.y * FN_SCALE);
             qa[mr][kc][2] = fn_pack(a2.x * FN_SCALE, a2.y * FN_SCALE);
             qa[mr][kc][3] = fn_pack(a3.x * FN_SCALE, a3.y * FN_SCALE);
+#endif
         }
     }
 
@@ -1135,6 +1223,53 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
         }
 
         // O += P · V: ldmatrix.x4.trans matrices m = lane / 8: keys kk * 16 + (m % 2) * 8 + lane % 8, chunk dn * 2 + m / 2.
+#if FN_PV16
+        // FN_PV16: each output fragment sums FN_PV16 consecutive 16-key steps in an f16 accumulator (zeroed per chunk), then adds the
+        // chunk to its f32 accumulators.
+#pragma unroll
+        for (fn_u32 dn = 0; dn < DV / FN_DS / 16; dn++)
+        {
+            const fn_u32 ch = part * (DV / FN_DS / 8) + dn * 2 + (lane >> 4);
+#pragma unroll
+            for (fn_u32 k0 = 0; k0 < FN_KK; k0 += FN_PVC)
+            {
+                fn_u32 hc[FN_MR][2][2];
+#pragma unroll
+                for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                {
+                    hc[mr][0][0] = hc[mr][0][1] = hc[mr][1][0] = hc[mr][1][1] = 0u;
+                }
+#pragma unroll
+                for (fn_u32 kk = k0; kk < k0 + FN_PVC; kk++)
+                {
+                    const fn_u32 r = kk * 16 + (((lane >> 3) & 1) << 3) + (lane & 7);
+                    fn_u32 b0, b1, b2, b3;
+                    fn_ldsm4t(vbase + (r * DV + ((ch ^ (r & 7)) * 8)) * 2, b0, b1, b2, b3);
+#pragma unroll
+                    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                    {
+                        fn_mma16(hc[mr][0], pf[mr][kk], b0, b1);
+                        fn_mma16(hc[mr][1], pf[mr][kk], b2, b3);
+                    }
+                }
+#pragma unroll
+                for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                {
+#pragma unroll
+                    for (fn_u32 e = 0; e < 2; e++)
+                    {
+                        float x0, x1, y0, y1;
+                        fn_unpack(hc[mr][e][0], x0, x1);
+                        fn_unpack(hc[mr][e][1], y0, y1);
+                        o[mr][2 * dn + e][0] += x0;
+                        o[mr][2 * dn + e][1] += x1;
+                        o[mr][2 * dn + e][2] += y0;
+                        o[mr][2 * dn + e][3] += y1;
+                    }
+                }
+            }
+        }
+#else
 #pragma unroll
         for (fn_u32 kk = 0; kk < FN_KK; kk++)
         {
@@ -1153,6 +1288,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
                 }
             }
         }
+#endif
         stage = (stage + 1) % FN_STAGES;
 #if FN_F8REG
         vbuf ^= 1;
@@ -1241,6 +1377,181 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     }
 #endif
 
+#if FN_F4OUT
+    // The FP4 rows (see FN_F4OUT): normalize the accumulators in place, then in phases over the lane's FN_MR x 2 rows and their FN_NO / 2
+    // groups each: the quads' group maxima, both candidates' codes and errors, the quads' choices, the stores. Rows past the pass take part
+    // in the shuffles but store nothing.
+#pragma unroll
+    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+    {
+        float lA = l[mr][0], lB = l[mr][1];
+        lA += __shfl_xor_sync(0xffffffffu, lA, 1);
+        lA += __shfl_xor_sync(0xffffffffu, lA, 2);
+        lB += __shfl_xor_sync(0xffffffffu, lB, 1);
+        lB += __shfl_xor_sync(0xffffffffu, lB, 2);
+        float fA = 1.0f, fB = 1.0f;
+#if HAS_SINKS
+        {
+            const float sk = p.sinks[h], mA = m[mr][0], mB = m[mr][1];
+            const float xA = fmaxf(mA, sk), xB = fmaxf(mB, sk);
+            fA = __expf(mA - xA);
+            fB = __expf(mB - xB);
+            lA = lA * fA + __expf(sk - xA);
+            lB = lB * fB + __expf(sk - xB);
+        }
+#endif
+        fA = lA > 0.0f ? fA / lA : 0.0f;
+        fB = lB > 0.0f ? fB / lB : 0.0f;
+#pragma unroll
+        for (fn_u32 i = 0; i < FN_NO; i++)
+        {
+            o[mr][i][0] *= fA;
+            o[mr][i][1] *= fA;
+            o[mr][i][2] *= fB;
+            o[mr][i][3] *= fB;
+        }
+    }
+
+    // Item q = (mr, row half e, group m): values a0, a1 = o[mr][2m][2e], [2e + 1] and b0, b1 = o[mr][2m + 1][2e], [2e + 1].
+    constexpr int FN_QG = FN_NO / 2, FN_QI = FN_MR * 2 * FN_QG;
+    float qm[FN_QI], qd[FN_QI];
+    fn_u32 qc[FN_QI];
+#pragma unroll
+    for (int q = 0; q < FN_QI; q++)
+    {
+        const int mr = q / (2 * FN_QG), e = (q / FN_QG) % 2, mg = q % FN_QG;
+        const float a0 = o[mr][2 * mg][2 * e], a1 = o[mr][2 * mg][2 * e + 1], b0 = o[mr][2 * mg + 1][2 * e], b1 = o[mr][2 * mg + 1][2 * e + 1];
+        qm[q] = fmaxf(fmaxf(fabsf(a0), fabsf(a1)), fmaxf(fabsf(b0), fabsf(b1)));
+    }
+#pragma unroll
+    for (int x = 1; x <= 2; x <<= 1)
+    {
+#pragma unroll
+        for (int q = 0; q < FN_QI; q++)
+        {
+            qm[q] = fmaxf(qm[q], __shfl_xor_sync(0xffffffffu, qm[q], x));
+        }
+    }
+    // Both candidates in one pass (gemm_fp4_native.cu's F4_QOUT): the values in units of amax / 6 and amax / 4, their codes and squared
+    // errors in those units (s6, s4); amax / 4 has the smaller error when 9 s4 < 4 s6, so the quad sums 4 s6 - 9 s4 and takes amax / 4 when
+    // it is positive. qc: the amax / 6 codes in the low 16 bits, the amax / 4 codes in the high 16.
+#pragma unroll
+    for (int q = 0; q < FN_QI; q++)
+    {
+        const int mr = q / (2 * FN_QG), e = (q / FN_QG) % 2, mg = q % FN_QG;
+        const float a0 = o[mr][2 * mg][2 * e], a1 = o[mr][2 * mg][2 * e + 1], b0 = o[mr][2 * mg + 1][2 * e], b1 = o[mr][2 * mg + 1][2 * e + 1];
+        const float ra = qm[q] > 0.0f ? 1.0f / qm[q] : 0.0f;
+        const float i6 = ra * 6.0f, i4 = ra * 4.0f;
+        const fn_u32 p0 = fn_e2m1x2(a0 * i6, b0 * i6), p1 = fn_e2m1x2(a1 * i6, b1 * i6);
+        const fn_u32 q0 = fn_e2m1x2(a0 * i4, b0 * i4), q1 = fn_e2m1x2(a1 * i4, b1 * i4);
+        const float2 v0 = fn_e2m1x2_value(p0), v1 = fn_e2m1x2_value(p1), u0 = fn_e2m1x2_value(q0), u1 = fn_e2m1x2_value(q1);
+        const float d0 = fmaf(a0, i6, -v0.x), d1 = fmaf(b0, i6, -v0.y), d2 = fmaf(a1, i6, -v1.x), d3 = fmaf(b1, i6, -v1.y);
+        const float e0 = fmaf(a0, i4, -u0.x), e1 = fmaf(b0, i4, -u0.y), e2 = fmaf(a1, i4, -u1.x), e3 = fmaf(b1, i4, -u1.y);
+        qd[q] = 4.0f * (d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3) - 9.0f * (e0 * e0 + e1 * e1 + e2 * e2 + e3 * e3);
+        qc[q] = p0 | (p1 << 8) | (q0 << 16) | (q1 << 24);
+    }
+#pragma unroll
+    for (int x = 1; x <= 2; x <<= 1)
+    {
+#pragma unroll
+        for (int q = 0; q < FN_QI; q++)
+        {
+            qd[q] += __shfl_xor_sync(0xffffffffu, qd[q], x);
+        }
+    }
+    // Stores: lane c4 writes the FN_QG / 4 consecutive groups c4 * FN_QG / 4 .. of each of its rows whole (codes and scales; full sectors
+    // instead of 2- and 4-byte pieces, 46.1 -> 43.x us per Qwen3-8B layer at 2,048 rows). Its quad's code bytes 2 j, 2 j + 1 of those groups
+    // are with lane j: word w of target lane L packs the 16-bit pieces of groups L * FN_QG / 4 + 2 w and + 2 w + 1, and a 4 x 4 transpose
+    // over the quad (two rounds of xor shuffles, two words each) brings each lane its targets' words. All lanes of a quad hold every
+    // group's maximum and choice.
+    constexpr int FN_QG4 = FN_QG / 4, FN_QW = (FN_QG4 + 1) / 2;
+    unsigned char* qbase = (unsigned char*)p.o;
+    const fn_u32 g0 = (h * DV + part * (DV / FN_DS)) / 16 + c4 * FN_QG4;   // the lane's first group of the row
+#pragma unroll
+    for (int r = 0; r < FN_MR * 2; r++)
+    {
+        fn_u32 piece[FN_QG];
+#pragma unroll
+        for (int mg = 0; mg < FN_QG; mg++)
+        {
+            const int q = r * FN_QG + mg;
+            piece[mg] = qd[q] > 0.0f ? qc[q] >> 16 : qc[q] & 0xFFFFu;
+        }
+        fn_u32 w[FN_QW][4];   // [word][target lane], then [word][source lane]
+#pragma unroll
+        for (int x = 0; x < FN_QW; x++)
+        {
+#pragma unroll
+            for (int L = 0; L < 4; L++)
+            {
+                const int m = L * FN_QG4 + 2 * x;
+                w[x][L] = piece[m] | (2 * x + 1 < FN_QG4 ? piece[m + 1] << 16 : 0u);
+            }
+#pragma unroll
+            for (int b = 1; b <= 2; b <<= 1)
+            {
+#pragma unroll
+                for (int i = 0; i < 4; i++)
+                {
+                    if ((i & b) == 0)
+                    {
+                        const bool upper = (c4 & b) != 0;
+                        const fn_u32 r2 = __shfl_xor_sync(0xffffffffu, upper ? w[x][i] : w[x][i | b], b);
+                        if (upper)
+                        {
+                            w[x][i] = r2;
+                        }
+                        else
+                        {
+                            w[x][i | b] = r2;
+                        }
+                    }
+                }
+            }
+        }
+
+        const int mr = r / 2, e = r % 2;
+        const fn_u32 t = tw0 + mr * 16 + g + e * 8;
+        if (t < qT)
+        {
+            const fn_u32 row = qRow0 + t;
+            unsigned char* qr = qbase + (fn_u64)(row / 128) * FN_QGB + (fn_u64)(row % 128) * (FN_QK / 2) + g0 * 8;
+            float* sr = p.ys + (fn_u64)row * (FN_QK / 16) + g0;
+            fn_u32 bytes[FN_QG4 * 2];
+            float sc[FN_QG4];
+#pragma unroll
+            for (int s4 = 0; s4 < FN_QG4; s4++)
+            {
+                const int sh = (s4 % 2) * 16, x = s4 / 2;
+                bytes[2 * s4] = ((w[x][0] >> sh) & 0xFFFFu) | (((w[x][1] >> sh) & 0xFFFFu) << 16);
+                bytes[2 * s4 + 1] = ((w[x][2] >> sh) & 0xFFFFu) | (((w[x][3] >> sh) & 0xFFFFu) << 16);
+                sc[s4] = 0.0f;
+            }
+            // The lane's groups' scales (selected with static indices: c4 is not known at compile time).
+#pragma unroll
+            for (int mg = 0; mg < FN_QG; mg++)
+            {
+                const int q = r * FN_QG + mg;
+                const float v = qm[q] * (qd[q] > 0.0f ? 0.25f : (1.0f / 6.0f));
+                sc[mg % FN_QG4] = (fn_u32)(mg / FN_QG4) == c4 ? v : sc[mg % FN_QG4];
+            }
+            if (FN_QG4 == 1)
+            {
+                *(uint2*)qr = make_uint2(bytes[0], bytes[1]);
+                *sr = sc[0];
+            }
+            else
+            {
+#pragma unroll
+                for (int s4 = 0; s4 < FN_QG4; s4 += 2)
+                {
+                    *(uint4*)(qr + s4 * 8) = make_uint4(bytes[2 * s4], bytes[2 * s4 + 1], bytes[2 * s4 + 2], bytes[2 * s4 + 3]);
+                    *(float2*)(sr + s4) = make_float2(sc[s4], sc[s4 + 1]);
+                }
+            }
+        }
+    }
+#else
 #pragma unroll
     for (fn_u32 mr = 0; mr < FN_MR; mr++)
     {
@@ -1278,4 +1589,5 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             }
         }
     }
+#endif
 }

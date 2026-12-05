@@ -10,7 +10,8 @@ public sealed class EncoderTests
     {
         Assert.SkipUnless(Native.NativeAudioLibrary.IsAvailable, "native library not built");
         var audio = new AudioBuffer(TestSignals.Tone(22050, 2, 5000), 22050, 2);
-        byte[] bytes = _encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.WavFloat32 });
+        using var encoded = _encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.WavFloat32 });
+        byte[] bytes = encoded.ToArray();
         AudioBuffer decoded = _decoder.Decode(bytes);
         Assert.Equal(audio.Samples, decoded.Samples);
         Assert.Equal(22050, decoded.SampleRate);
@@ -27,7 +28,8 @@ public sealed class EncoderTests
     {
         Assert.SkipUnless(Native.NativeAudioLibrary.IsAvailable, "native library not built");
         var audio = new AudioBuffer(TestSignals.Tone(16000, 1, 4000), 16000, 1);
-        AudioBuffer decoded = _decoder.Decode(_encoder.Encode(audio, new AudioEncodeOptions { Format = format }));
+        using var encoded = _encoder.Encode(audio, new AudioEncodeOptions { Format = format });
+        AudioBuffer decoded = _decoder.Decode(encoded.Memory);
         Assert.True(TestSignals.SnrDb(audio.Samples.Span, decoded.Samples.Span) >= minimumSnr);
     }
 
@@ -44,8 +46,15 @@ public sealed class EncoderTests
         var audio = new AudioBuffer(tone.Concat(edges).ToArray(), 16000, 2);
         using var managed = new MemoryStream();
         WavFile.Write(managed, audio, format);
-        byte[] actual = _encoder.Encode(audio, new AudioEncodeOptions { Format = format });
-        Assert.Equal(managed.ToArray(), actual);
+        using var actual = _encoder.Encode(audio, new AudioEncodeOptions { Format = format });
+        Assert.Equal(managed.ToArray(), actual.ToArray());
+
+        // The IBufferWriter overload appends the same bytes after what the destination already holds.
+        using var writer = new PooledBufferWriter<byte>();
+        writer.GetSpan(3)[..3].Fill(7);
+        writer.Advance(3);
+        _encoder.Encode(audio, writer, new AudioEncodeOptions { Format = format });
+        Assert.Equal([7, 7, 7, .. managed.ToArray()], writer.WrittenSpan.ToArray());
     }
 
     [Theory]
@@ -57,7 +66,8 @@ public sealed class EncoderTests
     {
         Assert.SkipUnless(Native.NativeAudioLibrary.IsAvailable, "native library not built");
         var audio = new AudioBuffer(TestSignals.Tone(rate, channels, rate), rate, channels);
-        byte[] bytes = _encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.OggOpus, BitrateKilobitsPerSecond = 96 });
+        using var encoded = _encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.OggOpus, BitrateKilobitsPerSecond = 96 });
+        byte[] bytes = encoded.ToArray();
         Assert.True(bytes.Length is > 1000 and < 60000);
         Assert.Equal("OggS", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
 
@@ -104,7 +114,9 @@ public sealed class EncoderTests
         AudioBuffer stereo = mono.ConvertTo(16000, 2);
         Assert.Equal([0.1f, 0.1f, 0.2f, 0.2f, 0.3f, 0.3f], stereo.Samples.ToArray());
         Assert.Equal([0.1f, 0.2f, 0.3f], stereo.ConvertTo(16000, 1).Samples.ToArray(), new LooseComparer());
-        Assert.Same(mono, mono.ConvertTo(16000, 1));
+        using var unchanged = mono.ConvertTo(16000, 1);
+        Assert.NotSame(mono, unchanged);
+        Assert.False(unchanged.IsPooled);
     }
 
     private sealed class LooseComparer : IEqualityComparer<float>

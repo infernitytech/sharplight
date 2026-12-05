@@ -20,8 +20,8 @@ namespace Sharplight.Architectures;
 /// <c>text.position_embedding.weight</c>, <c>text.token_type_embedding.weight</c>, <c>text.embedding_norm</c>, per layer <c>text.layers.{i}.</c> with <c>attention.{q,k,v,o}</c>,
 /// <c>attention_norm</c>, <c>mlp.{up,down}</c>, <c>mlp_norm</c>, then <c>text.pooler</c>, <c>text.projection.{1,2}</c>; <c>logit_scale_audio</c> and <c>logit_scale_text</c> (logarithms).
 /// With <c>audio.fusion</c> (four mel views per clip, see <see cref="AudioEmbedderGraphs.ViewsKey"/>) also <c>audio.fusion.mel_conv.{weight [dim, 3 patch²],bias}</c> (the crops'
-/// patch convolution, kernel patch × 3 patch) and the attentional feature fusion's 1 × 1 convolutions with their batch norms folded,
-/// <c>audio.fusion.{local,global}.{1,2}.{weight,bias}</c>.
+/// patch convolution, kernel patch × 3 patch) and the attentional feature fusion's 1 × 1 convolutions <c>audio.fusion.{local,global}.{1,2}.{weight,bias}</c>
+/// with their batch norms as <c>.norm.{scale,shift}</c> (<see cref="ConvNormalization"/>; packages before #1552 store them folded into the layers).
 /// </remarks>
 internal sealed class ClapAdapter : IModelAdapter
 {

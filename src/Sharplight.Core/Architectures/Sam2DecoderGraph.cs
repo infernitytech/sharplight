@@ -57,19 +57,19 @@ internal static class Sam2DecoderGraph
                 queries = b.Add(queries, Attention(b, w + "self_attn", withPosition, withPosition, queries, p.DecoderHeads, c));
             }
 
-            queries = LayerNorm(b, queries, w + "layer_norm1");
+            queries = b.LayerNormModule(queries, w + "layer_norm1", DecoderEps);
             var queryPosition = b.Add(queries, tokens);
             var keyPosition = b.Add(keys, keyPositions);
-            queries = LayerNorm(b, b.Add(queries, Attention(b, w + "cross_attn_token_to_image", queryPosition, keyPosition, keys, p.DecoderHeads, c / p.DecoderDownsample)), w + "layer_norm2");
-            queries = LayerNorm(b, b.Add(queries, Mlp(b, w + "mlp", queries, 2)), w + "layer_norm3");
+            queries = b.LayerNormModule(b.Add(queries, Attention(b, w + "cross_attn_token_to_image", queryPosition, keyPosition, keys, p.DecoderHeads, c / p.DecoderDownsample)), w + "layer_norm2", DecoderEps);
+            queries = b.LayerNormModule(b.Add(queries, Mlp(b, w + "mlp", queries, 2)), w + "layer_norm3", DecoderEps);
             queryPosition = b.Add(queries, tokens);
-            keys = LayerNorm(b, b.Add(keys, Attention(b, w + "cross_attn_image_to_token", keyPosition, queryPosition, queries, p.DecoderHeads, c / p.DecoderDownsample)), w + "layer_norm4");
+            keys = b.LayerNormModule(b.Add(keys, Attention(b, w + "cross_attn_image_to_token", keyPosition, queryPosition, queries, p.DecoderHeads, c / p.DecoderDownsample)), w + "layer_norm4", DecoderEps);
         }
 
         using (b.Group("decoder.final"))
         {
             var final = Attention(b, "mask_decoder.transformer.final_attn_token_to_image", b.Add(queries, tokens), b.Add(keys, keyPositions), keys, p.DecoderHeads, c / p.DecoderDownsample);
-            queries = LayerNorm(b, b.Add(queries, final), "mask_decoder.transformer.layer_norm_final_attn");
+            queries = b.LayerNormModule(b.Add(queries, final), "mask_decoder.transformer.layer_norm_final_attn", DecoderEps);
         }
 
         using (b.Group("masks"))
@@ -174,7 +174,4 @@ internal static class Sam2DecoderGraph
 
     private static Value Transposed(GraphBuilder b, Value x, string name)
         => b.Emit1("ConvTranspose", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("strides", new long[] { 2, 2 }), ("pads", new long[] { 0, 0, 0, 0 })));
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", DecoderEps)));
 }

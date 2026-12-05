@@ -1,0 +1,25 @@
+1 o base b7e6346c 224.3 225.3
+1 o st2 b7e6346c 224.5 231.4
+1 dn base a4ef11a9 676.2 608.3
+1 dn st2 a4ef11a9 671.6 614.4
+1 qkv base 1cc36f8f 344.6 319.5
+1 qkv st2 1cc36f8f 333.8 321.6
+1 gu base f91a902c 1307.6 1173.5
+1 gu st2 f91a902c 1294.7 1175.6
+# second run: 2 stages, plus F4_TSTORE with 4 / 5 KB of staging per warp (32 / 40 KB) on the 2-stage ring
+1 o base b7e6346c 226.2 223.3
+1 o st2 b7e6346c 228.8 229.4
+1 o ts2b4 b7e6346c 230.0 227.4
+1 o ts2b5 b7e6346c 228.2 231.4
+1 dn base a4ef11a9 671.2 606.2
+1 dn st2 a4ef11a9 673.2 612.4
+1 dn ts2b4 a4ef11a9 665.8 610.3
+1 dn ts2b5 a4ef11a9 676.8 620.5
+1 qkv base 1cc36f8f 340.5 317.5
+1 qkv st2 1cc36f8f 337.0 323.6
+1 qkv ts2b4 1cc36f8f 328.9 313.4
+1 qkv ts2b5 1cc36f8f 333.7 313.4
+1 gu base f91a902c 1305.0 1171.5
+1 gu st2 f91a902c 1290.5 1173.5
+1 gu ts2b4 f91a902c 1308.1 1196.1
+1 gu ts2b5 f91a902c 1309.3 1194.0

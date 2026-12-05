@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -156,7 +157,7 @@ internal sealed partial class InklingHfMapping : IHfArchitectureMapping
             return false;
         }
 
-        collector.Add(HfTransforms.Plain(w, canonical));
+        collector.Add(WeightTransforms.Plain(w, canonical));
         return true;
     }
 
@@ -202,13 +203,13 @@ internal sealed partial class InklingHfMapping : IHfArchitectureMapping
     {
         if (s_renamed.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
         if (s_convolutions.TryGetValue(suffix, out var convolution))
         {
-            collector.Add(HfTransforms.ToF32(w, prefix + convolution, new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
+            collector.Add(WeightValues.ToF32(w, prefix + convolution, new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
             return true;
         }
 
@@ -224,7 +225,7 @@ internal sealed partial class InklingHfMapping : IHfArchitectureMapping
             // [R, E] → [E, R]: one row of R mixing weights per backward distance.
             long r = w.Shape[0].Fixed;
             long extent = w.Shape[1].Fixed;
-            var transposed = HfTransforms.ToF32(w, prefix + "attention.relative_bias.weight", new Shape(1, r * extent))
+            var transposed = WeightValues.ToF32(w, prefix + "attention.relative_bias.weight", new Shape(1, r * extent))
                 .TransposeRowBlocks(prefix + "attention.relative_bias.weight", r, extent);
             collector.Add(transposed.As(prefix + "attention.relative_bias.weight", new Shape(extent, r)));
             return true;

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -29,42 +30,42 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
         var text = Sub(c, "text_encoder");
         var decoder = Sub(c, "decoder");
         var codec = Sub(c, "audio_encoder");
-        if (Str(text, "feed_forward_proj", "relu") != "relu")
+        if (text.String("feed_forward_proj", "relu") != "relu")
         {
             yield return "musicgen: only a T5 text encoder with a ReLU feed-forward is supported.";
         }
 
-        if (Str(decoder, "activation_function", "gelu") != "gelu")
+        if (decoder.String("activation_function", "gelu") != "gelu")
         {
             yield return "musicgen: only a GELU decoder is supported.";
         }
 
-        double channels = Num(decoder, "audio_channels", 1);
+        double channels = decoder.Double("audio_channels", 1);
         if (channels is not (1 or 2))
         {
             yield return "musicgen: only mono and stereo models are supported.";
         }
-        else if (Num(decoder, "num_codebooks", 4) % channels != 0)
+        else if (decoder.Double("num_codebooks", 4) % channels != 0)
         {
             yield return "musicgen: the stereo models need an even number of codebooks (left and right interleaved).";
         }
 
-        if (Num(codec, "audio_channels", 1) != 1)
+        if (codec.Double("audio_channels", 1) != 1)
         {
             yield return "musicgen: only a mono EnCodec audio codec is supported (stereo models decode each channel with it).";
         }
 
-        if (Str(codec, "model_type", "encodec") != "encodec" || Str(codec, "norm_type", "weight_norm") != "weight_norm")
+        if (codec.String("model_type", "encodec") != "encodec" || codec.String("norm_type", "weight_norm") != "weight_norm")
         {
             yield return "musicgen: only a weight-normalized EnCodec audio codec is supported.";
         }
 
-        if (Bool(decoder, "scale_embedding", false))
+        if (decoder.Bool("scale_embedding", false))
         {
             yield return "musicgen: scaled embeddings are not supported.";
         }
 
-        if (c.ModelType == MelodyModelType && Num(c.Root, "num_chroma", 12) == Num(decoder, "hidden_size", 1024))
+        if (c.ModelType == MelodyModelType && c.Root.Double("num_chroma", 12) == decoder.Double("hidden_size", 1024))
         {
             yield return "musicgen_melody: a chroma as wide as the decoder (no audio_enc_to_dec_proj) is not supported.";
         }
@@ -78,55 +79,55 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
         var codec = Sub(c, "audio_encoder");
         string a = Architecture + ".";
         long[] ratios = [.. codec.GetProperty("upsampling_ratios").EnumerateArray().Select(v => v.GetInt64())];
-        int sampleRate = (int)Num(codec, "sampling_rate", 32000);
-        int codebooks = (int)Num(decoder, "num_codebooks", 4);
-        int channels = (int)Num(decoder, "audio_channels", 1);
+        int sampleRate = (int)codec.Double("sampling_rate", 32000);
+        int codebooks = (int)decoder.Double("num_codebooks", 4);
+        int channels = (int)decoder.Double("audio_channels", 1);
         var map = new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            [a + "layer_count"] = (int)Num(decoder, "num_hidden_layers", 24),
-            [a + "hidden_size"] = (int)Num(decoder, "hidden_size", 1024),
-            [a + "attention.head_count"] = (int)Num(decoder, "num_attention_heads", 16),
+            [a + "layer_count"] = (int)decoder.Double("num_hidden_layers", 24),
+            [a + "hidden_size"] = (int)decoder.Double("hidden_size", 1024),
+            [a + "attention.head_count"] = (int)decoder.Double("num_attention_heads", 16),
             [a + "codebook_count"] = codebooks,
             [a + "audio_channels"] = channels,
-            [a + "vocabulary"] = (int)Num(decoder, "vocab_size", 2048),
-            [a + "max_steps"] = (int)Num(decoder, "max_position_embeddings", 2048),
+            [a + "vocabulary"] = (int)decoder.Double("vocab_size", 2048),
+            [a + "max_steps"] = (int)decoder.Double("max_position_embeddings", 2048),
             [a + "norm_eps"] = 1e-5f,
             [a + "guidance_scale"] = 3f,
             [a + "frame_rate"] = sampleRate / (double)ratios.Aggregate(1L, (x, y) => x * y),
-            [a + "text.layer_count"] = (int)Num(text, "num_layers", 12),
-            [a + "text.hidden_size"] = (int)Num(text, "d_model", 768),
-            [a + "text.attention.head_count"] = (int)Num(text, "num_heads", 12),
-            [a + "text.head_dim"] = (int)Num(text, "d_kv", 64),
-            [a + "text.norm_eps"] = (float)Num(text, "layer_norm_epsilon", 1e-6),
-            [a + "text.relative_buckets"] = (int)Num(text, "relative_attention_num_buckets", 32),
-            [a + "text.relative_max_distance"] = (int)Num(text, "relative_attention_max_distance", 128),
+            [a + "text.layer_count"] = (int)text.Double("num_layers", 12),
+            [a + "text.hidden_size"] = (int)text.Double("d_model", 768),
+            [a + "text.attention.head_count"] = (int)text.Double("num_heads", 12),
+            [a + "text.head_dim"] = (int)text.Double("d_kv", 64),
+            [a + "text.norm_eps"] = (float)text.Double("layer_norm_epsilon", 1e-6),
+            [a + "text.relative_buckets"] = (int)text.Double("relative_attention_num_buckets", 32),
+            [a + "text.relative_max_distance"] = (int)text.Double("relative_attention_max_distance", 128),
             [a + "text.context_length"] = 512,
             [a + "codec.sample_rate"] = sampleRate,
-            [a + "codec.hidden_size"] = (int)Num(codec, "hidden_size", 128),
-            [a + "codec.num_filters"] = (int)Num(codec, "num_filters", 64),
-            [a + "codec.kernel_size"] = (int)Num(codec, "kernel_size", 7),
-            [a + "codec.last_kernel_size"] = (int)Num(codec, "last_kernel_size", 7),
-            [a + "codec.residual_kernel_size"] = (int)Num(codec, "residual_kernel_size", 3),
-            [a + "codec.dilation_growth_rate"] = (int)Num(codec, "dilation_growth_rate", 2),
-            [a + "codec.residual_layers"] = (int)Num(codec, "num_residual_layers", 1),
-            [a + "codec.compress"] = (int)Num(codec, "compress", 2),
-            [a + "codec.lstm_layers"] = (int)Num(codec, "num_lstm_layers", 2),
+            [a + "codec.hidden_size"] = (int)codec.Double("hidden_size", 128),
+            [a + "codec.num_filters"] = (int)codec.Double("num_filters", 64),
+            [a + "codec.kernel_size"] = (int)codec.Double("kernel_size", 7),
+            [a + "codec.last_kernel_size"] = (int)codec.Double("last_kernel_size", 7),
+            [a + "codec.residual_kernel_size"] = (int)codec.Double("residual_kernel_size", 3),
+            [a + "codec.dilation_growth_rate"] = (int)codec.Double("dilation_growth_rate", 2),
+            [a + "codec.residual_layers"] = (int)codec.Double("num_residual_layers", 1),
+            [a + "codec.compress"] = (int)codec.Double("compress", 2),
+            [a + "codec.lstm_layers"] = (int)codec.Double("num_lstm_layers", 2),
             [a + "codec.upsampling_ratios"] = ratios,
-            [a + "codec.codebook_size"] = (int)Num(codec, "codebook_size", 2048),
-            [a + "codec.codebook_dim"] = (int)Num(codec, "codebook_dim", 128),
+            [a + "codec.codebook_size"] = (int)codec.Double("codebook_size", 2048),
+            [a + "codec.codebook_dim"] = (int)codec.Double("codebook_dim", 128),
             [a + "codec.codebook_count"] = codebooks / channels,
-            [a + "codec.conv_shortcut"] = Bool(codec, "use_conv_shortcut", true),
-            [a + "codec.causal"] = Bool(codec, "use_causal_conv", true),
+            [a + "codec.conv_shortcut"] = codec.Bool("use_conv_shortcut", true),
+            [a + "codec.causal"] = codec.Bool("use_causal_conv", true),
         };
         if (c.ModelType == MelodyModelType)
         {
             var features = FeatureConfig(c.Directory);
-            map[a + "chroma.bins"] = (int)Num(c.Root, "num_chroma", 12);
-            map[a + "chroma.rows"] = (int)Num(c.Root, "chroma_length", 235);
-            map[a + "chroma.sample_rate"] = (int)Num(features, "sampling_rate", sampleRate);
-            map[a + "chroma.fft_size"] = (int)Num(features, "n_fft", 16384);
-            map[a + "chroma.hop_length"] = (int)Num(features, "hop_length", 4096);
-            map[a + "chroma.max_samples"] = (int)Num(features, "n_samples", Num(features, "chunk_length", 30) * Num(features, "sampling_rate", sampleRate));
+            map[a + "chroma.bins"] = (int)c.Root.Double("num_chroma", 12);
+            map[a + "chroma.rows"] = (int)c.Root.Double("chroma_length", 235);
+            map[a + "chroma.sample_rate"] = (int)features.Double("sampling_rate", sampleRate);
+            map[a + "chroma.fft_size"] = (int)features.Double("n_fft", 16384);
+            map[a + "chroma.hop_length"] = (int)features.Double("hop_length", 4096);
+            map[a + "chroma.max_samples"] = (int)features.Double("n_samples", features.Double("chunk_length", 30) * features.Double("sampling_rate", sampleRate));
         }
 
         return map;
@@ -140,15 +141,14 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
             return default;
         }
 
-        using var doc = JsonDocument.Parse(File.ReadAllText(path));
-        return doc.RootElement.Clone();
+        return JsonValues.ReadFile(path);
     }
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var decoder = Sub(c, "decoder");
-        int codebooks = (int)Num(decoder, "num_codebooks", 4) / Math.Max(1, (int)Num(decoder, "audio_channels", 1));
+        int codebooks = (int)decoder.Double("num_codebooks", 4) / Math.Max(1, (int)decoder.Double("audio_channels", 1));
         var collector = new HfWeightCollector();
         foreach (var (name, tensor) in tensors)
         {
@@ -173,7 +173,7 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(mapped is "decoder.position_table.weight" or "text.relative_bias.weight" ? HfTransforms.ToF32(info, mapped) : info.Shape.Rank <= 1 ? HfTransforms.Plain(info, mapped) : info.As(mapped));
+            collector.Add(mapped is "decoder.position_table.weight" or "text.relative_bias.weight" ? WeightValues.ToF32(info, mapped) : info.Shape.Rank <= 1 ? WeightTransforms.Plain(info, mapped) : info.As(mapped));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -194,7 +194,7 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
             if (norm.Groups[2].Value == "g")
             {
                 string stem = norm.Groups[1].Value;
-                collector.Add(HfWeightNormFolding.Fold(tensor.ToWeightInfo(), tensors["audio_encoder." + stem + ".conv.weight_v"].ToWeightInfo(), "codec." + stem + ".weight"));
+                collector.Add(WeightNormFolding.Fold(tensor.ToWeightInfo(), tensors["audio_encoder." + stem + ".conv.weight_v"].ToWeightInfo(), "codec." + stem + ".weight"));
             }
 
             return;
@@ -202,12 +202,12 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
 
         if (rest.EndsWith(".conv.bias", StringComparison.Ordinal))
         {
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest.Replace(".conv.bias", ".bias", StringComparison.Ordinal)));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest.Replace(".conv.bias", ".bias", StringComparison.Ordinal)));
         }
         else if (LstmInput().Match(rest) is { Success: true } lstm)
         {
             string n = lstm.Groups[2].Value;
-            collector.Add(HfWeightNormFolding.Sum(tensor.ToWeightInfo(), tensors[$"audio_encoder.{lstm.Groups[1].Value}.bias_hh_l{n}"].ToWeightInfo(), $"codec.{lstm.Groups[1].Value}.bias_l{n}"));
+            collector.Add(WeightNormFolding.Sum(tensor.ToWeightInfo(), tensors[$"audio_encoder.{lstm.Groups[1].Value}.bias_hh_l{n}"].ToWeightInfo(), $"codec.{lstm.Groups[1].Value}.bias_l{n}"));
         }
         else if (rest.Contains(".lstm.bias_hh_l", StringComparison.Ordinal))
         {
@@ -215,13 +215,13 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
         }
         else if (rest.Contains(".lstm.weight_", StringComparison.Ordinal))
         {
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest));
         }
         else if (Codebook().Match(rest) is { Success: true } book)
         {
             if (int.Parse(book.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) < codebooks)
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest));
             }
         }
         else
@@ -328,10 +328,4 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
     private static partial Regex TextBlock();
 
     private static JsonElement Sub(HfConfig c, string key) => c.Root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Object ? value : default;
-
-    private static double Num(JsonElement e, string key, double fallback) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback;
-
-    private static bool Bool(JsonElement e, string key, bool fallback) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : fallback;
-
-    private static string Str(JsonElement e, string key, string fallback) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : fallback;
 }

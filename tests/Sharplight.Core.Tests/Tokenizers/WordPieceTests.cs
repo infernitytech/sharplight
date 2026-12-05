@@ -7,7 +7,7 @@ namespace Sharplight.Tokenizers.Tests;
 /// Sharplight.Embeddings.Tests.</summary>
 public class WordPieceTests
 {
-    private static WordPieceTokenizer Make(bool lowercase = true) => new(new TokenizerData
+    internal static WordPieceTokenizer Make(bool lowercase = true) => new(new TokenizerData
     {
         Model = "wordpiece",
         Tokens = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "un", "##aff", "##able", "hello", "world", ",", "!", "cafe", "東", "京", "Hello"],

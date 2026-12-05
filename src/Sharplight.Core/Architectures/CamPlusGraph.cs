@@ -9,7 +9,9 @@ namespace Sharplight.Architectures;
 /// frames: the FCM head (2-D residual convolutions over frequency and time, frequency strided), a strided TDNN layer, three densely connected
 /// TDNN blocks of context-aware masking layers (each mask from the mean over the recording plus the mean over its 100-frame segment) with
 /// transition layers, statistics pooling (mean and unbiased standard deviation over time) and the dense embedding layer. Batch norms use their
-/// running statistics. The host supplies the segments of the frames after the strided layer and the unbiased-variance factor. An export that folded a
+/// running statistics as a per-channel scale and shift (<see cref="BatchNormValues"/>, weights derived as <c>{norm}.norm.scale</c> / <c>.shift</c> (<c>{norm}</c> = e.g. <c>head.bn1</c>), [C]
+/// over [frames, C] and <c>{norm}.norm2d.scale</c> / <c>.shift</c>, [C, 1] over [frames, C, frequency]), which the graph optimizer folds into the
+/// convolution before them (#1552). The host supplies the segments of the frames after the strided layer and the unbiased-variance factor. An export that folded a
 /// batch norm into the convolution before it (CosyVoice's <c>campplus.onnx</c>) gives that convolution a bias and omits the norm's statistics: the
 /// convolution then adds its bias and the norm is skipped.
 /// </summary>
@@ -47,7 +49,7 @@ internal static class CamPlusGraph
     /// <param name="melBins">The filter-bank channels.</param>
     public static ComputeGraph Build(Func<string, WeightInfo?> weights, string prefix, int melBins)
     {
-        var b = new GraphBuilder(GraphName, weights);
+        var b = new GraphBuilder(GraphName, BatchNormWeights.With(weights, Eps));
         var features = b.Input(FeaturesInput, InputRole.AudioFeatures, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), melBins));
         var x = Head(b, b.Reshape(features, 0, 1, melBins), prefix + "head.");
         string v = prefix + "xvector.";
@@ -78,7 +80,7 @@ internal static class CamPlusGraph
         var deviation = b.Unary("Sqrt", b.Mul(variance, factor));
         var stats = b.Concat(1, mean, deviation);
         var embedding = Pointwise(b, stats, v + "dense.linear.weight");
-        b.Output(EmbeddingOutput, BatchNorm(b, embedding, v + "dense.nonlinear.batchnorm.", affine: false));
+        b.Output(EmbeddingOutput, BatchNorm(b, embedding, v + "dense.nonlinear.batchnorm."));
         return b.Build();
     }
 
@@ -140,35 +142,13 @@ internal static class CamPlusGraph
     private static Value[] WithBias(GraphBuilder b, string module)
         => b.HasWeight(module + "bias") ? [b.Weight(module + "weight"), b.Weight(module + "bias")] : [b.Weight(module + "weight")];
 
-    private static Value BatchNormRelu(GraphBuilder b, Value x, string n) => b.Unary("Relu", BatchNorm(b, x, n, affine: true));
+    private static Value BatchNormRelu(GraphBuilder b, Value x, string n) => b.Unary("Relu", BatchNorm(b, x, n));
 
     private static Value Relu(GraphBuilder b, Value x) => b.Unary("Relu", x);
 
-    // Inference batch norm over the last axis of [rows, C]: (x − mean) / sqrt(var + eps) · weight + bias.
-    private static Value BatchNorm(GraphBuilder b, Value x, string n, bool affine)
-    {
-        if (!b.HasWeight(n + "running_var"))
-        {
-            return x;
-        }
-
-        var inverse = b.Unary("Rsqrt", b.Scale(b.Weight(n + "running_var"), 1f, Eps));
-        var y = b.Mul(b.Sub(x, b.Weight(n + "running_mean")), inverse);
-        return affine ? b.Add(b.Mul(y, b.Weight(n + "weight")), b.Weight(n + "bias")) : y;
-    }
+    // Inference batch norm over the last axis of [rows, C] (BatchNormWeights).
+    private static Value BatchNorm(GraphBuilder b, Value x, string n) => BatchNormWeights.BatchNorm(b, x, n);
 
     // Inference batch norm over axis 1 of [frames, C, frequency].
-    private static Value BatchNorm2d(GraphBuilder b, Value x, string n)
-    {
-        if (!b.HasWeight(n + "running_var"))
-        {
-            return x;
-        }
-
-        long channels = x.Shape[1].Fixed;
-        Value Column(Value v) => b.Reshape(v, channels, 1);
-        var inverse = b.Unary("Rsqrt", b.Scale(Column(b.Weight(n + "running_var")), 1f, Eps));
-        var y = b.Mul(b.Sub(x, Column(b.Weight(n + "running_mean"))), inverse);
-        return b.Add(b.Mul(y, Column(b.Weight(n + "weight"))), Column(b.Weight(n + "bias")));
-    }
+    private static Value BatchNorm2d(GraphBuilder b, Value x, string n) => BatchNormWeights.BatchNorm2d(b, x, n);
 }

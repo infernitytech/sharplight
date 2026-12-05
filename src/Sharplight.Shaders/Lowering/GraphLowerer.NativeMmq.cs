@@ -33,11 +33,13 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when prompt batches of [<paramref name="k"/>] weights of <paramref name="type"/> run on the hand-written int8 MMA GEMM: one of
-    /// its formats, whole 256-value superblocks per row (K % 256 == 0, which also keeps Q8_0R rows 16-byte aligned), and room for its
-    /// 128-token tiles (Q8_0R's scale slots take 2 KiB beyond the two stages).
+    /// its formats, whole 256-value superblocks per row (K % 256 == 0, which also keeps Q8_0R rows 16-byte aligned; Q8_0R from K % 64 == 0,
+    /// its rows 8 / 4-byte aligned and a 64-value last K step, #1449), and room for its 128-token tiles (Q8_0R's scale slots take 2 KiB
+    /// beyond the two stages).
     /// </summary>
     private bool UseNativeMmq(DataType type, long k)
-        => NativeMmqAvailable && NativeMmqServes(type) && k % 256 == 0 && NativeMmqSharedBytes(128, NativeMmqRaw(type), type) <= _opt.MaxSharedMemory;
+        => NativeMmqAvailable && NativeMmqServes(type) && k % (type == ShaderTypes.Q8_0R ? 64 : 256) == 0
+           && NativeMmqSharedBytes(128, NativeMmqRaw(type), type) <= _opt.MaxSharedMemory;
 
     /// <summary>
     /// True when the hand-written int8 MMA GEMM serves weights of <paramref name="type"/> on this target: one of its formats (from
@@ -117,9 +119,12 @@ internal sealed partial class GraphLowerer
     /// (§223) —, but Q8_0 from 128 (Qwen3.8-27B Q8_0 0.93 / 1.17 / 1.23x at 96 / 128 / 256)
     /// and Q6_K from 1024 (§198: Qwen3-8B Q4_K_M prefill with Q6_K on it from 65 rows −1..−2 % up to 512 tokens, +0.4..+1.1 % from 1024;
     /// §199: from 1024 rows, with the smaller batches lowered as with Q6_K off, ±0.2 % up to 512 and +0.9..+1.2 % at 1024-8192).
+    /// Where it is preferred (Ada), Q8_0R takes it from the generated int8 GEMM's first row (<see cref="MmqMinRows"/>, 33; Q8_0 has no
+    /// K-quant decode GEMM, #1449): RTX 4090, Qwen3-8B Q8_0 decode steps at 33 / 48 / 64 sequences 13.76 / 15.34 / 17.35 → 13.23 / 14.53 /
+    /// 15.90 GPU ms; gpt-oss-20b's q8_0 LM head [2880 → 201088] at 64 rows 1.49 (gemm_cm2) / 1.43 ms (generated) → ~1.0 ms.
     /// </summary>
     private long NativeMmqMinRowsFor(DataType type)
-        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? 65 : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
+        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? (type == ShaderTypes.Q8_0R ? MmqMinRows : 65) : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
             : _opt.ComputeUnits > NativeMmqWideUnits ? NativeMmqWideMinRows : 65);
 
     /// <summary>
@@ -203,6 +208,190 @@ internal sealed partial class GraphLowerer
         Emit($"{MatMulLabel(p)} native mmq", [p.Node], variants,
             [Pointer(quantized), Pointer(p.W), Pointer(p.Y), Pointer(scratch), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W], [p.Y, scratch, arrivals]);
+    }
+
+    /// <summary>
+    /// Token rows of the routing tiles of the expert-grouped int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455), the dense
+    /// form's 128-row tile. RTX 4090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, uniform routing, µs against gemm_moe_native's 64-row
+    /// tiles): gate / up at 2,048 tokens 611 (64-row tiles) / 547 (128) vs 860, down 409 / 362 vs 458.
+    /// </summary>
+    private const int NativeMmqMoeTileRows = 128;
+
+    /// <summary>
+    /// Average routed rows per expert from which the expert-grouped int8 MMA GEMM serves Q4Z_G128 expert products
+    /// (<c>SHARPLIGHT_NATIVE_MOE_INT8_MIN_ROWS</c>). RTX 4090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, gate / up + down µs against
+    /// gemm_moe_native): 512 tokens (32 per expert) 348 + 203 vs 357 + 208, 1,024 tokens 371 + 236 vs 524 + 281.
+    /// </summary>
+    private const long NativeMmqMoeMinItemsPerExpert = 32;
+
+    /// <summary>
+    /// True when the expert product <paramref name="n"/> of <paramref name="type"/> weights (K = <paramref name="k"/>) can run on the expert-grouped
+    /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts (inside the hand-written grouped GEMM's batches), Q4_K / Q5_K / Q4Z_G32 experts
+    /// (#1580) and Q6_K experts (#1641; inside gemm_cm2's), which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
+    /// token or per (token, slot) item (<paramref name="rowsPerLead"/> 1 or <paramref name="slots"/>), where reduced-precision activations
+    /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate) and, for
+    /// Q4Z_G128 experts, also on the other GPUs with the int8 GEMM and half-rate f32 accumulation (<see cref="NativeMmqMoeQ4zPreferred"/>),
+    /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
+    /// </summary>
+    private bool UseNativeMmqMoe(Node n, DataType type, long k, long rowsPerLead, long slots)
+        => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32)
+           && (DiagnosticSwitches.NativeMoeInt8 ?? (NativeMmqPreferred || (type == DataType.Q4Z_G128 && NativeMmqMoeQ4zPreferred))) && UseNativeMmq(type, k) && NativeMmqRaw(type)
+           && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
+
+    /// <summary>
+    /// Q4Z_G128 experts take the expert-grouped int8 MMA GEMM instead of gemm_moe_native's f16 MMAs (from <see cref="NativeMmqMoeMinItemsPerExpert"/>
+    /// items per expert) on GPUs with the int8 GEMM whose f16 MMAs accumulate in f32 at half rate (GeForce Blackwell 12.x, #1581), not only where
+    /// the int8 GEMM is preferred for every format. RTX 5090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, uniform routing, gate / up + down µs,
+    /// int8 on 128-row tiles vs gemm_moe_native on 64-row tiles): 256 tokens (16 per expert) 213 + 121 vs 201 + 107, 512 tokens 219 + 129 vs
+    /// 232 + 125, 2,048 tokens 369 + 231 vs 588 + 313; prefill of Qwen3-30B-A3B-GPTQ-Int4 in benchmarks/1581.md. Unmeasured on full-rate parts
+    /// (RTX PRO 6000).
+    /// </summary>
+    private bool NativeMmqMoeQ4zPreferred => _opt.Has(DeviceFeatures.NativeGemmInt8) && _opt.Has(DeviceFeatures.HalfRateF32Accumulation);
+
+    /// <summary>
+    /// Average routed rows per expert from which the expert-grouped int8 MMA GEMM serves expert products without a hand-written grouped
+    /// GEMM (Q4_K / Q5_K / Q4Z_G32, #1580; Q6_K, #1641), where it replaces gemm_cm2 (f16 MMAs after dequantizing): 0, so every batch above the
+    /// per-item matvec and the skinny GEMM. RTX 4090, Qwen3.6-35B-A3B UD-Q4_K_M (256 experts, 8 slots), prefill ms against gemm_cm2 at
+    /// 40 / 48 / 64 / 128 / 256 tokens (1.25-8 items per expert): 15.1 / 17.5 / 16.3 / 21.5 / 25.9 vs 24.6 / 23.4 / 24.7 / 31.8 / 38.7.
+    /// </summary>
+    private const long NativeMmqMoeCm2MinItemsPerExpert = 0;
+
+    /// <summary>
+    /// Routed items from which the expert-grouped int8 MMA GEMM serves a step of <paramref name="experts"/> experts: <see cref="NativeMmqMoeMinItemsPerExpert"/>
+    /// against the hand-written grouped GEMM (<paramref name="native"/>), else <see cref="NativeMmqMoeCm2MinItemsPerExpert"/>.
+    /// </summary>
+    private static long NativeMmqMoeMinItems(long experts, bool native)
+        => (DiagnosticSwitches.NativeMoeInt8MinRows ?? (native ? NativeMmqMoeMinItemsPerExpert : NativeMmqMoeCm2MinItemsPerExpert)) * experts;
+
+    /// <summary>
+    /// The first routed item count from which the expert product <paramref name="n"/> of <paramref name="w"/> ([E, N, K] experts,
+    /// <paramref name="slots"/> slots, x as <paramref name="rowsPerLead"/> rows per token) runs on the expert-grouped int8 MMA GEMM, or null
+    /// when it never does (format, target, grouped GEMM forms; the launches may still leave it when the epilogue has no CUDA form). Q4Z_G128
+    /// experts take it inside the hand-written grouped GEMM's batches (#1455), Q4_K / Q5_K / Q6_K / Q4Z_G32 experts inside gemm_cm2's, above the
+    /// per-item matvec and the skinny GEMM (#1580). Not with the wide skinny tiles or a forced tile height (<c>SHARPLIGHT_MOE_TILE</c>).
+    /// </summary>
+    private long? NativeMmqMoeFirstItems(Node n, TensorRef w, long rowsPerLead, long slots)
+    {
+        long experts = w.Shape[0], outputs = w.Shape[1], k = w.Shape[2];
+        bool gemm2 = MoeTensorCoreGemm(w, k) && DiagnosticSwitches.MoeGemm2 && !SmallFragments;
+        bool native = gemm2 && UseNativeMoeGemm(w, k, outputs);
+        if (!(native || (gemm2 && !Q4zMoe(w.Type))) || DiagnosticSwitches.MoeTile != 0
+            || w.ByteOffset % (w.Type == DataType.Q6_K ? 2 : 16) != 0 || !UseNativeMmqMoe(n, w.Type, k, rowsPerLead, slots))
+        {
+            return null;
+        }
+
+        long nativeMinItems = NativeMoeMinItems(experts, Q4zMoe(w.Type));
+        long skinnyItems = native ? Math.Min(MoeSkinnyItems(n, w, k, slots), nativeMinItems - 1) : MoeSkinnyItems(n, w, k, slots);
+        if (skinnyItems > 0 && MoeWideTiles(w, k) is not null)
+        {
+            return null;
+        }
+
+        long mv = MoeMatvecMaxItems(n, w, slots);
+        return Math.Max(Math.Max(NativeMmqMoeMinItems(experts, native), mv + 1), native ? nativeMinItems : skinnyItems + 1);
+    }
+
+    /// <summary>
+    /// True when the expert-grouped int8 MMA GEMM takes the batches of the expert product <paramref name="n"/> of <paramref name="w"/>
+    /// (K = <paramref name="k"/>, <paramref name="slots"/> slots) that the skinny GEMM's staged path would serve (#1642): formats without a
+    /// hand-written grouped GEMM (Q4_K / Q5_K / Q6_K / Q4Z_G32) where <see cref="NativeMmqMoeFirstItems"/> serves gemm_cm2's batches. The int8
+    /// GEMM then starts right above the per-item matvec. RTX 4090, ms per decode step (BatchBench, GPU min, skinny → int8): OLMoE Q4_K_M
+    /// (64 experts) at 6 / 8 sequences (0.75 / 1 items per expert) 3.33 → 3.09 / 3.69 → 3.37; Qwen3-30B-A3B Q4_K_M (128 experts) at 6 / 8 /
+    /// 12 / 16 sequences (0.375-1 per expert) 8.07 → 7.45 / 8.50 → 7.80 / 10.33 → 9.22 / 11.50 → 10.08, and the per-item matvec, which then
+    /// reaches half the expert count instead of a quarter (<see cref="IntDotPerItemMaxItems"/>), below both: OLMoE at 3 / 4 sequences 2.46 →
+    /// 1.86 / 2.77 → 2.12, Qwen3-30B-A3B at 6 / 8 sequences 8.07 → 6.40 / 8.50 → 7.32 (benchmarks/1642.md).
+    /// </summary>
+    private bool NativeMmqMoeReplacesStagedSkinny(Node n, TensorRef w, long k, long slots)
+        => !UseDirectSkinny(w.Type, half: true, 1, k) && !Q4zMoe(w.Type) && !UseNativeMoeGemm(w, k, w.Shape[1]) && DiagnosticSwitches.MoeTile == 0
+           && w.ByteOffset % (w.Type == DataType.Q6_K ? 2 : 16) == 0 && UseNativeMmqMoe(n, w.Type, k, n.Inputs[0].Shape.Rank == 3 ? slots : 1, slots);
+
+    /// <summary>
+    /// The q8_1 rows of x (<paramref name="rowsPerLead"/> rows per token: 1, or one per (token, slot) item) that the expert-grouped int8 MMA
+    /// GEMM reads for the batches of at least <paramref name="minItems"/> items of <paramref name="slots"/> slots, or null when no batch
+    /// reaches it or the rows are not 16-byte aligned.
+    /// </summary>
+    private TensorRef? NativeMmqMoeActivations(string label, Node n, TensorRef x, long xStride, long rowsPerLead, long slots, long k, long minItems)
+    {
+        long rowsMax = x.Shape[0] * rowsPerLead;
+        long minRows = rowsPerLead == 1 ? (minItems + slots - 1) / slots : minItems;
+        if (rowsMax < minRows)
+        {
+            return null;
+        }
+
+        var quantized = QuantizedActivations(label, [n], n.Inputs[0], x, xStride, rowsPerLead, k, minRows, rowsMax);
+        return quantized.ByteOffset % 16 == 0 ? quantized : null;
+    }
+
+    /// <summary>
+    /// Emits the expert-grouped int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) over <paramref name="w"/> for the batches
+    /// where <paramref name="serves"/> holds, on <see cref="NativeMmqMoeTileRows"/>-row routing tiles (<paramref name="tiles"/> of them):
+    /// the tile rows read the q8_1 rows <paramref name="quantized"/> (<see cref="NativeMmqMoeActivations"/>; one per item with
+    /// <paramref name="perItem"/>, else one per token: row item / S),
+    /// <paramref name="outputs"/> outputs per item (<paramref name="dual"/>: of both matrices, through <c>NM_EPI2</c>) with the CUDA
+    /// <paramref name="epilogue"/> of <c>gemm_moe_native.cu</c> (<c>NM_EPI2</c> / <c>NM_EPI1</c> over <c>NM_EPI_FIELDS</c>; empty for none).
+    /// <paramref name="args"/> / <paramref name="reads"/> follow x as for <c>gemm_moe_native.cu</c> (weights, scratch, y, tables, T);
+    /// <paramref name="moeMacros"/> holds the grouped GEMM's ROW_BYTES, EXPERT_BYTES, MAXTILES and S. With <paramref name="q8Only"/> (dual form:
+    /// the args hold the q8_1 rows per item after y, <see cref="ProducerQ8Copy"/>) the store also writes the q8_1 rows (<c>MQN_Y8</c>),
+    /// without the f32 rows while q8Only holds.
+    /// </summary>
+    private void EmitNativeMmqMoe(string label, Node[] nodes, TensorRef quantized, bool perItem, TensorRef w, long outputs, bool dual, string epilogue,
+        Dictionary<string, string> moeMacros, KernelArg[] args, TensorRef[] reads, TensorRef[] outs, Func<Bindings, bool> serves, Func<Bindings, uint> tiles,
+        Func<bool>? q8Only = null)
+    {
+        long k = w.Shape[2];
+        var macros = Macros(("K", k), ("N", outputs), ("Y_STRIDE", outputs), ("MQN_FMT", NativeMmqFormat(w.Type)), ("MQN_BM", NativeMmqMoeTileRows),
+            ("MQN_DUAL", dual ? 1 : 0), ("MQN_MOE", 1), ("MQN_X_DIV", perItem ? "1" : moeMacros["S"]), ("MQN_SKIP", 1));
+        foreach (string name in (string[])["ROW_BYTES", "EXPERT_BYTES", "MAXTILES", "S"])
+        {
+            macros[name] = moeMacros[name];
+        }
+
+        foreach (var (name, value) in DiagnosticSwitches.NativeMmqExtraMacros)
+        {
+            macros[name] = value;
+        }
+
+        macros["MQN_RAW"] = "1";
+        long columns = Grid.Div(dual ? 2 * outputs : outputs, NativeMmqColumns);
+        KernelVariant Variant(int y8, Func<Bindings, bool> pick)
+        {
+            var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", epilogue, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(NativeMmqMoeTileRows, raw: true, w.Type),
+                _opt.Target, new Dictionary<string, string>(macros) { ["MQN_Y8"] = y8.ToString(CultureInfo.InvariantCulture) }, _opt.Cache, null, _opt.Compile.CancellationToken);
+            return new KernelVariant(pick, kernel, b => new Grid((uint)columns, tiles(b)));
+        }
+
+        Emit(label + (q8Only is null ? " native mmq" : " native mmq +q8"), nodes,
+            q8Only is null ? [Variant(0, serves)] : [Variant(1, b => serves(b) && !q8Only()), Variant(2, b => serves(b) && q8Only())],
+            [Pointer(quantized), .. args], [quantized, .. reads], outs);
+    }
+
+    /// <summary>
+    /// The first routed item count from which an expert product of the segment reads <paramref name="value"/> (rows of <paramref name="k"/>
+    /// values per item) on the expert-grouped int8 MMA GEMM (a MatMulId with experts of that K, <see cref="NativeMmqMoeFirstItems"/>),
+    /// or null when none does: the dual gate / up form then writes the down projection's q8_1 rows.
+    /// </summary>
+    private long? NativeMmqMoeReaderMinItems(Value value, long k)
+    {
+        foreach (var node in _seg.Nodes)
+        {
+            if (node.Op.Name != "MatMulId" || RootOf(node.Inputs[0]) != value || node.Inputs[1].Shape.Rank != 3 || node.Inputs[1].Shape[2].IsSymbolic
+                || node.Inputs[1].Shape[2].Fixed != k)
+            {
+                continue;
+            }
+
+            var w = node.Inputs[1];
+            var weights = _refs.TryGetValue(w, out var stored) ? stored : w.Kind == ValueKind.Weight ? Ref(w) : (TensorRef?)null;
+            long slots = node.Inputs[2].Shape[1].Fixed;
+            if (weights is not null && NativeMmqMoeFirstItems(node, weights, node.Inputs[0].Shape.Rank == 3 ? slots : 1, slots) is { } first)
+            {
+                return first;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>True when the hand-written int8 MMA GEMM can read <paramref name="w"/> (its rows' alignment) and the q8_1 rows of <paramref name="quantized"/>.</summary>
@@ -361,7 +550,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private Func<long, int> NativeMmqSplitOf(Node? matmul, long n, long k)
     {
-        long steps = k / 128;
+        long steps = Grid.Div(k, 128);
         long sms = Math.Max(1, _opt.ComputeUnits);
         long ownColumns = Grid.Div(n, NativeMmqColumns);
         if (matmul is null || NativeMmqGroupWidths(matmul) is not { } widths)

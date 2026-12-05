@@ -13,7 +13,8 @@ internal interface IDeviceInputCopySegment
     /// Copies <paramref name="bytes"/> bytes of <paramref name="producer"/>'s output <paramref name="output"/> (dense logical layout, from
     /// <paramref name="outputByteOffset"/>, as its last execution left it) into this segment's input <paramref name="input"/> at
     /// <paramref name="inputByteOffset"/>, for the next execution, as <see cref="ICompiledSegment.SetInput"/> would with the same bytes.
-    /// The copy is complete on return: the producer may execute again right after.
+    /// The producer may execute again right after the return: the copy is complete then, or (Vulkan, #1496: both segments submit to the
+    /// device's one queue) ordered before every later submission, so the producer's next execution cannot overwrite the bytes first.
     /// </summary>
     /// <returns>False when nothing was copied: the producer's memory is not reachable from this segment (another device or provider), or the
     /// ranges exceed either buffer. The caller then passes the value through host memory.</returns>

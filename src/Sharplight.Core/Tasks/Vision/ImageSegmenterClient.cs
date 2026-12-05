@@ -107,6 +107,15 @@ internal sealed class ImageSegmenterClient : IPromptableSegmenter
         }, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>Encodes one small grey image and segments it with one point (#1522): the image encoder and the mask decoder take fixed input sizes, so their first runs happen at load.</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        var image = await EncodeImageAsync(VisionWarmUp.Image(), cancellationToken).ConfigureAwait(false);
+        using var result = await SegmentAsync(image, SegmentationPrompt.FromPoint(VisionWarmUp.DefaultSide / 2f, VisionWarmUp.DefaultSide / 2f), null, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public void Dispose()
     {
         _encoder.Dispose();
@@ -194,14 +203,18 @@ internal sealed class ImageSegmenterClient : IPromptableSegmenter
     private SegmentMask ToMask(float[] lowRes, float score, int width, int height)
     {
         var square = PlaneResampling.Bilinear(lowRes, _maskSize, _maskSize, _inputSize, _inputSize);
-        var full = PlaneResampling.Bilinear(square, _inputSize, _inputSize, width, height);
-        var pixels = new bool[full.Length];
-        for (int i = 0; i < full.Length; i++)
+        var pool = _model.BufferPool;
+        using var full = pool.Rent<float>(width * height);
+        PlaneResampling.Bilinear(square, _inputSize, _inputSize, width, height, full.Span);
+        var mask = pool.Rent<bool>(width * height);
+        var pixels = mask.Span;
+        var values = full.Span;
+        for (int i = 0; i < values.Length; i++)
         {
-            pixels[i] = full[i] > 0;
+            pixels[i] = values[i] > 0;
         }
 
-        return new SegmentMask(width, height, pixels, score);
+        return new SegmentMask(width, height, mask, score);
     }
 
     private static Graph.Value Input(CompiledModel model, string name) => model.Graph.Inputs.First(v => v.Input!.Name == name);

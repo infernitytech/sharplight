@@ -39,6 +39,10 @@ internal sealed class NativeEngine : IDisposable
     private readonly ConcurrentDictionary<nint, bool> _models = new();
     /// <summary>The handles of the engine's live transcriptions (#959).</summary>
     private readonly ConcurrentDictionary<nint, bool> _live = new();
+    private readonly ConcurrentDictionary<nint, bool> _conversations = new();
+
+    /// <summary>The encoded segmentation image handles (#1499), which the engine's disposal removes.</summary>
+    private readonly ConcurrentDictionary<nint, bool> _segmentationImages = new();
     /// <summary>Cancels every load and preparation when the engine is destroyed.</summary>
     private readonly CancellationTokenSource _closing = new();
     private readonly DeviceUse _deviceUse;
@@ -362,6 +366,20 @@ internal sealed class NativeEngine : IDisposable
                 live.Abort(new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the live transcription."));
             }
 
+            if (Volatile.Read(ref model.Conversation) is { } conversation)
+            {
+                conversation.WaitForEnd(drain);
+                conversation.Abort(new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the speech conversation."));
+            }
+
+            // Encoded segmentation images hold no lease: they are dropped at once (a call segmenting one has its own lease and drains).
+            foreach (var image in model.SegmentationImages)
+            {
+                image.Invalidate();
+            }
+
+            model.SegmentationImages.Clear();
+
             try
             {
                 Manager.UnregisterAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
@@ -429,6 +447,75 @@ internal sealed class NativeEngine : IDisposable
     }
 
     /// <summary>
+    /// Starts a speech conversation (#1500) on a loaded speech-to-speech model, or on a loaded chat model that hears recordings and speaks in its own voice
+    /// (<see cref="Llm.Serving.Chat.ChatSpeechConversation"/>), holding a lease on it until the run ends.
+    /// </summary>
+    public unsafe NativeSpeechConversation StartConversation(NativeModel model, SpeechConversationOptions options, CancellationToken cancellationToken,
+        delegate* unmanaged[Cdecl]<void*, byte*, double, void> onText, delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData)
+    {
+        var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        ModelLease lease;
+        ISpeechConversation client;
+        try
+        {
+            (lease, client) = AcquireConversation(model, stop.Token);
+        }
+        catch
+        {
+            stop.Dispose();
+            throw;
+        }
+
+        return NativeSpeechConversation.Start(model, lease, client, options, stop, cancellationToken, onText, onAudio, userData);
+    }
+
+    /// <summary>A lease on a loaded model and its conversation client: a speech-to-speech model's, or a speaking chat model's.</summary>
+    private (ModelLease Lease, ISpeechConversation Client) AcquireConversation(NativeModel model, CancellationToken cancellationToken)
+    {
+        if (model.Options.Kind != HostedModelKind.Chat)
+        {
+            return AcquireClient<ISpeechConversation>(model, Models.ModelKinds.SpeechToSpeech, cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        ModelLease lease;
+        lock (model.Gate)
+        {
+            var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
+            if (state != ModelState.Loaded)
+            {
+                throw new NativeApiException(NativeStatus.InvalidState,
+                    $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
+            }
+
+            lease = Manager.Host.AcquireAsync(model.Name, HostedModelKind.Chat, cancellationToken).GetAwaiter().GetResult();
+        }
+
+        try
+        {
+            if (lease.Model is not IChatModel chat || !Llm.Serving.Chat.ChatSpeechConversation.Supports(chat.Service))
+            {
+                throw new NativeApiException(NativeStatus.ModelUnsupported,
+                    "The chat model cannot hold a spoken conversation: it needs audio input and a voice of its own (Qwen2.5-Omni, MiniCPM-o with their speech models), "
+                    + "or create a speech-to-speech model (task \"speech-to-speech\", e.g. Moshi).");
+            }
+
+            return (lease, Llm.Serving.Chat.ChatSpeechConversation.For(chat.Service));
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Remembers a speech conversation handle, which the engine's disposal ends.</summary>
+    public void TrackConversation(nint conversation) => _conversations[conversation] = true;
+
+    /// <summary>Forgets a finished speech conversation handle.</summary>
+    public void ForgetConversation(nint conversation) => _conversations.TryRemove(conversation, out _);
+
+    /// <summary>
     /// Transcribes a whole recording on a loaded speech recognition model (#982), holding a lease on it for the call. Whole-recording transcriptions of one model
     /// run one after the other (a recognizer runs one request at a time); while a live transcription runs on the model, it is an error.
     /// </summary>
@@ -486,9 +573,73 @@ internal sealed class NativeEngine : IDisposable
 
     /// <summary>A lease on a loaded speech recognition model and its recognizer; a model that is not loaded or is no speech recognition model is an error.</summary>
     private (ModelLease Lease, ISpeechRecognizer Recognizer) AcquireRecognizer(NativeModel model, CancellationToken cancellationToken)
+        => AcquireClient<ISpeechRecognizer>(model, Models.ModelKinds.SpeechRecognition, cancellationToken);
+
+    /// <summary>
+    /// Runs <paramref name="body"/> with the <typeparamref name="TClient"/> of a loaded task model (#1485: embeddings, reranking, text classification,
+    /// speech synthesis), holding a lease on the model for the call (an unload waits for it up to its drain time). Calls of several threads run at
+    /// once, as the server's endpoints call the clients. A model that is not loaded or was created for another task is an error.
+    /// </summary>
+    /// <param name="model">The model.</param>
+    /// <param name="task">The task the client serves (<see cref="Models.ModelKinds"/>), for the error message.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <param name="body">The work, with the client and the call's token (also cancelled when the engine is destroyed).</param>
+    public T OnTask<TClient, T>(NativeModel model, string task, CancellationToken cancellationToken, Func<TClient, CancellationToken, T> body)
+        where TClient : class, Tasks.ITaskClient
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        var token = linked.Token;
+        var (lease, client) = AcquireClient<TClient>(model, task, token);
+        using (lease)
+        {
+            try
+            {
+                return body(client, token);
+            }
+            catch (Exception error) when (error is not (NativeApiException or OperationCanceledException) && !IsLoaded(model))
+            {
+                throw new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the call.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A lease on a loaded task model and its <typeparamref name="TClient"/>; a model that is not loaded or has no such client (another task) is an
+    /// error.
+    /// </summary>
+    private (ModelLease Lease, TClient Client) AcquireClient<TClient>(NativeModel model, string task, CancellationToken cancellationToken)
+        where TClient : class, Tasks.ITaskClient
+    {
+        if (model.Options.Kind == HostedModelKind.Chat)
+        {
+            // Not loaded is reported first, as before.
+            _ = AcquireLease(model, cancellationToken, check: true);
+            throw new NativeApiException(NativeStatus.ModelUnsupported,
+                $"The model is a chat model, not a {task} model; create it with task \"{task}\" (sharplight_model_options.task).");
+        }
+
+        var lease = AcquireLease(model, cancellationToken)!;
+        try
+        {
+            var client = (lease.Model as Hosting.Loaders.ITaskClientModel)?.FindClient<TClient>()
+                ?? throw new NativeApiException(NativeStatus.ModelUnsupported,
+                    $"The model is not a {task} model (it was created with task \"{model.Options.Task ?? model.Options.Kind.ToString().ToLowerInvariant()}\").");
+            return (lease, client);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// A lease on a loaded model (any kind); a model that is not loaded is an error. With <paramref name="check"/> it only checks that the model
+    /// is loaded and returns <see langword="null"/>.
+    /// </summary>
+    private ModelLease? AcquireLease(NativeModel model, CancellationToken cancellationToken, bool check = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ModelLease lease;
         lock (model.Gate)
         {
             var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
@@ -498,27 +649,78 @@ internal sealed class NativeEngine : IDisposable
                     $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
             }
 
-            if (model.Options.Kind != HostedModelKind.TaskModel)
-            {
-                throw new NativeApiException(NativeStatus.ModelUnsupported,
-                    "The model is not a speech recognition model; create it with task \"speech-recognition\" (sharplight_model_options.task).");
-            }
+            return check ? null : Manager.Host.AcquireAsync(model.Name, model.Options.Kind, cancellationToken).GetAwaiter().GetResult();
+        }
+    }
 
-            lease = Manager.Host.AcquireAsync(model.Name, HostedModelKind.TaskModel, cancellationToken).GetAwaiter().GetResult();
+    /// <summary>
+    /// Runs <paramref name="body"/> with the task clients of a loaded model (#1494), holding a lease on it for the call: the clients of a task model,
+    /// <see langword="null"/> for a chat model. A model that is not loaded is an error.
+    /// </summary>
+    /// <param name="model">The model.</param>
+    /// <param name="body">The work, with the model's clients.</param>
+    public T OnLoaded<T>(NativeModel model, Func<Hosting.Loaders.ITaskClientModel?, T> body)
+    {
+        if (model.Options.Kind == HostedModelKind.Chat)
+        {
+            _ = AcquireLease(model, _closing.Token, check: true);
+            return body(null);
+        }
+
+        using var lease = AcquireLease(model, _closing.Token)!;
+        try
+        {
+            return body(lease.Model as Hosting.Loaders.ITaskClientModel);
+        }
+        catch (Exception error) when (error is not (NativeApiException or OperationCanceledException) && !IsLoaded(model))
+        {
+            throw new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the call.");
+        }
+    }
+
+    /// <summary>
+    /// Encodes an image on a loaded promptable segmentation model (#1499) for <paramref name="encoded"/>, which belongs to the model from the start
+    /// of the encoding, so that an unload meanwhile invalidates it.
+    /// </summary>
+    public void EncodeSegmentationImage(NativeSegmentationImage encoded, Vision.RgbImage image, CancellationToken cancellationToken)
+    {
+        var model = encoded.Model;
+        lock (model.Gate)
+        {
+            model.SegmentationImages.Add(encoded);
         }
 
         try
         {
-            var recognizer = (lease.Model as Hosting.Loaders.ITaskClientModel)?.FindClient<ISpeechRecognizer>()
-                ?? throw new NativeApiException(NativeStatus.ModelUnsupported, "The model is not a speech recognition model.");
-            return (lease, recognizer);
+            OnTask<Vision.IPromptableSegmenter, bool>(model, Models.ModelKinds.ImageSegmentation, cancellationToken, (segmenter, token) =>
+            {
+                encoded.Attach(segmenter, segmenter.EncodeImageAsync(image, token).GetAwaiter().GetResult());
+                return true;
+            });
         }
         catch
         {
-            lease.Dispose();
+            DetachSegmentationImage(encoded);
             throw;
         }
     }
+
+    /// <summary>Detaches a destroyed (or failed) encoded image from its model.</summary>
+    public static void DetachSegmentationImage(NativeSegmentationImage encoded)
+    {
+        lock (encoded.Model.Gate)
+        {
+            encoded.Model.SegmentationImages.Remove(encoded);
+        }
+
+        encoded.Invalidate();
+    }
+
+    /// <summary>Remembers an encoded segmentation image handle, which the engine's disposal removes.</summary>
+    public void TrackSegmentationImage(nint encoded) => _segmentationImages[encoded] = true;
+
+    /// <summary>Forgets a destroyed encoded segmentation image handle.</summary>
+    public void ForgetSegmentationImage(nint encoded) => _segmentationImages.TryRemove(encoded, out _);
 
     /// <summary>Remembers a live transcription handle, which the engine's disposal ends.</summary>
     public void TrackLive(nint live) => _live[live] = true;
@@ -593,6 +795,31 @@ internal sealed class NativeEngine : IDisposable
             catch (NativeApiException)
             {
                 // Finished meanwhile.
+            }
+        }
+
+        foreach (var handle in _conversations.Keys)
+        {
+            try
+            {
+                NativeHandles.SpeechConversations.Remove(handle)
+                    .Abort(new NativeApiException(NativeStatus.InvalidState, "The engine was destroyed during the speech conversation."));
+            }
+            catch (NativeApiException)
+            {
+                // Finished meanwhile.
+            }
+        }
+
+        foreach (var handle in _segmentationImages.Keys)
+        {
+            try
+            {
+                DetachSegmentationImage(NativeHandles.SegmentationImages.Remove(handle));
+            }
+            catch (NativeApiException)
+            {
+                // Destroyed meanwhile.
             }
         }
 

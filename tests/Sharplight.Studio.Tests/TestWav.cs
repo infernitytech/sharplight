@@ -26,5 +26,9 @@ internal static class TestWav
     /// <summary>Writes a 16-bit WAV file to a stream.</summary>
     /// <param name="stream">The stream; not disposed.</param>
     /// <param name="audio">The audio.</param>
-    public static void Write(Stream stream, AudioBuffer audio) => stream.Write(TestAudioFiles.WavEncoder.Encode(audio));
+    public static void Write(Stream stream, AudioBuffer audio)
+    {
+        using var wav = TestAudioFiles.WavEncoder.Encode(audio);
+        stream.Write(wav.Span);
+    }
 }

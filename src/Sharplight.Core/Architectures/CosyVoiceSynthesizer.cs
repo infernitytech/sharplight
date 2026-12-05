@@ -180,7 +180,8 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
 
         var encoders = _encoders ??= new S3SpeechEncoders(_model);
-        var mono = recording.ToMono().Samples;
+        using var monoAudio = recording.ToMono();
+        var mono = monoAudio.Samples;
         var ref16 = AudioResampler.Resample(mono.Span, 1, recording.SampleRate, 16000);
         if (ref16.Length > CosyVoiceAdapter.MaxCloneSeconds * 16000)
         {
@@ -591,13 +592,32 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
     private AudioBuffer Synthesize(string text, SpeechSynthesisOptions? options, CancellationToken cancellationToken)
     {
-        var parts = new List<float>();
+        var parts = new List<float[]>();
+        int total = 0;
         foreach (string utterance in Utterances(text, options))
         {
-            parts.AddRange(SynthesizeUtterance(utterance, options, cancellationToken));
+            var part = SynthesizeUtterance(utterance, options, cancellationToken);
+            parts.Add(part);
+            total += part.Length;
         }
 
-        return new AudioBuffer(parts.ToArray(), SampleRate);
+        var samples = AudioBuffer.RentSamples(_model.BufferPool, total);
+        try
+        {
+            int offset = 0;
+            foreach (var part in parts)
+            {
+                part.CopyTo(samples.Span[offset..]);
+                offset += part.Length;
+            }
+
+            return new AudioBuffer(samples, SampleRate);
+        }
+        catch
+        {
+            samples.Dispose();
+            throw;
+        }
     }
 
     private float[] SynthesizeUtterance(string utterance, SpeechSynthesisOptions? options, CancellationToken cancellationToken)
@@ -659,7 +679,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             var samples = SynthesizeUtterance(utterance, options, cancellationToken);
             if (samples.Length > 0)
             {
-                emit(new AudioBuffer(samples, SampleRate));
+                emit(AudioBuffer.CopyOf(samples, SampleRate, 1, _model.BufferPool));
             }
 
             return;
@@ -683,7 +703,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             int upto = final ? audio.Length : Math.Min(audio.Length, usable * _samplesPerFrame);
             if (upto > emitted)
             {
-                emit(new AudioBuffer(audio[emitted..upto], SampleRate));
+                emit(AudioBuffer.CopyOf(audio.AsSpan(emitted..upto), SampleRate, 1, _model.BufferPool));
                 emitted = upto;
             }
         }
@@ -768,7 +788,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The embedding tables on the host: the speech embedding read once, text rows read per token from the weight.</summary>
     private sealed class Tables(ModelDefinition definition)
     {
-        private readonly float[] _speech = WeightConversions.ReadFloats(definition.Weights["token_embedding.weight"]);
+        private readonly float[] _speech = WeightValues.ReadFloats(definition.Weights["token_embedding.weight"]);
         private readonly int _width = (int)definition.Weights["token_embedding.weight"].Shape[1].Fixed;
         private readonly WeightInfo _text = definition.Weights[CosyVoiceAdapter.TextEmbeddingWeight];
         private float[]? _textAll;
@@ -783,7 +803,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 return;
             }
 
-            _textAll ??= WeightConversions.ReadFloats(_text);
+            _textAll ??= WeightValues.ReadFloats(_text);
             _textAll.AsSpan(token * _width, _width).CopyTo(target);
         }
     }

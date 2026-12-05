@@ -33,6 +33,11 @@ internal sealed record LoweringOptions
     /// </summary>
     public int ComputeUnits { get; init; }
     /// <summary>
+    /// GPU cores of an Apple GPU (Metal: the IORegistry's <c>gpu-core-count</c>), 0 = unknown or another provider. Unlike
+    /// <see cref="ComputeUnits"/> it only sizes the key ranges of the decode attention (<c>GraphLowerer.WaveDecodeWorkgroups</c>).
+    /// </summary>
+    public int GpuCores { get; init; }
+    /// <summary>
     /// True (default) when workgroups of one dispatch can hand results to each other through device-scope fences and atomics (a
     /// workgroup publishes partial results, the last one to arrive acquires and merges them). False on Metal, whose memory model
     /// only has relaxed atomics and threadgroup-scope barriers within a dispatch, and on Vulkan devices without device scope in the

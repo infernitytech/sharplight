@@ -48,9 +48,12 @@ internal sealed class ImageGenerationRunner(GenerateImageSettings settings)
         ImageGenerationResult? result = null;
         for (int run = 0; run < Math.Max(1, settings.Runs); run++)
         {
+            // Every run's images own pooled pixels: the earlier runs' go back to the pool (#1514).
+            result?.Dispose();
             result = await RunOnceAsync(generator, run, cancellationToken);
         }
 
+        using var last = result!;
         for (int i = 0; i < result!.Images.Count; i++)
         {
             string path = result.Images.Count == 1 ? settings.Output : InsertSuffix(settings.Output, i.ToString(System.Globalization.CultureInfo.InvariantCulture));

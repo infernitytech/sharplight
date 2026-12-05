@@ -3,8 +3,10 @@
 Agent notes moved from CLAUDE.md (#1065). NVIDIA / RADV driver pitfalls (division accuracy, barriers, vector loads, large tables, memory import), Vulkan GEMM / attention variants, timing warm-up. Lowering shared with CUDA: gpu-common.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
-- NVIDIA Vulkan timings (#629, benchmarks §288): after ~3 s idle (a compile) the GPU is at P3 and the first ~0.2 s of steps run up to 1.7x slower; CUDA is not affected. `--bench` warms up
-  for 1 s (`SHARPLIGHT_BENCH_WARMUP_MS`); other tools need enough warm-up. `SHARPLIGHT_BENCH_STEPS=1` prints the GPU time of every decode step.
+- NVIDIA Vulkan timings (#629, benchmarks §288): after ~3 s idle (a compile) the GPU is at P3 and the first ~0.2 s of steps run up to 1.7x slower. CUDA ramps
+  too, less (#1316, docs/benchmarks/1316.md: P2 at once, SM boost 2,550 → ~2,800 MHz only after a few hundred ms of load, ~9 % on a 6 ms prefill). `--bench` warms up
+  both for 1 s (`SHARPLIGHT_BENCH_WARMUP_MS`); other tools need enough warm-up. `SHARPLIGHT_BENCH_STEPS=1` prints the GPU time of every decode step
+  and the wall / GPU ms of every timed prefill repeat in run order.
 
 - Device code on NVIDIA (#1324, docs/load-times.md): the proprietary driver's VK_KHR_pipeline_binary binaries depend on the capturing
   process's shader disk cache (`~/.cache/nvidia/GLCache`): once it is large the driver adds a 2 MiB `_NVDICT_` dictionary binary to every
@@ -85,3 +87,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
   out-of-memory right after a load starts streaming is not necessarily the planner: read the heap figures in the exception.
+
+- A submit-and-wait (`VulkanDevice.Immediate`, `SubmitAndWait`) costs ~0.7 ms of fixed latency on the RTX 4090 even for a 4 KB copy (#1496,
+  docs/benchmarks/1425.md); in a per-step path submit on the device's one queue without waiting and let barriers order it (as
+  `VulkanSegment.TryCopyInputFrom`). With resizable BAR, `MemoryUsage.Upload` staging is device-local video memory (the RTX 4090 offers all
+  24 GB), so a copy into the upload staging is as fast as one into a device buffer.

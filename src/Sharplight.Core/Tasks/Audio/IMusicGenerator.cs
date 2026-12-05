@@ -28,7 +28,7 @@ public interface IMusicGenerator : ITaskClient
     /// <param name="request">What to generate.</param>
     /// <param name="options">Guidance, sampling and seed, or <see langword="null"/> for the model's defaults.</param>
     /// <param name="cancellationToken">Stops generation between steps.</param>
-    /// <returns>The audio and the seed of its sampling.</returns>
+    /// <returns>The audio and the seed of its sampling; an owner of pooled memory, the caller disposes it.</returns>
     public Task<AudioGenerationResult> GenerateAsync(MusicGenerationRequest request, MusicGenerationOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -39,7 +39,7 @@ public interface IMusicGenerator : ITaskClient
     /// <param name="request">What to generate.</param>
     /// <param name="options">Guidance, sampling and seed, or <see langword="null"/> for the model's defaults.</param>
     /// <param name="cancellationToken">Stops generation between steps.</param>
-    /// <returns>Updates while generating, then one with the result.</returns>
+    /// <returns>Updates while generating, then one with the result; each update owns its audio (preview or result), the consumer disposes it.</returns>
     public IAsyncEnumerable<AudioGenerationUpdate> GenerateStreamingAsync(MusicGenerationRequest request, MusicGenerationOptions? options = null,
         CancellationToken cancellationToken = default);
 }

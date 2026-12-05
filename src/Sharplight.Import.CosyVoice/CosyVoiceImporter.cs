@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Sharplight.Audio;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.Onnx;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Import.PyTorch;
 
@@ -39,8 +40,6 @@ internal sealed partial class CosyVoiceImporter : IModelImporter
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "cosyvoice3";
 
-    private const string Gain = ".parametrizations.weight.original0";
-    private const string Direction = ".parametrizations.weight.original1";
     private const string TokenizerFolder = "CosyVoice-BlankEN";
 
     /// <inheritdoc/>
@@ -59,61 +58,46 @@ internal sealed partial class CosyVoiceImporter : IModelImporter
     /// <exception cref="InvalidDataException">The folder is not a CosyVoice 3 release.</exception>
     public ModelSource Open(string path)
     {
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
+        string tokenizerDir = Path.Combine(path, TokenizerFolder);
+        var llm = scope.Own(SafetensorsFile.OpenTorch(Path.Combine(path, "llm.pt"), _torch));
+        int speechRows = MapLanguageModel(llm, tokenizerDir, weights, metadata);
+
+        var flow = scope.Own(SafetensorsFile.OpenTorch(Path.Combine(path, "flow.pt"), _torch));
+        MapFolded(flow, "flow.", weights);
+        var hift = scope.Own(SafetensorsFile.OpenTorch(Path.Combine(path, "hift.pt"), _torch));
+        MapFolded(hift, "hift.", weights);
+
+        using (var tokenizerConfig = HfConfig.Load(tokenizerDir))
         {
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
-            string tokenizerDir = Path.Combine(path, TokenizerFolder);
-            var llm = SafetensorsFile.OpenTorch(Path.Combine(path, "llm.pt"), _torch);
-            owned.Add(llm);
-            int speechRows = MapLanguageModel(llm, tokenizerDir, weights, metadata);
-
-            var flow = SafetensorsFile.OpenTorch(Path.Combine(path, "flow.pt"), _torch);
-            owned.Add(flow);
-            MapFolded(flow, "flow.", weights);
-            var hift = SafetensorsFile.OpenTorch(Path.Combine(path, "hift.pt"), _torch);
-            owned.Add(hift);
-            MapFolded(hift, "hift.", weights);
-
-            using (var tokenizerConfig = HfConfig.Load(tokenizerDir))
-            {
-                AddTokenizer(metadata, tokenizerDir, tokenizerConfig);
-            }
-
-            var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-            string tokenizerOnnx = Path.Combine(path, "speech_tokenizer_v3.onnx");
-            string campplusOnnx = Path.Combine(path, "campplus.onnx");
-            if (File.Exists(tokenizerOnnx) && File.Exists(campplusOnnx))
-            {
-                MapOnnx(tokenizerOnnx, "speech_tokenizer.", SpeechTokenizerName, weights, owned);
-                MapOnnx(campplusOnnx, "campplus.", static n => n, weights, owned);
-                AddCloningFilters(attachments);
-            }
-
-            metadata[CanonicalKeys.Architecture] = Architecture;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
-            AddHyperParameters(metadata, File.ReadAllText(Path.Combine(path, "cosyvoice3.yaml")), speechRows);
-            return new ModelSource
-            {
-                Format = "cosyvoice",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = owned,
-                Path = path,
-            };
+            AddTokenizer(metadata, tokenizerDir, tokenizerConfig);
         }
-        catch
+
+        var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
+        string tokenizerOnnx = Path.Combine(path, "speech_tokenizer_v3.onnx");
+        string campplusOnnx = Path.Combine(path, "campplus.onnx");
+        if (File.Exists(tokenizerOnnx) && File.Exists(campplusOnnx))
         {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
+            MapOnnx(tokenizerOnnx, "speech_tokenizer.", SpeechTokenizerName, weights, scope.Resources);
+            MapOnnx(campplusOnnx, "campplus.", static n => n, weights, scope.Resources);
+            AddCloningFilters(attachments);
         }
+
+        metadata[CanonicalKeys.Architecture] = Architecture;
+        metadata[CanonicalKeys.Name] = ModelSource.NameFromPath(path);
+        AddHyperParameters(metadata, File.ReadAllText(Path.Combine(path, "cosyvoice3.yaml")), speechRows);
+        return new ModelSource
+        {
+            Format = "cosyvoice",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     // The Qwen2 backbone through the Hugging Face decoder mapping, with the speech embedding and head as its vocabulary; returns the speech rows.
@@ -169,25 +153,7 @@ internal sealed partial class CosyVoiceImporter : IModelImporter
 
     // Every tensor under the prefix, weight-normalized ones folded into a plain weight.
     private static void MapFolded(SafetensorsFile file, string prefix, Dictionary<string, WeightInfo> weights)
-    {
-        foreach (var (name, tensor) in file.Tensors)
-        {
-            if (name.EndsWith(Direction, StringComparison.Ordinal) || tensor.Type is null)
-            {
-                continue;
-            }
-
-            if (name.EndsWith(Gain, StringComparison.Ordinal))
-            {
-                string module = name[..^Gain.Length];
-                string canonical = prefix + module + ".weight";
-                weights[canonical] = HfWeightNormFolding.Fold(tensor.ToWeightInfo(), file.Tensors[module + Direction].ToWeightInfo(), canonical);
-                continue;
-            }
-
-            weights[prefix + name] = tensor.ToWeightInfo().As(prefix + name);
-        }
-    }
+        => WeightNormFolding.AddFolded(file.Tensors, prefix, static t => t.Type is null ? null : t.ToWeightInfo(), weights);
 
     /// <summary>Adds the parameters of an ONNX export of the S3 tokenizer or CAM++ under <paramref name="prefix"/> (renamed by <paramref name="rename"/>).</summary>
     internal static void MapOnnx(string file, string prefix, Func<string, string> rename, Dictionary<string, WeightInfo> weights, List<IDisposable> owned)

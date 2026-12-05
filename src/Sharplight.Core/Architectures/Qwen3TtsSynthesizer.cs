@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Sharplight.Audio;
 using Sharplight.Graph;
 using Sharplight.Llm;
@@ -8,7 +7,6 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
-using Sharplight.Tensors;
 using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
@@ -211,7 +209,8 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         ArgumentNullException.ThrowIfNull(recording);
         RequireCloning();
-        var all = recording.ConvertTo(SampleRate, 1).Samples;
+        using var converted = recording.ConvertTo(SampleRate, 1);
+        var all = converted.Samples;
         var samples = all.Span.Slice(0, Math.Min(all.Length, Qwen3TtsAdapter.MaxReferenceFrames * _frameSamples));
         if (samples.Length < _frameSamples)
         {
@@ -229,9 +228,9 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] SpeakerEmbedding(ReadOnlySpan<float> samples, CancellationToken cancellationToken = default)
     {
         RequireCloning();
-        var features = _speakerFeatures!.Value.Extract(samples);
+        using var features = _speakerFeatures!.Value.Extract(samples);
         var encoder = _speakerEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.SpeakerEncoderRole, EcapaTdnnGraph.GraphName, null, cancellationToken: cancellationToken);
-        encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == EcapaTdnnGraph.FeaturesInput), S3SpeechEncoders.TimeMajor(features));
+        encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == EcapaTdnnGraph.FeaturesInput), features.ToTimeMajor());
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = features.Frames;
         encoder.Run(run);
@@ -644,15 +643,15 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public AudioBuffer Decode(IReadOnlyList<int[]> frames, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(frames);
-        var samples = new List<float>(frames.Count * _frameSamples);
+        using var slices = new AudioParts();
         for (int start = 0; start < frames.Count; start += Qwen3TtsAdapter.CodecChunkFrames)
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + Qwen3TtsAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start), cancellationToken).Samples.Span);
+            slices.Add(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start), cancellationToken));
         }
 
-        return new AudioBuffer(samples.ToArray(), SampleRate);
+        return slices.ToBuffer(SampleRate, _model.BufferPool);
     }
 
     /// <summary>
@@ -670,8 +669,15 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return audio;
         }
 
-        int cut = (int)((double)reference / Math.Max(frames.Count, 1) * audio.Samples.Length);
-        return new AudioBuffer(audio.Samples[cut..], SampleRate);
+        try
+        {
+            int cut = (int)((double)reference / Math.Max(frames.Count, 1) * audio.Samples.Length);
+            return AudioBuffer.CopyOf(audio.Samples.Span[cut..], SampleRate, 1, _model.BufferPool);
+        }
+        finally
+        {
+            audio.Dispose();
+        }
     }
 
     /// <summary>Decodes frames <c>[first, end)</c> with <paramref name="context"/> frames before them whose audio is dropped.</summary>
@@ -714,7 +720,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         _codec.Run(parameters);
         var samples = new float[count * _frameSamples];
         _codec.GetOutput<float>(AudioCodecGraphs.AudioOutput, samples);
-        return new AudioBuffer(samples[(context * _frameSamples)..], SampleRate);
+        return AudioBuffer.CopyOf(samples.AsSpan(context * _frameSamples), SampleRate, 1, _model.BufferPool);
     }
 
     private Value Input(string name) => _codec!.Graph.Inputs.First(i => i.Input!.Name == name);
@@ -826,7 +832,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         public Tables(ModelDefinition definition, int predictorGroups)
         {
             var w = definition.Weights;
-            _codec = WeightConversions.ReadFloats(w["token_embedding.weight"]);
+            _codec = WeightValues.ReadFloats(w["token_embedding.weight"]);
             Hidden = (int)w["token_embedding.weight"].Shape[1].Fixed;
             if (w.TryGetValue(Prefix + "text_rows.weight", out var projected))
             {
@@ -837,20 +843,20 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             else
             {
                 _text = w[Prefix + "text_embedding.weight"];
-                _fc1 = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc1.weight"]);
-                _fc1Bias = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc1.bias"]);
-                _fc2 = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc2.weight"]);
-                _fc2Bias = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc2.bias"]);
+                _fc1 = WeightValues.ReadFloats(w[Prefix + "text_projection.linear_fc1.weight"]);
+                _fc1Bias = WeightValues.ReadFloats(w[Prefix + "text_projection.linear_fc1.bias"]);
+                _fc2 = WeightValues.ReadFloats(w[Prefix + "text_projection.linear_fc2.weight"]);
+                _fc2Bias = WeightValues.ReadFloats(w[Prefix + "text_projection.linear_fc2.bias"]);
             }
 
             _textWidth = (int)_text.Shape[1].Fixed;
-            _embeddings = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightConversions.ReadFloats(w[$"{Prefix}code_predictor.embedding.{i}.weight"]))];
-            _heads = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightConversions.ReadFloats(w[$"{Prefix}code_predictor.head.{i}.weight"]))];
+            _embeddings = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightValues.ReadFloats(w[$"{Prefix}code_predictor.embedding.{i}.weight"]))];
+            _heads = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightValues.ReadFloats(w[$"{Prefix}code_predictor.head.{i}.weight"]))];
             PredictorHidden = (int)w[$"{Prefix}code_predictor.head.0.weight"].Shape[1].Fixed;
             if (w.TryGetValue(Prefix + "code_predictor.projection.weight", out var projection))
             {
-                _projection = WeightConversions.ReadFloats(projection);
-                _projectionBias = WeightConversions.ReadFloats(w[Prefix + "code_predictor.projection.bias"]);
+                _projection = WeightValues.ReadFloats(projection);
+                _projectionBias = WeightValues.ReadFloats(w[Prefix + "code_predictor.projection.bias"]);
             }
         }
 
@@ -867,28 +873,10 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             if (_projected)
             {
-                return WeightConversions.ReadFloats(_text.RowSlice(_text.Name, token, 1));
+                return WeightValues.ReadFloats(_text.RowSlice(_text.Name, token, 1));
             }
 
-            var embedding = new float[_textWidth];
-            if (_text.Type == DataType.F32)
-            {
-                _text.Source.Read((long)token * _textWidth * sizeof(float), MemoryMarshal.AsBytes(embedding.AsSpan()));
-            }
-            else if (_text.Type == DataType.BF16)
-            {
-                var raw = new ushort[_textWidth];
-                _text.Source.Read((long)token * _textWidth * sizeof(ushort), MemoryMarshal.AsBytes(raw.AsSpan()));
-                for (int i = 0; i < raw.Length; i++)
-                {
-                    embedding[i] = BitConverter.Int32BitsToSingle(raw[i] << 16);
-                }
-            }
-            else
-            {
-                throw new NotSupportedException($"Qwen3-TTS: text embedding of type {_text.Type} is not supported.");
-            }
-
+            var embedding = WeightValues.ReadFloats(_text, (long)token * _textWidth, _textWidth);
             var inner = Linear(_fc1, _fc1Bias, embedding, _textWidth);
             for (int i = 0; i < inner.Length; i++)
             {

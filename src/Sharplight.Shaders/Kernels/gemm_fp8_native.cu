@@ -29,8 +29,30 @@
 // half of its bytes, element e as 16-bit word e (Y_STRIDE == N), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs).
 // Y16_ALL: at every step (the lowering launches it only for steps from Y16_MIN rows on, so the kernel has no f32 store path).
 //
+// F8N_RES (#1149; single-matrix f32 form only): the store adds res[t, n] (rows of Y_STRIDE, the residual stream a following row norm
+// reads): y = res + product, one round-to-nearest f32 add (no contraction), the Add the row norm's group computed before; y may be res.
+//
+// F8N_KS (#1508; single-matrix f32 form: not with DUAL, MULTI, Y16_MIN, F8N_RES or F8N_SLICES): a K split of F8N_KS equal slices of
+// whole 128-value K blocks ((K / 128) % F8N_KS == 0). Block z of the grid sums slice z (its K blocks as above, from a fresh total) into
+// partials [F8N_KS][T][N] at y (Y_STRIDE == N), then counts itself in arrivals[tile] (the tile's slot, zero before the launch); the last
+// block of a tile resets it and adds the tile's partials in slice order, ((0 + p0) + p1) + ... (as matmul.slang's splitk_reduce), into
+// yout (dense rows of N).
+// F8N_SLICES (#1508; same restrictions, not with F8N_KS): the same slices in one block: the K blocks of each slice are summed into
+// fresh accumulators, which are then added to a running total in slice order, ((0 + s0) + s1) + ..., and the total is stored: the
+// split launch and its reduction's result bit for bit, without the partials (batch-invariant serving: one split for every row count).
+//
+// F8N_BLOCK_SCALED (#1507; DeviceFeatures.BlockScaledFp8, compute capability 12.x, compiled for compute_XYf with SL_FAMILY_ARCH): the
+// block-scaled MMA of gemm_fp8_tma.cu's F8N_BLOCK_SCALED on the same power-of-two scales (activation rows with E4M3_UE8M0, weights of
+// WeightRepack.Fp8B128GroupedUe8m0): the scales' exponent fields go to mma ... kind::mxf8f6f4.block_scale as UE8M0 scale vectors and every
+// MMA adds into the output's running accumulator (no fresh accumulator and no promotion per K block), K block by K block and within a
+// block K step by K step, as gemm_fp8_tma.cu's 128- and 256-row tiles do; then the weight rows' mantissa factors (f8n_residuals, #1339)
+// multiply the sums once all K blocks are in, before F8N_EPI2 and the stores. So every tile form here and the block-scaled tiles of
+// gemm_fp8_tma.cu give an output the same bits (batch-invariant serving keeps the block-scaled mode). With F8N_SLICES the slices' sums
+// (each from a fresh accumulator) are added in slice order and the factor multiplies the total; with F8N_KS the partials are stored
+// unscaled and the fix-up multiplies its sums: the same results. F8N_KADD (#1361 measurement switch) as gemm_fp8_tma.cu's.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, XCAP, F8N_BM (default 128), F8N_BN, DUAL, F8N_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, Y16_MIN. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
+// MULTI_O2, Y16_MIN, F8N_RES, F8N_KS, F8N_SLICES, F8N_BLOCK_SCALED, F8N_KADD. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -57,15 +79,42 @@
 #if Y16_MIN && (MULTI || DUAL)
 #error "gemm_fp8_native: Y16_MIN with MULTI or DUAL"
 #endif
+#ifndef F8N_RES
+#define F8N_RES 0
+#endif
+#if F8N_RES && (MULTI || DUAL || Y16_MIN)
+#error "gemm_fp8_native: F8N_RES with MULTI, DUAL or Y16_MIN"
+#endif
+#ifndef F8N_KS
+#define F8N_KS 1
+#endif
+#ifndef F8N_SLICES
+#define F8N_SLICES 1
+#endif
+#if (F8N_KS > 1 || F8N_SLICES > 1) && (MULTI || DUAL || Y16_MIN || F8N_RES || (F8N_KS > 1 && F8N_SLICES > 1))
+#error "gemm_fp8_native: F8N_KS / F8N_SLICES only in the single-matrix f32 form, one of them"
+#endif
+#if (K / 128) % F8N_KS != 0 || (K / 128) % F8N_SLICES != 0
+#error "gemm_fp8_native: F8N_KS / F8N_SLICES must divide the K blocks"
+#endif
+#ifndef F8N_BLOCK_SCALED
+#define F8N_BLOCK_SCALED 0
+#endif
+#ifndef F8N_KADD
+#define F8N_KADD 0
+#endif
 // Weight rows per block: 128, or 64 for decode batches (twice the blocks for the same weights, so the last wave is shorter).
 #ifndef F8N_BN
 #define F8N_BN 128
 #endif
 // 64-row tiles (batches of 65 to a few hundred rows: twice the blocks) keep four stages in the same 99 KB.
+// F8N_STAGES (#1638): the lowering's deeper rings for the fewest rows (one block per SM; the same sums in the same order).
+#ifndef F8N_STAGES
 #if F8N_BM == 64
 #define F8N_STAGES 4
 #else
 #define F8N_STAGES 3
+#endif
 #endif
 #define F8N_WM 2
 #define F8N_WN 4
@@ -95,6 +144,13 @@ struct F8nParams
     const f8n_u8* w2;
 #endif
     float* y;
+#if F8N_KS > 1
+    float* yout;
+    f8n_u32* arrivals;
+#endif
+#if F8N_RES
+    const float* res;
+#endif
 #if MULTI
     const f8n_u8* w_1;
 #if MULTI > 2
@@ -141,12 +197,41 @@ static __device__ __forceinline__ void f8n_ldsm4(f8n_u32 addr, f8n_u32& r0, f8n_
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n" : "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3) : "r"(addr));
 }
 
+#if F8N_BLOCK_SCALED
+// c += (A * 2^(sa - 127)) (B * 2^(sb - 127)): the block-scaled E4M3 MMA of sm_120 as gemm_fp8_tma.cu issues it (kind::mxf8f6f4,
+// scale_vec::1X, byte 0 of the scale registers, thread pairs 0 / 1 of each quad).
+static __device__ __forceinline__ void f8n_mma_bs(float* c, const f8n_u32* a, f8n_u32 b0, f8n_u32 b1, f8n_u32 sa, f8n_u32 sb)
+{
+    asm volatile("mma.sync.aligned.kind::mxf8f6f4.block_scale.scale_vec::1X.m16n8k32.row.col.f32.e4m3.e4m3.f32.ue8m0 "
+                 "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, {%10}, {%11, %12}, {%13}, {%14, %15};\n"
+                 : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
+                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1),
+                   "r"(sa), "h"((unsigned short)0), "h"((unsigned short)0), "r"(sb), "h"((unsigned short)0), "h"((unsigned short)0));
+}
+
+// The block-scaled MMA into the running accumulator, or (F8N_KADD) into zeroed registers whose sums f32 adds put into it, as gemm_fp8_tma.cu's.
+static __device__ __forceinline__ void f8n_mma_acc(float* c, const f8n_u32* a, f8n_u32 b0, f8n_u32 b1, f8n_u32 sa, f8n_u32 sb)
+{
+#if F8N_KADD
+    float part[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f8n_mma_bs(part, a, b0, b1, sa, sb);
+#pragma unroll
+    for (int e = 0; e < 4; e++)
+    {
+        c[e] += part[e];
+    }
+#else
+    f8n_mma_bs(c, a, b0, b1, sa, sb);
+#endif
+}
+#else
 static __device__ __forceinline__ void f8n_mma(float* c, const f8n_u32* a, f8n_u32 b0, f8n_u32 b1)
 {
     asm volatile("mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
+#endif
 
 #if Y16_MIN
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
@@ -175,6 +260,15 @@ static __device__ __forceinline__ const f8n_u8* f8n_wscales(const f8n_u8* w, f8n
 {
     return w + (n >> 7) * F8N_GROUP_BYTES + 128ull * K + kb * 512u + (n & 127) * 4u;
 }
+
+#if F8N_BLOCK_SCALED
+// Epilogue factor of weight row n (#1339, gemm_fp8_tma.cu's f8n_wres): its K-block-0 scale with a zero exponent field, the mantissa in
+// [1, 2) of a row kept with one exact non-power-of-two scale (1 for requantized rows, which multiplies exactly).
+static __device__ __forceinline__ float f8n_wres(const f8n_u8* w, f8n_u32 n)
+{
+    return __uint_as_float((__ldg((const f8n_u32*)f8n_wscales(w, n, 0)) & 0x7FFFFFu) | 0x3F800000u);
+}
+#endif
 
 // Weight matrix and row of B tile row r of the block's matrix w (rows past its n rows are clamped: their outputs are never stored).
 static __device__ __forceinline__ const f8n_u8* f8n_wrow(const F8nParams& p, const f8n_u8* w, f8n_u32 n, f8n_u32 n0, f8n_u32 r)
@@ -224,7 +318,14 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     }
     ys = nb;
 #endif
-    const f8n_u32 nk = K / 128;
+    // The block's K blocks: kbase .. kbase + nk - 1 (F8N_KS: slice blockIdx.z, whose partials start at y + z T N).
+    const f8n_u32 nk = K / 128 / F8N_KS;
+#if F8N_KS > 1
+    const f8n_u32 kbase = blockIdx.z * nk;
+    yb += (f8n_u64)blockIdx.z * p.T * N;
+#else
+    const f8n_u32 kbase = 0;
+#endif
     const f8n_u8* sx = p.x + (f8n_u64)XCAP * F8N_RS;
 
     // Copies of K block kb into stage s: codes of both tiles (16 bytes per thread and item), then the scales: 128 of x and the
@@ -232,6 +333,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     // Copies of the weight codes of K block kb into stage s (they do not depend on earlier launches).
     auto loadW = [&](f8n_u32 s, f8n_u32 kb) {
         f8n_u32 base = f8n_smem(smem + s * F8N_STAGE_BYTES);
+        kb += kbase;
         const f8n_u32 k0 = kb * 128;
 #pragma unroll
         for (f8n_u32 i = 0; i < F8N_BN * 8 / F8N_THREADS; i++)
@@ -243,13 +345,19 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     // The rest of K block kb: the activation codes, then the scales.
     auto loadX = [&](f8n_u32 s, f8n_u32 kb) {
         f8n_u32 base = f8n_smem(smem + s * F8N_STAGE_BYTES);
+        kb += kbase;
         const f8n_u32 k0 = kb * 128;
 #pragma unroll
         for (f8n_u32 i = 0; i < F8N_BM * 8 / F8N_THREADS; i++)
         {
             f8n_u32 idx = tid + i * F8N_THREADS, r = idx >> 3, c = idx & 7;
-            f8n_u32 t = min(t0 + r, p.T - 1);
-            f8n_cp16(base + f8n_swz(r, c), p.x + (f8n_u64)t * F8N_RS + k0 + c * 16);
+            // Rows past the batch are not copied (#1638): their stage rows keep whatever they hold, and since an MMA's output rows
+            // depend only on their own A rows, only the outputs of those rows see it, which are never stored. At 1 row of a 32-row
+            // tile, 31 copies of the same 128 bytes per K block cost Qwen3-8B's dual gate / up 137 -> 116 us on the RTX 4090.
+            if (t0 + r < p.T)
+            {
+                f8n_cp16(base + f8n_swz(r, c), p.x + (f8n_u64)(t0 + r) * F8N_RS + k0 + c * 16);
+            }
         }
         f8n_u32 scales = base + (F8N_BM + F8N_BN) * 128;
         if (tid < F8N_BM / 4)
@@ -304,7 +412,7 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #if F8N_L2 > 0
     if (tid < F8N_BN && nk > F8N_STAGES - 1)
     {
-        f8n_prefetch_l2(f8n_wrow(p, wb, nb, n0, tid) + (F8N_STAGES - 1) * 128, min((f8n_u32)F8N_L2, nk - (F8N_STAGES - 1)) * 128);
+        f8n_prefetch_l2(f8n_wrow(p, wb, nb, n0, tid) + (kbase + F8N_STAGES - 1) * 128, min((f8n_u32)F8N_L2, nk - (F8N_STAGES - 1)) * 128);
     }
 #endif
 #if __CUDA_ARCH__ >= 900
@@ -319,6 +427,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         }
         f8n_commit();
     }
+
+#if F8N_SLICES > 1
+    float total[F8N_FM][F8N_FN][4];
+#pragma unroll
+    for (int i = 0; i < F8N_FM; i++)
+    {
+#pragma unroll
+        for (int j = 0; j < F8N_FN; j++)
+        {
+#pragma unroll
+            for (int e = 0; e < 4; e++)
+            {
+                total[i][j][e] = 0.0f;
+            }
+        }
+    }
+#endif
 
     const f8n_u32 g = lane >> 2, c4 = lane & 3;
     for (f8n_u32 kb = 0; kb < nk; kb++)
@@ -347,6 +472,43 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
                 f8n_ldsm4(sb + f8n_swz(r, kk * 2 + ((lane >> 3) & 1)), b[kk][j][0], b[kk][j][1], b[kk][j + 1][0], b[kk][j + 1][1]);
             }
         }
+#if F8N_BLOCK_SCALED
+        // UE8M0 scales: the exponent fields of the power-of-two f32 scales. A: lanes 4g, 4g + 2 give row g, 4g + 1, 4g + 3 row g + 8 of
+        // a fragment; B: every lane of quad g column g (tile row wn * F8N_TN + j * 8 + g).
+        f8n_u32 xe[F8N_FM], we[F8N_FN];
+#pragma unroll
+        for (int i = 0; i < F8N_FM; i++)
+        {
+            xe[i] = __float_as_uint(xs[wm * F8N_TM + i * 16 + g + (c4 & 1) * 8]) >> 23;
+        }
+#pragma unroll
+        for (int j = 0; j < F8N_FN; j++)
+        {
+            f8n_u32 r = wn * F8N_TN + j * 8 + g;
+#if DUAL
+            f8n_u32 at = ((r >> 3) & 1) * (F8N_BN / 2) + (r >> 4) * 8 + (r & 7);
+#else
+            f8n_u32 at = r;
+#endif
+            we[j] = __float_as_uint(ws[at]) >> 23;
+        }
+#pragma unroll
+        for (int i = 0; i < F8N_FM; i++)
+        {
+#pragma unroll
+            for (int kk = 0; kk < 4; kk++)
+            {
+                f8n_u32 a[4];
+                f8n_u32 r = wm * F8N_TM + i * 16 + (lane & 15);
+                f8n_ldsm4(sa + f8n_swz(r, kk * 2 + (lane >> 4)), a[0], a[1], a[2], a[3]);
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j++)
+                {
+                    f8n_mma_acc(acc[i][j], a, b[kk][j][0], b[kk][j][1], xe[i], we[j]);
+                }
+            }
+        }
+#else
         float wb[F8N_FN][2];
 #pragma unroll
         for (int j = 0; j < F8N_FN; j++)
@@ -396,8 +558,68 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
                 acc[i][j][3] = fmaf(part[j][3], x1 * wb[j][1], acc[i][j][3]);
             }
         }
+#endif
+#if F8N_SLICES > 1
+        // The slice's last K block: its sums join the running total (no contraction: a plain round-to-nearest add, as splitk_reduce's).
+        if ((kb + 1) % (nk / F8N_SLICES) == 0)
+        {
+#pragma unroll
+            for (int i = 0; i < F8N_FM; i++)
+            {
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j++)
+                {
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        total[i][j][e] = __fadd_rn(total[i][j][e], acc[i][j][e]);
+                        acc[i][j][e] = 0.0f;
+                    }
+                }
+            }
+        }
+#endif
     }
     f8n_wait<0>();
+#if F8N_SLICES > 1
+#pragma unroll
+    for (int i = 0; i < F8N_FM; i++)
+    {
+#pragma unroll
+        for (int j = 0; j < F8N_FN; j++)
+        {
+#pragma unroll
+            for (int e = 0; e < 4; e++)
+            {
+                acc[i][j][e] = total[i][j][e];
+            }
+        }
+    }
+#endif
+#if F8N_BLOCK_SCALED && F8N_KS == 1
+    // The weight rows' mantissa factors once all K blocks are summed (F8N_KS: in the fix-up, after the slices' sum).
+#pragma unroll
+    for (int j = 0; j < F8N_FN; j++)
+    {
+#if DUAL
+        // Fragment j holds rows of w (j even) or w2 (j odd), output columns n0 + wn * F8N_TN / 2 + (j / 2) * 8 + 2 c4 (+1).
+        const f8n_u8* wj = (j & 1) ? p.w2 : wb;
+        const f8n_u32 n = n0 + (wn * F8N_TN) / 2 + (j >> 1) * 8 + c4 * 2;
+#else
+        const f8n_u8* wj = wb;
+        const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+#endif
+        const float r0 = f8n_wres(wj, min(n, nb - 1)), r1 = f8n_wres(wj, min(n + 1, nb - 1));
+#pragma unroll
+        for (int i = 0; i < F8N_FM; i++)
+        {
+            acc[i][j][0] *= r0;
+            acc[i][j][1] *= r1;
+            acc[i][j][2] *= r0;
+            acc[i][j][3] *= r1;
+        }
+    }
+#endif
 
 #if Y16_MIN
     if (Y16_ALL || p.T >= Y16_MIN)
@@ -455,6 +677,21 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #pragma unroll
     for (int i = 0; i < F8N_FM; i++)
     {
+#if F8N_RES
+        // The fragment's residual pairs, loaded before any of its stores (y may be res: a load after a store waits to be issued).
+        float2 rv[2][F8N_FN];
+#pragma unroll
+        for (int h = 0; h < 2; h++)
+        {
+            const float* rr = p.res + (f8n_u64)min(t0 + wm * F8N_TM + i * 16 + g + h * 8, p.T - 1) * ys;
+#pragma unroll
+            for (int j = 0; j < F8N_FN; j++)
+            {
+                const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+                rv[h][j] = n + 1 < nb ? *(const float2*)(rr + n) : make_float2(rr[min(n, nb - 1)], 0.0f);
+            }
+        }
+#endif
 #pragma unroll
         for (int h = 0; h < 2; h++)
         {
@@ -478,6 +715,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             {
                 f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
                 float v0 = acc[i][j][h * 2], v1 = acc[i][j][h * 2 + 1];
+#if F8N_RES
+                v0 = __fadd_rn(rv[h][j].x, v0);
+                v1 = __fadd_rn(rv[h][j].y, v1);
+#endif
 #endif
                 if (n + 1 < nb)
                 {
@@ -490,4 +731,53 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             }
         }
     }
+#if F8N_KS > 1
+    // The split's fix-up: the last block of the output tile to arrive sums its slices (the stores above made visible first).
+    __shared__ f8n_u32 f8nLast;
+    __threadfence();
+    __syncthreads();
+    if (tid == 0)
+    {
+        const f8n_u32 tile = blockIdx.y * gridDim.x + blockIdx.x;
+        const bool last = atomicAdd(p.arrivals + tile, 1u) + 1 == F8N_KS;
+        if (last)
+        {
+            p.arrivals[tile] = 0;
+        }
+        f8nLast = last ? 1u : 0u;
+    }
+    __syncthreads();
+    if (f8nLast == 0)
+    {
+        return;
+    }
+
+    __threadfence();
+    const f8n_u64 sliceElems = (f8n_u64)p.T * N;
+    for (f8n_u32 i = tid; i < F8N_BM * F8N_BN / 4; i += F8N_THREADS)
+    {
+        const f8n_u32 t = t0 + i / (F8N_BN / 4), n = n0 + (i % (F8N_BN / 4)) * 4;
+        if (t < p.T && n < N)
+        {
+            const f8n_u64 o = (f8n_u64)t * N + n;
+            float4 v = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+#pragma unroll
+            for (int z = 0; z < F8N_KS; z++)
+            {
+                const float4 q = __ldcg((const float4*)(p.y + z * sliceElems + o));
+                v.x = __fadd_rn(v.x, q.x);
+                v.y = __fadd_rn(v.y, q.y);
+                v.z = __fadd_rn(v.z, q.z);
+                v.w = __fadd_rn(v.w, q.w);
+            }
+#if F8N_BLOCK_SCALED
+            v.x *= f8n_wres(p.w, n);
+            v.y *= f8n_wres(p.w, n + 1);
+            v.z *= f8n_wres(p.w, n + 2);
+            v.w *= f8n_wres(p.w, n + 3);
+#endif
+            *(float4*)(p.yout + o) = v;
+        }
+    }
+#endif
 }

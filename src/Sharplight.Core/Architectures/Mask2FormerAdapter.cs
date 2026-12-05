@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// Mask2Former universal segmentation (canonical arch <c>mask2former</c>) as a semantic segmenter: a Swin (<see cref="SwinBackbone"/>), ResNet
-/// (<see cref="ResNetBackbone"/>, batch norms folded; <c>backbone.type</c> <c>resnet</c>, #790) or DiNAT backbone (<see cref="DinatBackbone"/>, <c>dinat</c>, #971), the pixel decoder
+/// (<see cref="ResNetBackbone"/>; <c>backbone.type</c> <c>resnet</c>, #790) or DiNAT backbone (<see cref="DinatBackbone"/>, <c>dinat</c>, #971), the pixel decoder
 /// (1x1 projections with group norm of the three coarsest stages, a multi-scale deformable-attention encoder with sine positions and level embeddings, one FPN
 /// level that adds the upsampled stride-8 map to the stride-4 stage, and the mask projection), and the masked-attention transformer decoder (learned queries;
 /// each layer cross-attends to one level in turn, restricted to the pixels where the previous layer's mask is above 0.5, then self-attends and runs its MLP;
@@ -496,7 +496,7 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
         private Value GroupNorm(Value x, string name)
             => _b.Emit1("GroupNorm", [x, _b.Weight(name + ".weight"), _b.Weight(name + ".bias")], Attributes.From(("groups", 32L), ("eps", NormEps)));
 
-        private Value LayerNorm(Value x, string name) => TowerBlocks.LayerNorm(_b, x, name, NormEps);
+        private Value LayerNorm(Value x, string name) => _b.LayerNormModule(x, name, NormEps);
 
         private Value Resize(Value x, int height, int width)
             => _b.Emit1("Resize", [x], Attributes.From(("size", new long[] { height, width }), ("mode", "linear"), ("coord", "half_pixel")));

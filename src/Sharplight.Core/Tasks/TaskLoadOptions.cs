@@ -62,6 +62,12 @@ public class TaskLoadOptions
     /// </summary>
     public ExpertOptions Experts { get; set; } = new();
 
+    /// <summary>
+    /// The pool the model's clients rent the buffers of their <see cref="PooledBuffer{T}"/> results from (docs/api/buffers.md), or null (default)
+    /// for <see cref="Sharplight.BufferPool.Shared"/>. An object, not a setting: it is configured in code only (no hosting JSON / CLI / Studio switch).
+    /// </summary>
+    public BufferPool? BufferPool { get; set; }
+
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
     public long? DeviceReserveBytes { get; set; }
 
@@ -147,7 +153,7 @@ public class TaskLoadOptions
 
     /// <summary>
     /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Auto"/> (default:
-    /// the graph when the first device is a CUDA or Metal GPU, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
+    /// the graph when the first device is a CUDA or Metal GPU or a discrete Vulkan GPU, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
     /// <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
     /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph|auto</c> overrides it.
     /// </summary>
@@ -172,13 +178,21 @@ public class TaskLoadOptions
         }
 
         // #817 (benchmarks §301.4): on CUDA the graph is 1.3-9x faster than the host within the parity bounds; #1170
-        // (benchmarks/1170.md): on Metal (M6, FFT Dft of #1022) 4-7.5x faster than the host and faster than the CPU graph. On Vulkan
-        // (RTX 4090) it is 0.7-3.2x (§301.4, before the FFT), on the CPU the 30 s Whisper case loses.
+        // (benchmarks/1170.md): on Metal (M6, FFT Dft of #1022) 4-7.5x faster than the host and faster than the CPU graph; #1546
+        // (benchmarks/1546.md): on a discrete Vulkan GPU (RTX 4090, FFT Dft) 1.4-3.4x faster than the host in every round. Integrated and
+        // virtual Vulkan GPUs stay on the host (a 2-CU Radeon iGPU was at the host's speed, llvmpipe is the CPU; §301.5), and on the CPU
+        // the 30 s Whisper case loses.
         var first = Devices.Count > 0 ? Devices[0].Device : null;
-        string? provider = first?.Info.Provider;
-        return string.Equals(provider, "cuda", StringComparison.OrdinalIgnoreCase) || string.Equals(provider, "metal", StringComparison.OrdinalIgnoreCase)
-            ? AudioFeatureExtraction.Graph
-            : AudioFeatureExtraction.Host;
+        return first is not null && TakesGraphByDefault(first.Info) ? AudioFeatureExtraction.Graph : AudioFeatureExtraction.Host;
+    }
+
+    /// <summary>Whether <see cref="Tasks.AudioFeatureExtraction.Auto"/> resolves to the graph on a model whose first device is <paramref name="info"/>.</summary>
+    internal static bool TakesGraphByDefault(Runtime.DeviceInfo info)
+    {
+        string provider = info.Provider;
+        return string.Equals(provider, "cuda", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(provider, "metal", StringComparison.OrdinalIgnoreCase)
+            || (string.Equals(provider, "vulkan", StringComparison.OrdinalIgnoreCase) && info.Kind == Runtime.DeviceKind.DiscreteGpu);
     }
 
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
@@ -279,8 +293,8 @@ public class TaskLoadOptions
     public bool WeightWarmup { get; set; } = true;
 
     /// <summary>
-    /// Prepare the clients created over the model as part of the load (default true; #1463): compile the graphs a request runs and run one
-    /// short silent request through them (<see cref="ITaskClient.PrepareAsync"/>), so the first request after loading runs at warm speed
+    /// Prepare the clients created over the model as part of the load (default true; #1463, #1468): compile the graphs a request runs and run one
+    /// short request through them (<see cref="ITaskClient.PrepareAsync"/>: a second of silence, a short text, one tiny input; a small grey image for vision clients, #1522; image and video generators and image upscalers only compile their graphs at the native / default tile size, #1474), so the first request after loading runs at warm speed
     /// instead of compiling (a speech recognizer's first request on Metal took seconds, a warm one tens of milliseconds). Hosts apply it
     /// where they create clients: the hosted task-model loader (hosting, Studio, the C API) and <see cref="TaskClientProvider.CreateAsync{TClient}"/>;
     /// <see cref="TaskClientProvider.Create{TClient}"/> never prepares. False leaves the work to the first request (the load returns

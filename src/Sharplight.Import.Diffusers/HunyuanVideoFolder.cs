@@ -119,17 +119,17 @@ internal static class HunyuanVideoFolder
 
             if (HasWeights(path, "text_encoder_2"))
             {
-                var clip = ClipTextConfig.FromTransformers(ReadJson(Path.Combine(path, "text_encoder_2", "config.json")));
+                var clip = ClipTextConfig.FromTransformers(ComponentFolder.ReadConfig(path, "text_encoder_2"));
                 clip.WriteTo(metadata, Prefix, "text_encoder_2");
                 ClipVocabulary.FromFolder(Path.Combine(path, "tokenizer_2")).WriteTo(metadata, Prefix + "tokenizer_2.", clip.ContextLength);
             }
 
             if (File.Exists(Path.Combine(path, "vae", "config.json")))
             {
-                AddVaeConfig(metadata, ReadJson(Path.Combine(path, "vae", "config.json")));
+                AddVaeConfig(metadata, ComponentFolder.ReadConfig(path, "vae"));
             }
 
-            AddTransformerConfig(metadata, ReadJson(Path.Combine(path, "transformer", "config.json")));
+            AddTransformerConfig(metadata, ComponentFolder.ReadConfig(path, "transformer"));
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             AddDefaults(metadata, File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null);
             return new ModelSource
@@ -242,10 +242,4 @@ internal static class HunyuanVideoFolder
 
     private static bool HasWeights(string path, string component)
         => Directory.Exists(Path.Combine(path, component)) && Directory.EnumerateFiles(Path.Combine(path, component), "*.safetensors").Any();
-
-    private static JsonElement ReadJson(string file)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-        return document.RootElement.Clone();
-    }
 }

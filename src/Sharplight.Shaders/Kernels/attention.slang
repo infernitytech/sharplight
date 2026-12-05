@@ -70,8 +70,10 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #ifndef CAUSAL
 #define CAUSAL 0
 #endif
-// SEQ_ROWS > 0 (FULL_ATTN only, without SPANS, CROSS_ATTN, WINDOW, CAUSAL or score biases): the batched form, query rows
-// [b·SEQ_ROWS, (b+1)·SEQ_ROWS) see only key rows [b·SEQ_KEYS, (b+1)·SEQ_KEYS) (equal-length sequences of a batch).
+// SEQ_ROWS > 0 (FULL_ATTN only, without SPANS, CROSS_ATTN, WINDOW, CAUSAL or ALiBi): the batched form, query rows
+// [b·SEQ_ROWS, (b+1)·SEQ_ROWS) see only key rows [b·SEQ_KEYS, (b+1)·SEQ_KEYS) (equal-length sequences of a batch). Distances
+// (HAS_POS_BIAS, DIS_BIAS) are within the sequence: query row t at t mod SEQ_ROWS, key row j at j mod SEQ_KEYS; DIS_BIAS needs
+// SEQ_ROWS = SEQ_KEYS (its rows are the batch's query rows).
 #ifndef SEQ_ROWS
 #define SEQ_ROWS 0
 #endif
@@ -79,12 +81,16 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #define SEQ_KEYS 0
 #endif
 // HAS_MASK (FULL_ATTN only): p.mask is an additive f32 score mask, dense [rows, key rows] with MASK_PER_ROW, else one bias
-// per key row shared by every query.
+// per key row shared by every query. MASK_SEQ (with MASK_PER_ROW and SEQ_ROWS): the rows only hold the keys of their own sequence,
+// [rows, SEQ_KEYS] (a per-sequence [B, 1, R, L] mask of a batched encoder, #1569).
 #ifndef HAS_MASK
 #define HAS_MASK 0
 #endif
 #ifndef MASK_PER_ROW
 #define MASK_PER_ROW 0
+#endif
+#ifndef MASK_SEQ
+#define MASK_SEQ 0
 #endif
 // FA_SPLIT (`fa` only): f32 Q/K/V/P are each split into two f16 parts (hi + lo) and every product is formed as
 // hi·hi + hi·lo + lo·hi on the tensor cores, which keeps about 22 significant bits (near-f32 accuracy) for values within
@@ -384,15 +390,33 @@ uint64_t kv_row(uint64_t base, uint j)
 // (rows per lane group and batch), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
 // this many rows split like single-row launches, so every row's result equals that of a launch of its own), DEC_ONE_RANGE_WG
-// (optional: launches of at least this many workgroups per key range run one range per row).
+// (optional: launches of at least this many workgroups per key range run one range per row), DEC_WAVE_WG and DEC_WAVE_ALL (optional, see
+// decode_target_wg).
 #ifndef DEC_FUSED_COMBINE
 #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
+#endif
+#ifndef DEC_WAVE_ALL
+#define DEC_WAVE_ALL 0   // decode: the DEC_WAVE_WG target at every row count (see decode_target_wg)
 #endif
 #if defined(KERNEL_DECODE) || defined(KERNEL_DECODE_COMBINE) || defined(KERNEL_FA_MQA)
 #ifndef DEC_GROUPS
 #define DEC_GROUPS (HKV * (HQ / HKV / HPW))   // workgroups per (row, split)
 #endif
 #define DEC_PS (DV + 4)                        // floats per partial: acc[DV], m, l, padding (16-byte rows)
+
+// Workgroups the split count of a launch of T rows (after the DEC_INVARIANT_ROWS mapping) aims for: DEC_WAVE_WG (optional: one wave of
+// resident workgroups, Metal's single decode form, #1478) while the launch's rows fit in it, or at every row count with DEC_WAVE_ALL
+// (workgroups sharing a KV head, #1556: one range per row beyond the wave), DEC_TARGET_WG otherwise.
+uint decode_target_wg(uint T)
+{
+#ifdef DEC_WAVE_WG
+    if (T * DEC_GROUPS <= uint(DEC_WAVE_WG) || DEC_WAVE_ALL)
+    {
+        return uint(DEC_WAVE_WG);
+    }
+#endif
+    return uint(DEC_TARGET_WG);
+}
 
 uint decode_max_splits(uint T)
 {
@@ -414,7 +438,7 @@ uint decode_max_splits(uint T)
         return 1;   // enough workgroups with one range per row (the hand-written CUDA decode kernel's rule, #713)
     }
 #endif
-    return clamp(uint(DEC_TARGET_WG) / max(T * DEC_GROUPS, 1u), 1u, uint(DEC_MAX_SPLITS));
+    return clamp(decode_target_wg(T) / max(T * DEC_GROUPS, 1u), 1u, uint(DEC_MAX_SPLITS));
 }
 
 // Keys per split range of a row with `span` keys (a multiple of DEC_BC). With ranges of several batches (DEC_MIN_KEYS > DEC_BC):
@@ -433,7 +457,7 @@ uint decode_split_keys(uint span, uint T)
 #else
     uint rows = T;
 #endif
-    if (rows * DEC_GROUPS * ns < uint(DEC_TARGET_WG) / 8)
+    if (rows * DEC_GROUPS * ns < decode_target_wg(rows) / 8)
     {
         ns = clamp((span + DEC_MIN_KEYS - 1) / uint(DEC_MIN_KEYS), 1u, ms);   // few workgroups: one range more, shorter ones
     }
@@ -785,7 +809,10 @@ uint look_back(int* look, uint t)
 uint64_t mask_row(uint T, uint S, uint t)
 {
 #if MASK_PER_ROW
-#if SEQ_ROWS
+#if SEQ_ROWS && MASK_SEQ
+    // Rows of SEQ_KEYS columns; every caller adds the sequence's first key row (keyBase = t / SEQ_ROWS * SEQ_KEYS), which this takes back.
+    return uint64_t(t) * SEQ_KEYS - uint64_t(t / SEQ_ROWS) * SEQ_KEYS;
+#elif SEQ_ROWS
     return uint64_t(t) * (uint64_t(T / SEQ_ROWS) * SEQ_KEYS);
 #elif CROSS_ATTN
     return uint64_t(t) * S;
@@ -891,7 +918,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint L = p.rt[RT_N_PAST] + t + 1;
 #endif
-#if FULL_ATTN
+#if FULL_ATTN && SEQ_ROWS
+    uint qPos = t % SEQ_ROWS;   // batched form: j counts from the sequence's first key row, so does the query's position
+#elif FULL_ATTN
     uint qPos = t;       // self-attention: query row t is key row t
 #else
     uint qPos = L - 1;   // the query sits at the last visible key
@@ -969,7 +998,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         if (valid && j <= qPos && qPos - j < REL_BIAS) s += p.relb[(uint64_t(t) * HQ + h) * REL_BIAS + (qPos - j)];
 #endif
 #if DIS_BIAS
-        if (valid) s += dis_bias(p.dreb, p.disi, h, qPos, j);
+        if (valid) s += dis_bias(p.dreb, p.disi, h, t, keyBase + j);
 #endif
 #if HAS_MASK
         if (valid) s += maskRow[j];
@@ -1095,7 +1124,7 @@ void fa_split(float x, out half hi, out half lo)
 // registers, so rescaling rows is plain arithmetic — then P·V with cooperative matrices, staged through shared memory
 // in FA_DC-wide chunks and accumulated into the registers. Causal: query t sees keys [0, n_past + t]; FULL_ATTN:
 // every key of the launch (bidirectional); WINDOW: only the last WINDOW keys (FULL_ATTN: the symmetric window); HAS_SOFTCAP: capped
-// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases; DIS_BIAS: the disentangled bias (one sequence or SPANS, as `main`).
+// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases (SEQ_ROWS: within the sequence); DIS_BIAS: the disentangled bias (as `main`).
 // Head sizes are zero-padded in shared memory (D to 16, DV to 64), so D % 8 == DV % 8 == 0 suffices.
 // K/V: any KV_FMT (converted to f16 in shared memory). Requires padded D, DV <= 256 and 32-wide subgroups with quad operations.
 using namespace linalg;
@@ -1149,13 +1178,22 @@ groupshared half faPl[FA_BR * FA_PS];
 #define FA_P_SCALE 4096.0
 // Power-of-two scales (split_scale_outside) of each query row, each key row of the K tile and the V tile as a whole whose largest
 // magnitude is outside [2^-6, 2^15), applied before the f16 split so neither part over- or underflows (as fe's). One array of f32 bits (separate groupshared scalars here gave wrong
-// results): FA_BR query row scales, FA_BC key row maxima, FA_BC inverse key row scales, the V tile's maximum and inverse scale.
-groupshared uint faScales[FA_BR + 2 * FA_BC + 2];
+// results): FA_BR query row scales, FA_BC key row maxima, FA_BC inverse key row scales, the V tile's maximum and inverse scale, and
+// (FA_TM) the largest V magnitude of the block so far.
+groupshared uint faScales[FA_BR + 2 * FA_BC + 3];
 #define FA_QSCALE (0)
 #define FA_KMAX (FA_BR)
 #define FA_KINV (FA_BR + FA_BC)
 #define FA_VMAX (FA_BR + 2 * FA_BC)
 #define FA_VINV (FA_BR + 2 * FA_BC + 1)
+#define FA_VSEEN (FA_BR + 2 * FA_BC + 2)
+// FA_TM folds the V tile's scale into the carried accumulators (see FA_TM), so there the scale comes from the largest V magnitude of
+// the block's tiles so far (FA_VSEEN, never cleared) instead of the tile's own, capped at 2^100: the carried values times the scale
+// then stay below (keys so far) · 2^15 · FA_P_SCALE. A tile's own scale overflowed them (#1582): an all-zero V tile (keys between
+// packed spans, unwritten state rows) has the scale 2^126, and 2^126 · FA_P_SCALE is inf — inf outputs for rows that had seen keys,
+// NaN (0 · inf) for rows that had not. A tile far smaller than an earlier one keeps that tile's scale (its lo parts lose bits to
+// f16's subnormals, as values far below their tile's largest do).
+#define FA_TM_VSCALE_MAX 1.2676506e30   // 2^100
 #endif
 
 #if FA_TM
@@ -1324,10 +1362,18 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
     if (values)
     {
         vmax = WaveActiveMax(vmax);
+#if FA_TM
+        if (WaveIsFirstLane()) InterlockedMax(faScales[FA_VSEEN], asuint(vmax));
+#else
         if (WaveIsFirstLane()) InterlockedMax(faScales[FA_VMAX], asuint(vmax));
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
+#if FA_TM
+    float vScale = min(split_scale_outside(asfloat(faScales[FA_VSEEN])), FA_TM_VSCALE_MAX);
+#else
     float vScale = split_scale_outside(asfloat(faScales[FA_VMAX]));
+#endif
     if (values && tid == 0) faScales[FA_VINV] = asuint(1.0 / vScale);
     // Each operand's maxima were last read before the barrier ahead of this load.
     if (values) { for (uint r = tid; r < FA_BC; r += FA_T) faScales[FA_KMAX + r] = 0; }
@@ -1416,6 +1462,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     }
     for (uint r = tid; r < FA_BC; r += FA_T) faScales[FA_KMAX + r] = 0;
     if (tid == 0) faScales[FA_VMAX] = 0;
+    if (tid == 0) faScales[FA_VSEEN] = 0;
     GroupMemoryBarrierWithGroupSync();
 #endif
     for (uint i = tid; i < FA_BR * FA_DP; i += FA_T)
@@ -2782,7 +2829,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // Flash attention for bidirectional encoders: FULL_ATTN without WINDOW, CAUSAL, distance biases or softcap (optional HAS_SINKS: one
 // logit per head joining the softmax denominator of direct outputs, not SINK_ROWS;
 // HAS_MASK, SEQ_ROWS, CROSS_ATTN, FA_KSPLIT, FA_SPLIT; SPANS: packed sequences, the block's keys the union of its rows' spans, each
-// row seeing its own; DIS_BIAS with one sequence or SPANS, added where the mask is). A workgroup handles FE_BR = 64 queries of one head with 4 subgroups;
+// row seeing its own; DIS_BIAS with one sequence, SPANS or SEQ_ROWS = SEQ_KEYS, added where the mask is). A workgroup handles FE_BR = 64 queries of one head with 4 subgroups;
 // subgroup sg owns rows sg * 16 .. + 16 for the whole key loop, so its query fragments and output accumulators stay in
 // registers and its scores and probabilities only pass through its own shared slices (subgroup barriers). The workgroup shares
 // the K/V tiles of FE_BC keys, fetched into registers one tile ahead: two workgroup barriers per tile. FA_SPLIT: Q, K, V and P
@@ -2904,8 +2951,8 @@ using namespace linalg;
 #if SPANS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN || CAUSAL || WINDOW || FA_KSPLIT > 1)
 #error "fe takes SPANS in the bidirectional self-attention form without key splits"
 #endif
-#if DIS_BIAS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN)
-#error "fe takes DIS_BIAS in the bidirectional self-attention form (one sequence or SPANS)"
+#if DIS_BIAS && (FE_CAUSAL || CROSS_ATTN || SEQ_ROWS != SEQ_KEYS)
+#error "fe takes DIS_BIAS in the bidirectional self-attention form (one sequence, SPANS or SEQ_ROWS = SEQ_KEYS)"
 #endif
 #if SPANS
 groupshared uint feSpan[2 * (FE_T / 32)];   // per subgroup the first and the end key row of its rows' spans (block key range)
@@ -3308,6 +3355,10 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if !(FE_CAUSAL && MULTI_SEQ)
     uint64_t kvRow = uint64_t(keyBase) * HKV;
 #endif
+#if DIS_BIAS
+    // The sequence's bias rows (batched form: qRow0 = keyBase, SEQ_ROWS = SEQ_KEYS), so the block-relative rows tq and keys j index them.
+    float* feDreb = p.dreb + uint64_t(keyBase) * HQ * (2 * DIS_BIAS);
+#endif
 #if FE_CAUSAL && LOOKAHEAD
     L += uint(p.look[qRow0 + min(qT, t0 + FE_BR) - 1]);   // the block's last row has the largest limit (see LOOKAHEAD)
 #endif
@@ -3539,7 +3590,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             , rowSpan
 #endif
 #if DIS_BIAS
-            , p.dreb, p.disi, h
+            , feDreb, p.disi, h
 #endif
             , tq0, qT);
 #if FE_KVSHARE
@@ -3597,7 +3648,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             bool visible = rowValid && j < jStop;
 #endif
 #if DIS_BIAS
-            if (visible) sc += dis_bias(p.dreb, p.disi, h, tq, j);
+            if (visible) sc += dis_bias(feDreb, p.disi, h, tq, j);
 #endif
 #if HAS_MASK
             if (visible) sc += maskRow[j];

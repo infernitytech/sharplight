@@ -196,7 +196,7 @@ public class PackageTests
         Assert.Equal(("kc", StateKind.KeyCache, "layers.0", "f16[ctx,4]"), (s.Name, s.Kind, s.Group, $"{s.Type}{s.Shape}".Replace(" ", "")));
 
         var w = d.Weights["w"];
-        Assert.Equal(def.Weights["w"].ReadAll(), w.ReadAll());
+        Assert.Equal(def.Weights["w"].ReadArray(), w.ReadArray());
         Assert.Equal(0, w.Source.TryGetPointer() % 4096); // 64 KiB file offset; mmap bases are page aligned
 
         var g = d.Graph("decode");

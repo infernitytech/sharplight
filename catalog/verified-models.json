@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-05",
   "docSections": [
     {
       "id": "1.1",
@@ -2703,6 +2703,7 @@
       },
       "tags": [
         "moe",
+        "vision",
         "reasoning",
         "tools"
       ],
@@ -2713,44 +2714,80 @@
           "format": "gguf",
           "quantization": "Q4_K_M",
           "recommended": true,
-          "memoryBytes": 41811755590,
-          "companions": [],
-          "quality": "good",
-          "qualityNote": "llama.cpp\u0027s own Q4_K_M with an importance matrix (ggml-org); 36 GB instead of the 114 GB BF16 release.",
-          "repository": "ggml-org/Qwen4-35B-A3B-GGUF",
-          "revision": "139730111990ae9f6dee8c4660d15a3b7a127c95",
-          "include": [
-            "Qwen4-35B-A3B-Q4_K_M.gguf"
+          "memoryBytes": 38941490793,
+          "companions": [
+            "mmproj"
           ],
-          "primary": "Qwen4-35B-A3B-Q4_K_M.gguf",
+          "quality": "good",
+          "qualityNote": "llama.cpp\u0027s own Q4_K_M (ggml-org, no importance matrix; the n-gram table at IQ4_NL, small tensors at Q8_0); 33 GB instead of the 114 GB BF16 release.",
+          "repository": "ggml-org/Qwen4-35B-A3B-GGUF",
+          "revision": "06c1bf24df22f0045948928730f4ac8169a81f30",
+          "include": [
+            "Qwen4-35B-A3B-Q4_K_M-0000?-of-00003.gguf"
+          ],
+          "primary": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
           "files": [
             {
-              "path": "Qwen4-35B-A3B-Q4_K_M.gguf",
-              "size": 36007915136,
-              "sha256": "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea"
+              "path": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+              "size": 10948032,
+              "sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"
+            },
+            {
+              "path": "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+              "size": 27989660224,
+              "sha256": "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"
+            },
+            {
+              "path": "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+              "size": 4897230240,
+              "sha256": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"
             }
           ]
         }
       ],
-      "companions": [],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Vision projector (Q8_0)",
+          "repository": "ggml-org/Qwen4-35B-A3B-GGUF",
+          "revision": "06c1bf24df22f0045948928730f4ac8169a81f30",
+          "include": [
+            "mmproj-Qwen4-35B-A3B-Q8_0.gguf"
+          ],
+          "primary": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "files": [
+            {
+              "path": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+              "size": 614194208,
+              "sha256": "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491"
+            }
+          ]
+        }
+      ],
       "referencePrecision": "BF16",
       "verification": {
         "reference": "llama.cpp",
-        "summary": "tokenizer and chat templates identical to llama.cpp b12973; wikitext-2 PPL 7.896 vs 7.943, KL to llama.cpp 0.027 (llama.cpp against itself at another batch size: 0.025)",
+        "summary": "tokenizer and chat templates identical to llama.cpp b12973; wikitext-2 prompt-logit KL to llama.cpp b13001 0.020 on CUDA (llama.cpp against itself at another micro-batch size: 0.020), PPL 7.875 vs 7.898; 32 greedy tokens identical on CUDA and Vulkan; vision tower within llama.cpp\u0027s own CPU / CUDA spread, image answer as llama-server\u0027s",
         "providers": [
+          "CUDA",
+          "Vulkan",
           "CPU"
         ],
-        "date": "2026-12-04",
+        "date": "2026-12-05",
         "tests": []
       },
-      "notes": "36 GB file",
+      "notes": "33 GB in 3 files",
       "doc": [
         {
           "section": "1.1",
           "cells": {
             "model": "Qwen4 35B-A3B (MoE)",
             "repositories": "ggml-org/Qwen4-35B-A3B-GGUF",
-            "formats": "GGUF Q4_K_M"
+            "formats": "GGUF Q4_K_M \u002B mmproj"
           }
         },
         {
@@ -2758,11 +2795,11 @@
           "cells": {
             "model": "Qwen4 35B-A3B (MoE)",
             "repositories": "ggml-org/Qwen4-35B-A3B-GGUF",
-            "formats": "GGUF Q4_K_M (36 GB)",
-            "providers": "CPU",
-            "verification": "tokenizer and templates identical to llama.cpp b12973; PPL and KL within llama.cpp\u0027s own batch-size noise",
-            "notes": "needs llama.cpp b12973 or later as a reference (\u0022qwen4\u0022 pre-tokenizer)",
-            "date": "2026-12-04"
+            "formats": "GGUF Q4_K_M (33 GB) \u002B Q8_0 mmproj",
+            "providers": "CUDA, Vulkan (one 24 GB GPU \u002B CPU), CPU",
+            "verification": "tokenizer and templates identical to llama.cpp b12973; PPL and KL within llama.cpp\u0027s own batch-size noise; vision tower and image answer as llama.cpp",
+            "notes": "needs llama.cpp b12973 or later as a reference (\u0022qwen4\u0022 pre-tokenizer); its MTP draft file (\u0060mtp-*-Q8_0.gguf\u0060, CLI \u0060--draft\u0060) works as the draft head: acceptance 0.82 / 0.59 / 0.48 at k = 1 / 2 / 3 on one GPU \u002B CPU, but slower than plain decoding there",
+            "date": "2026-12-05"
           }
         }
       ]
@@ -17661,15 +17698,16 @@
       ],
       "verification": {
         "reference": "moshi package 0.2.13 (CPU, f32, seed 0, cfg 2)",
-        "summary": "\u0027Hello world, this is a test of the speech: one two three.\u0027 with the voice expresso/ex03-ex01_happy_001_channel1_334s.wav, teacher forced over 56 steps (issue #1040): script entries, input tokens, depformer inputs, frames, end step and transcript identical; summed conditions exact, voice cross-attention rows 7.9e-7; text logits relative RMS 3.5e-5 (CPU) / 6.8e-5 (CUDA), temporal output 4.5e-5 / 1.2e-4, depformer logits 4.3e-4 / 3.6e-4; Mimi decode of the frames vs the package\u0027s audio 8.9e-7 / 7.8e-7; streamed = whole synthesis, .slm round trip identical; SynthesizeAsync (cfg 2) heard back by whisper.cpp base.en word for word (26 of 26) with the expresso and the Unmute default voice; 17.2-18.2 ms (CUDA) / 183-211 ms (CPU) per 80 ms frame on an RTX 5090 / EPYC 7543; tiny random model in the release\u0027s layout within 4.1e-4 on CPU and CUDA",
+        "summary": "\u0027Hello world, this is a test of the speech: one two three.\u0027 with the voice expresso/ex03-ex01_happy_001_channel1_334s.wav, teacher forced over 56 steps (issue #1040): script entries, input tokens, depformer inputs, frames, end step and transcript identical; summed conditions exact, voice cross-attention rows 7.9e-7; text logits relative RMS 3.5e-5 (CPU) / 6.8e-5 (CUDA) / 4.3e-5 (Vulkan, issue #1434), temporal output 4.5e-5 / 1.2e-4 / 5.7e-5, depformer logits 4.3e-4 / 3.6e-4 / 4.9e-4; Mimi decode of the frames vs the package\u0027s audio 8.9e-7 / 7.8e-7 / 8.3e-7; streamed = whole synthesis, .slm round trip identical; SynthesizeAsync (cfg 2) heard back by whisper.cpp base.en word for word (26 of 26) with the expresso and the Unmute default voice (CPU, CUDA, Vulkan); 17.2-18.2 ms (CUDA) / 183-211 ms (CPU) per 80 ms frame on an RTX 5090 / EPYC 7543, 18.4-36.2 ms (Vulkan) / 18.0-28.1 ms (CUDA) on a shared RTX 4090; tiny random model in the release\u0027s layout within 4.1e-4 on CPU and CUDA",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-04",
+        "date": "2026-12-05",
         "tests": []
       },
-      "notes": "Text to speech in English and French with voice embeddings (Voice: a voice name, or a kyutai/tts-voices .safetensors file by path); CFG is distilled into the model (GuidanceScale 1 to 4 in steps of 0.5, default 2). The catalog installs only kyutai/tts-voices\u0027 CC-BY / CC0 voices (alba-mackenna, Kyutai\u0027s Unmute voices with the default unmute-prod-website/default_voice.wav, VCTK p329, four CML-TTS French voices); its expresso and EARS voices (run_tts.py\u0027s default among them) are CC-BY-NC 4.0, non-commercial: place them in a tts-voices folder beside the model or pass the file by path. No voice cloning (the voice encoder is not released). Not verified on Vulkan or Metal.",
+      "notes": "Text to speech in English and French with voice embeddings (Voice: a voice name, or a kyutai/tts-voices .safetensors file by path); CFG is distilled into the model (GuidanceScale 1 to 4 in steps of 0.5, default 2). The catalog installs only kyutai/tts-voices\u0027 CC-BY / CC0 voices (alba-mackenna, Kyutai\u0027s Unmute voices with the default unmute-prod-website/default_voice.wav, VCTK p329, four CML-TTS French voices); its expresso and EARS voices (run_tts.py\u0027s default among them) are CC-BY-NC 4.0, non-commercial: place them in a tts-voices folder beside the model or pass the file by path. No voice cloning (the voice encoder is not released). Not verified on Metal.",
       "doc": [
         {
           "section": "3",

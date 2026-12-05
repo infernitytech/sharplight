@@ -24,7 +24,7 @@ internal static class HalfTapMajor
                 for (long t = 0; t < taps; t++)
                 {
                     float v = values[r * k + c * taps + t];
-                    dst[(int)(r * k + t * channels + c)] = bf16 ? BFloat16Bits(v) : BitConverter.HalfToUInt16Bits((Half)v);
+                    dst[(int)(r * k + t * channels + c)] = bf16 ? BFloat16.FromFloat(v) : BitConverter.HalfToUInt16Bits((Half)v);
                 }
             }
         }
@@ -43,12 +43,5 @@ internal static class HalfTapMajor
         }
 
         return values;
-    }
-
-    /// <summary>bf16 bits of a finite <paramref name="v"/>, rounded to nearest even.</summary>
-    private static ushort BFloat16Bits(float v)
-    {
-        uint u = BitConverter.SingleToUInt32Bits(v);
-        return (ushort)((u + 0x7FFFu + ((u >> 16) & 1u)) >> 16);
     }
 }

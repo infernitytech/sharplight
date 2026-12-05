@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Sharplight.Core.Tests.Tasks;
 
-/// <summary>Task clients prepared at load (#1463): <see cref="TaskClientProvider.CreateAsync{TClient}"/> and <see cref="ITaskClient.PrepareAsync"/>.</summary>
+/// <summary>Task clients prepared at load (#1463, #1468): <see cref="TaskClientProvider.CreateAsync{TClient}"/> and <see cref="ITaskClient.PrepareAsync"/>.</summary>
 public class TaskClientWarmUpTests
 {
     [Fact]
@@ -70,6 +70,74 @@ public class TaskClientWarmUpTests
         Assert.Empty(inner.Requests);
     }
 
+    [Fact]
+    public async Task VoiceActivityWrapperPreparesTheDetectorToo()
+    {
+        using var model = TaskClientProviderTests.Model(ModelKinds.SpeechRecognition, "plain");
+        var detector = new SilentDetector();
+        using ISpeechRecognizer wrapped = new PreparingRecognizer(model).WithVoiceActivityDetector(detector);
+
+        await wrapped.PrepareAsync(TestContext.Current.CancellationToken);
+
+        var audio = Assert.Single(detector.Requests);
+        Assert.Equal(detector.SampleRate, audio.FrameCount);
+    }
+
+    [Fact]
+    public async Task VoiceActivityDetectorWarmsUpWithASecondOfSilence()
+    {
+        var detector = new SilentDetector();
+
+        await ((ITaskClient)detector).PrepareAsync(TestContext.Current.CancellationToken);
+
+        var audio = Assert.Single(detector.Requests);
+        Assert.Equal(detector.SampleRate, audio.SampleRate);
+        Assert.Equal(1, audio.Channels);
+        Assert.Equal(TimeSpan.FromSeconds(1), audio.Duration);
+        Assert.All(audio.Samples.ToArray(), sample => Assert.Equal(0f, sample));
+    }
+
+    [Fact]
+    public async Task CreateAsyncWarmsASpeechSynthesizerUpWithAShortText()
+    {
+        using var services = new ServiceCollection()
+            .AddSharplightTasks()
+            .AddTaskClientDelegate<ISpeechSynthesizer>(ModelKinds.SpeechSynthesis, m => new RecordingSynthesizer(m, needsVoice: false))
+            .BuildServiceProvider();
+        using var model = TaskClientProviderTests.Model(ModelKinds.SpeechSynthesis, "plain");
+
+        using var client = await services.GetRequiredService<TaskClientProvider>().CreateAsync<ISpeechSynthesizer>(model, TestContext.Current.CancellationToken);
+
+        var request = Assert.Single(((RecordingSynthesizer)client).Requests);
+        Assert.False(string.IsNullOrWhiteSpace(request.Text));
+        Assert.Null(request.Options);
+    }
+
+    [Fact]
+    public async Task ASynthesizerThatNeedsAVoiceIsCreatedUnprepared()
+    {
+        using var services = new ServiceCollection()
+            .AddSharplightTasks()
+            .AddTaskClientDelegate<ISpeechSynthesizer>(ModelKinds.SpeechSynthesis, m => new RecordingSynthesizer(m, needsVoice: true))
+            .BuildServiceProvider();
+        using var model = TaskClientProviderTests.Model(ModelKinds.SpeechSynthesis, "cloning");
+
+        using var client = await services.GetRequiredService<TaskClientProvider>().CreateAsync<ISpeechSynthesizer>(model, TestContext.Current.CancellationToken);
+
+        Assert.Single(((RecordingSynthesizer)client).Requests);
+    }
+
+    [Fact]
+    public async Task ACancelledSynthesizerWarmUpThrows()
+    {
+        using var model = TaskClientProviderTests.Model(ModelKinds.SpeechSynthesis, "cloning");
+        using ISpeechSynthesizer synthesizer = new RecordingSynthesizer(model, needsVoice: true);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => synthesizer.PrepareAsync(cancelled.Token));
+    }
+
     private static ServiceProvider Services()
         => new ServiceCollection()
             .AddSharplightTasks()
@@ -88,7 +156,8 @@ public class TaskClientWarmUpTests
 
         public Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
         {
-            Requests.Add(audio);
+            // The warm-up's silence is pooled and disposed after the call (#1513): keep a copy.
+            Requests.Add(audio.Detach());
             return Task.FromResult(new SpeechRecognitionResult("", null, [], audio.Duration));
         }
 
@@ -138,8 +207,45 @@ public class TaskClientWarmUpTests
         }
     }
 
+    private sealed class RecordingSynthesizer(TaskModel model, bool needsVoice) : ISpeechSynthesizer
+    {
+        public List<(string Text, SpeechSynthesisOptions? Options)> Requests { get; } = [];
+
+        public TaskClientMetadata Metadata { get; } = TaskClientMetadata.For(model.Definition);
+
+        public int SampleRate => 24000;
+
+        public IReadOnlyList<string> Voices => [];
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Requests.Add((text, options));
+            if (needsVoice && options?.Voice is null)
+            {
+                throw new InvalidOperationException("This model has no built-in voices.");
+            }
+
+            return Task.FromResult(new SpeechSynthesisResult(new AudioBuffer(new float[SampleRate / 10], SampleRate, 1), null));
+        }
+
+        public async IAsyncEnumerable<AudioBuffer> SynthesizeStreamingAsync(string text, SpeechSynthesisOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            yield return (await SynthesizeAsync(text, options, cancellationToken)).Audio;
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
     private sealed class SilentDetector : IVoiceActivityDetector
     {
+        public List<AudioBuffer> Requests { get; } = [];
+
         public TaskClientMetadata Metadata { get; } = new(ModelKinds.VoiceActivity, "silent", "fake");
 
         public int SampleRate => 16000;
@@ -148,8 +254,11 @@ public class TaskClientWarmUpTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-        public Task<ReadOnlyMemory<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
-            => Task.FromResult<ReadOnlyMemory<float>>(new float[audio.FrameCount / FrameSamples]);
+        public Task<PooledBuffer<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(audio);
+            return Task.FromResult(PooledBuffer<float>.FromArray(new float[audio.FrameCount / FrameSamples]));
+        }
 
         public Task<IReadOnlyList<SpeechSegment>> DetectAsync(AudioBuffer audio, VoiceActivityDetectionOptions? options = null, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<SpeechSegment>>([]);

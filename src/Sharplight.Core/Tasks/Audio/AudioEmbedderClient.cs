@@ -66,7 +66,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
         options ??= new AudioEmbeddingOptions();
-        return BackgroundCompute.RunAsync(_gate, () => new AudioEmbeddingResult(EmbedAudio(audio, options.LongAudio, options.Normalize, cancellationToken)), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => Pooled(EmbedAudio(audio, options.LongAudio, options.Normalize, cancellationToken)), cancellationToken);
     }
 
     public Task<AudioEmbeddingResult> EmbedTextAsync(string text, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
@@ -75,8 +75,11 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
         ObjectDisposedException.ThrowIf(_disposed, this);
         RequireText();
         bool normalize = options?.Normalize ?? true;
-        return BackgroundCompute.RunAsync(_gate, () => new AudioEmbeddingResult(Normalized(EmbedText(text), normalize)), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => Pooled(Normalized(EmbedText(text), normalize)), cancellationToken);
     }
+
+    // The vector in a buffer of the model's pool, which the result owns.
+    private AudioEmbeddingResult Pooled(float[] vector) => new(_model.BufferPool.RentCopy<float>(vector));
 
     public Task<AudioClassification> ClassifyZeroShotAsync(AudioBuffer audio, IReadOnlyList<string> candidates, AudioClassificationOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -165,11 +168,13 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
 
     private float[] EmbedAudio(AudioBuffer audio, LongAudioMode mode, CancellationToken cancellationToken, out float scale)
     {
-        var samples = audio.ConvertTo(SampleRate, 1).Samples;
+        using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+        var samples = mono.Samples;
         if (mode == LongAudioMode.Fusion && _views > 1 && samples.Length > _clipSamples)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Run(FusionViews(_features.Extract(samples.Span)), out scale);
+            using var features = _features.Extract(samples.Span);
+            return Run(FusionViews(features), out scale);
         }
 
         int clips = mode == LongAudioMode.Average ? Math.Max(1, (samples.Length + _clipSamples - 1) / _clipSamples) : 1;
@@ -215,7 +220,7 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
 
     private float[] RunAudio(float[] clip, out float scale)
     {
-        var features = _features.Extract(clip);
+        using var features = _features.Extract(clip);
         var view = new float[_frames * features.Channels];
         for (int t = 0; t < Math.Min(_frames, features.Frames); t++)
         {

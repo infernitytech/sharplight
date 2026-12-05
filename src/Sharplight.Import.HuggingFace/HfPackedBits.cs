@@ -1,6 +1,7 @@
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
+using Sharplight.Import.Safetensors;
+using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -26,13 +27,17 @@ internal static unsafe class HfPackedBits
 
     /// <summary>Element <paramref name="index"/> of a float tensor (F16, BF16 or F32) as an exact f32.</summary>
     /// <exception cref="NotSupportedException">The tensor is not F16, BF16 or F32.</exception>
-    public static float Float(SafetensorsTensor tensor, long index) => tensor.DType switch
+    public static float Float(SafetensorsTensor tensor, long index)
     {
-        "F16" => (float)BinaryPrimitives.ReadHalfLittleEndian(new ReadOnlySpan<byte>(tensor.Pointer + index * 2, 2)),
-        "BF16" => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(new ReadOnlySpan<byte>(tensor.Pointer + index * 2, 2)) << 16),
-        "F32" => BinaryPrimitives.ReadSingleLittleEndian(new ReadOnlySpan<byte>(tensor.Pointer + index * 4, 4)),
-        _ => throw new NotSupportedException($"{tensor.Name}: scales of dtype {tensor.DType} are not read."),
-    };
+        (DataType type, int size) = tensor.DType switch
+        {
+            "F16" => (DataType.F16, 2),
+            "BF16" => (DataType.BF16, 2),
+            "F32" => (DataType.F32, 4),
+            _ => throw new NotSupportedException($"{tensor.Name}: scales of dtype {tensor.DType} are not read."),
+        };
+        return WeightValues.DecodeAt(type, new ReadOnlySpan<byte>(tensor.Pointer + index * size, size), 0);
+    }
 
     /// <summary>Whether every value of a float tensor is exactly an f16 value (always true for F16 tensors).</summary>
     public static bool FitsHalf(SafetensorsTensor tensor)
@@ -63,14 +68,4 @@ internal static unsafe class HfPackedBits
         new ReadOnlySpan<byte>(tensor.Pointer, checked((int)(count * 4))).CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(values.AsSpan()));
         return values;
     }
-
-    /// <summary>An integer property of a JSON object, or <paramref name="fallback"/>.</summary>
-    public static int Int(JsonElement element, string name, int fallback)
-        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
-            ? value.GetInt32() : fallback;
-
-    /// <summary>A string property of a JSON object, or null.</summary>
-    public static string? String(JsonElement element, string name)
-        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString() : null;
 }

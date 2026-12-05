@@ -1,4 +1,5 @@
-// In-GEMM split-K reduction and multi-output stores, shared by gemm_cm2 (matmul.slang) and gemm_fp8 (gemm_fp8.slang).
+// In-GEMM split-K reduction and multi-output stores, shared by gemm_cm2 (matmul.slang) and gemm_fp8 (gemm_fp8.slang); gemm_sg (matmul.slang,
+// Metal, #1436) uses the split-K reduction.
 //
 // SPLITK_FUSED (with SPLITK > 1): the workgroups of one output tile each write their K range's partial sums to slice z of p.y
 // ([SPLITK][T][N], as for splitk_reduce), publish them (device-scope release) and count their arrival in p.arrivals[tile]. The

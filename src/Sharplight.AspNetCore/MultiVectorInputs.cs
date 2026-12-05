@@ -93,51 +93,65 @@ internal sealed class MultiVectorInputs
     {
         var embeddings = new MultiVectorEmbedding[_items.Count];
         var counts = new int[_items.Count];
-        var texts = Enumerable.Range(0, _items.Count).Where(i => _items[i].Text is not null).ToList();
-        if (texts.Count > 0)
+        // The embeddings own pooled buffers: the combined result disposes them, and a failure part-way returns those embedded so far.
+        try
         {
-            List<string> values = [.. texts.Select(i => _items[i].Text!)];
-            Store(texts, await model.EmbedAsync(values, options, cancellationToken).ConfigureAwait(false));
-        }
-
-        if (model is IVisualDocumentEmbedder visual)
-        {
-            // Small files can decode to huge images, so a group holds at most one image limit's worth of pixels.
-            var group = new List<int>();
-            var images = new List<RgbImage>();
-            long pixels = 0;
-            for (int i = 0; i < _items.Count; i++)
+            var texts = Enumerable.Range(0, _items.Count).Where(i => _items[i].Text is not null).ToList();
+            if (texts.Count > 0)
             {
-                if (_items[i].Image is not { } encoded)
+                List<string> values = [.. texts.Select(i => _items[i].Text!)];
+                Store(texts, await model.EmbedAsync(values, options, cancellationToken).ConfigureAwait(false));
+            }
+
+            if (model is IVisualDocumentEmbedder visual)
+            {
+                // Small files can decode to huge images, so a group holds at most one image limit's worth of pixels.
+                var group = new List<int>();
+                var images = new List<RgbImage>();
+                long pixels = 0;
+                for (int i = 0; i < _items.Count; i++)
                 {
-                    continue;
+                    if (_items[i].Image is not { } encoded)
+                    {
+                        continue;
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var image = Decode(_decoder!, encoded, models.MaxImagePixels, i);
+                    long size = (long)image.Width * image.Height;
+                    if (images.Count > 0 && pixels + size > models.MaxImagePixels)
+                    {
+                        await FlushAsync().ConfigureAwait(false);
+                    }
+
+                    group.Add(i);
+                    images.Add(image);
+                    pixels += size;
                 }
 
-                cancellationToken.ThrowIfCancellationRequested();
-                var image = Decode(_decoder!, encoded, models.MaxImagePixels, i);
-                long size = (long)image.Width * image.Height;
-                if (images.Count > 0 && pixels + size > models.MaxImagePixels)
+                if (images.Count > 0)
                 {
                     await FlushAsync().ConfigureAwait(false);
                 }
 
-                group.Add(i);
-                images.Add(image);
-                pixels += size;
+                async Task FlushAsync()
+                {
+                    Store(group, await visual.EmbedImagesAsync(images, cancellationToken).ConfigureAwait(false));
+                    group.Clear();
+                    images.Clear();
+                    pixels = 0;
+                }
             }
 
-            if (images.Count > 0)
+        }
+        catch
+        {
+            foreach (var embedding in embeddings)
             {
-                await FlushAsync().ConfigureAwait(false);
+                embedding?.Dispose();
             }
 
-            async Task FlushAsync()
-            {
-                Store(group, await visual.EmbedImagesAsync(images, cancellationToken).ConfigureAwait(false));
-                group.Clear();
-                images.Clear();
-                pixels = 0;
-            }
+            throw;
         }
 
         return new MultiVectorEmbeddingResult(embeddings, counts);

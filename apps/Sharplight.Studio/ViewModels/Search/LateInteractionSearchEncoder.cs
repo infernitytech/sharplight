@@ -24,7 +24,7 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
     public async Task<IReadOnlyList<SearchVector>> EncodeDocumentsAsync(IReadOnlyList<string> passages, CancellationToken cancellationToken)
     {
         var pieces = passages.Select(passage => LongTextSplitter.Split(passage, text => DocumentTokens(text), embedder.DocumentLength)).ToList();
-        var result = await embedder.EmbedAsync([.. pieces.SelectMany(piece => piece)], cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var result = await embedder.EmbedAsync([.. pieces.SelectMany(piece => piece)], cancellationToken: cancellationToken).ConfigureAwait(false);
         var vectors = new List<SearchVector>(passages.Count);
         int next = 0;
         foreach (var piece in pieces)
@@ -52,8 +52,8 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
 
         try
         {
-            var result = await visual.EmbedImagesAsync([image], cancellationToken).ConfigureAwait(false);
-            return new SearchVector([], Tokens: result.Embeddings[0]);
+            using var result = await visual.EmbedImagesAsync([image], cancellationToken).ConfigureAwait(false);
+            return new SearchVector([], Tokens: Keep(result.Embeddings[0]));
         }
         catch (ArgumentException failure)
         {
@@ -64,18 +64,23 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
     /// <inheritdoc/>
     public async Task<SearchVector> EncodeQueryAsync(string query, CancellationToken cancellationToken)
     {
-        var result = await embedder.EmbedAsync([query], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, cancellationToken).ConfigureAwait(false);
-        return new SearchVector([], Tokens: result.Embeddings[0]);
+        using var result = await embedder.EmbedAsync([query], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, cancellationToken).ConfigureAwait(false);
+        return new SearchVector([], Tokens: Keep(result.Embeddings[0]));
     }
 
-    /// <summary>The vectors of several embeddings as one, at most <see cref="MaxVectors"/>.</summary>
+    /// <summary>A GC copy of <paramref name="embedding"/> for the index, which outlives the engine result (its pooled buffers go back when the result is disposed).</summary>
+    /// <param name="embedding">The engine's embedding.</param>
+    public static MultiVectorEmbedding Keep(MultiVectorEmbedding embedding)
+        => new(embedding.Values.ToArray(), embedding.Dimensions, embedding.TokenIds.Count > 0 ? embedding.TokenIds : null);
+
+    /// <summary>The vectors of several embeddings as one GC copy (the inputs may be disposed afterwards), at most <see cref="MaxVectors"/>.</summary>
     /// <param name="embeddings">The embeddings (at least one).</param>
     /// <param name="dimensions">Floats per vector.</param>
     public static MultiVectorEmbedding Join(IReadOnlyList<MultiVectorEmbedding> embeddings, int dimensions)
     {
         if (embeddings.Count == 1 && embeddings[0].Count <= MaxVectors)
         {
-            return embeddings[0];
+            return Keep(embeddings[0]);
         }
 
         int rows = Math.Min(MaxVectors, embeddings.Sum(embedding => embedding.Count));

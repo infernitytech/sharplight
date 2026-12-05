@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -82,7 +84,7 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
         var textTensors = tensors
             .Where(t => !IsVisionTensor(t.Key))
             .ToDictionary(
-                t => t.Key.StartsWith(LanguageModelPrefix, StringComparison.Ordinal) ? "model." + t.Key[LanguageModelPrefix.Length..] : t.Key,
+                t => HfNames.Reroot(t.Key, LanguageModelPrefix, "model."),
                 t => t.Value,
                 StringComparer.Ordinal);
         using var text = config.AsModelType(TextModelType);
@@ -137,7 +139,7 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
             // The depthwise kernel [hidden, 1, k, k] as one row of taps per kernel position, [k², hidden], as ClipGgufMapping.Transform stores it.
             long depth = w.Shape[0].Fixed;
             long taps = w.Shape.Elements() / depth;
-            return HfTransforms.ToF32(w.As(canonical, new Shape(1, depth * taps)).TransposeRowBlocks(canonical, depth, taps).As(canonical, new Shape(taps, depth)), canonical);
+            return WeightValues.ToF32(w.As(canonical, new Shape(1, depth * taps)).TransposeRowBlocks(canonical, depth, taps).As(canonical, new Shape(taps, depth)), canonical);
         }
 
         return Plain(w, canonical);
@@ -151,8 +153,7 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
             return;
         }
 
-        int Int(string k) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         int layers = Int("num_hidden_layers");
         int heads = Int("num_attention_heads");
         var types = vc.TryGetProperty("layer_types", out var lt) && lt.ValueKind == JsonValueKind.Array
@@ -163,9 +164,9 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
             throw new NotSupportedException($"lfm3_vl: vision_config.layer_types [{string.Join(", ", types)}] is not supported (conv / full_attention, one per layer).");
         }
 
-        if (IntOr("conv_kernel_size", 3) != 3)
+        if (vc.Int("conv_kernel_size", 3) != 3)
         {
-            throw new NotSupportedException($"lfm3_vl: vision_config.conv_kernel_size {IntOr("conv_kernel_size", 3)} is not supported (3).");
+            throw new NotSupportedException($"lfm3_vl: vision_config.conv_kernel_size {vc.Int("conv_kernel_size", 3)} is not supported (3).");
         }
 
         string act = vc.TryGetProperty("hidden_act", out var ha) && ha.ValueKind == JsonValueKind.String ? ha.GetString()! : "silu";
@@ -182,18 +183,18 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
 
         float theta = vc.TryGetProperty("rope_parameters", out var rp) && rp.ValueKind == JsonValueKind.Object && rp.TryGetProperty("rope_theta", out var rt)
             && rt.ValueKind == JsonValueKind.Number ? (float)rt.GetDouble() : 1000000f;
-        int merge = c.Root.TryGetProperty("downsample_factor", out var df) && df.ValueKind == JsonValueKind.Number ? df.GetInt32() : IntOr("spatial_merge_size", 2);
+        int merge = c.Root.TryGetProperty("downsample_factor", out var df) && df.ValueKind == JsonValueKind.Number ? df.GetInt32() : vc.Int("spatial_merge_size", 2);
         md[a + "layer_count"] = layers;
         md[a + "hidden_size"] = Int("hidden_size");
         md[a + "ffn_hidden_size"] = Int("intermediate_size");
         md[a + "head_count"] = heads;
-        md[a + "head_count_kv"] = IntOr("num_key_value_heads", heads);
+        md[a + "head_count_kv"] = vc.Int("num_key_value_heads", heads);
         md[a + "norm_eps"] = vc.TryGetProperty("norm_eps", out var eps) && eps.ValueKind == JsonValueKind.Number ? (float)eps.GetDouble() : 1e-5f;
         md[a + "norm.type"] = "rms";
         md[a + "activation"] = "silu";
         md[a + "patch_size"] = Int("patch_size");
-        md[a + "temporal_patch_size"] = IntOr("temporal_patch_size", 2);
-        md[a + "in_channels"] = IntOr("in_channels", 3);
+        md[a + "temporal_patch_size"] = vc.Int("temporal_patch_size", 2);
+        md[a + "in_channels"] = vc.Int("in_channels", 3);
         md[a + "spatial_merge_size"] = merge;
         md[a + "position_embedding_count"] = 0;
         md[a + "rope.base"] = theta;
@@ -209,7 +210,6 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
         using var pre = ReadImageProcessorConfig(c.Directory);
         var r = pre?.RootElement;
         JsonElement? Setting(string k) => r is { } e && e.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? v : null;
-        float[]? Floats(string k) => Setting(k) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
         long minPixels = 65536;
         long maxPixels = 16777216;
         if (Setting("size") is { ValueKind: JsonValueKind.Object } size)
@@ -229,8 +229,8 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
         maxPixels = Setting("max_pixels") is { ValueKind: JsonValueKind.Number } ma ? ma.GetInt64() : maxPixels;
         md[a + "min_pixels"] = minPixels;
         md[a + "max_pixels"] = maxPixels;
-        md[a + "image_mean"] = Floats("image_mean") ?? [0.5f, 0.5f, 0.5f];
-        md[a + "image_std"] = Floats("image_std") ?? [0.5f, 0.5f, 0.5f];
+        md[a + "image_mean"] = r?.FloatsOrNull("image_mean") ?? ImageNormalization.Half;
+        md[a + "image_std"] = r?.FloatsOrNull("image_std") ?? ImageNormalization.Half;
         // PIL resampling constants: 0 nearest, 1 lanczos, 2 bilinear, 3 bicubic (the processor's default).
         md[a + "resize.filter"] = (Setting("resample") is { ValueKind: JsonValueKind.Number } rs ? rs.GetInt32() : 3) switch
         {
@@ -263,5 +263,5 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
     }
 
     /// <summary>Norm weights and biases (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

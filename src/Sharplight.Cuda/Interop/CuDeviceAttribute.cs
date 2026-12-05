@@ -19,6 +19,8 @@ internal enum CuDeviceAttribute
     ComputeCapabilityMajor = 75,
     ComputeCapabilityMinor = 76,
     MaxSharedMemoryPerMultiprocessor = 81,
+    /// <summary>The device reads pageable host memory without registration (HMM on Linux; #1432).</summary>
+    PageableMemoryAccess = 88,
     MaxSharedMemoryPerBlockOptin = 97,
     ReservedSharedMemoryPerBlock = 111,
     ReadOnlyHostRegisterSupported = 113,

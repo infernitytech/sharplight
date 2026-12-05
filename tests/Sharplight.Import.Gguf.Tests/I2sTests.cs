@@ -42,7 +42,7 @@ public class I2sTests
             var part = new byte[50];
             weight.Source.Read(41, part);
             Assert.Equal(blocks.AsSpan(41, 50).ToArray(), part);
-            var decoded = GgmlBlockDecoder.Decode(DataType.Q2S_G128, blocks);
+            var decoded = BlockDecoder.Decode(DataType.Q2S_G128, blocks);
             for (int i = 0; i < decoded.Length; i++)
             {
                 int group = i / 128, within = i % 128;
@@ -71,7 +71,7 @@ public class I2sTests
             Assert.Equal(DataType.Q2S_G128, weight.Type);
             var bytes = new byte[weight.Source.ByteLength];
             weight.Source.Read(0, bytes);
-            var actual = GgmlBlockDecoder.Decode(DataType.Q2S_G128, bytes);
+            var actual = BlockDecoder.Decode(DataType.Q2S_G128, bytes);
             var library = new float[actual.Length];
             System.Buffer.BlockCopy(File.ReadAllBytes(file), 0, library, 0, library.Length * 4);
             Assert.Equal(library.Length, actual.Length);

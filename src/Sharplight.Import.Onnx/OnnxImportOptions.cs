@@ -68,20 +68,6 @@ public sealed class OnnxImportOptions
     /// </summary>
     public bool AllowHalfBlockScales { get; set; }
 
-    /// <summary>
-    /// Translates attention written out as <c>MatMul → [scale] → [mask Add] → Softmax → MatMul</c> as one fused Attention op,
-    /// which providers run as flash attention (default true). The result matches the decomposed form within f32 rounding
-    /// (the softmax is evaluated online); false keeps the elementary ops.
-    /// </summary>
-    public bool FuseAttention { get; set; } = true;
-
-    /// <summary>
-    /// Translates several MatMuls of one activation by constant weights of the same input size (an encoder's Q, K and V
-    /// projections, with their bias Adds) as one MatMul over the concatenated weights followed by slices (default true). The
-    /// result is the same as the separate products; false keeps them separate.
-    /// </summary>
-    public bool FuseProjections { get; set; } = true;
-
     /// <summary>Placement group size: number of compute-heavy ops (Conv/MatMul/Gemm/BatchMatMul) per group; values below 1 act as 1.</summary>
     public int GroupSize { get; set; } = 8;
 

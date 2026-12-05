@@ -7,6 +7,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `make-flux-controlnet-references.py`; FLUX.1 / SD3 tokenizers are gated, so pass `--tokenizers` a folder with `tokenizer/` (openai/clip-vit-large-patch14)
   and `tokenizer_2/` (google/t5-v1_1-xxl), FLUX.2 Klein's `--tokenizer` a folder with Qwen3-0.6B's tokenizer in `tokenizer/`. 68a2a82ba96a has the venv
   `~/venvs/diffusers` (diffusers 0.43, torch CPU, peft) and the assets; artifact `models/tiny-imagegen-lora-controlnet-issue-18.tar.gz` (into `~/models`).
+  Tiny references must be well-conditioned (#1537): check that diffusers' float32 and float64 images agree far above the test's threshold
+  (the old SDXL tiny LoRA: ~47 dB, which made its 40 dB test pass or fail per machine). Tiny SDXL + its LoRA: artifact `models/tiny-sdxl-lora-issue-1537.tar.gz`.
   `ImageGeneration.Tests` run CUDA cases only with `SHARPLIGHT_TEST_CUDA=1`. FLUX ControlNets (`FluxControlNetCheckpoint`) take the control image's VAE
   latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels. Union / XLabs / multi-ControlNet (#721):
   `tools/make-flux-controlnet-kinds-references.py` (writes `controlnet-{union,xlabs,multi}/` and a 3-dual-block `dev3/` next to `controlnet/`;
@@ -62,3 +64,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   always 4 entries (FFmpeg reads 4 planes), and a frame's planes are read through its address, not FFmpeg.AutoGen's by-value `byte_ptrArray8` →
   `byte*[]` conversion; indexing in place (`frame->data[0] = ...`) is fine. To check a runtime-specific failure, run the built test dll on another
   runtime: unpack the runtime tarball and `DOTNET_ROOT=<dir> <dir>/dotnet exec --fx-version <version> Sharplight.Video.Tests.dll`.
+
+- Prepared at load (#1474, docs/benchmarks/1474.md): `IImageGenerator` / `IVideoGenerator` `PrepareAsync` is compile-only — it compiles the graphs
+  of a plain text-to-image (text-to-video) request at the native / default size through the same `Compiled` cache the request uses (so the key
+  must match: native size = `null` dimensions) and runs nothing. A new graph a plain request needs at the native size belongs in `Prepare`
+  too, or `WarmUpTests.FirstImageCompilesNothing` fails. Requests at other sizes, with input / control / reference images or the tiny
+  autoencoder compile their graphs on first use. Models that alternate stages (`_releaseTextEncoders`, `_holdOneStage`) compile only the
+  text encoders, since the first request releases everything else before encoding.

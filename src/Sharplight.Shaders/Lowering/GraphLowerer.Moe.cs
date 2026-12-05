@@ -25,18 +25,20 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// (token, slot) items up to which the expert-grouped skinny GEMM serves a step of <paramref name="w"/> (<see cref="MoeSkinnyTile"/>-row
     /// tiles; above, gemm_cm2's 32-128-row tiles), or 0 when it does not serve the matrix: 12 per expert where the skinny GEMM loads
-    /// the operands straight into the fragments (<see cref="UseDirectSkinny"/>), 1 per expert on its staged path.
+    /// the operands straight into the fragments (<see cref="UseDirectSkinny"/>), 1 per expert on its staged path, none on the staged path
+    /// where the expert-grouped int8 MMA GEMM serves the product <paramref name="n"/> (<see cref="NativeMmqMoeReplacesStagedSkinny"/>, #1642).
     /// Where the hand-written grouped MXFP4 GEMM serves the matrix it takes over earlier (<see cref="NativeMoeMinItems"/>).
     /// <c>SHARPLIGHT_MOE_SKINNY=n</c> sets the items per expert, 0 disables the skinny form. RTX PRO 4500, ms per decode step:
     /// gpt-oss-20b (MXFP4, direct, 32 experts) at 8 / 16 / 32 / 64 sequences 11.05 / 11.78 / 14.16 / 18.85 → 9.53 / 10.07 / 12.91 /
     /// 18.62, uniform routing at 96 sequences (12 per expert) 731 → 615 us per expert block, at 128 level; Qwen3-30B-A3B (Q4_K,
     /// staged, 128 experts) at 8 / 16 sequences 13.45 → 12.44 / 15.20 → 14.35 but 32 sequences (2 per expert) 18.98 → 19.87.
     /// </summary>
-    private long MoeSkinnyItems(TensorRef w, long k)
+    private long MoeSkinnyItems(Node n, TensorRef w, long k, long slots)
     {
         bool served = MoeTensorCoreGemm(w, k) && DiagnosticSwitches.MoeGemm2 && !SmallFragments && DiagnosticSwitches.MoeSortedHalfActivations
                       && DiagnosticSwitches.SkinnyGemm && k % 32 == 0;
-        long perExpert = DiagnosticSwitches.MoeSkinnyItemsPerExpert ?? (UseDirectSkinny(w.Type, half: true, 1, k) ? 12 : 1);
+        long perExpert = DiagnosticSwitches.MoeSkinnyItemsPerExpert
+                         ?? (UseDirectSkinny(w.Type, half: true, 1, k) ? 12 : NativeMmqMoeReplacesStagedSkinny(n, w, k, slots) ? 0 : 1);
         return served ? perExpert * w.Shape[0] : 0;
     }
 
@@ -128,6 +130,27 @@ internal sealed partial class GraphLowerer
     private BufferDecl? _moeSortedRows;
     private MoeSortedStore? _moeSortedStore;
 
+    // The launch conditions of the batches above an expert matvec range (see AboveExpertMatvec), one object per range.
+    private readonly Dictionary<(object? Outer, Value Ids, long S, long MaxItems), Func<Bindings, bool>> _aboveExpertMatvec = [];
+
+    /// <summary>
+    /// The launch condition of the batches above the integer-dot expert matvec's range (<paramref name="maxItems"/> items of
+    /// <paramref name="ids"/>' tokens times <paramref name="slots"/>) within <paramref name="outer"/>: one object for equal ranges, so the
+    /// expert products of one block (gate / up and down) keep one routing (the routing is reused only under the same launch condition)
+    /// and the down projection can read the expert-sorted rows the gate / up launch stored on it (#1423).
+    /// </summary>
+    private Func<Bindings, bool> AboveExpertMatvec(Func<Bindings, bool>? outer, Value ids, TensorRef idsRef, long slots, long maxItems)
+    {
+        var key = ((object?)outer, ids, slots, maxItems);
+        if (!_aboveExpertMatvec.TryGetValue(key, out var condition))
+        {
+            condition = b => (outer?.Invoke(b) ?? true) && Rows(b, idsRef) * slots > maxItems;
+            _aboveExpertMatvec[key] = condition;
+        }
+
+        return condition;
+    }
+
     /// <summary>
     /// Emits (once per activations and routing) the gather of the routed rows of x into expert-sorted f16 rows and returns them
     /// ([items, K], row o = sorted position o of the routing). The rows are row-ranged (common.slang, f16_range_scale) unless
@@ -160,7 +183,8 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        Func<Bindings, bool> gathers = stored is null ? skip is null ? _ => true : b => !skip(b) : b => !stored.Serves(b);
+        // (skip: batches whose GEMMs read other rows, as the int8 MMA GEMM's q8_1 rows.)
+        Func<Bindings, bool> gathers = stored is null ? skip is null ? _ => true : b => !skip(b) : b => !stored.Serves(b) && !(skip?.Invoke(b) ?? false);
         Emit($"moe-gather {n.Inputs[0].Name} x→{(ranged ? "ranged " : "")}f16", [n],
             [.. tileSizes.Select(t => new KernelVariant(b => items(b) > matvecMaxItems && tile(b) == t && gathers(b),
                 Lib("moe.slang", "moe_gather_x16", ranged
@@ -222,12 +246,12 @@ internal sealed partial class GraphLowerer
     /// experts, 16 sequences 20.6 → 10.7 ms) and the skinny GEMM from one per four (gpt-oss-20b at 3 / 4 sequences 8.04 / 9.19 →
     /// 7.48 / 7.67 ms; Qwen3-30B-A3B at 8 sequences 13.71 → 12.45 ms); without tensor cores the scalar GEMM only wins much later.
     /// </summary>
-    private long IntDotPerItemMaxItems(TensorRef w, long k, long slots)
+    private long IntDotPerItemMaxItems(Node n, TensorRef w, long k, long slots)
     {
         long experts = w.Shape[0];
         long quarter = Math.Clamp(experts / 4, 8, 128);
         return InvariantMatvecItems(DiagnosticSwitches.MoeIntDotMaxItems > 0 ? DiagnosticSwitches.MoeIntDotMaxItems
-            : MoeSkinnyItems(w, k) > quarter ? quarter
+            : MoeSkinnyItems(n, w, k, slots) > quarter ? quarter
             : MoeTensorCoreGemm(w, k) ? Math.Clamp(experts / 2, 16, 128) : 128, slots);
     }
 
@@ -287,15 +311,15 @@ internal sealed partial class GraphLowerer
             long S = ids.Shape[1];
             var y = Produce(output);
             var m = Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
-                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", w.Type.ByteSize(K) * N + "ull"));
+                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
             string source = DualExpertEpilogueSource(a, bNode, gathers, group, output, N)!;
-            long mv = IntDotPerItemMaxItems(w, K, S);
+            long mv = IntDotPerItemMaxItems(a, w, K, S);
             var tids = ids;
             EmitIntDotExpertMatvec($"matmul-id2 {output.Name} [{w.Shape[0]}x{K}→{N}]x2 {w.Type} fused[{string.Join(",", group.Select(g => g.Op.Name))}]",
                 [.. gathers, a, bNode, .. group], a, x, xs, rowsPerLead, [w, Ref(bNode.Inputs[1])], ids, y, m, mv, S,
                 [.. gathers.Select(g => Ref(g.Inputs[0]))],
                 macros => _compiler.Compile("mmvq_moe_dual.slang", source, "moe_mmvq", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken));
-            _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, tids) * S > mv;
+            _launchCondition = AboveExpertMatvec(outer, a.Inputs[2], tids, S, mv);
         }
 
         // Batches on the grouped gemm_cm2: one dual launch multiplies both expert matrices (their 16-row fragments alternate in
@@ -382,7 +406,7 @@ internal sealed partial class GraphLowerer
         if (DiagnosticSwitches.MoeDual != 0 && gy.IsDense && (add is null) == (gather is null))
         {
             string source = HalvesEpilogueSource(product, add, gather, halves, n)!;
-            var w2 = w with { ByteOffset = w.ByteOffset + half * w.Type.ByteSize(w.Shape[2]) };
+            var w2 = w with { ByteOffset = w.ByteOffset + WeightRepacker.DeviceRowsBytes(w.Type, w.Shape[2], half) };
             Node[] nodes = [.. gather is null ? Array.Empty<Node>() : [gather], product, .. add is null ? Array.Empty<Node>() : [add], halves.Low, halves.High,
                 .. group.Fused!];
             served = LowerMatMulId(product, (w2, gy, gather is null ? [] : [Ref(gather.Inputs[0])], source, nodes, true,
@@ -494,16 +518,16 @@ internal sealed partial class GraphLowerer
                 .Select(Ref).ToList();
             var y = Produce(reduce.Output);
             var m = Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
-                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", w.Type.ByteSize(K) * N + "ull"));
+                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
             string source = ExpertSumEpilogueSource(product, gathers, [.. group.SelectMany(g => g.Inputs).Where(v => v != product.Output && !inGroup.Contains(v)
                 && !gathered.Contains(v)).Distinct()], scalars, group, summed, N)!;
-            long mv = IntDotPerItemMaxItems(w, K, S);
+            long mv = IntDotPerItemMaxItems(product, w, K, S);
             var tids = ids;
             EmitIntDotExpertMatvec($"matmul-id-sum {reduce.Output.Name} [{w.Shape[0]}x{K}→{N}] {w.Type} fused[{string.Join(",", group.Select(g => g.Op.Name))}]+slot-sum",
                 [.. gathers, product, .. group, permute, reduce], product, x, xs, rowsPerLead, [w], ids, y, m, mv, S,
                 [.. gathers.Select(g => Ref(g.Inputs[0])), .. scalars],
                 macros => _compiler.Compile("mmvq_moe_sum.slang", source, "moe_mmvq", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken), slotSum: true);
-            _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, tids) * S > mv;
+            _launchCondition = AboveExpertMatvec(outer, product.Inputs[2], tids, S, mv);
         }
 
         // Batches on the grouped GEMMs apply the group (bias rows, router weights) in their store; the slot sum follows as usual.
@@ -682,6 +706,19 @@ internal sealed partial class GraphLowerer
         "Recip", "Add", "Sub", "Mul", "Max", "Min", "Scale", "Cast", "Clip"];
 
     /// <summary>
+    /// Routed items up to which the per-item matvec serves the expert product <paramref name="n"/> of <paramref name="w"/> with
+    /// <paramref name="slots"/> slots (tensor-core GEMMs win from a few rows, the scalar tiled GEMM much later, the int-dot matvec only
+    /// from about 16 items per expert).
+    /// </summary>
+    private long MoeMatvecMaxItems(Node n, TensorRef w, long slots)
+    {
+        long k = w.Shape[2];
+        return UseIntDotExpertMatvec(n, w.Type, k) ? IntDotPerItemMaxItems(n, w, k, slots)
+            : InvariantMatvecItems(MoeTensorCoreGemm(w, k) ? DiagnosticSwitches.MoeMatvecMaxItems
+                : Math.Max(DiagnosticSwitches.MoeMatvecMaxItems, DiagnosticSwitches.MoeScalarRows * w.Shape[0]), slots);
+    }
+
+    /// <summary>
     /// Lowers the expert product <paramref name="n"/>. With <paramref name="dual"/>, the grouped gemm_cm2 launches compute it together
     /// with a second expert matrix of the same shape (same activations and routing) and store the dual epilogue <c>MOE_EPI</c> of
     /// the generated source into the group's output instead of the product. <paramref name="skipGrouped"/> leaves the grouped
@@ -715,7 +752,7 @@ internal sealed partial class GraphLowerer
         int fmt = WeightFormat(w.Type)!.Value;
         long rowBytes = w.Type.ByteSize(K);
         var m = Macros(("WFMT", fmt), ("K", K), ("N", N), ("E", E), ("S", S), ("PER_SLOT", perSlot), ("X_STRIDE", xs),
-            ("ROW_BYTES", rowBytes + "ull"), ("EXPERT_BYTES", rowBytes * N + "ull"));
+            ("ROW_BYTES", rowBytes + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
         var tids = ids;
         var tx = x;
         long maxItems = ids.Shape[0] * S;
@@ -724,7 +761,7 @@ internal sealed partial class GraphLowerer
         // Items up to which the per-item matvec is used (tensor-core GEMMs win from a few rows, the scalar tiled GEMM much
         // later, the int-dot matvec only from about 16 items per expert).
         bool intDot = UseIntDotExpertMatvec(n, w.Type, K);
-        long mv = intDot ? IntDotPerItemMaxItems(w, K, S) : InvariantMatvecItems(coop ? DiagnosticSwitches.MoeMatvecMaxItems : Math.Max(DiagnosticSwitches.MoeMatvecMaxItems, DiagnosticSwitches.MoeScalarRows * E), S);
+        long mv = MoeMatvecMaxItems(n, w, S);
         string label = $"matmul-id {n.Output.Name} [{E}x{K}→{N}] {w.Type}";
 
         // Decode / few rows: one matvec per (token, slot), with int8 dot products when the format allows.
@@ -759,7 +796,7 @@ internal sealed partial class GraphLowerer
         // The hand-written grouped MXFP4 GEMM (CUDA, many rows per expert) takes over from the skinny GEMM at nativeMinItems.
         bool nativeMoe = gemm2 && UseNativeMoeGemm(w, K, N);
         long nativeMinItems = NativeMoeMinItems(E, Q4zMoe(w.Type));
-        long skinnyItems = nativeMoe ? Math.Min(MoeSkinnyItems(w, K), nativeMinItems - 1) : MoeSkinnyItems(w, K);
+        long skinnyItems = nativeMoe ? Math.Min(MoeSkinnyItems(n, w, K, S), nativeMinItems - 1) : MoeSkinnyItems(n, w, K, S);
         bool skinnyMoe = gemm2 && skinnyItems > 0;
         var wide = skinnyMoe ? MoeWideTiles(w, K) : null;
         long wideItems = wide is { } wc ? wc.ItemsPerExpert * E : 0;
@@ -770,6 +807,19 @@ internal sealed partial class GraphLowerer
         bool nativeOn = false;
         Func<Bindings, bool> nativeRows = b => nativeMoe && items(b) > mv && items(b) >= nativeMinItems && !isWide(b) && (!skinnyMoe || items(b) > skinnyItems);
         Func<Bindings, bool> isNative = b => nativeOn && nativeRows(b);
+        // Q4Z_G128 experts at prompt sizes (#1455): within the hand-written grouped GEMM's batches, from NativeMmqMoeMinItems on the
+        // expert-grouped int8 MMA GEMM (128-row routing tiles; from 1,024 tokens gate / up 1.4-1.65x, down 1.2-1.35x of gemm_moe_native's
+        // f16 MMAs on the RTX 4090). Q4_K / Q5_K / Q4Z_G32 experts (#1580), which have no hand-written grouped GEMM, take it within
+        // gemm_cm2's batches above the matvec, skinny and wide ranges instead. Its q8_1 rows of x are made here, before the routing, so the
+        // tiling is fixed whatever the launches below emit (batches the int8 launches do not take, as when the group has no CUDA epilogue,
+        // run gemm_cm2's 128-row tiles).
+        // (Not with diagnostic tilings that change which batches the hand-written grouped GEMM takes: the q8_1 rows the gate / up
+        // form stores for the down projection are counted in items.)
+        long int8MinItems = NativeMmqMoeFirstItems(n, w, rowsPerLead, S) ?? long.MaxValue;
+        var int8X = int8MinItems != long.MaxValue && !skipGrouped && (dual is null || dual.Value.Cuda is not null) && (single is null || single.Value.Cuda is not null)
+            ? NativeMmqMoeActivations(label, n, x, xs, rowsPerLead, S, K, int8MinItems)
+            : null;
+        Func<Bindings, bool> int8Rows = b => int8X is not null && items(b) >= int8MinItems && (nativeMoe ? nativeRows(b) : items(b) > mv && !isWide(b));
         // NVFP4 experts on the block-scaled FP4 MMA (CUDA 12.x): every batch above the matvec range on the grouped FP4 GEMM.
         // A dual pair takes it with the group in its store when the group reads no per-expert tables (its CUDA form as for dense pairs).
         var fp4Dual = dual is { Tables.Length: 0, Halves: false, Cuda: not null, Y.IsDense: true } dd4 && dd4.W2.Type == w.Type ? dd4 : default;
@@ -786,13 +836,18 @@ internal sealed partial class GraphLowerer
             : SmallFragments && !TensorOpsMoe ? SmallFragmentMoeTile(items(b), E)
             : skinnyMoe && items(b) <= skinnyItems ? MoeSkinnyTile
             : isWide(b) ? wideTile
+            : int8Rows(b) ? NativeMmqMoeTileRows
             : nativeRows(b) ? NativeMoeTileRowsFor(items(b), E, Q4zMoe(w.Type))
             : items(b) <= 24 * E ? 32
             : !gemm2 || items(b) <= MoeTallTileMinItems * E ? 64 : 128;
         Func<Bindings, uint> tiles = b => (uint)Math.Max(1, Math.Min(items(b), items(b) / tile(b) + E));
+        // Batches the int8 MMA GEMM serves (int8On: its launches are emitted; within the hand-written grouped GEMM's batches for its formats).
+        bool int8On = false;
+        Func<Bindings, bool> isInt8 = b => int8On && int8Rows(b) && tile(b) == NativeMmqMoeTileRows;
         var scratchArg = new PointerArg(_moeScratch, 0);
 
-        string routeKey = string.Create(CultureInfo.InvariantCulture, $"{string.Join(",", routeTiles)} {skinnyItems} {wideItems} {wideTile} {nativeMinItems} {gemm2}");
+        string routeKey = string.Create(CultureInfo.InvariantCulture,
+            $"{string.Join(",", routeTiles)} {skinnyItems} {wideItems} {wideTile} {nativeMinItems} {gemm2} {(int8X is null ? 0 : int8MinItems)}");
         if (_moeRouted is not { } r || r.Ids != n.Inputs[2] || r.E != E || r.MaxTiles != maxTiles || r.Coop != coop || r.MatvecMaxItems != mv
             || !(r.Condition is null || ReferenceEquals(r.Condition, _launchCondition)) || r.Native != nativeMoe || r.Tiling != routeKey)
         {
@@ -847,7 +902,8 @@ internal sealed partial class GraphLowerer
                 if (stored is not null)
                 {
                     var readCondition = _launchCondition;
-                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv;
+                    // (Not the batches of the int8 MMA GEMM: it quantizes the f32 rows, which the gate / up launches then store.)
+                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv && !isInt8(b);
                 }
 
                 _moeSortedStore = null;
@@ -863,8 +919,10 @@ internal sealed partial class GraphLowerer
                 }
 
                 var readsTokens = tokenRead;
+                // (No f16 rows for the batches of the int8 MMA GEMM, which reads q8_1 rows.)
+                bool tokenRows = tokenCopy is not null;
                 gemmX = EmitSortedHalfActivations(n, x, xs, perSlot, S, maxItems, maxTiles, K, routeTiles, mv, items, tile, tiles, scratch, scratchArg, ids,
-                    out long? rangeScales, stored, tokenCopy is null ? null : b => isNative(b) && readsTokens(b));
+                    out long? rangeScales, stored, b => isInt8(b) || (tokenRows && isNative(b) && readsTokens(b)));
                 gargs = [Pointer(gemmX), Pointer(w), scratchArg, Pointer(y), TokenArg(ids)];
                 groupedMacros["X_F16"] = "1";
                 groupedMacros["X_SORTED"] = "1";
@@ -959,7 +1017,7 @@ internal sealed partial class GraphLowerer
                 string? nativeEpilogue = isDual ? d.Cuda : biased ? bb.Cuda : "";
                 bool nativeForm = nativeMoe && nativeEpilogue is not null;
                 // The grouped gemm_cm2 launches' batches.
-                Func<Bindings, bool> cm2Serves = b => items(b) > mv && coopTiles.Contains(tile(b)) && !isWide(b) && !isNative(b);
+                Func<Bindings, bool> cm2Serves = b => items(b) > mv && coopTiles.Contains(tile(b)) && !isWide(b) && !isNative(b) && !isInt8(b);
                 // The dual product's sorted f16 store for the down projection (switched on by it, see MoeSortedStore), on gemm_cm2 and
                 // on the hand-written grouped GEMM.
                 MoeSortedStore? store = null;
@@ -982,7 +1040,7 @@ internal sealed partial class GraphLowerer
                         RouteSerial = _moeRouteSerial,
                         Width = dualN,
                         MaxItems = maxItems,
-                        Producer = b => (nativeForm && isNative(b)) || (cm2Store && cm2Serves(b)),
+                        Producer = b => (nativeForm && isNative(b) && !isInt8(b)) || (cm2Store && cm2Serves(b)),
                     };
                 }
 
@@ -1014,14 +1072,14 @@ internal sealed partial class GraphLowerer
                     string suffix = sorted ? " sorted f16" : "";
                     _writeGroup = split ? new object() : null;
                     Emit(groupedLabel + suffix, groupedNodes,
-                        [.. coopTiles.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && form(b),
+                        [.. coopTiles.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && !isInt8(b) && form(b),
                             Grouped(Sorted(split && t > 32 ? Rows(t, "MOE_MIN_ROWS", t / 2 + 1) : Gemm2Macros(groupedMacros, t))),
                             b => TileGrid(cm2TileMajor, Grid.Div(gridN, Columns(t)), tiles(b))))],
                         args, groupedReads, outs);
                     if (split)
                     {
                         Emit(groupedLabel + " half tiles" + suffix, groupedNodes,
-                            [.. coopTiles.Where(t => t > 32).Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && form(b),
+                            [.. coopTiles.Where(t => t > 32).Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && !isWide(b) && !isNative(b) && !isInt8(b) && form(b),
                                 Grouped(Sorted(Rows(t / 2, "MOE_MAX_ROWS", t / 2))),
                                 b => TileGrid(cm2TileMajor, Grid.Div(gridN, Columns(t / 2)), tiles(b))))],
                             args, groupedReads, outs);
@@ -1106,7 +1164,42 @@ internal sealed partial class GraphLowerer
                             }
                         }
                     }
+                }
 
+                if (int8X is not null && nativeEpilogue is not null)
+                {
+                    int8On = true;
+                    long int8N = isDual ? dualN : N;
+                    // The expert-grouped int8 MMA GEMM with the same epilogue: f32 rows per item, and for a dual product whose reader (the
+                    // down projection) takes the int8 GEMM too, the q8_1 rows per item it reads (ProducerQ8Copy, written from the
+                    // reader's first item count; only those once every reader takes them), instead of its quantize launch over the f32
+                    // rows (Qwen3-30B-A3B at 2,048 tokens: 16,384 x 768 values per layer).
+                    string int8Label = groupedLabel.Replace(" gemm-cm2", "", StringComparison.Ordinal);
+                    long? readerFrom = isDual && DiagnosticSwitches.NativeMmqDualQ8 && dualN % 32 == 0 && d.Y.IsDense && d.Nodes.Length > 0
+                                       && _refs.TryGetValue(d.Nodes[^1].Output, out var dualRef) && dualRef.Buffer == d.Y.Buffer && dualRef.ByteOffset == d.Y.ByteOffset
+                        ? NativeMmqMoeReaderMinItems(d.Nodes[^1].Output, dualN)
+                        : null;
+                    long y8From = Math.Max(int8MinItems, readerFrom ?? long.MaxValue);
+                    var y8 = readerFrom is not null && y8From <= maxItems
+                        ? ProducerQ8Copy(d.Nodes[^1].Output, d.Y, rows => rows >= y8From && rows <= maxItems)
+                        : null;
+                    if (y8 is null)
+                    {
+                        EmitNativeMmqMoe(int8Label, groupedNodes, int8X, rowsPerLead != 1, w, int8N, isDual, nativeEpilogue!, gm,
+                            [.. groupedArgs.Skip(1)], [.. groupedReads.Skip(1)], [groupedOut], isInt8, tiles);
+                    }
+                    else
+                    {
+                        bool q8Only = false;
+                        var dualValue = d.Nodes[^1].Output;
+                        _deferredCopyChecks.Add(() => q8Only = ReadersUseCopy(dualValue, y8From, maxItems));
+                        // Batches below the reader's first item count store the f32 rows only.
+                        EmitNativeMmqMoe(int8Label, groupedNodes, int8X, rowsPerLead != 1, w, int8N, isDual, nativeEpilogue!, gm,
+                            [.. groupedArgs.Skip(1)], [.. groupedReads.Skip(1)], [groupedOut], b => isInt8(b) && items(b) < y8From, tiles);
+                        EmitNativeMmqMoe(int8Label, groupedNodes, int8X, rowsPerLead != 1, w, int8N, isDual, nativeEpilogue!, gm,
+                            [Pointer(w), Pointer(d.W2), scratchArg, Pointer(d.Y), Pointer(y8), .. d.Tables.Select(Pointer), TokenArg(ids)],
+                            [w, d.W2, scratch, .. d.Tables], [d.Y, y8], b => isInt8(b) && items(b) >= y8From, tiles, () => q8Only);
+                    }
                 }
 
                 if (store is not null)
@@ -1215,8 +1308,21 @@ internal sealed partial class GraphLowerer
             var cmX = x;
             if (DiagnosticSwitches.MoeSortedHalfActivations)
             {
+                // The expert-sorted f16 rows the dual launch before stored for this product on the same routing (its only reader, #1423).
+                var stored = _moeSortedStore is { } st && st.Output == n.Inputs[0] && st.RouteSerial == _moeRouteSerial && st.Width == K
+                             && st.MaxItems == maxItems && perSlot && x.Buffer == st.Spill.Buffer && x.ByteOffset == st.Spill.ByteOffset
+                             && st.RangeScales.HasValue == DiagnosticSwitches.F16RangeGuard && SoleReader(n.Inputs[0], n)
+                    ? st
+                    : null;
+                if (stored is not null)
+                {
+                    var readCondition = _launchCondition;
+                    stored.Consumer = b => (readCondition?.Invoke(b) ?? true) && items(b) > mv;
+                }
+
+                _moeSortedStore = null;
                 cmX = EmitSortedHalfActivations(n, x, xs, perSlot, S, maxItems, maxTiles, K, coopTiles, mv, items, tile, tiles, scratch, scratchArg, ids,
-                    out long? rangeScales);
+                    out long? rangeScales, stored);
                 gargs = [Pointer(cmX), Pointer(w), scratchArg, Pointer(y), TokenArg(ids)];
                 cmMacros["X_F16"] = "1";
                 cmMacros["X_SORTED"] = "1";
@@ -1261,24 +1367,81 @@ internal sealed partial class GraphLowerer
                 cmSource = MoeLibrarySource(cs.Source!);
             }
 
-            Emit(cmLabel, cmNodes,
-                [.. coopTiles.Select(t =>
+            // The dual launch's sorted f16 store for the down projection (switched on by it, see MoeSortedStore; #1423): the group's values
+            // as the expert-sorted f16 rows the down projection's moe_gemm_cm reads, instead of f32 rows per item it gathers again.
+            // Not with collected input statistics: the down projection's statistics read the f32 rows.
+            MoeSortedStore? store = null;
+            if (cmDual && DiagnosticSwitches.MoeSortedStore && DiagnosticSwitches.MoeSortedStoreCm && DiagnosticSwitches.MoeSortedHalfActivations
+                && _opt.MatMulInputStatistics is null && cmN % 2 == 0 && cd.Nodes.Length > 0 && cd.Nodes[^1].Output is { } storedOutput
+                && _refs.TryGetValue(storedOutput, out var spill) && spill.Buffer == cd.Y.Buffer && spill.ByteOffset == cd.Y.ByteOffset)
+            {
+                bool rangedRows = DiagnosticSwitches.F16RangeGuard;
+                long sortedBytes = maxItems * cmN * 2;
+                _moeSortedRows ??= NewBuffer(BufferKind.Activations, "moe-y16", 0);
+                _moeSortedRows.Bytes = Math.Max(_moeSortedRows.Bytes, sortedBytes + (rangedRows ? maxItems * 4 : 0));
+                store = new MoeSortedStore
                 {
-                    var (warpsM, warpsN, fragM, fragN) = CoopMoeLayout(t);
-                    var macros = new Dictionary<string, string>(cmMacros)
+                    Output = storedOutput,
+                    Spill = cd.Y,
+                    Rows = new TensorRef(_moeSortedRows, 0, DataType.F16, [maxItems, cmN], [cmN, 1], null),
+                    RangeScales = rangedRows ? sortedBytes : null,
+                    RouteSerial = _moeRouteSerial,
+                    Width = cmN,
+                    MaxItems = maxItems,
+                    Producer = b => items(b) > mv,
+                };
+            }
+
+            // One set of launches per store: f32 rows per item, or (when the down projection reads them) the sorted f16 rows.
+            foreach (bool sorted in store is null ? [false] : new[] { false, true })
+            {
+                var sortedStore = store;
+                Func<Bindings, bool> form = sorted ? sortedStore!.Serves : sortedStore is null ? _ => true : b => !sortedStore.Serves(b);
+                var formMacros = new Dictionary<string, string>(cmMacros);
+                if (sorted)
+                {
+                    formMacros["MOE_Y16"] = "1";
+                    if (sortedStore!.RangeScales is { } words)
                     {
-                        ["WARPS_M"] = warpsM.ToString(CultureInfo.InvariantCulture), ["WARPS_N"] = warpsN.ToString(CultureInfo.InvariantCulture),
-                        ["FRAG_M"] = fragM.ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = fragN.ToString(CultureInfo.InvariantCulture),
-                        ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
-                        ["MOE_TM"] = TensorOpsMoe ? "1" : "0",
-                    };
-                    var kernel = cmSource is null ? Lib("moe.slang", "moe_gemm_cm", macros)
-                        : _compiler.Compile(cmDual ? "moe_dual.slang" : "moe_epi.slang", cmSource, "moe_gemm_cm", _opt.Target,
-                            new Dictionary<string, string>(macros) { ["KERNEL_MOE_GEMM_CM"] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
-                    int columns = warpsN * fragN * 16 / (cmDual ? 2 : 1);
-                    return new KernelVariant(b => items(b) > mv && tile(b) == t, kernel, b => new Grid(Grid.Div(cmN, (uint)columns), tiles(b)));
-                })],
-                cmArgs, cmReads, [cmOut]);
+                        formMacros["MOE_Y16_RS"] = words.ToString(CultureInfo.InvariantCulture) + "ull";
+                    }
+                }
+
+                KernelArg[] formArgs = sorted ? [.. cmArgs[..^1], Pointer(sortedStore!.Rows), cmArgs[^1]] : cmArgs;
+                Emit(cmLabel + (sorted ? " sorted f16" : ""), cmNodes,
+                    [.. coopTiles.Select(t =>
+                    {
+                        var (warpsM, warpsN, fragM, fragN) = CoopMoeLayout(t);
+                        var macros = new Dictionary<string, string>(formMacros)
+                        {
+                            ["WARPS_M"] = warpsM.ToString(CultureInfo.InvariantCulture), ["WARPS_N"] = warpsN.ToString(CultureInfo.InvariantCulture),
+                            ["FRAG_M"] = fragM.ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = fragN.ToString(CultureInfo.InvariantCulture),
+                            ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
+                            ["MOE_TM"] = TensorOpsMoe ? "1" : "0",
+                        };
+                        var kernel = cmSource is null ? Lib("moe.slang", "moe_gemm_cm", macros)
+                            : _compiler.Compile(cmDual ? "moe_dual.slang" : "moe_epi.slang", cmSource, "moe_gemm_cm", _opt.Target,
+                                new Dictionary<string, string>(macros) { ["KERNEL_MOE_GEMM_CM"] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+                        int columns = warpsN * fragN * 16 / (cmDual ? 2 : 1);
+                        return new KernelVariant(b => items(b) > mv && tile(b) == t && form(b), kernel, b => new Grid(Grid.Div(cmN, (uint)columns), tiles(b)));
+                    })],
+                    formArgs, cmReads, sorted ? [cmOut, sortedStore!.Rows] : [cmOut]);
+            }
+
+            if (store is not null)
+            {
+                if (store.RangeScales is { } words)
+                {
+                    Emit($"moe-range-fixup {store.Output.Name}", cmNodes,
+                        [new KernelVariant(store.Serves, Lib("moe.slang", "moe_range_fixup",
+                            Macros(("K", cmN), ("S", S), ("Y_RS", words + "ull"))), b => new Grid(Grid.Div(items(b), 256)))],
+                        [Pointer(store.Rows), Pointer(cd.Y), TokenArg(ids)],
+                        [store.Rows, cd.Y], [store.Rows]);
+                }
+
+                _moeSortedStore = store;
+            }
+
             if (cmDual || cmSingle)
             {
                 return b => items(b) > mv;

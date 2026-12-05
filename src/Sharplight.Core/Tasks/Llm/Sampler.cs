@@ -15,6 +15,7 @@ public sealed class Sampler
     private readonly List<int> _history = [];
     private readonly Dictionary<int, int> _sampled = [];
     private (int Id, float Logit)[] _cand = [];
+    private float[] _probs = [];   // reused per token (#1512): up to the vocabulary size, so no per-step array
 
     /// <summary>Creates a sampler; a <see cref="SamplingOptions.Seed"/> makes its choices reproducible.</summary>
     public Sampler(SamplingOptions options)
@@ -159,7 +160,12 @@ public sealed class Sampler
 
         float max = span[0].Logit;
         Serving.LogitsMath.RequireFinite(max);
-        var probs = new float[span.Length];
+        if (_probs.Length < span.Length)
+        {
+            _probs = new float[span.Length];
+        }
+
+        var probs = _probs.AsSpan(0, span.Length);
         double sum = 0;
         for (int i = 0; i < span.Length; i++)
         {

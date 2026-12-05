@@ -2072,6 +2072,20 @@ groupshared float sgC[SG_THREADS / 32 * 64];
 #if DUAL && (GEMM_TM != 2 || GEMM_SPLITK != 1)
 #error "dual gemm_sg needs GEMM_TM 2 without K splits"
 #endif
+// SPLITK_FUSED (with SPLITK == GEMM_SPLITK > 1; #1436): the partial slices go out with scalar XWG_STORE (per accumulator element on
+// GEMM_TM 2, staged through sgC on the simdgroup form; Metal has no XWG_STORE_MATRIX) and the last workgroup of each tile reduces them
+// (splitk.slang SPLITK_FINISH: same slice order as splitk_reduce, bit-identical) into p.yout, undoing a row-ranged copy's row scales.
+#if SPLITK_FUSED
+#if !defined(SPLITK) || SPLITK != GEMM_SPLITK || GEMM_SPLITK < 2 || GEMM_TM == 1 || DUAL || SG_SPLIT || MULTI > 1
+#error "fused split-K gemm_sg needs SPLITK == GEMM_SPLITK > 1, GEMM_TM 0 or 2, no DUAL / split-f16 / multi-output form"
+#endif
+#define SPLITK_STORE(p, s, t, n) { p.yout[uint64_t(t) * Y_STRIDE + (n)] = MM_STORE(s, t, n); }
+#ifdef X_RS
+#define SPLITK_ROW_SCALE(p, t) f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4))
+#else
+#define SPLITK_ROW_SCALE(p, t) 1.0
+#endif
+#endif
 #if GEMM_TM
 // GEMM_TM (DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 neural accelerators): 64 x 128 tiles of
 // 8 SIMD-groups staged row-major in one buffer, split-K as above; each K step's product runs as one matmul2d over the staged threadgroup
@@ -2604,13 +2618,25 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         yb[uint64_t(t) * yStride + n] = MM_STORE(tacc[i] * xr * (1.0 / p.ws[n]), t, n);
 #endif
     }
+#elif GEMM_TM == 2 && SPLITK_FUSED
+    // Coherent scalar stores of the partial slice (the tensor store is a plain device access), then the tile's reduction.
+    [ForceUnroll]
+    for (int i = 0; i < SGT_CAP; i++)
+    {
+        int at = sg_tm2_at(xt, i);
+        if (at < 0) continue;
+        uint t = t0 + uint(at) / SBN, n = n0 + uint(at) % SBN;
+        if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * yStride + n, tacc[i]);
+    }
+    SPLITK_FINISH(p, tid, SG_THREADS, SBM, SBN, gid.y * ((N + SBN - 1) / SBN) + gid.x, t0, n0)
 #elif GEMM_TM == 2
     sg_tm2_store2(xt, tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
 #elif GEMM_TM
     // The tensor store clips the tile to its extents (partial token / row tiles).
     sg_tm_store(tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
 #else
-    if (t0 + SBM <= p.T && (N % SBN == 0 || n0 + SBN <= N))
+    // Fused split-K: every tile takes the staged path below (coherent scalar stores) and reaches the reduction.
+    if (!SPLITK_FUSED && t0 + SBM <= p.T && (N % SBN == 0 || n0 + SBN <= N))
     {
         float* y = yb + uint64_t(t0 + wm) * yStride + n0 + wn;
         [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(y + uint64_t(i * 8) * yStride + j * 8, 0u, yStride);
@@ -2631,11 +2657,18 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
                 uint idx = lane + e * 32;
                 uint t = t0 + wm + i * 8 + idx / 8;
                 uint n = n0 + wn + j * 8 + idx % 8;
+#if SPLITK_FUSED
+                if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * yStride + n, sgC[sg * 64 + idx]);
+#else
                 if (t < p.T && n < N) yb[uint64_t(t) * yStride + n] = sgC[sg * 64 + idx];
+#endif
             }
             GroupMemoryBarrierWithGroupSync();
         }
     }
+#if SPLITK_FUSED
+    SPLITK_FINISH(p, tid, SG_THREADS, SBM, SBN, gid.y * ((N + SBN - 1) / SBN) + gid.x, t0, n0)
+#endif
 #endif
 }
 #endif
@@ -3083,8 +3116,11 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     uint tid = ltid.x;
     uint sg = tid / 32, lane = tid % 32;
     // GEMM_GROUP: grouped tile order (common.slang) for launches without K splits.
-#if DUAL && (GEMM_SPLIT || MM_EPI || !X_F16 || FRAG_N % 2 != 0 || (defined(SPLITK) && SPLITK != 1) || (MOE && (!X_SORTED || DUAL_Y16)))
-#error "the dual gemm_cm2 needs f16 activations, an even FRAG_N and no K split (with MOE: expert-sorted rows, no f16 copy)"
+#if DUAL && (GEMM_SPLIT || MM_EPI || !X_F16 || FRAG_N % 2 != 0 || (defined(SPLITK) && SPLITK != 1 && (MOE || DUAL_Y16 || SPLITK_FUSED)) || (MOE && (!X_SORTED || DUAL_Y16)))
+#error "the dual gemm_cm2 needs f16 activations, an even FRAG_N and a K split only as two partial sets (no MOE / f16 copy; with MOE: expert-sorted rows, no f16 copy)"
+#endif
+#if DUAL && !MOE && defined(X_RS) && !(GEMM_SLICES > 1 || DUAL_STAGED || (defined(SPLITK) && SPLITK > 1))
+#error "the dual gemm_cm2 undoes a row-ranged copy's row scales only in its staged store (GEMM_SLICES, DUAL_STAGED) or in splitk_reduce_dual"
 #endif
 #if !MOE && defined(GEMM_GROUP) && (!defined(SPLITK) || SPLITK == 1)
     gid.xy = grouped_tile(gid.xy, (N + GBN_OUT - 1) / GBN_OUT, (p.T + GBM - 1) / GBM, GEMM_GROUP);
@@ -3158,6 +3194,20 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #else
     uint kBeg = 0, kEnd = K;
     float* yb = p.y;
+#endif
+    // GEMM_SLICES > 1 (batch-invariant serving, #1484; with SPLITK 1): the arithmetic of a SPLITK = GEMM_SLICES launch and its
+    // splitk_reduce inside one workgroup. Each of the GEMM_SLICES K slices (the split-K slices: KS values, the last ones possibly short
+    // or empty) runs its MMAs from zeroed accumulators as split-K's slice z does; the slice sums are then added to an f32 running total in
+    // slice order (total = ((0 + p0) + p1) + ...), exactly splitk_reduce's sum, and the store applies the reduction's row scale (X_RS)
+    // and MM_STORE (epilogue). So rows come out bit-identical to the split-K launch without the partials' round trip through scratch.
+#ifndef GEMM_SLICES
+#define GEMM_SLICES 1
+#endif
+#if GEMM_SLICES > 1
+#if SPLITK > 1 || SPLITK_FUSED || GEMM_SPLIT || GEMM_FRAG8 || MOE || (DUAL && DUAL_Y16) || MULTI > 1 || Y_SPLIT || X_BLOCKS
+#error "GEMM_SLICES is the single-matrix or dual (#1584, no f16 copy) f16 / decoded-weight gemm_cm2 without split-K, split-f16, expert or multi-output forms"
+#endif
+    const uint KS = ((K / GBK + GEMM_SLICES - 1) / GEMM_SLICES) * GBK;
 #endif
 
 #if (Y_SPLIT || X_BLOCKS) && !SL_TARGET_CUDA
@@ -3630,6 +3680,15 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #ifndef GEMM_EXP
 #define GEMM_EXP 0
 #endif
+#if GEMM_SLICES > 1
+    Acc2 sliceTotal[FRAG_M][FRAG_N];
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) sliceTotal[i][j] = Acc2(0.0);
+    for (uint slice = 0; slice < GEMM_SLICES; slice++)
+    {
+    kBeg = min(uint(K), slice * KS);
+    kEnd = min(uint(K), kBeg + KS);
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = Acc2(0.0);
+#endif
 #if GPF == 2 && GNBUF == 2
     // Double-buffered tiles with two register sets: entering step s, buffer s % 2 holds step s, register set (s + 1) % 2 the
     // loads of step s + 1 and set s % 2 those of step s + 2. Step s multiplies its buffer, stages step s + 1 into the other one
@@ -3747,6 +3806,13 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         if (more) { STAGE(0, 0u) }
         GroupMemoryBarrierWithGroupSync();
 #endif
+    }
+#endif
+#if GEMM_SLICES > 1
+    // The slice's sums into the running total (an empty slice adds zeros, as its split-K partial does); the barrier keeps the next
+    // slice's first staging behind every subgroup's last MMAs of this one (the unrolled loops may leave without one).
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) sliceTotal[i][j] = sliceTotal[i][j] + acc[i][j];
+    GroupMemoryBarrierWithGroupSync();
     }
 #endif
     #undef COMPUTE
@@ -4044,6 +4110,98 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         }
     }
     return;
+#elif DUAL && SPLITK > 1
+    // Batch-invariant pairs, split-K (#1584): fragments j and j + 1 hold the partial sums of w and w2 over slice gid.z for the same 16 outputs,
+    // columns n0 + (wn + j * 16) / 2: those of w into slice gid.z of the partials [SPLITK][T][N] (yb), those of w2 into slice gid.z of the second
+    // [SPLITK][T][N] after them. splitk_reduce_dual sums each set as splitk_reduce does and applies epi2 on the two sums.
+    float* yb2 = yb + uint64_t(SPLITK) * p.T * N;
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j += 2)
+        {
+            uint tRow = t0 + GEMM_ROW(i), nCol = n0 + (wn + j * 16) / 2;
+            if (nCol >= N)
+            {
+                continue;   // a tile past the last output (N not a multiple of GBN_OUT)
+            }
+            if (tRow + 16 <= p.T && nCol + 16 <= N)
+            {
+                acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(yb + uint64_t(tRow) * N + nCol, 0u, N);
+                acc[i][j + 1].Store<CoopMatMatrixLayout.RowMajor>(yb2 + uint64_t(tRow) * N + nCol, 0u, N);
+                continue;
+            }
+            acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint w = lane + e * 32, t = tRow + w / 16, n = nCol + w % 16;
+                if (t < p.T && n < N) yb[uint64_t(t) * N + n] = gC[sg * 256 + w];
+            }
+            GroupMemoryBarrierWithWaveSync();
+            acc[i][j + 1].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint w = lane + e * 32, t = tRow + w / 16, n = nCol + w % 16;
+                if (t < p.T && n < N) yb2[uint64_t(t) * N + n] = gC[sg * 256 + w];
+            }
+            GroupMemoryBarrierWithWaveSync();
+        }
+    }
+    return;
+#elif DUAL && (GEMM_SLICES > 1 || DUAL_STAGED)
+    // Batch-invariant pairs (#1584): the sums of w (fragment j) and w2 (fragment j + 1) for the same 16 outputs, columns n0 + (wn + j * 16) / 2 —
+    // with GEMM_SLICES the slice totals (as splitk_reduce sums the split-K partials), else the unsplit products — pass through the subgroup's
+    // shared slice, so each lane knows its row: the row-ranged copy's inverse row scale (X_RS) is applied to both, as splitk_reduce or
+    // f16_range_unscale does after the separate products, then epi2, the elementwise group's expression, into rows of Y_STRIDE.
+#if GEMM_SLICES > 1
+    #define DUAL_SUM sliceTotal
+#else
+    #define DUAL_SUM acc
+#endif
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j += 2)
+        {
+            uint tRow = t0 + GEMM_ROW(i), nCol = n0 + (wn + j * 16) / 2;
+            if (nCol >= N)
+            {
+                continue;   // a tile past the last output (N not a multiple of GBN_OUT)
+            }
+            float m0[8];
+            DUAL_SUM[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll] for (uint e = 0; e < 8; e++) m0[e] = gC[sg * 256 + lane + e * 32];
+            GroupMemoryBarrierWithWaveSync();
+            DUAL_SUM[i][j + 1].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint w = lane + e * 32, t = tRow + w / 16, n = nCol + w % 16;
+                float m1 = gC[sg * 256 + w];
+                if (t < p.T && n < N)
+                {
+                    float s0 = m0[e];
+#ifdef X_RS
+                    float inv = f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
+                    s0 *= inv;
+                    m1 *= inv;
+#endif
+                    yb[uint64_t(t) * Y_STRIDE + n] = epi2(s0, m1);
+                }
+            }
+            GroupMemoryBarrierWithWaveSync();
+        }
+    }
+    #undef DUAL_SUM
+    return;
 #elif DUAL
     // Fragments j and j + 1 hold the products of w and w2 for the same 16 outputs, columns n0 + (wn + j * 16) / 2.
 #if DUAL_Y16_RANGE
@@ -4180,6 +4338,37 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     }
     return;
 #endif
+#if GEMM_SLICES > 1
+    // The reduction's store (splitk_reduce): the total times the row-ranged copy's inverse row scale (X_RS), then MM_STORE, into rows of
+    // Y_STRIDE; staged through the subgroup's shared slice.
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j++)
+        {
+            sliceTotal[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint w = lane + e * 32;
+                uint t = t0 + GEMM_ROW(i) + w / 16;
+                uint n = n0 + wn + j * 16 + w % 16;
+                if (t < p.T && n < N)
+                {
+                    float s = gC[sg * 256 + w];
+#ifdef X_RS
+                    s *= f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
+#endif
+                    p.y[uint64_t(t) * Y_STRIDE + n] = MM_STORE(s, t, n);
+                }
+            }
+            GroupMemoryBarrierWithWaveSync();
+        }
+    }
+    return;
+#endif
 #if SPLITK_FUSED
     // The partial slices are dense rows of N (the reduction reads them so); the last workgroup of the tile reduces it.
     #define GEMM_PART_STRIDE N
@@ -4299,6 +4488,31 @@ void splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform Params p)
     p.y[(i / N) * Y_STRIDE + i % N] = MM_STORE(s, i / N, uint(i % N));
 #endif
 #endif   // Y_SPLIT
+}
+#endif
+
+#ifdef KERNEL_SPLITK_REDUCE_DUAL
+// Batch-invariant gate / up pairs (#1584): sums the two partial sets of the split-K dual gemm_cm2 (x = partials [2][SPLITK][T][N]: w's,
+// then w2's) each as splitk_reduce does (from zero, in slice order), undoes the row-ranged copy's row scale (X_RS; w is that copy then)
+// on both sums and stores epi2 (the elementwise group's expression, defined by the including source) into rows of Y_STRIDE.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void splitk_reduce_dual(uint3 dtid : SV_DispatchThreadID, uniform Params p)
+{
+#if !DUAL || !defined(SPLITK) || Y_SPLIT || MULTI > 1 || MM_EPI
+#error "splitk_reduce_dual needs DUAL and SPLITK, no Y_SPLIT, multi-output form or matmul epilogue"
+#endif
+    uint64_t i = dtid.x, total = uint64_t(p.T) * N;
+    if (i >= total) return;
+    float s0 = 0, s1 = 0;
+    [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s0 += p.x[z * total + i];
+    [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s1 += p.x[(SPLITK + z) * total + i];
+#ifdef X_RS
+    float inv = f16_range_inverse(*(uint*)(uint64_t(p.w) + X_RS + (i / N) * 4));
+    s0 *= inv;
+    s1 *= inv;
+#endif
+    p.y[(i / N) * Y_STRIDE + i % N] = epi2(s0, s1);
 }
 #endif
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -211,21 +212,21 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
             bool attention = query.Groups[1].Value == "attn";
             long rows = w.Shape.Rank == 2 ? w.Shape[0].Fixed : 1;
             string canonical = attention ? $"layers.{index + 1}.attention_res.score.weight" : $"layers.{index}.mlp_res.score.weight";
-            collector.Add(HfTransforms.ToF32(w, canonical, new Shape(rows, hidden)));
+            collector.Add(WeightValues.ToF32(w, canonical, new Shape(rows, hidden)));
             return true;
         }
 
         switch (name)
         {
             case "model.llm.attn_res.output_query":
-                collector.Add(HfTransforms.ToF32(w, "output_res.score.weight", new Shape(hidden)));
+                collector.Add(WeightValues.ToF32(w, "output_res.score.weight", new Shape(hidden)));
                 return true;
             case "model.llm.middle_cycle_cross_pass_queries":
             case "model.llm.middle_cycle_cross_pass_kv_queries":
             {
                 // [2·L, H]: rows 2j and 2j + 1 are loop layer j's query and MLP (or key and value) message queries.
                 string canonical = name.EndsWith("kv_queries", StringComparison.Ordinal) ? "loop.messages.key_value.weight" : "loop.messages.query_mlp.weight";
-                collector.Add(HfTransforms.ToF32(w, canonical, new Shape(w.Shape[0].Fixed / 2, 2, hidden)));
+                collector.Add(WeightValues.ToF32(w, canonical, new Shape(w.Shape[0].Fixed / 2, 2, hidden)));
                 return true;
             }
         }
@@ -243,7 +244,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
             return false;
         }
 
-        collector.Add(HfTransforms.Plain(w, renamed));
+        collector.Add(WeightTransforms.Plain(w, renamed));
         return true;
     }
 
@@ -307,19 +308,19 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
 
         if (s_renamed.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
         if (s_clipScales.TryGetValue(suffix, out var clip))
         {
-            collector.Add(HfTransforms.ToF32(w, prefix + clip));
+            collector.Add(WeightValues.ToF32(w, prefix + clip));
             return true;
         }
 
         if (s_convolutions.TryGetValue(suffix, out var convolution))
         {
-            collector.Add(HfTransforms.ToF32(w, prefix + convolution, new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
+            collector.Add(WeightValues.ToF32(w, prefix + convolution, new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
             return true;
         }
 
@@ -350,7 +351,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
                 long r = w.Shape[0].Fixed;
                 long extent = w.Shape[1].Fixed;
                 string name = prefix + "attention.relative_bias.weight";
-                var transposed = HfTransforms.ToF32(w, name, new Shape(1, r * extent)).TransposeRowBlocks(name, r, extent);
+                var transposed = WeightValues.ToF32(w, name, new Shape(1, r * extent)).TransposeRowBlocks(name, r, extent);
                 collector.Add(transposed.As(name, new Shape(extent, r)));
                 return true;
             }
@@ -366,7 +367,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
         long channels = w.Shape[1].Fixed;
         return WeightInfo.Derived(name, DataType.F32, new Shape(channels, taps), () =>
         {
-            var values = HfTransforms.DecodeF32(w);
+            var values = WeightValues.ReadFloats(w);
             var kernel = new float[values.Length];
             for (long lag = 0; lag < taps; lag++)
             {

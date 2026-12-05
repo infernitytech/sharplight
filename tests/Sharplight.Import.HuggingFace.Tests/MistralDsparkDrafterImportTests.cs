@@ -1,5 +1,6 @@
 using System.Collections;
 using Sharplight.Import.Gguf;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;
@@ -153,8 +154,8 @@ public sealed class MistralDsparkDrafterImportTests : IDisposable
         Assert.Equal(DataType.BF16, keyUp.Type);
         Assert.Equal([(long)Heads, Latent, Nope], keyUp.Shape.Dims.Select(d => d.Fixed));
         Assert.Equal([(long)Heads, Value, Latent], valueUp.Shape.Dims.Select(d => d.Fixed));
-        var k = HfTransforms.DecodeF32(keyUp);
-        var v = HfTransforms.DecodeF32(valueUp);
+        var k = WeightValues.ReadFloats(keyUp);
+        var v = WeightValues.ReadFloats(valueUp);
         for (int h = 0; h < Heads; h++)
         {
             for (int l = 0; l < Latent; l++)
@@ -261,7 +262,7 @@ public sealed class MistralDsparkDrafterImportTests : IDisposable
         {
             var h = hf.Weights[name];
             Assert.Equal(g.Shape.ToString(), h.Shape.ToString());
-            Assert.True(HfTransforms.DecodeF32(g).AsSpan().SequenceEqual(HfTransforms.DecodeF32(h)), $"{name} differs");
+            Assert.True(WeightValues.ReadFloats(g).AsSpan().SequenceEqual(WeightValues.ReadFloats(h)), $"{name} differs");
         }
     }
 

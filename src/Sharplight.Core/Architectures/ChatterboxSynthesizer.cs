@@ -535,7 +535,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
 
         var mel = Mel(speech, voice, cancellationToken: cancellationToken);
-        return new AudioBuffer(Vocode(mel, cancellationToken: cancellationToken).Samples, SampleRate);
+        return AudioBuffer.CopyOf(Vocode(mel, cancellationToken: cancellationToken).Samples, SampleRate, 1, _model.BufferPool);
     }
 
     private IAsyncEnumerable<AudioBuffer> StreamCoreAsync(string text, SpeechSynthesisOptions? options, CancellationToken cancellationToken)
@@ -605,7 +605,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
             int emitCount = final ? chunk.Length : Math.Max(0, Math.Min(chunk.Length, to - from));
             tail = final ? null : chunk[emitCount..];
-            emit(new AudioBuffer(chunk[..emitCount], SampleRate));
+            emit(AudioBuffer.CopyOf(chunk.AsSpan(0, emitCount), SampleRate, 1, _model.BufferPool));
             emitted = end;
         }
 
@@ -623,7 +623,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
         else if (tail is { Length: > 0 })
         {
-            emit(new AudioBuffer(tail, SampleRate));
+            emit(AudioBuffer.CopyOf(tail, SampleRate, 1, _model.BufferPool));
         }
     }
 
@@ -752,10 +752,10 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>T3's embedding tables, read once on the host (the rows are looked up per token).</summary>
     private sealed class Tables(ModelDefinition definition)
     {
-        private readonly float[] _text = WeightConversions.ReadFloats(definition.Weights["t3.text_emb.weight"]);
-        private readonly float[] _textPositions = WeightConversions.ReadFloats(definition.Weights["t3.text_pos_emb.emb.weight"]);
-        private readonly float[] _speech = WeightConversions.ReadFloats(definition.Weights["token_embedding.weight"]);
-        private readonly float[] _speechPositions = WeightConversions.ReadFloats(definition.Weights["t3.speech_pos_emb.emb.weight"]);
+        private readonly float[] _text = WeightValues.ReadFloats(definition.Weights["t3.text_emb.weight"]);
+        private readonly float[] _textPositions = WeightValues.ReadFloats(definition.Weights["t3.text_pos_emb.emb.weight"]);
+        private readonly float[] _speech = WeightValues.ReadFloats(definition.Weights["token_embedding.weight"]);
+        private readonly float[] _speechPositions = WeightValues.ReadFloats(definition.Weights["t3.speech_pos_emb.emb.weight"]);
         private readonly int _width = (int)definition.Weights["token_embedding.weight"].Shape[1].Fixed;
 
         public ReadOnlySpan<float> TextEmbedding(int token) => _text.AsSpan(token * _width, _width);

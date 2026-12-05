@@ -40,6 +40,18 @@ namespace Sharplight.Llm;
 /// stderr: wall and device time of the features, the encoder, the decoder's first pass per window, its single-token steps and other passes,
 /// and with <c>SHARPLIGHT_MTL_PROFILE=1</c> / <c>SHARPLIGHT_VK_PROFILE=1</c> the encoder's and decoder's GPU time per launch kind
 /// (<see cref="Speech.SpeechStageTiming"/>, #1260). Reading device times waits for each run. Read when a recognizer compiles its graphs.</item>
+/// <item><c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS=&lt;n&gt;</c> (#1424, default 1000): the longest the serving scheduler skips its steps while every running request
+/// is an answer whose voice works on its first audio (<see cref="Serving.IHiddenStateSink.HoldsGeneration"/>); 0 never holds. Read when an answer is created.</item>
+/// <item><c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE=&lt;0..0.9&gt;</c> (#1495, default 0.7): the share of the device a holding request gets while other requests run
+/// beside it: after each step the serving scheduler waits <c>share / (1 - share)</c> of the step's time while some running request holds; 0 steps back to back.
+/// Read when an engine is created.</item>
+/// <item><c>SHARPLIGHT_T2W_TIMING=1</c> (#1566): MiniCPM-o's token2wav writes one line per decoded chunk to stderr: per graph (encoder, flow estimator passes,
+/// HiFT's F0 graph and vocoder) runs, wall, device and wait time, and the host time outside the runs. Diagnostics only. Read once per process.</item>
+/// <item><c>SHARPLIGHT_T2W_DEVICE_FLOW=0</c> (#1575): MiniCPM-o's token2wav keeps every streamed answer's flow caches on the host (13 graph runs per chunk)
+/// instead of giving one stream at a time device-resident caches and the whole flow as one graph run. A/B measurements only. Read once per process.</item>
+/// <item><c>SHARPLIGHT_T2W_RESIDENT_VOICE=0</c> (#1583): MiniCPM-o's token2wav device caches keep no resident copy of the last loaded voice's prompt cache,
+/// so every stream reads and uploads it (~200 MB for openbmb's voice) instead of a device copy when the voice is the resident one; saves the copy's device
+/// memory (~190 MB). Read once per process.</item>
 /// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
 /// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
 /// </list>
@@ -64,6 +76,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>False when device sampling is disabled for the process.</summary>
     public static bool DeviceSampling { get; } = FeatureToggles.ReadBool("SHARPLIGHT_DEVICE_SAMPLING") is not false;
+
+    /// <summary>The longest hold for a spoken answer's first audio in ms (<c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c>, default 1000; 0 = none).</summary>
+    public static int SpokenFirstAudioHoldMs => Math.Max(0, FeatureToggles.ReadInt("SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS") ?? 1000);
+
+    /// <summary>The share of the device a holding request gets beside other running requests (<c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE</c>, default 0.7, 0-0.9).</summary>
+    public static double SpokenFirstAudioShare => FeatureToggles.ReadDouble("SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE") is { } share && double.IsFinite(share) ? Math.Clamp(share, 0, 0.9) : 0.7;
 
     /// <summary>True when the serving scheduler traces its steps.</summary>
     public static bool SchedulerTrace { get; } = FeatureToggles.ReadBool("SHARPLIGHT_SCHED_TRACE") is true;

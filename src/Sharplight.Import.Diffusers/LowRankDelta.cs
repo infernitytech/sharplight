@@ -30,13 +30,13 @@ internal sealed class LowRankDelta(WeightInfo down, WeightInfo up, WeightInfo? m
     public override float[] Compute()
     {
         long rank = down.Shape[0].Fixed;
-        float[] downValues = DiffusionLoraPatch.Decode(down);
+        float[] downValues = WeightValues.ReadFloats(down);
         if (mid is not null)
         {
             // down'[a, i, s] = Σ_b mid[a, b, s] · down[b, i]: the Tucker core spreads the 1×1 down matrix over the kernel.
             long inputs = down.Shape[1].Fixed;
             long kernel = Kernel(mid);
-            float[] core = DiffusionLoraPatch.Decode(mid);
+            float[] core = WeightValues.ReadFloats(mid);
             var spread = new float[rank * inputs * kernel];
             for (long a = 0; a < rank; a++)
             {
@@ -56,6 +56,6 @@ internal sealed class LowRankDelta(WeightInfo down, WeightInfo up, WeightInfo? m
             downValues = spread;
         }
 
-        return Multiply(DiffusionLoraPatch.Decode(up), downValues, Rows, rank, Columns);
+        return Multiply(WeightValues.ReadFloats(up), downValues, Rows, rank, Columns);
     }
 }

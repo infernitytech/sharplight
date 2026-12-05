@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -279,15 +280,15 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight" or "embed_tokens.weight":
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), "token_embedding.weight"));
                 return TensorOutcome.Mapped;
             case "model.norm.weight" or "norm.weight":
-                collector.Add(HfTransforms.NormPlusOne(tensor.ToWeightInfo(), "output_norm.weight"));
+                collector.Add(WeightTransforms.NormPlusOne(tensor.ToWeightInfo(), "output_norm.weight"));
                 return TensorOutcome.Mapped;
             case "lm_head.weight":
                 if (!tied)
                 {
-                    collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), "lm_head.weight"));
                 }
 
                 return TensorOutcome.Mapped;
@@ -325,7 +326,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
         var w = tensor.ToWeightInfo();
         if (name is "mtp.fc.weight" or "mtp.fc_embedding.weight" or "mtp.fc_hidden.weight")
         {
-            return Add(targets.Collector, HfTransforms.Plain(w, name));
+            return Add(targets.Collector, WeightTransforms.Plain(w, name));
         }
 
         if (MapMtpMixer(name, w) is { } mixer)
@@ -333,7 +334,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
             return Add(targets.Collector, mixer);
         }
 
-        return Add(targets.Collector, s_mtpNormPlusOne.TryGetValue(name, out var canonical) ? HfTransforms.NormPlusOne(w, canonical) : null);
+        return Add(targets.Collector, s_mtpNormPlusOne.TryGetValue(name, out var canonical) ? WeightTransforms.NormPlusOne(w, canonical) : null);
     }
 
     private static TensorOutcome MapLayerTensor(string prefix, string suffix, SafetensorsTensor tensor, LayerTargets targets)
@@ -366,12 +367,12 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
     {
         if (s_normPlusOne.TryGetValue(suffix, out var normName))
         {
-            return HfTransforms.NormPlusOne(w, prefix + normName);
+            return WeightTransforms.NormPlusOne(w, prefix + normName);
         }
 
         if (s_plain.TryGetValue(suffix, out var plainName))
         {
-            return HfTransforms.Plain(w, prefix + plainName);
+            return WeightTransforms.Plain(w, prefix + plainName);
         }
 
         // Gated DeltaNet
@@ -408,7 +409,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
     {
         if (!x.NeedsReorder)
         {
-            return HfTransforms.Plain(w, name);
+            return WeightTransforms.Plain(w, name);
         }
 
         var blocks = new List<(long FirstRow, long Rows)>();
@@ -417,7 +418,7 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
             blocks.Add((0, firstRow));
         }
 
-        // Grouped order [numK][vPerK] → tiled order [vPerK][numK] (HfTransforms.ReorderVHeads on whole rows).
+        // Grouped order [numK][vPerK] → tiled order [vPerK][numK] (WeightTransforms.ReorderVHeads on whole rows).
         for (int v = 0; v < x.ValueHeadsPerKeyHead; v++)
         {
             for (int k = 0; k < x.KeyHeads; k++)
@@ -437,12 +438,12 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
     {
         if (!x.NeedsReorder)
         {
-            return HfTransforms.Plain(w, name);
+            return WeightTransforms.Plain(w, name);
         }
 
         if (x.ValueHeadDim % w.Type.BlockSize != 0)
         {
-            w = HfTransforms.Elementwise(w);
+            w = WeightTransforms.Elementwise(w);
         }
 
         // Output group v * numK + k takes source group k * vPerK + v (grouped → tiled, as ReorderVHeads).
@@ -457,11 +458,11 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
     {
         if (!x.NeedsReorder)
         {
-            return map == null ? HfTransforms.Plain(w, name) : HfTransforms.ToF32(w, name, map: map);
+            return map == null ? WeightTransforms.Plain(w, name) : WeightValues.ToF32(w, name, map: map);
         }
 
         return WeightInfo.Derived(name, DataType.F32, w.Shape, () =>
-            HfTransforms.ReorderVHeads(HfTransforms.EncodeF32(HfTransforms.DecodeF32(w, map)), 4, 1, x.KeyHeads, x.ValueHeadsPerKeyHead, 1));
+            WeightTransforms.ReorderVHeads(WeightValues.ToBytes(WeightValues.ReadFloats(w, map)), 4, 1, x.KeyHeads, x.ValueHeadsPerKeyHead, 1));
     }
 
     /// <summary>conv1d [C,1,K] → [C,K] in F32; V channels (after q,k) reordered.</summary>
@@ -472,14 +473,14 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
         var shape = new Shape(channels, kernel);
         if (!x.NeedsReorder)
         {
-            return HfTransforms.ToF32(w, name, shape);
+            return WeightValues.ToF32(w, name, shape);
         }
 
         return WeightInfo.Derived(name, DataType.F32, shape, () =>
         {
-            var bytes = HfTransforms.EncodeF32(HfTransforms.DecodeF32(w));
+            var bytes = WeightValues.ToBytes(WeightValues.ReadFloats(w));
             long offset = 2L * x.KeyHeads * x.KeyHeadDim * kernel * 4;
-            var tail = HfTransforms.ReorderVHeads(bytes.AsSpan((int)offset).ToArray(), 4, 1, x.KeyHeads, x.ValueHeadsPerKeyHead, x.ValueHeadDim * kernel);
+            var tail = WeightTransforms.ReorderVHeads(bytes.AsSpan((int)offset).ToArray(), 4, 1, x.KeyHeads, x.ValueHeadsPerKeyHead, x.ValueHeadDim * kernel);
             Buffer.BlockCopy(tail, 0, bytes, (int)offset, tail.Length);
             return bytes;
         });

@@ -153,8 +153,16 @@ public sealed class SegmentWorker : IDisposable
         return common ?? [];
     }
 
-    /// <summary>The worker's weight of that name (the model's, or one its graphs derive), or null.</summary>
-    internal WeightInfo? Weight(string name) => _weights.GetValueOrDefault(name);
+    /// <summary>
+    /// The worker's weight of that name (the model's, or one its graphs derive), the piece of one when the coordinator's graph split weights
+    /// larger than a device's largest buffer into row ranges (<c>{weight}.rows{first}-{rows}</c>, #1529; pieces of merges and of pieces
+    /// included), the merge of its own weights when the coordinator's graph merged narrow sibling products (names joined by '+', #1524), or
+    /// null.
+    /// </summary>
+    internal WeightInfo? Weight(string name)
+        => _weights.GetValueOrDefault(name)
+            ?? Sharplight.Graph.Optimization.WeightSplitting.Resolve(name, Weight)
+            ?? Sharplight.Graph.Optimization.NarrowProductMerging.Resolve(name, _weights.GetValueOrDefault);
 
     internal void Log(string message) => _options.Log?.Invoke(message);
 
@@ -167,7 +175,7 @@ public sealed class SegmentWorker : IDisposable
         long available = slot.MemoryLimit ?? memory.Available;
         long total = slot.MemoryLimit ?? memory.Total;
         var info = slot.Device.Info;
-        return new SegmentWorkerDevice(info.Provider, info.Name, info.Kind, total, available, isFallback);
+        return new SegmentWorkerDevice(info.Provider, info.Name, info.Kind, total, available, isFallback, slot.Device.LargestWeightBuffer);
     }
 
     private async Task AcceptLoop(ISegmentListener listener)
@@ -212,7 +220,7 @@ public sealed class SegmentWorker : IDisposable
         byte role;
         try
         {
-            var hello = TimedReceive.Receive(connection, _options.ConnectTimeout);
+            using var hello = TimedReceive.Receive(connection, _options.ConnectTimeout);
             var r = new PayloadReader(hello.Payload);
             if (hello.Kind != FrameKind.Hello || r.UInt32() != SegmentProtocol.Magic)
             {
@@ -224,13 +232,14 @@ public sealed class SegmentWorker : IDisposable
             string peer = r.String();
             if (version != SegmentProtocol.Version)
             {
-                Reply(connection, FrameKind.Error, new PayloadWriter().Byte(SegmentProtocol.GeneralError)
+                using var refusal = new PayloadWriter(pool: connection.Pool);
+                Reply(connection, FrameKind.Error, refusal.Byte(SegmentProtocol.GeneralError)
                     .String($"protocol version {version} is not supported (this worker speaks {SegmentProtocol.Version})"));
                 connection.Dispose();
                 return;
             }
 
-            var ack = new PayloadWriter().UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version);
+            using var ack = new PayloadWriter(pool: connection.Pool).UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version);
             Info().Write(ack);
             connection.Send(FrameKind.HelloAck, 0, ack.WrittenSpan);
             Log($"{(role == SegmentProtocol.PeerRole ? "neighbour" : "coordinator")} {peer} connected from {connection.RemoteName}");
@@ -267,21 +276,35 @@ public sealed class SegmentWorker : IDisposable
             while (true)
             {
                 var frame = connection.Receive();
-                if (frame.Kind != FrameKind.PeerValue)
+                try
                 {
-                    continue;
-                }
+                    if (frame.Kind != FrameKind.PeerValue)
+                    {
+                        frame.Dispose();
+                        continue;
+                    }
 
-                var r = new PayloadReader(frame.Payload);
-                long tag = r.Int64();
-                long sequence = r.Int64();
-                if (r.Bool())
-                {
-                    Mailbox.Post(tag, sequence, r.Bytes().ToArray(), null, connection);
+                    var r = new PayloadReader(frame.Payload);
+                    long tag = r.Int64();
+                    long sequence = r.Int64();
+                    if (r.Bool())
+                    {
+                        // No copy: the mailbox takes the frame's buffer over and the consumer returns it (#1516).
+                        var data = r.Bytes();
+                        var owner = frame.Owner;
+                        frame = default;
+                        Mailbox.Post(tag, sequence, data, owner, null, connection);
+                    }
+                    else
+                    {
+                        Mailbox.Post(tag, sequence, default, null, r.String(), connection);
+                        frame.Dispose();
+                    }
                 }
-                else
+                catch
                 {
-                    Mailbox.Post(tag, sequence, null, r.String(), connection);
+                    frame.Dispose();
+                    throw;
                 }
             }
         }
