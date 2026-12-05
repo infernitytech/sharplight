@@ -492,8 +492,8 @@ internal sealed class RowNormKernelSource
             _sb.AppendLine("    }");
         }
 
-        _sb.AppendLine("    fm = WaveActiveMax(fm);");
-        _sb.AppendLine("    if (WaveIsFirstLane()) red[lt.x / 32u] = fm;");
+        _sb.AppendLine("    fm = wave_max_f(fm);");
+        _sb.AppendLine("    if (wave_first_lane()) red[lt.x / 32u] = fm;");
         _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
         _sb.AppendLine($"    float m = 0; for (uint w = 0; w < {Threads / 32}u; w++) m = max(m, red[w]);");
         _sb.AppendLine("    float gx = m > 0 ? m * (1.0 / 2688.0) : 1.0;");
@@ -566,9 +566,9 @@ internal sealed class RowNormKernelSource
         _sb.AppendLine("    float fm = 0;");
         _sb.AppendLine($"    for (uint i = lt.x; i < {k}u; i += {Threads}u) fm = max(fm, abs(qrow[i + (i >> 5)]));");
         // The norm's reduction read red before pass 2's barrier above, so it is free again.
-        _sb.AppendLine("    fm = WaveActiveMax(fm);");
+        _sb.AppendLine("    fm = wave_max_f(fm);");
         _sb.AppendLine("    uint sgLanes = WaveGetLaneCount();");
-        _sb.AppendLine("    if (WaveIsFirstLane()) red[lt.x / sgLanes] = fm;");
+        _sb.AppendLine("    if (wave_first_lane()) red[lt.x / sgLanes] = fm;");
         _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
         _sb.AppendLine($"    float m = 0; for (uint w = 0; w < {Threads}u / sgLanes; w++) m = max(m, red[w]);");
         _sb.AppendLine("    float s = split_scale(m);");
@@ -638,7 +638,7 @@ internal sealed class RowNormKernelSource
     {
         if (SubgroupRows > 0)
         {
-            _sb.AppendLine($"  float {total} = WaveActiveSum({partial});");
+            _sb.AppendLine($"  float {total} = wave_sum_f({partial});");
             return;
         }
 
@@ -648,8 +648,8 @@ internal sealed class RowNormKernelSource
             _sb.AppendLine($"  uint lanes_{partial} = WaveGetLaneCount();");
             for (int k = 0; k < Parts; k++)
             {
-                _sb.AppendLine($"  float ws_{partial}{k} = WaveActiveSum({partial}[{k}]);");
-                _sb.AppendLine($"  if (WaveIsFirstLane()) red[(lt.x + {k * Threads}u) / lanes_{partial}] = ws_{partial}{k};");
+                _sb.AppendLine($"  float ws_{partial}{k} = wave_sum_f({partial}[{k}]);");
+                _sb.AppendLine($"  if (wave_first_lane()) red[(lt.x + {k * Threads}u) / lanes_{partial}] = ws_{partial}{k};");
             }
 
             _sb.AppendLine("  GroupMemoryBarrierWithGroupSync();");
@@ -660,9 +660,9 @@ internal sealed class RowNormKernelSource
         if (UseSubgroupOps)
         {
             // Subgroup sums, then one barrier and a short serial sum over the subgroups.
-            _sb.AppendLine($"  float ws_{partial} = WaveActiveSum({partial});");
+            _sb.AppendLine($"  float ws_{partial} = wave_sum_f({partial});");
             _sb.AppendLine($"  uint lanes_{partial} = WaveGetLaneCount();");
-            _sb.AppendLine($"  if (WaveIsFirstLane()) red[lt.x / lanes_{partial}] = ws_{partial};");
+            _sb.AppendLine($"  if (wave_first_lane()) red[lt.x / lanes_{partial}] = ws_{partial};");
             _sb.AppendLine("  GroupMemoryBarrierWithGroupSync();");
             _sb.AppendLine($"  float {total} = 0; for (uint k = 0; k < {Threads}u / lanes_{partial}; k++) {total} += red[k];");
             return;

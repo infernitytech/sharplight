@@ -100,9 +100,9 @@ groupshared float lnPart[LN_THREADS];
 
 float ln_block_sum(float v, uint tid)
 {
-    v = WaveActiveSum(v);
+    v = wave_sum_f(v);
     uint lanes = WaveGetLaneCount();
-    if (WaveIsFirstLane()) lnPart[tid / lanes] = v;
+    if (wave_first_lane()) lnPart[tid / lanes] = v;
     GroupMemoryBarrierWithGroupSync();
     float total = 0;
     for (uint i = 0; i < LN_THREADS / lanes; i++) total += lnPart[i];
@@ -112,9 +112,9 @@ float ln_block_sum(float v, uint tid)
 
 float ln_block_max(float v, uint tid)
 {
-    v = WaveActiveMax(v);
+    v = wave_max_f(v);
     uint lanes = WaveGetLaneCount();
-    if (WaveIsFirstLane()) lnPart[tid / lanes] = v;
+    if (wave_first_lane()) lnPart[tid / lanes] = v;
     GroupMemoryBarrierWithGroupSync();
     float total = 0;
     for (uint i = 0; i < LN_THREADS / lanes; i++) total = max(total, lnPart[i]);
