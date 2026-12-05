@@ -11,7 +11,7 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Node, LoweringUnit> _fusedUnitOf = [];
 
     /// <summary>
-    /// The readers of FP8 matmul output <paramref name="y"/> when all of them can load it as a bf16 plane (#1373, <see cref="GemmOutputBf16MinRows"/>):
+    /// The readers of FP8 or (#1558, the hand-written f16 GEMM) bf16 matmul output <paramref name="y"/> when all of them can load it as a bf16 plane (#1373, <see cref="GemmOutputBf16MinRows"/>):
     /// the merged q / k norm + rope + cache write launches of attention layers (<see cref="_ropeQkv"/>, <c>rope_qkv</c> <c>Q16_MIN</c> / <c>K16_MIN</c> /
     /// <c>V16_MIN</c>) reading a view of it as their query, key or value rows (by their key cache write node), and plain fused elementwise
     /// groups (no row norm, matmul or conv head; <c>LowerElementwise</c>'s last form) reading views of it (by their reading nodes): a gated

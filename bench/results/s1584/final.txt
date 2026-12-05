@@ -1,0 +1,36 @@
+off 1 decode  1   2.18 / 2.19, 1.99; mean 2.20 ± 0.02 
+off 1 decode  4   3.03 / 3.04, 2.27; mean 3.04 ± 0.01 
+off 1 decode  16   6.06 / 6.12, 3.06; mean 6.16 ± 0.13 
+off 1 decode  64   17.36 / 17.61, 5.49; mean 17.67 ± 0.27 
+off 1 prompt  512 (1)   6.78 / 6.79, 6.56; mean 6.79 ± 0.01 
+off 1 prompt  2048 (1)   21.86 / 21.87, 21.63; mean 21.88 ± 0.01 
+separate 1 decode  1   2.57 / 2.58, 2.38; mean 2.59 ± 0.02 
+separate 1 decode  4   3.28 / 3.30, 2.52; mean 3.30 ± 0.01 
+separate 1 decode  16   6.12 / 6.18, 3.13; mean 6.22 ± 0.14 
+separate 1 decode  64   17.57 / 17.77, 5.64; mean 17.78 ± 0.14 
+separate 1 prompt  512 (1)   7.32 / 7.33, 7.11; mean 7.34 ± 0.02 
+separate 1 prompt  2048 (1)   24.80 / 24.86, 24.55; mean 24.87 ± 0.05 
+dual 1 decode  1   2.51 / 2.52, 2.32; mean 2.53 ± 0.02 
+dual 1 decode  4   3.20 / 3.22, 2.46; mean 3.22 ± 0.01 
+dual 1 decode  16   6.08 / 6.12, 3.05; mean 6.18 ± 0.15 
+dual 1 decode  64   17.36 / 17.53, 5.51; mean 17.62 ± 0.27 
+dual 1 prompt  512 (1)   7.30 / 7.31, 7.09; mean 7.32 ± 0.02 
+dual 1 prompt  2048 (1)   24.29 / 24.34, 24.06; mean 24.34 ± 0.03 
+off 2 decode  1   2.18 / 2.20, 1.99; mean 2.20 ± 0.01 
+off 2 decode  4   3.03 / 3.04, 2.27; mean 3.05 ± 0.03 
+off 2 decode  16   6.05 / 6.08, 3.06; mean 6.12 ± 0.14 
+off 2 decode  64   17.40 / 17.60, 5.49; mean 17.64 ± 0.24 
+off 2 prompt  512 (1)   6.81 / 6.83, 6.59; mean 7.12 ± 0.90 
+off 2 prompt  2048 (1)   21.84 / 21.88, 21.63; mean 21.88 ± 0.02 
+separate 2 decode  1   2.57 / 2.58, 2.37; mean 2.58 ± 0.02 
+separate 2 decode  4   3.28 / 3.30, 2.52; mean 3.30 ± 0.01 
+separate 2 decode  16   6.11 / 6.16, 3.12; mean 6.21 ± 0.14 
+separate 2 decode  64   17.57 / 17.81, 5.64; mean 17.97 ± 0.67 
+separate 2 prompt  512 (1)   7.33 / 7.34, 7.12; mean 7.34 ± 0.01 
+separate 2 prompt  2048 (1)   24.85 / 24.91, 24.62; mean 24.91 ± 0.05 
+dual 2 decode  1   2.51 / 2.52, 2.32; mean 2.53 ± 0.01 
+dual 2 decode  4   3.22 / 3.24, 2.46; mean 3.24 ± 0.01 
+dual 2 decode  16   6.07 / 6.12, 3.05; mean 6.20 ± 0.26 
+dual 2 decode  64   17.44 / 17.60, 5.52; mean 17.67 ± 0.40 
+dual 2 prompt  512 (1)   7.29 / 7.31, 7.08; mean 7.31 ± 0.02 
+dual 2 prompt  2048 (1)   24.34 / 24.37, 24.11; mean 24.38 ± 0.03 
