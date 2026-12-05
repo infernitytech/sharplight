@@ -590,6 +590,18 @@ internal static class DiagnosticSwitches
     public static bool NativeMmqEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_EPILOGUE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>: the row kernel producing the int8 codes of a static quantization (<c>Clip(Round(x / s))</c>, read by
+    /// int8 GEMMs) stores them as f32 rows only, and every GEMM reading them quantizes them in a <c>quantize_q8_1</c> launch of its own (#1702).
+    /// </summary>
+    public static bool IntegerQ8Copy { get; } = IsNotZero("SHARPLIGHT_INTEGER_Q8_COPY");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_LAYERNORM_HEAD=0</c>: a LayerNorm whose output only the next elementwise group reads stays a launch of its own
+    /// (<c>layernorm_wg</c>) instead of being computed in the group's row kernel (#1702).
+    /// </summary>
+    public static bool LayerNormHead { get; } = IsNotZero("SHARPLIGHT_LAYERNORM_HEAD");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0</c>: the int8 MMA GEMM's dual gate / up form stores only the f32 products, and the next matmul
     /// quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual store writes).
     /// </summary>

@@ -172,11 +172,13 @@ internal sealed partial class GraphLowerer
 
         if (normHead is not null)
         {
-            TensorRef? weight = normHead.Inputs.Length > 1 ? Ref(normHead.Inputs[1]) : null;
+            TensorRef? weight = normHead.Inputs.Length > 1 ? AsDenseF32(Ref(normHead.Inputs[1]), "ln-w") : null;
+            TensorRef? bias = normHead.Op.Name == "LayerNorm" && normHead.Inputs.Length > 2 ? AsDenseF32(Ref(normHead.Inputs[2]), "ln-b") : null;
+            int mode = normHead.Op.Name switch { "RmsNorm" => 0, "LayerNorm" => RowNormKernelSource.LayerNormMode, _ => 1 };
             EmitRowNormKernel($"{normHead.Op.Name}+fused[{label}]", [normHead, .. group], shape, shapeValue.Symbol,
                 inputs, preStmts: [], normExpr: headInput!, pass1Outputs: [], postStmts: statements,
-                pass2Outputs: outs, weight, normHead.Op.Name == "RmsNorm" ? 0 : 1, normHead.Attributes.Get<float>("eps"), [.. outputs],
-                bf16Inputs: Bf16NormInputs(inputIndex, inputs, shape));
+                pass2Outputs: outs, weight, mode, normHead.Attributes.Get<float>("eps"), [.. outputs],
+                bf16Inputs: Bf16NormInputs(inputIndex, inputs, shape), bias: bias);
             return;
         }
 
@@ -228,6 +230,12 @@ internal sealed partial class GraphLowerer
             if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || RootOf(value) != value)
             {
                 continue;
+            }
+
+            // The int8 codes of a static quantization: the row form writes their GEMMs' q8_1 rows (#1702).
+            if (IntegerQ8CopyFrom(value, y) is not null)
+            {
+                return true;
             }
 
             if (PrefillCopyCode(value, k) is { } direct)
@@ -346,7 +354,7 @@ internal sealed partial class GraphLowerer
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
         List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
         List<(List<string> PreStatements, Func<Bindings, bool> Serves)>? alternatives = null, IReadOnlyDictionary<int, long>? bf16Inputs = null,
-        IReadOnlyDictionary<int, string>? customLoads = null, RowNormStoredForm? stored = null)
+        IReadOnlyDictionary<int, string>? customLoads = null, RowNormStoredForm? stored = null, TensorRef? bias = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
@@ -370,10 +378,14 @@ internal sealed partial class GraphLowerer
         long fp4MinRows = wideThreads > 0 ? Math.Max(prefillRows, DiagnosticSwitches.NormFp4WideMinRows ?? wideMaxRows + 1) : prefillRows;
         bool fp4WideCoding = wideThreads > 0 && fp4MinRows <= wideMaxRows;
         int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
-        var q8Output = fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
+        // The int8 codes of a static quantization read by int8 GEMMs (#1702): their q8_1 rows in the integer form, else the int-dot matvecs' rows.
+        var integerQ8 = fp8Output is null && fp4Output is null ? AddIntegerQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
+        var q8Output = integerQ8 is { } iq ? (iq.Index, iq.ReaderRow, $"p.rows >= {iq.From}u")
+            : fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
         // The split rows of a split-f16 GEMM's x pass through the same shared row as the other quantized copies: only without them (#1352).
         var splitOutput = fp8Output is null && fp4Output is null && q8Output is null ? AddRowNormSplitOutput(pass2Values, pass2Outputs, valueOutputs, prefill) : null;
-        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null || splitOutput is not null);
+        // The integer q8_1 rows' direct stores also work on subgroup rows (rows up to 256 values).
+        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, (q8Output is not null && integerQ8 is null) || fp4Output is not null || splitOutput is not null);
         int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : RowNormThreadsFor(rowLength);
         // Both forms of rows that take the wide workgroups sum in the wide form's order (#1453), so a row's norm does not change with the step's rows.
         int reductionLanes = wideThreads > 0 && subgroupRows == 0 && _opt.Has(DeviceFeatures.SubgroupOps) && wideThreads % normalThreads == 0 && DiagnosticSwitches.RowNormInvariant
@@ -396,6 +408,8 @@ internal sealed partial class GraphLowerer
             Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
+            Q8Integer = integerQ8 is not null,
+            SubgroupSize32 = _opt.SubgroupSize == 32,
             Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
             CustomLoads = formLoads is null ? customLoads ?? new Dictionary<int, string>()
                 : new Dictionary<int, string>((customLoads ?? new Dictionary<int, string>()).Concat(formLoads.Where(l => customLoads?.ContainsKey(l.Key) != true))),
@@ -404,6 +418,7 @@ internal sealed partial class GraphLowerer
             Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
             SplitOutput = splitOutput is { } so ? (so.Index, RowNormSplitMinRows, so.Halves) : null,
             HasWeight = w is not null,
+            HasBias = bias is not null,
             Mode = mode,
             Epsilon = eps,
             UseSubgroupOps = _opt.Has(DeviceFeatures.SubgroupOps),
@@ -465,7 +480,7 @@ internal sealed partial class GraphLowerer
         }
 
         var variants = Variants(guards, _ => true);
-        if (prefill.Count > 0)
+        if (prefill.Count > 0 || integerQ8 is not null)
         {
             // From prefillRows rows (up to the value's _prefillCopyMaxRows, where its readers switch to the int8 GEMMs) the norm writes
             // the GEMMs' copies; it also skips the f32 rows of those values for those steps when every reader takes the copy there,
@@ -473,7 +488,12 @@ internal sealed partial class GraphLowerer
             var skipGuards = new Dictionary<int, string>(guards);
             for (int i = 0; i < valueOutputs && pass2Values is not null && i < pass2Values.Count; i++)
             {
-                if (prefill.Contains(pass2Values[i]))
+                if (integerQ8 is { } codes && codes.Value == pass2Values[i])
+                {
+                    // The integer q8_1 rows from their first row count (an f16 copy below it leaves the f32 rows written).
+                    skipGuards[i] = $"p.rows < {codes.From}u";
+                }
+                else if (prefill.Contains(pass2Values[i]))
                 {
                     // p.rows counts norm rows: a reader row of grouped copies holds `group` of them (_copyRowGroups).
                     long group = _copyRowGroups.GetValueOrDefault(pass2Values[i], 1);
@@ -485,17 +505,19 @@ internal sealed partial class GraphLowerer
             }
 
             bool skip = false;
-            var values = prefill.ToArray();
-            _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, CopyMinRows(v), _prefillCopyMaxRows.GetValueOrDefault(v, long.MaxValue))));
+            var values = prefill.Where(v => integerQ8?.Value != v).ToArray();
+            _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, CopyMinRows(v), _prefillCopyMaxRows.GetValueOrDefault(v, long.MaxValue)))
+                                                 && (integerQ8 is not { } codes || ReadersUseCopy(codes.Value, codes.From)));
             variants = [.. Variants(guards, _ => !skip), .. Variants(skipGuards, _ => skip)];
         }
 
         var weightOrFirstOutput = w ?? outputs[0].Ref;
         KernelArg[] headWeight = head is null ? [] : [Pointer(head.Weight ?? weightOrFirstOutput)];
-        TensorRef[] reads = [.. inputs, .. w is null ? [] : new[] { w }, .. head?.Weight is { } hw ? new[] { hw } : []];
+        KernelArg[] biasArg = bias is null ? [] : [Pointer(bias)];
+        TensorRef[] reads = [.. inputs, .. w is null ? [] : new[] { w }, .. bias is null ? [] : new[] { bias }, .. head?.Weight is { } hw ? new[] { hw } : []];
         Node[] nodeArray = [.. nodes];
         Emit(name, nodeArray, variants,
-            [.. inputs.Select(r => (KernelArg)Pointer(r)), Pointer(weightOrFirstOutput), .. headWeight, .. outputs.Select(o => (KernelArg)Pointer(o.Ref)), rows],
+            [.. inputs.Select(r => (KernelArg)Pointer(r)), Pointer(weightOrFirstOutput), .. biasArg, .. headWeight, .. outputs.Select(o => (KernelArg)Pointer(o.Ref)), rows],
             reads, outputs.Select(o => o.Ref));
 
         // The ranged f16 copies: the flagged reader rows get their range scale, every row its scale word (#1147).

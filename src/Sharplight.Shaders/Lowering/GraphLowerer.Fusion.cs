@@ -309,6 +309,18 @@ internal sealed partial class GraphLowerer
         }
     }
 
+    /// <summary>
+    /// True when LayerNorm <paramref name="norm"/> can head a fused elementwise group (<see cref="RowNormKernelSource.LayerNormMode"/>): rank-1
+    /// f32 weight and bias, a fixed row length, and an input that no view unit makes (the channel-strided rows of <c>layernorm_cs</c> stay
+    /// with it). <c>SHARPLIGHT_LAYERNORM_HEAD=0</c> disables it.
+    /// </summary>
+    private static bool LayerNormHead(Node norm, List<LoweringUnit> units)
+    {
+        var x = norm.Inputs[0];
+        return DiagnosticSwitches.LayerNormHead && HasFusableNormWeight(norm) && (norm.Inputs.Length <= 2 || (norm.Inputs[2].Type == DataType.F32 && norm.Inputs[2].Shape.Rank == 1))
+               && x.Type == DataType.F32 && x.Shape.Rank >= 2 && !x.Shape[-1].IsSymbolic && !units.Any(u => u.IsView && u.Node?.Output == x);
+    }
+
     /// <summary>True when a row norm's optional weight is a rank-1 f32 vector (the only form the fused kernel handles).</summary>
     private static bool HasFusableNormWeight(Node norm)
         => norm.Inputs.Length <= 1 || (norm.Inputs[1].Type == DataType.F32 && norm.Inputs[1].Shape.Rank == 1);
@@ -344,13 +356,20 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// A row norm whose output is consumed only by the next elementwise group (views of other values may sit in
-    /// between) is computed in that group's kernel.
+    /// between) is computed in that group's kernel. A LayerNorm too (#1702: the static int8 QDQ files' <c>Clip(Round(LayerNorm(x) / s))</c>
+    /// activation codes), into a group without a norm after it, over its own dense rows (<see cref="LayerNormHead"/>).
     /// </summary>
     private void FoldNormHeads(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
         for (int i = 0; i < units.Count; i++)
         {
-            if (units[i].Node is not { Op.Name: "RmsNorm" or "L2Norm" } norm)
+            if (units[i].Node is not { Op.Name: "RmsNorm" or "L2Norm" or "LayerNorm" } norm)
+            {
+                continue;
+            }
+
+            bool layerNorm = norm.Op.Name == "LayerNorm";
+            if (layerNorm && !LayerNormHead(norm, units))
             {
                 continue;
             }
@@ -361,7 +380,7 @@ internal sealed partial class GraphLowerer
                 next++;
             }
 
-            if (next >= units.Count || units[next].Fused is not { } group || (units[next].NormTail is not null && !DiagnosticSwitches.NormHeadAndTail))
+            if (next >= units.Count || units[next].Fused is not { } group || (units[next].NormTail is not null && (layerNorm || !DiagnosticSwitches.NormHeadAndTail)))
             {
                 continue;
             }
