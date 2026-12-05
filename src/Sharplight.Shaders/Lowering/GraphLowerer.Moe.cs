@@ -704,6 +704,19 @@ internal sealed partial class GraphLowerer
         "Recip", "Add", "Sub", "Mul", "Max", "Min", "Scale", "Cast", "Clip"];
 
     /// <summary>
+    /// Routed items up to which the per-item matvec serves the expert product <paramref name="n"/> of <paramref name="w"/> with
+    /// <paramref name="slots"/> slots (tensor-core GEMMs win from a few rows, the scalar tiled GEMM much later, the int-dot matvec only
+    /// from about 16 items per expert).
+    /// </summary>
+    private long MoeMatvecMaxItems(Node n, TensorRef w, long slots)
+    {
+        long k = w.Shape[2];
+        return UseIntDotExpertMatvec(n, w.Type, k) ? IntDotPerItemMaxItems(w, k, slots)
+            : InvariantMatvecItems(MoeTensorCoreGemm(w, k) ? DiagnosticSwitches.MoeMatvecMaxItems
+                : Math.Max(DiagnosticSwitches.MoeMatvecMaxItems, DiagnosticSwitches.MoeScalarRows * w.Shape[0]), slots);
+    }
+
+    /// <summary>
     /// Lowers the expert product <paramref name="n"/>. With <paramref name="dual"/>, the grouped gemm_cm2 launches compute it together
     /// with a second expert matrix of the same shape (same activations and routing) and store the dual epilogue <c>MOE_EPI</c> of
     /// the generated source into the group's output instead of the product. <paramref name="skipGrouped"/> leaves the grouped
@@ -746,7 +759,7 @@ internal sealed partial class GraphLowerer
         // Items up to which the per-item matvec is used (tensor-core GEMMs win from a few rows, the scalar tiled GEMM much
         // later, the int-dot matvec only from about 16 items per expert).
         bool intDot = UseIntDotExpertMatvec(n, w.Type, K);
-        long mv = intDot ? IntDotPerItemMaxItems(w, K, S) : InvariantMatvecItems(coop ? DiagnosticSwitches.MoeMatvecMaxItems : Math.Max(DiagnosticSwitches.MoeMatvecMaxItems, DiagnosticSwitches.MoeScalarRows * E), S);
+        long mv = MoeMatvecMaxItems(n, w, S);
         string label = $"matmul-id {n.Output.Name} [{E}x{K}→{N}] {w.Type}";
 
         // Decode / few rows: one matvec per (token, slot), with int8 dot products when the format allows.
@@ -800,10 +813,8 @@ internal sealed partial class GraphLowerer
         // run gemm_cm2's 128-row tiles).
         // (Not with diagnostic tilings that change which batches the hand-written grouped GEMM takes: the q8_1 rows the gate / up
         // form stores for the down projection are counted in items.)
-        long int8MinItems = Math.Max(Math.Max(NativeMmqMoeMinItems(E), mv + 1), nativeMoe ? nativeMinItems : skinnyItems + 1);
-        var int8X = (nativeMoe || (gemm2 && !Q4zMoe(w.Type))) && !skipGrouped && (dual is null || dual.Value.Cuda is not null)
-                    && (single is null || single.Value.Cuda is not null) && wide is null && DiagnosticSwitches.MoeTile == 0 && w.ByteOffset % 16 == 0
-                    && UseNativeMmqMoe(n, w.Type, K, rowsPerLead, S)
+        long int8MinItems = NativeMmqMoeFirstItems(n, w, rowsPerLead, S) ?? long.MaxValue;
+        var int8X = int8MinItems != long.MaxValue && !skipGrouped && (dual is null || dual.Value.Cuda is not null) && (single is null || single.Value.Cuda is not null)
             ? NativeMmqMoeActivations(label, n, x, xs, rowsPerLead, S, K, int8MinItems)
             : null;
         Func<Bindings, bool> int8Rows = b => int8X is not null && items(b) >= int8MinItems && (nativeMoe ? nativeRows(b) : items(b) > mv && !isWide(b));

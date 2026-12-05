@@ -688,10 +688,12 @@ public sealed class CudaCodeTests
 
     /// <summary>
     /// K-quant (GGUF Q4_K / Q5_K) and Q4Z_G32 experts at prompt sizes on the expert-grouped int8 MMA GEMM (#1580): they have no
-    /// hand-written grouped f16 GEMM, so the int8 launches take over batches of gemm_cm2 (its 128-row routing tiles). Shapes and
-    /// tolerance as <see cref="NativeQ4zMoeInt8GemmMatchesTheCpu"/>.
+    /// hand-written grouped f16 GEMM, so the int8 launches take over batches of gemm_cm2 (its 128-row routing tiles) from the first
+    /// count above the per-item matvec and the skinny GEMM (20 tokens: 10 items per expert). Shapes and tolerance as
+    /// <see cref="NativeQ4zMoeInt8GemmMatchesTheCpu"/>.
     /// </summary>
     [Theory]
+    [InlineData("Q4_K", 20, false)]
     [InlineData("Q4_K", 64, false)]
     [InlineData("Q4_K", 1000, false)]
     [InlineData("Q4_K", 300, true)]

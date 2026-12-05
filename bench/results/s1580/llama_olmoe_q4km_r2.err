@@ -1,0 +1,5 @@
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 24109 MiB):
+  Device 0: NVIDIA GeForce RTX 4090, compute capability 8.9, VMM: yes, VRAM: 24109 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b11177-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b11177-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b11177-cuda12/libggml-cpu-zen4.so
