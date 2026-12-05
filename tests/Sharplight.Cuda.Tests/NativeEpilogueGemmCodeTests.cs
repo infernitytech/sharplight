@@ -154,9 +154,10 @@ public sealed class NativeEpilogueGemmCodeTests
         var running = program.Launches.Where(l => l.Variants.Any(v => v.When(bindings))).Select(l => l.Name).ToList();
         string all = string.Join("; ", running);
         // The products' launches (not their activations' f16 copy): the hand-written GEMM ("native fused[...]", its stream-K form), else gemm_cm2
-        // ("... f16", "... f16 split-k").
+        // ("... f16", "... f16 split-k", "... f16 fused[...]" with the group in its unsplit store, #1707).
         bool Runs(string shape, bool native) => running.Any(n => n.Contains(shape, StringComparison.Ordinal) && !n.Contains("x→ranged", StringComparison.Ordinal)
-            && (native ? n.Contains(" native fused", StringComparison.Ordinal) : n.EndsWith(" f16", StringComparison.Ordinal) || n.EndsWith(" split-k", StringComparison.Ordinal)));
+            && (native ? n.Contains(" native fused", StringComparison.Ordinal)
+                : n.EndsWith(" f16", StringComparison.Ordinal) || n.EndsWith(" split-k", StringComparison.Ordinal) || n.Contains(" f16 fused[", StringComparison.Ordinal)));
         // The symbolic row count reaches the products: the hand-written GEMM serves some binding of each.
         Assert.Contains(program.Launches, l => l.Name.Contains($"[{Inner}→{Hidden}]", StringComparison.Ordinal) && l.Name.Contains("native fused[Add,Add]", StringComparison.Ordinal));
         foreach (var (shape, native) in new[] { ($"[{Hidden}→{Inner}]", upNative), ($"[{Inner}→{Hidden}]", downNative), ($"[{Hidden}→{Hidden}]", outNative) })
