@@ -86,6 +86,28 @@ internal sealed class MatMulPlan
     /// </summary>
     public bool BatchInvariant { get; init; }
 
+    /// <summary>
+    /// With <see cref="BatchInvariant"/>: the first row count whose batches sum the fixed split's K slices inside one gemm_cm2 workgroup
+    /// (<c>GEMM_SLICES</c>, #1484; same arithmetic as the split-K launch and its reduction, without the partials' scratch); 0 when every
+    /// row count takes the split-K launch.
+    /// </summary>
+    public long SliceMinRows { get; init; }
+
+    /// <summary>
+    /// First row count whose in-workgroup K slices (<see cref="SliceMinRows"/>) run on 48-row token tiles; the batches below take 32-row
+    /// tiles (more workgroups). A forced tile (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE</c>) is <see cref="SliceTileRowsFor"/>'s only one.
+    /// </summary>
+    public long SliceWideMinRows { get; init; }
+
+    /// <summary>Forced token tile of the in-workgroup K slices, else 0 (<see cref="SliceWideMinRows"/>).</summary>
+    public int SliceForcedTileRows { get; init; }
+
+    /// <summary>Token tile of the in-workgroup K slices of a batch of <paramref name="rows"/>.</summary>
+    public int SliceTileRowsFor(long rows) => SliceForcedTileRows > 0 ? SliceForcedTileRows : rows >= SliceWideMinRows ? 48 : 32;
+
+    /// <summary>True when a batch of <paramref name="rows"/> sums its K slices in one workgroup (<see cref="SliceMinRows"/>).</summary>
+    public bool InWorkgroupSlices(long rows) => SliceMinRows > 0 && rows >= SliceMinRows;
+
     /// <summary>Fewest rows the GEMM launches serve: 1 with <see cref="BatchInvariant"/>, else above the matvecs' 8.</summary>
     public long GemmMinRows => BatchInvariant ? 1 : 9;
 

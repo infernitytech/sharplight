@@ -22,7 +22,9 @@ namespace Sharplight.Families.Tests;
 /// GEMM / matvec below 9 rows, the register-streaming decode GEMM, the tensor-copy 128-row tiles, norm-written E4M3 rows from 17 rows; prompt
 /// 0.3-0.5, 40 decode rows 1.3) until they took gemm_fp8_native from one row (#1472), and the row norm's 1024- and 256-thread forms (steps up to
 /// and above the SM count) contracted the sum of squares differently (0.44): now bit-identical; the 40-sequence case runs every prompt in one
-/// 2,040-row step and 40 decode rows. Skips when the checkpoint is absent.
+/// 2,040-row step and 40 decode rows. Qwen3.5-0.8B's narrow projections split K for every row count (#1471); its 16- and 40-sequence prompt
+/// steps (432 / 2,040 rows) sum the split's slices inside one gemm_cm2 workgroup (#1484), slot 0's prompt alone and the decode rows through
+/// the split-K launch and its reduction. Skips when the checkpoint is absent.
 /// </summary>
 public class ServingBatchInvarianceTests(ITestOutputHelper output)
 {
@@ -44,6 +46,7 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
         { "Qwen3-8B-FP4", 16, true },
         { "Qwen3.5-0.8B", 2, false },
         { "Qwen3.5-0.8B", 16, false },
+        { "Qwen3.5-0.8B", 40, false },
         { "Qwen3-8B-FP8", 2, false },
         { "Qwen3-8B-FP8", 5, false },
         { "Qwen3-8B-FP8", 16, false },

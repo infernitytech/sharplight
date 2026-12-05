@@ -93,9 +93,35 @@ internal sealed partial class GraphLowerer
     /// A trade-off (benchmarks/1471.md, RTX 5090, Qwen3.5-0.8B bf16 against 1.33 / 16.3 ms without the option): unsplit, its 1,024-wide
     /// projections run 8 tiles at decode (1-row step 3.10 ms, 2,048-row prompt step 18.1 ms); with this split 1.64 / 27.9 ms; at most 2 ways
     /// 2.00 / 22.3 ms. Wide products (the output head) do not split either way. <c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c> caps the split.
-    /// Prompt steps would keep the decode split's arithmetic without its scratch if gemm_cm2 summed the K slices in registers (follow-up).
+    /// Larger batches sum the same slices inside one workgroup instead (<see cref="BatchInvariantSliceRows"/>, #1484), without the scratch.
     /// </summary>
     private const long BatchInvariantSplitRows = 32;
+
+    /// <summary>
+    /// Row counts from which a batch-invariant matmul of <paramref name="n"/> outputs with the fixed K split <paramref name="split"/> sums its
+    /// K slices inside one gemm_cm2 workgroup (<c>GEMM_SLICES</c>, <see cref="MatMulPlan.SliceMinRows"/>, #1484) instead of the split-K launch
+    /// and its reduction, and from which those take 48-row token tiles (<see cref="MatMulPlan.SliceWideMinRows"/>, else 32). The split-K launch
+    /// spreads the slices over S times the workgroups but writes S partials per output that <c>splitk_reduce</c> reads back (at 2,048 rows the
+    /// reductions took 18.7 of Qwen3.5-0.8B's 38.9 ms profiled prompt step, RTX 4090). In one workgroup the slices run one after another, so
+    /// the form pays once its grid of 32-row tiles covers half a wave of workgroups (<see cref="GemmWaveTiles"/>), a whole wave for splits
+    /// above 4 (shorter slices: at half a wave the K = 3,584 down projection's 8 slices took 1.4x the split-K launch and its reduction);
+    /// 48-row tiles once their own grid fills a wave (2,048 rows: 25.2 against 27.5 ms on 32-row tiles). 64-row tiles were slower at every
+    /// size, and the 4-warp 128-row tile spills the running total (4 x 4 fragments per warp twice). Measurements: benchmarks/1484.md.
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_SLICE_ROWS=n</c> forces the first row count (0: never), <c>SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE</c> the tile.
+    /// </summary>
+    private (long Min, long Wide) BatchInvariantSliceRows(long n, int split)
+    {
+        long columnTiles = Grid.Div(n, Gemm2Columns(32));
+        long wave = GemmWaveTiles;
+        long Rows(long tileRows, long tiles) => tileRows * Math.Max(1, Grid.Div(tiles, columnTiles));
+        long wide = Rows(48, wave);
+        if (DiagnosticSwitches.BatchInvariantSliceRows is { } forced)
+        {
+            return (Math.Max(0, forced), wide);
+        }
+
+        return (Rows(32, split > 4 ? wave : Grid.Div(wave, 2)), wide);
+    }
 
     /// <summary>
     /// Scratch the split partials of batch-invariant decode attention may take (<see cref="PerRunAttention"/>): every row of a step may split

@@ -155,7 +155,7 @@ internal sealed partial class GraphLowerer
     /// the tiles a short run does not have). <paramref name="mixRun"/> &gt; 0 skips runs shorter than that (mixed steps, where split-K decoding takes them).
     /// </summary>
     private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false, bool tail = false,
-        bool queryHalf = false)
+        bool queryHalf = false, bool fp4Out = false)
     {
         var q = plan.Q;
         var runs = plan.Runs;
@@ -199,6 +199,13 @@ internal sealed partial class GraphLowerer
         if (queryHalf)
         {
             macros["FN_Q16"] = "1";
+        }
+
+        if (fp4Out)
+        {
+            // #1276: the o projection's FP4 rows (E2M1 conversions of the family-specific architecture).
+            macros["FN_F4OUT"] = "1";
+            macros["SL_FAMILY_ARCH"] = "1";
         }
 
         if (tail)
@@ -291,10 +298,10 @@ internal sealed partial class GraphLowerer
     /// selects whose pass has <see cref="NativeTailMinTiles"/> to <paramref name="tiles"/> query tiles and gains from the split
     /// (<see cref="NativeTailPays"/>); grid y = tiles + extra rows.
     /// </summary>
-    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles, bool queryHalf = false)
+    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles, bool queryHalf = false, bool fp4Out = false)
     {
         var q = plan.Q;
-        var plain = NativeFlashVariant(plan, when, tail: true, queryHalf: queryHalf);
+        var plain = NativeFlashVariant(plan, when, tail: true, queryHalf: queryHalf, fp4Out: fp4Out);
         var pays = new bool[tiles + 1];
         for (int n = NativeTailMinTiles; n <= tiles; n++)
         {

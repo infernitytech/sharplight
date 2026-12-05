@@ -1223,6 +1223,9 @@ internal sealed partial class GraphLowerer
                 WorkgroupMatrix = plan.WorkgroupMatrix,
                 GemmOnly = plan.GemmOnly,
                 BatchInvariant = plan.BatchInvariant,
+                SliceMinRows = plan.SliceMinRows,
+                SliceWideMinRows = plan.SliceWideMinRows,
+                SliceForcedTileRows = plan.SliceForcedTileRows,
                 SplitRows = plan.SplitRows,
             };
         }
@@ -1561,10 +1564,16 @@ internal sealed partial class GraphLowerer
         // row count: the split of BatchInvariantSplitRows rows (decode batches fill the GPU), so the partials and their reduction sum each
         // output alike whatever the step's rows.
         batchInvariant = batchInvariant && coop && !splitHalf && !workgroupMatrix && !smallMatrix;
+        (long Min, long Wide) slices = (0, 0);
         if (batchInvariant)
         {
             gemmOnly = true;
             int fixedSplit = Math.Min(splitRows(BatchInvariantSplitRows), DiagnosticSwitches.BatchInvariantGemmSplit ?? int.MaxValue);
+            if (fixedSplit > 1 && DiagnosticSwitches.GemmBlockK == 64)
+            {
+                slices = BatchInvariantSliceRows(N, fixedSplit);
+            }
+
             splitRows = _ => fixedSplit;
         }
 
@@ -1587,6 +1596,9 @@ internal sealed partial class GraphLowerer
             SmallMatrix = smallMatrix,
             GemmOnly = gemmOnly,
             BatchInvariant = batchInvariant,
+            SliceMinRows = slices.Min,
+            SliceWideMinRows = slices.Wide,
+            SliceForcedTileRows = DiagnosticSwitches.BatchInvariantSliceTile ?? 0,
             SplitRows = splitRows,
         };
     }
@@ -1824,20 +1836,40 @@ internal sealed partial class GraphLowerer
         var tiledSplits = new SortedSet<(int TileRows, int Split, bool Part)>();
         // The split depends on rows only through the token tile size and count and whether the last 128-row tile is part-filled:
         // NextSplitProbe visits every such class at its largest row count, which bounds scratch.
+        // Batch-invariant plans sum the K slices of larger batches in one workgroup (#1484): the split-K launch serves the batches below.
+        bool slices = p.SliceMinRows > 0 && !p.WorkgroupMatrix && !p.TensorOpsSplit;
         for (long rows = Math.Min(rowsMax, p.GemmMinRows); rows <= rowsMax; rows = NextSplitProbe(rows, rowsMax))
         {
-            int split = p.SplitRows(rows);
+            long probe = slices ? Math.Min(rows, p.SliceMinRows - 1) : rows;
+            int split = probe >= 1 ? p.SplitRows(probe) : 1;
             if (split > 1)
             {
                 splits.Add(split);
-                int tileRows = p.WorkgroupMatrix ? NvTileTokens : p.TensorOpsSplit ? (int)SmallMatrixTiles[0].Rows : Gemm2TileRowsFor(p, rows);
-                tiledSplits.Add((tileRows, split, !p.WorkgroupMatrix && !p.TensorOpsSplit && Gemm2SkipTile(tileRows, p.Macros) && rows % tileRows != 0));
-                scratchBytes = Math.Max(scratchBytes, split * rows * N * 4);
+                int tileRows = p.WorkgroupMatrix ? NvTileTokens : p.TensorOpsSplit ? (int)SmallMatrixTiles[0].Rows : Gemm2TileRowsFor(p, probe);
+                tiledSplits.Add((tileRows, split, !p.WorkgroupMatrix && !p.TensorOpsSplit && Gemm2SkipTile(tileRows, p.Macros) && probe % tileRows != 0));
+                scratchBytes = Math.Max(scratchBytes, split * probe * N * 4);
             }
+
+            if (probe < rows)
+            {
+                break;
+            }
+        }
+
+        Func<Bindings, bool> splitBatch = slices ? b => !p.InWorkgroupSlices(p.RowCount(b)) : _ => true;
+        if (slices)
+        {
+            EmitSliceSumMatMul(p, activations, epilogue);
         }
 
         if (splits.Count == 0)
         {
+            if (slices)
+            {
+                var sliceCondition = _launchCondition;
+                return b => (sliceCondition?.Invoke(b) ?? true) && p.InWorkgroupSlices(p.RowCount(b));
+            }
+
             return null;
         }
 
@@ -1892,7 +1924,7 @@ internal sealed partial class GraphLowerer
                 Lib("matmul.slang", "gemm_nv2", partialMacros(splitMacros(ts.Split))),
                 b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))]
             : Gemm2TileVariants(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p, p.RowCount(b)) == ts.TileRows
-                                     && notMulti(b),
+                                     && notMulti(b) && splitBatch(b),
                 new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
                 {
                     ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
@@ -1917,7 +1949,7 @@ internal sealed partial class GraphLowerer
                 new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && store.SplitOnly(),
                     Reduce(store.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
             })
-            : splits.Select(split => new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b),
+            : splits.Select(split => new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && splitBatch(b),
                 Reduce(splitMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));
         var y = epilogue?.Output ?? p.Y;
         // w: unused by the reduction, except that a row-ranged f16 copy of the activations (X_RS) goes there for its row scales;
@@ -1937,6 +1969,34 @@ internal sealed partial class GraphLowerer
             ranged ? [partial, activations, .. epilogue?.Args ?? []] : [partial, .. epilogue?.Args ?? []], reduceWrites);
         var condition = _launchCondition;
         return b => (condition?.Invoke(b) ?? true) && p.RowCount(b) >= p.GemmMinRows && p.Split(b) > 1;
+    }
+
+    /// <summary>
+    /// The batches of batch-invariant plan <paramref name="p"/> from <see cref="MatMulPlan.SliceMinRows"/> rows on (#1484): gemm_cm2 with
+    /// <c>GEMM_SLICES</c> = the fixed split, which sums the split-K launch's slices in its registers in slice order and stores as
+    /// <c>splitk_reduce</c> does (the row-ranged copy's row scales, <paramref name="epilogue"/>), on 32- or 64-row tiles
+    /// (<see cref="MatMulPlan.SliceTileRowsFor"/>).
+    /// </summary>
+    private void EmitSliceSumMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue)
+    {
+        int slices = p.SplitRows(p.SliceMinRows);
+        long rowsMax = p.X.Shape[0] * p.RowsPerLead;
+        var tiles = new SortedSet<int> { p.SliceTileRowsFor(p.SliceMinRows) };
+        if (rowsMax >= p.SliceMinRows)
+        {
+            tiles.Add(p.SliceTileRowsFor(rowsMax));
+        }
+
+        var y = epilogue?.Output ?? p.Y;
+        var variants = tiles.SelectMany(tileRows => Gemm2TileVariants(
+            b => p.InWorkgroupSlices(p.RowCount(b)) && p.SliceTileRowsFor(p.RowCount(b)) == tileRows,
+            new Dictionary<string, string>(Gemm2Macros(p.Macros, tileRows, slices)) { ["GEMM_SLICES"] = slices.ToString(CultureInfo.InvariantCulture) },
+            tileRows, p.RowCount,
+            m => epilogue is null ? Lib("matmul.slang", "gemm_cm2", m) : MatMulEpilogueKernel(epilogue, "gemm_cm2", m),
+            b => new Grid(Grid.Div(p.N, Gemm2Columns(tileRows)), Grid.Div(p.RowCount(b), tileRows))));
+        Emit($"{MatMulLabel(p)} {slices} slices{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []], [.. variants],
+            [Pointer(activations), Pointer(p.W), Pointer(y), .. MatMulEpilogueArgs(epilogue), TokenArg(p.X, p.RowsPerLead)],
+            [activations, p.W, .. epilogue?.Args ?? []], [y]);
     }
 
     /// <summary>
