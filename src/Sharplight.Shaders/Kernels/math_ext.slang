@@ -84,7 +84,13 @@ float div_ieee(float a, float b)
     return fma(r, 1.0 / b, q);
 }
 
-// round half to even
+// round half to even. CUDA: rintf (one FRND; the formula's fmodf is a slow library routine in CUDA C++, #1711).
+#if SL_TARGET_CUDA
+float round_even(float x)
+{
+    __target_switch { case cuda: __intrinsic_asm "rintf($0)"; }
+}
+#else
 float round_even(float x)
 {
     if (abs(x) >= 8388608.0) return x;
@@ -92,6 +98,7 @@ float round_even(float x)
     if (r - x == 0.5 && fmod(r, 2.0) != 0.0) r -= 1.0;
     return r;
 }
+#endif
 float sign_f(float x) { return x != x ? x : (x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0)); }
 float asinh_f(float x) { float a = abs(x); float r = log(a + sqrt(a * a + 1.0)); return x < 0.0 ? -r : r; }
 // Python-style remainder (sign of the divisor). An infinite divisor leaves a finite dividend of its sign unchanged and yields the divisor

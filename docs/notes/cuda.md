@@ -180,6 +180,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
   A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
 
+- Slang kernels in their CUDA C++ form (#1711, docs/benchmarks/1711.md): read the SASS, not only the PTX (`SHARPLIGHT_CUDA_DUMP_SOURCE` with
+  `SHARPLIGHT_COMPILATION_CACHE=off`, then `ptxas -arch=sm_89` / `cuobjdump -sass`; a pip `nvidia-cuda-nvcc` / triton wheel has them). Things the
+  SPIR-V drivers fold but NVVM does not: `WaveGetLaneCount()` (Slang emits `warpSize`; common.slang defines it as `32u` on CUDA, otherwise
+  `256 / lanes` is an integer division and loops over per-warp partials have runtime trip counts), the float `WaveActiveSum` / `WaveActiveMax`
+  (Slang's `_waveSum` takes the lane count of the active mask at run time and loops; workgroup reductions in uniform control flow use
+  common.slang's `wave_sum_f` / `wave_max_f` / `wave_first_lane`: unrolled full-warp shuffles, same order, bit-identical, other masks fall back)
+  and CUDA math library calls that are one instruction in SPIR-V (`fmodf` in `round_even` → `rintf`). With these the row norms run as fast as
+  their SPIR-V form (layernorm_wg at 1,576 x 768 rows 5.0 µs, the fused LayerNorm + QDQ codes kernel 8.8 → 5.9 µs back to back).
+  `--profile` on CUDA times each launch alone (event pair + synchronize), which adds ~1.5 µs per small launch against launches back to back
+  (fill 3.1 vs 1.4 µs); compare tiny kernels across providers with that in mind (#1721).
+
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
