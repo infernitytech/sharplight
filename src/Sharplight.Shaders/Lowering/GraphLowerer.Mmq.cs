@@ -324,6 +324,18 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// The row counts the int8 GEMMs probe for their K splits from <paramref name="minRows"/> to <paramref name="splitMax"/>: every multiple
+    /// of 64 and the largest, which visits the largest row count of every tile count of both tile heights.
+    /// </summary>
+    private static IEnumerable<long> SplitProbes(long minRows, long splitMax)
+    {
+        for (long rows = minRows; rows <= splitMax; rows = rows == splitMax ? splitMax + 1 : Math.Min(splitMax, (rows / 64 + 1) * 64))
+        {
+            yield return rows;
+        }
+    }
+
+    /// <summary>
     /// Emits an 8-bit tensor-core GEMM (activations quantized to <paramref name="code"/>, 64- or 128-token tiles of the
     /// <see cref="MmqLayout"/> layouts, <paramref name="blockK"/> K values per staged step) with its split-K variants and
     /// reduction for batches of at least <see cref="QuantizedGemmMinRows"/> rows. <paramref name="kernel"/> compiles the GEMM for a
@@ -371,25 +383,38 @@ internal sealed partial class GraphLowerer
             direct.AddRange(nativeVariants);
         }
 
+        // The row counts below the hand-written GEMM's a batch can have (#1742; null: all of them). None where it serves every row count
+        // from minRows (Q8_0R on Ada), or where the rows per lead put every batch above (a ViT's 197 tokens per image).
+        long splitMax = Math.Min(rowsMax, nativeMin - 1);
+        var ownRows = RowCountsIn(p.X, p.RowsPerLead, minRows, splitMax);
         foreach (int tileRows in new[] { 64, 128 })
         {
+            if (minRows > splitMax || ownRows is not null
+                && !ownRows.Any(rows => MmqTileRowsFor(rows, n, k, blockK, fp8) == tileRows && QuantizedGemmSplit(n, k, rows, blockK, fp8) == 1))
+            {
+                continue;
+            }
+
             int columns = MmqColumns(tileRows);
             direct.Add(new KernelVariant(b => InRange(b) && MmqTileRowsFor(p.RowCount(b), n, k, blockK, fp8) == tileRows && Split(b) == 1,
                 kernel(tileRows, 1),
                 b => TileGrid(p.RowCount(b), tileRows, columns)));
         }
 
-        Emit($"{label} {name}", [p.Node], direct,
-            [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
-            [quantized, p.W], [p.Y]);
+        if (direct.Count > 0)
+        {
+            Emit($"{label} {name}", [p.Node], direct,
+                [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
+                [quantized, p.W], [p.Y]);
+        }
 
         // Split-K: the same tiles summing K ranges into partials, then the reduction of matmul.slang.
         var tiledSplits = new SortedSet<(int TileRows, int Split)>();
         long scratchBytes = 0;
         // The split depends on the rows through the tile height and count: probing every multiple of 64 rows (and the largest
-        // row count) visits the largest row count of every tile count of both heights.
-        long splitMax = Math.Min(rowsMax, nativeMin - 1);
-        for (long rows = minRows; rows <= splitMax; rows = rows == splitMax ? splitMax + 1 : Math.Min(splitMax, (rows / 64 + 1) * 64))
+        // row count) visits the largest row count of every tile count of both heights; where only some row counts occur, those.
+        IEnumerable<long> probes = ownRows ?? SplitProbes(minRows, splitMax);
+        foreach (long rows in probes)
         {
             int split = QuantizedGemmSplit(n, k, rows, blockK, fp8);
             if (split > 1)

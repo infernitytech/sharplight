@@ -849,14 +849,28 @@ internal sealed partial class GraphLowerer
         List<KernelVariant> variants = [];
         // The 8x8-fragment form ends at 64-token tiles (Frag8SplitTileRows), the others at 128.
         int widest = p.Frag8 ? Frag8SplitTileRows : Gemm2TileRows;
-        foreach (int tileRows in new[] { 32, 48, 64 }.Where(rows => rows < widest))
+        int[] smaller = [.. new[] { 32, 48, 64 }.Where(rows => rows < widest)];
+        // #1742: only the tiles (and whole / part-filled forms) of the row counts a batch can have without a K split; null: all of them.
+        long[]? single = EnumerableRowCounts(p, 1, p.X.Shape[0] * p.RowsPerLead)?.Where(rows => p.SplitRows(rows) == 1).ToArray();
+        foreach (int tileRows in smaller)
         {
+            if (single is not null && !single.Any(rows => Gemm2TileRowsFor(p, rows) == tileRows))
+            {
+                continue;
+            }
+
             variants.Add(new KernelVariant(b => when(b) && p.Split(b) == 1 && Gemm2TileRowsFor(p, p.RowCount(b)) == tileRows,
                 compile(Gemm2Macros(m, tileRows, deepK: InvariantDeepK(p, tileRows, 1))), b => Gemm2Grid(p, b)));
         }
 
+        long[]? widestRows = single?.Where(rows => !smaller.Contains(Gemm2TileRowsFor(p, rows))).ToArray();
+        if (widestRows is { Length: 0 })
+        {
+            return variants;
+        }
+
         variants.AddRange(Gemm2TileVariants(b => when(b) && p.Split(b) == 1, Gemm2Macros(m, widest), widest, p.RowCount, compile,
-            b => Gemm2Grid(p, b)));
+            b => Gemm2Grid(p, b), widestRows is null ? null : widestRows.All(rows => rows % widest != 0) ? true : widestRows.All(rows => rows % widest == 0) ? false : null));
         return variants;
     }
 
@@ -1021,13 +1035,20 @@ internal sealed partial class GraphLowerer
             plan = WithDenseOutput(plan, dense);
         }
 
+        // #1742: the first row count of the GEMM emitted below for the larger batches, which leaves the smaller ones to the launches after
+        // it. Launches for row counts no batch has are not emitted (nor compiled): a ViT's 197 tokens per image put every batch on the
+        // int8 GEMM (from 33 rows) or the library GEMM.
+        long belowFrom = mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows
+            : library && !nativeEpilogue ? (nativeBias ? NativeBiasGemmMinRows : LibraryGemmMinRows) : long.MaxValue;
         // One f16 copy of x for every f16 tensor-core launch of this matmul (skinny GEMM, gemm_cm2), emitted under the outer
         // condition so that the matmuls reading the same rows (Q/K/V, gate/up, ...) share it.
         var half = SharedHalfActivations(plan, intDot, skinny && !intDot, generic is not null, mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
         if (intDot)
         {
             var outsideIntDot = OutsideIntDotRange(plan.X, plan.RowsPerLead, plan.W.Type, plan.K, plan.N);
-            if (generic is not null && plan.Y.IsDense && plan.RowsPerLead == 1)
+            // No launch where no batch falls in the int-dot matvec's range (#1742).
+            bool intDotRows = RowsReach(plan, IntDotFirstRow(plan.W.Type), IntDotMaxRows(plan.W.Type, plan.K, plan.N));
+            if (intDotRows && generic is not null && plan.Y.IsDense && plan.RowsPerLead == 1)
             {
                 // The group in the matvec's store: it writes the group's output for the int-dot rows.
                 var code = MatMulEpilogueSource(n, generic, "mmvq.slang");
@@ -1035,7 +1056,7 @@ internal sealed partial class GraphLowerer
                     plan.N, plan.K, macros => MatMulEpilogueKernel(code, "mmvq", macros, "mmvq_epi.slang"), code.Args);
                 intDotEpilogue = b => !outsideIntDot(b);
             }
-            else
+            else if (intDotRows)
             {
                 EmitIntDotMatvec(MatMulLabel(plan), [n], n.Inputs[0], plan.X, plan.XStride, plan.RowsPerLead, [plan.W], plan.Y, plan.N, plan.K,
                     macros => Lib("mmvq.slang", "mmvq", macros), yStride: long.Parse(plan.Macros["Y_STRIDE"], CultureInfo.InvariantCulture), member: n);
@@ -1105,7 +1126,7 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        if (wideMmaRows > MatvecMaxRows)
+        if (wideMmaRows > MatvecMaxRows && RowsReach(plan, MatvecMaxRows + 1, Math.Min(wideMmaRows, belowFrom - 1)))
         {
             // Its own launch on f32 x; a fused epilogue runs as the group's own launch for these rows (LowerSeparateEpilogue below).
             Emit(MatMulLabel(plan) + " mma", [n],
@@ -1117,6 +1138,7 @@ internal sealed partial class GraphLowerer
         }
 
         Func<Bindings, bool> skinnyEpilogue = _ => false;
+        skinnyHere = skinnyHere && RowsReach(plan, skinnyMin, Math.Min(SkinnyMaxRowsFor(plan.N, plan.W), belowFrom - 1));
         if (skinnyHere && intDot && EmitNativeKQuantSkinnyGemm(plan, half, skinnyMin) is not null)
         {
             // K-quant rows past the int-dot matvec's 4 on the hand-written K-quant decode GEMM instead of the skinny GEMM (#599); the rows
@@ -1157,7 +1179,7 @@ internal sealed partial class GraphLowerer
             multiBias = null;
         }
 
-        var reduced = EmitMatMulLaunches(plan, half, epilogueCode, multiBias);
+        var reduced = RowsReach(plan, 1, belowFrom - 1) ? EmitMatMulLaunches(plan, half, epilogueCode, multiBias) : null;
         _launchCondition = outer;
         if (columns is not null)
         {
@@ -1221,7 +1243,8 @@ internal sealed partial class GraphLowerer
             : matvecTop + 1;
         long minRows = FirstRow();
         long maxRows = quantizedGemmMinRows is { } gemmMin ? Math.Min(rowsMax, gemmMin - 1) : rowsMax;
-        if (minRows > maxRows)
+        // Nor where no batch has those rows (#1742: a ViT's 197 tokens per image, all on the int8 GEMM).
+        if (minRows > maxRows || !RowsReach(p, minRows, maxRows))
         {
             return null;
         }
@@ -1253,6 +1276,13 @@ internal sealed partial class GraphLowerer
             // Tensor-core GEMMs (more than 8 rows) read an f16 copy of x made by a small conversion kernel: half the
             // bytes per tile load (x is re-read by every column tile). Matvecs keep reading f32 x. Separate launches,
             // since a launch's variants share one argument list; the ones not applicable to a binding are skipped.
+            if (!RowsReach(plan, plan.GemmMinRows, long.MaxValue))
+            {
+                // Every batch on the matvecs (#1742: a classifier head over one row per image, at most 8 images).
+                EmitMatvecLaunch(plan);
+                return null;
+            }
+
             var (halfActivations, halfMacros) = EmitHalfActivationMatMul(plan, half);
             activations = halfActivations;
             NoteMultiGemmDensePart(plan, halfActivations, halfMacros, epilogue, multiBias);
@@ -1777,7 +1807,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>The f32 matvec variants of <paramref name="p"/> (none with <see cref="MatMulPlan.GemmOnly"/>).</summary>
     private List<KernelVariant> PlanMatvecVariants(MatMulPlan p)
-        => p.GemmOnly ? [] : MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, p.K, p.RowCount, p.W.Type);
+        => p.GemmOnly || !RowsReach(p, 1, MatvecMaxRows) ? [] : MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, p.K, p.RowCount, p.W.Type);
 
     /// <summary>One launch with matvec variants and GEMM variants that read f32 activations.</summary>
     private void EmitDirectMatMul(MatMulPlan p)
@@ -1809,6 +1839,20 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// The matvec launch of a planned matmul whose GEMM reads an f16 copy of x (none for <see cref="MatMulPlan.GemmOnly"/>, nor where no
+    /// batch has matvec rows, #1742).
+    /// </summary>
+    private void EmitMatvecLaunch(MatMulPlan p)
+    {
+        if (PlanMatvecVariants(p) is { Count: > 0 } matvecs)
+        {
+            Emit(MatMulLabel(p), [p.Node], MemberMatvecVariants(p, p.Macros, matvecs),
+                [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
+                [p.X, p.W], [p.Y]);
+        }
+    }
+
+    /// <summary>
     /// Emits the matvec launch, the f32→f16 activation conversion and the GEMM launch reading the f16 copy.
     /// Returns the f16 activations and the macros the GEMM variants were built from.
     /// </summary>
@@ -1817,12 +1861,7 @@ internal sealed partial class GraphLowerer
         var x = p.X;
         long K = p.K;
         long rowsPerLead = p.RowsPerLead;
-        if (!p.GemmOnly)
-        {
-            Emit(MatMulLabel(p), [p.Node], MemberMatvecVariants(p, p.Macros, PlanMatvecVariants(p)),
-                [Pointer(x), Pointer(p.W), Pointer(p.Y), TokenArg(x, rowsPerLead)],
-                [x, p.W], [p.Y]);
-        }
+        EmitMatvecLaunch(p);
 
         var half = shared;
         if (half is null)
@@ -1918,7 +1957,10 @@ internal sealed partial class GraphLowerer
         // NextSplitProbe visits every such class at its largest row count, which bounds scratch.
         // Batch-invariant plans sum the K slices of larger batches in one workgroup (#1484): the split-K launch serves the batches below.
         bool slices = p.SliceMinRows > 0 && !p.WorkgroupMatrix && !p.TensorOpsSplit;
-        for (long rows = Math.Min(rowsMax, p.GemmMinRows); rows <= rowsMax; rows = NextSplitProbe(rows, rowsMax))
+        // Where only some row counts occur (#1742: multiples of a ViT's 197 tokens), those; none where no batch reaches the GEMM.
+        var probes = !RowsReach(p, p.GemmMinRows, rowsMax) ? []
+            : RowCountsIn(p.X, rowsPerLead, p.GemmMinRows, rowsMax) ?? GemmSplitProbes(Math.Min(rowsMax, p.GemmMinRows), rowsMax);
+        foreach (long rows in probes)
         {
             long probe = slices ? Math.Min(rows, p.SliceMinRows - 1) : rows;
             int split = probe >= 1 ? p.SplitRows(probe) : 1;
@@ -2226,6 +2268,15 @@ internal sealed partial class GraphLowerer
         var buffer = _splitScratch[slot] ??= NewBuffer(BufferKind.Activations, "splitk" + slot, 0);
         buffer.Bytes = Math.Max(buffer.Bytes, bytes);
         return buffer;
+    }
+
+    /// <summary>The row counts <see cref="NextSplitProbe"/> visits from <paramref name="first"/> to <paramref name="rowsMax"/>.</summary>
+    private static IEnumerable<long> GemmSplitProbes(long first, long rowsMax)
+    {
+        for (long rows = first; rows <= rowsMax; rows = NextSplitProbe(rows, rowsMax))
+        {
+            yield return rows;
+        }
     }
 
     /// <summary>
