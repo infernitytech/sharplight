@@ -17,6 +17,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   root (`RootScratch`), released with it; it used to stay in the arena for the whole segment (56 GB there). Graph builders that chunk work to
   bound memory can rely on graph order being kept when the chunks' sizes matter; `SHARPLIGHT_NO_SCHEDULE=1` forces graph order for A/B.
 
+- Reachable row counts (#1742, benchmarks/1742.md): a matmul's batches only have the row counts `GraphLowerer.ReachableRows.cs` lists
+  (`RowCountsIn` / `RowsReach` / `EnumerableRowCounts`): a fixed extent one, a lone symbol (1 up to its bound) the multiples of
+  `RowsPerLead` (a ViT's 197 tokens per image). Variants are compiled when `Lib` / `Compile` is called, not when selected, so a new
+  launch family for a row range must check `RowsReach` before building its variants, and loops that collect tile / K-split configurations
+  must iterate the reachable counts (exact) instead of probing every integer (`NativeMmqVariants`, `EmitQuantizedGemm`, `Gemm2Variants`,
+  `EmitSplitKMatMul`). LLM rows (tokens, one per lead) reach every count up to the bound, so their variants stay.
+
 - `DeviceInfo.ConcurrentWorkgroups` (#73, benchmarks §210) is derived from compute units x resident threads / 256
   (`DeviceInfo.ConcurrentWorkgroupsOf`; Vulkan NV / AMD core properties, CUDA SM attributes), 64 / 0 by device type only where the
   driver reports neither; discrete GPUs now have a nonzero hint (RTX PRO 4500: 492). Lowering rules meant for small devices must test a
