@@ -93,7 +93,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   readers from their first row (`AddIntegerQ8CopyOutput`, `Q8Integer`: a byte per code, subgroup sums per block; readers take them through
   `_integerQ8Copies` / `ProducerQ8CopyOf`; `SHARPLIGHT_INTEGER_Q8_COPY=0` off) and skips the f32 codes there. Readers' weight types are
   predicted with `ReaderWeightType` (Q8_0 → Q8_0R before the weight is bound): without it every Q8_0 reader looked like an f16 GEMM and its
-  producer wrote an unread f16 copy. Open: q / k / v output QDQ, attention-output codes, DINOv2 layer scale (#1710). Disable with `disabledGraphPasses: [GraphPasses.QuantizedProducts]`.
+  producer wrote an unread f16 copy. Disable with `disabledGraphPasses: [GraphPasses.QuantizedProducts]`.
+- QDQ q / k / v and layer scale in the int8 GEMM's store (#1710, docs/benchmarks/1710.md): `ProjectionMerge` makes one product of the q / k / v
+  projections, sliced into members that each requantize and add their bias; `FindSlicedProductEpilogues` (`LoweringUnit.SlicedEpilogues` /
+  `SliceHead`) lets CUDA's `gemm_mmq_native` store every member's group into its own output (`MQN_YSPLIT`, `MQN_EPIS`; the member units run only
+  for the batches the GEMM does not serve; `SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0` off). Groups with more than 3 tensors (DINOv2's scales,
+  bias, layer-scale gamma, residual) fold only for int8 MMA products (`MaxNativeMmqEpilogueArgs`); the other launches run them on their own.
+  Open: attention-output codes (#1715).
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
   `Tile` the bias over heads, which `HeadInvariantSource` (Core `AttentionFusion`) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0 on CUDA C++: half blocks of 16 weights, `MV_Q4_HALF`;

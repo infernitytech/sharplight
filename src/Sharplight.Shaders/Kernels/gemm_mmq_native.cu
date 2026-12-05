@@ -65,8 +65,15 @@
 // reads, after arrivals in the parameters): the store writes MQN_EPI1 of output column n of row t into y instead of the product (an
 // elementwise group fused into the GEMM: scales of static int8 products, output quantize / dequantize, bias, activation, residual).
 //
+// MQN_YSPLIT (2 or 3; dense single form, #1710): the product's columns are two or three members, each stored to its own output
+// (dense rows of its width): columns [0, YSPLIT_O1) into y, [YSPLIT_O1, YSPLIT_O2) into y_1, the rest into y_2 (YSPLIT_O1, YSPLIT_O2
+// multiples of 128, so a block's column tile lies in one member), each through MQN_EPIS(member, m, n, t) over the member's own column n
+// (a QDQ encoder's merged q / k / v product, sliced into its members: the product's scales, then each member's output quantize /
+// dequantize and bias). The product is summed exactly as by the single form.
+//
 // Specialization macros: K (a multiple of 256; Q8_0R: 64, see MQN_KTAIL), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
-// MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP; MQN_MOE, MQN_X_DIV, S, MAXTILES, EXPERT_BYTES.
+// MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP; MQN_YSPLIT, YSPLIT_O1, YSPLIT_O2; MQN_MOE, MQN_X_DIV, S,
+// MAXTILES, EXPERT_BYTES.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
 // Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks; IQ4_XS: 136-byte
 // superblocks, so rows are only 8-byte aligned when K % 512 != 0, and it loads 8 bytes at a time; Q4Z_G32 rows are multiples of 160
@@ -94,6 +101,12 @@
 #endif
 #if MQN_MULTI && (MQN_DUAL || MQN_Y8 || MQN_MULTI > 3)
 #error "gemm_mmq_native: MQN_MULTI 2 or 3, without the dual form"
+#endif
+#ifndef MQN_YSPLIT
+#define MQN_YSPLIT 0
+#endif
+#if MQN_YSPLIT && (MQN_DUAL || MQN_Y8 || MQN_Y8_ARG || MQN_MULTI || MQN_MOE || MQN_YSPLIT > 3 || !defined(MQN_EPIS) || YSPLIT_O1 % 128 != 0 || (MQN_YSPLIT > 2 && YSPLIT_O2 % 128 != 0))
+#error "gemm_mmq_native: MQN_YSPLIT 2 or 3 in the dense single form, with MQN_EPIS and member offsets at multiples of 128"
 #endif
 #if MQN_Y8 && (!MQN_DUAL || N % 32 != 0)
 #error "gemm_mmq_native: MQN_Y8 needs the dual form and N % 32 == 0"
@@ -254,6 +267,13 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 typedef unsigned int mq_u32;
 typedef unsigned long long mq_u64;
 
+// A compile-time member index (MQN_YSPLIT's per-member store loops).
+template <unsigned int M>
+struct mq_member
+{
+    static constexpr unsigned int value = M;
+};
+
 #if MQN_MOE
 struct MqnParams
 {
@@ -291,13 +311,19 @@ struct MqnParams
     float* y_2;
 #endif
 #endif
+#if MQN_YSPLIT
+    float* y_1;
+#if MQN_YSPLIT > 2
+    float* y_2;
+#endif
+#endif
 #if MQN_Y8 || MQN_Y8_ARG
     unsigned char* y8;  // the q8_1 rows of y
 #endif
     float* part;        // MQN_SPLIT > 1: the partial slices
     mq_u32* arrivals;   // MQN_SPLIT > 1: one counter per output tile
-#ifdef MQN_EPI1
-    MQN_EPI_FIELDS      // the generated store epilogue's tensors (#1692)
+#if defined(MQN_EPI1) || defined(MQN_EPIS)
+    MQN_EPI_FIELDS      // the generated store epilogue's tensors (#1692, #1710)
 #endif
     mq_u32 T;
 };
@@ -889,12 +915,28 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
 #else
 #if MQN_MOE
     const mq_u32 bc = blockIdx.x, bz = 0, split = 1, ny = N, ycol = 0;
+#elif MQN_YSPLIT
+    // The member of the block's column tile, its first column (of the product), width and output.
+    const mq_u32 bc = blockIdx.y, bz = blockIdx.z, split = MQN_SPLIT;
+#if MQN_YSPLIT > 2
+    const mq_u32 member = bc * MQN_BN >= YSPLIT_O2 ? 2u : bc * MQN_BN >= YSPLIT_O1 ? 1u : 0u;
+    const mq_u32 ycol = member == 2 ? YSPLIT_O2 : member == 1 ? YSPLIT_O1 : 0u;
+    const mq_u32 ny = (member == 2 ? N : member == 1 ? YSPLIT_O2 : YSPLIT_O1) - ycol;
+    float* const yp = member == 2 ? p.y_2 : member == 1 ? p.y_1 : p.y;
+#else
+    const mq_u32 member = bc * MQN_BN >= YSPLIT_O1 ? 1u : 0u;
+    const mq_u32 ycol = member == 1 ? YSPLIT_O1 : 0u;
+    const mq_u32 ny = (member == 1 ? N : YSPLIT_O1) - ycol;
+    float* const yp = member == 1 ? p.y_1 : p.y;
+#endif
 #else
     const mq_u32 bc = blockIdx.y, bz = blockIdx.z, split = MQN_SPLIT, ny = N, ycol = 0;
 #endif
     (void)bz;
     (void)split;
+#if !MQN_YSPLIT
     float* const yp = p.y;
+#endif
     MqnW mw;
 #if MQN_MOE
     mw.w = p.w + (mq_u64)expert * EXPERT_BYTES;
@@ -1903,6 +1945,41 @@ MQN_UNROLL(MQN_KB_UNROLL)
 
 #if MQN_Y8 != 2
     // (MQN_Y8 2: every reader of y takes the q8_1 rows, no f32 rows.)
+#if MQN_YSPLIT
+    // One store loop per member (#1710): the block's member is uniform, so each loop holds only its own member's epilogue.
+    auto mq_store = [&](auto mm) {
+        constexpr mq_u32 member_c = decltype(mm)::value;
+#else
+    {
+#endif
+#if (!MQN_MOE && !MQN_MULTI && defined(MQN_EPI1)) || MQN_YSPLIT
+    // The generated store epilogue (#1692; MQN_YSPLIT: the member's, over its own columns, #1710) over output column n of row t, applied
+    // to every accumulator before the first store: the stores are asm volatile with a memory clobber, so an epilogue load after one
+    // waits for it and the loads of the next outputs could not be in flight together (DINOv2-L's [1024 → 1024] with a residual and three
+    // vectors at 2,056 rows: 36.2 µs interleaved). Rows past the batch use its last row, columns past the width the clamped last column.
+#pragma unroll
+    for (int i = 0; i < MQN_FM; i++)
+    {
+#pragma unroll
+        for (int h = 0; h < 2; h++)
+        {
+            const mq_u32 tr = t0 + MQN_FROW(i) + g + h * 8;
+            const mq_u32 t = tr < rowsT ? tr : rowsT - 1;
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                const mq_u32 n = bc * MQN_BN - ycol + ww * MQN_TN + j * 8 + t4 * 2;
+#if MQN_YSPLIT
+                acc[i][j][h * 2] = MQN_EPIS(member_c, acc[i][j][h * 2], min(n, ny - 1), t);
+                acc[i][j][h * 2 + 1] = MQN_EPIS(member_c, acc[i][j][h * 2 + 1], min(n + 1, ny - 1), t);
+#else
+                acc[i][j][h * 2] = MQN_EPI1(acc[i][j][h * 2], min(n, ny - 1), t);
+                acc[i][j][h * 2 + 1] = MQN_EPI1(acc[i][j][h * 2 + 1], min(n + 1, ny - 1), t);
+#endif
+            }
+        }
+    }
+#endif
 #pragma unroll
     for (int i = 0; i < MQN_FM; i++)
     {
@@ -1917,7 +1994,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #if MQN_MOE
             const mq_u32 item = p.scratch[1 + 3 * MAXTILES + rowOff + t];
             float* yr = yp + (mq_u64)item * Y_STRIDE;
-#elif MQN_MULTI
+#elif MQN_MULTI || MQN_YSPLIT
             float* yr = yp + (mq_u64)t * ny;
 #else
             float* yr = yp + (mq_u64)t * Y_STRIDE;
@@ -1938,12 +2015,6 @@ MQN_UNROLL(MQN_KB_UNROLL)
                 v0 = NM_EPI1(v0, expert, min(n, ny - 1), item / S, item % S);
                 v1 = NM_EPI1(v1, expert, min(n + 1, ny - 1), item / S, item % S);
 #endif
-#if !MQN_MOE && !MQN_MULTI && defined(MQN_EPI1)
-                // The dense form's generated store epilogue over output column n of row t (#1692; columns past N read the clamped last
-                // column and store nothing).
-                v0 = MQN_EPI1(v0, min(n, ny - 1), t);
-                v1 = MQN_EPI1(v1, min(n + 1, ny - 1), t);
-#endif
                 // The pair as one store, or (last odd column, a row that is not 8-byte aligned: odd Y_STRIDE / output offset) as two.
                 const bool pair = n + 1 < ny && ((mq_u64)(yr + n) & 7) == 0;
                 mq_st2(yr + n, v0, v1, live && pair);
@@ -1953,6 +2024,30 @@ MQN_UNROLL(MQN_KB_UNROLL)
             }
         }
     }
+#if MQN_YSPLIT
+    };
+    if (member == 0)
+    {
+        mq_store(mq_member<0>());
+    }
+#if MQN_YSPLIT > 2
+    else if (member == 1)
+    {
+        mq_store(mq_member<1>());
+    }
+    else
+    {
+        mq_store(mq_member<2>());
+    }
+#else
+    else
+    {
+        mq_store(mq_member<1>());
+    }
+#endif
+#else
+    }
+#endif
 #endif
 #ifdef MQN_PROBE_END
     MQN_PROBE_END

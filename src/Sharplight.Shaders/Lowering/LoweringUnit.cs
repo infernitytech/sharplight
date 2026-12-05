@@ -43,6 +43,16 @@ internal sealed class LoweringUnit
     public Node? MatMulHead;
 
     /// <summary>
+    /// On a unit with a <see cref="MatMulHead"/> (#1710): the Slice nodes splitting the group's output along its last axis into two or
+    /// three column ranges, each read only by one plain elementwise group (the member units, which stay in place): a QDQ encoder's merged
+    /// q / k / v projection. The int8 MMA GEMM then stores every member group's output itself; the members run for the other batches.
+    /// </summary>
+    public List<(Node Slice, LoweringUnit Group)>? SlicedEpilogues;
+
+    /// <summary>The unit whose <see cref="SlicedEpilogues"/> lists this member group (#1710).</summary>
+    public LoweringUnit? SliceHead;
+
+    /// <summary>
     /// An Add of a constant row vector (a bias) that is the only consumer of this single-node unit's MatMul: single activation
     /// rows add it in the matvec's store instead of a separate elementwise launch.
     /// </summary>

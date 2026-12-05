@@ -599,6 +599,13 @@ internal static class DiagnosticSwitches
     public static bool NativeMmqEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_EPILOGUE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0</c>: a product whose columns are sliced into the members of a QDQ encoder's merged q / k / v
+    /// projection stores its own group's output, and each member's group (output quantize / dequantize, bias) runs as its own launch,
+    /// instead of the dense int8 MMA GEMM storing every member's group output (#1710).
+    /// </summary>
+    public static bool NativeMmqSlicedEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE");
+
+    /// <summary>
     /// <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>: the row kernel producing the int8 codes of a static quantization (<c>Clip(Round(x / s))</c>, read by
     /// int8 GEMMs) stores them as f32 rows only, and every GEMM reading them quantizes them in a <c>quantize_q8_1</c> launch of its own (#1702).
     /// </summary>
@@ -1120,6 +1127,13 @@ internal static class DiagnosticSwitches
     /// keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
+
+    /// <summary>
+    /// True (default): bidirectional attention on <c>fe</c>'s register softmax whose output only split-f16 GEMMs read (an encoder's o
+    /// projection) writes their block-scaled (or block-split) rows from its epilogue (<c>O_SPLIT</c>, #1712) instead of f32 rows and a
+    /// <c>split_rows</c> launch per layer; <c>SHARPLIGHT_ATTN_SPLIT_OUT=0</c> keeps the f32 output.
+    /// </summary>
+    public static bool AttentionSplitOutput { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_OUT");
 
     /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;

@@ -272,6 +272,12 @@ internal sealed partial class GraphLowerer
                     if (code is not null)
                     {
                         served = b => (condition?.Invoke(b) ?? true) && p.RowCount(b) >= min && p.RowCount(b) <= max;
+                        foreach (var member in code.MemberUnits ?? [])
+                        {
+                            // The column members' groups run for the other batches (#1710).
+                            var s = served;
+                            _halvesServed[member] = _halvesServed.TryGetValue(member, out var earlier) ? b => earlier(b) || s(b) : s;
+                        }
                     }
 
                     return true;
