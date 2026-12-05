@@ -10,7 +10,7 @@ internal enum WeightRepack
     None,
     /// <summary>
     /// Q8_0 rows → [K/32 f16 scales][K int8 quants]: quants become 8-byte aligned so kernels use wide loads.
-    /// Requires K % 128 == 0. Kernels see the type <see cref="ShaderTypes.Q8_0R"/>.
+    /// Requires K % 64 == 0 (quants 4-byte aligned; 8 / 16 at K % 128 / 256). Kernels see the type <see cref="ShaderTypes.Q8_0R"/>.
     /// </summary>
     Q8_0Split,
     /// <summary>

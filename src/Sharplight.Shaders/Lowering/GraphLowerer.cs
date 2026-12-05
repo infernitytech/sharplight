@@ -620,13 +620,20 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// K divisor from which Q8_0 weights take <see cref="WeightRepack.Q8_0Split"/>: 64 keeps the row bytes (17 K / 16) and the scale part
+    /// (K / 16) multiples of 4, so the quants are 4-byte aligned (8 / 16 from K % 128 / 256; the kernels read them by <c>Q8R_ALIGN</c>).
+    /// So gpt-oss's q8_0 LM head [2880 → 201088] reaches the int8 GEMMs (#1449; at K % 128 only it stayed in the 34-byte blocks).
+    /// </summary>
+    private const long Q8_0SplitMinK = 64;
+
+    /// <summary>
     /// Sets the device-friendly layout of weight buffer <paramref name="wb"/> of <paramref name="v"/> where one applies (aligned quants for wide
     /// loads; the same byte size except <see cref="WeightRepack.Nvfp4GsPlanar"/>, see <see cref="WeightRepacker.RepackedBytes"/>).
     /// </summary>
     private void ChooseRepack(Value v, BufferDecl wb)
     {
         var w = wb.Weight ?? v.Weight!;
-        if (!DiagnosticSwitches.NoWeightRepack && w.Type == DataType.Q8_0 && w.Shape.Rank >= 1 && !w.Shape[-1].IsSymbolic && w.Shape[-1].Fixed % 128 == 0)
+        if (!DiagnosticSwitches.NoWeightRepack && w.Type == DataType.Q8_0 && w.Shape.Rank >= 1 && !w.Shape[-1].IsSymbolic && w.Shape[-1].Fixed % Q8_0SplitMinK == 0)
         {
             wb.Repack = WeightRepack.Q8_0Split;
             wb.RepackRowElements = w.Shape[-1].Fixed;

@@ -1,0 +1,1555 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      2      2      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      8      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      9      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      9      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     10      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     10      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      9      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      5      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     10      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     10      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     10      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     10      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      9      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      6      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      5      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      8      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      9      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      9      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     10      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     10      0      -      -      -      -    VLLM::EngineCor
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     23     11      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      9      4      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      -      -      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      -      -      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     12      2      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      3      2      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      3      1      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      8      2      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      8      2      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     19      7      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     20      7      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     11      4      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      7      2      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      5      2      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      2      1      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      0      0      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C      -      -      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     83     77      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     96     86      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     95     84      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     95     81      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     90      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     94      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     49     45      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     96     84      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     89      -      -      -      -    VLLM::EngineCor
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     83      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     90      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     90      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     68     66      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0    2783139     C     77     65      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     95     84      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     96     88      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     91      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     84      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     63     59      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     95     75      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     59      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     85      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     60      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     94      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     65      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     95     92      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     72     69      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     94     59      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     73      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     72      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99    100      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     97     57      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     84      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     61     59      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     87     67      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     95     57      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     90      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     98     65      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     91      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     69      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     99     84      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     76     76      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     82     81      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0    2783139     C     93     94      -      -      -      -    VLLM::EngineCor
+    0     515924   C+G      -      -      -      0      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
+    0     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    0     516005     G      -      -      -      -      -      -    plasma-keyboard
+    0     516020     G      -      -      -      -      -      -    Xwayland       
+    0     516076     G      -      -      -      -      -      -    plasmashell    
+    0     516396     G      -      -      -      -      -      -    xwaylandvideobr
+    0     517162   C+G      -      -      -      -      -      -    renderD128 --cr
+    0     522389     G      -      -      -      -      -      -    plasma-discover
+    0     531585     G      -      -      -      -      -      -    kscreenlocker_g
