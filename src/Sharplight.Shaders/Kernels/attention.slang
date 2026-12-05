@@ -1178,13 +1178,22 @@ groupshared half faPl[FA_BR * FA_PS];
 #define FA_P_SCALE 4096.0
 // Power-of-two scales (split_scale_outside) of each query row, each key row of the K tile and the V tile as a whole whose largest
 // magnitude is outside [2^-6, 2^15), applied before the f16 split so neither part over- or underflows (as fe's). One array of f32 bits (separate groupshared scalars here gave wrong
-// results): FA_BR query row scales, FA_BC key row maxima, FA_BC inverse key row scales, the V tile's maximum and inverse scale.
-groupshared uint faScales[FA_BR + 2 * FA_BC + 2];
+// results): FA_BR query row scales, FA_BC key row maxima, FA_BC inverse key row scales, the V tile's maximum and inverse scale, and
+// (FA_TM) the largest V magnitude of the block so far.
+groupshared uint faScales[FA_BR + 2 * FA_BC + 3];
 #define FA_QSCALE (0)
 #define FA_KMAX (FA_BR)
 #define FA_KINV (FA_BR + FA_BC)
 #define FA_VMAX (FA_BR + 2 * FA_BC)
 #define FA_VINV (FA_BR + 2 * FA_BC + 1)
+#define FA_VSEEN (FA_BR + 2 * FA_BC + 2)
+// FA_TM folds the V tile's scale into the carried accumulators (see FA_TM), so there the scale comes from the largest V magnitude of
+// the block's tiles so far (FA_VSEEN, never cleared) instead of the tile's own, capped at 2^100: the carried values times the scale
+// then stay below (keys so far) · 2^15 · FA_P_SCALE. A tile's own scale overflowed them (#1582): an all-zero V tile (keys between
+// packed spans, unwritten state rows) has the scale 2^126, and 2^126 · FA_P_SCALE is inf — inf outputs for rows that had seen keys,
+// NaN (0 · inf) for rows that had not. A tile far smaller than an earlier one keeps that tile's scale (its lo parts lose bits to
+// f16's subnormals, as values far below their tile's largest do).
+#define FA_TM_VSCALE_MAX 1.2676506e30   // 2^100
 #endif
 
 #if FA_TM
@@ -1353,10 +1362,18 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
     if (values)
     {
         vmax = WaveActiveMax(vmax);
+#if FA_TM
+        if (WaveIsFirstLane()) InterlockedMax(faScales[FA_VSEEN], asuint(vmax));
+#else
         if (WaveIsFirstLane()) InterlockedMax(faScales[FA_VMAX], asuint(vmax));
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
+#if FA_TM
+    float vScale = min(split_scale_outside(asfloat(faScales[FA_VSEEN])), FA_TM_VSCALE_MAX);
+#else
     float vScale = split_scale_outside(asfloat(faScales[FA_VMAX]));
+#endif
     if (values && tid == 0) faScales[FA_VINV] = asuint(1.0 / vScale);
     // Each operand's maxima were last read before the barrier ahead of this load.
     if (values) { for (uint r = tid; r < FA_BC; r += FA_T) faScales[FA_KMAX + r] = 0; }
@@ -1445,6 +1462,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     }
     for (uint r = tid; r < FA_BC; r += FA_T) faScales[FA_KMAX + r] = 0;
     if (tid == 0) faScales[FA_VMAX] = 0;
+    if (tid == 0) faScales[FA_VSEEN] = 0;
     GroupMemoryBarrierWithGroupSync();
 #endif
     for (uint i = tid; i < FA_BR * FA_DP; i += FA_T)

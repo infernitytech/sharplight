@@ -247,8 +247,9 @@ internal static class MiniCpmoToken2WavFlowGraph
             b.CacheWrite(io.Values, b.Gather(v, io.Rows[batch]), writes[batch]);
         }
 
-        // One attention per evaluation over its region (one op over both batches: Metal's encoder flash kernel gave NaN rows where a block of 64
-        // queries held rows of both evaluations, #1575).
+        // One attention per evaluation over its region: one op over both batches would give the 64-query block holding rows of both
+        // evaluations the union of both regions as its key range (about three times each region's keys). (#1575 split them for Metal's NaN
+        // rows there, fixed by #1582.)
         var scale = Attributes.From(("scale", 1f / MathF.Sqrt(HeadDim)), ("causal", false));
         var attention = b.Concat(0,
             b.Emit1("Attention", [b.Gather(q, io.Rows[0]), io.Keys, io.Values, io.Spans[0]], scale, p + "attn"),
