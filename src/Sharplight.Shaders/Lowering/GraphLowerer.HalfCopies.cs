@@ -829,7 +829,7 @@ internal sealed partial class GraphLowerer
     private void EmitRangeFixup(string label, Node[] nodes, TensorRef y, TensorRef half, TensorRef flags, long k, Func<Bindings, long> rows, KernelArg rowArg,
         Func<Bindings, bool> when, bool fromHalf)
     {
-        var macros = Macros(("K", k), ("Y_RS", _rangeScales[half] + "ull"));
+        var macros = AlignConversion(Macros(("K", k), ("Y_RS", _rangeScales[half] + "ull")), y, k, half, k);
         if (fromHalf)
         {
             macros["FIXUP_FROM_HALF"] = "1";

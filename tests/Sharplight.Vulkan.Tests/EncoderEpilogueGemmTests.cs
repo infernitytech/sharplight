@@ -33,10 +33,50 @@ public sealed class EncoderEpilogueGemmTests
         var got = Diff.RunVulkan(graph, steps);
         var want = Diff.RunCpu(graph, steps);
 
-        double scale = want[0].Max(v => Math.Abs((double)v));
-        for (int i = 0; i < want[0].Length; i++)
+        AssertClose(got[0], want[0], "");
+    }
+
+    /// <summary>
+    /// #1717: the same block with a dynamic batch ([N, T, K], symbolic N): the leading axis becomes the symbolic row count T·N, and one
+    /// compile serves each batch on the launches its rows select (gemm_cm2 + the groups' launches at 100 / 197 rows, the hand-written
+    /// GEMM with the groups in its store from 1,024 rows on CUDA).
+    /// </summary>
+    [Theory]
+    [InlineData(197)]
+    [InlineData(100)]
+    public void DynamicBatchMlpBlockMatchesCpu(int tokens)
+    {
+        Gpu.Require();
+        const int Hidden = 256;
+        const int Inner = 1024;
+        const int MaxBatch = 16;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", Dim.Sym("T"), tokens, Hidden);
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11, 0.5f), Inner), b.MatMul(x, tg.RandW("w1", DataType.F16, 0.06f, Inner, Hidden)));
+        var gelu = b.Unary("Gelu", up);
+        var down = b.Add(tg.Const("b2", Rnd.F(Hidden, 12, 0.5f), Hidden), b.MatMul(gelu, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner)));
+        b.Output("y", b.Add(down, x));
+        var graph = b.Build();
+        int[] batches = [1, 8, MaxBatch, 3];
+        var steps = batches.Select((n, i) => new Step(n, 0, (x, Rnd.F((long)n * tokens * Hidden, 5 + i)))).ToList();
+
+        var got = Diff.RunVulkan(graph, steps, maxTokens: MaxBatch);
+        var want = Diff.RunCpu(graph, steps, maxTokens: MaxBatch);
+
+        for (int s = 0; s < steps.Count; s++)
         {
-            Assert.True(Math.Abs(got[0][i] - want[0][i]) <= 0.01 * scale, $"[{i}] {got[0][i]} vs {want[0][i]} (largest output {scale})");
+            AssertClose(got[s], want[s], $"batch {batches[s]}: ");
+        }
+    }
+
+    private static void AssertClose(float[] got, float[] want, string what)
+    {
+        Assert.Equal(want.Length, got.Length);
+        double scale = want.Max(v => Math.Abs((double)v));
+        for (int i = 0; i < want.Length; i++)
+        {
+            Assert.True(Math.Abs(got[i] - want[i]) <= 0.01 * scale, $"{what}[{i}] {got[i]} vs {want[i]} (largest output {scale})");
         }
     }
 }

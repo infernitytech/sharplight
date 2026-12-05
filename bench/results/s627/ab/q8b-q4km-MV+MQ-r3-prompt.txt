@@ -1,0 +1,38 @@
+toggle: SHARPLIGHT_ALIGNED_LOADS=MV,MQ
+device: vulkan:1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 151936, device sampling: True, KV paged 256 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+512: 72.0 ms; recorded True replayed True record 5.7 submit 0.0 wait 60.3 gpu 60.7
+[run 2] 0+512: 60.9 ms; recorded False replayed True record 0.0 submit 0.1 wait 60.7 gpu 60.6
+[run 3] 0+512: 60.8 ms; recorded False replayed True record 0.0 submit 0.1 wait 60.7 gpu 60.6
+[run 4] 0+512: 60.7 ms; recorded False replayed True record 0.0 submit 0.0 wait 60.7 gpu 60.6
+| 0 | 512 (1) | 72.0 | 691 / 510 | 60.73 / 60.99, 60.63; mean 60.98 ± 0.08 |  |
+--- profile mixed 0+512 (greedy)
+GPU time 627.49 ms
+   228.063 ms  36.3%    360x  min    631.8 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] gemm2 gemm_cm2 T=512,1,1,0
+   120.062 ms  19.1%    720x  min    164.9 us  matmul [4096→4096] q4_k gemm_cm2 T=512,1,1,0
+   111.790 ms  17.8%    180x  min    617.5 us  matmul [12288→4096] q6_k gemm_cm2 T=512,1,1,0
+    89.889 ms  14.3%    180x  min    494.6 us  matmul [12288→4096] q4_k gemm_cm2 T=512,1,1,0
+    20.070 ms   3.2%    540x  min     35.8 us  matmul [4096→1024] q4_k split-k gemm_cm2 T=512,1,1,0
+    14.181 ms   2.3%    360x  min     38.9 us  attention fe T=512,1,1,0
+    11.189 ms   1.8%    720x  min     13.3 us  fused[Add]+RmsNorm main T=512,1,1,0
+     7.132 ms   1.1%    180x  min     36.9 us  matmul [4096→1024] q6_k split-k gemm_cm2 T=512,1,1,0
+     5.552 ms   0.9%     10x  min    555.0 us  matmul [4096→151936] q6_k int-dot mmvq T=512,1,1,0
+     4.771 ms   0.8%    360x  min     12.3 us  rope+norm rope_row T=512,1,1,0
+     4.093 ms   0.7%    720x  min      4.5 us  matmul split-k reduce splitk_reduce T=512,1,1,0
+     2.962 ms   0.5%    360x  min      7.2 us  matmul [4096→4096] q4_k x→ranged f16 to_f16_ranged T=512,1,1,0
+     1.957 ms   0.3%    360x  min      5.1 us  rope+norm+cache_write rope_row T=512,1,1,0
+     1.593 ms   0.3%    360x  min      3.1 us  cache_write cache_write T=512,1,1,0
+     1.571 ms   0.3%    360x  min      3.1 us  matmul [4096→4096] q4_k f16 range f16_range_unscale T=512,1,1,0
+     0.716 ms   0.1%    360x  min      1.0 us  matmul2 [4096→12288]x2 q4_k fused[Silu,Mul] f16 range f16_range_fixup T=512,1,1,0
+     0.671 ms   0.1%    180x  min      3.1 us  matmul [12288→4096] q4_k f16 range f16_range_unscale T=512,1,1,0
+     0.664 ms   0.1%    180x  min      3.1 us  matmul [12288→4096] q6_k f16 range f16_range_unscale T=512,1,1,0
+     0.247 ms   0.0%     20x  min      2.0 us  gather gather T=512,1,1,0
+     0.219 ms   0.0%     10x  min     21.5 us  sample sample T=512,1,1,0
+     0.075 ms   0.0%     10x  min      7.2 us  RmsNorm main T=512,1,1,0
+     0.019 ms   0.0%     10x  min      1.0 us  matmul [4096→151936] q6_k x→q8 quantize_q8_1 T=512,1,1,0
+

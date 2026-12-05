@@ -1,0 +1,94 @@
+toggle: SHARPLIGHT_ALIGNED_LOADS=MV,MQ,CH
+device: vulkan:1 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 100352, device sampling: True, KV paged 1024 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 10.7 | 646 / 561 | 2.84 / 2.87, 2.78; mean 2.87 ± 0.02 |
+--- profile batch 1 (greedy)
+GPU time 66.36 ms
+    10.813 ms  16.3%    800x  min     12.3 us  matmul-id2 [64x1536→512]x2 q8_0r fused[Silu,Mul] int-dot moe_mmvq T=1,1,1,0
+    10.030 ms  15.1%    720x  min     12.3 us  matmul [1536→6448] q8_0r int-dot mmvq T=1,1,1,0
+     6.405 ms   9.7%    800x  min      7.2 us  matmul-id-sum [64x512→1536] q8_0r fused[Mul]+slot-sum int-dot moe_mmvq T=1,1,1,0
+     5.506 ms   8.3%    720x  min      6.1 us  matmul [3072→1536] q8_0r int-dot mmvq T=1,1,1,0
+     5.338 ms   8.0%    800x  min      6.1 us  matmul2 [1536→1024]x2 q8_0r fused[Silu,Mul] int-dot mmvq T=1,1,1,0
+     3.508 ms   5.3%     20x  min    175.1 us  matmul [1536→100352] q8_0r fused[Scale] int-dot mmvq T=1,1,1,0
+     3.430 ms   5.2%    720x  min      4.1 us  ssm_scan ssm_scan T=1,1,1,0
+     3.027 ms   4.6%    800x  min      3.1 us  matmul [1024→1536] q8_0r int-dot mmvq T=1,1,1,0
+     2.045 ms   3.1%    800x  min      2.0 us  fused[Add,Scale,Add]+RmsNorm main T=1,1,1,0
+     2.014 ms   3.0%    800x  min      2.0 us  matmul [1536→64] f32 matvec_sk T=1,1,1,0
+     1.936 ms   2.9%    800x  min      2.0 us  fused[Scale,Add]+RmsNorm main T=1,1,1,0
+     1.920 ms   2.9%    720x  min      2.0 us  fused[Mul] main T=1,1,1,0
+     1.678 ms   2.5%    720x  min      2.0 us  conv1d conv1d T=1,1,1,0
+     1.425 ms   2.1%    800x  min      1.0 us  matmul-id-sum [64x512→1536] q8_0r fused[Mul]+slot-sum x→q8 quantize_q8_1 T=1,1,1,0
+     1.396 ms   2.1%    720x  min      1.0 us  RmsNorm main T=1,1,1,0
+     1.142 ms   1.7%    720x  min      1.0 us  fused[Silu,Mul] main T=1,1,1,0
+     0.537 ms   0.8%     80x  min      6.1 us  matmul [1536→1536+512+512] q8_0r int-dot mmvq_multi T=1,1,1,0
+     0.537 ms   0.8%     80x  min      6.1 us  attention decode T=1,1,1,0
+     0.390 ms   0.6%     80x  min      4.1 us  matmul [1536→1536] q8_0r int-dot mmvq T=1,1,1,0
+     0.364 ms   0.5%     20x  min     17.4 us  sample sample T=1,1,1,0
+     0.329 ms   0.5%    160x  min      1.0 us  cache_write cache_write T=1,1,1,0
+     0.219 ms   0.3%     80x  min      2.0 us  attention combine decode_combine T=1,1,1,0
+     0.145 ms   0.2%     80x  min      1.0 us  matmul [1536→1536] q8_0r x→q8 quantize_q8_1 T=1,1,1,0
+     0.082 ms   0.1%     40x  min      1.5 us  gather gather T=1,1,1,0
+     0.056 ms   0.1%     20x  min      2.0 us  router topk_1816 topk_softmax T=1,1,1,0
+     0.055 ms   0.1%     20x  min      2.0 us  router topk_28 topk_softmax T=1,1,1,0
+     0.055 ms   0.1%     20x  min      2.0 us  router topk_355 topk_softmax T=1,1,1,0
+     0.055 ms   0.1%     20x  min      2.0 us  router topk_595 topk_softmax T=1,1,1,0
+     0.055 ms   0.1%     20x  min      2.0 us  router topk_1114 topk_softmax T=1,1,1,0
+     0.054 ms   0.1%     20x  min      2.0 us  router topk_307 topk_softmax T=1,1,1,0
+     0.054 ms   0.1%     20x  min      2.0 us  router topk_499 topk_softmax T=1,1,1,0
+     0.054 ms   0.1%     20x  min      2.0 us  router topk_1537 topk_softmax T=1,1,1,0
+     0.053 ms   0.1%     20x  min      2.0 us  fused[Scale]+RmsNorm main T=1,1,1,0
+     0.053 ms   0.1%     20x  min      2.0 us  router topk_547 topk_softmax T=1,1,1,0
+     0.053 ms   0.1%     20x  min      2.0 us  router topk_124 topk_softmax T=1,1,1,0
+     0.052 ms   0.1%     20x  min      2.0 us  router topk_922 topk_softmax T=1,1,1,0
+     0.052 ms   0.1%     20x  min      2.0 us  router topk_1297 topk_softmax T=1,1,1,0
+     0.052 ms   0.1%     20x  min      2.0 us  router topk_1345 topk_softmax T=1,1,1,0
+     0.052 ms   0.1%     20x  min      2.0 us  router topk_1864 topk_softmax T=1,1,1,0
+     0.052 ms   0.1%     20x  min      2.0 us  router topk_691 topk_softmax T=1,1,1,0
+
+| 16 | 16.4 | 1103 / 766 | 7.87 / 8.00, 7.75; mean 7.99 ± 0.08 |
+--- profile batch 16 (greedy)
+GPU time 188.63 ms
+    49.553 ms  26.3%    800x  min     28.7 us  matmul-id [64x1536→512] q8_0rx2 fused skinny gemm_sk T=16,16,16,0
+    26.466 ms  14.0%    800x  min     14.3 us  matmul-id [64x512→1536] q8_0r skinny +epilogue gemm_sk T=16,16,16,0
+    25.416 ms  13.5%    720x  min     29.7 us  ssm_scan ssm_scan T=16,16,16,0
+    14.663 ms   7.8%   1600x  min      8.2 us  matmul [1536→1024] q8_0r split-k gemm_cm2 T=16,16,16,0
+    13.034 ms   6.9%    720x  min     14.3 us  matmul [1536→6448] q8_0r skinny gemm_sk T=16,16,16,0
+     8.525 ms   4.5%    720x  min     10.2 us  matmul [3072→1536] q8_0r split-k gemm_cm2 T=16,16,16,0
+     7.740 ms   4.1%   4240x  min      1.0 us  matmul split-k reduce splitk_reduce T=16,16,16,0
+     5.690 ms   3.0%    800x  min      6.1 us  matmul [1024→1536] q8_0r split-k gemm_cm2 T=16,16,16,0
+     4.469 ms   2.4%    800x  min      5.1 us  matmul [1536→64] f32 split-k gemm T=16,16,16,0
+     4.338 ms   2.3%   1600x  min      2.0 us  moe-gather x→ranged f16 moe_gather_x16 T=16,16,16,0
+     3.853 ms   2.0%     20x  min    191.5 us  matmul [1536→100352] q8_0r skinny gemm_sk T=16,16,16,0
+     2.536 ms   1.3%   1520x  min      1.0 us  fused[Silu,Mul] main T=16,16,16,0
+     2.402 ms   1.3%    720x  min      2.0 us  conv1d conv1d T=16,16,16,0
+     2.141 ms   1.1%    800x  min      2.0 us  fused[Add,Scale,Add]+RmsNorm main T=16,16,16,0
+     1.812 ms   1.0%    800x  min      2.0 us  moe-route [64 experts] moe_route T=16,16,16,0
+     1.707 ms   0.9%    160x  min      9.2 us  matmul [1536→1536] q8_0r split-k gemm_cm2 T=16,16,16,0
+     1.657 ms   0.9%    720x  min      2.0 us  matmul [3072→1536] q8_0r x→ranged f16 to_f16_ranged T=16,16,16,0
+     1.638 ms   0.9%    800x  min      1.0 us  fused[Scale,Add]+RmsNorm main T=16,16,16,0
+     1.604 ms   0.9%    720x  min      2.0 us  fused[Mul] main T=16,16,16,0
+     1.540 ms   0.8%    800x  min      1.0 us  matmul [1024→1536] q8_0r x→ranged f16 to_f16_ranged T=16,16,16,0
+     1.471 ms   0.8%    160x  min      8.2 us  matmul [1536→512] q8_0r split-k gemm_cm2 T=16,16,16,0
+     1.446 ms   0.8%    720x  min      1.0 us  RmsNorm main T=16,16,16,0
+     1.371 ms   0.7%     80x  min     14.3 us  attention decode T=16,16,16,0
+     0.358 ms   0.2%    160x  min      1.0 us  cache_write cache_write T=16,16,16,0
+     0.291 ms   0.2%     20x  min     14.3 us  sample sample T=16,16,16,0
+     0.236 ms   0.1%     80x  min      2.0 us  attention combine decode_combine T=16,16,16,0
+     0.177 ms   0.1%     80x  min      1.0 us  matmul [1536→1536] q8_0r x→ranged f16 to_f16_ranged T=16,16,16,0
+     0.143 ms   0.1%     20x  min      7.2 us  fused[Scale] main T=16,16,16,0
+     0.098 ms   0.1%     40x  min      1.7 us  gather gather T=16,16,16,0
+     0.058 ms   0.0%     20x  min      2.0 us  router topk_307 topk_softmax T=16,16,16,0
+     0.057 ms   0.0%     20x  min      2.0 us  router topk_1201 topk_softmax T=16,16,16,0
+     0.057 ms   0.0%     20x  min      2.0 us  router topk_28 topk_softmax T=16,16,16,0
+     0.057 ms   0.0%     20x  min      2.0 us  router topk_499 topk_softmax T=16,16,16,0
+     0.057 ms   0.0%     20x  min      2.0 us  router topk_778 topk_softmax T=16,16,16,0
+     0.056 ms   0.0%     20x  min      2.0 us  router topk_124 topk_softmax T=16,16,16,0
+     0.056 ms   0.0%     20x  min      2.0 us  router topk_220 topk_softmax T=16,16,16,0
+     0.056 ms   0.0%     20x  min      2.0 us  router topk_643 topk_softmax T=16,16,16,0
+     0.056 ms   0.0%     20x  min      2.0 us  router topk_874 topk_softmax T=16,16,16,0
+     0.056 ms   0.0%     20x  min      2.0 us  router topk_1297 topk_softmax T=16,16,16,0
+     0.056 ms   0.0%     20x  min      2.0 us  router topk_1585 topk_softmax T=16,16,16,0
+

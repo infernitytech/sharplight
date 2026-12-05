@@ -57,4 +57,112 @@ public sealed class NativeEpilogueGemmCodeTests
             Assert.NotEmpty(variant.Kernel.Code);
         }
     }
+
+    /// <summary>
+    /// #1706: the choice per shape between the hand-written GEMM with the group in its store and gemm_cm2 + the group's launch. Without
+    /// tensor copies (sm_89, 128 SMs) at 6,304 rows (ViT-B/16 batch 32) the bias + residual products ([3072→768], [768→768]) fill their
+    /// waves badly and their group is cheap, so they leave the hand-written GEMM, while the 4x wider bias + GELU product keeps it; at 1,576
+    /// rows (batch 8) the long-K [3072→768] keeps it (stream-K), the one-wave [768→768] takes gemm_cm2's K split (measured a tie). With tensor
+    /// copies (sm_120) the choice does not apply.
+    /// </summary>
+    [Theory]
+    [InlineData(89, 32, false, false)]
+    [InlineData(89, 8, true, false)]
+    [InlineData(120, 32, true, true)]
+    public void ResidualProductsTakeGemmCm2WhereTheirWavesFillBadly(int computeCapability, int batch, bool downNative, bool outNative)
+    {
+        Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.NativeGemmEpilogue && Sharplight.Shaders.DiagnosticSwitches.FlattenStaticMatMulRows
+            && Sharplight.Shaders.DiagnosticSwitches.HalfWeightEpilogues && !Sharplight.Shaders.DiagnosticSwitches.NoMatMulEpilogue
+            && Sharplight.Shaders.DiagnosticSwitches.NativeEpilogueChoice && Sharplight.Shaders.DiagnosticSwitches.NativeF16WaveCost
+            && Sharplight.Shaders.DiagnosticSwitches.NativeF16Config is null, "a #1691 / #1706 switch is set");
+        const int Hidden = 768;
+        const int Inner = 3072;
+        const int Tokens = 197;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", batch, Tokens, Hidden);
+        var o = b.Add(b.Add(tg.Const("bo", Rnd.F(Hidden, 13), Hidden), b.MatMul(x, tg.RandW("wo", DataType.F16, 0.03f, Hidden, Hidden))), x);
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11), Inner), b.MatMul(o, tg.RandW("w1", DataType.F16, 0.03f, Inner, Hidden)));
+        var h = b.Unary("Gelu", up);
+        var y = b.Add(b.Add(tg.Const("b2", Rnd.F(Hidden, 12), Hidden), b.MatMul(h, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner))), o);
+        b.Output("y", y);
+        var graph = b.Build();
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [y], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(new NvrtcTranslator(computeCapability)), new LoweringOptions
+        {
+            Target = ShaderTarget.Ptx,
+            Features = DeviceFeatures.Effective(CudaDeviceProperties.FeaturesFor(computeCapability)),
+            MaxSharedMemory = 101376,
+            ComputeUnits = computeCapability == 89 ? 128 : 188,
+            Compile = new CompileOptions { MaxTokens = 8192, MatrixPrecision = MatrixPrecision.Fast },
+        });
+
+        var names = program.Launches.Select(l => l.Name).ToList();
+        string all = string.Join("; ", names);
+        bool Native(string shape, string group) => names.Any(n => n.Contains(shape, StringComparison.Ordinal) && n.Contains($"native fused[{group}]", StringComparison.Ordinal));
+        Assert.True(Native($"[{Hidden}→{Inner}]", "Add,Gelu"), all);
+        Assert.Equal(downNative, Native($"[{Inner}→{Hidden}]", "Add,Add"));
+        Assert.Equal(outNative, Native($"[{Hidden}→{Hidden}]", "Add,Add"));
+    }
+
+    /// <summary>
+    /// #1717: a dynamic batch ([N, 197, 768], symbolic N up to 32) flattens to the symbolic row count 197·N, and #1706's choice is made per
+    /// binding: on sm_89 at N = 32 (6,304 rows) the bias + residual products run gemm_cm2 (their launch condition holds, the hand-written
+    /// GEMM's does not), at N = 8 the long-K [3072→768] keeps the hand-written GEMM and the [768→768] takes gemm_cm2, and at N = 1 (197 rows,
+    /// below 1,024) every product runs gemm_cm2; the bias + GELU product keeps the hand-written GEMM from N = 8. With tensor copies (sm_120)
+    /// every product takes the hand-written GEMM from N = 8.
+    /// </summary>
+    [Theory]
+    [InlineData(89, 32, true, false, false)]
+    [InlineData(89, 8, true, true, false)]
+    [InlineData(89, 1, false, false, false)]
+    [InlineData(120, 32, true, true, true)]
+    [InlineData(120, 8, true, true, true)]
+    [InlineData(120, 1, false, false, false)]
+    public void DynamicBatchChoosesPerBinding(int computeCapability, int batch, bool upNative, bool downNative, bool outNative)
+    {
+        Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.NativeGemmEpilogue && Sharplight.Shaders.DiagnosticSwitches.FlattenStaticMatMulRows
+            && Sharplight.Shaders.DiagnosticSwitches.FlattenSymbolicMatMulRows
+            && Sharplight.Shaders.DiagnosticSwitches.HalfWeightEpilogues && !Sharplight.Shaders.DiagnosticSwitches.NoMatMulEpilogue
+            && Sharplight.Shaders.DiagnosticSwitches.NativeEpilogueChoice && Sharplight.Shaders.DiagnosticSwitches.NativeF16WaveCost
+            && Sharplight.Shaders.DiagnosticSwitches.NativeF16Config is null, "a #1691 / #1706 / #1717 switch is set");
+        const int Hidden = 768;
+        const int Inner = 3072;
+        const int Tokens = 197;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", Dim.Sym("N"), Tokens, Hidden);
+        var o = b.Add(b.Add(tg.Const("bo", Rnd.F(Hidden, 13), Hidden), b.MatMul(x, tg.RandW("wo", DataType.F16, 0.03f, Hidden, Hidden))), x);
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11), Inner), b.MatMul(o, tg.RandW("w1", DataType.F16, 0.03f, Inner, Hidden)));
+        var h = b.Unary("Gelu", up);
+        var y = b.Add(b.Add(tg.Const("b2", Rnd.F(Hidden, 12), Hidden), b.MatMul(h, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner))), o);
+        b.Output("y", y);
+        var graph = b.Build();
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [y], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(new NvrtcTranslator(computeCapability)), new LoweringOptions
+        {
+            Target = ShaderTarget.Ptx,
+            Features = DeviceFeatures.Effective(CudaDeviceProperties.FeaturesFor(computeCapability)),
+            MaxSharedMemory = 101376,
+            ComputeUnits = computeCapability == 89 ? 128 : 188,
+            Compile = new CompileOptions { MaxTokens = 8192, MatrixPrecision = MatrixPrecision.Fast, SymbolBounds = new Dictionary<string, long> { ["N"] = 32 } },
+        });
+
+        var bindings = new Bindings(new Dictionary<string, long> { ["N"] = batch });
+        var running = program.Launches.Where(l => l.Variants.Any(v => v.When(bindings))).Select(l => l.Name).ToList();
+        string all = string.Join("; ", running);
+        // The products' launches (not their activations' f16 copy): the hand-written GEMM ("native fused[...]", its stream-K form), else gemm_cm2
+        // ("... f16", "... f16 split-k").
+        bool Runs(string shape, bool native) => running.Any(n => n.Contains(shape, StringComparison.Ordinal) && !n.Contains("x→ranged", StringComparison.Ordinal)
+            && (native ? n.Contains(" native fused", StringComparison.Ordinal) : n.EndsWith(" f16", StringComparison.Ordinal) || n.EndsWith(" split-k", StringComparison.Ordinal)));
+        // The symbolic row count reaches the products: the hand-written GEMM serves some binding of each.
+        Assert.Contains(program.Launches, l => l.Name.Contains($"[{Inner}→{Hidden}]", StringComparison.Ordinal) && l.Name.Contains("native fused[Add,Add]", StringComparison.Ordinal));
+        foreach (var (shape, native) in new[] { ($"[{Hidden}→{Inner}]", upNative), ($"[{Inner}→{Hidden}]", downNative), ($"[{Hidden}→{Hidden}]", outNative) })
+        {
+            Assert.True(Runs(shape, native), $"{shape} native={native}: {all}");
+            Assert.False(Runs(shape, !native), $"{shape} native={!native} also runs: {all}");
+        }
+    }
 }

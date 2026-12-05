@@ -37,10 +37,27 @@ internal sealed class LoweringUnit
     public Node? ConvHead;
 
     /// <summary>
+    /// With <see cref="ConvHead"/> an int8 convolution: the group's second materialized value, the codes only int8 convolutions read
+    /// besides the group (a residual block's quantized output, whose dequantized value the group also stores), written only in their int8
+    /// channels-last form by the convolution's store (#1722).
+    /// </summary>
+    public Value? ConvCodes;
+
+    /// <summary>
     /// A weight matmul whose output only feeds this group: the split-f16 GEMM applies the group in its store (bias, activation,
     /// per-column scale, residual), other kernels run the matmul and the group as separate launches.
     /// </summary>
     public Node? MatMulHead;
+
+    /// <summary>
+    /// On a unit with a <see cref="MatMulHead"/> (#1710): the Slice nodes splitting the group's output along its last axis into two or
+    /// three column ranges, each read only by one plain elementwise group (the member units, which stay in place): a QDQ encoder's merged
+    /// q / k / v projection. The int8 MMA GEMM then stores every member group's output itself; the members run for the other batches.
+    /// </summary>
+    public List<(Node Slice, LoweringUnit Group)>? SlicedEpilogues;
+
+    /// <summary>The unit whose <see cref="SlicedEpilogues"/> lists this member group (#1710).</summary>
+    public LoweringUnit? SliceHead;
 
     /// <summary>
     /// An Add of a constant row vector (a bias) that is the only consumer of this single-node unit's MatMul: single activation

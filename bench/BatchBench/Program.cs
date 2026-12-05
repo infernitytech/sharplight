@@ -1,6 +1,6 @@
 // BatchBench <model> [--slots 64] [--ctx 512] [--depth 256] [--sizes 1,2,4,8,16,32,64] [--reps 30] [--profile B[,B...]] [--profile-mode logits|greedy|sampled]
 //            [--modes logits,download,greedy,sampled,no-logits] [--profile-top 40] [--batch 512] [--mixed D+P[x N],...] [--text] [--feedback]
-//            [--warmup 5] [--refill] [--dump-steps <file>] [--log] [--exact-q8 0|1] [--kv-tokens N] [--window-slots N] [--cpu-fallback]
+//            [--warmup 5] [--warmup-ms 1000] [--idle-ms N] [--refill] [--dump-steps <file>] [--log] [--exact-q8 0|1] [--kv-tokens N] [--window-slots N] [--cpu-fallback]
 //            [--engine N [--gen 256] [--serial] [--engine-top-p P] [--engine-out <file>] [--engine-profile]]
 // <model> is a GGUF, a .slm package or a Hugging Face safetensors directory.
 // Prefills every slot with --depth random tokens, then times decode steps of the multi-sequence decoder for each batch size
@@ -11,6 +11,12 @@
 // (command-buffer timestamps, robust against other load on a shared GPU), then the mean and the sample standard deviation of the
 // wall-clock step times (the statistic llama-batched-bench's S_TG and llama-bench report: total time over the timed steps).
 // --warmup N: untimed steps before the --reps timed steps of each batch size and mode (default 5).
+// --warmup-ms N (#632): on Vulkan and CUDA, untimed steps of the shape about to be timed for N ms (default 1000, 0 = off) after the --warmup
+// steps of the first measurement and of every later one that follows a pause of over 0.5 s, as `sharplight --bench` does (bench/Shared/
+// BenchClocks.cs): after the compile an NVIDIA GPU idles at a low performance state on Vulkan, and the first timed one-row steps took 12.8
+// instead of 1.42 ms (RTX 4090, Qwen3-0.6B Q8_0). The steps are truncated off again (the timed steps run at the same depths as without them);
+// a model whose recurrent state cannot be truncated stops warming before its slots would overflow --ctx.
+// --idle-ms N: sleeps N ms before the --warmup steps of every measurement, a forced idle for checking the warm-up with --dump-steps.
 // --refill: before the warm-up and again before the timed steps of each batch size and mode, the timed slots are reset and prefilled
 // to --depth, so the timed steps run at depths --depth .. --depth + reps - 1 like llama-batched-bench's passes (which clear the cache
 // and prefill again). With --warmup 64 --reps 64 --refill a batch size runs llama-batched-bench -npp D -ntg 64 twice, timing the second.
@@ -132,6 +138,15 @@ int usedSlots = Opt("--mixed") is null ? sizes.Max() : slots;
 int warmup = int.Parse(Opt("--warmup", "5")!);
 bool refill = argv.Contains("--refill");
 string? dumpPath = Opt("--dump-steps");
+var clocks = new BenchClocks(provider.Name, int.Parse(Opt("--warmup-ms", BenchClocks.DefaultMilliseconds.ToString())!));
+int idleMs = int.Parse(Opt("--idle-ms", "0")!);
+void Idle()
+{
+    if (idleMs > 0)
+    {
+        Thread.Sleep(idleMs);
+    }
+}
 void Prefill(int count)
 {
     for (int s = 0; s < count; s++)
@@ -229,8 +244,27 @@ void Step(string mode, List<SequenceInput> inputs)
     }
 }
 
+// One untimed step that leaves the slots at their lengths (BenchClocks.Raise); false once a slot that cannot be truncated nears --ctx.
+bool Untimed(string mode, List<SequenceInput> inputs)
+{
+    var lengths = inputs.Select(input => dec.Length(input.Slot)).ToArray();
+    Step(mode, inputs);
+    if (dec.CanTruncate)
+    {
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            dec.Truncate(inputs[i].Slot, lengths[i]);
+        }
+
+        return true;
+    }
+
+    return inputs.All(input => dec.Length(input.Slot) + input.Tokens.Length + reps < ctx);
+}
+
 string Time(string mode, List<SequenceInput> inputs)
 {
+    Idle();
     if (refill)
     {
         Refill(inputs.Count);
@@ -240,6 +274,8 @@ string Time(string mode, List<SequenceInput> inputs)
     {
         Step(mode, inputs);
     }
+
+    clocks.Raise(() => Untimed(mode, inputs));
 
     if (refill)
     {
@@ -256,6 +292,7 @@ string Time(string mode, List<SequenceInput> inputs)
         gpu.Add(segments.Sum(s => s.Gpu()));
     }
 
+    clocks.MarkBusy();
     Dump(inputs.Count, mode, wall, gpu);
     return Cell(wall, gpu.Min());
 }
@@ -263,7 +300,7 @@ string Time(string mode, List<SequenceInput> inputs)
 string[] modes = Opt("--modes", "logits,greedy,sampled,no-logits")!.Split(',');
 var profileSizes = (Opt("--profile") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToHashSet();
 int profileTop = int.Parse(Opt("--profile-top", "40")!);
-Console.WriteLine($"Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over {reps} steps after {warmup} warm-up steps{(refill ? " (slots refilled to the depth before the warm-up and the timed steps)" : "")}; "
+Console.WriteLine($"Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over {reps} steps after {warmup} warm-up steps{(clocks.Milliseconds > 0 ? $" (+ {clocks.Milliseconds} ms on Vulkan / CUDA after a pause)" : "")}{(refill ? " (slots refilled to the depth before the warm-up and the timed steps)" : "")}; "
     + "first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step");
 Console.WriteLine($"| batch | first ms | dispatches / barriers | {string.Join(" | ", modes)} |");
 Console.WriteLine($"|---|---|---|{string.Concat(modes.Select(_ => "---|"))}");
@@ -302,6 +339,7 @@ if (mixed is not null)
         double firstMs = first.Elapsed.TotalMilliseconds;
         Console.Error.WriteLine($"[first] {spec}: {firstMs:F1} ms; " + string.Join("; ", segments.Select(s => s.Timings()).Select(t => $"recorded {t.Recorded} replayed {t.Replayed} record {t.RecordMs:F1} submit {t.SubmitMs:F1} wait {t.WaitMs:F1} gpu {t.GpuMs:F1}")));
         var stats = segments.Select(s => s.Stats(d + p * n)).Aggregate((0, 0), (a, x) => (a.Item1 + x.Dispatches, a.Item2 + x.Barriers));
+        Idle();
         for (int i = 0; i < 3; i++)
         {
             var again = Stopwatch.StartNew();
@@ -310,6 +348,7 @@ if (mixed is not null)
             Console.Error.WriteLine($"[run {i + 2}] {spec}: {againMs:F1} ms; " + string.Join("; ", segments.Select(s => s.Timings()).Select(t => $"recorded {t.Recorded} replayed {t.Replayed} record {t.RecordMs:F1} submit {t.SubmitMs:F1} wait {t.WaitMs:F1} gpu {t.GpuMs:F1}")));
         }
 
+        clocks.Raise(() => Untimed(mode, Inputs()));
         var wall = new List<double>();
         var gpuSteps = new List<double>();
         for (int i = 0; i < reps; i++)
@@ -321,6 +360,7 @@ if (mixed is not null)
             gpuSteps.Add(segments.Sum(s => s.Gpu()));
         }
 
+        clocks.MarkBusy();
         double gpu = gpuSteps.Min();
         Dump(d + p * n, $"{mode} {spec}", wall, gpuSteps);
 
@@ -362,6 +402,7 @@ if (mixed is not null)
         entry++;
     }
 
+    Console.Error.WriteLine($"clock warm-ups: {clocks.Count}, {clocks.Spent.TotalSeconds:F1} s");
     return;
 }
 
@@ -391,6 +432,8 @@ foreach (int b in sizes)
         }
     }
 }
+
+Console.Error.WriteLine($"clock warm-ups: {clocks.Count}, {clocks.Spent.TotalSeconds:F1} s");
 
 // --engine N [--gen 256] [--serial] [--engine-out <file>]: N greedy chats (prompts of --depth text tokens, distinct per chat, seed 1) through
 // the serving engine (InferenceEngine on this decoder, so its admission / step budgets / preemption by main and window KV blocks, #366),

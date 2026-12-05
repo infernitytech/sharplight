@@ -30,7 +30,7 @@ public sealed class GraphOptimizer
     /// Id of the default pipeline (<see cref="Default"/>). Changing what the default pipeline does changes this id, so stored
     /// definitions optimized by an older pipeline are optimized again when loaded.
     /// </summary>
-    internal const string PipelineId = "sharplight-ir/6";
+    internal const string PipelineId = "sharplight-ir/9";
 
     /// <summary>The <see cref="ModelDefinition.Properties"/> key that records the id of the pipeline that optimized the definition.</summary>
     internal const string OptimizedProperty = "graph.optimized";

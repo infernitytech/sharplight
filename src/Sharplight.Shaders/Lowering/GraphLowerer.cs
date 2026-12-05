@@ -168,6 +168,7 @@ internal sealed partial class GraphLowerer
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
         PlanScaledConvInputs(units);
+        PlanInt8ConvInputs(units);
         PlanScaledConcatTargets(units);
         PlanConcatSlices(units);
         if (_permutedSliceInputs.Count > 0)
@@ -445,7 +446,8 @@ internal sealed partial class GraphLowerer
         }
         else if (unit.ConvHead is { } conv)
         {
-            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs![0]));
+            var codes = unit.ConvCodes;
+            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs!.First(v => v != codes), codes));
             FreeTemps();
         }
         else if (unit is { MatMulHead: not null, NormTail: not null })
@@ -455,16 +457,27 @@ internal sealed partial class GraphLowerer
         }
         else if (unit.MatMulHead is { } matmulHead)
         {
+            // A product sliced into column members (#1710): the int8 MMA GEMM may store the members' groups (NativeMmqEpilogueSource).
+            _slicedHead = unit.SlicedEpilogues is null ? null : unit;
             LowerMatMulEpilogue(matmulHead, new MatMulEpilogue(unit.Fused!, unit.FusedOutputs![0]));
+            _slicedHead = null;
             FreeTemps();
         }
         else if (unit.Fused is not null)
         {
-            // The group of an expert product's halves runs only for the batches its dual grouped GEMM does not serve.
+            // The group of an expert product's halves runs only for the batches its dual grouped GEMM does not serve, a column member
+            // of a sliced product (#1710) only for those whose int8 MMA GEMM did not store it.
             var outer = _launchCondition;
             if (_halvesServed.Remove(unit, out var served))
             {
                 _launchCondition = b => (outer?.Invoke(b) ?? true) && !served(b);
+            }
+
+            // An attention output's codes run only for the batches whose attention did not write their q8_1 rows (#1715).
+            if (AttentionCodesServed(unit) is { } codesServed)
+            {
+                var before = _launchCondition;
+                _launchCondition = b => (before?.Invoke(b) ?? true) && !codesServed(b);
             }
 
             LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead);

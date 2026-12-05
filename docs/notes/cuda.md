@@ -21,6 +21,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §311): no f16 cell slower. The FP8 tensor-copy
   GEMM (`F8N_SK`) takes the same rule with a fixup of 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`; `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off,
   fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
+- f16 prompt GEMM without tensor copies (Ada / Ampere, #1706, docs/benchmarks/1706.md): the tile choice (`NativeF16Estimate`) counts K steps at
+  K-dependent speeds (`NativeF16WaveSpeed`: 64 x 256 is relatively fast at K ≤ 1,024, 128 x 128 at K ≥ 4,096), the store of a wave's outputs
+  (`NativeF16StoreStepsPerByte`; the non-persistent blocks of a wave store together, nothing hides it) and the token tile past the last row at
+  0.45-0.75 of a whole one (`PartialTileWaves`); `SHARPLIGHT_NATIVE_F16_WAVE_COST=0` restores the old estimate. The TMA estimate is unchanged.
+  Products with an `H_EPI1` group compare that estimate with gemm_cm2 + the group's launch per row count (`NativeEpilogueFaster`,
+  `SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0`; #1717: per binding for symbolic rows — `NativeEpilogueRows` feeds the variants' `Serves`, and
+  `EmitNativeEpilogueGemm` returns the bindings they serve, which gate gemm_cm2 and the group's own launch): on the RTX 4090 gemm_cm2's 128 x 128 tiles are ~1.2x faster per tile, so the hand-written GEMM wins
+  only where the group's launch (wide GELU outputs) costs more than that. Fitted on the 4090 only; LLM prefill (Llama-3.2-1B, Ministral-3B bf16)
+  keeps its launches.
 - Narrow f16 products at prompt sizes (#1283, benchmarks §371): at most 128 outputs (Qwen3.8's merged β / α [5120 → 96], routers) take the f16
   GEMM's decode form (`H_CFG 2`, 64 x 32 tiles, no K split) past 64 rows where `NativeF16NarrowFaster` estimates it faster than gemm_cm2's
   split-K + `splitk_reduce` (128-column tiles pad them; label `native narrow`; `SHARPLIGHT_NATIVE_F16_NARROW=0|1` off / always). The decode form
@@ -116,6 +125,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   = 2 blocks per SM = 340 slots on 170 SMs = two waves). The dense 17-64-row tiles (`NativeFp4DecodeTile`) therefore pick the deepest ring
   (2-4 stages) with the fewest waves from the SM count and shared memory; sweeps: `bench/results/s1237/harness` (planar weights, q / k / v,
   a ring past L2). Rows past T are not copied: a clamped last row read by every block is an L2 hot spot.
+- Dense int8 MMA GEMM token tiles (`gemm_mmq_native`, #1718, benchmarks/1718.md): short blocks (K ≤ 1024: encoders) cost mostly a fixed
+  part, so the K split hardly helps them; `NativeMmqTileRows` weighs 64 vs 128-row tiles there with `NativeMmqTileCost` (waves x (fixed +
+  K steps + split)), which takes 64 rows where the 128-row grid is under a wave (ViT / DINOv2 QDQ at batch 1). Longer K keeps 128 above
+  64 rows. One tile function per launch feeds both the variant pick and `NativeMmqSplitOf`, so the split follows the chosen height.
 - Q4Z_G128 MoE experts (#1447, benchmarks/1447.md) run `gemm_moe_native.cu` with `NM_FMT` 62 (4-byte `cp.async` copies of the raw
   68-byte blocks, d / z words in a two-slot per-group ring, so `NM_STAGES` ≤ 4). Tile choice differs from MXFP4R (`Q4zMoe`): no
   skinny GEMM below 1 item per expert, 128 weight rows per tile, and 64-row tiles instead of 128 above the decode tiles — the 128 x 256 dual tile takes 255
@@ -170,6 +183,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   as bf16 rows do), not by 8K-token PPL.
   The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
   A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
+
+- Slang kernels in their CUDA C++ form (#1711, docs/benchmarks/1711.md): read the SASS, not only the PTX (`SHARPLIGHT_CUDA_DUMP_SOURCE` with
+  `SHARPLIGHT_COMPILATION_CACHE=off`, then `ptxas -arch=sm_89` / `cuobjdump -sass`; a pip `nvidia-cuda-nvcc` / triton wheel has them). Things the
+  SPIR-V drivers fold but NVVM does not: `WaveGetLaneCount()` (Slang emits `warpSize`; common.slang defines it as `32u` on CUDA, otherwise
+  `256 / lanes` is an integer division and loops over per-warp partials have runtime trip counts), the float `WaveActiveSum` / `WaveActiveMax`
+  (Slang's `_waveSum` takes the lane count of the active mask at run time and loops; workgroup reductions in uniform control flow use
+  common.slang's `wave_sum_f` / `wave_max_f` / `wave_first_lane`: unrolled full-warp shuffles, same order, bit-identical, other masks fall back)
+  and CUDA math library calls that are one instruction in SPIR-V (`fmodf` in `round_even` → `rintf`). With these the row norms run as fast as
+  their SPIR-V form (layernorm_wg at 1,576 x 768 rows 5.0 µs, the fused LayerNorm + QDQ codes kernel 8.8 → 5.9 µs back to back).
+  `--profile` on CUDA times each launch alone (event pair + synchronize), which adds ~1.5 µs per small launch against launches back to back
+  (fill 3.1 vs 1.4 µs); compare tiny kernels across providers with that in mind (#1721).
 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
@@ -407,11 +431,39 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
   In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
   cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.
+- Int8 implicit-GEMM conv (#1709, docs/benchmarks/1709.md, `conv_int8.cu`, `GraphLowerer.ConvInt8.cs`): convs with the `int8_codes` attribute
+  (static int8 QDQ CNNs, `QuantizedProducts`) on `NativeGemmInt8` devices, every matrix precision (exact int32 sums). x is int8 channels-last
+  [N][H][W][CP] (CP = C padded to 4 / 8 / a multiple of 16 = the cp.async size), written by the producing int8 conv's store (`CI8_Y8`, staged
+  through shared memory for 16-byte stores; `Int8OutputFor`, "int8 out only" skips the f32 y when only int8 convs read it) or staged by the
+  first reader (`conv_int8_stage`, ~3 µs at ResNet sizes). #1722: fused elementwise groups write it too (`TryLowerElementwiseInt8`,
+  `GraphLowerer.ElementwiseInt8.cs`: one element per thread, 4 lanes per pixel join their codes by two shuffles; the codes' f32 store is
+  skipped when only int8 convs read them outside the group), and a group materializing both codes for int8 convs and another value (a
+  ResNet stage's first residual block: codes + dequantized residual) becomes the last-scheduled int8 conv's epilogue with `ConvCodes`
+  (`CI8_EPI_CODES`: the epilogue returns y and sets the codes CI8_Y8 stores). For batches whose config splits K the conv instead runs alone
+  plus the group as its own launch writing the same int8 tensor (`LowerConvInt8WithCodes`, `_launchCondition`): a split's last block
+  runs the epilogue for the whole tile, so residual reads + f32 store there cost more than the separate launch. ResNet-18 QDQ has no stage
+  launch left. Weights [O][KP] tap-major int8 +
+  f32 row scales, derived on upload. Tiles 128x64 / 64x128 (8 warps) or 64x64 (4 warps) with a K split whose last block adds the int32 slices
+  (`ChooseConvInt8`, tuned in a harness: the split's partial traffic costs about an idle third of the SMs). Each block starts its K steps at
+  its own offset (`CI8_ROTATE`): blocks of one wave otherwise read the same weight lines in lockstep (-5-8 %). Its epilogue is generated CUDA
+  (`ConvInt8EpilogueSource`, with the int8 GEMM's `NativeMmqEpilogueHelpers` / `NativeMmqEpilogueExpression`) with any number of scalars (`CI8_EPI_SCALARS`, #1740),
+  per-channel vectors and residuals, so the fusion planner gives int8 convs `ConvHead`s beyond `MaxConvEpilogueArgs` (`ConvInt8EpilogueFits`).
+  Efficiency is still low (~150-200 TOPS of the RTX 5090's ~1,020 int8 mma.sync TOPS at ResNet-18 b8 shapes; loads-bound, not latency-bound:
+  more stages changed nothing; #1724). Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off;
+  `SHARPLIGHT_CONV_INT8_ELEMENTWISE=0` / `SHARPLIGHT_CONV_INT8_CODES=0` turn off #1722's two parts.
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
-  `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as `asfloat`
-  literals) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.
+  `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
+  kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.
   The store runs at one block per SM (180 registers) while the tensor cores wait, so epilogue arithmetic costs directly: `__fdiv_rn` by the
   output-QDQ scale made a [768 → 768] store 12 µs slower than the separate launch until it became a reciprocal multiply with one FMA
   correction (`div_rc`), and erff is ~13 µs of a [768 → 3072] GELU store (common.slang's A&S `erf_approx` with an IEEE reciprocal was slower
   still, 80 vs 72 µs). Fused vs separate at 1,576 rows (RTX 4090): q / k / v + scale 41 vs 50 µs, o + QDQ + bias + residual 23 vs 25.5,
   up + QDQ + bias + GELU 72 vs 72. `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off.
+  #1710: the epilogue runs over all accumulators before the first store — `mq_st2` / `mq_st1` are `asm volatile` with a memory clobber, so
+  epilogue loads interleaved with the stores each waited for the previous store (up + GELU 70.5 → 63.2 µs, DINOv2-L o + layer scale + residual
+  36.2 → 32.7). `MQN_YSPLIT` (column members of a sliced product, each with its own output and `MQN_EPIS`) runs one store loop per member
+  (a generic lambda over `mq_member<M>`), so each loop holds only its member's epilogue (46.1 → 43.9 µs before the pre-store pass).
+  #1740: never write a layer's constants into a generated kernel's source. The QDQ scales (and `div_rc`'s rounded reciprocal) were
+  `asfloat` literals, so every layer compiled its own ~2,000-line `gemm_mmq_native` (52 of ViT-B/16 QDQ b1's 175 PTX kernels, 136
+  of DINOv2-L b8's 275; docs/benchmarks/1740.md); `EpilogueScalars` now passes them as `FloatArg`s (a slot per constant value, in order of use, so the source depends only on
+  the group's structure) for the int8 GEMM's single and `MQN_YSPLIT` epilogues and `conv_int8`'s. Same value, same arithmetic: outputs bit-identical.

@@ -1,0 +1,11 @@
+21:43:59 e4b-fp8.sharplight-cuda-itl20 try 1
+foreign mean max secs: 2.8 37 341; mean host load 6.3
+== textcheck
+done e4b-fp8.sharplight-cuda-itl20
+rc=0
+21:50:38 qwen27b-fp8.sharplight-cuda-itl20 try 1
+foreign mean max secs: 2.6 31 572; mean host load 1.8
+== textcheck
+done qwen27b-fp8.sharplight-cuda-itl20
+rc=0
+ALLDONE

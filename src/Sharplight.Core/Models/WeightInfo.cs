@@ -213,13 +213,28 @@ public sealed class WeightInfo
 
         return new()
         {
-            Name = name, Type = first.Type, Shape = new Shape(dims), Source = new ConcatenatedWeightSource([.. parts.Select(w => w.Source)]),
+            Name = name, Type = first.Type, Shape = new Shape(dims), Source = ConcatenatedSource(parts),
             InputOrder = CommonInputOrder(name, parts),
             // Matrices joined by rows keep the groups where every part holds whole groups; stacks joined by matrices keep them.
             ScaleRowBlock = CommonScaleRowBlock(parts, w => w.Shape.Rank > 2 || w.Shape[0].Fixed % w.ScaleRowBlock == 0),
             Activations = CommonActivations(parts),
             SymmetricZero = parts.All(w => w.SymmetricZero),
         };
+    }
+
+    /// <summary>
+    /// The source of <paramref name="parts"/> joined by rows: the codes of all parts when every part is int8 codes times row scales (#1743, so
+    /// that a merged projection still offers its codes), else their bytes back to back.
+    /// </summary>
+    private static IWeightSource ConcatenatedSource(IReadOnlyList<WeightInfo> parts)
+    {
+        var codes = parts.Select(w => w.Source is ScaledCodesWeightSource s && w.Shape[0].Fixed == s.Rows ? s : null).ToList();
+        if (codes.All(c => c is not null) && ScaledCodesWeightSource.ConcatRows(codes!) is { } joined)
+        {
+            return joined;
+        }
+
+        return new ConcatenatedWeightSource([.. parts.Select(w => w.Source)]);
     }
 
     /// <summary>

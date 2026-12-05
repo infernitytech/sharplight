@@ -84,12 +84,18 @@ internal sealed partial class GraphLowerer
             FoldResidualMatMuls(units, consumers);
         }
 
+        if (!DiagnosticSwitches.NoMatMulEpilogue && DiagnosticSwitches.NativeMmqSlicedEpilogue)
+        {
+            FindSlicedProductEpilogues(units, consumers);
+        }
+
         if (!DiagnosticSwitches.NoGroupMerge)
         {
             MergeSiblingGroups(units, consumers);
         }
 
         FindFusedOutputs(units, consumers);
+        FindAttentionCodeGroups(units, consumers);
         if (!DiagnosticSwitches.NoSlotSumFold)
         {
             FindSlotSumReaders(units, consumers);
@@ -260,7 +266,7 @@ internal sealed partial class GraphLowerer
     private void MergeSiblingGroups(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
         var halves = units.Where(u => u.Halves is not null).Select(u => u.Halves!.Value.Group).ToHashSet();
-        bool Plain(LoweringUnit u) => IsPlainElementwiseUnit(u) && u.Gathers is null && u.Absorbed is null && !halves.Contains(u);
+        bool Plain(LoweringUnit u) => IsPlainElementwiseUnit(u) && u.Gathers is null && u.Absorbed is null && !halves.Contains(u) && u.SliceHead is null;
         HashSet<Value> External(List<Node> group)
         {
             var produced = group.Select(n => n.Output).ToHashSet();
@@ -690,17 +696,21 @@ internal sealed partial class GraphLowerer
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             // The first conv whose output only the group reads, not just the first conv: a residual Add of two conv outputs whose
             // shortcut conv has other readers (mobilenetv2's first residual of a stage reads the previous block's project conv first, #573).
-            var conv = external.Select(v => v.Producer).OfType<Node>()
-                .FirstOrDefault(p => p.Op.Name == "Conv" && position.ContainsKey(p) && consumers[p.Output].All(inGroup.Contains));
-            if (conv is null || external.Count > MaxConvEpilogueArgs + 2 || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32
-                || conv.Output.Shape.Rank != 4)
+            var candidates = external.Select(v => v.Producer).OfType<Node>()
+                .Where(p => p.Op.Name == "Conv" && position.ContainsKey(p) && consumers[p.Output].All(inGroup.Contains)).ToList();
+            // Int8 convolutions (#1722): the last one scheduled, so that a residual block's shortcut conv still runs beside its first conv
+            // instead of waiting for the second (ResNet-18 QDQ batch 1 on an RTX 4090: 0.176 ms with the epilogue in the shortcut, 0.159 without).
+            var conv = candidates.Count > 1 && candidates.All(UseConvInt8) ? candidates.MaxBy(p => position[p]) : candidates.FirstOrDefault();
+            if (conv is null || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32 || conv.Output.Shape.Rank != 4)
             {
                 continue;
             }
 
             var shape = conv.Output.Shape;
             var kinds = external.Where(v => v != conv.Output).Select(v => ConvEpilogueArgKind(v, shape)).ToList();
-            if (kinds.Any(k => k < 0) || kinds.Count(k => k == 2) > 1 || kinds.Count(k => k != 2) > MaxConvEpilogueArgs
+            // The int8 convolution's store epilogue (CUDA #1709, Vulkan #1723) takes any number of literals, per-channel vectors and residuals.
+            bool int8 = ConvInt8EpilogueFits(conv, group, external, shape);
+            if (!int8 && (external.Count > MaxConvEpilogueArgs + 2 || kinds.Any(k => k < 0) || kinds.Count(k => k == 2) > 1 || kinds.Count(k => k != 2) > MaxConvEpilogueArgs)
                 || group.Any(n => !n.Output.Shape.Equals(shape)))
             {
                 continue;
@@ -708,6 +718,13 @@ internal sealed partial class GraphLowerer
 
             var withConv = new HashSet<Node>(inGroup) { conv };
             var escaping = group.Select(n => n.Output).Where(v => EscapesGroup(v, consumers, withConv)).ToList();
+            // An int8 convolution's store also writes the int8 channels-last form of codes that only int8 convolutions read (#1722).
+            var codes = int8 && escaping.Count == 2 ? escaping.FirstOrDefault(v => IsConvInt8StoredCodes(conv, v, inGroup, consumers)) : null;
+            if (codes is not null)
+            {
+                escaping.Remove(codes);
+            }
+
             int at = position[conv];
             if (escaping.Count != 1 || at > j || removed.Contains(units[at])
                 || units.Skip(at + 1).Take(j - at - 1).Any(u => u.Nodes.Any(n => !n.Writes.IsEmpty)))
@@ -716,6 +733,7 @@ internal sealed partial class GraphLowerer
             }
 
             unit.ConvHead = conv;
+            unit.ConvCodes = codes;
             removed.Add(units[at]);
         }
 
@@ -785,7 +803,8 @@ internal sealed partial class GraphLowerer
             var inGroup = group.ToHashSet();
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             var matmul = external.Select(v => v.Producer).OfType<Node>().FirstOrDefault(p => p.Op.Name == "MatMul" && position.ContainsKey(p));
-            if (matmul is null || external.Count(v => EpilogueLiteral(v) is null) > MaxMatMulEpilogueArgs + 1 || _segmentOutputs.Contains(matmul.Output)
+            if (matmul is null || external.Count(v => EpilogueLiteral(v) is null) > (NativeMmqEpilogueWeights(matmul) ? MaxNativeMmqEpilogueArgs : MaxMatMulEpilogueArgs) + 1
+                || _segmentOutputs.Contains(matmul.Output)
                 || matmul.Output.Type != DataType.F32 || consumers[matmul.Output].Any(c => !inGroup.Contains(c)))
             {
                 continue;
@@ -842,6 +861,20 @@ internal sealed partial class GraphLowerer
 
     /// <summary>Most extra tensors (besides the product) a matmul store epilogue reads (one-element constants are literals).</summary>
     private const int MaxMatMulEpilogueArgs = 3;
+
+    /// <summary>
+    /// Most extra tensors the int8 MMA GEMM's store epilogue reads (<see cref="NativeMmqEpilogueSource"/>, #1710): a group with more than
+    /// <see cref="MaxMatMulEpilogueArgs"/> (DINOv2's o / down projection: scales, bias, layer-scale gamma, residual) folds only for
+    /// the matmuls it serves, and only that GEMM applies it (the other launches run the group on its own).
+    /// </summary>
+    private const int MaxNativeMmqEpilogueArgs = 6;
+
+    /// <summary>The tensors (not one-element constants) <paramref name="epilogue"/> reads besides <paramref name="matmul"/>'s product.</summary>
+    private static int MatMulEpilogueTensorCount(Node matmul, MatMulEpilogue epilogue)
+    {
+        var produced = epilogue.Group.Select(n => n.Output).ToHashSet();
+        return epilogue.Group.SelectMany(n => n.Inputs).Where(v => v != matmul.Output && !produced.Contains(v) && EpilogueLiteral(v) is null).Distinct().Count();
+    }
 
     /// <summary>
     /// How a matmul epilogue reads <paramref name="v"/>: 0 one scalar, 1 a row vector indexed by the output column (its last

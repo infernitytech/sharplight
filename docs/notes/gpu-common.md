@@ -17,6 +17,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   root (`RootScratch`), released with it; it used to stay in the arena for the whole segment (56 GB there). Graph builders that chunk work to
   bound memory can rely on graph order being kept when the chunks' sizes matter; `SHARPLIGHT_NO_SCHEDULE=1` forces graph order for A/B.
 
+- Reachable row counts (#1742, benchmarks/1742.md): a matmul's batches only have the row counts `GraphLowerer.ReachableRows.cs` lists
+  (`RowCountsIn` / `RowsReach` / `EnumerableRowCounts`): a fixed extent one, a lone symbol (1 up to its bound) the multiples of
+  `RowsPerLead` (a ViT's 197 tokens per image). Variants are compiled when `Lib` / `Compile` is called, not when selected, so a new
+  launch family for a row range must check `RowsReach` before building its variants, and loops that collect tile / K-split configurations
+  must iterate the reachable counts (exact) instead of probing every integer (`NativeMmqVariants`, `EmitQuantizedGemm`, `Gemm2Variants`,
+  `EmitSplitKMatMul`). LLM rows (tokens, one per lead) reach every count up to the bound, so their variants stay.
+
 - `DeviceInfo.ConcurrentWorkgroups` (#73, benchmarks §210) is derived from compute units x resident threads / 256
   (`DeviceInfo.ConcurrentWorkgroupsOf`; Vulkan NV / AMD core properties, CUDA SM attributes), 64 / 0 by device type only where the
   driver reports neither; discrete GPUs now have a nonzero hint (RTX PRO 4500: 492). Lowering rules meant for small devices must test a
@@ -200,7 +207,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   count the reduction's cost (`SplitReduceWaveSteps`; not for f32 weights' split-f16 GEMM, where unsplit long K drifts in the MMA
   accumulator). Both depend on the tile count and the last tile's fill only, which the probes visit.
 - 16-bit-weight products of fixed-batch encoders (#1691): ONNX activations [B, T, K] have `rowsPerLead` T, and the hand-written f16 GEMM reads
-  one row per lead, so `PlanMatMul` views static leading axes as one row axis (16-bit weights, from `NativeBiasGemmMinRows` rows). Groups
+  one row per lead, so `PlanMatMul` views static leading axes as one row axis (16-bit weights, from `NativeBiasGemmMinRows` rows); since #1717 a
+  symbolic leading axis too (dynamic-batch ONNX files: x's symbol becomes the expression `T*N`, Shape[0] its bound; launches select per binding,
+  `SHARPLIGHT_FLAT_SYMBOLIC_MATMUL_ROWS=0` off). Code that reads `p.X.Symbol` must accept an expression (`Bindings` / `Bound` / `SymbolArg` do). Groups
   folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
   (`GraphLowerer.NativeEpilogue.cs`, from the same rows) or their own launch; unsplit gemm_cm2 on f16 activations has no store epilogue yet.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
@@ -447,3 +456,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Producer predictions of the readers' activation form (`PrefillCopyCode`, `Int8GemmMinRows`, `Q8ReaderRow`, ...) run before the readers'
   weights are bound: take the type through `ReaderWeightType` (the repack `ChooseRepack` will choose, e.g. Q8_0 → Q8_0R), never the graph
   type, and int8 GEMM readers through `TakesInt8Gemm` (also integer QDQ products); #1702 found every Q8_0 prompt reader mispredicted as f16.
+- `Reduce` (spatial.slang `reduce`) puts one workgroup (or one subgroup) on each output. Max / min of at most 16 outputs over at least
+  64 Ki values split over 4-256 workgroups per output plus a second `reduce` over the partials (#1716, `ReduceSplit`; exact in any order,
+  `SHARPLIGHT_SPLIT_REDUCE=0` off); sum-like modes keep one workgroup (their summation order would change). A whole-tensor max of 1.2 M
+  values took ~270 µs on one workgroup.

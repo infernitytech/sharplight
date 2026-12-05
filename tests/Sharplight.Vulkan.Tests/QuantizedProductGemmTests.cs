@@ -14,7 +14,8 @@ namespace Sharplight.Vulkan.Tests;
 /// <c>gemm_mmq</c>, which Q8_0 otherwise takes only for large products), its q8_1 rows are the codes themselves (<c>x→int8 q8</c>), and on
 /// CUDA the hand-written int8 MMA GEMM applies the group after the product in its store (scales, output quantize / dequantize, bias,
 /// GELU, residual). Every case matches the CPU oracle. #1702: the kernel making the codes (with a LayerNorm before them, in its row
-/// kernel) writes their q8_1 rows in the integer form for the int8 GEMM steps, so those launch no quantization of their own.
+/// kernel) writes their q8_1 rows in the integer form for the int8 GEMM steps, so those launch no quantization of their own. #1715: an
+/// encoder attention's output codes come from <c>fe</c>'s epilogue (<c>O_Q8</c>), so no Div·Round·Clip launch runs at those steps.
 /// </summary>
 public sealed class QuantizedProductGemmTests
 {
@@ -24,9 +25,10 @@ public sealed class QuantizedProductGemmTests
     private const float OutputScale = 0.05f;
 
     /// <summary>
-    /// x [T, K] → [LayerNorm] → QDQ → MatMul (int8 codes × row scales) → [QDQ] → + bias → GELU or + residual, as an ONNX QDQ file imports.
+    /// x [T, K] → [LayerNorm] → QDQ → MatMul (int8 codes × row scales) → [QDQ] → + bias → GELU or ([· layer-scale gamma] + residual), as an
+    /// ONNX QDQ file imports (DINOv2's layer scale: four tensors after the product, #1710).
     /// </summary>
-    private static (ComputeGraph Graph, Value X, Value? Residual) QdqLayer(bool outputQdq, bool residual, bool layerNorm = false)
+    private static (ComputeGraph Graph, Value X, Value? Residual) QdqLayer(bool outputQdq, bool residual, bool layerNorm = false, bool layerScale = false)
     {
         var tg = new TG();
         var b = tg.B;
@@ -63,6 +65,11 @@ public sealed class QuantizedProductGemmTests
         if (residual)
         {
             r0 = tg.InF("r", TG.T, N);
+            if (layerScale)
+            {
+                y = b.Mul(y, Constant("gamma", Rnd.F(N, 8, 0.3f), N));
+            }
+
             y = b.Add(y, r0);
         }
         else
@@ -83,10 +90,13 @@ public sealed class QuantizedProductGemmTests
     [InlineData(true, false, 40, true)]
     [InlineData(true, true, 20, true)]
     [InlineData(false, true, 4, true)]
-    public void QdqProductRunsAsAnInt8Gemm(bool outputQdq, bool residual, int t, bool layerNorm)
+    [InlineData(true, true, 200, false, true)]
+    [InlineData(true, true, 20, false, true)]
+    [InlineData(true, true, 2, false, true)]
+    public void QdqProductRunsAsAnInt8Gemm(bool outputQdq, bool residual, int t, bool layerNorm, bool layerScale = false)
     {
         Gpu.Require();
-        var (g, x, r) = QdqLayer(outputQdq, residual, layerNorm);
+        var (g, x, r) = QdqLayer(outputQdq, residual, layerNorm, layerScale);
         Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
         var labels = new List<string>();
         var inputs = new List<(Value V, Array Data)> { (x, Rnd.F((long)t * K, 3, 2f)) };
@@ -98,7 +108,7 @@ public sealed class QuantizedProductGemmTests
         // A requantized output may move by one step of its scale where the product lands on a rounding tie (f32 rounding of the scales).
         double atol = outputQdq ? OutputScale * 1.01 : 1e-4;
         Diff.Check("MatMul.qdq-int8", g, [new Step(t, 0, [.. inputs])], atol: atol, rtol: 1e-4, maxTokens: 256,
-            what: $"T={t} output QDQ {outputQdq} residual {residual} LayerNorm {layerNorm}",
+            what: $"T={t} output QDQ {outputQdq} residual {residual} LayerNorm {layerNorm} layer scale {layerScale}",
             inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
@@ -114,8 +124,291 @@ public sealed class QuantizedProductGemmTests
         }
         if (Gpu.Device.Info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred))
         {
-            Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? "Add,Add]" : "Gelu]", StringComparison.Ordinal));
+            Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? layerScale ? "Add,Mul,Add]" : "Add,Add]" : "Gelu]", StringComparison.Ordinal));
         }
+    }
+
+    /// <summary>
+    /// x [T, K] → QDQ → q / k / v products (int8 codes × row scales, one x) → output QDQ (each its own scale) → + bias, as an ONNX QDQ
+    /// encoder's attention projections import (#1710): the optimizer merges them into one product over the concatenated rows.
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqProjections(int members)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, K);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s, string name)
+        {
+            var scale = Constant(name, [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        var codes = Qdq(x, InputScale, "sx");
+        for (int m = 0; m < members; m++)
+        {
+            var w = Rnd.F((long)N * K, 1710 + m, 127f);
+            for (int r = 0; r < N; r++)
+            {
+                float scale = 0.0005f * (1 + (r + m) % 7);
+                w[r * K] = 127;
+                for (int c = 0; c < K; c++)
+                {
+                    w[r * K + c] = MathF.Round(w[r * K + c]) * scale;
+                }
+            }
+
+            var y = Qdq(b.MatMul(codes, tg.WF($"w{m}", w, N, K)), OutputScale * (1 + 0.3f * m), $"so{m}");
+            b.Output($"y{m}", b.Add(y, Constant($"bias{m}", Rnd.F(N, 70 + m, 0.5f), N)));
+        }
+
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    /// <summary>
+    /// q / k / v projections of a QDQ encoder (#1710): on the int8 GEMMs; on CUDA the hand-written int8 MMA GEMM's store applies each
+    /// member's group (scales, output quantize / dequantize, bias), so no elementwise launch remains after the product.
+    /// </summary>
+    [Theory]
+    [InlineData(3, 200)]
+    [InlineData(3, 40)]
+    [InlineData(2, 200)]
+    [InlineData(3, 1)]
+    public void QdqProjectionsRunInTheInt8GemmsStore(int members, int t)
+    {
+        Gpu.Require();
+        var (g, x) = QdqProjections(members);
+        Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
+        Assert.Equal(members, g.Nodes.Count(n => n.Op.Name == "Slice"));
+        var labels = new List<string>();
+        double atol = OutputScale * 1.31 * 1.01;
+        Diff.Check("MatMul.qdq-int8-qkv", g, [new Step(t, 0, [(x, Rnd.F((long)t * K, 5, 2f))])], atol: atol, rtol: 1e-4, maxTokens: 256,
+            what: $"T={t} members {members}",
+            inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        if (Gpu.Device!.Info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred) && Sharplight.Shaders.DiagnosticSwitches.NativeMmqSlicedEpilogue)
+        {
+            Assert.Contains(labels, l => l.Contains($"+{members} slices fused[Div,Round,Clip,Mul,Add] native mmq", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// x [T, 3, size, size] → QDQ → patch Conv (kernel = stride = <paramref name="patch"/>, int8 codes × channel scales, bias) → flatten → transpose
+    /// to tokens [T, patches, 96], a vision transformer's patch embedding as a QDQ file imports (#1703).
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqPatchEmbedding(int patch, int size)
+    {
+        const int C = 3;
+        const int O = 96;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, C, size, size);
+        int row = C * patch * patch;
+        var codes = Rnd.F((long)O * row, 1703, 127f);
+        var weights = new float[codes.Length];
+        for (int r = 0; r < O; r++)
+        {
+            codes[r * row] = -127;
+            for (int c = 0; c < row; c++)
+            {
+                weights[r * row + c] = MathF.Round(codes[r * row + c]) * 0.0004f * (1 + r % 5);
+            }
+        }
+
+        var scale = b.Constant("s", DataType.F32, new Shape(1), BitConverter.GetBytes(InputScale));
+        var dequantized = b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", x, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        var bias = b.Constant("bias", DataType.F32, new Shape(O), System.Runtime.InteropServices.MemoryMarshal.AsBytes(Rnd.F(O, 8, 0.5f).AsSpan()).ToArray());
+        var y = b.Emit1("Conv", [dequantized, tg.WF("w", weights, O, C, patch, patch), bias], Attributes.From(("strides", new long[] { patch, patch })));
+        y = b.Emit1("Permute", [b.Emit1("Reshape", [y], Attributes.From(("shape", new long[] { 0, O, -1 })))], Attributes.From(("perm", new[] { 0, 2, 1 })));
+        b.Output("y", y);
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    [Theory]
+    [InlineData(8, 64, 12)] // K = 192 (a multiple of 64: no padding)
+    [InlineData(14, 56, 16)] // K = 588 → 640 (DINOv2's patch)
+    public void QdqPatchConvRunsAsAnInt8Gemm(int patch, int size, int t)
+    {
+        Gpu.Require();
+        var (g, x) = QdqPatchEmbedding(patch, size);
+        Assert.DoesNotContain(g.Nodes, n => n.Op.Name == "Conv");
+        Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
+        var labels = new List<string>();
+        Diff.Check("Conv.qdq-patch-int8", g, [new Step(t, 0, [(x, Rnd.F((long)t * 3 * size * size, 5, 2f))])], atol: 1e-4, rtol: 1e-4, maxTokens: 32,
+            what: $"patch {patch} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        bool int8Matrices = Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixInt8) || Gpu.Device.Info.Features.Contains(DeviceFeatures.NativeGemmInt8);
+        Assert.SkipUnless(int8Matrices, "The device has no int8 matrix products.");
+        Assert.Contains(labels, l => l.Contains("x→int8 q8", StringComparison.Ordinal));
+        Assert.Contains(labels, l => l.Contains("mmq", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// True when the device under test runs int8 convolutions (#1709, #1723): CUDA with int8 MMA (<c>conv_int8.cu</c>), or Vulkan with int8
+    /// cooperative matrices and 32-lane subgroups (<c>conv_int8.slang</c>).
+    /// </summary>
+    private static bool Int8ConvAvailable
+        => Sharplight.Shaders.DiagnosticSwitches.ConvInt8 && Gpu.Device!.Info.Features is var features
+           && (features.Contains(DeviceFeatures.NativeGemmInt8)
+               || (TestSwitches.Provider == "vulkan" && features.Contains(DeviceFeatures.MatrixInt8) && features.Contains(DeviceFeatures.SubgroupOps)
+                   && Gpu.Device.Info.Capabilities.GetValueOrDefault("subgroup_size") == "32"));
+
+    /// <summary>
+    /// x [T, c, size, size] → QDQ → Conv [o, c, k, k] (int8 codes × row scales, bias, strides, pads) → ReLU → QDQ, as an ONNX QDQ CNN imports
+    /// (#1709); with <paramref name="chain"/> a second 3x3 conv of that (→ ReLU → QDQ), whose input then comes from the first conv's store;
+    /// <paramref name="extraOutput"/> makes the first conv's output a graph output too (its f32 values are needed, so they are stored too).
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqConvChain(int c, int size, int k, int stride, int pad, int o, bool chain, bool extraOutput)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, c, size, size);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s)
+        {
+            var scale = Constant($"q{s:R}", [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        float[] Weights(int rows, int row, int seed)
+        {
+            var codes = Rnd.F((long)rows * row, seed, 127f);
+            var weights = new float[codes.Length];
+            for (int r = 0; r < rows; r++)
+            {
+                codes[r * row] = r % 2 == 0 ? 127 : -127;
+                for (int i = 0; i < row; i++)
+                {
+                    weights[r * row + i] = MathF.Round(codes[r * row + i]) * 0.0004f * (1 + r % 5);
+                }
+            }
+
+            return weights;
+        }
+
+        var conv = b.Emit1("Conv", [Qdq(x, InputScale), tg.WF("w1", Weights(o, c * k * k, 1709), o, c, k, k), Constant("b1", Rnd.F(o, 8, 0.5f), o)],
+            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
+        var h = Qdq(b.Emit1("Relu", [conv]), OutputScale);
+        if (!chain)
+        {
+            b.Output("y", h);
+        }
+        else
+        {
+            var second = b.Emit1("Conv", [h, tg.WF("w2", Weights(o, o * 9, 1710), o, o, 3, 3), Constant("b2", Rnd.F(o, 9, 0.5f), o)],
+                Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
+            b.Output("y", Qdq(b.Emit1("Relu", [second]), OutputScale));
+            if (extraOutput)
+            {
+                b.Output("h", h);
+            }
+        }
+
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    [Theory]
+    [InlineData(3, 32, 7, 2, 3, 64, false, false, 2)] // a ResNet stem: 4-channel items (CHUNK 4)
+    [InlineData(8, 16, 3, 1, 1, 32, false, false, 3)] // 8-channel items
+    [InlineData(64, 14, 3, 1, 1, 64, true, false, 2)] // the second conv reads the first's int8 store only
+    [InlineData(64, 14, 3, 1, 1, 64, true, true, 2)] // ... and the first's output is a graph output too
+    [InlineData(64, 16, 1, 2, 0, 128, false, false, 2)] // a 1x1 stride-2 downsample
+    [InlineData(256, 7, 3, 1, 1, 64, false, false, 1)] // few pixels, long K: split K
+    public void QdqConvRunsOnTheInt8Conv(int c, int size, int k, int stride, int pad, int o, bool chain, bool extraOutput, int t)
+    {
+        Gpu.Require();
+        var (g, x) = QdqConvChain(c, size, k, stride, pad, o, chain, extraOutput);
+        Assert.All(g.Nodes.Where(n => n.Op.Name == "Conv"), n => Assert.True(n.Attributes.Get(StandardOps.Int8CodesAttribute, false)));
+        var labels = new List<string>();
+        // A sum that lands within f32 rounding of a code boundary may round to the neighbouring code on one device: one output code.
+        Diff.Check("Conv.qdq-int8", g, [new Step(t, 0, [(x, Rnd.F((long)t * c * size * size, 5, 2f))])], atol: OutputScale * 1.01, rtol: 1e-4, maxTokens: 4,
+            what: $"c {c} k {k} s {stride} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        Assert.SkipUnless(Int8ConvAvailable, "The int8 convolution runs on CUDA devices with int8 MMA and Vulkan devices with int8 cooperative matrices and "
+            + "32-lane subgroups (SHARPLIGHT_CONV_INT8 not 0).");
+        Assert.Equal(chain ? 2 : 1, labels.Count(l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains(" int8", StringComparison.Ordinal)
+                                                       && !l.Contains("stage", StringComparison.Ordinal)));
+        // The input's QDQ group writes the first conv's int8 channels-last input itself (#1722): nothing stages it.
+        Assert.DoesNotContain(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
+        Assert.Contains(labels, l => l.StartsWith("fused[Div,Round,Clip]", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
+        if (chain && !extraOutput)
+        {
+            Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// The first block of a ResNet stage as an ONNX QDQ file imports it (#1722): x → QDQ → 3x3 conv → ReLU → QDQ → 3x3 conv → QDQ, plus a 1x1
+    /// shortcut conv of the same QDQ input → QDQ; their sum → QDQ → ReLU → QDQ is both the next block's input codes (a third 3x3 conv) and its
+    /// dequantized residual (here a graph output).
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqResidualBlock(int c, int size, int o)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, c, size, size);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s)
+        {
+            var scale = Constant($"q{s:R}", [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        float[] Weights(int rows, int row, int seed)
+        {
+            var codes = Rnd.F((long)rows * row, seed, 127f);
+            var weights = new float[codes.Length];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int i = 0; i < row; i++)
+                {
+                    weights[r * row + i] = MathF.Round(codes[r * row + i]) * 0.0002f * (1 + r % 5);
+                }
+            }
+
+            return weights;
+        }
+
+        Value Conv(string name, Value input, int inputs, int kernel, int seed)
+            => b.Emit1("Conv", [input, tg.WF(name, Weights(o, inputs * kernel * kernel, seed), o, inputs, kernel, kernel), Constant(name + ".b", Rnd.F(o, seed + 1, 0.5f), o)],
+                Attributes.From(("pads", new long[] { kernel / 2, kernel / 2, kernel / 2, kernel / 2 })));
+
+        var input = Qdq(x, InputScale);
+        // The shortcut first, so the main path's second conv is the last one scheduled and takes the sum as its store epilogue.
+        var shortcut = Qdq(Conv("wd", input, c, 1, 1726), 0.03f);
+        var main = Qdq(Conv("w2", Qdq(b.Emit1("Relu", [Conv("w1", input, c, 3, 1722)]), OutputScale), o, 3, 1724), 0.04f);
+        var h = Qdq(b.Emit1("Relu", [Qdq(b.Add(main, shortcut), 0.06f)]), OutputScale);
+        b.Output("y", Qdq(b.Emit1("Relu", [Conv("w3", h, o, 3, 1728)]), OutputScale));
+        b.Output("h", h);
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    [Theory]
+    [InlineData(64, 14, 64, 2, true)] // 9 K steps: no split, the residual group is the last conv's store epilogue (+int8 codes out)
+    [InlineData(64, 7, 256, 1, false)] // few pixels, long K: the conv splits K at every batch, so the group is its own launch writing the codes
+    public void QdqResidualBlockWritesTheInt8CodesOnce(int c, int size, int o, int t, bool epilogue)
+    {
+        Gpu.Require();
+        var (g, x) = QdqResidualBlock(c, size, o);
+        Assert.All(g.Nodes.Where(n => n.Op.Name == "Conv"), n => Assert.True(n.Attributes.Get(StandardOps.Int8CodesAttribute, false)));
+        var labels = new List<string>();
+        // A sum within f32 rounding of a code boundary may round to the neighbouring code on one device; through the block that moves an
+        // output by a few codes.
+        Diff.Check("Conv.qdq-int8-residual", g, [new Step(t, 0, [(x, Rnd.F((long)t * c * size * size, 5, 2f))])], atol: OutputScale * 4.01, rtol: 1e-4, maxTokens: 4,
+            what: $"c {c} o {o} size {size} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        Assert.SkipUnless(Int8ConvAvailable, "The int8 convolution runs on CUDA devices with int8 MMA and Vulkan devices with int8 cooperative matrices and "
+            + "32-lane subgroups (SHARPLIGHT_CONV_INT8 not 0).");
+        Assert.DoesNotContain(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
+        Assert.Equal(epilogue, labels.Any(l => l.Contains("+int8 codes out", StringComparison.Ordinal)));
+        Assert.Equal(!epilogue, labels.Any(l => l.StartsWith("fused[", StringComparison.Ordinal) && l.Contains("Add", StringComparison.Ordinal)
+                                                && l.Contains("int8 out only", StringComparison.Ordinal)));
     }
 
     /// <summary>
@@ -161,5 +454,124 @@ public sealed class QuantizedProductGemmTests
         }
 
         Assert.Contains(Launched(4), n => n.Contains("x→int8 q8", StringComparison.Ordinal));
+    }
+
+    private const int AttentionHeads = 4;
+    private const int AttentionHeadSize = 64;
+    private const int AttentionHidden = AttentionHeads * AttentionHeadSize;
+    private const int AttentionTokens = 197;
+
+    /// <summary>
+    /// A QDQ encoder's attention and o projection (#1715): x [T, 3 · 256] → q, k, v slices → 4 heads of 64 → bidirectional attention →
+    /// [T, 256] → QDQ → MatMul (int8 codes × row scales) → + bias, for up to <paramref name="batch"/> sequences of <paramref name="tokens"/>
+    /// rows (one sequence of T rows for 1).
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqAttentionLayer(int batch, int tokens)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", tokens == 1 ? TG.T : TG.T * tokens, 3 * AttentionHidden);
+        Value Part(int i) => b.Reshape(b.Slice(x, -1, i * AttentionHidden, AttentionHidden), 0, AttentionHeads, AttentionHeadSize);
+        var attributes = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(AttentionHeadSize)) };
+        if (batch > 1 && tokens > 1)
+        {
+            attributes.Add((BatchedAttention.RowsAttribute, (long)tokens));
+            attributes.Add((BatchedAttention.KeysAttribute, (long)tokens));
+        }
+
+        var a = b.Reshape(b.Emit1("Attention", [Part(0), Part(1), Part(2)], Attributes.From([.. attributes])), 0, AttentionHidden);
+        var scale = b.Constant("qa", DataType.F32, new Shape([1]), BitConverter.GetBytes(InputScale));
+        var codes = b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", a, scale)])], Attributes.From(("min", -128f), ("max", 127f)));
+        var weightCodes = Rnd.F((long)AttentionHidden * AttentionHidden, 1715, 127f);
+        var weights = new float[weightCodes.Length];
+        for (int r = 0; r < AttentionHidden; r++)
+        {
+            float rowScale = 0.0005f * (1 + r % 7);
+            for (int c = 0; c < AttentionHidden; c++)
+            {
+                weights[r * AttentionHidden + c] = MathF.Round(weightCodes[r * AttentionHidden + c]) * rowScale;
+            }
+        }
+
+        var y = b.Add(b.MatMul(b.Mul(codes, scale), tg.WF("wo", weights, AttentionHidden, AttentionHidden)), tg.Const("bo", Rnd.F(AttentionHidden, 7, 0.5f), AttentionHidden));
+        b.Output("y", y);
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    /// <summary>
+    /// The lowering (SPIR-V with int8 matrices and the MMA fragment layout, fast matrix precision): at the int8 GEMMs' steps the attention
+    /// runs its <c>O_Q8</c> launch (codes only) and neither its f32 launch, the codes' group nor a quantization of the GEMM's own.
+    /// </summary>
+    [Fact]
+    public void AttentionWritesTheInt8GemmsCodes()
+    {
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.AttentionQ8Output && Sharplight.Shaders.DiagnosticSwitches.IntegerQ8Copy,
+            "SHARPLIGHT_ATTN_Q8_OUT=0 or SHARPLIGHT_INTEGER_Q8_COPY=0");
+        var (g, x) = QdqAttentionLayer(8, AttentionTokens);
+        Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
+        var segment = new GraphSegment { Graph = g, Index = 0, Nodes = g.Nodes, Inputs = [x], Outputs = [g.Outputs["y"]], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+        {
+            Target = ShaderTarget.SpirV,
+            Features = new HashSet<string>
+            {
+                DeviceFeatures.MatrixF16, DeviceFeatures.MatrixInt8, DeviceFeatures.MatrixMmaLayout, DeviceFeatures.Float16, DeviceFeatures.SubgroupOps,
+                DeviceFeatures.IntDot,
+            },
+            MaxSharedMemory = 49152,
+            ComputeUnits = 128,
+            SubgroupSize = 32,
+            Compile = new CompileOptions { MaxTokens = 8, MatrixPrecision = MatrixPrecision.Fast },
+        });
+
+        List<string> Launched(long batch)
+        {
+            var bindings = new Bindings(new Dictionary<string, long> { ["T"] = batch, [WellKnown.RowInvariantStepSymbol] = 0 });
+            return [.. program.Launches.Where(l => l.Select(bindings) is not null).Select(l => l.Name)];
+        }
+
+        var names = Launched(8);
+        string all = string.Join("; ", names);
+        Assert.True(names.Count(n => n.StartsWith("attention ", StringComparison.Ordinal)) == 1, all);
+        Assert.Contains(names, n => n.Contains("→int8 q8", StringComparison.Ordinal) && n.StartsWith("attention ", StringComparison.Ordinal));
+        Assert.Contains(names, n => n.Contains("mmq", StringComparison.Ordinal));
+        Assert.DoesNotContain(names, n => n.Contains("fused[Div,Round,Clip]", StringComparison.Ordinal) || n.Contains("quantize_q8_1", StringComparison.Ordinal)
+                                          || n.Contains("x→int8 q8", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The layer on the device under test (fast matrix precision) against the CPU's f32 oracle: images at batch 1 and 8, one sequence of 5
+    /// rows (matvecs: the codes' group runs) and of 120 rows. A code may move by one where the GPU's attention output lands on
+    /// the other side of a rounding boundary than the CPU's (one step of the input scale times a weight). The launches show whether the
+    /// attention wrote the codes.
+    /// </summary>
+    [Theory]
+    [InlineData(1, AttentionTokens)]
+    [InlineData(8, AttentionTokens)]
+    [InlineData(5, 1)]
+    [InlineData(120, 1)]
+    public void AttentionCodesMatchCpu(int batch, int tokens)
+    {
+        Gpu.Require();
+        var (g, x) = QdqAttentionLayer(batch, tokens);
+        ICompiledSegment? segment = null;
+        Diff.Check("Attention.qdq-int8", g, [new Step(batch, 0, (x, Rnd.F((long)batch * tokens * 3 * AttentionHidden, 1715, 2f)))], atol: 3e-2, rtol: 1e-2,
+            maxTokens: batch, precision: MatrixPrecision.Fast, what: $"b={batch} tokens={tokens}", inspect: m =>
+            {
+                segment = m.Segments[0];
+                ConvChannelsLastTests.SetProfile(segment);
+            });
+        var features = Gpu.Device!.Info.Features;
+        bool int8Matrices = features.Contains(DeviceFeatures.MatrixInt8) || features.Contains(DeviceFeatures.NativeGemmInt8);
+        if (Sharplight.Shaders.DiagnosticSwitches.AttentionQ8Output && Sharplight.Shaders.DiagnosticSwitches.IntegerQ8Copy && int8Matrices
+            && features.Contains(DeviceFeatures.MatrixF16) && segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } names)
+        {
+            string all = string.Join("; ", names);
+            TestContext.Current.SendDiagnosticMessage(all);
+            bool written = names.Any(n => n.Contains("→int8 q8", StringComparison.Ordinal) && n.StartsWith("attention ", StringComparison.Ordinal));
+            Assert.True(written || batch * tokens < 8 * AttentionTokens, all);
+            Assert.False(written && batch * tokens <= 8, all);
+            Assert.True(names.Any(n => n.Contains("fused[Div,Round,Clip]", StringComparison.Ordinal)) == !written, all);
+        }
     }
 }

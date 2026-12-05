@@ -57,7 +57,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
   (`ATT`) have aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`). The lowering sets MQ and MV on devices with
   `aligned_vector_loads` (Vulkan on Blackwell and Ada, #517 / #626, benchmarks §287 / §380): Q4_K_M steps of 1-8 rows -3 to -30 %; SK for E4M3
-  weights only with `aligned_skinny_loads` (Blackwell; the RTX 4090 loses 0.4-1.8 %). SK loses 2 % on Q8_0, KQ / ATT gain nothing. `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
+  weights only with `aligned_skinny_loads` (Blackwell; the RTX 4090 loses 0.4-1.8 %), for MXFP4R on both (gpt-oss-20b decode -8 to -9.5 % on the
+  RTX 4090, #627). SK loses 2 % on Q8_0, KQ / ATT gain nothing. The MatMulId lowering applies the same (`AlignMatMulLoads`). Stores too (#627,
+  [benchmarks/627.md](../benchmarks/627.md)): `CV` (the f32 → f16 / split-f16 activation conversions of data.slang and moe_gather_x16, 8-45 %
+  per kernel; set by `AlignConversion` only where x and the copy provably are 16-byte aligned) and `CH` (chunked.slang's 8-byte P stores).
+  `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
   Check with `AlignedLoadKernelCodeTests` (no device). New such loads must be provably 16-byte aligned
   (common.slang lists what guarantees each): a wrong declaration gives wrong results on NVIDIA Vulkan. CUDA reading the address as a vector is not enough,
   check for lowering gates on `AlignedVectorAccess` (int-dot matvecs at K % 64 != 0 run on Vulkan only, `MQ_X4`).
@@ -97,6 +101,22 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   leave compute units idle, at least 256 keys per range. At 197-257 keys the combine cost as much as the attention. Skipping the MMAs
   of padded key fragments / row groups was slower (branches around the products). `SHARPLIGHT_ATTN_FE_ENCODER_TILES=0` restores the old form.
   The remaining gap to TensorRT's fused MHA (1.45-1.7x on the RTX 5090) is the f32 Q / K / V reads.
+- Encoder K / V as f16 rows (#1705, docs/benchmarks/1705.md, CUDA and Vulkan): under single f16 products a fused Q / K / V projection
+  whose every reader is `Attention` (through `Slice` + `Reshape` views, queries before keys / values) gets a `KvHalfCopy`
+  (`GraphLowerer.AttentionKvHalf.cs`): gemm_cm2's staged split-f16 store and `splitk_reduce` write columns `Y_HALF_C0`.. as f16 rows
+  (`Y_HALF` 1, or 2 = without their f32 rows once every reader took the copy; checked after lowering through `KvHalfCopy.HalfOnly`),
+  matvec steps convert their rows in a launch of their own, and `PlanAttention` swaps K / V for strided f16 views (`KV_F16`,
+  `StridedKvReadable` takes f16). The copy rounds as `fe`'s own f32 tile conversion, so the scores are bit-identical. Lane-per-element
+  half stores in the staged store cost more than they saved (+3 µs on a 58 µs GEMM): lane pairs swap halves and store 32-bit words.
+  `SHARPLIGHT_ATTN_KV_F16_COPY=0` disables it.
+- Encoder attention output as the o projection's split rows (#1712, docs/benchmarks/1712.md, CUDA and Vulkan): `PlanAttentionSplitOutput`
+  (`GraphLowerer.AttentionSplitOut.cs`) gives bidirectional `fe` on the register softmax (FE_DS 1, no key ranges, DV % 32 == 0, no runs) a
+  second launch with `O_SPLIT` (attention.slang; `Params.ys` is one more pointer, hence its own launch, as #1276's FP4 rows) whose epilogue
+  writes `split_blocks`' rows (block-scaled with `O_SPLIT_HALVES` 1, block-split with 2) in gemm_cm2's `Y_SPLIT` mapping and rounding; the
+  rows go into `_splitCopies`, so the o projection reads them with `X_BLOCKS`. The f32 launch's variants are gated off at those steps; once
+  every reader takes the rows (`ReadersUseCopyFrom`, deferred) `O_SPLIT` 2 skips the f32 rows. Only where fe is selected exactly at
+  `FlashRowsWhen` (the launch holds the few-row `main` forms, fe and the scalar kernel: no decode / mixed / fm / native forms) and the output
+  lies in the arena (not a segment output). `SHARPLIGHT_ATTN_SPLIT_OUT=0` disables it.
 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
@@ -106,3 +126,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   docs/benchmarks/1425.md); in a per-step path submit on the device's one queue without waiting and let barriers order it (as
   `VulkanSegment.TryCopyInputFrom`). With resizable BAR, `MemoryUsage.Upload` staging is device-local video memory (the RTX 4090 offers all
   24 GB), so a copy into the upload staging is as fast as one into a device buffer.
+- Int8 GEMM token tiles (`mmq.slang` `gemm_mmq`, #1739, benchmarks/1739.md): for K ≤ 1,024 (encoders) `MmqTileRowsFor` weighs 64 vs
+  128-row tiles with `MmqTileCost` (waves of workgroups on `GemmWaveTiles` compute units x (fixed + K steps of the split's slice), fitted on
+  the RTX 4090); fp8 and longer K keep 64 rows only up to 64. The split probe in `EmitQuantizedGemm` still covers every (height, split):
+  both heights' tile counts, so the pick, are constant within each 64-row interval. Benchmark the 4090 with `--runs 3000`: OnnxBench's
+  default 30 runs of a ~1 ms model never leave idle clocks (P8) and read ~4x slow.
+- Int8 implicit-GEMM conv on Vulkan (#1723, docs/benchmarks/1723.md, `conv_int8.slang`): the CUDA int8 conv's planning (`GraphLowerer.ConvInt8.cs`,
+  docs/notes/cuda.md "Int8 implicit-GEMM conv") on SPIR-V devices with `MatrixInt8`, `SubgroupOps` and 32-lane subgroups (`ConvInt8Vulkan`:
+  the int8-input producers `TryLowerElementwiseInt8` join 4 lanes by shuffles), O a multiple of 4. Same tensors, macros, kernel parameters and
+  tiles (`ChooseConvInt8`; 2 x 2 fragments of 16x16x32 per subgroup), same "int8 out" / codes epilogues (generated Slang from `OpExpr`), same
+  separate group launch for split batches (measured 5 µs better at ResNet-18 b1 here too). K steps of 64 values: register prefetch + two
+  shared buffers, one barrier per step (2-3 steps in flight measured no faster on the RTX 4090 and spilled at 128x64). The store goes through
+  shared memory as [BN][BM] int32 (pixels fast for y's f32 stores; codes [BM][BN] for 16-byte y8 stores). K split: fused (`splitk.slang`'s
+  `splitk_arrive`, whole tiles [split][tiles][BN·BM] with `XWG_STORE` / `XWG_LOAD`), at least 12 steps per split (6 was slower: the hand-off
+  costs more than on CUDA), none without `CrossWorkgroupFences`. `round_even` (math_ext.slang) is GLSL.std.450 `RoundEven` on SPIR-V: the
+  floor / fmod formula cost ~4 µs per conv epilogue (ResNet-18 b8 0.405 → 0.344 ms).

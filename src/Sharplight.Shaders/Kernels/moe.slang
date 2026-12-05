@@ -62,8 +62,7 @@ void moe_matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform M
     {
         float w[8];
         load8(wb, ROW_BYTES, row, g, w);
-        float4* xq = (float4*)(xp + g * 8);
-        acc += dot8m(w, xq[0], xq[1]);
+        acc += dot8m(w, MV_F4(xp + g * 8), MV_F4(xp + g * 8 + 4));
     }
     float s = WaveActiveSum(acc);
     if (lane == 0) p.y[uint64_t(item) * N + row] = s;
@@ -181,10 +180,10 @@ void moe_gather_x16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
     if (r >= p.scratch[3 + 3 * tile]) return;
     uint o = p.scratch[2 + 3 * tile] + r;
     uint item = p.scratch[ROW_BASE + o];
-    float4* xp = (float4*)(p.x + uint64_t(PER_SLOT ? item : item / S) * X_STRIDE + c);
-    float4 a = xp[0], b = xp[1];
-    ((uint4*)(p.xs + uint64_t(o) * K + c))[0] = uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
-                                                       f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));
+    float* xp = p.x + uint64_t(PER_SLOT ? item : item / S) * X_STRIDE + c;
+    float4 a = CV_F4(xp), b = CV_F4(xp + 4);
+    CV_ST16(p.xs + uint64_t(o) * K + c, uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
+                                              f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16)));
 }
 #endif
 #endif
