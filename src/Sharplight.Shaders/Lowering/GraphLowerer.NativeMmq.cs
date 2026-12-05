@@ -121,10 +121,12 @@ internal sealed partial class GraphLowerer
     /// §199: from 1024 rows, with the smaller batches lowered as with Q6_K off, ±0.2 % up to 512 and +0.9..+1.2 % at 1024-8192).
     /// Where it is preferred (Ada), Q8_0R takes it from the generated int8 GEMM's first row (<see cref="MmqMinRows"/>, 33; Q8_0 has no
     /// K-quant decode GEMM, #1449): RTX 4090, Qwen3-8B Q8_0 decode steps at 33 / 48 / 64 sequences 13.76 / 15.34 / 17.35 → 13.23 / 14.53 /
-    /// 15.90 GPU ms; gpt-oss-20b's q8_0 LM head [2880 → 201088] at 64 rows 1.49 (gemm_cm2) / 1.43 ms (generated) → ~1.0 ms.
+    /// 15.90 GPU ms; gpt-oss-20b's q8_0 LM head [2880 → 201088] at 64 rows 1.49 (gemm_cm2) / 1.43 ms (generated) → ~1.0 ms. Since #1689
+    /// from <see cref="NativeQ8DecodeMinRows"/> (17) where the int8 GEMMs start there (<see cref="NativeQ8Decode"/>); narrower Q8_0 weights
+    /// still start at <see cref="MmqMinRowsFor"/>'s 33, which bounds this from below.
     /// </summary>
     private long NativeMmqMinRowsFor(DataType type)
-        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? (type == ShaderTypes.Q8_0R ? MmqMinRows : 65) : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
+        => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? (type == ShaderTypes.Q8_0R ? Math.Min(MmqMinRows, NativeQ8DecodeMinRows) : 65) : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
             : _opt.ComputeUnits > NativeMmqWideUnits ? NativeMmqWideMinRows : 65);
 
     /// <summary>

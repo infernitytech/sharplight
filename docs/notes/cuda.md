@@ -284,7 +284,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   through `Q8R_ALIGN` / `LOAD_U*_ALIGNED` (CUDA faults on a misaligned vector load), and `gemm_mmq_native` copies them in 4 / 8-byte
   cp.async parts (`MQN_Q8A`) with a 64-value last K step (`MQN_KTAIL`: copies stop at the row ends, the MMAs take 2 of 4 blocks). On Ada
   Q8_0R runs it from 33 rows (the generated `mmq.slang` before, 33-64): gpt-oss-20b's q8_0 LM head [2880 → 201088] at 64 rows 1.66 ms
-  (`gemm_cm2`, stored blocks) → 0.97 ms, Qwen3-8B Q8_0 decode at 33-64 rows -4..-8 % (benchmarks/1449.md). `bench_mmq.cu -DMQN_FMT=8`
+  (`gemm_cm2`, stored blocks) → 0.97 ms, Qwen3-8B Q8_0 decode at 33-64 rows -4..-8 % (benchmarks/1449.md). Since #1689 from 17 rows where K ≥ 4096 or N ≥ 32768 (`NativeQ8Decode`; the bound is on K so q / k / v groups and gate / up pairs start
+  at one row count and keep the multi / dual forms): Qwen3-8B Q8_0 decode at 17-32 rows −32 % (benchmarks/1689.md). `bench_mmq.cu -DMQN_FMT=8`
   writes Q8_0R weights; `bench/results/s378/harness.sh` takes `CCBIN` and `@<kernel file>` variants (A/B against main's kernel copy).
   On fedora-ws nvcc 13.3 needs `-ccbin g++-15` (the default gcc 16 is too new). q / k / v groups of one format run as one launch
   (`MQN_MULTI`, `EmitNativeMmqMultiGemm`, #353 §192); each member splits K by `NativeMmqSplitOf` whether or not that form runs (the

@@ -6,7 +6,7 @@ namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
 /// The int8 tensor-core GEMMs (<c>mmq.slang</c> from 33 rows, needs <c>matrix_int8</c>; on CUDA with <c>native_gemm_int8</c> the
-/// hand-written <c>gemm_mmq_native.cu</c> from 65 rows, Q8_0 from 33 where it is preferred) against the CPU oracle,
+/// hand-written <c>gemm_mmq_native.cu</c> from 65 rows, Q8_0 from 33 where it is preferred, from 17 for K >= 4096, #1689) against the CPU oracle,
 /// and the f16 tensor-core GEMM that replaces it when the feature is disabled. Every supported weight format is switched to
 /// the int8 GEMM for these tests (by default only some formats use it).
 /// </summary>
