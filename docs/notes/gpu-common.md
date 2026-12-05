@@ -316,6 +316,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   group; gate / up pairs as two products + their group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
   rows; partials reduced in split order). gemm_cm2's per-output sum does not depend on its token tile (one 64-value K block, MMAs chained in
   K order, ranged f16 rows scaled per row). NVFP4 dense is row-invariant since #1110.
+  Larger batches of such plans sum the same split in one workgroup (#1484, `MatMulPlan.SliceMinRows`, `BatchInvariantSliceRows`): gemm_cm2
+  with `GEMM_SLICES` S zeroes its accumulators per K slice (split-K's KS, same GBK), adds each slice into an f32 running total in slice order
+  (= `splitk_reduce`'s `((0 + p0) + p1) + ...`) and stores `MM_STORE(total * X_RS inverse)` as the reduction does — no partial scratch, no
+  reduce launch, bit-identical (`BatchInvariantSliceTests`). Rule: from the rows whose 32-row tile grid covers half a wave (S <= 4) / a
+  wave (S > 4), 48-row tiles once their grid fills a wave; 64-row tiles measured slower, 128-row (4 x 4 fragments per warp) spills.
+  Keep the slice form's GBK equal to the split launch's (both 64: `GemmBlockK` 64, K % 64 == 0) or KS and so the arithmetic differ.
   Block-scaled FP8 (#1472, `BatchInvariantFp8`, `BatchInvariantGemmForms`): the hand-written FP8 GEMM on quantize_fp8's E4M3 rows from one
   row (`Fp8GemmMinRows` / native min 1, gate / up on its dual form from one row, no fused matvec / skinny GEMM): every tile form of
   `gemm_fp8_native.cu` and the plain (not block-scaled) 128-row tiles of `gemm_fp8_tma.cu` sum a K block's MMAs into a fresh accumulator,

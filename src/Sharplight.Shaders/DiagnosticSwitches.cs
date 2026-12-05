@@ -471,6 +471,16 @@ internal static class DiagnosticSwitches
     /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471; default: the split of 32 rows), or null.</summary>
     public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
 
+    /// <summary>
+    /// Forced first row count from which batch-invariant matmuls sum their K slices inside one gemm_cm2 workgroup (<c>GEMM_SLICES</c>, #1484)
+    /// instead of the split-K launch and its reduction (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_ROWS=n</c>; 0: never), or null for the rule
+    /// (<c>GraphLowerer.BatchInvariantSliceMinRows</c>).
+    /// </summary>
+    public static long? BatchInvariantSliceRows { get; } = ReadLong("SHARPLIGHT_BATCH_INVARIANT_SLICE_ROWS");
+
+    /// <summary>Forced token tile (32, 48, 64 or 128) of the in-workgroup K slices of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE</c>, #1484), or null.</summary>
+    public static int? BatchInvariantSliceTile { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE") is { } tile && tile is 32 or 48 or 64 or 128 ? tile : null;
+
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = ReadLong("SHARPLIGHT_MMVQ_MAX_ROWS");
 

@@ -3192,6 +3192,20 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     uint kBeg = 0, kEnd = K;
     float* yb = p.y;
 #endif
+    // GEMM_SLICES > 1 (batch-invariant serving, #1484; with SPLITK 1): the arithmetic of a SPLITK = GEMM_SLICES launch and its
+    // splitk_reduce inside one workgroup. Each of the GEMM_SLICES K slices (the split-K slices: KS values, the last ones possibly short
+    // or empty) runs its MMAs from zeroed accumulators as split-K's slice z does; the slice sums are then added to an f32 running total in
+    // slice order (total = ((0 + p0) + p1) + ...), exactly splitk_reduce's sum, and the store applies the reduction's row scale (X_RS)
+    // and MM_STORE (epilogue). So rows come out bit-identical to the split-K launch without the partials' round trip through scratch.
+#ifndef GEMM_SLICES
+#define GEMM_SLICES 1
+#endif
+#if GEMM_SLICES > 1
+#if SPLITK > 1 || SPLITK_FUSED || GEMM_SPLIT || GEMM_FRAG8 || MOE || DUAL || MULTI > 1 || Y_SPLIT || X_BLOCKS
+#error "GEMM_SLICES is the single-matrix f16 / decoded-weight gemm_cm2 without split-K, split-f16, expert, dual or multi-output forms"
+#endif
+    const uint KS = ((K / GBK + GEMM_SLICES - 1) / GEMM_SLICES) * GBK;
+#endif
 
 #if (Y_SPLIT || X_BLOCKS) && !SL_TARGET_CUDA
     // ACC_PROBE (#834): Y_SPLIT's store and X_BLOCKS' block scales address accumulator elements by the mma register layout
@@ -3663,6 +3677,15 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #ifndef GEMM_EXP
 #define GEMM_EXP 0
 #endif
+#if GEMM_SLICES > 1
+    Acc2 sliceTotal[FRAG_M][FRAG_N];
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) sliceTotal[i][j] = Acc2(0.0);
+    for (uint slice = 0; slice < GEMM_SLICES; slice++)
+    {
+    kBeg = min(uint(K), slice * KS);
+    kEnd = min(uint(K), kBeg + KS);
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = Acc2(0.0);
+#endif
 #if GPF == 2 && GNBUF == 2
     // Double-buffered tiles with two register sets: entering step s, buffer s % 2 holds step s, register set (s + 1) % 2 the
     // loads of step s + 1 and set s % 2 those of step s + 2. Step s multiplies its buffer, stages step s + 1 into the other one
@@ -3780,6 +3803,13 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         if (more) { STAGE(0, 0u) }
         GroupMemoryBarrierWithGroupSync();
 #endif
+    }
+#endif
+#if GEMM_SLICES > 1
+    // The slice's sums into the running total (an empty slice adds zeros, as its split-K partial does); the barrier keeps the next
+    // slice's first staging behind every subgroup's last MMAs of this one (the unrolled loops may leave without one).
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) sliceTotal[i][j] = sliceTotal[i][j] + acc[i][j];
+    GroupMemoryBarrierWithGroupSync();
     }
 #endif
     #undef COMPUTE
@@ -4207,6 +4237,37 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             {
                 uint w = lane + e * 32, t = tRow + w / 16, n = nCol + w % 16;
                 if (t < p.T && n < nMember) my[uint64_t(t) * nMember + n] = gC[sg * 256 + w];
+            }
+            GroupMemoryBarrierWithWaveSync();
+        }
+    }
+    return;
+#endif
+#if GEMM_SLICES > 1
+    // The reduction's store (splitk_reduce): the total times the row-ranged copy's inverse row scale (X_RS), then MM_STORE, into rows of
+    // Y_STRIDE; staged through the subgroup's shared slice.
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j++)
+        {
+            sliceTotal[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint w = lane + e * 32;
+                uint t = t0 + GEMM_ROW(i) + w / 16;
+                uint n = n0 + wn + j * 16 + w % 16;
+                if (t < p.T && n < N)
+                {
+                    float s = gC[sg * 256 + w];
+#ifdef X_RS
+                    s *= f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
+#endif
+                    p.y[uint64_t(t) * Y_STRIDE + n] = MM_STORE(s, t, n);
+                }
             }
             GroupMemoryBarrierWithWaveSync();
         }
