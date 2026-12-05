@@ -316,7 +316,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     private long _registeredBytes;
 
     /// <summary>
-    /// Bytes of mapped weight files that streamed segments may page-lock for direct copies (<see cref="TryRegisterHost"/>): the pinned host
+    /// Bytes of mapped weight files that streamed segments may page-lock for direct copies (<see cref="TryRegisterHost(byte*, long, bool)"/>): the pinned host
     /// memory limit when one is set, else half of the memory available to the process. The pages cannot be reclaimed while locked; they are
     /// the experts the CPU reads at every step of an offloaded model, which must stay in memory for it to run at speed anyway.
     /// </summary>
@@ -334,8 +334,16 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// <see cref="DeviceMemoryLimits.PinnedHostMemory"/> caps it, not the default half of the process memory meant for mapped files. It is
     /// also written after it is locked, so it locks writable instead of read-only.
     /// </param>
-    internal bool TryRegisterHost(byte* start, long bytes, bool committed = false)
+    internal bool TryRegisterHost(byte* start, long bytes, bool committed = false) => TryRegisterHost(start, bytes, out _, committed);
+
+    /// <inheritdoc cref="TryRegisterHost(byte*, long, bool)"/>
+    /// <param name="start">The first byte.</param>
+    /// <param name="bytes">Bytes to lock.</param>
+    /// <param name="overBudget">True when the budget refused the range (false when the driver did, or the range was locked).</param>
+    /// <param name="committed">As for <see cref="TryRegisterHost(byte*, long, bool)"/>.</param>
+    internal bool TryRegisterHost(byte* start, long bytes, out bool overBudget, bool committed = false)
     {
+        overBudget = false;
         lock (_registered)
         {
             if (_registered.TryGetValue((nint)start, out var entry) && entry.Bytes == bytes)
@@ -347,6 +355,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             long budget = committed ? Limits.PinnedHostMemory ?? long.MaxValue : RegisterBudget;
             if (_registeredBytes + bytes > budget)
             {
+                overBudget = true;
                 return false;
             }
 
@@ -370,7 +379,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         }
     }
 
-    /// <summary>Gives up a hold from <see cref="TryRegisterHost"/>; the last one unregisters the range.</summary>
+    /// <summary>Gives up a hold from <see cref="TryRegisterHost(byte*, long, bool)"/>; the last one unregisters the range.</summary>
     internal void UnregisterHost(byte* start)
     {
         lock (_registered)
@@ -405,7 +414,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
     /// <summary>
     /// The copier that queues copies of pageable host memory without taking the calling thread (<see cref="CudaStagedCopier"/>), shared by
-    /// the device's sparse segments for the expert banks <see cref="TryRegisterHost"/> could not page-lock (#1427, with
+    /// the device's sparse segments for the expert banks <see cref="TryRegisterHost(byte*, long, bool)"/> could not page-lock (#1427, with
     /// <c>SHARPLIGHT_CUDA_STAGED_COPIES=1</c>); created on first use, null when the page-locked slots are refused. Hold
     /// <see cref="StreamLock"/> while using it.
     /// </summary>
@@ -422,6 +431,68 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
             return _stagedCopier;
         }
+    }
+
+    private CudaHostGather? _hostGather;
+    private bool _hostGatherTried;
+    private int _pageableAccess = -1;
+
+    /// <summary>
+    /// The kernel that copies pageable host memory the device reads directly (<see cref="CudaHostGather"/>, #1432), shared by the device's
+    /// sparse segments for the expert banks <see cref="TryRegisterHost(byte*, long, bool)"/> could not page-lock on a driver with
+    /// <see cref="PageableMemoryAccess"/>; loaded on first use, null when the driver refuses it. Hold <see cref="StreamLock"/> while using it.
+    /// </summary>
+    internal CudaHostGather? HostGather()
+    {
+        lock (StreamLock)
+        {
+            if (!_hostGatherTried)
+            {
+                _hostGatherTried = true;
+                Enter();
+                _hostGather = CudaHostGather.TryCreate(this);
+            }
+
+            return _hostGather;
+        }
+    }
+
+    /// <summary>
+    /// Whether the device reads pageable host memory directly (<c>CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS</c>: HMM on Linux). 1 with driver
+    /// 610.57 (open kernel module) on the RTX 4090 and RTX PRO 6000, which have no <see cref="ReadOnlyHostRegister"/>; 0 with driver 595.112 on
+    /// the RTX 5090 (#1427).
+    /// </summary>
+    internal bool PageableMemoryAccess
+    {
+        get
+        {
+            if (_pageableAccess < 0)
+            {
+                int value;
+                _pageableAccess = CudaApi.cuDeviceGetAttribute(&value, CuDeviceAttribute.PageableMemoryAccess, Properties.Ordinal) == 0 && value != 0 ? 1 : 0;
+            }
+
+            return _pageableAccess == 1;
+        }
+    }
+
+    /// <summary>
+    /// Whether sparse expert compilations copy expert banks the driver cannot page-lock with <see cref="HostGather"/> where the device has
+    /// <see cref="PageableMemoryAccess"/> (<c>SHARPLIGHT_CUDA_HMM_COPIES=1</c>; settable for tests, before compiling).
+    /// </summary>
+    internal bool HmmExpertCopies { get; set; } = DiagnosticSwitches.HmmCopies;
+
+    /// <summary>
+    /// Sets up the device's mappings of the pages of a pageable host range (<see cref="CudaApi.cuMemPrefetchAsync"/> to this device; a shared
+    /// file mapping's pages stay in host memory), so that <see cref="HostGather"/>'s kernels read them over the bus without page faults: a
+    /// fault is serviced by the CPU at ~0.3 GB/s, the prefetch maps ~3.3 GB/s (RTX 4090, docs/benchmarks/1432.md). Pages the kernel later
+    /// finds unmapped (reclaimed and read back) fault and are mapped again. Returns false when the driver refuses.
+    /// </summary>
+    internal bool MapForDevice(nint start, long bytes)
+    {
+        Enter();
+        var device = new CuMemLocation { Type = CudaApi.MemLocationTypeDevice, Id = Properties.Ordinal };
+        return CudaApi.cuMemPrefetchAsync((ulong)start, (nuint)bytes, device, 0, Stream) == 0;
     }
 
     /// <summary>
@@ -459,10 +530,15 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             return;
         }
 
+        string split = PageableMemoryAccess && HmmExpertCopies
+            ? "expert passes with experts on the CPU copy the selected experts by GPU reads of the mapping (HMM, PAGEABLE_MEMORY_ACCESS = 1, "
+              + "SHARPLIGHT_CUDA_HMM_COPIES=1; the banks are mapped for the device at load)"
+            : "expert passes with experts on the CPU are not split with the GPU (SHARPLIGHT_CUDA_STAGED_COPIES=1 splits them, copying the "
+              + "selected experts through page-locked staging"
+              + (PageableMemoryAccess ? "; SHARPLIGHT_CUDA_HMM_COPIES=1 by GPU reads of the mapping, the device having HMM)" : ")");
         log($"[load] {Info.Name}: the driver cannot page-lock read-only memory (READ_ONLY_HOST_REGISTER_SUPPORTED = 0, driver "
             + $"{Properties.DriverText}), so the mapped weights of streamed segments are copied through staging on the calling thread and "
-            + "expert passes with experts on the CPU are not split with the GPU (SHARPLIGHT_CUDA_STAGED_COPIES=1 splits them, copying the "
-            + "selected experts through page-locked staging)");
+            + split);
     }
 
     /// <summary>Serializes the use of the streaming uploader (<see cref="StreamUploader"/>).</summary>
@@ -1230,6 +1306,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             // Its stream, events and page-locked slots went with the context; only the accounting of the slots is left.
             _stagedCopier?.Dispose();
             _stagedCopier = null;
+            _hostGather = null;
             _disposed = true;
             CudaApi.cuDevicePrimaryCtxRelease(Properties.Ordinal);
             return;
@@ -1259,6 +1336,8 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         _streamUploader = null;
         _stagedCopier?.Dispose();
         _stagedCopier = null;
+        _hostGather?.Dispose();
+        _hostGather = null;
         CudaApi.cuStreamDestroy(Stream);
         _disposed = true;
         CudaApi.cuDevicePrimaryCtxRelease(Properties.Ordinal);

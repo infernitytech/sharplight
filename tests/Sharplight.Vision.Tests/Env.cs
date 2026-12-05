@@ -25,6 +25,9 @@ internal static class Env
     public static readonly string GgufQwen25Vl3b = Path.Combine(Home, "models/gguf/Qwen2.5-VL-3B-Instruct/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf");
     public static readonly string MmprojQwen25Vl3b = Path.Combine(Home, "models/gguf/Qwen2.5-VL-3B-Instruct/mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf");
 
+    public static readonly string GgufQwen4 = Path.Combine(Home, "models/gguf/Qwen4-35B-A3B/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf");
+    public static readonly string MmprojQwen4 = Path.Combine(Home, "models/gguf/Qwen4-35B-A3B/mmproj-Qwen4-35B-A3B-Q8_0.gguf");
+
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
     public static RgbImage Shapes() => new(320, 320, File.ReadAllBytes(Fixture("shapes_320x320.rgb")));

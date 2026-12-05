@@ -22,10 +22,10 @@ internal sealed class ConformerStreamEncoder : IDisposable
     private readonly CompiledModel _graph;
     private readonly Dim _offlineRows;
     private readonly Value _features;
-    private readonly Value _picked;
-    private readonly Value _queries;
+    private readonly Value _pickedInput;
+    private readonly Value _queriesInput;
     private readonly Value _positions;
-    private readonly Value _spans;
+    private readonly Value _spansInput;
     private readonly Value _attentionInput;
     private readonly Value _convInput;
     private readonly Value? _prompt;
@@ -38,6 +38,13 @@ internal sealed class ConformerStreamEncoder : IDisposable
     private readonly RunParameters _run = new();
     private float[] _rowsOut = [];
     private float[] _layerRows = [];
+
+    // Per-run input scratch, grown to the largest run and reused (#1563): the time-major features, the picked and query rows, the distance and span tables.
+    private float[] _timeMajor = [];
+    private int[] _picked = [];
+    private int[] _queries = [];
+    private int[] _distances = [];
+    private int[] _spans = [];
 
     /// <summary>Whether <paramref name="model"/> has the streaming encoder graph.</summary>
     /// <param name="model">A speech-recognition model.</param>
@@ -70,10 +77,10 @@ internal sealed class ConformerStreamEncoder : IDisposable
         {
             var g = _graph.Graph;
             _features = g.Input(InputRole.AudioFeatures);
-            _picked = g.Inputs.Single(v => v.Input!.Name == Architectures.ConformerEncoder.StreamRowsInput);
-            _queries = g.Inputs.Single(v => v.Input!.Name == Architectures.ConformerEncoder.StreamQueryRowsInput);
+            _pickedInput = g.Inputs.Single(v => v.Input!.Name == Architectures.ConformerEncoder.StreamRowsInput);
+            _queriesInput = g.Inputs.Single(v => v.Input!.Name == Architectures.ConformerEncoder.StreamQueryRowsInput);
             _positions = g.Input(InputRole.Positions);
-            _spans = g.Input(InputRole.RowSpans);
+            _spansInput = g.Input(InputRole.RowSpans);
             _attentionInput = g.Inputs.Single(v => v.Input!.Name == Architectures.ConformerEncoder.AttentionCacheInput);
             _convInput = g.Inputs.Single(v => v.Input!.Name == Architectures.ConformerEncoder.ConvolutionCacheInput);
             _prompt = g.Inputs.FirstOrDefault(v => v.Input!.Name == "prompt");
@@ -210,25 +217,25 @@ internal sealed class ConformerStreamEncoder : IDisposable
         _run.Symbols[Architectures.ConformerEncoder.StreamRowSymbol] = count;
         _run.SkipOutputs.Clear();
         _run.SkipOutputs.Add(WellKnown.HiddenOutput);
-        _graph.SetInput(_features, TimeMajor(window, frames));
-        var picked = new int[count];
-        var queries = new int[count];
+        _graph.SetInput<float>(_features, TimeMajor(window, frames));
+        var picked = Grow(ref _picked, count);
+        var queries = Grow(ref _queries, count);
         for (int i = 0; i < count; i++)
         {
             picked[i] = first - windowRow + i;
             queries[i] = CacheRows + i;
         }
 
-        _graph.SetInput<int>(_picked, picked);
-        _graph.SetInput<int>(_queries, queries);
-        var distances = new int[(2 * keys) - 1];
+        _graph.SetInput<int>(_pickedInput, picked);
+        _graph.SetInput<int>(_queriesInput, queries);
+        var distances = Grow(ref _distances, (2 * keys) - 1);
         for (int i = 0; i < distances.Length; i++)
         {
             distances[i] = keys - 1 - i;
         }
 
         _graph.SetInput<int>(_positions, distances);
-        _graph.SetInput<int>(_spans, Spans(first, end));
+        _graph.SetInput<int>(_spansInput, Spans(first, end));
         _graph.SetInput<float>(_attentionInput, _attentionCache);
         _graph.SetInput<float>(_convInput, _convCache);
         if (_prompt is not null)
@@ -295,11 +302,11 @@ internal sealed class ConformerStreamEncoder : IDisposable
 
     // The attention spans over [cache, new rows]: a new row sees the chunks of its left context (cached rows before the stream's start lie before them)
     // up to the end of its own chunk or of the run; a cached row only itself (its output is not used).
-    private int[] Spans(int first, int end)
+    private Span<int> Spans(int first, int end)
     {
         int keys = CacheRows + (end - first);
         int origin = first - CacheRows;
-        var spans = new int[2 * keys];
+        var spans = Grow(ref _spans, 2 * keys);
         for (int i = 0; i < CacheRows; i++)
         {
             spans[2 * i] = i;
@@ -319,9 +326,20 @@ internal sealed class ConformerStreamEncoder : IDisposable
         return spans;
     }
 
-    private float[] TimeMajor(ReadOnlySpan<float> window, int frames)
+    // The first `length` elements of `buffer`, reallocated when it is shorter (every element is written by the caller).
+    private static Span<T> Grow<T>(ref T[] buffer, int length)
     {
-        var result = new float[Channels * frames];
+        if (buffer.Length < length)
+        {
+            buffer = new T[length];
+        }
+
+        return buffer.AsSpan(0, length);
+    }
+
+    private Span<float> TimeMajor(ReadOnlySpan<float> window, int frames)
+    {
+        var result = Grow(ref _timeMajor, Channels * frames);
         for (int c = 0; c < Channels; c++)
         {
             var row = window.Slice(c * frames, frames);

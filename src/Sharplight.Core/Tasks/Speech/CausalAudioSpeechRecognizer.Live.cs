@@ -184,6 +184,11 @@ internal sealed partial class CausalAudioSpeechRecognizer
         private readonly int _window;
         private readonly List<float> _signal = [];
         private readonly List<float> _frames = [];
+
+        // Per-pass scratch reused across passes (#1563): the run parameters of the stem and stream graphs, the stream's position and span tables.
+        private readonly RunParameters _run = new();
+        private int[] _positions = [];
+        private int[] _spans = [];
         private long _signalBase;
         private long _signalEnd;
         private int _frameBase;
@@ -279,7 +284,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
             Value StemInput(string name) => stem.Graph.Inputs.First(v => v.Input!.Name == name);
             stem.SetInput<float>(StemInput(ChunkedAudioTowerGraph.FeaturesInput),
                 (ReadOnlySpan<float>)CollectionsMarshal.AsSpan(_frames).Slice((from - context - _frameBase) * _mel, frames * _mel));
-            var run = new RunParameters();
+            var run = Run();
             run.Symbols[WellKnown.AudioFrameSymbol] = frames;
             stem.Run(run);
             int hidden = (int)stem.Graph.Outputs[CausalAudioTowerGraph.StemOutput].Shape[1].Fixed;
@@ -296,18 +301,31 @@ internal sealed partial class CausalAudioSpeechRecognizer
             }
         }
 
+        // The reused run parameters, cleared for the next graph run.
+        private RunParameters Run()
+        {
+            _run.Symbols.Clear();
+            _run.Scalars.Clear();
+            return _run;
+        }
+
         // The stream graph over the stem rows of frames [from, to) (after the context's rows); returns one embedding row per step.
         private (PooledBuffer<float> Block, int Rows) EncodeRows(float[] stemRows, int hidden, int from, int to, int context)
         {
-
             int skip = context / 2;
             int rows = (to - from) / 2;
             int firstRow = from / 2;
             var stream = _owner._stream!;
             Value Input(string name) => stream.Graph.Inputs.First(v => v.Input!.Name == name);
             stream.SetInput<float>(Input(CausalAudioTowerGraph.StreamRowsInput), stemRows.AsSpan(skip * hidden, rows * hidden));
-            var positions = new int[rows];
-            var spans = new int[rows * 2];
+            if (_positions.Length < rows)
+            {
+                _positions = new int[rows];
+                _spans = new int[rows * 2];
+            }
+
+            var positions = _positions.AsSpan(0, rows);
+            var spans = _spans.AsSpan(0, rows * 2);
             for (int i = 0; i < rows; i++)
             {
                 int row = firstRow + i;
@@ -320,7 +338,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
             stream.SetInput<int>(Input(ChunkedAudioTowerGraph.PositionsInput), positions);
             stream.SetInput<int>(Input(ChunkedAudioTowerGraph.SpansInput), spans);
             int outRows = rows / _owner.Downsample;
-            var run = new RunParameters();
+            var run = Run();
             run.Symbols[WellKnown.AudioFrameSymbol] = rows;
             run.Symbols[WellKnown.EncoderSymbol] = outRows;
             run.Scalars[WellKnown.PastScalar] = firstRow;

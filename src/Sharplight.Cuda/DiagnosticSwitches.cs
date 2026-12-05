@@ -22,6 +22,11 @@ namespace Sharplight.Cuda;
 /// filled by host functions off the calling thread (<c>CudaStagedCopier</c>), instead of being dropped (the CPU then computes small
 /// expert passes alone). Off by default: the fills take the CPU memory bandwidth the CPU share needs, and split decode measured slower
 /// than the CPU alone on the RTX 4090 (docs/benchmarks/1427.md).</item>
+/// <item><c>SHARPLIGHT_CUDA_HMM_COPIES=1</c>: where the driver cannot page-lock the mapped expert banks but the device reads pageable memory
+/// (HMM, <c>CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS</c> = 1, as driver 610), sparse expert compilations copy the selected experts with a
+/// kernel reading the mapping directly (<c>CudaHostGather</c>, after mapping the banks for the device at load), without CPU work (#1432).
+/// Takes precedence over <c>SHARPLIGHT_CUDA_STAGED_COPIES</c>. Off by default: on the RTX 4090's PCIe 4.0 x8 link split decode measured on
+/// par with the CPU alone, and the mapping adds ~2 s to the load (docs/benchmarks/1432.md).</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
 /// </list>
@@ -57,6 +62,9 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_CUDA_STAGED_COPIES</c> (default off).</summary>
     public static bool StagedCopies { get; } = IsSet("SHARPLIGHT_CUDA_STAGED_COPIES");
+
+    /// <summary><c>SHARPLIGHT_CUDA_HMM_COPIES</c> (default off).</summary>
+    public static bool HmmCopies { get; } = IsSet("SHARPLIGHT_CUDA_HMM_COPIES");
 
     public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
