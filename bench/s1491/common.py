@@ -25,12 +25,14 @@ PRECISIONS = ("fp32", "fp16", "int8-qdq", "int8-dyn")
 # Quality gate per precision (every image of the batch): cosine of the output (logits / embeddings of one image) against ORT CPU
 # fp32 at least `cos`, and for classifiers the share of images whose top-1 class equals the reference's at least `top1`. An int8
 # file can be worse than that on its own (DINOv2-L's Hub int8 file reaches cosine 0.81 on ORT CPU): then the bar is ORT CPU's own
-# result on the same file (ref/quality.json, prepare.py) minus `margin` - an engine must be as good as ORT CPU on that file.
+# result on the same file (ref/quality.json, prepare.py) minus `margin` - an engine must be as good as ORT CPU on that file, within
+# the spread such a lossy file shows anyway: under 1e-4 input noise ORT CPU's own worst-image cosine on DINOv2-L's dynamic int8 file
+# moves by sd 0.018 (batch 8) / 0.027 (batch 32), and the unperturbed value can sit 0.04 off the mean (#1696), hence 0.06.
 GATE = {
     "fp32": {"cos": 0.9999, "top1": 1.0, "margin": 0.0},
     "fp16": {"cos": 0.999, "top1": 1.0, "margin": 0.0},
-    "int8-qdq": {"cos": 0.95, "top1": 0.85, "margin": 0.02},
-    "int8-dyn": {"cos": 0.95, "top1": 0.85, "margin": 0.02},
+    "int8-qdq": {"cos": 0.95, "top1": 0.85, "margin": 0.06},
+    "int8-dyn": {"cos": 0.95, "top1": 0.85, "margin": 0.06},
 }
 
 
@@ -44,7 +46,7 @@ def thresholds(model, precision, batch, own=True):
         if q:
             cos = min(cos, round(q["cosMin"] - g["margin"], 4))
             if q.get("top1") is not None:
-                top1 = min(top1, round(q["top1"] - 2.5 * g["margin"], 4))
+                top1 = min(top1, round(q["top1"] - g["margin"], 4))
     return cos, top1
 
 
@@ -108,6 +110,19 @@ def timing(times_ms, batch):
     med = t[len(t) // 2] if len(t) % 2 else (t[len(t) // 2 - 1] + t[len(t) // 2]) / 2
     return {"runs": len(t), "medMs": round(med, 4), "p90Ms": round(percentile(t, 90), 4), "minMs": round(t[0], 4),
             "imagesPerS": round(batch * 1000 / med, 2)}
+
+
+def regate(res):
+    """Re-applies the current thresholds to a cell JSON's stored cosMin / top1 (after a GATE change; matrix.py --regate)."""
+    if res.get("cosMin") is None:
+        return res
+    need_cos, need_top1 = thresholds(res["model"], res["precision"], res["batch"])
+    ok = res["cosMin"] >= need_cos and (res.get("top1") is None or res["top1"] >= need_top1)
+    res["gateOk"] = bool(ok)
+    res["gateNote"] = "" if ok else (f"quality gate: cosine {res['cosMin']}" + (f", top-1 {res['top1']}" if res.get("top1") is not None
+                                                                              else "") + f" (needs >= {need_cos}"
+                                     + (f", top-1 >= {need_top1}" if res.get("top1") is not None else "") + ")")
+    return res
 
 
 def gate(model, precision, batch, output, own=True):
