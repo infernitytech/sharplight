@@ -685,6 +685,8 @@ class GpuOccupancyTests(unittest.TestCase):
     def test_placement_oom_markers(self):
         self.assertTrue(run.gpu_occupancy.is_placement_oom(OOM))
         self.assertTrue(run.gpu_occupancy.is_placement_oom("group 'input' (0.00 GiB) has no room"))
+        self.assertTrue(run.gpu_occupancy.is_placement_oom(
+            "Sharplight.Runtime.DeviceOutOfMemoryException : out of memory allocating 512 MiB (ErrorOutOfDeviceMemory)"))
         self.assertFalse(run.gpu_occupancy.is_placement_oom("Assert.Equal() Failure: expected 3, actual 4"))
 
     def test_wait_until_free_is_bounded(self):

@@ -16,7 +16,8 @@ import threading
 import time
 
 # Messages of a GPU placement / device allocation failure (not host OOM: OutOfMemoryException is the managed heap).
-PLACEMENT_OOM_MARKERS = ("InsufficientMemoryException", "has no room", "Model does not fit", "ERROR_OUT_OF_DEVICE_MEMORY",
+PLACEMENT_OOM_MARKERS = ("InsufficientMemoryException", "has no room", "Model does not fit", "DeviceOutOfMemoryException",
+                         "ErrorOutOfDeviceMemory", "ERROR_OUT_OF_DEVICE_MEMORY",
                          "CUDA_ERROR_OUT_OF_MEMORY", "cudaErrorMemoryAllocation")
 DEFAULT_FOREIGN_PERCENT = 10.0
 

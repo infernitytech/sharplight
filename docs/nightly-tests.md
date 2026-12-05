@@ -68,7 +68,7 @@ during each suite and each probe: `nvidia-smi` used / total memory and the compu
 compute app accounts for (a Vulkan client nvidia-smi lists as a graphics app) counts as foreign too. report.md gets a GPU column (used
 before / total, foreign peak) and a list per suite and probe with the largest foreign processes; a regular draft names its suite's
 occupancy. The placement planner sizes models against *free* VRAM, so a test failing with a GPU placement OOM
-(`InsufficientMemoryException`, "Model does not fit", "has no room", Vulkan / CUDA out-of-device-memory) while foreign processes held more
+(`InsufficientMemoryException`, "Model does not fit", "has no room", `DeviceOutOfMemoryException` / Vulkan / CUDA out-of-device-memory) while foreign processes held more
 than `--foreign-vram-percent` (10; `SHARPLIGHT_NIGHTLY_FOREIGN_VRAM_PERCENT`) of the GPU says nothing about the merges: when its probe
 at the night's commit fails that way, it is not bisected and joins the suite's memory-pressure draft ("N tests of <suite> failed with
 GPU placement OOMs on a shared GPU on <host> (other processes held P % of VRAM)", search `<suite> on a shared GPU`; mixed with tests
@@ -209,6 +209,11 @@ session unless its occupancy list shows the GPU idle (foreign peak under 10 %). 
 "GPU during the suite" in its body / the GPU column of the run's report.md: a high foreign peak means close it as flaky after a look
 at the merge's diff; a low one means rerun the reproduce command on an idle GPU. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room"
 (a tiny-random model, #1673) is the same: no free VRAM at all.
+A `DeviceOutOfMemoryException` "out of memory allocating N MiB … ErrorOutOfDeviceMemory" whose heap line shows a budget far below the
+card (#1680: "device-local 97887 MiB, budget 4432.1 MiB, process usage 2096.1 MiB") is the same — the budget is what other processes left.
+Several tests of one suite failing with the same message in one night (#1676 / #1677 / #1678: three MoshiTests, Moshi 7B "needs 14.22 GiB") point the
+same way; #1677 ran the whole MoshiTests class on an idle RTX 5090 (CUDA; Vulkan does not start there): 15 passed, 2 skipped, 17.6 GB peak VRAM.
+Agent sessions share fedora-blackwell's GPU with the nightly (vLLM benchmarks take ~90 % of it); since #1686 the runner records that.
 
 Where it runs:
 
