@@ -766,7 +766,7 @@ internal sealed partial class GraphLowerer
             var inGroup = group.ToHashSet();
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             var matmul = external.Select(v => v.Producer).OfType<Node>().FirstOrDefault(p => p.Op.Name == "MatMul" && position.ContainsKey(p));
-            if (matmul is null || external.Count > MaxMatMulEpilogueArgs + 1 || _segmentOutputs.Contains(matmul.Output)
+            if (matmul is null || external.Count(v => EpilogueLiteral(v) is null) > MaxMatMulEpilogueArgs + 1 || _segmentOutputs.Contains(matmul.Output)
                 || matmul.Output.Type != DataType.F32 || consumers[matmul.Output].Any(c => !inGroup.Contains(c)))
             {
                 continue;
@@ -779,7 +779,8 @@ internal sealed partial class GraphLowerer
             // #1691: f16 / bf16 weights too (an f16 ONNX encoder's bias + GELU / bias + residual): the split-K reduction or the hand-written
             // f16 GEMM's store applies the group, the group's own launch the other row counts (LowerMatMul).
             bool halfWeights = (w.Type == DataType.F16 || w.Type == DataType.BF16) && DiagnosticSwitches.HalfWeightEpilogues;
-            if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || (w.Type != DataType.F32 && !intDotWeights && !halfWeights) || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic
+            if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || (w.Type != DataType.F32 && !intDotWeights && !halfWeights && !NativeMmqEpilogueWeights(matmul))
+                || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic
                 || group.Any(n => !n.Output.Shape.Equals(shape) || n.Output.Type != DataType.F32 || n.Inputs.Any(i => i.Type != DataType.F32))
                 || external.Any(v => v != matmul.Output && MatMulEpilogueArgKind(v, shape, w.Shape[0]) < 0))
             {
@@ -802,7 +803,25 @@ internal sealed partial class GraphLowerer
         units.RemoveAll(removed.Contains);
     }
 
-    /// <summary>Most extra tensors (besides the product) a matmul store epilogue reads.</summary>
+    /// <summary>
+    /// True when the prompt-sized batches of <paramref name="matmul"/> run on the hand-written int8 MMA GEMM, whose store applies an epilogue
+    /// (<see cref="NativeMmqEpilogueSource"/>, #1692): Q8_0 weights where the int8 GEMMs serve them on CUDA C++ compiles. The other launches
+    /// of such a matmul leave the group to its own launch.
+    /// </summary>
+    private bool NativeMmqEpilogueWeights(Node matmul)
+    {
+        var w = matmul.Inputs[1];
+        if (!DiagnosticSwitches.NativeMmqEpilogue || w.Type != DataType.Q8_0 || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic || w.Shape[1].IsSymbolic)
+        {
+            return false;
+        }
+
+        long n = w.Shape[0].Fixed;
+        long k = w.Shape[1].Fixed;
+        return QuantizedActivationsAllowed(matmul) && UseNativeMmq(ShaderTypes.Q8_0R, k) && UseMmq(ShaderTypes.Q8_0R, n, k);
+    }
+
+    /// <summary>Most extra tensors (besides the product) a matmul store epilogue reads (one-element constants are literals).</summary>
     private const int MaxMatMulEpilogueArgs = 3;
 
     /// <summary>

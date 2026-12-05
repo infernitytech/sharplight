@@ -61,6 +61,10 @@
 // Q6_K (#1641) too: its ring reads the rows through MQN_XROW / mq_wrow as well, and the 2-byte aligned rows' offsets (m, mrow / mb)
 // come from the expert's own row addresses (EXPERT_BYTES = N * ROW_BYTES is even).
 //
+// MQN_EPI1(m, n, t) (dense single form, #1692; defined by a generated source before this file with MQN_EPI_FIELDS, the tensors it
+// reads, after arrivals in the parameters): the store writes MQN_EPI1 of output column n of row t into y instead of the product (an
+// elementwise group fused into the GEMM: scales of static int8 products, output quantize / dequantize, bias, activation, residual).
+//
 // Specialization macros: K (a multiple of 256; Q8_0R: 64, see MQN_KTAIL), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
 // MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP; MQN_MOE, MQN_X_DIV, S, MAXTILES, EXPERT_BYTES.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
@@ -292,6 +296,9 @@ struct MqnParams
 #endif
     float* part;        // MQN_SPLIT > 1: the partial slices
     mq_u32* arrivals;   // MQN_SPLIT > 1: one counter per output tile
+#ifdef MQN_EPI1
+    MQN_EPI_FIELDS      // the generated store epilogue's tensors (#1692)
+#endif
     mq_u32 T;
 };
 #endif
@@ -1930,6 +1937,12 @@ MQN_UNROLL(MQN_KB_UNROLL)
                 // The expert's single epilogue (columns past N read the clamped last column's tables and store nothing).
                 v0 = NM_EPI1(v0, expert, min(n, ny - 1), item / S, item % S);
                 v1 = NM_EPI1(v1, expert, min(n + 1, ny - 1), item / S, item % S);
+#endif
+#if !MQN_MOE && !MQN_MULTI && defined(MQN_EPI1)
+                // The dense form's generated store epilogue over output column n of row t (#1692; columns past N read the clamped last
+                // column and store nothing).
+                v0 = MQN_EPI1(v0, min(n, ny - 1), t);
+                v1 = MQN_EPI1(v1, min(n + 1, ny - 1), t);
 #endif
                 // The pair as one store, or (last odd column, a row that is not 8-byte aligned: odd Y_STRIDE / output offset) as two.
                 const bool pair = n + 1 < ny && ((mq_u64)(yr + n) & 7) == 0;

@@ -70,6 +70,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   distance bias (T5) → `position_bias`, DeBERTa's c2p / p2c gathers → the disentangled bias; at batch > 1 both run in the batched form
   (#1569: distances within each sequence, disentangled rows [B·S, H, 2W]), and a per-sequence [B, 1, S, T] mask becomes the batched
   form's [B·S, T] mask (`BatchedAttention.HasSequenceMask`; the older per-row form is [B·S, B·T]). `GraphStats --batch 4` checks it.
+- Static int8 QDQ files (#1692, docs/benchmarks/1692.md): the translator stays generic (QuantizeLinear → `Div, Round, Clip`, DequantizeLinear →
+  `Mul`, constant weight DQs folded to f32); the Core pass `QuantizedProducts` recovers the int8 codes (per-row scale = largest magnitude / 127,
+  smaller codes tried, values within 1e-3 of a code) and rewrites `MatMul(Clip(Round(·)) · s, W)` into `MatMul(codes, <w>.q8) · (s · sₙ)`
+  (`q8_0` weight, unit block scales). GPU: `IntegerProductMmq` takes the int8 GEMM (also Vulkan `gemm_mmq` below Q8_0's large-only bound),
+  `QuantizedProducts.IsInt8` sources quantize with `Q8_INTEGER` (q8_1 rows = the codes, d = 1: exact), CUDA's dense `gemm_mmq_native` applies the
+  elementwise group in its store (`MQN_EPI1`, `GraphLowerer.NativeMmqEpilogue.cs`; `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off; one-element constants
+  are literals in every matmul store epilogue). Not covered: Conv (#1703), uint8 / non-zero zero points, runtime scales; prologue quantization
+  from the producer (#1702); a faster Vulkan int8 GEMM (#1704). Disable with `disabledGraphPasses: [GraphPasses.QuantizedProducts]`.
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
   `Tile` the bias over heads, which `HeadInvariantSource` (Core `AttentionFusion`) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0 on CUDA C++: half blocks of 16 weights, `MV_Q4_HALF`;

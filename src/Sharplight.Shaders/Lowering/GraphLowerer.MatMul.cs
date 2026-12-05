@@ -962,7 +962,7 @@ internal sealed partial class GraphLowerer
         bool invariant = plan.BatchInvariant;
         EmitWeightPrefetch(n, plan);
         var outer = _launchCondition;
-        bool mmq = !invariant && QuantizedActivationsAllowed(n) && UseMmq(plan.W.Type, plan.N, plan.K);
+        bool mmq = !invariant && QuantizedActivationsAllowed(n) && (UseMmq(plan.W.Type, plan.N, plan.K) || IntegerProductMmq(n, plan));
         bool fp8Gemm = !invariant && !mmq && UseFp8Gemm(plan.W.Buffer.Weight, plan.W.Type, plan.K);
         bool fp4Gemm = !invariant && !mmq && !fp8Gemm && UseNativeFp4Gemm(plan);
         // #1149: the hand-written f16 or FP8 GEMM (#1554: the FP4 GEMM) that adds the residual rows in its store; without one the matmul runs as before.
@@ -988,6 +988,7 @@ internal sealed partial class GraphLowerer
                               && DiagnosticSwitches.GemmHalfActivations && DiagnosticSwitches.SplitKReduceEpilogue;
         var epilogueCode = generic is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue) ? MatMulEpilogueSource(n, generic) : null;
         Func<Bindings, bool> intDotEpilogue = _ => false;
+        // Batches whose group a GEMM store applies (the residual GEMMs of #1149, the int8 MMA GEMM's store epilogue of #1692).
         Func<Bindings, bool> residualServed = _ => false;
         bool nativeBias = !invariant && !mmq && !fp8Gemm && !fp4Gemm && UseNativeBiasGemm(plan, generic);
         // #1691: any other folded group in the hand-written f16 GEMM's store (bias + GELU, bias + residual).
@@ -1037,7 +1038,11 @@ internal sealed partial class GraphLowerer
             // Emitted under the outer condition only, so that matmuls reading the same rows share the q8 activations.
             var beforeMmq = _launchCondition;
             _launchCondition = outer;
-            EmitMmq(plan);
+            if (EmitMmq(plan, generic) is { } mmqServed)
+            {
+                residualServed = mmqServed;
+            }
+
             long mmqMin = MmqMinRowsFor(plan.W.Type, plan.N, plan.K);
             _launchCondition = b => (beforeMmq?.Invoke(b) ?? true) && plan.RowCount(b) < mmqMin;
         }
