@@ -21,6 +21,12 @@ internal sealed partial class GraphLowerer
 
         /// <summary>The <c>O_SPLIT</c> launch's variants: <c>fe</c> writing the f32 rows too (<c>O_SPLIT</c> 1), or the split rows only (2).</summary>
         public required List<KernelVariant> Variants { get; init; }
+
+        /// <summary>
+        /// The quantization scale of an <c>O_Q8</c> store (<see cref="PlanAttentionQ8Output"/>, #1715: the rows are integer q8_1 codes, the
+        /// scale the launch's last argument), or null for the split rows of <c>O_SPLIT</c>.
+        /// </summary>
+        public float? CodeScale { get; init; }
     }
 
     /// <summary>

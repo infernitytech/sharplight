@@ -473,6 +473,13 @@ internal sealed partial class GraphLowerer
                 _launchCondition = b => (outer?.Invoke(b) ?? true) && !served(b);
             }
 
+            // An attention output's codes run only for the batches whose attention did not write their q8_1 rows (#1715).
+            if (AttentionCodesServed(unit) is { } codesServed)
+            {
+                var before = _launchCondition;
+                _launchCondition = b => (before?.Invoke(b) ?? true) && !codesServed(b);
+            }
+
             LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead);
             _launchCondition = outer;
         }

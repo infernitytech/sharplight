@@ -1169,6 +1169,14 @@ internal static class DiagnosticSwitches
     public static bool AttentionSplitOutput { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_OUT");
 
     /// <summary>
+    /// True (default): bidirectional attention on <c>fe</c>'s register softmax whose output only a static quantization
+    /// <c>Clip(Round(o / s))</c> reads, whose int8 codes the o projection's int8 GEMM reads (QDQ encoders), writes those codes as the GEMM's
+    /// integer q8_1 rows from its epilogue (<c>O_Q8</c>, #1715) instead of f32 rows and a <c>fused[Div,Round,Clip]</c> launch per layer;
+    /// <c>SHARPLIGHT_ATTN_Q8_OUT=0</c> keeps the f32 output and the launch. Also off with <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>.
+    /// </summary>
+    public static bool AttentionQ8Output { get; } = IsNotZero("SHARPLIGHT_ATTN_Q8_OUT");
+
+    /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
     /// <c>SHARPLIGHT_ATTN_FE_KCHUNK</c>, default 4096; 0 = one workgroup per query block, as before): a block whose last query sees L keys
     /// splits them into ceil(L / chunk) ranges, at most <see cref="AttentionCausalKeyRanges"/>.
