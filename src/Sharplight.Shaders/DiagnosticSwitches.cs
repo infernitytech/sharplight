@@ -1081,6 +1081,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
+    /// True (default): bidirectional attention on <c>fe</c>'s register softmax takes 64-query blocks with 32-key tiles (#1693);
+    /// <c>SHARPLIGHT_ATTN_FE_ENCODER_TILES=0</c> keeps the 128-query blocks with 64-key tiles of causal prefill.
+    /// </summary>
+    public static bool AttentionEncoderTiles { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_ENCODER_TILES");
+
+    /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
     /// <c>SHARPLIGHT_ATTN_FE_KCHUNK</c>, default 4096; 0 = one workgroup per query block, as before): a block whose last query sees L keys
     /// splits them into ceil(L / chunk) ranges, at most <see cref="AttentionCausalKeyRanges"/>.
