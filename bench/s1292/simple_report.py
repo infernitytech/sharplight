@@ -330,10 +330,10 @@ def svg_line_chart(title, subtitle, panels, xs, x_label, unit, legend, note=""):
     every point has a hover <title>."""
     e = html.escape
     pw, ph = 380, 250
-    left, right, top_pad, bottom = 58, 150, 34, 46
+    left, right, top_pad, bottom = 58, 150, 42, 46
     cw = left + pw + right
     head = 98 if note else 84
-    width = 16 + cw * len(panels)
+    width = max(16 + cw * len(panels), 16 + 2 * cw)  # one panel keeps the two-panel width, so the header lines fit
     height = head + top_pad + ph + bottom + 8
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
            'font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">',
@@ -371,12 +371,12 @@ def svg_line_chart(title, subtitle, panels, xs, x_label, unit, legend, note=""):
         def Y(v, py=py, ymax=ymax):
             return py + ph - ph * v / ymax
 
-        out.append(f'<text x="{px}" y="{py - 14}" font-size="13" font-weight="700" fill="#191919">{e(p["title"])}</text>')
+        out.append(f'<text x="{px}" y="{py - 22}" font-size="13" font-weight="700" fill="#191919">{e(p["title"])}</text>')
         for t in range(5):
             v = ymax * t / 4
             out.append(f'<line x1="{px}" y1="{Y(v):.1f}" x2="{px + pw}" y2="{Y(v):.1f}" stroke="{"#c2c2c2" if t == 0 else "#e7e7e7"}"/>'
                        f'<text x="{px - 6}" y="{Y(v) + 4:.1f}" text-anchor="end" font-size="10.5" fill="#666666">{tick(v)}</text>')
-        out.append(f'<text x="{px - 6}" y="{py - 2}" text-anchor="end" font-size="10" fill="#666666">{e(unit)}</text>')
+        out.append(f'<text x="{px - 6}" y="{py - 9}" text-anchor="end" font-size="10" fill="#666666">{e(unit)}</text>')
         for i, x in enumerate(xs):
             out.append(f'<text x="{X(i):.1f}" y="{py + ph + 16}" text-anchor="middle" font-size="10.5" fill="#666666">{x}</text>')
         out.append(f'<text x="{px + pw / 2:.1f}" y="{py + ph + 32}" text-anchor="middle" font-size="10" fill="#666666">'

@@ -48,12 +48,15 @@ images are round-robin over the classes, batch B uses the first B of them (`ref/
 
 | engine | backends | how |
 | --- | --- | --- |
-| Sharplight | CUDA, Vulkan, CPU | `bench/onnx/OnnxBench` (this checkout, Release): import, compile, run; fp32 GPU cells with `--fast-precision` (below) |
+| Sharplight | CUDA, Vulkan, CPU | `bench/onnx/OnnxBench` (this checkout, Release): import, compile, run; GPU cells with `--fast-precision` (below) |
 | ONNX Runtime 1.32.0 (`onnxruntime-gpu`, Python API) | CUDA EP, TensorRT EP, CPU EP | `ort_cell.py`; no Vulkan EP exists: n/a |
 | TensorRT 10.16 (`tensorrt-cu13` wheels, Python API) | CUDA | `trt_cell.py`; the same parse + build `trtexec --onnx ... [--fp16 \| --int8]` does |
 
-- **fp32**: ORT's CUDA EP and TensorRT use TF32 tensor cores for fp32 GEMMs by default, so Sharplight's GPU fp32 cells run its TF32-class
-  `MatrixPrecision.Fast` (`--fast-precision`); `matrix.py --sharplight-strict` measures the default Strict instead. CPU: true fp32 everywhere.
+- **Precision class**: ORT's CUDA EP and TensorRT run every f32 GEMM on TF32 tensor cores by default (all of the fp32 file, and the
+  parts of the fp16 / int8 files that stay f32, e.g. DINOv2's fp16 file keeps its MLP down projections in f32). So every Sharplight GPU
+  cell runs its TF32-class `MatrixPrecision.Fast` (`--fast-precision`; same quality gate); `matrix.py --sharplight-strict` measures the
+  default Strict (split-f16 GEMMs at ~fp32 accuracy: batch 8 1.0-2.0x slower on these files, e.g. DINOv2-L fp16 23.5 vs 16.4 ms). CPU:
+  plain fp32 everywhere.
 - **fp16**: Sharplight, ORT CUDA EP and ORT CPU EP run the fp16 file. TensorRT and the ORT TensorRT EP build fp16 the TensorRT way: the
   fp32 file with the FP16 builder flag (`trt_fp16_enable`). Both exports spell LayerNorm as Pow / ReduceMean (pre-opset-17), which
   overflows in fp16 inside TensorRT (ViT-B cosine -0.07): `trt_cell.py` pins the Pow / Reduce / eps-Add / Sqrt layers to fp32 (what
@@ -71,7 +74,7 @@ images are round-robin over the classes, batch B uses the first B of them (`ref/
 - Same input tensors for every engine (the `ref/<model>.b<B>.in0.bin` files).
 - Timed: one inference with the input resident on the device and the output copied to the host (ORT: IOBinding with a CUDA OrtValue
   input; TensorRT: `execute_async_v3` + async D2H copy + stream sync; Sharplight: `Run` + `GetOutput`). Warm-up: the first (parity)
-  run plus 2 s; then up to 200 timed runs within 120 s on the GPU (60 s on the CPU), at least 30. Median, nearest-rank p90 and
+  run plus 2 s; then up to 200 timed runs within 120 s on the GPU (60 s on the CPU), at least 30 on the GPU and 10 on the CPU (pass 1: 30; a DINOv2-L batch-32 run takes 2-8 s on the CPU). Median, nearest-rank p90 and
   images/s = batch / median.
 - Quality gate on every cell's own output (`common.gate`, per image): cosine against ORT CPU fp32 >= 0.9999 (fp32) / 0.999 (fp16) /
   0.95 (int8) and, for the ViT classifier, top-1 agreement 100 % (fp32 / fp16) / 85 % (int8). An int8 file that is worse than that on
@@ -79,7 +82,7 @@ images are round-robin over the classes, batch B uses the first B of them (`ref/
   ORT CPU on the same file. A cell that fails is `failed` in `status.tsv` and an x in the charts, never a speed.
 - Quiet gate (`s234_gate.sh`'s rule): a GPU cell starts when the GPU's utilization stayed <= 6 % over 5 s, and repeats (up to 3 tries)
   when other processes used more than 6 % of the SMs while it ran (`nvidia-smi pmon`); CPU cells wait (at most 3 min) for a 1-minute
-  load average <= 8. Every cell keeps its foreign SM %, median SM clock, power and load in `cells/*.json`. GPU clocks are not locked
+  load average <= 16 (the host gate the humans set for #1452 on this shared machine). Every cell keeps its foreign SM %, median SM clock, power and load in `cells/*.json`. GPU clocks are not locked
   (no root), as in the earlier bench tools: the cell JSON records the clock it ran at.
 - Two passes; `best_pass.py` keeps per model x precision x engine the better pass (most gate-passing cells, then the higher
   geometric mean over the batches), as #1292 does.

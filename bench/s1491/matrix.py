@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#1491 matrix driver: every model x precision x engine x batch cell of this host, one process per cell, gated on foreign GPU / CPU load.
 usage: matrix.py [--out DIR] [--engines LIST] [--models LIST] [--precisions LIST] [--batches 1,8,32] [--runs 200] [--budget-s 120]
-                 [--cpu-budget-s 60] [--limit 6] [--max-load 8] [--tries 3] [--dry-run]
+                 [--cpu-budget-s 60] [--limit 6] [--max-load 16] [--tries 3] [--dry-run]
 Engines (ENGINES below): Sharplight CUDA / Vulkan / CPU (bench/onnx/OnnxBench), ONNX Runtime CUDA EP / TensorRT EP / CPU EP
 (ort_cell.py) and native TensorRT (trt_cell.py). Cells that can't run by construction are written as n/a with the reason (NA below).
 
@@ -34,6 +34,7 @@ ENGINES = ["sharplight-cuda", "sharplight-vulkan", "sharplight-cpu", "ort-cuda",
 # (engine, precision or None = all): reason the cell can't run.
 NA = {
     ("tensorrt", "int8-dyn"): "TensorRT does not parse DynamicQuantizeLinear / MatMulInteger / ConvInteger",
+    ("ort-trt", "int8-dyn"): "the TensorRT EP rejects the file (its integer-op outputs have no shapes: 'run shape inference first')",
 }
 NO_VULKAN = "ONNX Runtime has no Vulkan EP (TensorRT is CUDA only)"
 ONNXBENCH = os.environ.get("ONNXBENCH", os.path.join(BENCH, "onnx", "OnnxBench", "bin", "Release", "net11.0", "OnnxBench"))
@@ -137,11 +138,12 @@ def wait_quiet(gpu, a):
 
 def command(engine, model, precision, batch, a, out_file):
     runs = ["--runs", str(a.runs), "--budget-s", str(a.cpu_budget_s if engine.endswith("cpu") else a.budget_s), "--min-runs",
-            str(a.min_runs), "--warmup-s", str(a.warmup_s)]
+            str(a.cpu_min_runs if engine.endswith("cpu") else a.min_runs), "--warmup-s", str(a.warmup_s)]
     if engine.startswith("sharplight-"):
-        # fp32 on the GPU: ORT's CUDA EP and TensorRT use TF32 by default, so Sharplight runs its TF32-class MatrixPrecision.Fast there
-        # (--sharplight-strict keeps the default Strict, split-f16 GEMMs at ~fp32 accuracy).
-        fast = ["--fast-precision"] if precision == "fp32" and engine != "sharplight-cpu" and not a.sharplight_strict else []
+        # GPU: ORT's CUDA EP and TensorRT run every f32 GEMM (all of fp32, the f32 parts of the fp16 / int8 files) on TF32 by default,
+        # so Sharplight runs its TF32-class MatrixPrecision.Fast there (--sharplight-strict keeps the default Strict: split-f16 GEMMs
+        # at ~fp32 accuracy, 1.3-2x slower on these files).
+        fast = ["--fast-precision"] if engine != "sharplight-cpu" and not a.sharplight_strict else []
         return [ONNXBENCH, common.bench_manifest_path(model, precision), engine.split("-", 1)[1], "--batch", str(batch)] + fast + runs
     if engine.startswith("ort-"):
         return [ORT_PY, os.path.join(HERE, "ort_cell.py"), model, precision, engine.split("-", 1)[1], str(batch), "--out", out_file] + runs
@@ -265,15 +267,16 @@ def main():
     ap.add_argument("--batches", default=",".join(map(str, common.BATCHES)))
     ap.add_argument("--runs", type=int, default=200)
     ap.add_argument("--min-runs", type=int, default=30)
+    ap.add_argument("--cpu-min-runs", type=int, default=10, help="CPU cells: DINOv2-L batch 32 runs 2-8 s on ORT CPU")
     ap.add_argument("--budget-s", type=float, default=120)
     ap.add_argument("--cpu-budget-s", type=float, default=60)
     ap.add_argument("--warmup-s", type=float, default=2)
     ap.add_argument("--limit", type=float, default=6, help="foreign SM %% a GPU cell tolerates (s234_gate.sh)")
-    ap.add_argument("--max-load", type=float, default=8, help="1-minute load average a CPU cell waits for")
+    ap.add_argument("--max-load", type=float, default=16, help="1-minute load average a CPU cell waits for")
     ap.add_argument("--quiet-wait-s", type=float, default=180)
     ap.add_argument("--tries", type=int, default=3)
     ap.add_argument("--timeout-s", type=float, default=1800)
-    ap.add_argument("--sharplight-strict", action="store_true", help="fp32 GPU cells at Sharplight's default Strict precision")
+    ap.add_argument("--sharplight-strict", action="store_true", help="Sharplight GPU cells at the default Strict precision")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     cells = os.path.join(a.out, "cells")

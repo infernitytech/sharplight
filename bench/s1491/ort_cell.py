@@ -23,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common  # noqa: E402
 
+KEEP = None  # kernel_profile.py: a dict that receives the inference closure instead of timing it
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -92,6 +94,9 @@ def run(a, res):
     res["stage"] = "run"
     y = infer()
     res["buildS" if a.provider == "trt" else "loadS"] = round(time.perf_counter() - t0, 2)
+    if KEEP is not None:
+        KEEP["infer"] = infer
+        return
     res.update(common.gate(a.model, a.precision, a.batch, y))
     if a.out:
         np.asarray(y, np.float32).tofile(a.out)

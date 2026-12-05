@@ -122,7 +122,8 @@ def tally(cells, model=None):
                 ratio = best_sl["ips"] / best_other["ips"] if best_sl else 0.0
                 if ratio < GAP:
                     gaps.append({"model": m, "precision": p, "batch": b, "class": cls, "ratio": ratio,
-                                 "sl": SERIES[best_sl["engine"]][1] if best_sl else "Sharplight (failed / no result)",
+                                 "sl": SERIES[best_sl["engine"]][1] if best_sl else "Sharplight: " + "; ".join(
+                                     short_note(c) for c in sl if c is not None and c["status"] != "n/a"),
                                  "best": SERIES[best_eng][1], "sl_ips": best_sl["ips"] if best_sl else None, "best_ips": best_other["ips"]})
     return won, total, gaps
 
@@ -215,7 +216,7 @@ def main():
         for g in gaps:
             sl = f"{g['sl']} {sr.fmt_full(g['sl_ips'])}" if g["sl_ips"] else g["sl"]
             md.append(f"| {MODEL_TITLES[g['model']]} | {g['precision']} | {g['class'].upper()} | {g['batch']} | {sl} | {g['best']} "
-                      f"{sr.fmt_full(g['best_ips'])} | {g['ratio']:.2f}x |")
+                      f"{sr.fmt_full(g['best_ips'])} | {f'{g['ratio']:.2f}x' if g['sl_ips'] else 'failed gate'} |")
     else:
         md.append("None.")
     md += ["", "### Build and load times", "", "Engine build (TensorRT: ONNX parse + `build_serialized_network`; TensorRT EP: session "

@@ -28,6 +28,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common  # noqa: E402
 
+KEEP = None  # kernel_profile.py: a dict that receives the inference closure instead of timing it
+
 
 def cudart():
     import nvidia
@@ -173,6 +175,9 @@ def run(a, res):
 
     infer()
     y = host.view(out_dtype).reshape(out_shape).astype(np.float32)
+    if KEEP is not None:
+        KEEP["infer"], KEEP["refs"] = infer, (engine, ctx, plan)
+        return
     res.update(common.gate(a.model, a.precision, a.batch, y))
     if a.out:
         y.tofile(a.out)
