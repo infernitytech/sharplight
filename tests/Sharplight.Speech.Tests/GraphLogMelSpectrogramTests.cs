@@ -67,13 +67,13 @@ public sealed class GraphLogMelSpectrogramTests
     }
 
     /// <summary>
-    /// The default <see cref="AudioFeatureExtraction.Auto"/> takes the graph when the first device is a CUDA (#817) or Metal (#1170) GPU and
-    /// the host otherwise.
+    /// The default <see cref="AudioFeatureExtraction.Auto"/> takes the graph when the first device is a CUDA (#817) or Metal (#1170) GPU or
+    /// a discrete Vulkan GPU (#1546) and the host otherwise (the CPU, integrated and software Vulkan GPUs).
     /// </summary>
     [Theory]
     [InlineData("cpu")]
     [InlineData("vulkan")]
-    public void AutoTakesTheGraphOnCudaAndMetal(string device)
+    public void AutoTakesTheGraphOnGpus(string device)
     {
         var target = SpeechEnvironment.Device(device);
         if (target is null)
@@ -88,11 +88,27 @@ public sealed class GraphLogMelSpectrogramTests
 
         var options = new TaskLoadOptions { Devices = [new DeviceSlot { Device = target }] };
         Assert.Equal(AudioFeatureExtraction.Auto, options.AudioFeatureExtraction);
-        var expected = target.Info.Provider is "cuda" or "metal" ? AudioFeatureExtraction.Graph : AudioFeatureExtraction.Host;
+        var expected = target.Info.Provider is "cuda" or "metal" || (target.Info.Provider == "vulkan" && target.Info.Kind == DeviceKind.DiscreteGpu)
+            ? AudioFeatureExtraction.Graph
+            : AudioFeatureExtraction.Host;
         Assert.Equal(expected, options.EffectiveAudioFeatureExtraction());
         options.AudioFeatureExtraction = AudioFeatureExtraction.Host;
         Assert.Equal(AudioFeatureExtraction.Host, options.EffectiveAudioFeatureExtraction());
     }
+
+    /// <summary>
+    /// <see cref="AudioFeatureExtraction.Auto"/>'s rule per provider and device kind (#1546): Vulkan takes the graph only on discrete GPUs.
+    /// </summary>
+    [Theory]
+    [InlineData("cuda", DeviceKind.DiscreteGpu, true)]
+    [InlineData("metal", DeviceKind.IntegratedGpu, true)]
+    [InlineData("vulkan", DeviceKind.DiscreteGpu, true)]
+    [InlineData("vulkan", DeviceKind.IntegratedGpu, false)]
+    [InlineData("vulkan", DeviceKind.VirtualGpu, false)]
+    [InlineData("vulkan", DeviceKind.Cpu, false)]
+    [InlineData("cpu", DeviceKind.Cpu, false)]
+    public void AutoRulePerDeviceKind(string provider, DeviceKind kind, bool graph)
+        => Assert.Equal(graph, TaskLoadOptions.TakesGraphByDefault(new DeviceInfo { Provider = provider, Index = 0, Name = "test", Kind = kind }));
 
     /// <summary>
     /// Host against graph feature time for a 30 s and a 10 min recording (docs/benchmarks.md, #752); best of 5 after a warm-up run.

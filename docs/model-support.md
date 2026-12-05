@@ -2874,9 +2874,11 @@ How it is built (2026-11-15):
   the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes; on CUDA, Vulkan and Metal within the same bounds, #817 /
   #818). The default `Auto` (#817) takes the graph when the model's first device is a CUDA GPU (1.3-9x faster than the host on an RTX 4090)
   or, since #1170, a Metal GPU (with the FFT `Dft` of #1022 4-7.5x faster than the host on an M6 and 1.6-1.9x faster than the CPU graph for
-  10 min recordings, Whisper error 3.8e-6 / 8.2e-6 of max; [benchmarks/1170.md](benchmarks/1170.md)), and the host otherwise: Vulkan's graph
-  is 0.7-3.2x (long Whisper recordings lose in 2 of 5 rounds) and on the CPU the graph does not win every case (benchmarks §301-301.4; the
-  Vulkan rows predate the FFT form of the GPU `Dft`, #1022 / §301.5, 9.6-10x faster on a Radeon iGPU, not yet measured on a discrete Vulkan GPU).
+  10 min recordings, Whisper error 3.8e-6 / 8.2e-6 of max; [benchmarks/1170.md](benchmarks/1170.md)) or, since #1546, a discrete Vulkan GPU
+  (with the FFT `Dft` 3.1-3.4x faster than the host for Whisper and 1.4-1.8x for NeMo on an RTX 4090 in every round, Whisper error
+  5.5e-6 / 1e-5 of max; [benchmarks/1546.md](benchmarks/1546.md)), and the host otherwise: integrated and software Vulkan GPUs (a 2-CU
+  Radeon iGPU runs the graph at the host's speed, §301.5; llvmpipe is the CPU) and the CPU, where the graph does not win every case
+  (benchmarks §301-301.2).
   Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV

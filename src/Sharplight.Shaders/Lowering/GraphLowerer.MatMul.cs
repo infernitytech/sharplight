@@ -395,7 +395,13 @@ internal sealed partial class GraphLowerer
     {
         if (BatchInvariantMatMul(a) && BatchInvariantMatMul(bNode))
         {
-            // Batch-invariant serving (#1471): both products on gemm_cm2 from one row, the group as its own launch.
+            // Batch-invariant serving (#1471): the dual gemm_cm2 forms with the group in their store (#1584), else both products on
+            // gemm_cm2 from one row and the group as its own launch.
+            if (LowerBatchInvariantDualMatMul(a, bNode, group, output))
+            {
+                return;
+            }
+
             LowerMatMul(a);
             LowerMatMul(bNode);
             LowerElementwise(group, [output]);

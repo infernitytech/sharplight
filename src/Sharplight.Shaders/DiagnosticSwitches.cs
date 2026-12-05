@@ -484,6 +484,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long? BatchInvariantSliceRows { get; } = ReadLong("SHARPLIGHT_BATCH_INVARIANT_SLICE_ROWS");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_BATCH_INVARIANT_DUAL=0</c>) when batch-invariant gate / up pairs run as two gemm_cm2 products and their elementwise
+    /// group instead of the dual gemm_cm2 forms (split-K dual + <c>splitk_reduce_dual</c>, in-workgroup dual slices; #1584,
+    /// <c>GraphLowerer.LowerBatchInvariantDualMatMul</c>).
+    /// </summary>
+    public static bool BatchInvariantDualGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_DUAL");
+
     /// <summary>Forced token tile (32, 48, 64 or 128) of the in-workgroup K slices of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE</c>, #1484), or null.</summary>
     public static int? BatchInvariantSliceTile { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE") is { } tile && tile is 32 or 48 or 64 or 128 ? tile : null;
 
@@ -1340,6 +1347,13 @@ internal static class DiagnosticSwitches
     /// unset = chosen by the lowering, 0 = off (<c>delta_chunk_state</c> only), 2 / 4 / 8 = always, with that many warps per block.
     /// </summary>
     public static int? DeltaChunkRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_DELTA_CHUNK_ROWS");
+
+    /// <summary>
+    /// The key-split row form of the CUDA delta rule state pass (<c>delta_chunk_rows.cu</c> <c>DCR_KSPLIT</c>, #1543;
+    /// <c>SHARPLIGHT_DELTA_CHUNK_ROWS_SPLIT</c>): two warps per 16 state rows, each with half of the key columns. Unset = where the lowering
+    /// chooses it (few head-runs), 0 = never, 2 = whenever the row form runs (with <see cref="DeltaChunkRows"/> warps per block if set).
+    /// </summary>
+    public static int? DeltaChunkRowsSplit { get; } = FeatureToggles.ReadInt("SHARPLIGHT_DELTA_CHUNK_ROWS_SPLIT");
 
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = ReadInt("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? 0;

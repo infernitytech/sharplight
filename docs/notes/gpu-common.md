@@ -67,12 +67,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The gated delta rule's prep runs `PREP_HPW` value heads of one key head per workgroup (#1108, benchmarks §336: K Kᵀ / Q Kᵀ once, the
   solves side by side, Tb written from the solve's registers; `DeltaChunkPrepHeads`, `SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` off).
   CUDA's state pass of the gated delta rule runs in the row form where the batch has enough head-runs (`delta_chunk_rows.cu`, #1116,
-  benchmarks §340; `DeltaChunkRowsWarps`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
+  benchmarks §340; `DeltaChunkRowsForm`): 16 state rows per warp in registers as the MMA A operand, K / Q / Tb / P staged once per block of
   4 or 8 warps, the next chunk's V prefetched into L2, the two-part cross products summed per 16 x 16 block in f16 (`DCR_COR16`) on devices with `half_rate_f32_accumulation` (GeForce),
-  in f32 elsewhere (faster on the RTX PRO 6000, #1155 §358).
-  `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`, `=2|4|8` forces the row form. Changes to the chunk algebra or the plane layout of
+  in f32 elsewhere (faster on the RTX PRO 6000, #1155 §358). Where too few head-runs fill half of the units with four-warp blocks, the
+  key-split form takes over (`DCR_KSPLIT=2`, #1543, benchmarks/1543.md): two warps per 16 state rows, each with half of the key columns,
+  the partial S Kᵀ / S Qᵀ exchanged through shared memory (in the Q planes when they hold it), O split by output n block, U in both warps.
+  `SHARPLIGHT_DELTA_CHUNK_ROWS=0` keeps `delta_chunk_state`, `=2|4|8` forces the row form; `SHARPLIGHT_DELTA_CHUNK_ROWS_SPLIT=0` never takes
+  the key split, `=2` always (with the forced warp count, else four). Changes to the chunk algebra or the plane layout of
   `chunked.slang` (qk_off / tp_off, the lo scale, the lower-triangular Tb / P) must be mirrored there; its tests are the 64-value-head cases
-  of `ChunkedDeltaRuleTests` (fewer heads stay on `delta_chunk_state` by default). Keep its fragment addresses at a lane base plus a
+  of `ChunkedDeltaRuleTests` (fewer heads take the key split by default; `SHARPLIGHT_DELTA_CHUNK_ROWS_SPLIT=0` sends them to
+  `delta_chunk_state`, `=2` runs every case on the key split). Keep its fragment addresses at a lane base plus a
   compile-time offset (`DcrAddr`): per-fragment XOR-swizzled addresses stayed live and made it spill. Check registers / spills with
   `nvcc -arch=sm_89 -cubin -Xptxas -v` on the file with the lowering's macros prepended.
   A gated DeltaNet's token-parallel conv writes the rule's q / k planes itself (#1117, benchmarks §341; `PlanConvQkPlanes` finds a
@@ -318,7 +322,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   also take 1024-thread workgroups sums in the wide order (`RowNormKernelSource.ReductionLanes`; `SHARPLIGHT_NORM_INVARIANT=0` off).
   Dense matmuls of 16-bit / Q8_0 / K-quant weights (#1471, `BatchInvariantMatMul`, CUDA): `MatMulPlan.BatchInvariant` = gemm_cm2 on the f16
   copy from one row (`GemmMinRows` 1; no matvec / int-dot / skinny / int8 GEMM / library / native f16 or K-quant decode GEMM / multi-output
-  group; gate / up pairs as two products + their group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
+  group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
   rows; partials reduced in split order). gemm_cm2's per-output sum does not depend on its token tile (one 64-value K block, MMAs chained in
   K order, ranged f16 rows scaled per row). NVFP4 dense is row-invariant in every compile since #1110 where the FP4 MMA serves (Blackwell);
   without it (Ada) only in batch-invariant compiles (gemm_cm2; plain ones switch from the int-dot matvec to a GEMM at 9 rows, #1635).
@@ -328,6 +332,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   reduce launch, bit-identical (`BatchInvariantSliceTests`). Rule: from the rows whose 32-row tile grid covers half a wave (S <= 4) / a
   wave (S > 4), 48-row tiles once their grid fills a wave; 64-row tiles measured slower, 128-row (4 x 4 fragments per warp) spills.
   Keep the slice form's GBK equal to the split launch's (both 64: `GemmBlockK` 64, K % 64 == 0) or KS and so the arithmetic differ.
+  Gate / up pairs (#1584, `LowerBatchInvariantDualMatMul`, `SHARPLIGHT_BATCH_INVARIANT_DUAL=0` off): the dual gemm_cm2 with the group as `epi2`
+  — split-K dual (`DUAL` + `SPLITK`: w's partials, then w2's, as two [S][T][N] sets) + `splitk_reduce_dual` below `BatchInvariantDualSliceRows`
+  (the single rule on 2 N columns), `DUAL` + `GEMM_SLICES` above, `DUAL_STAGED` when S = 1; X_RS inverse on both sums before `epi2`.
+  Bit-identical to two products + the group's launch (`BatchInvariantDualTests`); falls back to those when the plans differ (split, format).
   Block-scaled FP8 (#1472, `BatchInvariantFp8`, `BatchInvariantGemmForms`): the hand-written FP8 GEMM on quantize_fp8's E4M3 rows from one
   row (`Fp8GemmMinRows` / native min 1, gate / up on its dual form from one row, no fused matvec / skinny GEMM): every tile form of
   `gemm_fp8_native.cu` and the tiles of `gemm_fp8_tma.cu` sum an output alike, so tile height / width, tensor copies, dual and multi-output

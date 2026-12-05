@@ -1,0 +1,7 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 6452 MiB, 82.62 W, 2550 MHz, 10251 MHz, 62, P2
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 15340 MiB, 61.71 W, 2550 MHz, 10251 MHz, 50, P2
+515924, /usr/bin/kwin_wayland, 60 MiB
+517162, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+3958034, dotnet, 4472 MiB
+515924, /usr/bin/kwin_wayland, 14 MiB
+3957605, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.

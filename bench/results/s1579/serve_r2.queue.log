@@ -1,0 +1,7 @@
+09:20:04 serve serve_r2 vllm gpt-oss-20b try 1
+rc=0
+foreign mean max secs: 0.0 0 47
+09:21:50 serve serve_r2 sharplight gpt-oss-20b try 1
+rc=0
+foreign mean max secs: 0.0 0 43
+ALLDONE
