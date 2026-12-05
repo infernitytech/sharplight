@@ -180,7 +180,7 @@ internal static partial class Mistral3VisionHfMapping
 
         string canonical = $"vision.layers.{m.Groups[1].Value}.{layerName}";
         return layerName is "attention.q.weight" or "attention.k.weight" && native is null
-            ? HfFusedProjections.GatherRows(t, canonical, InterleavedRows(heads, hidden / heads))
+            ? RopePermutation.ToInterleaved(t, heads, canonical)
             : Plain(t, canonical);
     }
 
@@ -197,25 +197,6 @@ internal static partial class Mistral3VisionHfMapping
             ?? throw new InvalidDataException($"mistral3: tokenizer.json has no {ImageBreakToken} token.");
         long width = tokenEmbedding.Shape[1].Fixed;
         return WeightValues.ToF32(tokenEmbedding.RowSlice("vision.merger.row_separator", id, 1), "vision.merger.row_separator", new Shape(width));
-    }
-
-    /// <summary>
-    /// llama.cpp's <c>LlamaModel.permute</c> as a row gather: within every head, the rotate-half rows (i, i + head_dim/2) become the adjacent rows (2i, 2i + 1).
-    /// </summary>
-    internal static int[] InterleavedRows(int heads, int headDim)
-    {
-        var rows = new int[heads * headDim];
-        int half = headDim / 2;
-        for (int h = 0; h < heads; h++)
-        {
-            for (int i = 0; i < half; i++)
-            {
-                rows[h * headDim + 2 * i] = h * headDim + i;
-                rows[h * headDim + 2 * i + 1] = h * headDim + half + i;
-            }
-        }
-
-        return rows;
     }
 
     // The tensor name below the tower ("patch_conv.weight", "transformer.layers...") or the projector ("projector.norm.weight"), null for other tensors.

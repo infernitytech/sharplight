@@ -406,7 +406,7 @@ internal static unsafe partial class Quant
         byte* sc = dst + 4;
         for (int j = 0; j < 8; ++j)
         {
-            GetScaleMinK4(j, sc, out byte s, out byte m);
+            ScaleMin(j, sc, out int s, out int m);
             float d = HalfBitsToFloat(dh) * s;
             if (d == 0f)
             {
@@ -420,21 +420,6 @@ internal static unsafe partial class Quant
                 l = Math.Max(0, Math.Min(nmax, l));
                 L[32 * j + ii] = (byte)l;
             }
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void GetScaleMinK4(int j, byte* q, out byte d, out byte m)
-    {
-        if (j < 4)
-        {
-            d = (byte)(q[j] & 63);
-            m = (byte)(q[j + 4] & 63);
-        }
-        else
-        {
-            d = (byte)((q[j + 4] & 0xF) | ((q[j - 4] >> 6) << 4));
-            m = (byte)((q[j + 4] >> 4) | ((q[j - 0] >> 6) << 4));
         }
     }
 

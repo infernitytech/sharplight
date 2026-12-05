@@ -84,6 +84,6 @@ internal sealed class ChameleonGgufMapping : GgufDecoderFamilyMapping, IGgufWeig
 
         int heads = checked((int)w.Shape[0].Fixed);
         var flat = w.As(w.Name, new Shape(w.Shape.Elements()));
-        return DecoderGgufMapping.UnpermuteRows(flat, heads).As(w.Name, w.Shape);
+        return RopePermutation.ToRotateHalf(flat, heads).As(w.Name, w.Shape);
     }
 }

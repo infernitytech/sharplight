@@ -244,7 +244,7 @@ internal abstract class GgufDecoderFamilyMapping : IGgufArchitectureMapping, IGg
         var m = s_canonicalLayer.Match(w.Name);
         int layer = m.Success ? int.Parse(m.Groups[1].Value) : 0;
         var (heads, kvHeads) = HeadsOf(g, layer);
-        return DecoderGgufMapping.UnpermuteRows(w, query ? heads : kvHeads);
+        return RopePermutation.ToRotateHalf(w, query ? heads : kvHeads);
     }
 
     private static readonly System.Text.RegularExpressions.Regex s_canonicalLayer = new(@"^layers\.(\d+)\.", System.Text.RegularExpressions.RegexOptions.Compiled);

@@ -211,7 +211,7 @@ internal sealed unsafe class HfVptqModule
             }
             else
             {
-                BinaryPrimitives.WriteUInt16LittleEndian(destination[(j * 2)..], (ushort)(BitConverter.SingleToUInt32Bits(value) >> 16));
+                BinaryPrimitives.WriteUInt16LittleEndian(destination[(j * 2)..], Tensors.BFloat16.FromFloat(value));
             }
         }
     }
@@ -240,8 +240,7 @@ internal sealed unsafe class HfVptqModule
 
     private float Read(SafetensorsTensor tensor, long index)
     {
-        ushort bits = BinaryPrimitives.ReadUInt16LittleEndian(new ReadOnlySpan<byte>(tensor.Pointer + index * 2, 2));
-        return _type == DataType.F16 ? (float)BitConverter.UInt16BitsToHalf(bits) : BitConverter.Int32BitsToSingle(bits << 16);
+        return WeightValues.DecodeAt(_type, new ReadOnlySpan<byte>(tensor.Pointer + index * 2, 2), 0);
     }
 
     private SafetensorsTensor Tensor(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string name)

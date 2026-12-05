@@ -665,8 +665,9 @@ public sealed partial class MoshiImporter : IModelImporter
         long rows = fused.Shape[0].Fixed / 3;
         var q = fused.RowSlice(prefix + "q.weight", 0, rows);
         var k = fused.RowSlice(prefix + "k.weight", rows, rows);
-        collector.Add(rotary ? RotateHalf(q, prefix + "q.weight", headDim) : q);
-        collector.Add(rotary ? RotateHalf(k, prefix + "k.weight", headDim) : k);
+        int heads = checked((int)(rows / headDim));
+        collector.Add(rotary ? RopePermutation.ToRotateHalf(q, heads) : q);
+        collector.Add(rotary ? RopePermutation.ToRotateHalf(k, heads) : k);
         collector.Add(fused.RowSlice(prefix + "v.weight", 2 * rows, rows));
     }
 
@@ -677,32 +678,6 @@ public sealed partial class MoshiImporter : IModelImporter
         collector.Add(fused.RowSlice(prefix + "mlp.gate.weight", 0, rows));
         collector.Add(fused.RowSlice(prefix + "mlp.up.weight", rows, rows));
     }
-
-    // Per head, rows [d/2, 2] (pairs) become [2, d/2] (halves): transformers' Llama conversion permutation.
-    private static WeightInfo RotateHalf(WeightInfo w, string name, int headDim)
-        => WeightInfo.Derived(name, w.Type, w.Shape, () =>
-        {
-            long rows = w.Shape[0].Fixed;
-            long rowBytes = w.Type.ByteSize(w.Shape.Elements() / rows);
-            var source = new byte[rows * rowBytes];
-            w.Source.Read(0, source);
-            var result = new byte[source.Length];
-            int half = headDim / 2;
-            for (long head = 0; head < rows / headDim; head++)
-            {
-                for (int i = 0; i < half; i++)
-                {
-                    for (int c = 0; c < 2; c++)
-                    {
-                        long from = (head * headDim) + (2 * i) + c;
-                        long to = (head * headDim) + (c * half) + i;
-                        Array.Copy(source, from * rowBytes, result, to * rowBytes, rowBytes);
-                    }
-                }
-            }
-
-            return result;
-        });
 
     // Kyutai's Mimi names → MimiAdapter's canonical names (encoder, quantizer and decoder).
     private static void MapMimi(HfWeightCollector collector, IReadOnlyDictionary<string, SafetensorsTensor> tensors)

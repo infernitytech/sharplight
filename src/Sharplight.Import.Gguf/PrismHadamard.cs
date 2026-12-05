@@ -156,33 +156,9 @@ internal static class PrismHadamard
     /// <summary>Managed reference decoder of the group-wise formats (plus plain float types) for one row of <paramref name="count"/> elements starting at element <paramref name="first"/>.</summary>
     private static void Dequantize(DataType t, ReadOnlySpan<byte> src, long first, int count, float[] dst)
     {
-        if (t == DataType.F32)
+        if (t.BlockSize == 1)
         {
-            for (int i = 0; i < count; i++)
-            {
-                dst[i] = BitConverter.ToSingle(src.Slice((int)((first + i) * 4)));
-            }
-
-            return;
-        }
-
-        if (t == DataType.F16)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                dst[i] = H16(src, (first + i) * 2);
-            }
-
-            return;
-        }
-
-        if (t == DataType.BF16)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                dst[i] = BitConverter.UInt32BitsToSingle((uint)BitConverter.ToUInt16(src.Slice((int)((first + i) * 2))) << 16);
-            }
-
+            WeightValues.Decode(t, src[checked((int)(first * t.BlockBytes))..], dst.AsSpan(0, count));
             return;
         }
 
@@ -240,13 +216,9 @@ internal static class PrismHadamard
                     }
                 }
             }
-            else if (TrellisBlocks.Is(t))
-            {
-                TrellisBlocks.DecodeBlock(t, src.Slice(o, t.BlockBytes), dst.AsSpan(e0, (int)bs));
-            }
             else
             {
-                throw new NotSupportedException($"Hadamard-rotated weights of type {t} are not supported.");
+                BlockDecoder.Decode(t, src.Slice((int)o, t.BlockBytes), dst.AsSpan(e0, (int)bs));
             }
         }
     }

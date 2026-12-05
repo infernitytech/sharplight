@@ -127,7 +127,10 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   InternalsVisibleTo entry). Importer plumbing (#1533): `ImporterScope` (dispose-on-failure, `scope.Complete()` into `OwnedResources`),
   `ModelSource.NameFromPath`, `WeightNormFolding.Pairs` / `AddFolded` (both weight_norm spellings), `TorchCheckpointOptions.With(...)`,
   `TorchCheckpointFile.ReadLogical`, DI `services.AddTorchModelImporter(torch => new X(torch))`, `HfTokenizerTranslator.AddWithoutConfig` /
-  `HasTokenizer`, `OnnxProbe.TryProbe`. Open sharing work: #1534, #1536.
+  `HasTokenizer`, `OnnxProbe.TryProbe`. Numeric helpers (#1536): bf16 rounding only through `Sharplight.Tensors.BFloat16` (one NaN rule:
+  sign-preserving quiet NaN), E4M3 / E2M1 through `Fp8Codec`, row / range / scalar decodes through `WeightValues.Decode(type, bytes, span)` /
+  `DecodeAt`, RoPE interleaved ↔ rotate-half rows through `RopePermutation`, lazy transposes through `WeightTransforms.Transpose2D`.
+  Open sharing work: #1534.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).
