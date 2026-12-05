@@ -6,7 +6,8 @@ the 8K-prompt cells, the text check and the gap list (cells below 0.95x of the b
 TTFT p50 / ITL p99).
 
 usage: report.py <results dir> [--md docs/benchmarks/1452.md --svg-dir docs/benchmarks/1452] [--gaps-json gaps.json]
-Without --md the Markdown goes to stdout.
+Without --md the Markdown goes to stdout. An existing --md file with <!-- report:begin --> / <!-- report:end --> keeps
+its text outside the markers (the hand-written setup and findings of docs/benchmarks/1452.md).
 """
 import argparse, glob, json, math, os, re, subprocess, sys
 
@@ -20,6 +21,7 @@ CONFIGS = {
     "sharplight-cuda-itl20": ("Sharplight CUDA, --max-itl-ms 20", "#8e44ad", "2 4", "ring", "cuda"),
     "vllm": ("vLLM CUDA", "#00b894", None, "diamond", "cuda"),
     "llama-cuda": ("llama-server CUDA", "#f47230", None, "square", "cuda"),
+    "llama-cuda-nocache": ("llama-server CUDA, --cache-ram 0", "#9c4a1a", "2 4", "square", "cuda"),
     "sharplight-vulkan": ("Sharplight Vulkan", "#257de0", "7 4", "circle", "vulkan"),
     "llama-vulkan": ("llama-server Vulkan", "#f47230", "7 4", "square", "vulkan"),
 }
@@ -48,8 +50,19 @@ def load(d):
         m = re.match(r"(.+?)\.([a-z0-9-]+)\.commit$", os.path.basename(f))
         if m:
             w = open(f).read().strip().lstrip("# ").split(" ")
-            commits[(m[1], m[2])] = f"`{w[0]}`" if m[2].startswith("sharplight") else " ".join(w[:2])
+            commits[(m[1], m[2])] = f"`{engine_commit(w[0])}`" if m[2].startswith("sharplight") else " ".join(w[:2])
     return data, checks, commits
+
+
+def engine_commit(c):
+    """The main commit the run's engine came from: the merge base of the recorded checkout commit with origin/main (runs of a
+    bench-only issue branch record the branch head; its src/ is main's)."""
+    try:
+        out = subprocess.run(["git", "merge-base", c, "origin/main"], capture_output=True, text=True,
+                             cwd=os.path.dirname(os.path.abspath(__file__)), check=True).stdout.strip()
+        return out[:9] or c
+    except (OSError, subprocess.CalledProcessError):
+        return c
 
 
 def fmt(v):
@@ -110,19 +123,26 @@ def marker(shape, x, y, colour):
 def svg_figure(title, subtitle, data, mr, cfgs):
     pw, ph, left, gap_x, top, gap_y = 300, 190, 62, 70, 118, 92
     W = left + 3 * pw + 2 * gap_x + 24
+    # Legend entries wrap onto further rows (20 px each) when they don't fit the width; the panels move down with them.
+    legend, lx, ly = [], 16, 66
+    for c in cfgs:
+        w = 44 + 7 * len(CONFIGS[c][0])
+        if lx > 16 and lx + w - 16 > W - 16:
+            lx, ly = 16, ly + 20
+        legend.append((c, lx, ly))
+        lx += w
+    top += ly - 66
     H = top + 2 * ph + gap_y + 52
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
          'font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">',
          f"<title>{title}</title>", f'<rect width="{W}" height="{H}" rx="8" fill="#ffffff" stroke="#d8d8d8"/>',
          f'<text x="16" y="24" font-size="15" font-weight="700" fill="{INK}">{title}</text>',
          f'<text x="16" y="43" fill="{MUTED}">{subtitle}</text>']
-    lx = 16
-    for c in cfgs:
+    for c, lx, ly in legend:
         name, col, dash, mk, _ = CONFIGS[c]
         d = f' stroke-dasharray="{dash}"' if dash else ""
-        o.append(f'<line x1="{lx}" y1="66" x2="{lx + 28}" y2="66" stroke="{col}" stroke-width="2"{d}/>{marker(mk, lx + 14, 66, col)}'
-                 f'<text x="{lx + 34}" y="70" fill="{INK}">{name}</text>')
-        lx += 44 + 7 * len(name)
+        o.append(f'<line x1="{lx}" y1="{ly}" x2="{lx + 28}" y2="{ly}" stroke="{col}" stroke-width="2"{d}/>{marker(mk, lx + 14, ly, col)}'
+                 f'<text x="{lx + 34}" y="{ly + 4}" fill="{INK}">{name}</text>')
     for si, (shape, shape_title) in enumerate(SHAPES):
         y0 = top + si * (ph + gap_y)
         o.append(f'<text x="16" y="{y0 - 22}" font-size="13" font-weight="600" fill="{INK}">{shape_title}</text>')
@@ -281,6 +301,11 @@ def main():
         md.append("")
     text = "\n".join(md)
     if a.md:
+        # A hand-written document keeps its text: only the part between the markers is replaced.
+        begin, end = "<!-- report:begin -->", "<!-- report:end -->"
+        old = open(a.md).read() if os.path.exists(a.md) else ""
+        if begin in old and end in old:
+            text = old[:old.index(begin) + len(begin)] + "\n" + text + "\n" + old[old.index(end):]
         open(a.md, "w").write(text)
     else:
         print(text)

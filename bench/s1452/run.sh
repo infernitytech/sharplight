@@ -6,14 +6,14 @@
 # whose start never gets quiet (30 min) is skipped; a later pass (finished cells are skipped) measures it.
 #
 # usage: bench/s1452/run.sh [cell-label-pattern...]    (no pattern: every cell; a pattern is a bash glob on the label, e.g. 'qwen27b-fp8.*')
-# env: OUT (bench/results/s1452/<host>), MODELS_DIR (~/models/s1292), LIMIT (6), MAX_LOAD (8), PMON_GPU (first of CUDA_VISIBLE_DEVICES),
+# env: OUT (bench/results/s1452/<host>), MODELS_DIR (~/models/s1292), LIMIT (6), MAX_LOAD (16: the value #1021 used on this shared machine; human decision for #1452, 2026-12-05), PMON_GPU (first of CUDA_VISIBLE_DEVICES),
 #      PER_SCALE_E4B (4: requests per stream x4 for the small Gemma 4 E4B; the slow --max-itl-ms rows (*-itl20) always x1), SKIP_DONE (1: a cell whose textcheck.json exists is skipped), plus everything serve.sh reads.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; BENCH="$(cd "$HERE/.." && pwd)"
 HOST=$(hostname -s)
 export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0} SHARPLIGHT_VK_DEVICES=${SHARPLIGHT_VK_DEVICES:-0}
 export OUT_DIR=${OUT:-$BENCH/results/s1452/$HOST}; mkdir -p "$OUT_DIR"
-M=${MODELS_DIR:-$HOME/models/s1292}; LIMIT=${LIMIT:-6}; MAX_LOAD=${MAX_LOAD:-8}
+M=${MODELS_DIR:-$HOME/models/s1292}; LIMIT=${LIMIT:-6}; MAX_LOAD=${MAX_LOAD:-16}
 G=${PMON_GPU:-${CUDA_VISIBLE_DEVICES%%,*}}
 mon() { nvidia-smi pmon -i $G -s u -d 1 > $1.pmon.txt 2>&1 & MONP=$!
   nvidia-smi -i $G --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,utilization.gpu,clocks_event_reasons.active --format=csv -l 2 > $1.smi.txt 2>&1 & SMIP=$!

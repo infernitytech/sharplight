@@ -1,0 +1,63 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 262144, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 56.7 ms; recorded True replayed False record 6.1 submit 0.0 wait 41.6 gpu 48.2
+[run 2] 0+256x8: 50.3 ms; recorded False replayed True record 0.0 submit 3.6 wait 43.9 gpu 44.1
+[run 3] 0+256x8: 46.9 ms; recorded False replayed True record 0.0 submit 0.1 wait 44.1 gpu 44.1
+[run 4] 0+256x8: 47.5 ms; recorded False replayed True record 0.0 submit 0.0 wait 44.8 gpu 44.8
+| 0 | 2048 (8) | 56.7 | 885 / 0 | 46.12 / 47.73, 45.97; mean 47.31 ± 0.81 |  |
+--- profile mixed 0+256x8 (greedy)
+GPU time 469.34 ms
+   193.204 ms  41.2%    240x  min    784.1 us  matmul2 [2560→10240]x2 q4z_g32 fused[GeluTanh,Mul] native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+   103.054 ms  22.0%    240x  min    401.0 us  matmul [10240→2560] q4z_g32 native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+    30.526 ms   6.5%    200x  min    146.0 us  matmul [2560→2048+512+512] q4z_g32 native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+    16.763 ms   3.6%    200x  min     81.1 us  matmul [2048→2560] q4z_g32 native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+    10.609 ms   2.3%     40x  min    257.3 us  matmul [2560→4096+1024+1024] q4z_g32 native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+    10.176 ms   2.2%    240x  min     38.1 us  matmul [2560→256] q4z_g32 native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     9.073 ms   1.9%    240x  min     29.3 us  attention attn_prefill_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     7.833 ms   1.7%    180x  min     41.6 us  matmul2 [2560→10240]x2 q4z_g32 fused[GeluTanh,Mul] int-dot mmvq T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     7.604 ms   1.6%    420x  min      4.8 us  RmsNorm+fused[Add]+RmsNorm main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     7.004 ms   1.5%    410x  min      5.0 us  RmsNorm+fused[Add,Mul]+RmsNorm main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     6.667 ms   1.4%     40x  min    158.2 us  matmul [4096→2560] q4z_g32 native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     6.018 ms   1.3%    420x  min      4.4 us  RmsNorm+fused[Add] main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     5.030 ms   1.1%    240x  min     19.0 us  matmul [256→2560] q4z_g32 native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     4.890 ms   1.0%    180x  min     25.5 us  matmul [10240→2560] q4z_g32 int-dot mmvq T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     4.838 ms   1.0%    220x  min     17.3 us  rope+qkv+cache_write rope_qkv T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     4.506 ms   1.0%     10x  min    448.8 us  matmul [2560→262144] q8_0r skinny gemm_sk T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     4.321 ms   0.9%     10x  min    423.2 us  matmul [2560→10752] q4z_g32 native mmq gemm_mmq_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     3.021 ms   0.6%    270x  min      4.5 us  RmsNorm main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     2.524 ms   0.5%    240x  min      8.2 us  matmul [2560→256] q4z_g32 x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     2.281 ms   0.5%    240x  min      7.8 us  matmul2 [2560→10240]x2 q4z_g32 fused[GeluTanh,Mul] x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     2.264 ms   0.5%    420x  min      2.1 us  dense_f32:matmul-epilogue main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     2.264 ms   0.5%    350x  min      2.2 us  matmul [2048→2560] q4z_g32 x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.945 ms   0.4%     50x  min      2.9 us  gather gather T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.914 ms   0.4%    200x  min      7.9 us  matmul [2560→2048] q4z_g32 x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.891 ms   0.4%    240x  min      6.2 us  matmul2 [2560→10240]x2 q4z_g32 fused[GeluTanh,Mul] x→f16 to_f16 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.628 ms   0.3%    420x  min      2.1 us  matmul [256→2560] q4z_g32 x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.570 ms   0.3%     10x  min    154.7 us  fused[Scale,Add,Scale] main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.517 ms   0.3%    180x  min      6.9 us  matmul [2560→256] q4z_g32 fused[GeluTanh,Mul] int-dot mmvq T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.460 ms   0.3%    200x  min      3.6 us  rope+norm rope_row T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.376 ms   0.3%    150x  min      7.7 us  matmul [2560→2048] q4z_g32 int-dot mmvq T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.351 ms   0.3%     20x  min     24.8 us  fused[Scale] main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.344 ms   0.3%    180x  min      4.6 us  attention attn_decode_native T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.341 ms   0.3%    240x  min      4.0 us  fused[GeluTanh,Mul] main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.325 ms   0.3%    150x  min      6.9 us  matmul [2048→2560] q4z_g32 int-dot mmvq T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     1.271 ms   0.3%    180x  min      5.6 us  matmul [256→2560] q4z_g32 int-dot mmvq T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.878 ms   0.2%    180x  min      3.2 us  attention combine decode_combine T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.717 ms   0.2%    180x  min      2.3 us  matmul [10240→2560] q4z_g32 x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.707 ms   0.2%     70x  min      2.3 us  matmul [4096→2560] q4z_g32 x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.485 ms   0.1%     30x  min     14.8 us  matmul [2560→4096] q4z_g32 int-dot mmvq T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.438 ms   0.1%     30x  min     12.4 us  matmul [4096→2560] q4z_g32 int-dot mmvq T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.365 ms   0.1%     40x  min      8.0 us  matmul [2560→4096] q4z_g32 x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.360 ms   0.1%     20x  min     11.2 us  cache_write cache_write T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.275 ms   0.1%     10x  min     25.8 us  sample sample T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.251 ms   0.1%     20x  min      8.4 us  rope+norm+cache_write rope_row T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.162 ms   0.0%     10x  min     14.9 us  fused[Scale,Tanh,Scale] main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.149 ms   0.0%     10x  min     12.0 us  RmsNorm+fused[Add,Mul] main T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.099 ms   0.0%     10x  min      8.2 us  matmul [2560→10752] q4z_g32 x→q8 quantize_q8_1 T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+     0.047 ms   0.0%     10x  min      3.0 us  matmul [2560→262144] q8_0r x→ranged f16 to_f16_ranged T=2048,U=8,P=8,R=8,empty_runs=0|2,3
+

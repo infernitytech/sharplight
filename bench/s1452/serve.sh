@@ -23,7 +23,7 @@ OUT_DIR=${OUT_DIR:?set OUT_DIR}; mkdir -p "$OUT_DIR"
 CONCS=${CONCS:-1 4 16 64}; PW=${PROMPT_WORDS:-1000}; MT=${MAX_TOKENS:-256}; LW=${LONG_WORDS:-8000}; LC=${LONG_CONC:-16}
 CTX=${CTX:-9216}; FRAC=${POISSON_FRACTION:-0.7}; PORT=${PORT:-18452}
 PHASES=${PHASES:-closed poisson long textcheck}
-SLOTS=$(echo $CONCS $LC | tr ' ' '\n' | sort -n | tail -1)
+SLOTS=${SLOTS:-$(echo $CONCS $LC | tr " " "\n" | sort -n | tail -1)}
 VLLM_VENV=${VLLM_VENV:-$HOME/.venvs/vllm}; PY=$VLLM_VENV/bin/python
 LOG=$OUT_DIR/$LABEL.server.log
 export VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_USE_DEEP_GEMM=0
