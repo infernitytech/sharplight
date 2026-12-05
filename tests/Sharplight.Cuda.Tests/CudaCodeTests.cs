@@ -712,7 +712,11 @@ public sealed class CudaCodeTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
-        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred), "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        // The int8 form is the default where the int8 GEMM is preferred (GeForce Ada) and on GeForce Blackwell (int8 GEMM, half-rate f32
+        // accumulation; #1684).
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred)
+            || (info.Features.Contains(DeviceFeatures.NativeGemmInt8) && info.Features.Contains(DeviceFeatures.HalfRateF32Accumulation)),
+            "The GPU does not take the int8 MMA GEMM for K-quant experts by default (GeForce Ada / Blackwell).");
         // "Q4_K+Q6_K": gate / up Q4_K, down Q6_K, as GGUF Q4_K_M MoE checkpoints keep half their down projections (#1641).
         string[] formats = format.Split('+');
         static DataType Parse(string f) => f switch { "Q4_K" => DataType.Q4_K, "Q5_K" => DataType.Q5_K, "Q6_K" => DataType.Q6_K, _ => DataType.Q4Z_G32 };
@@ -729,6 +733,9 @@ public sealed class CudaCodeTests
         Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
             $"the expert products did not run the int8 MMA GEMM: {string.Join(", ", launches)}");
         Assert.True(launches.Any(l => l.Contains("native mmq +q8", StringComparison.Ordinal)), string.Join(" | ", launches));
+        // One routing for the block: the separate up product (the dual gate / up launch's partner) tiles as the dual launch did, so
+        // neither it nor the down projection routes again (#1684).
+        Assert.True(launches.Count(l => l.StartsWith("moe-route", StringComparison.Ordinal)) == 1, string.Join(" | ", launches));
         double scale = expected.Max(MathF.Abs);
         for (int i = 0; i < expected.Length; i++)
         {
@@ -1620,7 +1627,8 @@ public sealed class CudaCodeTests
             model.Run(parameters);
             foreach (var segment in cuda)
             {
-                launches?.AddRange(segment.ProfileData.Keys);
+                // One entry per launch (labels repeat, e.g. the routings of one block).
+                launches?.AddRange(segment.ProfileData.SelectMany(p => Enumerable.Repeat(p.Key, p.Value.Count)));
                 segment.Profile = false;
             }
 
