@@ -91,12 +91,16 @@ internal sealed partial class GraphLowerer
     /// f16 tensor-core products with f32 accumulation at half rate) the matvec beats the skinny GEMM at 5-8 rows by 2-29 % (RTX 4090 at 8 rows:
     /// Gemma 4 31B Q4_K_M 41.6 → 32.7 ms, §218.4), but loses to the hand-written K-quant GEMM (Qwen3-8B Q4_K_M at 8 rows 8.5 → 7.2 ms, #601,
     /// §276.2), so there the matvec stops at 4 rows only where that GEMM takes 5-8 rows (<see cref="NativeKQuantTakesFiveRows"/>).
+    /// Q4Z_G32 (AWQ / compressed-tensors int4, #1652) stops at 4 rows only where the hand-written K-quant GEMM takes 5-8 (its skinny GEMM
+    /// rows otherwise stay on the matvec): RTX PRO 6000, Qwen3.8-27B-AWQ-INT4 decode step at 8 rows 21.1 ms on the matvec against 16.9 at 9
+    /// rows on that GEMM (docs/benchmarks/1652.md).
     /// Vulkan keeps the matvec up to 8 rows: its SPIR-V compile is faster there (Gemma at 8 rows 34 ms on the RTX 4090). Row-invariant
     /// (verification) rows above 4 stay on the matvec's single-row layout.
     /// </summary>
     private bool KQuantSkinnyFromFiveRows(DataType type, long k, long n)
-        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && _compiler.CompilesCuda(_opt.Target)
-           && (DiagnosticSwitches.CudaKQuantSkinny ?? (!_opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || NativeKQuantTakesFiveRows(type, k, n)))
+        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32) && _compiler.CompilesCuda(_opt.Target)
+           && (DiagnosticSwitches.CudaKQuantSkinny ?? (type == DataType.Q4Z_G32 ? NativeKQuantTakesFiveRows(type, k, n)
+               : !_opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || NativeKQuantTakesFiveRows(type, k, n)))
            && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
            && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows;
 
