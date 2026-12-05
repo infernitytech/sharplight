@@ -245,6 +245,7 @@ internal sealed partial class GraphLowerer
     /// item per two experts (RTX PRO 4500: Qwen3-30B-A3B, 128 experts, 16 sequences 21.0 → 15.5 ms per step; gpt-oss-20b, 32
     /// experts, 16 sequences 20.6 → 10.7 ms) and the skinny GEMM from one per four (gpt-oss-20b at 3 / 4 sequences 8.04 / 9.19 →
     /// 7.48 / 7.67 ms; Qwen3-30B-A3B at 8 sequences 13.71 → 12.45 ms); without tensor cores the scalar GEMM only wins much later.
+    /// Where the expert-grouped int8 MMA GEMM follows (<see cref="NativeMmqMoeReplacesStagedSkinny"/>), <see cref="IntDotBeforeInt8Items"/>.
     /// </summary>
     private long IntDotPerItemMaxItems(Node n, TensorRef w, long k, long slots)
     {
@@ -252,8 +253,23 @@ internal sealed partial class GraphLowerer
         long quarter = Math.Clamp(experts / 4, 8, 128);
         return InvariantMatvecItems(DiagnosticSwitches.MoeIntDotMaxItems > 0 ? DiagnosticSwitches.MoeIntDotMaxItems
             : MoeSkinnyItems(n, w, k, slots) > quarter ? quarter
-            : MoeTensorCoreGemm(w, k) ? Math.Clamp(experts / 2, 16, 128) : 128, slots);
+            : !MoeTensorCoreGemm(w, k) ? 128
+            : NativeMmqMoeReplacesStagedSkinny(n, w, k, slots) ? IntDotBeforeInt8Items(experts)
+            : Math.Clamp(experts / 2, 16, 128), slots);
     }
+
+    /// <summary>
+    /// Items up to which the per-item int-dot expert matvec serves a step of <paramref name="experts"/> experts when the expert-grouped int8
+    /// MMA GEMM takes the next steps (#1658): 80 items but at most 1.25 per expert, at least half the expert count, clamped 16-128. The
+    /// crossover is about 80-88 items at 64 and at 128 experts (1.3 / 0.66 per expert) and 120-128 at 256 (0.5 per expert). RTX 4090,
+    /// BatchBench GPU min ms per decode step, int8 vs matvec: OLMoE Q4_K_M (64 experts, 8 slots) at 64 / 72 / 80 / 88 / 96 items 3.38 / 3.67 /
+    /// 3.77 / 4.08 / 4.25 vs 3.21 / 3.54 / 3.70 / 4.10 / 4.43; Qwen3-30B-A3B Q4_K_M (128 experts) at 72 / 80 / 88 / 96 items 8.33 / 8.82 /
+    /// 8.68 / 9.14 vs 8.02 / 8.59 / 8.91 / 9.53; Qwen3.6-35B-A3B UD-Q4_K_M (256 experts) at 96 / 112 / 128 / 144 items 10.0 / 9.88 / 10.3 /
+    /// 11.1 vs 9.47 / 9.77 / 10.4 / 11.5 (benchmarks/1658.md). Below 64 experts the per-expert cap keeps the matvec under the 64-expert
+    /// crossover's 1.3 items per expert.
+    /// </summary>
+    private static long IntDotBeforeInt8Items(long experts)
+        => Math.Clamp(Math.Max(experts / 2, Math.Min(80, experts * 5 / 4)), 16, 128);
 
     /// <summary>
     /// True when <c>moe_gemm_cm</c>'s 8x8 form runs each K step's product as one Metal 4 <c>matmul2d</c> over the staged tiles

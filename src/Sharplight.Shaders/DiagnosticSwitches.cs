@@ -1499,7 +1499,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// (token, slot) items up to which the per-item int-dot expert matvec beats grouping by expert; 0 (default) for half the expert
-    /// count (16-128) with the tensor-core grouped GEMM, 128 without.
+    /// count (16-128) with the tensor-core grouped GEMM (up to 80 items, at most 1.25 per expert, where the expert-grouped int8 MMA GEMM
+    /// follows, #1658), 128 without.
     /// </summary>
     public static int MoeIntDotMaxItems { get; } = ReadInt("SHARPLIGHT_MOE_MMVQ_MAX") ?? 0;
 

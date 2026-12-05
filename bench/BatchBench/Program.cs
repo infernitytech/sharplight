@@ -1,6 +1,6 @@
 // BatchBench <model> [--slots 64] [--ctx 512] [--depth 256] [--sizes 1,2,4,8,16,32,64] [--reps 30] [--profile B[,B...]] [--profile-mode logits|greedy|sampled]
 //            [--modes logits,download,greedy,sampled,no-logits] [--profile-top 40] [--batch 512] [--mixed D+P[x N],...] [--text] [--feedback]
-//            [--warmup 5] [--refill] [--dump-steps <file>] [--log] [--exact-q8 0|1] [--kv-tokens N] [--window-slots N]
+//            [--warmup 5] [--refill] [--dump-steps <file>] [--log] [--exact-q8 0|1] [--kv-tokens N] [--window-slots N] [--cpu-fallback]
 //            [--engine N [--gen 256] [--serial] [--engine-top-p P] [--engine-out <file>] [--engine-profile]]
 // <model> is a GGUF, a .slm package or a Hugging Face safetensors directory.
 // Prefills every slot with --depth random tokens, then times decode steps of the multi-sequence decoder for each batch size
@@ -65,15 +65,19 @@ int reps = int.Parse(Opt("--reps", "30")!);
 var sizes = Opt("--sizes", "1,2,4,8,16,32,64")!.Split(',').Select(int.Parse).Where(s => s <= slots).ToArray();
 // --provider: the device to run (default: the first available accelerator; "cpu" only when named, #1320).
 string? providerName = Opt("--provider");
-var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
+var providers = services.GetRequiredService<ExecutionProviderCatalog>().Discover();
+var provider = providers
     .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
 using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
+// --cpu-fallback: layers that do not fit the device go to the CPU, as with the CLI's --cpu-offload (a 22 GB model on a 24 GB GPU; #1658).
+var cpuProvider = argv.Contains("--cpu-fallback") ? providers.First(x => x.Provider.Name == "cpu").Provider : null;
+using var cpuDevice = cpuProvider?.OpenDevice(cpuProvider.GetDevices()[0], new DeviceOptions());
 // --kv-type f16|q8_0|...: element type of the KV caches (default: the model's).
 Sharplight.Tensors.DataType? kvType = Opt("--kv-type") is { } kt ? Sharplight.Tensors.DataType.Get(kt) : null;
 using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
     ModelPath = argv[0],
-    Devices = [new DeviceSlot { Device = device }], ContextLength = ctx, MaxBatchTokens = int.Parse(Opt("--batch", "512")!), KvCacheType = kvType,
+    Devices = [new DeviceSlot { Device = device }], Fallback = cpuDevice is null ? null : new DeviceSlot { Device = cpuDevice }, ContextLength = ctx, MaxBatchTokens = int.Parse(Opt("--batch", "512")!), KvCacheType = kvType,
     Log = argv.Contains("--log") ? m => Console.Error.WriteLine(m) : null,
     ExactSingleRowActivations = Opt("--exact-q8") is { } eq ? eq == "1" : null,
     Auxiliary = Opt("--mmproj") is { } mp ? new Dictionary<string, string> { [Sharplight.Vision.AuxiliaryRoles.Mmproj] = mp } : new Dictionary<string, string>(),

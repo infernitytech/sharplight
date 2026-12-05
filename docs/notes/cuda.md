@@ -139,8 +139,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the Q4_K_M layers) take it too (#1641, benchmarks/1641.md): Q6_K's own raw ring already reads rows through `MQN_XROW` / `mq_wrow`, and its
   2-byte row offsets come from the expert's row addresses, so only the `#error` and the lowering's 16-byte weight check (Q6_K: 2) changed.
   Batched decode (#1642, benchmarks/1642.md): where `MQN_MOE` serves these formats (`NativeMmqMoeReplacesStagedSkinny`) the skinny GEMM's
-  staged path is off (`MoeSkinnyItems` 0), so the per-item matvec reaches half the expert count and the int8 GEMM starts right above
-  it; the direct skinny path (MXFP4R, FP8, Q8_0) is unchanged. `SHARPLIGHT_MOE_SKINNY=1` restores the staged skinny range for A/Bs.
+  staged path is off (`MoeSkinnyItems` 0), so the per-item matvec reaches `IntDotBeforeInt8Items` (#1658, benchmarks/1658.md: 80 items but
+  at most 1.25 per expert, at least half the expert count, clamped 16-128 — the decode crossover is ~80-88 items at 64 and 128 experts,
+  ~124 at 256) and the int8 GEMM starts right above it; the direct skinny path (MXFP4R, FP8, Q8_0) is unchanged. `SHARPLIGHT_MOE_SKINNY=1`
+  restores the staged skinny range for A/Bs, `SHARPLIGHT_MOE_MMVQ_MAX=n` moves the matvec boundary. CLI `--bench N` prefill overstates the
+  crossover (Qwen3-30B-A3B ~120 items vs ~84 in BatchBench decode): measure it as decode steps (BatchBench `--cpu-fallback` for models
+  slightly larger than the GPU).
 - Dense Q4Z_G128 projections at 9-64 rows (#1448, benchmarks/1448.md) run `gemm_kq_native.cu` with `KQ_FMT` 62 (a 256-value step =
   two 68-byte blocks). `NativeKQuantBlockBytes` makes the lowering treat them as a K-quant, so the skinny GEMM stops at 8 rows. The int8 MMA
   `gemm_mmq_native` from 9 rows was tried and barely moved the step: its prompt tiles are slow at decode sizes. Only the CUDA C++ kernel

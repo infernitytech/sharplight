@@ -299,8 +299,8 @@ internal sealed partial class GraphLowerer
     /// GEMM then starts right above the per-item matvec. RTX 4090, ms per decode step (BatchBench, GPU min, skinny → int8): OLMoE Q4_K_M
     /// (64 experts) at 6 / 8 sequences (0.75 / 1 items per expert) 3.33 → 3.09 / 3.69 → 3.37; Qwen3-30B-A3B Q4_K_M (128 experts) at 6 / 8 /
     /// 12 / 16 sequences (0.375-1 per expert) 8.07 → 7.45 / 8.50 → 7.80 / 10.33 → 9.22 / 11.50 → 10.08, and the per-item matvec, which then
-    /// reaches half the expert count instead of a quarter (<see cref="IntDotPerItemMaxItems"/>), below both: OLMoE at 3 / 4 sequences 2.46 →
-    /// 1.86 / 2.77 → 2.12, Qwen3-30B-A3B at 6 / 8 sequences 8.07 → 6.40 / 8.50 → 7.32 (benchmarks/1642.md).
+    /// reaches past a quarter of the expert count (<see cref="IntDotPerItemMaxItems"/>; up to 80 items since #1658, <see cref="IntDotBeforeInt8Items"/>),
+    /// below both: OLMoE at 3 / 4 sequences 2.46 → 1.86 / 2.77 → 2.12, Qwen3-30B-A3B at 6 / 8 sequences 8.07 → 6.40 / 8.50 → 7.32 (benchmarks/1642.md).
     /// </summary>
     private bool NativeMmqMoeReplacesStagedSkinny(Node n, TensorRef w, long k, long slots)
         => !UseDirectSkinny(w.Type, half: true, 1, k) && !Q4zMoe(w.Type) && !UseNativeMoeGemm(w, k, w.Shape[1]) && DiagnosticSwitches.MoeTile == 0
