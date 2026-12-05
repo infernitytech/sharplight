@@ -522,7 +522,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_GEMM_DEEP_K=0</c>: the gemm_cm2 launches of plain (not batch-invariant) compiles that would stage 128-value K blocks keep
-    /// 64-value blocks (#1657, <c>GraphLowerer.PlainDeepK</c>; measurements).
+    /// 64-value blocks (#1657, #1690, <c>GraphLowerer.PlainDeepK</c>; measurements).
     /// </summary>
     public static bool GemmDeepK { get; } = IsNotZero("SHARPLIGHT_GEMM_DEEP_K");
 
