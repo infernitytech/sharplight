@@ -191,9 +191,9 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool> gathers = stored is null ? skip is null ? _ => true : b => !skip(b) : b => !stored.Serves(b) && !(skip?.Invoke(b) ?? false);
         Emit($"moe-gather {n.Inputs[0].Name} x→{(ranged ? "ranged " : "")}f16", [n],
             [.. tileSizes.Select(t => new KernelVariant(b => items(b) > matvecMaxItems && tile(b) == t && gathers(b),
-                Lib("moe.slang", "moe_gather_x16", ranged
+                Lib("moe.slang", "moe_gather_x16", AlignConversion(ranged
                     ? Macros(("K", K), ("S", S), ("PER_SLOT", perSlot), ("X_STRIDE", xStride), ("MAXTILES", maxTiles), ("TILE_M", t), ("Y_RS", rowBytes + "ull"))
-                    : Macros(("K", K), ("S", S), ("PER_SLOT", perSlot), ("X_STRIDE", xStride), ("MAXTILES", maxTiles), ("TILE_M", t))),
+                    : Macros(("K", K), ("S", S), ("PER_SLOT", perSlot), ("X_STRIDE", xStride), ("MAXTILES", maxTiles), ("TILE_M", t)), x, xStride, half, K)),
                 ranged ? b => new Grid((uint)t, tiles(b)) : b => new Grid(Grid.Div(t * K / 8, 256), tiles(b))))],
             [Pointer(x), scratchArg, Pointer(half), TokenArg(ids)],
             [x, scratch], [half]);
@@ -330,8 +330,8 @@ internal sealed partial class GraphLowerer
 
             long S = ids.Shape[1];
             var y = Produce(output);
-            var m = Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
-                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
+            var m = AlignMatMulLoads(Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
+                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull")), w.Type);
             string source = DualExpertEpilogueSource(a, bNode, gathers, group, output, N)!;
             long mv = IntDotPerItemMaxItems(a, w, K, S);
             var tids = ids;
@@ -537,8 +537,8 @@ internal sealed partial class GraphLowerer
             var scalars = group.SelectMany(g => g.Inputs).Where(v => v != product.Output && !inGroup.Contains(v) && !gathered.Contains(v)).Distinct()
                 .Select(Ref).ToList();
             var y = Produce(reduce.Output);
-            var m = Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
-                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
+            var m = AlignMatMulLoads(Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
+                ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull")), w.Type);
             string source = ExpertSumEpilogueSource(product, gathers, [.. group.SelectMany(g => g.Inputs).Where(v => v != product.Output && !inGroup.Contains(v)
                 && !gathered.Contains(v)).Distinct()], scalars, group, summed, N)!;
             long mv = IntDotPerItemMaxItems(product, w, K, S);
@@ -771,8 +771,8 @@ internal sealed partial class GraphLowerer
         var y = Produce(n.Output);
         int fmt = WeightFormat(w.Type)!.Value;
         long rowBytes = w.Type.ByteSize(K);
-        var m = Macros(("WFMT", fmt), ("K", K), ("N", N), ("E", E), ("S", S), ("PER_SLOT", perSlot), ("X_STRIDE", xs),
-            ("ROW_BYTES", rowBytes + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
+        var m = AlignMatMulLoads(Macros(("WFMT", fmt), ("K", K), ("N", N), ("E", E), ("S", S), ("PER_SLOT", perSlot), ("X_STRIDE", xs),
+            ("ROW_BYTES", rowBytes + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull")), w.Type);
         var tids = ids;
         var tx = x;
         long maxItems = ids.Shape[0] * S;

@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="../Shared/BenchDevices.cs" Link="BenchDevices.cs" />
     <Compile Include="../Shared/BenchToggles.cs" Link="BenchToggles.cs" />
+    <Compile Include="../Shared/BenchClocks.cs" Link="BenchClocks.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Sharplight.Core/Sharplight.Core.csproj" />

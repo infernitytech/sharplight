@@ -70,6 +70,58 @@ public sealed class EncoderEpilogueGemmTests
         }
     }
 
+    /// <summary>
+    /// #1707: rows beyond f16's range (every fifth row scaled by 10^5) go through the row-ranged f16 copy (X_RS), whose scaled rows the
+    /// unsplit gemm_cm2 must undo in its store before the bias and GELU (no f16_range_unscale launch follows it then); checked per row.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 100)]
+    [InlineData(8, 197)]
+    public void RangedRowsMlpBlockMatchesCpu(int batch, int tokens)
+    {
+        Gpu.Require();
+        const int Hidden = 256;
+        const int Inner = 1024;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", batch, tokens, Hidden);
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11, 0.5f), Inner), b.MatMul(x, tg.RandW("w1", DataType.F16, 0.06f, Inner, Hidden)));
+        var gelu = b.Unary("Gelu", up);
+        var down = b.Add(tg.Const("b2", Rnd.F(Hidden, 12, 0.5f), Hidden), b.MatMul(gelu, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner)));
+        b.Output("y", b.Add(down, x));
+        var graph = b.Build();
+        var input = Rnd.F((long)batch * tokens * Hidden, 5);
+        for (int row = 0; row < batch * tokens; row += 5)
+        {
+            for (int k = 0; k < Hidden; k++)
+            {
+                input[row * Hidden + k] *= 1e5f;
+            }
+        }
+
+        var steps = new List<Step> { new(1, 0, (x, input)) };
+
+        var got = Diff.RunVulkan(graph, steps)[0];
+        var want = Diff.RunCpu(graph, steps)[0];
+
+        Assert.Equal(want.Length, got.Length);
+        for (int row = 0; row < batch * tokens; row++)
+        {
+            var w = want.AsSpan(row * Hidden, Hidden);
+            double scale = 0;
+            foreach (float v in w)
+            {
+                scale = Math.Max(scale, Math.Abs((double)v));
+            }
+
+            for (int i = 0; i < Hidden; i++)
+            {
+                float g = got[row * Hidden + i];
+                Assert.True(Math.Abs(g - w[i]) <= 0.01 * scale, $"row {row} [{i}] {g} vs {w[i]} (largest of the row {scale})");
+            }
+        }
+    }
+
     private static void AssertClose(float[] got, float[] want, string what)
     {
         Assert.Equal(want.Length, got.Length);

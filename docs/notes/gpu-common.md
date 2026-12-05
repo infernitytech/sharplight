@@ -17,6 +17,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   root (`RootScratch`), released with it; it used to stay in the arena for the whole segment (56 GB there). Graph builders that chunk work to
   bound memory can rely on graph order being kept when the chunks' sizes matter; `SHARPLIGHT_NO_SCHEDULE=1` forces graph order for A/B.
 
+- Reachable row counts (#1742, benchmarks/1742.md): a matmul's batches only have the row counts `GraphLowerer.ReachableRows.cs` lists
+  (`RowCountsIn` / `RowsReach` / `EnumerableRowCounts`): a fixed extent one, a lone symbol (1 up to its bound) the multiples of
+  `RowsPerLead` (a ViT's 197 tokens per image). Variants are compiled when `Lib` / `Compile` is called, not when selected, so a new
+  launch family for a row range must check `RowsReach` before building its variants, and loops that collect tile / K-split configurations
+  must iterate the reachable counts (exact) instead of probing every integer (`NativeMmqVariants`, `EmitQuantizedGemm`, `Gemm2Variants`,
+  `EmitSplitKMatMul`). LLM rows (tokens, one per lead) reach every count up to the bound, so their variants stay.
+
 - `DeviceInfo.ConcurrentWorkgroups` (#73, benchmarks §210) is derived from compute units x resident threads / 256
   (`DeviceInfo.ConcurrentWorkgroupsOf`; Vulkan NV / AMD core properties, CUDA SM attributes), 64 / 0 by device type only where the
   driver reports neither; discrete GPUs now have a nonzero hint (RTX PRO 4500: 492). Lowering rules meant for small devices must test a
@@ -204,7 +211,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   symbolic leading axis too (dynamic-batch ONNX files: x's symbol becomes the expression `T*N`, Shape[0] its bound; launches select per binding,
   `SHARPLIGHT_FLAT_SYMBOLIC_MATMUL_ROWS=0` off). Code that reads `p.X.Symbol` must accept an expression (`Bindings` / `Bound` / `SymbolArg` do). Groups
   folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
-  (`GraphLowerer.NativeEpilogue.cs`, from the same rows) or their own launch; unsplit gemm_cm2 on f16 activations has no store epilogue yet.
+  (`GraphLowerer.NativeEpilogue.cs`, from the same rows), unsplit gemm_cm2's store on the f16 copy (#1707, `EmitHalfActivationMatMul`: MM_EPI
+  without GEMM_SPLIT undoes the row-ranged copy's `X_RS` row scale before the group, so no `f16_range_unscale` launch is emitted then;
+  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off) or their own launch (gemm_nv2, the matvec rows). A gemm_cm2 store that applies a nonlinear group
+  must see unscaled rows.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:

@@ -46,7 +46,8 @@
 #ifndef SPLIT_W16
 #define SPLIT_W16 0
 #endif
-// MM_EPI (gemm_cm2 with GEMM_SPLIT and SPLITK 1, splitk_reduce): the including generated source defines
+// MM_EPI (gemm_cm2 with SPLITK 1 (split-f16 or, #1707, f16 activations; with X_RS the row scales are undone before it), its
+// slice-sum and fused split-K forms, splitk_reduce): the including generated source defines
 // `float mm_epi(float m0, float a0, float a1, float a2)`, an elementwise group applied to each result m0 in the store, which
 // reads up to three extra tensors (Params e0 .. e2, access kinds MM_EPI_K0 .. MM_EPI_K2, see mm_epi_arg); y is the group's
 // output, dense with Y_STRIDE = N.
@@ -4427,6 +4428,41 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                     s *= f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
 #endif
                     p.y[uint64_t(t) * Y_STRIDE + n] = MM_STORE(s, t, n);
+                }
+            }
+            GroupMemoryBarrierWithWaveSync();
+        }
+    }
+    return;
+#endif
+#if MM_EPI && !SPLITK_FUSED
+#if MOE || SPLITK != 1
+#error "gemm_cm2's unsplit store epilogue (MM_EPI without GEMM_SPLIT) is the single-matrix form without experts or a K split"
+#endif
+    // Unsplit with a store epilogue (#1707; the f16-activation GEMM of f16 / bf16 weights): each subgroup stages its accumulators
+    // through its own shared slice, so each lane knows its row and column. A row-ranged copy's (X_RS) scaled rows are undone first,
+    // as splitk_reduce does (f16_range_unscale does not run after these launches): the group must see the unscaled products.
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j++)
+        {
+            acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint w = lane + e * 32;
+                uint t = t0 + GEMM_ROW(i) + w / 16;
+                uint n = n0 + wn + j * 16 + w % 16;
+                if (t < p.T && n < N)
+                {
+                    float s = gC[sg * 256 + w];
+#ifdef X_RS
+                    s *= f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
+#endif
+                    yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(s, t, n);
                 }
             }
             GroupMemoryBarrierWithWaveSync();

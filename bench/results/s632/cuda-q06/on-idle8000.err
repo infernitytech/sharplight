@@ -1,0 +1,2 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24109 MiB)
+clock warm-ups: 6, 6.0 s

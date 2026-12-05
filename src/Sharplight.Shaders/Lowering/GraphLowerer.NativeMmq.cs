@@ -270,7 +270,7 @@ internal sealed partial class GraphLowerer
     {
         var tileRows = NativeMmqTileRowsOf(NativeMmqGridColumns(p.Node, p.N), p.K);
         var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, epilogue?.Source ?? "", dual: false, q8Only: null,
-            y8From: long.MaxValue, tileRows, NativeMmqSplitOf(p.Node, p.N, p.K, tileRows));
+            y8From: long.MaxValue, tileRows, NativeMmqSplitOf(p.Node, p.N, p.K, tileRows), ReachableRowCounts(p, minRows, rowsMax));
         if (epilogue is not null)
         {
             // MQN_YSPLIT (#1710): the column members' outputs (y, y_1, y_2) instead of one output.
@@ -548,7 +548,7 @@ internal sealed partial class GraphLowerer
         var tileRows = NativeMmqTileRowsOf(Grid.Div(2 * n, NativeMmqColumns), k);
         var (variants, scratch, arrivals) = NativeMmqVariants(weightA.Type, n, k, minRows, rowsMax, rowsOf,
             epilogue.Replace("F8N_EPI2", "MQN_EPI2", StringComparison.Ordinal), dual: true, q8Only: y8 is null ? null : () => q8Only, y8From,
-            tileRows, NativeMmqSplitOf(null, n, k, tileRows));
+            tileRows, NativeMmqSplitOf(null, n, k, tileRows), ReachableRowCounts(x, rowsPerLead, minRows, rowsMax));
         Emit($"{label} native mmq", nodes, variants,
             y8 is null
                 ? [Pointer(quantized), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(scratch), Pointer(arrivals), TokenArg(x, rowsPerLead)]
@@ -565,17 +565,20 @@ internal sealed partial class GraphLowerer
     /// form also stores the q8_1 rows of its products (<c>MQN_Y8</c>) from <paramref name="y8From"/> rows: one variant with the f32 rows,
     /// one without for when q8Only holds, and below <paramref name="y8From"/> one storing the f32 rows only (<c>MQN_Y8_ARG</c>).
     /// <paramref name="tileRowsOf"/> gives the token tile rows of a row count (<see cref="NativeMmqTileRowsOf"/>), <paramref name="splitOf"/>
-    /// its K split (<see cref="NativeMmqSplitOf"/>).
+    /// its K split (<see cref="NativeMmqSplitOf"/>). <paramref name="rowCounts"/> are the row counts in that range a batch can have
+    /// (<see cref="ReachableRowCounts(TensorRef, long, long, long)"/>): configurations no batch selects are not compiled.
     /// </summary>
     private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeMmqVariants(DataType type, long n, long k, long minRows, long rowsMax,
-        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, long y8From, Func<long, int> tileRowsOf, Func<long, int> splitOf)
+        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, long y8From, Func<long, int> tileRowsOf, Func<long, int> splitOf,
+        IEnumerable<long> rowCounts)
     {
         long tileRowsTotal = dual ? 2 * n : n;
         long columns = Grid.Div(tileRowsTotal, NativeMmqColumns);
         int Split(long rows) => splitOf(rows);
         var configs = new SortedSet<(int TileRows, int Split, bool Full)>();
         long scratchBytes = 16;
-        for (long rows = minRows; rows <= rowsMax; rows++)
+        // Only the row counts a batch can have (#1742): a ViT's multiples of 197 take a few of the tile / split configurations of 33-197.
+        foreach (long rows in rowCounts.DefaultIfEmpty(rowsMax))
         {
             int split = Split(rows);
             int tileRows = tileRowsOf(rows);
