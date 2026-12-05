@@ -500,6 +500,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool BatchInvariantDeepK { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_DEEP_K");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_GEMM_DEEP_K=0</c>: the gemm_cm2 launches of plain (not batch-invariant) compiles that would stage 128-value K blocks keep
+    /// 64-value blocks (#1657, <c>GraphLowerer.PlainDeepK</c>; measurements).
+    /// </summary>
+    public static bool GemmDeepK { get; } = IsNotZero("SHARPLIGHT_GEMM_DEEP_K");
+
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = ReadLong("SHARPLIGHT_MMVQ_MAX_ROWS");
 

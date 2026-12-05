@@ -10,7 +10,8 @@ namespace Sharplight.Cuda.Tests;
 /// Batch-invariant output heads (#1639): wide products (a vocabulary head) and long K slices under <see cref="CompileOptions.BatchInvariant"/>
 /// stage 128-value K blocks in gemm_cm2's tiles of up to 64 rows (<c>GraphLowerer.InvariantDeepK</c>), while the 128-row tiles and the
 /// in-workgroup slices keep 64-value blocks. The MMAs chain in K order either way, so a row must come out bit-identical alone (deep blocks)
-/// and in a large batch (64-value blocks).
+/// and in a large batch (64-value blocks). Plain compiles on Ada take the deep blocks too (#1657, <c>GraphLowerer.PlainDeepK</c>): bf16 rows
+/// of 17-64-row batches (gemm_cm2's 32- / 48- / 64-row tiles) match those of 200- / 300-row batches (gemm_f16_native, the same K order).
 /// </summary>
 public sealed class BatchInvariantHeadTests
 {
@@ -18,7 +19,8 @@ public sealed class BatchInvariantHeadTests
     [InlineData(4096, 65536, "q8_0")]
     [InlineData(4096, 65536, "bf16")]
     [InlineData(4096, 65536, "q4_k")]
-    public void DeepBlocksMatchBatchesBitForBit(int k, int n, string format)
+    [InlineData(4096, 65536, "bf16", false)]
+    public void DeepBlocksMatchBatchesBitForBit(int k, int n, string format, bool batchInvariant = true)
     {
         var type = format switch
         {
@@ -50,7 +52,7 @@ public sealed class BatchInvariantHeadTests
         using var model = CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows, BatchInvariant = true },
+            Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows, BatchInvariant = batchInvariant },
             DeviceReserveBytes = 0,
         });
 
@@ -80,7 +82,8 @@ public sealed class BatchInvariantHeadTests
         }
 
         var alone = new Dictionary<int, float[]>();
-        foreach (int rows in new[] { 1, 7, 40, 64 })
+        // Plain compiles serve smaller batches on the matvec / skinny kernels, whose sums differ.
+        foreach (int rows in batchInvariant ? new[] { 1, 7, 40, 64 } : [17, 32, 40, 64])
         {
             alone[rows] = Run(rows);
         }
@@ -105,7 +108,8 @@ public sealed class BatchInvariantHeadTests
         }
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", launches.Where(l => l.Contains("gemm_cm2", StringComparison.Ordinal)).Distinct()));
-        Assert.Contains(launches, l => l.StartsWith("T=1: ", StringComparison.Ordinal) && l.Contains("gemm_cm2", StringComparison.Ordinal));
+        string first = batchInvariant ? "T=1: " : "T=17: ";
+        Assert.Contains(launches, l => l.StartsWith(first, StringComparison.Ordinal) && l.Contains("gemm_cm2", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -152,7 +156,7 @@ public sealed class BatchInvariantHeadTests
         });
 
         var cuda = model.Segments.OfType<CudaSegment>().ToArray();
-        foreach (int rows in new[] { 1, 2, 4, 8, 16, 32, 64 })
+        foreach (int rows in new[] { 1, 2, 4, 8, 16, 17, 24, 32, 48, 63, 64 })
         {
             model.SetInput(graph.Inputs.Single(), MemoryMarshal.AsBytes(x.AsSpan(0, rows * k)));
             var parameters = new RunParameters();
