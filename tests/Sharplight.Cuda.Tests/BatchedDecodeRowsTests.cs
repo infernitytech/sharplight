@@ -14,7 +14,9 @@ namespace Sharplight.Cuda.Tests;
 /// match the same stack run on that row alone, which takes other kernels (the one-row GEMVs). Every layer rewrites the same scratch
 /// activations, and the kernels launch as programmatic dependents: a kernel that read its activations through the non-coherent L1
 /// path would see the previous layer's rows (stale lines survive <c>griddepcontrol.wait</c>), which is how batched Qwen3-8B-FP8 gave
-/// garbage from section 84 to 101 while single sequences were right. Two batched runs must also agree bit for bit.
+/// garbage from section 84 to 101 while single sequences were right. Two batched runs must also agree bit for bit. "nvfp4-invariant"
+/// is the dense NVFP4 stack in a batch-invariant compile (<see cref="CompileOptions.BatchInvariant"/>, #1453): its rows match exactly on
+/// every device, also without the FP4 MMA (#1635).
 /// </summary>
 public sealed partial class BatchedDecodeRowsTests
 {
@@ -48,6 +50,8 @@ public sealed partial class BatchedDecodeRowsTests
     [InlineData("nvfp4", 16)]
     [InlineData("nvfp4", 40)]
     [InlineData("nvfp4", 64)]
+    [InlineData("nvfp4-invariant", 9)]
+    [InlineData("nvfp4-invariant", 40)]
     [InlineData("nvfp4-moe", 12)]
     [InlineData("nvfp4-moe", 40)]
     public void BatchedRowsMatchSingleRows(string format, int rows)
@@ -57,10 +61,11 @@ public sealed partial class BatchedDecodeRowsTests
         var info = provider.GetDevices()[0];
         using var device = provider.OpenDevice(info);
         var (graph, x, ids) = BuildStack(format);
+        bool invariant = format == "nvfp4-invariant";
         using var model = CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            Compile = new CompileOptions { MaxTokens = 128, ContextLength = 128 },
+            Compile = new CompileOptions { MaxTokens = 128, ContextLength = 128, BatchInvariant = invariant },
             DeviceReserveBytes = 0,
         });
 
@@ -97,9 +102,18 @@ public sealed partial class BatchedDecodeRowsTests
 
             // A single row's dense FP8 projections run other kernels than batched rows (the skinny GEMVs and their activation path):
             // after eight layers they part by 2.1 %. Rows that read another layer's activations (section 101.4's stale lines) are
-            // 20-50 % away.
+            // 20-50 % away. Dense NVFP4 is batch-invariant by default only where the FP4 GEMM takes every row count, i.e. on devices with
+            // the block-scaled FP4 MMA (Blackwell, #1110). Without it (Ada) a plain compile runs one row on the integer-dot matvec
+            // (8-bit activations) and 9 rows on a GEMM: 0.7 % apart after eight layers (#1635). Batch-invariant compiles match everywhere.
+            bool fp4Mma = device.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4);
             double relative = Math.Sqrt(error / Math.Max(norm, 1e-30));
-            double bound = format switch { "fp8" => 5e-2, "nvfp4" or "nvfp4-moe" => 1e-6, _ => 2e-2 };
+            double bound = format switch
+            {
+                "fp8" => 5e-2,
+                "nvfp4" => fp4Mma ? 1e-6 : 2e-2,
+                "nvfp4-moe" or "nvfp4-invariant" => 1e-6,
+                _ => 2e-2,
+            };
             Assert.True(relative <= bound, $"{format}, {rows} rows: row {t} is {relative:E2} (relative L2) away from its single-row result");
         }
     }
@@ -183,7 +197,7 @@ public sealed partial class BatchedDecodeRowsTests
         {
             "fp8" or "fp8-moe" => DataType.F8E4M3_B128,
             "bf16" => DataType.BF16,
-            "nvfp4" or "nvfp4-moe" => DataType.NVFP4_GS,
+            "nvfp4" or "nvfp4-moe" or "nvfp4-invariant" => DataType.NVFP4_GS,
             _ => DataType.MXFP4,
         };
         var h = x;

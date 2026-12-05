@@ -49,6 +49,9 @@ namespace Sharplight.Llm;
 /// HiFT's F0 graph and vocoder) runs, wall, device and wait time, and the host time outside the runs. Diagnostics only. Read once per process.</item>
 /// <item><c>SHARPLIGHT_T2W_DEVICE_FLOW=0</c> (#1575): MiniCPM-o's token2wav keeps every streamed answer's flow caches on the host (13 graph runs per chunk)
 /// instead of giving one stream at a time device-resident caches and the whole flow as one graph run. A/B measurements only. Read once per process.</item>
+/// <item><c>SHARPLIGHT_T2W_RESIDENT_VOICE=0</c> (#1583): MiniCPM-o's token2wav device caches keep no resident copy of the last loaded voice's prompt cache,
+/// so every stream reads and uploads it (~200 MB for openbmb's voice) instead of a device copy when the voice is the resident one; saves the copy's device
+/// memory (~190 MB). Read once per process.</item>
 /// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
 /// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
 /// </list>

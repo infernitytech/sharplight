@@ -284,4 +284,66 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
         Assert.Equal(alone.Logprobs.Select(l => (l.Id, l.Logprob)), chunked.Logprobs.Select(l => (l.Id, l.Logprob)));
         Assert.Equal(alone.Logprobs.Select(l => (l.Id, l.Logprob)), cached.Logprobs.Select(l => (l.Id, l.Logprob)));
     }
+
+    /// <summary>
+    /// Preemption (#1530): a sequence whose blocks a growing neighbor takes recomputes its context later (prompt and decoded tokens). Its
+    /// prompt rows took flash attention in runs of at least <see cref="IBatchDecoder.MinPromptRunRows"/> rows, its decoded rows split-K
+    /// decoding; the replay must compute each row in that form again, so the sequence generates the same tokens with the same logprobs as
+    /// when it runs alone. A pool of 9 blocks of 16 tokens holds the two 40-token prompts and their first 32 tokens each; then the newer
+    /// sequence (the target) gives its blocks back and replays 72 rows once the other has finished (before #1530: 64 + 8 rows on flash
+    /// attention, the decoded rows included).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EngineCases))]
+    public async Task Generation_DoesNotDependOnPreemption(string checkpoint)
+    {
+        string? path = new[] { "hfsnap", "hf" }.Select(d => Path.Combine(Home, "models", d, checkpoint)).FirstOrDefault(ModelFiles.HasWeights);
+        if (path is null)
+        {
+            Assert.Skip($"{checkpoint} not present");
+        }
+
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
+        var devices = provider.GetDevices();
+        using var device = provider.OpenDevice(devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0]);
+        var ct = TestContext.Current.CancellationToken;
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
+        {
+            ModelPath = path,
+            Devices = [new DeviceSlot { Device = device }],
+            ContextLength = 128,
+            MaxBatchTokens = 64,
+            DeviceSampling = false,
+            BatchInvariant = true,
+        }, cancellationToken: ct));
+        using var decoder = model.CreateBatchDecoder(2, 128, null, null, 9 * 16L, 0, null, false, singleSlotSession: false);
+        Assert.Equal(16, decoder.MinPromptRunRows);
+        Assert.Equal(16, decoder.KvBlockSize);
+        using var engine = new InferenceEngine(decoder, model.Tokenizer,
+            new EngineOptions { MaxBatchTokens = 64, KvAdmission = KvAdmissionPolicy.Preempt });
+
+        var rng = new Random(13);
+        int[] Tokens(int n) => [.. Enumerable.Range(0, n).Select(_ => rng.Next(100, 20000))];
+        int[] target = Tokens(40);
+        int[] other = Tokens(40);
+
+        GenerationRequest Req(int[] prompt, int max) => new()
+        {
+            PromptTokens = prompt, MaxTokens = max, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy, BypassPrefixCache = true,
+        };
+
+        var alone = await engine.Submit(Req(target, 40), ct).CompleteAsync(ct);
+        Assert.Equal(0, engine.GetMetrics().Preemptions);
+
+        // The other sequence first: the target is the newer one, which preemption takes.
+        var first = engine.Submit(Req(other, 80), ct);
+        var second = engine.Submit(Req(target, 40), ct);
+        var preempted = (await Task.WhenAll(first.CompleteAsync(ct), second.CompleteAsync(ct)))[1];
+        Assert.Null(preempted.Failure);
+        Assert.True(engine.GetMetrics().Preemptions >= 1, "expected a preemption");
+        double diff = alone.Logprobs.Zip(preempted.Logprobs, (a, b) => (double)Math.Abs(a.Logprob - b.Logprob)).Max();
+        output.WriteLine($"{checkpoint} preempted ({engine.GetMetrics().Preemptions}x): max |d logprob| {diff:G3}, ids {string.Join(",", preempted.Logprobs.Select(l => l.Id))}");
+        Assert.Equal(alone.Logprobs.Select(l => (l.Id, l.Logprob)), preempted.Logprobs.Select(l => (l.Id, l.Logprob)));
+    }
 }
