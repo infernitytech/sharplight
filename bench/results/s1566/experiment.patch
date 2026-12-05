@@ -1,0 +1,43 @@
+diff --git a/tests/Sharplight.TextToSpeech.Tests/MiniCpmoTtsTests.cs b/tests/Sharplight.TextToSpeech.Tests/MiniCpmoTtsTests.cs
+index 6559ed3ce..bc476f691 100644
+--- a/tests/Sharplight.TextToSpeech.Tests/MiniCpmoTtsTests.cs
++++ b/tests/Sharplight.TextToSpeech.Tests/MiniCpmoTtsTests.cs
+@@ -286,6 +286,11 @@ public class MiniCpmoTtsTests
+     [InlineData(false, true)]
+     public async Task Chat_answer_is_spoken_in_the_models_own_voice(bool streaming, bool gpu)
+     {
++        if (Environment.GetEnvironmentVariable("T1566_CASE") is { Length: > 0 } c && c != $"{streaming},{gpu}")
++        {
++            return;
++        }
++
+         TtsModels.Require(Model, Llm, Path.Combine(Token2Wav, "prompt_cache.gguf"), Whisper);
+         var ct = TestContext.Current.CancellationToken;
+         // Hosting finds both speech models beside the text GGUF (the Hub repo's layout).
+@@ -296,7 +301,7 @@ public class MiniCpmoTtsTests
+         using var llmModel = TtsModels.Load(slot, Llm);
+         using var llm = new LlmModel(llmModel, leaveOpen: true);
+         // Text only and a small KV cache: on a 16 GB Mac the language and speech models together leave little room, and the speech models page (#1207).
+-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
++        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = int.TryParse(Environment.GetEnvironmentVariable("T1566_SLOTS"), out int sl) ? sl : 1, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
+         using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: streaming);
+         var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
+         Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(cancellationToken: ct));
+@@ -376,7 +381,7 @@ public class MiniCpmoTtsTests
+         using var llmModel = TtsModels.Load(slot, Llm);
+         using var llm = new LlmModel(llmModel, leaveOpen: true);
+         // Text only and a small KV cache (16 GB Mac, #1207); two slots for the two users.
+-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 2, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
++        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = int.TryParse(Environment.GetEnvironmentVariable("T1566_SLOTS"), out int sl) ? sl : 2, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
+         using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: true);
+         var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
+         using (var warmup = await speech.BeginAnswerAsync(cancellationToken: ct))
+@@ -401,7 +406,7 @@ public class MiniCpmoTtsTests
+         var other = new ChatRequest
+         {
+             Messages = [new ChatTurn("user", "Write a short story about a lighthouse keeper and a storm.")],
+-            MaxTokens = 160, Sampling = SamplingOptions.Greedy,
++            MaxTokens = int.TryParse(Environment.GetEnvironmentVariable("T1566_OTHER"), out int ot) ? ot : 160, Sampling = SamplingOptions.Greedy,
+         };
+         var samples = new List<float>();
+         int chunks = 0;

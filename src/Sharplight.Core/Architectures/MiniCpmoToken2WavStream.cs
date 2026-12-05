@@ -19,7 +19,10 @@ internal sealed class MiniCpmoToken2WavStream
     private const int RowWidth = MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim;
     private readonly MiniCpmoToken2WavVoice _voice;
     private readonly int _layers;
+    // Per block: its keys | values [rows, heads, 128] in a buffer with room for a chunk's rows (rows in _blockRows); the cache is updated in place, so a
+    // chunk allocates nothing once the buffers exist (#1566: new arrays per chunk were ~0.8 GB of large-object garbage per chunk).
     private readonly float[]?[] _blockKv;
+    private readonly int[] _blockRows;
     private readonly float[]?[] _blockConv;
 
     /// <summary>Starts a stream at a voice's prompt cache.</summary>
@@ -40,6 +43,7 @@ internal sealed class MiniCpmoToken2WavStream
         UpsampleCache = voice.UpsampleCache;
         LayerCaches = [.. Enumerable.Range(0, layers + upLayers).Select(voice.LayerCache)];
         _blockKv = new float[]?[2 * steps * blocks];
+        _blockRows = new int[2 * steps * blocks];
         _blockConv = new float[]?[2 * steps * blocks];
     }
 
@@ -82,28 +86,66 @@ internal sealed class MiniCpmoToken2WavStream
     /// <summary>The last samples of the previous chunk, the next chunk's cross-fade partner (held back from its output unless it was the last chunk).</summary>
     public float[] VocoderSpeech { get; private set; } = [];
 
-    /// <summary>The keys | values [C, heads, 128] and convolution rows [2, 1024] of a block's cache (the voice's until a chunk replaced them).</summary>
+    /// <summary>
+    /// The keys | values [C, heads, 128] of a block's cache (the voice's until a chunk was put in front), a view of the stream's buffer that stays valid
+    /// until the block's next <see cref="PrependBlockRows"/> or <see cref="CompleteChunk"/>.
+    /// </summary>
     /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
     /// <param name="step">The Euler step.</param>
     /// <param name="block">The block.</param>
-    public (float[] Kv, float[] Conv) BlockCache(int batch, int step, int block)
+    /// <param name="reserveRows">Rows to make room for when the block's buffer is created (a chunk's rows and the trimmed history).</param>
+    public ReadOnlySpan<float> BlockKv(int batch, int step, int block, int reserveRows = 0)
     {
         int index = Index(batch, step, block);
-        return _blockKv[index] is { } kv ? (kv, _blockConv[index]!) : _voice.ReadBlockCache(batch, step, block);
+        if (_blockKv[index] is not { } kv)
+        {
+            int rows = _voice.PromptFrames;
+            kv = new float[(rows + reserveRows) * RowWidth];
+            _blockConv[index] = _voice.ReadBlockCache(batch, step, block, kv.AsSpan(0, rows * RowWidth));
+            _blockKv[index] = kv;
+            _blockRows[index] = rows;
+        }
+
+        return kv.AsSpan(0, _blockRows[index] * RowWidth);
     }
 
-    /// <summary>Puts a chunk's keys | values [F, heads, 128] in front of a block's cache and replaces its convolution rows (the cache's row count changes in <see cref="CompleteChunk"/>).</summary>
+    /// <summary>The convolution rows [2, 1024] of a block's cache (after <see cref="BlockKv"/>).</summary>
     /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
     /// <param name="step">The Euler step.</param>
     /// <param name="block">The block.</param>
-    /// <param name="cached">The block's cache before the chunk (<see cref="BlockCache"/>).</param>
-    /// <param name="chunk">The chunk's keys | values.</param>
+    public float[] BlockConv(int batch, int step, int block) => _blockConv[Index(batch, step, block)]
+        ?? throw new InvalidOperationException("The block's cache was not read yet.");
+
+    /// <summary>
+    /// Makes room for a chunk's keys | values [F, heads, 128] in front of a block's cache (the cached rows move back) and returns it for the caller to
+    /// fill; replaces the block's convolution rows. The cache's row count is settled in <see cref="CompleteChunk"/>.
+    /// </summary>
+    /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
+    /// <param name="step">The Euler step.</param>
+    /// <param name="block">The block.</param>
+    /// <param name="frames">The chunk's rows F.</param>
     /// <param name="conv">The next convolution rows.</param>
-    public void AppendBlock(int batch, int step, int block, float[] cached, float[] chunk, float[] conv)
+    public Span<float> PrependBlockRows(int batch, int step, int block, int frames, float[] conv)
     {
+        BlockKv(batch, step, block);
         int index = Index(batch, step, block);
-        _blockKv[index] = [.. chunk, .. cached];
+        var kv = _blockKv[index]!;
+        int rows = _blockRows[index];
+        if ((rows + frames) * RowWidth > kv.Length)
+        {
+            var grown = new float[(rows + frames + HistoryFrames) * RowWidth];
+            kv.AsSpan(0, rows * RowWidth).CopyTo(grown.AsSpan(frames * RowWidth));
+            kv = grown;
+            _blockKv[index] = kv;
+        }
+        else
+        {
+            kv.AsSpan(0, rows * RowWidth).CopyTo(kv.AsSpan(frames * RowWidth));
+        }
+
+        _blockRows[index] = rows + frames;
         _blockConv[index] = conv;
+        return kv.AsSpan(0, frames * RowWidth);
     }
 
     /// <summary>Appends a chunk's conformer rows after the cached ones and replaces the convolution rows.</summary>
@@ -141,7 +183,11 @@ internal sealed class MiniCpmoToken2WavStream
         {
             for (int i = 0; i < _blockKv.Length; i++)
             {
-                _blockKv[i] = KeepEnds(_blockKv[i]!, EstimatorFrames, prompt, HistoryFrames);
+                // The first `prompt` and the last HistoryFrames rows, in place.
+                var kv = _blockKv[i]!.AsSpan();
+                int rows = _blockRows[i];
+                kv.Slice((rows - HistoryFrames) * RowWidth, HistoryFrames * RowWidth).CopyTo(kv[(prompt * RowWidth)..]);
+                _blockRows[i] = prompt + HistoryFrames;
             }
 
             EstimatorFrames = prompt + HistoryFrames;
