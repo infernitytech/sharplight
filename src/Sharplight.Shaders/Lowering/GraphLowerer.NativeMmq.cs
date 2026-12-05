@@ -266,7 +266,7 @@ internal sealed partial class GraphLowerer
             TensorRef[] outputs = epilogue.Members ?? [epilogue.Output];
             Emit($"{MatMulLabel(p)}{epilogue.Label} native mmq", [p.Node, .. epilogue.Group], variants,
                 [Pointer(quantized), Pointer(p.W), .. outputs.Select(o => Pointer(o)), Pointer(scratch), Pointer(arrivals), .. epilogue.Args.Select(a => Pointer(a)),
-                    TokenArg(p.X, p.RowsPerLead)],
+                    TokenArg(p.X, p.RowsPerLead), .. epilogue.Scalars],
                 [quantized, p.W, .. epilogue.Args], [.. outputs, scratch, arrivals]);
             return;
         }

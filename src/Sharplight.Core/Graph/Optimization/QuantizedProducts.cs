@@ -19,7 +19,9 @@ namespace Sharplight.Graph.Optimization;
 /// folds the weight's <c>DequantizeLinear</c> into an f32 constant, so this pass recovers the codes from the values: a row whose largest
 /// magnitude is m has the scale m / c for the largest code c (127 for symmetric quantization; smaller c are tried when the row is not a
 /// multiple of m / 127) and must be integer multiples of it to within 1e-3 of a code. A row of zeros has scale 0. Rows of real-valued weights
-/// fail at their first values, so products whose activations are fake-quantized but whose weights are not keep their form.
+/// fail at their first values, so products whose activations are fake-quantized but whose weights are not keep their form. A weight whose
+/// source is a <see cref="ScaledCodesWeightSource"/> (the importer's lazy dequantization, #1743) gives the same scales and codes from its codes,
+/// without its f32 values being computed.
 /// </para>
 /// <para>
 /// Runs after <see cref="ProjectionMerge"/>, so merged Q / K / V projections (one quantized x) take one int8 product. Static zero points
@@ -194,7 +196,7 @@ internal sealed partial class QuantizedProducts : IGraphPass
             || n.Inputs[0] is not { Rank: 4 } x || n.Inputs[1] is not { Rank: 4 } w || w.Type != DataType.F32 || !GraphFacts.IsFullyStatic(w.Shape)
             || x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) || n.Attributes.Get("groups", 1L) != 1 || x.Shape[1].Fixed != w.Shape[1].Fixed
             || (n.Inputs.Length == 3 && (n.Inputs[2].Rank != 1 || n.Inputs[2].Type != DataType.F32))
-            || IntegerActivations(x) is not var (codes, scale) || Rows(w) is not var (read, scales))
+            || IntegerActivations(x) is not var (codes, scale) || Rows(w) is not var (readCodes, scales))
         {
             return;
         }
@@ -208,7 +210,7 @@ internal sealed partial class QuantizedProducts : IGraphPass
         }
 
         string name = (w.Weight?.Name ?? w.Name) + ".int8codes";
-        var scaled = WeightInfo.Derived(name, DataType.F32, w.Shape, () => ScaledCodes(read(), scales, factors, k));
+        var scaled = WeightInfo.Derived(name, DataType.F32, w.Shape, () => ScaledCodes(readCodes(), factors, k));
         Value[] inputs = n.Inputs.Length == 3 ? [codes, rewriter.NewWeight(scaled), n.Inputs[2]] : [codes, rewriter.NewWeight(scaled)];
         if (!new NodeEmitter(rewriter, n).Finish(n.Op, n.Attributes.With(StandardOps.Int8CodesAttribute, true), inputs))
         {
@@ -216,18 +218,21 @@ internal sealed partial class QuantizedProducts : IGraphPass
         }
     }
 
-    /// <summary>The weight values code · factor of each row (code = round(value / row scale)), as f32 bytes.</summary>
-    private static byte[] ScaledCodes(float[] values, float[] scales, float[] factors, long k)
+    /// <summary>The weight values code · factor of each row, as f32 bytes.</summary>
+    private static byte[] ScaledCodes(sbyte[] codes, float[] factors, long k)
     {
-        var result = new float[values.Length];
-        for (long i = 0; i < values.Length; i++)
+        var result = new byte[codes.LongLength * sizeof(float)];
+        Parallel.For(0, factors.Length, r =>
         {
-            long r = i / k;
-            double code = scales[r] == 0 ? 0 : Math.Round(values[i] / (double)scales[r]);
-            result[i] = (float)(code * factors[r]);
-        }
-
-        return MemoryMarshal.AsBytes(result.AsSpan()).ToArray();
+            var row = MemoryMarshal.Cast<byte, float>(result.AsSpan(checked((int)(r * k * sizeof(float))), checked((int)(k * sizeof(float)))));
+            var rowCodes = codes.AsSpan(checked((int)(r * k)), (int)k);
+            double factor = factors[r];
+            for (int i = 0; i < row.Length; i++)
+            {
+                row[i] = (float)(rowCodes[i] * factor);
+            }
+        });
+        return result;
     }
 
     /// <summary>
@@ -237,21 +242,13 @@ internal sealed partial class QuantizedProducts : IGraphPass
     /// </summary>
     internal static (sbyte[] Codes, float[] Scales)? ConvCodes(Value w)
     {
-        if (!GraphFacts.IsFullyStatic(w.Shape) || w.Type != DataType.F32 || w.Rank < 2 || Rows(w) is not var (read, scales))
+        if (!GraphFacts.IsFullyStatic(w.Shape) || w.Type != DataType.F32 || w.Rank < 2 || Rows(w) is not var (readCodes, scales))
         {
             return null;
         }
 
-        var values = read();
-        long k = values.Length / scales.Length;
-        var codes = new sbyte[values.Length];
-        for (long i = 0; i < values.Length; i++)
-        {
-            float s = scales[i / k];
-            codes[i] = s == 0 ? (sbyte)0 : (sbyte)Math.Clamp((int)Math.Round(values[i] / (double)s), -128, 127);
-        }
-
-        return (codes, scales);
+        // A copy: the codes of a coded weight may be a shared array (and a byte[] viewed as sbyte[]).
+        return (readCodes().AsSpan().ToArray(), scales);
     }
 
     /// <summary>The f32 vector s · sₙ of one int8 product: the activations' scale times each weight row's scale.</summary>
@@ -353,7 +350,7 @@ internal sealed partial class QuantizedProducts : IGraphPass
     /// </summary>
     private static (WeightInfo Codes, float[] Scales)? Quantize(Value w, long padded)
     {
-        if (Rows(w) is not var (read, scales))
+        if (Rows(w) is not var (readCodes, scales))
         {
             return null;
         }
@@ -362,16 +359,26 @@ internal sealed partial class QuantizedProducts : IGraphPass
         long k = w.Shape.Dims.Skip(1).Aggregate(1L, (a, d) => a * d.Fixed);
         string name = (w.Weight?.Name ?? w.Name) + ".q8";
         var shape = new Shape(rows, padded);
-        var codes = WeightInfo.Derived(name, DataType.Q8_0, shape, () => Encode(read(), scales, rows, k, padded));
+        var codes = WeightInfo.Derived(name, DataType.Q8_0, shape, () => Encode(readCodes(), rows, k, padded));
         return (codes, scales);
     }
 
     /// <summary>
-    /// A reader of the values of an f32 weight or constant [N, ...] (rows of K values: the product of the other dimensions) and the scale
-    /// of each row; <see langword="null"/> when a row is not integer multiples of one scale (see the remarks of the class).
+    /// A reader of the int8 codes round(value / row scale) of an f32 weight or constant [N, ...] (rows of K values: the product of the other
+    /// dimensions, row-major) and the scale of each row; <see langword="null"/> when a row is not integer multiples of one scale (see the
+    /// remarks of the class). A weight whose source is <see cref="ScaledCodesWeightSource"/> (#1743: a dequantization of int8 codes) gives the
+    /// same codes and scales from its codes, without computing its values.
     /// </summary>
-    private static (Func<float[]> Read, float[] Scales)? Rows(Value w)
+    private static (Func<sbyte[]> ReadCodes, float[] Scales)? Rows(Value w)
     {
+        long rows = w.Shape[0].Fixed;
+        long k = w.Shape.Dims.Skip(1).Aggregate(1L, (a, d) => a * d.Fixed);
+        if (w.Kind == ValueKind.Weight && w.Weight is { InputOrder: null, Codebook: null, ScaleRowBlock: 0, Source: ScaledCodesWeightSource source } coded
+            && coded.Type == DataType.F32 && source.Rows == rows && source.RowLength == k)
+        {
+            return CodedRows(source);
+        }
+
         Func<float[]>? read = w.Kind switch
         {
             ValueKind.Weight when w.Weight is { InputOrder: null, Codebook: null, ScaleRowBlock: 0 } info && info.Type == DataType.F32 => () => WeightValues.ReadFloats(info),
@@ -383,22 +390,123 @@ internal sealed partial class QuantizedProducts : IGraphPass
             return null;
         }
 
-        long rows = w.Shape[0].Fixed;
-        long k = w.Shape.Dims.Skip(1).Aggregate(1L, (a, d) => a * d.Fixed);
         var values = read();
         var scales = new float[rows];
-        for (long r = 0; r < rows; r++)
+        bool all = true;
+        Parallel.For(0L, rows, (r, state) =>
         {
-            if (RowScale(values.AsSpan((int)(r * k), (int)k)) is not { } s)
+            if (RowScale(values.AsSpan(checked((int)(r * k)), (int)k)) is { } s)
             {
-                return null;
+                scales[r] = s;
             }
-
-            scales[r] = s;
+            else
+            {
+                all = false;
+                state.Stop();
+            }
+        });
+        if (!all)
+        {
+            return null;
         }
 
-        return (read, scales);
+        return (() => Codes(read(), scales, k), scales);
     }
+
+    /// <summary>
+    /// <see cref="Rows"/> of a weight of int8 codes times row scales: the scale of a row is the one <see cref="RowScale"/> finds in its
+    /// values (code · source scale, rounded to f32), computed over the distinct codes of the row, and its codes are round(value / scale) of
+    /// those values (a table per row), so the result is the same as from the values.
+    /// </summary>
+    private static (Func<sbyte[]> ReadCodes, float[] Scales)? CodedRows(ScaledCodesWeightSource source)
+    {
+        long rows = source.Rows;
+        long k = source.RowLength;
+        var codes = source.ReadCodes();
+        var scales = new float[rows];
+        var tables = new sbyte[]?[rows];
+        bool all = true;
+        Parallel.For(0L, rows, (r, state) =>
+        {
+            Span<bool> present = stackalloc bool[256];
+            foreach (sbyte c in codes.AsSpan(checked((int)(r * k)), (int)k))
+            {
+                present[c + 128] = true;
+            }
+
+            double sourceScale = source.Scales[r];
+            Span<float> distinct = stackalloc float[256];
+            int count = 0;
+            for (int c = 0; c < 256; c++)
+            {
+                if (present[c])
+                {
+                    distinct[count++] = (float)((c - 128) * sourceScale);
+                }
+            }
+
+            if (RowScale(distinct[..count]) is not { } scale)
+            {
+                all = false;
+                state.Stop();
+                return;
+            }
+
+            scales[r] = scale;
+            sbyte[]? table = null;
+            for (int c = 0; c < 256; c++)
+            {
+                if (present[c] && Code((float)((c - 128) * sourceScale), scale) is var code && code != c - 128)
+                {
+                    table ??= Enumerable.Range(-128, 256).Select(i => (sbyte)i).ToArray();
+                    table[c] = code;
+                }
+            }
+
+            tables[r] = table;
+        });
+        if (!all)
+        {
+            return null;
+        }
+
+        // The codes stay in the source; re-read them when the product's weight is produced.
+        return (() =>
+        {
+            var result = tables.Any(t => t is not null) ? source.ReadCodes().AsSpan().ToArray() : source.ReadCodes();
+            Parallel.For(0L, rows, r =>
+            {
+                if (tables[r] is { } table)
+                {
+                    foreach (ref sbyte c in result.AsSpan(checked((int)(r * k)), (int)k))
+                    {
+                        c = table[c + 128];
+                    }
+                }
+            });
+            return result;
+        }, scales);
+    }
+
+    /// <summary>The codes round(value / row scale) of rows of <paramref name="k"/> values.</summary>
+    private static sbyte[] Codes(float[] values, float[] scales, long k)
+    {
+        var codes = new sbyte[values.LongLength];
+        Parallel.For(0, scales.Length, r =>
+        {
+            var row = values.AsSpan(checked((int)(r * k)), (int)k);
+            var rowCodes = codes.AsSpan(checked((int)(r * k)), (int)k);
+            for (int i = 0; i < row.Length; i++)
+            {
+                rowCodes[i] = Code(row[i], scales[r]);
+            }
+        });
+        return codes;
+    }
+
+    /// <summary>The code round(<paramref name="value"/> / <paramref name="scale"/>) clamped to [-128, 127]; 0 for a zero scale.</summary>
+    private static sbyte Code(float value, float scale)
+        => scale == 0 ? (sbyte)0 : (sbyte)Math.Clamp((int)Math.Round(value / (double)scale), -128, 127);
 
     /// <summary>The scale of one weight row whose values are int8 codes times it, or <see langword="null"/> when there is none.</summary>
     private static float? RowScale(ReadOnlySpan<float> row)
@@ -446,30 +554,28 @@ internal sealed partial class QuantizedProducts : IGraphPass
         return true;
     }
 
-    /// <summary>Q8_0 blocks ({ f16 d = 1; i8 q[32] }) of the codes round(value / row scale), rows of <paramref name="k"/> values padded with zero codes to <paramref name="padded"/>.</summary>
-    private static byte[] Encode(float[] values, float[] scales, long rows, long k, long padded)
+    /// <summary>Q8_0 blocks ({ f16 d = 1; i8 q[32] }) of the codes, rows of <paramref name="k"/> codes padded with zero codes to <paramref name="padded"/>.</summary>
+    private static byte[] Encode(sbyte[] codes, long rows, long k, long padded)
     {
         int blockBytes = (int)DataType.Q8_0.ByteSize(DataType.Q8_0.BlockSize);
         int blocksPerRow = (int)(padded / DataType.Q8_0.BlockSize);
         var bytes = new byte[rows * blocksPerRow * blockBytes];
         ushort one = BitConverter.HalfToUInt16Bits((Half)1f);
-        for (long r = 0; r < rows; r++)
+        Parallel.For(0L, rows, r =>
         {
-            double scale = scales[r];
+            var rowCodes = MemoryMarshal.AsBytes(codes.AsSpan(checked((int)(r * k)), (int)k));
             for (int b = 0; b < blocksPerRow; b++)
             {
-                long at = (r * blocksPerRow + b) * blockBytes;
-                bytes[at] = (byte)one;
-                bytes[at + 1] = (byte)(one >> 8);
-                for (int i = 0; i < DataType.Q8_0.BlockSize; i++)
+                var block = bytes.AsSpan(checked((int)((r * blocksPerRow + b) * blockBytes)), blockBytes);
+                block[0] = (byte)one;
+                block[1] = (byte)(one >> 8);
+                int first = b * DataType.Q8_0.BlockSize;
+                if (first < k)
                 {
-                    long column = b * DataType.Q8_0.BlockSize + i;
-                    float v = column < k ? values[r * k + column] : 0;
-                    int code = scale == 0 ? 0 : (int)Math.Round(v / scale);
-                    bytes[at + 2 + i] = (byte)(sbyte)Math.Clamp(code, -128, 127);
+                    rowCodes.Slice(first, Math.Min((int)k - first, DataType.Q8_0.BlockSize)).CopyTo(block[2..]);
                 }
             }
-        }
+        });
 
         return bytes;
     }

@@ -285,12 +285,14 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The store epilogue of <paramref name="fused"/> over int8 convolution <paramref name="conv"/>'s output (<c>CI8_EPI</c> over
-    /// <c>CI8_EPI_FIELDS</c>): the source before the kernel file and the tensors it reads. One-element constants are literals, other
-    /// operands per output channel or residuals of the output's shape (dense [N, O, HO, WO]); null for an operation without a CUDA form.
-    /// CUDA C++ for <c>conv_int8.cu</c> (the dense int8 MMA GEMM's expressions, <see cref="NativeMmqEpilogueExpression"/>), else Slang for
-    /// <c>conv_int8.slang</c> (the elementwise launch's expressions, <see cref="OpExpr"/>).
+    /// <c>CI8_EPI_FIELDS</c>): the source before the kernel file, the tensors it reads and its float scalars; other operands per output
+    /// channel or residuals of the output's shape (dense [N, O, HO, WO]); null for an operation without a CUDA form. CUDA C++ for
+    /// <c>conv_int8.cu</c> (the dense int8 MMA GEMM's expressions, <see cref="NativeMmqEpilogueExpression"/>; one-element constants are
+    /// float kernel arguments after the batch count, <see cref="EpilogueScalars"/>, <c>CI8_EPI_SCALARS</c>, #1740: convolutions differing
+    /// only in their scales share one kernel), else Slang for <c>conv_int8.slang</c> (the elementwise launch's expressions, <see cref="OpExpr"/>,
+    /// one-element constants as literals).
     /// </summary>
-    private (string Source, TensorRef[] Args)? ConvInt8EpilogueSource(Node conv, ConvEpilogue fused)
+    private (string Source, TensorRef[] Args, KernelArg[] Scalars)? ConvInt8EpilogueSource(Node conv, ConvEpilogue fused)
     {
         if (fused.Group.Any(node => !s_nativeMmqEpilogueOps.Contains(node.Op.Name)))
         {
@@ -302,11 +304,12 @@ internal sealed partial class GraphLowerer
         var inGroup = fused.Group.Select(n => n.Output).ToHashSet();
         var args = new List<TensorRef>();
         var reads = new List<string>();
+        var scalars = new EpilogueScalars();
         foreach (var v in fused.Group.SelectMany(n => n.Inputs).Where(v => v != conv.Output && !inGroup.Contains(v)).Distinct())
         {
             if (EpilogueLiteral(v) is { } literal)
             {
-                name[v] = literal;
+                name[v] = cuda ? scalars.Of(v) : literal;
                 continue;
             }
 
@@ -326,20 +329,28 @@ internal sealed partial class GraphLowerer
             args.Add(AsDenseF32(Ref(v), "conv-epilogue"));
         }
 
-        var src = new StringBuilder();
-        src.Append(cuda ? NativeMmqEpilogueHelpers : "#include \"math_ext.slang\"\n");
-        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((_, i) => cuda ? $"const float* e{i}; " : $"float* e{i}; "))}");
-        string codesParam = fused.Codes is null ? "" : cuda ? ", float& codes" : ", out float codes";
-        string qualifiers = cuda ? "static __device__ __forceinline__ " : "";
-        src.AppendLine(CultureInfo.InvariantCulture, $"{qualifiers}float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))}{codesParam})");
-        src.AppendLine("{");
+        var body = new StringBuilder();
         foreach (var node in fused.Group)
         {
             var local = "v" + name.Count;
-            string expression = cuda ? NativeMmqEpilogueExpression(node, name) : OpExpr(node, [.. node.Inputs.Select(i => name[i])]);
-            src.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {expression};");
+            string expression = cuda ? NativeMmqEpilogueExpression(node, name, scalars) : OpExpr(node, [.. node.Inputs.Select(i => name[i])]);
+            body.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {expression};");
             name[node.Output] = local;
         }
+
+        var src = new StringBuilder();
+        src.Append(cuda ? NativeMmqEpilogueHelpers : "#include \"math_ext.slang\"\n");
+        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((_, i) => cuda ? $"const float* e{i}; " : $"float* e{i}; "))}");
+        if (cuda)
+        {
+            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_SCALARS {scalars.Fields}");
+        }
+
+        string codesParam = fused.Codes is null ? "" : cuda ? ", float& codes" : ", out float codes";
+        string qualifiers = cuda ? "static __device__ __forceinline__ " : "";
+        src.AppendLine(CultureInfo.InvariantCulture, $"{qualifiers}float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))}{scalars.Parameters}{codesParam})");
+        src.AppendLine("{");
+        src.Append(body);
 
         if (fused.Codes is { } codes)
         {
@@ -350,14 +361,14 @@ internal sealed partial class GraphLowerer
         src.AppendLine("}");
         if (fused.Codes is null)
         {
-            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))})");
+            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))}{scalars.Reads})");
         }
         else
         {
             src.AppendLine("#define CI8_EPI_CODES 1");
-            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r, c) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))}, c)");
+            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r, c) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))}{scalars.Reads}, c)");
         }
-        return (src.ToString(), [.. args]);
+        return (src.ToString(), [.. args], scalars.Args);
     }
 
     /// <summary>
@@ -538,7 +549,7 @@ internal sealed partial class GraphLowerer
 
         Emit(label, nodes, variants,
             [Pointer(x), Pointer(codes), Pointer(scales), Pointer(bias ?? scales), Pointer(y), Pointer(part ?? scales), Pointer(arrivals ?? scales),
-                Pointer(int8Out?.X ?? x), .. epilogueArgs.Select(t => (KernelArg)Pointer(t)), TokenArg(y)],
+                Pointer(int8Out?.X ?? x), .. epilogueArgs.Select(t => (KernelArg)Pointer(t)), TokenArg(y), .. epilogue?.Scalars ?? []],
             [x, codes, scales, .. bias is { } br ? [br] : Array.Empty<TensorRef>(), .. epilogueArgs], [.. writes]);
         return true;
     }

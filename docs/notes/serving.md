@@ -53,8 +53,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`AdapterOptions.RequireKvCacheType` false). Front ends must pass null, not "f16", for "the model's default" (CLI `--kv-type` has no default value now).
   ITL tail (#1024, §349): in the closed loop vLLM's p99 is low because it prefills a whole wave (8,192-row steps) and its streams stay in
   step; judge scheduling changes on both the closed loop and Poisson arrivals (`RATES`), `bench/results/s349/sweep.sh` + `pareto.py`.
-  `EngineOptions.MaxInterTokenLatency` (`InferenceEngine.LatencyBound`) caps steps on `_cost` / `_tiles` predictions; it must stay off by
-  default (closed-loop throughput at 64 streams -11 to -20 %).
+  `EngineOptions.MaxInterTokenLatency` (`InferenceEngine.LatencyBound`) caps steps on `PromptRowCost` (decode-only step of the decode rows +
+  a decayed fit of what prompt rows add, over every prompt-bearing step; `_cost` until 4 such steps); it must stay off by default. Never price
+  the bound on `TileStepCost`: that fit only sees steps of ≥ 1 tile, which a tight bound stops running, so its price froze at the first large
+  steps' and the bound starved prompts (#1555: 0.12-0.26x vLLM on E4B). Its floor is also a prompt pace (waiting prompt rows enter within
+  1/16 of a generation, whole tiles): a target below the decode-only step (Qwen3.8-27B at 20 ms) otherwise left prefilling streams idle.
+  Results and the pace-divisor A/B: docs/benchmarks/1555.md.
   Default wave policy (#1138, §350): kept; the closed-loop p99 of `base` counts prompt-bearing gaps per stream (6-8 per 128 tokens), the whole-wave
   settings trade it for TTFT. Serving A/Bs need the host-load gate on (`MAX_LOAD` <= ~8 on fedora-blackwell): §349's 6 % `base` gap was host load.
 

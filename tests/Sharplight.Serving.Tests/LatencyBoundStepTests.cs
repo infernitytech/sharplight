@@ -21,7 +21,7 @@ public class LatencyBoundStepTests
         PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
     };
 
-    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target)
+    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target, bool tiles = false)
     {
         var d = new FakeBatchDecoder(8, contextLength: LongContext, maxBatchTokens: 512)
         {
@@ -31,7 +31,7 @@ public class LatencyBoundStepTests
         d.Script("a", loop: true);
         var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions
         {
-            MinBatchTokens = 0, BatchTokensGranule = 32, TileAwarePrompts = false, PricedPromptChunks = false,
+            MinBatchTokens = 0, BatchTokensGranule = 32, TileAwarePrompts = tiles, PricedPromptChunks = false,
             StepCost = new StepCostModel(fixedMs: 2, perRowMs: 0.05, copyMs: 0, frozen: true),
             MaxInterTokenLatency = target,
         });
@@ -47,15 +47,17 @@ public class LatencyBoundStepTests
     /// <summary>
     /// Two sequences decode while a 300-row prompt arrives. Unbounded, it rides one step of all its rows (17 ms). With an 8 ms target the
     /// prices allow 120 rows, rounded down to 96 (three 32-row tiles); with a 1 ms target (below the decode-only step) the steps still carry
-    /// the decode rows and 16 prompt rows, so the prompt progresses. Every bounded step keeps the running sequences decoding.
+    /// the decode rows and 16 prompt rows, so the prompt progresses. Every bounded step keeps the running sequences decoding. With the token-tile
+    /// prices on (the server default) the bound is the same: it prices steps on <see cref="PromptRowCost"/>, not on the tile fit (#1555).
     /// </summary>
     [Theory]
     [InlineData(0)]
     [InlineData(8)]
     [InlineData(1)]
-    public async Task PromptStepsWhileOthersDecode_StayWithinTheTarget(int targetMs)
+    [InlineData(8, true)]
+    public async Task PromptStepsWhileOthersDecode_StayWithinTheTarget(int targetMs, bool tiles = false)
     {
-        var (d, e) = Create(targetMs > 0 ? TimeSpan.FromMilliseconds(targetMs) : null);
+        var (d, e) = Create(targetMs > 0 ? TimeSpan.FromMilliseconds(targetMs) : null, tiles);
         using (e)
         {
             using var cts = new CancellationTokenSource();
@@ -66,7 +68,9 @@ public class LatencyBoundStepTests
             string prompt = new('b', 300);
             int length = T.Prompt(prompt).Length;
             int start = d.Steps.Count;
-            Assert.Equal("aa", (await e.Submit(Req(prompt, 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text);
+            // A long generation: the prompt-pace floor (1 / 16 of the generation) stays below the 16-row floor.
+            var prompted = e.Submit(Req(prompt, LongContext), cts.Token);
+            Assert.True(await T.WaitUntil(() => d.Steps.Count > start + 60));
 
             // Steps that carry prompt rows beside the two decoding sequences.
             var steps = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).ToList();
@@ -87,7 +91,45 @@ public class LatencyBoundStepTests
             }
 
             cts.Cancel();
-            await Task.WhenAll(running.Select(h => h.CompleteAsync()));
+            await Task.WhenAll(running.Append(prompted).Select(h => h.CompleteAsync()));
+        }
+    }
+
+    /// <summary>
+    /// A target below the decode-only step (#1555: Qwen3.8-27B's decode step alone exceeds 20 ms) still lets prompts keep pace: the waiting
+    /// prompt rows enter within 1 / 16 of a generation (the finished requests' mean tokens), not 16 rows per step (which starved the closed
+    /// loop's prompts: 0.2-0.37x the default throughput, TTFT up to 83 s).
+    /// </summary>
+    [Fact]
+    public async Task TargetBelowTheDecodeStep_PromptsKeepPace()
+    {
+        var (d, e) = Create(TimeSpan.FromMilliseconds(1));
+        using (e)
+        {
+            // Two finished requests of 32 tokens each: prompts enter within 2 steps.
+            foreach (char c in "xy")
+            {
+                await e.Submit(Req(c.ToString(), 32), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            }
+
+            using var cts = new CancellationTokenSource();
+            var running = Enumerable.Range(0, 2).Select(i => e.Submit(Req(((char)('r' + i)).ToString(), LongContext), cts.Token)).ToList();
+            await T.WaitUntil(() => d.Steps.Count > 80);
+
+            string prompt = new('b', 300);
+            int length = T.Prompt(prompt).Length;
+            int start = d.Steps.Count;
+            var prompted = e.Submit(Req(prompt, LongContext), cts.Token);
+            Assert.True(await T.WaitUntil(() => d.Steps.Count > start + 20));
+            var rows = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).Select(s => s.Sum(x => x.Rows)).ToList();
+            // 2 decode rows + half the waiting prompt rows per step, rounded up to whole 32-row tiles.
+            static int Tiles(int r) => (r + 31) / 32 * 32;
+            int first = Tiles(2 + (length + 1) / 2);
+            Assert.Equal(first, rows[0]);
+            Assert.Equal(Tiles(2 + (length - (first - 2) + 1) / 2), rows[1]);
+
+            cts.Cancel();
+            await Task.WhenAll(running.Append(prompted).Select(h => h.CompleteAsync()));
         }
     }
 

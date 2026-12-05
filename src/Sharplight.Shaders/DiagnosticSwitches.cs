@@ -205,6 +205,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_FLAT_SYMBOLIC_MATMUL_ROWS=0</c>: keep a weight matmul's symbolic leading axis as leads of rows instead of the symbolic row axis T·N (#1717).</item>
 /// <item><c>SHARPLIGHT_FP8_SHORT_TILES=1</c>: the fp8 GEMM takes 64-row tiles at 129-192 and 257-320 rows (opt-in).</item>
 /// <item><c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: the int8 / fp8 GEMMs take 64-row tiles exactly up to n rows.</item>
+/// <item><c>SHARPLIGHT_MMQ_TILE_COST=0</c>: the int8 GEMM (<c>gemm_mmq</c>) takes 64-row tiles only up to 64 rows (before #1739), not by its
+/// tile cost model for K up to 1,024.</item>
 /// <item><c>SHARPLIGHT_CONV_NO_MATRIX=1</c>: run convolutions on the SIMT conv_gemm instead of the cooperative-matrix conv_cm.</item>
 /// <item><c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c>: compile Metal kernels without Slang's standard debug information, which lets Slang fold
 /// groupshared loads past barriers (#827, <see cref="MetalKeepsLocals"/>).</item>
@@ -2187,6 +2189,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>Rows up to which the int8 / fp8 GEMMs take 64-row tiles (<c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS</c>), or null for the default.</summary>
     public static long? MmqShortTileMaxRows { get; } = ReadLong("SHARPLIGHT_MMQ_SHORT_MAX_ROWS");
+
+    /// <summary>Whether the int8 GEMM picks 64- or 128-row tiles above 64 rows by its cost model (<c>SHARPLIGHT_MMQ_TILE_COST=0</c> off, #1739).</summary>
+    public static bool MmqTileCost { get; } = IsNotZero("SHARPLIGHT_MMQ_TILE_COST");
 
     /// <summary>Disables the tensor-core expert matmul.</summary>
     public static bool MoeNoCoop { get; } = IsSet("SHARPLIGHT_MOE_NO_COOP");
