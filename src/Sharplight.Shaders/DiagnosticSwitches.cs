@@ -1849,6 +1849,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long? Fp4StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_FP4_MIN_ROWS=n</c>: the prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_F4OUT</c>, then <c>fp4_rescale.cu</c>)
+    /// writes the o projection's FP4 activation rows from n rows on instead of f32 rows that <c>quantize_fp4</c> converts (0: never; minimum 65;
+    /// #1276). Unset: from 65 rows, unless the load is batch-invariant (its codes differ from <c>quantize_fp4</c>'s, as the dual GEMM's store's).
+    /// </summary>
+    public static long? AttentionFp4MinRows { get; } = ReadLong("SHARPLIGHT_ATTN_FP4_MIN_ROWS");
+
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MOE=0</c>: keep NVFP4 expert products off the grouped FP4 GEMM (the dense ones keep it).</summary>
     public static bool NativeFp4Moe { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE");
 
