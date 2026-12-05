@@ -8,7 +8,8 @@ internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// FP4 activation rows (<see cref="ActivationCode.Fp4"/>) of root values written by the launch that produced them (a row norm, see
-    /// <see cref="AddFp4CopyOutput"/>; the dual FP4 GEMM's store, see <see cref="EmitDualFp4Gemm"/>) for steps of MinRows rows or more:
+    /// <see cref="AddFp4CopyOutput"/>; the dual FP4 GEMM's store, see <see cref="EmitDualFp4Gemm"/>; the prompt attention, see
+    /// <see cref="PlanAttentionFp4"/>) for steps of MinRows rows or more:
     /// the copy, the row length K and MinRows. Smaller steps quantize separately into the same rows (<see cref="QuantizedActivations"/>).
     /// </summary>
     private readonly Dictionary<Value, (TensorRef Copy, long K, long MinRows)> _fp4Copies = [];
