@@ -999,7 +999,11 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool> residualServed = _ => false;
         bool nativeBias = !invariant && !mmq && !fp8Gemm && !fp4Gemm && UseNativeBiasGemm(plan, generic);
         // #1691: any other folded group in the hand-written f16 GEMM's store (bias + GELU, bias + residual).
-        bool nativeEpilogue = !invariant && !mmq && !fp8Gemm && !fp4Gemm && !nativeBias && UseNativeEpilogueGemm(plan, generic);
+        // #1717: the row counts it serves, a predicate per binding (#1706's choice against gemm_cm2 + the group's launch per row count).
+        var nativeEpilogueRows = !invariant && !mmq && !fp8Gemm && !fp4Gemm && !nativeBias ? NativeEpilogueRows(plan, generic) : null;
+        bool nativeEpilogue = nativeEpilogueRows is not null;
+        // The bindings the hand-written GEMM with the group in its store serves (set where it is emitted).
+        Func<Bindings, bool> nativeEpilogueServed = _ => false;
         bool library = !invariant && !mmq && !fp8Gemm && !fp4Gemm && (UseLibraryGemm(plan, epilogue is not null && !residualF16) || nativeBias || nativeEpilogue);
         // Metal: rows 9-16 on the two-tile few-row MMA kernel (#907), the launches below (no skinny GEMM) from 17.
         long wideMmaRows = WideFewRowMmaRows(plan);
@@ -1082,20 +1086,23 @@ internal sealed partial class GraphLowerer
             _launchCondition = outer;
             if (nativeEpilogue)
             {
-                EmitNativeEpilogueGemm(plan, LibraryActivations(plan, half), generic!, MatMulLabel(plan));
+                nativeEpilogueServed = EmitNativeEpilogueGemm(plan, LibraryActivations(plan, half), generic!, MatMulLabel(plan), nativeEpilogueRows!);
+                // The row counts it does not take (below its first, or where gemm_cm2 + the group's launch is estimated faster) run the
+                // launches below, the group as their split-K reduction or its own launch (unapplied).
+                var served = nativeEpilogueServed;
+                _launchCondition = b => (beforeLibrary?.Invoke(b) ?? true) && !served(b);
             }
             else
             {
                 EmitLibraryGemm(plan, half, nativeBias ? epilogue : null, residualF16 ? epilogue : null);
-            }
+                long libraryMin = nativeBias ? NativeBiasGemmMinRows : LibraryGemmMinRows;
+                if (residualF16)
+                {
+                    residualServed = b => plan.RowCount(b) >= libraryMin;
+                }
 
-            long libraryMin = nativeBias || nativeEpilogue ? NativeBiasGemmMinRows : LibraryGemmMinRows;
-            if (residualF16)
-            {
-                residualServed = b => plan.RowCount(b) >= libraryMin;
+                _launchCondition = b => (beforeLibrary?.Invoke(b) ?? true) && plan.RowCount(b) < libraryMin;
             }
-
-            _launchCondition = b => (beforeLibrary?.Invoke(b) ?? true) && plan.RowCount(b) < libraryMin;
         }
 
         if (wideMmaRows > MatvecMaxRows)
@@ -1163,7 +1170,7 @@ internal sealed partial class GraphLowerer
         if (epilogue is not null && epilogueCode is null)
         {
             unapplied = b => (outer?.Invoke(b) ?? true) && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b)
-                && !(nativeEpilogue && plan.RowCount(b) >= NativeBiasGemmMinRows) && !skinnyEpilogue(b) && !residualServed(b);
+                && !nativeEpilogueServed(b) && !skinnyEpilogue(b) && !residualServed(b);
         }
         else if (epilogue is not null && plan.SplitHalf && wideMmaRows > MatvecMaxRows)
         {
@@ -1175,7 +1182,7 @@ internal sealed partial class GraphLowerer
             // Row counts whose split-K reduction did not apply the group (no K split, or another launch served them: e.g. the fp8
             // GEMM, whose multi-output form writes the products without the bias), nor the hand-written GEMM's bias store.
             unapplied = b => (outer?.Invoke(b) ?? true) && !(reduced?.Invoke(b) ?? false)
-                && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !(nativeEpilogue && plan.RowCount(b) >= NativeBiasGemmMinRows)
+                && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !nativeEpilogueServed(b)
                 && !intDotEpilogue(b) && !skinnyEpilogue(b) && !residualServed(b);
         }
 
@@ -1527,15 +1534,21 @@ internal sealed partial class GraphLowerer
         long N = w.Shape[0];
         long K = w.Shape[1];
         x = PrepareMatMulInput(x, "matmul", out long xStride, out long rowsPerLead);
-        if (rowsPerLead > 1 && x.Symbol is null && DiagnosticSwitches.FlattenStaticMatMulRows && LibraryGemmAvailable
-            && (w.Type == DataType.F16 || w.Type == DataType.BF16) && x.Shape[0] * rowsPerLead >= NativeBiasGemmMinRows)
+        if (rowsPerLead > 1 && DiagnosticSwitches.FlattenStaticMatMulRows && (x.Symbol is null || DiagnosticSwitches.FlattenSymbolicMatMulRows)
+            && LibraryGemmAvailable && (w.Type == DataType.F16 || w.Type == DataType.BF16) && x.Shape[0] * rowsPerLead >= NativeBiasGemmMinRows)
         {
             // #1691: static leading axes (a fixed-batch encoder's [B, T, K]) as one [B·T, K] row axis, so the paths that read one row per
             // leading index (the hand-written f16 GEMM / the library, their bias / epilogue forms) serve them; the rows' addresses are the
             // same. Only for the 16-bit weights those take (f32 weights on the split-f16 GEMM lost 8 %, ViT-B/16 fp32) and from the rows where
             // the hand-written GEMM takes a product with a bias (NativeBiasGemmMinRows): ViT-B/16 fp16 at batch 1 (197 rows, RTX 4090) ran
             // its projections 1.5-1.8x slower there than on gemm_cm2's K splits.
-            x = x with { Shape = [x.Shape[0] * rowsPerLead, K], Strides = [xStride, 1] };
+            // #1717: a symbolic leading axis ([N, T, K] of a dynamic-batch encoder) too, as the symbolic row count T·N (its bound reaching
+            // those rows): the launches select per binding (the hand-written GEMM from NativeBiasGemmMinRows rows, gemm_cm2 below).
+            x = x with
+            {
+                Shape = [x.Shape[0] * rowsPerLead, K], Strides = [xStride, 1],
+                Symbol = x.Symbol is null ? null : (SymbolicExpression.Parse(x.Symbol) * rowsPerLead).ToString(),
+            };
             rowsPerLead = 1;
         }
 

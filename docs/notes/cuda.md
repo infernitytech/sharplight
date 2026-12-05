@@ -25,8 +25,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   K-dependent speeds (`NativeF16WaveSpeed`: 64 x 256 is relatively fast at K ≤ 1,024, 128 x 128 at K ≥ 4,096), the store of a wave's outputs
   (`NativeF16StoreStepsPerByte`; the non-persistent blocks of a wave store together, nothing hides it) and the token tile past the last row at
   0.45-0.75 of a whole one (`PartialTileWaves`); `SHARPLIGHT_NATIVE_F16_WAVE_COST=0` restores the old estimate. The TMA estimate is unchanged.
-  Fixed-batch products with an `H_EPI1` group compare that estimate with gemm_cm2 + the group's launch (`NativeEpilogueFaster`,
-  `SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0`): on the RTX 4090 gemm_cm2's 128 x 128 tiles are ~1.2x faster per tile, so the hand-written GEMM wins
+  Products with an `H_EPI1` group compare that estimate with gemm_cm2 + the group's launch per row count (`NativeEpilogueFaster`,
+  `SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0`; #1717: per binding for symbolic rows — `NativeEpilogueRows` feeds the variants' `Serves`, and
+  `EmitNativeEpilogueGemm` returns the bindings they serve, which gate gemm_cm2 and the group's own launch): on the RTX 4090 gemm_cm2's 128 x 128 tiles are ~1.2x faster per tile, so the hand-written GEMM wins
   only where the group's launch (wide GELU outputs) costs more than that. Fitted on the 4090 only; LLM prefill (Llama-3.2-1B, Ministral-3B bf16)
   keeps its launches.
 - Narrow f16 products at prompt sizes (#1283, benchmarks §371): at most 128 outputs (Qwen3.8's merged β / α [5120 → 96], routers) take the f16

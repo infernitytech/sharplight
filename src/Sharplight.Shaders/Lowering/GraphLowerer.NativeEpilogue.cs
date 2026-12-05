@@ -15,17 +15,19 @@ internal sealed partial class GraphLowerer
     ];
 
     /// <summary>
-    /// True when weight matmul <paramref name="p"/> with the elementwise group <paramref name="epilogue"/> (folded by
-    /// <see cref="FoldMatMulEpilogues"/>) runs on the hand-written f16 GEMM with the group in its store (<c>H_EPI1</c>, #1691) from
-    /// <see cref="NativeBiasGemmMinRows"/> rows, as a bias row does (below, gemm_cm2's K split with the group in its reduction is faster:
-    /// ViT-B/16 fp16 at 197 rows, RTX 4090): the matmul suits the library path, reaches those rows and is no member of a multi-output group, the group's
+    /// The row counts at which weight matmul <paramref name="p"/> with the elementwise group <paramref name="epilogue"/> (folded by
+    /// <see cref="FoldMatMulEpilogues"/>) runs on the hand-written f16 GEMM with the group in its store (<c>H_EPI1</c>, #1691), or null when
+    /// none does: from <see cref="NativeBiasGemmMinRows"/> rows, as a bias row does (below, gemm_cm2's K split with the group in its reduction is
+    /// faster: ViT-B/16 fp16 at 197 rows, RTX 4090), where <see cref="NativeEpilogueFaster"/> holds (#1706; per row count, so a symbolic row
+    /// count — a dynamic-batch encoder's T·N, #1717 — chooses per binding; the other row counts take gemm_cm2 and the group's own launch).
+    /// The matmul suits the library path, reaches those rows and is no member of a multi-output group, the group's
     /// ops have a CUDA form, it reads at most three other f32 tensors (scalars, rows over the outputs, rows of the output's shape), and
     /// its output is dense rows of the matmul's width. A lone bias row stays with <see cref="UseNativeBiasGemm"/>, whose row threshold
     /// was tuned against the split-K reduction (gpt-oss). Without this the group made the matmul leave the hand-written GEMM for
     /// gemm_cm2 (an f16 ViT's bias + GELU / bias + residual projections; before #1691 those were not folded and ran as their own launch).
     /// <c>SHARPLIGHT_NATIVE_GEMM_EPILOGUE=0</c> keeps such matmuls on the generated GEMMs.
     /// </summary>
-    private bool UseNativeEpilogueGemm(MatMulPlan p, MatMulEpilogue? epilogue)
+    private Func<long, bool>? NativeEpilogueRows(MatMulPlan p, MatMulEpilogue? epilogue)
     {
         if (epilogue is null || !DiagnosticSwitches.NativeGemmEpilogue || !NativeGemmF16 || (p.SplitHalf && !p.SplitActivationsOnly)
             || !LibraryGemmUsable(p.W.Type, p.N, p.K, p.RowsPerLead, p.X.Shape[0]) || p.X.Shape[0] * p.RowsPerLead < NativeBiasGemmMinRows
@@ -33,19 +35,36 @@ internal sealed partial class GraphLowerer
             || epilogue.Group.Any(n => !s_nativeEpilogueOps.Contains(n.Op.Name)) || NativeEpilogueArgs(p.Node, epilogue) is not { } args
             || args.Count > MaxMatMulEpilogueArgs || args.Any(a => MatMulEpilogueArgKind(a, p.Node.Output.Shape, p.Node.Inputs[1].Shape[0]) < 0))
         {
-            return false;
+            return null;
         }
 
         if (epilogue.Group is [{ Op.Name: "Add" } add] && add.Inputs[add.Inputs[0] == p.Node.Output ? 1 : 0] is { Shape.Rank: 1 } row
             && row.Shape[0].Equals(p.Node.Inputs[1].Shape[0]))
         {
-            return false;
+            return null;
         }
 
         var output = epilogue.Output;
-        return !_columnSlices.Contains(output) && !(_concatSlices.TryGetValue(output, out var slice) && slice.Strides is not null)
-               && !_sharedConcatBuffers.ContainsKey(output) && (!_refs.TryGetValue(output, out var existing) || existing.IsDense)
-               && NativeEpilogueFaster(p, NativeEpilogueRowArgs(p, args));
+        if (_columnSlices.Contains(output) || (_concatSlices.TryGetValue(output, out var slice) && slice.Strides is not null)
+            || _sharedConcatBuffers.ContainsKey(output) || (_refs.TryGetValue(output, out var existing) && !existing.IsDense))
+        {
+            return null;
+        }
+
+        int rowArgs = NativeEpilogueRowArgs(p, args);
+        long minRows = NativeBiasGemmMinRows;
+        var faster = new System.Collections.Concurrent.ConcurrentDictionary<long, bool>();
+        Func<long, bool> served = rows => rows >= minRows && faster.GetOrAdd(rows, r => NativeEpilogueFaster(p, rowArgs, r));
+        // Static rows: that row count must take it; a symbolic row count: some row count the launch's variants probe (NativeF16Variants:
+        // every 64 rows from minRows and the bound).
+        long maxRows = p.X.Shape[0] * p.RowsPerLead;
+        bool any = served(maxRows);
+        for (long r = minRows; !any && p.X.Symbol is not null && r < maxRows; r += 64)
+        {
+            any = served(r);
+        }
+
+        return any ? served : null;
     }
 
     /// <summary>Arguments of the group that are rows of the output's shape (read once per output, unlike scalars and rows over the outputs).</summary>
@@ -54,23 +73,22 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the hand-written f16 GEMM with the group in its store is estimated no slower than gemm_cm2 (128 x 128 tiles, unsplit) and the
-    /// group's own launch for a fixed-batch product (#1706), in <see cref="NativeF16Estimate"/>'s K steps: gemm_cm2's tiles at
+    /// group's own launch for a product of <paramref name="rows"/> rows (#1706), in <see cref="NativeF16Estimate"/>'s K steps: gemm_cm2's tiles at
     /// <see cref="Cm2WaveSpeed"/>, the group's launch reading the product and its <paramref name="rowArgs"/> rows and writing its output (4 bytes
     /// each per output) at the stores' bandwidth (<see cref="NativeF16StoreStepsPerByte"/> per SM). The hand-written GEMM's tiles are
     /// not hidden behind each other's stores, so where its waves fill badly and the group is cheap gemm_cm2 wins: ViT-B/16 fp16 at 6,304
     /// rows, [768→768] and [3072→768] with bias + residual 159 / 331 µs vs 71 + 32 / 261 + 32 µs; with the GELU of the 4x wider products the
     /// group's launch costs more than the hand-written GEMM loses (DINOv2-L [1024→4096] at 2,056 rows 147.5 vs 128 + 22.5 µs; RTX 4090,
-    /// benchmarks/1706.md). Only without tensor copies (<see cref="NativeF16WaveCost"/>, where it was fitted) and for static rows (otherwise,
-    /// and with <c>SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0</c>, true).
+    /// benchmarks/1706.md). Evaluated per row count (<paramref name="rows"/>; a symbolic row count's bindings each, #1717). Only without tensor
+    /// copies (<see cref="NativeF16WaveCost"/>, where it was fitted; otherwise, and with <c>SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0</c>, true).
     /// </summary>
-    private bool NativeEpilogueFaster(MatMulPlan p, int rowArgs)
+    private bool NativeEpilogueFaster(MatMulPlan p, int rowArgs, long rows)
     {
-        if (!DiagnosticSwitches.NativeEpilogueChoice || !NativeF16WaveCost || p.X.Symbol is not null)
+        if (!DiagnosticSwitches.NativeEpilogueChoice || !NativeF16WaveCost)
         {
             return true;
         }
 
-        long rows = p.X.Shape[0] * p.RowsPerLead;
         long sms = Math.Max(1, _opt.ComputeUnits);
         double native = NativeF16Estimate(rows, p.N, p.K, false, null, p.K / 64, 4 + 4 * rowArgs).Cost;
         long columnTiles = Grid.Div(p.N, Cm2Tile);
@@ -99,10 +117,11 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The hand-written f16 GEMM of <paramref name="p"/> with <paramref name="epilogue"/> in its store (<see cref="UseNativeEpilogueGemm"/>):
-    /// the group's CUDA form <c>sl_epi1(v, t, n, e0, ...)</c> as <c>H_EPI1</c>, the rows' range scales undone before it.
+    /// The hand-written f16 GEMM of <paramref name="p"/> with <paramref name="epilogue"/> in its store at the row counts <paramref name="servedRows"/>
+    /// holds for (<see cref="NativeEpilogueRows"/>): the group's CUDA form <c>sl_epi1(v, t, n, e0, ...)</c> as <c>H_EPI1</c>, the rows' range
+    /// scales undone before it. Returns the bindings its variants serve (the launches of the other row counts run where it does not).
     /// </summary>
-    private void EmitNativeEpilogueGemm(MatMulPlan p, TensorRef x, MatMulEpilogue epilogue, string label)
+    private Func<Bindings, bool> EmitNativeEpilogueGemm(MatMulPlan p, TensorRef x, MatMulEpilogue epilogue, string label, Func<long, bool> servedRows)
     {
         var args = NativeEpilogueArgs(p.Node, epilogue)!;
         var refs = args.Select(a => AsDenseF32(Ref(a), "matmul-epilogue")).ToArray();
@@ -143,10 +162,17 @@ internal sealed partial class GraphLowerer
         long? ranges = _rangeScales.TryGetValue(x, out long xrs) ? xrs : null;
         var extra = new Dictionary<string, string> { ["H_EPI_ARGS"] = args.Count.ToString(inv) };
         string source = src.ToString();
+        var variants = new List<KernelVariant>();
         EmitNativeF16($"{label} native fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]", [p.Node, .. epilogue.Group],
-            sk => NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), NativeBiasGemmMinRows, rangeScales: ranges, extra: extra, streamK: sk,
-                epilogueSource: source, storeBytes: 4 + 4 * kinds.Count(kind => kind == 2)),
+            sk =>
+            {
+                var forms = NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), NativeBiasGemmMinRows, rangeScales: ranges, extra: extra,
+                    streamK: sk, epilogueSource: source, storeBytes: 4 + 4 * kinds.Count(kind => kind == 2), servedRows: servedRows);
+                variants.AddRange(forms);
+                return forms;
+            },
             [Pointer(x), Pointer(p.W), Pointer(y), .. refs.Select(r => Pointer(r)), TokenArg(p.X)],
             [x, p.W, .. refs], [y]);
+        return b => variants.Any(v => v.When(b));
     }
 }
