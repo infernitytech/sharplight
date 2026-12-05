@@ -13,6 +13,9 @@ namespace Sharplight.Vulkan.Tests;
 /// token-by-token kernel of short batches and short runs) stores it as bf16 and the norm loads it so (<c>SHARPLIGHT_DELTA_OUT_BF16</c>).
 /// Checked against the CPU (single sequence: chunked and token-by-token steps on both sides of the threshold; multi-sequence steps with
 /// long and short runs at once) and in child runs with the switch on and off: decode-sized steps stay bit-identical, prefill steps change.
+/// The BF16 cases (#1558): a bf16 output projection, the norm writing its f16 copy, so the output is stored as bf16 only under
+/// <see cref="MatrixPrecision.Reduced"/> with <c>SHARPLIGHT_DELTA_OUT_BF16=1</c> (opt-in; every provider: CUDA's state passes, state16.slang
+/// on Vulkan / Metal): the child runs of <see cref="Bf16WeightsOnlyPrefillStepsChange"/> check them against the CPU with the switch on.
 /// </summary>
 public sealed class DeltaOutputBf16Tests
 {
@@ -25,8 +28,9 @@ public sealed class DeltaOutputBf16Tests
     /// <summary>Step sizes of the single-sequence case: chunked (150, 200), token by token above (40) and below (1, 8) the prefill copy rows.</summary>
     private static readonly int[] s_steps = [150, 1, 40, 8, 200];
 
-    private static (TG Tg, Value[] Inputs) Build(int hk, int hv)
+    private static (TG Tg, Value[] Inputs) Build(int hk, int hv, DataType? weights = null)
     {
+        var wt = weights ?? DataType.F8E4M3_B128;
         var tg = new TG();
         var b = tg.B;
         var t = TG.T;
@@ -40,7 +44,7 @@ public sealed class DeltaOutputBf16Tests
         var o = b.Emit("GatedDeltaRule", [b.L2Norm(qi, 1e-6f), b.L2Norm(ki, 1e-6f), vi, gi, bi, st], Attributes.From(("scale", 1f / MathF.Sqrt(Dk))),
             writes: [st])[0];
         var gated = b.Mul(b.RmsNorm(o, tg.RandW("nw", DataType.F32, 1f, Dv), 1e-6f), b.Silu(b.Reshape(zi, 0, hv, Dv)));
-        var w = tg.W("wo", DataType.F8E4M3_B128, new Shape(N, hv * Dv), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)N * hv * Dv, 61, 0.05f));
+        var w = tg.W("wo", wt, new Shape(N, hv * Dv), Rnd.WeightBytes(wt, (long)N * hv * Dv, 61, 0.05f));
         b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)hv * Dv), w));
         return (tg, [qi, ki, vi, gi, bi, zi]);
     }
@@ -98,6 +102,27 @@ public sealed class DeltaOutputBf16Tests
         }
     }
 
+    /// <summary>BF16 output projection (#1558) under Reduced: single sequence against the CPU; a child run also writes the outputs.</summary>
+    [Theory]
+    [InlineData(2, 4)]
+    [InlineData(16, 64)]
+    public void Bf16WeightsSingleSequenceMatchesCpu(int hk, int hv)
+    {
+        Gpu.Require();
+        var (tg, inputs) = Build(hk, hv, DataType.BF16);
+        var steps = s_steps.Select((rows, i) => new Step(rows, 0, Inputs(inputs, rows, 100 * i, hk, hv))).ToList();
+        var graph = tg.B.Build();
+        var got = Diff.RunVulkan(graph, steps, maxTokens: 256, precision: MatrixPrecision.Reduced);
+        AssertClose(got, Diff.RunCpu(graph, steps, maxTokens: 256), "bf16 single");
+        if (Environment.GetEnvironmentVariable(OutVariable) is { } path)
+        {
+            for (int s = 0; s < got.Count; s++)
+            {
+                File.WriteAllBytes($"{path}.{hv}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
+            }
+        }
+    }
+
     /// <summary>Steps with long runs (chunked form) next to short ones (token by token, which then store bf16 too) against the CPU.</summary>
     [Theory]
     [InlineData(2, 4)]
@@ -105,7 +130,20 @@ public sealed class DeltaOutputBf16Tests
     public void MultiSequenceMatchesCpu(int hk, int hv)
     {
         RequireFp8();
-        var (tg, inputs) = Build(hk, hv);
+        AssertMultiSequenceMatchesCpu(hk, hv, null, MatrixPrecision.Strict);
+    }
+
+    /// <summary>BF16 output projection (#1558) under Reduced: multi-sequence steps against the CPU.</summary>
+    [Fact]
+    public void Bf16WeightsMultiSequenceMatchesCpu()
+    {
+        Gpu.Require();
+        AssertMultiSequenceMatchesCpu(16, 64, DataType.BF16, MatrixPrecision.Reduced);
+    }
+
+    private static void AssertMultiSequenceMatchesCpu(int hk, int hv, DataType? weights, MatrixPrecision precision)
+    {
+        var (tg, inputs) = Build(hk, hv, weights);
         var g = MultiSequence.Transform(tg.B.Build(), Slots).Graph;
         Value In(string name) => g.Inputs.Single(v => v.Name == name);
         var script = new List<(int Slot, int Tokens)[]>
@@ -148,7 +186,7 @@ public sealed class DeltaOutputBf16Tests
             steps.Add(new Step(rows, 0, [.. data]) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = step.Length } });
         }
 
-        AssertClose(Diff.RunVulkan(g, steps, maxTokens: 256), Diff.RunCpu(g, steps, maxTokens: 256), "multi");
+        AssertClose(Diff.RunVulkan(g, steps, maxTokens: 256, precision: precision), Diff.RunCpu(g, steps, maxTokens: 256), "multi");
     }
 
     /// <summary>
@@ -160,12 +198,30 @@ public sealed class DeltaOutputBf16Tests
     {
         RequireFp8();
         Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
+        AssertOnlyPrefillStepsChange(nameof(SingleSequenceMatchesCpu));
+    }
+
+    /// <summary>
+    /// BF16 output projection (#1558), switch on (opt-in) and off under Reduced: decode-sized steps bit-identical, prefill steps differ (the
+    /// norm reads the bf16 output before writing the f16 copy); the multi-sequence steps with the switch on against the CPU.
+    /// </summary>
+    [Fact]
+    public void Bf16WeightsOnlyPrefillStepsChange()
+    {
+        Gpu.Require();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
+        AssertOnlyPrefillStepsChange(nameof(Bf16WeightsSingleSequenceMatchesCpu));
+        RunChild(new() { ["SHARPLIGHT_DELTA_OUT_BF16"] = "1" }, nameof(Bf16WeightsMultiSequenceMatchesCpu), 1);
+    }
+
+    private static void AssertOnlyPrefillStepsChange(string method)
+    {
         string dir = Path.Combine(Path.GetTempPath(), $"sl-delta-out-bf16-{Environment.ProcessId}");
         Directory.CreateDirectory(dir);
         try
         {
-            RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_DELTA_OUT_BF16"] = "1" });
-            RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_DELTA_OUT_BF16"] = "0" });
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_DELTA_OUT_BF16"] = "1" }, method);
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_DELTA_OUT_BF16"] = "0" }, method);
             byte[] Read(string name, int hv, int step) => File.ReadAllBytes(Path.Combine(dir, $"{name}.{hv}.{step}"));
             foreach (int hv in new[] { 4, 64 })
             {
@@ -188,7 +244,7 @@ public sealed class DeltaOutputBf16Tests
         }
     }
 
-    private static void RunChild(Dictionary<string, string> environment)
+    private static void RunChild(Dictionary<string, string> environment, string method, int cases = 2)
     {
         string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
         var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
@@ -198,7 +254,7 @@ public sealed class DeltaOutputBf16Tests
         }
 
         info.ArgumentList.Add("-method");
-        info.ArgumentList.Add($"{typeof(DeltaOutputBf16Tests).FullName}.{nameof(SingleSequenceMatchesCpu)}");
+        info.ArgumentList.Add($"{typeof(DeltaOutputBf16Tests).FullName}.{method}");
         foreach (var (name, value) in environment)
         {
             info.Environment[name] = value;
@@ -209,7 +265,7 @@ public sealed class DeltaOutputBf16Tests
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains("Total: 2,", output);
+        Assert.Contains($"Total: {cases},", output);
         Assert.Contains("Failed: 0,", output);
     }
 }

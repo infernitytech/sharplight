@@ -69,13 +69,16 @@ internal sealed partial class GraphLowerer
     /// mantissa bits; bf16 inputs move single codes at rounding boundaries) from <see cref="NormCopyPrefillMinRows"/> rows on. Every
     /// writer of the output (the chunked state passes and the token-by-token kernel of short runs) then stores bf16 from that step on
     /// (<c>O16_MIN</c>), and the norm loads it so (<see cref="Bf16NormInputs"/>). Under every matrix precision: the reader is the E4M3
-    /// copy anyway. <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> disables it.
+    /// copy anyway. <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> disables it. With <c>=1</c> (opt-in, #1558) also when the group's output is read only
+    /// by f16 GEMMs (bf16 models; <see cref="NormGroupTakesBf16"/>: under <see cref="MatrixPrecision.Reduced"/>, <c>SHARPLIGHT_NORM_GATE_BF16</c>
+    /// overrides), on every provider with the bf16 store (CUDA's state passes, state16.slang on Vulkan / Metal): it saved no step time on
+    /// the RTX 4090 (CUDA and Vulkan, Qwen3.5-0.8B bf16) and raised the KL to Full by ~6 %.
     /// </summary>
     private long DeltaOutputBf16MinRows(Node delta, TensorRef o)
     {
         var y = delta.Output;
         // Batch-invariant serving (#1472): no bf16 store that only steps from NormCopyPrefillMinRows rows take.
-        if (!DiagnosticSwitches.DeltaOutputBf16 || !DiagnosticSwitches.NormGroupedCopy || _opt.Compile.BatchInvariant || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+        if (DiagnosticSwitches.DeltaOutputBf16 is false || !DiagnosticSwitches.NormGroupedCopy || _opt.Compile.BatchInvariant || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
             || o.Type != DataType.F32 || !o.IsDense || o.Buffer != _arena || o.Rank != 3 || _segmentOutputs.Contains(y) || _opt.MatMulInputStatistics is not null)
         {
             return 0;
@@ -107,7 +110,7 @@ internal sealed partial class GraphLowerer
             return 0;
         }
 
-        if (!NormGroupWritesFp8(gated, o.Shape[2]))
+        if (DiagnosticSwitches.DeltaOutputBf16 is true ? !NormGroupTakesBf16(gated, o.Shape[2]) : !NormGroupWritesFp8(gated, o.Shape[2]))
         {
             return 0;
         }
@@ -153,45 +156,50 @@ internal sealed partial class GraphLowerer
     /// <paramref name="storeMin"/> rows on (<see cref="AttentionInputBf16Readers"/>).
     /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables all three, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input, <c>SHARPLIGHT_QKV_OUT_BF16=0</c> the
     /// attention inputs.
-    /// With <paramref name="normGroupOnly"/> (the hand-written f16 GEMM of bf16 models, #1301) only the norm group's z gate is planned; there
-    /// the group may also feed f16 GEMMs, under <see cref="MatrixPrecision.Reduced"/> (<see cref="NormGroupTakesBf16"/>).
+    /// The hand-written f16 GEMM of bf16 models plans all three too (#1301: the z gate, whose norm group may then also feed f16 GEMMs under
+    /// <see cref="MatrixPrecision.Reduced"/>, <see cref="NormGroupTakesBf16"/>; #1558: the conv input and the attention inputs, both
+    /// Reduced-only by their own rules), including its bias epilogue (<paramref name="bias"/>: the launch writes the Add's output
+    /// <paramref name="biasOutput"/>, the q / k / v biases of Qwen2 / gpt-oss).
     /// </summary>
-    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin, bool normGroupOnly = false)
+    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin, MatMulEpilogue? bias = null, TensorRef? biasOutput = null)
     {
-        var y = p.Node.Output;
+        // #1558: with a bias epilogue the launch writes the Add's output (biasOutput, dense rows of the matmul's width).
+        var y = bias?.Output ?? p.Node.Output;
+        var yRef = biasOutput ?? p.Y;
         // Batch-invariant serving (#1472): a bf16 store from storeMin rows rounds those steps' outputs, not the smaller steps'.
         if (!DiagnosticSwitches.GemmOutputBf16 || (_opt.Compile.BatchInvariant && storeMin > 1) || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
-            || p.Y.Type != DataType.F32 || !p.Y.IsDense || p.Y.Buffer != _arena || p.RowsPerLead != 1 || p.Y.Rank != 2 || p.Y.Shape[1] != p.N
+            || (bias is null) != (biasOutput is null)
+            || yRef.Type != DataType.F32 || !yRef.IsDense || yRef.Buffer != _arena || p.RowsPerLead != 1 || yRef.Rank != 2 || yRef.Shape[1] != p.N
             || _segmentOutputs.Contains(y) || _columnSlices.Contains(y) || _opt.MatMulInputStatistics is not null || _bf16Planes.ContainsKey(y)
-            || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            || !_refs.TryGetValue(y, out var stored) || stored.Buffer != p.Y.Buffer || stored.ByteOffset != p.Y.ByteOffset)
+            || (bias is null && p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            || !_refs.TryGetValue(y, out var stored) || stored.Buffer != yRef.Buffer || stored.ByteOffset != yRef.ByteOffset)
         {
             return 0;
         }
 
         // The conv input of a causal conv1d (#1305): from the rows the caller's kernels store bf16 on, read by every conv kernel.
-        if (!normGroupOnly && ConvInputReader(y) is { } conv)
+        if (ConvInputReader(y) is { } conv)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
                 return 0;
             }
 
-            _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount };
+            _bf16Planes[y] = new Bf16Plane { Ref = yRef, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount };
             _convInputPlanes[conv] = y;
             return storeMin;
         }
 
         // An attention layer's q / k / v (#1373): from the rows the caller's kernels store bf16 on, read by its rope_qkv launch and plain
         // elementwise groups (the output gate).
-        if (!normGroupOnly && AttentionInputBf16Readers(y) is { } attentionReaders)
+        if (AttentionInputBf16Readers(y) is { } attentionReaders)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
                 return 0;
             }
 
-            _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount, Readers = attentionReaders };
+            _bf16Planes[y] = new Bf16Plane { Ref = yRef, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount, Readers = attentionReaders };
             return storeMin;
         }
 
@@ -247,7 +255,7 @@ internal sealed partial class GraphLowerer
             return 0;
         }
 
-        _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = minRows, Writer = p.Node, Rows = p.RowCount };
+        _bf16Planes[y] = new Bf16Plane { Ref = yRef, MinRows = minRows, Writer = p.Node, Rows = p.RowCount };
         return minRows;
     }
 

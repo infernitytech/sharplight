@@ -82,7 +82,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Both sum a head's squares per 32-value slice over the subgroup, then the slices in order: keep the two kernels' orders equal, the
   recurrent forms must stay bit-identical (`RecurrentFormInvarianceTests`).
   bf16 planes at prefill sizes (#1229, benchmarks §367): a `GatedDeltaRule` whose output only a fused head norm reads
-  (`RmsNorm+fused[Silu,Mul]`, `_normHeadUnits`), with that group read only by fp8 GEMMs (the norm writes their E4M3 rows), stores its
+  (`RmsNorm+fused[Silu,Mul]`, `_normHeadUnits`), with that group read only by fp8 GEMMs (the norm writes their E4M3 rows; since #1558 also
+  f16 GEMMs under Reduced with `SHARPLIGHT_DELTA_OUT_BF16=1`, `NormGroupTakesBf16`), stores its
   output as bf16 from `NormCopyPrefillMinRows` step rows on (`DeltaOutputBf16MinRows`, `O16_MIN`: `out_store` in state16.slang, the
   store in delta_chunk_rows.cu, a kernel variant per store form there, `O16_ALL`). The bf16 values live in the first half of the f32 tensor's bytes (element e = 16-bit word e), so no
   buffer, argument or hazard changes; the norm loads them under the same `p.rows` guard (`RowNormKernelSource.Bf16Inputs`,
@@ -101,10 +102,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   store bf16 and register its kernel, or the plan must not be made for it. `SHARPLIGHT_GEMM_OUT_BF16=0` off; `GemmOutputBf16Tests`.
   bf16 models (#1301, docs/benchmarks/1301.md): when the norm group feeds f16 GEMMs (an f16 copy, 10 mantissa bits; `NormGroupTakesBf16`) the
   z plane is made only under `MatrixPrecision.Reduced` (`SHARPLIGHT_NORM_GATE_BF16=1` every precision, `=0` never), and only by
-  `EmitLibraryGemm` on the hand-written f16 GEMM (`GemmOutputBf16MinRows(normGroupOnly: true)`, from `LibraryGemmMinRows`): gemm_f16_native.cu's
+  `EmitLibraryGemm` on the hand-written f16 GEMM (`GemmOutputBf16MinRows`, from `LibraryGemmMinRows`): gemm_f16_native.cu's
   prompt tiles store it in one place for every form (tile by tile, stream-K, `H_TMA`, `MULTI` with per-member `Y16_MIN` / `_1` / `_2`, same quad
-  shuffle and 8-byte words as the FP8 kernels). cuBLASLt (no native f16 GEMM) never gets the plan; the conv-input and attention-input
-  branches are FP8-only so far.
+  shuffle and 8-byte words as the FP8 kernels). cuBLASLt (no native f16 GEMM) never gets the plan. Since #1558 (docs/benchmarks/1558.md) the
+  f16 GEMM plans the conv-input and attention-input branches too (both Reduced-only by their own rules, so on bf16 models every CUDA LLM
+  with `rope_qkv` gets bf16 q / k / v under Reduced), including its bias epilogue from `NativeBiasGemmMinRows` (`H_BIAS` + `Y16_MIN`,
+  `GemmOutputBf16MinRows(p, min, bias, biasOutput)`: the plane is the Add's output; Qwen2 / gpt-oss q / k / v). The delta-rule output takes
+  `NormGroupTakesBf16` (f16-copy norm groups under Reduced, every provider) only with `SHARPLIGHT_DELTA_OUT_BF16=1`: it saved no step time
+  on the RTX 4090 (CUDA or Vulkan) and only raised the KL.
   The conv's v (#1248, benchmarks §372; `MatrixPrecision.Reduced` only, v feeds the recurrent state): a `GatedDeltaRule` (every form)
   whose v is a view chain of a `CausalConv1d` output read only by the rule's q / k / v first views (`PlanConvValueBf16`) gets v stored
   as bf16 by every conv kernel (`conv_store`: walk and `conv1d_tokens`) from `NormCopyPrefillMinRows` step rows on, and loaded so by
