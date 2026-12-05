@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24109 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 128256, device sampling: True, KV paged 1700 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 16 | 43.8 | 486 / 0 | 20.80 / 21.24, 20.60; mean 21.19 ± 0.20 |
+--- profile batch 16 (greedy)
+GPU time 504.07 ms
+   170.730 ms  33.9%    640x  min    259.1 us  matmul2 [4096→14336]x2 f16 fused[Silu,Mul] skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    87.594 ms  17.4%    640x  min    130.0 us  matmul [14336→4096] f16 skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    74.925 ms  14.9%    640x  min    110.3 us  attention attn_decode_native T=16,U=16,R=16,empty_runs=0|2,3
+    57.309 ms  11.4%   1280x  min     38.3 us  matmul [4096→4096] f16 skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    23.604 ms   4.7%   1280x  min     12.3 us  matmul [4096→1024] f16 split-k gemm_cm2 T=16,U=16,R=16,empty_runs=0|2,3
+    23.308 ms   4.6%     20x  min   1152.0 us  matmul [4096→128256] f16 skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    16.776 ms   3.3%   1280x  min      3.8 us  fused[Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+    14.770 ms   2.9%   1280x  min      2.0 us  matmul split-k reduce splitk_reduce T=16,U=16,R=16,empty_runs=0|2,3
+     8.682 ms   1.7%    640x  min      4.1 us  matmul [14336→4096] f16 x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+     8.337 ms   1.7%    640x  min      5.1 us  attention combine decode_combine T=16,U=16,R=16,empty_runs=0|2,3
+     7.861 ms   1.6%    640x  min      3.1 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16,empty_runs=0|2,3
+     7.659 ms   1.5%    640x  min      2.8 us  matmul [4096→4096] f16 x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+     1.009 ms   0.2%     40x  min      4.1 us  gather gather T=16,U=16,R=16,empty_runs=0|2,3
+     0.752 ms   0.1%     20x  min     25.6 us  sample sample T=16,U=16,R=16,empty_runs=0|2,3
+     0.426 ms   0.1%     20x  min      5.0 us  matmul [4096→128256] f16 x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+     0.324 ms   0.1%     20x  min      4.9 us  RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+

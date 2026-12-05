@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Sharplight.Architectures;
 
 /// <summary>
@@ -19,8 +21,14 @@ internal sealed class MiniCpmoToken2WavStream
     private const int RowWidth = MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim;
     private readonly MiniCpmoToken2WavVoice _voice;
     private readonly int _layers;
-    private readonly float[]?[] _blockKv;
+    // Per block: its keys | values [rows, heads, 128] in a native buffer of _blockCapacity floats with room for a chunk's rows (rows in _blockRows),
+    // updated in place, so a chunk allocates nothing (#1566: new arrays per chunk were ~0.8 GB of large-object garbage per chunk). Native, so that
+    // the ~390 MB go back to the system when the stream ends (ReleaseBuffers, else the finalizer) instead of waiting for a GC.
+    private readonly nint[] _blockKv;
+    private readonly int[] _blockCapacity;
+    private readonly int[] _blockRows;
     private readonly float[]?[] _blockConv;
+    private bool _released;
 
     /// <summary>Starts a stream at a voice's prompt cache.</summary>
     /// <param name="voice">The voice.</param>
@@ -39,7 +47,9 @@ internal sealed class MiniCpmoToken2WavStream
         LookaheadCache = voice.LookaheadCache;
         UpsampleCache = voice.UpsampleCache;
         LayerCaches = [.. Enumerable.Range(0, layers + upLayers).Select(voice.LayerCache)];
-        _blockKv = new float[]?[2 * steps * blocks];
+        _blockKv = new nint[2 * steps * blocks];
+        _blockCapacity = new int[2 * steps * blocks];
+        _blockRows = new int[2 * steps * blocks];
         _blockConv = new float[]?[2 * steps * blocks];
     }
 
@@ -82,28 +92,99 @@ internal sealed class MiniCpmoToken2WavStream
     /// <summary>The last samples of the previous chunk, the next chunk's cross-fade partner (held back from its output unless it was the last chunk).</summary>
     public float[] VocoderSpeech { get; private set; } = [];
 
-    /// <summary>The keys | values [C, heads, 128] and convolution rows [2, 1024] of a block's cache (the voice's until a chunk replaced them).</summary>
+    /// <summary>
+    /// The keys | values [C, heads, 128] of a block's cache (the voice's until a chunk was put in front), a view of the stream's buffer that stays valid
+    /// until the block's next <see cref="PrependBlockRows"/> or <see cref="CompleteChunk"/>.
+    /// </summary>
     /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
     /// <param name="step">The Euler step.</param>
     /// <param name="block">The block.</param>
-    public (float[] Kv, float[] Conv) BlockCache(int batch, int step, int block)
+    /// <param name="reserveRows">Rows to make room for when the block's buffer is created (a chunk's rows and the trimmed history).</param>
+    public ReadOnlySpan<float> BlockKv(int batch, int step, int block, int reserveRows = 0)
     {
         int index = Index(batch, step, block);
-        return _blockKv[index] is { } kv ? (kv, _blockConv[index]!) : _voice.ReadBlockCache(batch, step, block);
+        ObjectDisposedException.ThrowIf(_released, this);
+        if (_blockKv[index] == 0)
+        {
+            int rows = _voice.PromptFrames;
+            Allocate(index, (rows + reserveRows) * RowWidth);
+            _blockConv[index] = _voice.ReadBlockCache(batch, step, block, Buffer(index)[..(rows * RowWidth)]);
+            _blockRows[index] = rows;
+        }
+
+        return Buffer(index)[..(_blockRows[index] * RowWidth)];
     }
 
-    /// <summary>Puts a chunk's keys | values [F, heads, 128] in front of a block's cache and replaces its convolution rows (the cache's row count changes in <see cref="CompleteChunk"/>).</summary>
+    /// <summary>
+    /// Reads every block's cache that still comes from the voice into the stream's buffers, with room for <paramref name="reserveRows"/> more rows: a
+    /// stream's first chunk then reads nothing (#1566: the voice's ~200 MB of estimator keys and values, read from the mapped model file, took
+    /// 0.4-1.6 s of the first chunk on a 16 GB Mac under memory pressure). Not concurrent with the stream's chunks.
+    /// </summary>
+    /// <param name="reserveRows">Rows to make room for (a chunk's rows and the trimmed history).</param>
+    /// <param name="cancellationToken">Stops between blocks.</param>
+    public void Prefetch(int reserveRows, CancellationToken cancellationToken)
+    {
+        for (int batch = 0; batch < 2; batch++)
+        {
+            for (int step = 0; step < Steps; step++)
+            {
+                for (int block = 0; block < Blocks; block++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    BlockKv(batch, step, block, reserveRows);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Frees the block buffers (~390 MB for MiniCPM-o's default voice); the stream is unusable afterwards. Called when a streaming decode ends; streams
+    /// nobody releases free them in their finalizer.
+    /// </summary>
+    public void ReleaseBuffers()
+    {
+        _released = true;
+        Finished = true;
+        Free();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>The convolution rows [2, 1024] of a block's cache (after <see cref="BlockKv"/>).</summary>
     /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
     /// <param name="step">The Euler step.</param>
     /// <param name="block">The block.</param>
-    /// <param name="cached">The block's cache before the chunk (<see cref="BlockCache"/>).</param>
-    /// <param name="chunk">The chunk's keys | values.</param>
+    public float[] BlockConv(int batch, int step, int block) => _blockConv[Index(batch, step, block)]
+        ?? throw new InvalidOperationException("The block's cache was not read yet.");
+
+    /// <summary>
+    /// Makes room for a chunk's keys | values [F, heads, 128] in front of a block's cache (the cached rows move back) and returns it for the caller to
+    /// fill; replaces the block's convolution rows. The cache's row count is settled in <see cref="CompleteChunk"/>.
+    /// </summary>
+    /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
+    /// <param name="step">The Euler step.</param>
+    /// <param name="block">The block.</param>
+    /// <param name="frames">The chunk's rows F.</param>
     /// <param name="conv">The next convolution rows.</param>
-    public void AppendBlock(int batch, int step, int block, float[] cached, float[] chunk, float[] conv)
+    public Span<float> PrependBlockRows(int batch, int step, int block, int frames, float[] conv)
     {
+        BlockKv(batch, step, block);
         int index = Index(batch, step, block);
-        _blockKv[index] = [.. chunk, .. cached];
+        int rows = _blockRows[index];
+        if ((rows + frames) * RowWidth > _blockCapacity[index])
+        {
+            unsafe
+            {
+                _blockKv[index] = (nint)NativeMemory.Realloc((void*)_blockKv[index], (nuint)((rows + frames + HistoryFrames) * RowWidth) * sizeof(float));
+            }
+
+            _blockCapacity[index] = (rows + frames + HistoryFrames) * RowWidth;
+        }
+
+        var kv = Buffer(index);
+        kv[..(rows * RowWidth)].CopyTo(kv[(frames * RowWidth)..]);
+        _blockRows[index] = rows + frames;
         _blockConv[index] = conv;
+        return kv[..(frames * RowWidth)];
     }
 
     /// <summary>Appends a chunk's conformer rows after the cached ones and replaces the convolution rows.</summary>
@@ -141,7 +222,11 @@ internal sealed class MiniCpmoToken2WavStream
         {
             for (int i = 0; i < _blockKv.Length; i++)
             {
-                _blockKv[i] = KeepEnds(_blockKv[i]!, EstimatorFrames, prompt, HistoryFrames);
+                // The first `prompt` and the last HistoryFrames rows, in place.
+                var kv = Buffer(i);
+                int rows = _blockRows[i];
+                kv.Slice((rows - HistoryFrames) * RowWidth, HistoryFrames * RowWidth).CopyTo(kv[(prompt * RowWidth)..]);
+                _blockRows[i] = prompt + HistoryFrames;
             }
 
             EstimatorFrames = prompt + HistoryFrames;
@@ -169,6 +254,28 @@ internal sealed class MiniCpmoToken2WavStream
         VocoderMel = mel;
         VocoderSource = source;
         VocoderSpeech = speech;
+    }
+
+    /// <summary>Frees the block buffers nobody released.</summary>
+    ~MiniCpmoToken2WavStream() => Free();
+
+    // A block's whole native buffer.
+    private unsafe Span<float> Buffer(int index) => new((void*)_blockKv[index], _blockCapacity[index]);
+
+    private unsafe void Allocate(int index, int floats)
+    {
+        _blockKv[index] = (nint)NativeMemory.Alloc((nuint)floats, sizeof(float));
+        _blockCapacity[index] = floats;
+    }
+
+    private unsafe void Free()
+    {
+        for (int i = 0; i < _blockKv.Length; i++)
+        {
+            NativeMemory.Free((void*)_blockKv[i]);
+            _blockKv[i] = 0;
+            _blockCapacity[i] = 0;
+        }
     }
 
     // The first `head` and the last `tail` of `rows` rows.

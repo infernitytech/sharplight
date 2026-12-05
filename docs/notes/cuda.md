@@ -122,6 +122,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   registers (one block of 8 warps per SM) and lost to two 64-row blocks at every size on the RTX 4090. Measure tile choices with a
   synthetic block in the profiler (expert shapes, uniform routing) and then on the model: repeating one layer keeps part of the
   experts in the 4090's 72 MB L2, so small-batch times there are optimistic.
+- Dense Q4Z_G128 projections at 9-64 rows (#1448, benchmarks/1448.md) run `gemm_kq_native.cu` with `KQ_FMT` 62 (a 256-value step =
+  two 68-byte blocks). `NativeKQuantBlockBytes` makes the lowering treat them as a K-quant, so the skinny GEMM stops at 8 rows. The int8 MMA
+  `gemm_mmq_native` from 9 rows was tried and barely moved the step: its prompt tiles are slow at decode sizes. Only the CUDA C++ kernel
+  takes Q4Z (Vulkan's `gemm_kq.slang` has no Q4Z decode); `SHARPLIGHT_NATIVE_KQ_Q4Z=0`. Also since #1448, `attn_decode_native` at head
+  size 128 runs one key range per row from one block per SM when a block takes ≥ 4 query heads (`NativeDecodeOneRangeMinHeads128`; the
+  combine launch costs more than the split saves, even at 1,400-4,100 keys on the RTX 4090).
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

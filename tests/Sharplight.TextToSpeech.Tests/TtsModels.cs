@@ -223,6 +223,14 @@ internal static class TtsModels
     public static TaskModel Load(DeviceSlot slot, string path)
         => TaskModel.Load(Services.GetRequiredService<ModelLoader>(), new TaskLoadOptions { ModelPath = path, Devices = [slot] });
 
+    /// <summary>
+    /// Loads the speech recognizer a test listens with on the CPU beside the models under test, keeping 256 MiB free instead of the default 1 GiB
+    /// (#1566): on the 16 GB Mac the host's free + inactive + purgeable memory sits at 0.85-1.0 GB after a spoken answer, so whisper base.en's 0.04 GiB
+    /// group only found room when a garbage collection during its load happened to free the answer's dead arrays.
+    /// </summary>
+    public static TaskModel LoadChecker(string path)
+        => TaskModel.Load(Services.GetRequiredService<ModelLoader>(), new TaskLoadOptions { ModelPath = path, Devices = [Open(false)], DeviceReserveBytes = 256L << 20 });
+
     /// <summary>Loads Orpheus with its SNAC decoder as a task model.</summary>
     public static TaskModel LoadOrpheus(DeviceSlot slot)
     {

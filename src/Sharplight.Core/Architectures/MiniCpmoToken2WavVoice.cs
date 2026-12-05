@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using Sharplight.Models;
 using Sharplight.Speech;
@@ -148,34 +149,44 @@ internal sealed class MiniCpmoToken2WavVoice
 
     /// <summary>
     /// Reads the keys | values (stored [heads, C, 128]) and the convolution rows of a block at a step for the conditional (0) or unconditional (1)
-    /// evaluation into new arrays: [C, heads, 128] and [2, 1024].
+    /// evaluation: the keys | values into <paramref name="kv"/> [C, heads, 128], the convolution rows [2, 1024] into a new array (returned).
     /// </summary>
     /// <param name="batch">0 for the conditional evaluation, 1 for the unconditional one.</param>
     /// <param name="step">The Euler step.</param>
     /// <param name="block">The block.</param>
-    public (float[] Kv, float[] Conv) ReadBlockCache(int batch, int step, int block)
+    /// <param name="kv">Receives the keys | values (<see cref="PromptFrames"/> rows).</param>
+    public float[] ReadBlockCache(int batch, int step, int block, Span<float> kv)
     {
         int length = PromptFrames * HeadWidth;
+        ArgumentOutOfRangeException.ThrowIfNotEqual(kv.Length, length, nameof(kv));
         const int width = 2 * MiniCpmoToken2WavGraphs.HeadDim;
         long index = (((long)batch * _steps) + step) * _blocks + block;
         int convLength = 4 * MiniCpmoToken2WavGraphs.Hidden;
+        var conv = _estimatorConv.AsSpan((int)(index * convLength), convLength).ToArray();
         if (_blockKv is not null)
         {
-            return ((float[])_blockKv[index].Clone(), _estimatorConv.AsSpan((int)(index * convLength), convLength).ToArray());
+            _blockKv[index].CopyTo(kv);
+            return conv;
         }
 
-        var stored = new float[length];
-        _estimatorKv!.Read(index * length * sizeof(float), MemoryMarshal.AsBytes(stored.AsSpan()));
-        var kv = new float[length];
-        for (int h = 0; h < MiniCpmoToken2WavGraphs.Heads; h++)
+        var stored = ArrayPool<float>.Shared.Rent(length);
+        try
         {
-            for (int r = 0; r < PromptFrames; r++)
+            _estimatorKv!.Read(index * length * sizeof(float), MemoryMarshal.AsBytes(stored.AsSpan(0, length)));
+            for (int h = 0; h < MiniCpmoToken2WavGraphs.Heads; h++)
             {
-                stored.AsSpan(((h * PromptFrames) + r) * width, width).CopyTo(kv.AsSpan(((r * MiniCpmoToken2WavGraphs.Heads) + h) * width));
+                for (int r = 0; r < PromptFrames; r++)
+                {
+                    stored.AsSpan(((h * PromptFrames) + r) * width, width).CopyTo(kv[(((r * MiniCpmoToken2WavGraphs.Heads) + h) * width)..]);
+                }
             }
         }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(stored);
+        }
 
-        return (kv, _estimatorConv.AsSpan((int)(index * convLength), convLength).ToArray());
+        return conv;
     }
 
     /// <summary>
