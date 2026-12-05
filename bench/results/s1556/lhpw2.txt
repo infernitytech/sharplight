@@ -1,0 +1,16 @@
+## hpw=2 few=0 base
+DEC1556 HQ=32 HKV=8 DV=128 hpw=2 groups=16 keys=128 batch=8 window=0 wave=48 target=1024 rows=64 maxsplits=64
+| 4 | 55.5 | 389 / 260 | 51.53 / 51.62, 51.35; mean 51.62 ± 0.06 |
+| 8 | 69.0 | 389 / 260 | 67.57 / 67.63, 67.38; mean 67.66 ± 0.09 |
+## hpw=2 few=0 48,0
+DEC1556 HQ=32 HKV=8 DV=128 hpw=2 groups=16 keys=128 batch=8 window=0 wave=48 target=1024 rows=64 maxsplits=64
+| 4 | 57.6 | 389 / 260 | 54.26 / 54.36, 54.07; mean 54.39 ± 0.16 |
+| 8 | 69.0 | 389 / 260 | 68.08 / 68.15, 67.86; mean 68.20 ± 0.11 |
+## hpw=1 few=0 base
+DEC1556 HQ=32 HKV=8 DV=128 hpw=1 groups=32 keys=128 batch=8 window=0 wave=48 target=1024 rows=64 maxsplits=64
+| 4 | 62.6 | 389 / 260 | 58.67 / 58.86, 58.49; mean 58.82 ± 0.08 |
+| 8 | 98.3 | 389 / 260 | 97.27 / 97.49, 97.04; mean 97.47 ± 0.13 |
+## hpw=1 few=0 48,0
+DEC1556 HQ=32 HKV=8 DV=128 hpw=1 groups=32 keys=128 batch=8 window=0 wave=48 target=1024 rows=64 maxsplits=64
+| 4 | 61.6 | 389 / 260 | 57.77 / 57.84, 57.53; mean 57.83 ± 0.07 |
+| 8 | 83.8 | 389 / 260 | 83.05 / 83.28, 82.86; mean 83.45 ± 0.45 |
