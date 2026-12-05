@@ -10,14 +10,6 @@ internal static class KokoroBlocks
 {
     private const float NormEps = 1e-5f;
 
-    /// <summary>A 1-D convolution with symmetric zero padding; bias optional.</summary>
-    public static Value Conv(GraphBuilder b, Value x, string name, long pad, long dilation = 1, long stride = 1, bool bias = true, string padMode = "zeros")
-    {
-        var weight = b.Weight(name + ".weight");
-        Value[] inputs = bias && b.HasWeight(name + ".bias") ? [x, weight, b.Weight(name + ".bias")] : [x, weight];
-        return b.Emit1("Conv1d", inputs, Attributes.From(("pad_left", pad), ("pad_right", pad), ("dilation", dilation), ("stride", stride), ("pad_mode", padMode)));
-    }
-
     /// <summary>One direction pair of an LSTM layer (PyTorch parameter names under <paramref name="name"/>), concatenated to <c>[T, 2H]</c>.</summary>
     public static Value BiLstm(GraphBuilder b, Value x, string name)
     {
@@ -82,12 +74,12 @@ internal static class KokoroBlocks
                 Attributes.From(("stride", 2L), ("crop_left", 1L), ("crop_right", 1L), ("output_padding", 1L), ("groups", dimIn)));
         }
 
-        r = Conv(b, r, name + ".conv1", 1);
-        r = Conv(b, LeakyRelu(b, AdaIn(b, r, style, name + ".norm2", dimOut), 0.2f), name + ".conv2", 1);
+        r = b.Conv1dModule(r, name + ".conv1", 1);
+        r = b.Conv1dModule(LeakyRelu(b, AdaIn(b, r, style, name + ".norm2", dimOut), 0.2f), name + ".conv2", 1);
         var shortcut = upsample ? Upsample2(b, x) : x;
         if (dimIn != dimOut)
         {
-            shortcut = Conv(b, shortcut, name + ".conv1x1", 0, bias: false);
+            shortcut = b.Conv1dModule(shortcut, name + ".conv1x1", 0, bias: false);
         }
 
         return b.Scale(b.Add(r, shortcut), 1f / MathF.Sqrt(2f));
@@ -95,24 +87,6 @@ internal static class KokoroBlocks
 
     /// <summary>The generator's residual block (<c>AdaINResBlock1</c>): three rounds of norm, snake, dilated convolution, norm, snake, convolution, each added to its input.</summary>
     public static Value SnakeResBlock(GraphBuilder b, Value x, Value style, string name, long channels, long kernel, long[] dilations)
-    {
-        for (int i = 0; i < dilations.Length; i++)
-        {
-            var xt = SnakeActivation.Apply(b, AdaIn(b, x, style, $"{name}.adain1.{i}", channels), b.Weight($"{name}.alpha1.{i}"));
-            xt = Conv(b, xt, $"{name}.convs1.{i}", ((kernel * dilations[i]) - dilations[i]) / 2, dilations[i]);
-            xt = SnakeActivation.Apply(b, AdaIn(b, xt, style, $"{name}.adain2.{i}", channels), b.Weight($"{name}.alpha2.{i}"));
-            xt = Conv(b, xt, $"{name}.convs2.{i}", (kernel - 1) / 2);
-            x = b.Add(xt, x);
-        }
-
-        return x;
-    }
-
-    /// <summary>Little-endian bytes of <paramref name="values"/>.</summary>
-    public static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * sizeof(float)];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
-    }
+        => VocoderBlocks.SnakeResBlock(b, x, kernel, dilations, name + ".alpha{0}.{1}", name + ".convs{0}.{1}",
+            (v, stage, round) => AdaIn(b, v, style, $"{name}.adain{stage}.{round}", channels));
 }

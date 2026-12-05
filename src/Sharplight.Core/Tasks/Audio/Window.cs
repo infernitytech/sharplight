@@ -16,4 +16,21 @@ internal static class Window
 
         return window;
     }
+
+    /// <summary>
+    /// The symmetric Hamming window <c>0.54 − 0.46 · cos(2πn / (length − 1))</c> in double precision (numpy's <c>hamming</c>, as references
+    /// that cross-fade in float64 use it).
+    /// </summary>
+    /// <param name="length">The window length (at least 2).</param>
+    public static double[] Hamming(int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(length, 2);
+        var window = new double[length];
+        for (int n = 0; n < length; n++)
+        {
+            window[n] = 0.54 - (0.46 * Math.Cos(2 * Math.PI * n / (length - 1)));
+        }
+
+        return window;
+    }
 }

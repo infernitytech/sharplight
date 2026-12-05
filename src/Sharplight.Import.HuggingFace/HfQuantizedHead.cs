@@ -60,7 +60,7 @@ internal static class HfQuantizedHead
             try
             {
                 source.Read(row * sourceRowBytes, bytes.AsSpan(0, sourceRowBytes));
-                Decode(from, bytes.AsSpan(0, sourceRowBytes), values.AsSpan(0, columns));
+                WeightValues.Decode(from, bytes.AsSpan(0, sourceRowBytes), values.AsSpan(0, columns));
                 QuantizeQ8_0(values.AsSpan(0, columns), destination);
             }
             finally
@@ -75,18 +75,6 @@ internal static class HfQuantizedHead
             Name = head.Name, Type = DataType.Q8_0, Shape = head.Shape, Source = new HfRowConvertedSource(rows, DataType.Q8_0.ByteSize(columns), Convert),
             Activations = head.Activations,
         };
-    }
-
-    private static void Decode(DataType type, ReadOnlySpan<byte> bytes, Span<float> values)
-    {
-        for (int i = 0; i < values.Length; i++)
-        {
-            values[i] = type == DataType.F32
-                ? BinaryPrimitives.ReadSingleLittleEndian(bytes[(4 * i)..])
-                : type == DataType.F16
-                    ? (float)BinaryPrimitives.ReadHalfLittleEndian(bytes[(2 * i)..])
-                    : BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(bytes[(2 * i)..]) << 16);
-        }
     }
 
     /// <summary>llama.cpp's <c>quantize_row_q8_0_ref</c>: d = amax / 127 per 32 values (stored as f16), q = round(x / d) away from zero.</summary>

@@ -67,8 +67,4 @@ internal static class SpanScoring
         };
         b.Output(WellKnown.ScoresOutput, scores);
     }
-
-    /// <summary>LayerNorm with weight and bias <c>{name}.weight</c> / <c>{name}.bias</c>.</summary>
-    internal static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
 }

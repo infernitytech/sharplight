@@ -46,7 +46,7 @@ internal static class S3TokenizerGraph
         for (int l = 0; l < layers; l++)
         {
             string n = $"{e}blocks.{l}.";
-            var h = TowerBlocks.LayerNorm(b, x, n + "attn_ln", 1e-5f);
+            var h = b.LayerNormModule(x, n + "attn_ln", 1e-5f);
             var q = b.Emit1("Rope", [b.Reshape(b.Linear(h, n + "attn.query.weight", n + "attn.query.bias"), 0, heads, headSize), positions], rope);
             var k = b.Emit1("Rope", [b.Reshape(b.Linear(h, n + "attn.key.weight"), 0, heads, headSize), positions], rope);
             var v = b.Linear(h, n + "attn.value.weight", n + "attn.value.bias");
@@ -55,7 +55,7 @@ internal static class S3TokenizerGraph
             var memory = b.Add(b.Emit1("Conv1d", [v, b.Weight(n + "attn.fsmn_block.weight")], fsmn), v);
             var attended = b.Add(b.Linear(b.Reshape(attention, 0, hidden), n + "attn.out.weight", n + "attn.out.bias"), memory);
             x = b.Add(x, attended);
-            h = TowerBlocks.LayerNorm(b, x, n + "mlp_ln", 1e-5f);
+            h = b.LayerNormModule(x, n + "mlp_ln", 1e-5f);
             x = b.Add(x, b.Linear(b.Unary("Gelu", b.Linear(h, n + "mlp.0.weight", n + "mlp.0.bias")), n + "mlp.2.weight", n + "mlp.2.bias"));
         }
 

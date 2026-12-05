@@ -60,6 +60,14 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
         }, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Reads one small grey image for a single token (#1522): the vision encoder and the decoding session are created and their graphs run once at load.
+    /// The vision encoder is compiled once for the model's whole image-size range, so pages of other sizes find it compiled.
+    /// </remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => RecognizeAsync(VisionWarmUp.Image(), new TextRecognitionOptions { MaxTokens = 1 }, cancellationToken);
+
     public void Dispose()
     {
         _session?.Dispose();

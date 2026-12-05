@@ -15,6 +15,13 @@ public sealed class WhisperWordTimestampTests
     /// <summary>Allowed difference of a word time: one encoder row (20 ms) plus rounding.</summary>
     private const double RowTolerance = 0.021;
 
+    /// <summary>
+    /// Timestamp steps (20 ms each) a GPU may move a segment's closing timestamp by (#1570): the closing timestamp of a window's last
+    /// segment, where speech runs on past it, is a close tie between neighbouring timestamp logits that another summation order tips
+    /// (whisper-tiny on lavapipe: 51452 instead of 51449). Text tokens, word times and segment times are still checked as before.
+    /// </summary>
+    private const int ClosingTimestampSteps = 3;
+
     /// <summary>The checkpoints and devices.</summary>
     public static TheoryData<string, string> Cases()
     {
@@ -37,6 +44,7 @@ public sealed class WhisperWordTimestampTests
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
         using var fixture = SpeechEnvironment.Fixture($"words.{name}.json");
         string? language = name.EndsWith(".en", StringComparison.Ordinal) ? null : "en";
+        int timestampBegin = TimestampBegin(name);
         int words = 0;
         int exact = 0;
         double worst = 0;
@@ -56,7 +64,8 @@ public sealed class WhisperWordTimestampTests
             for (int s = 0; s < expected.Length; s++)
             {
                 var segment = result.Segments[s];
-                Assert.Equal(expected[s].GetProperty("tokens").EnumerateArray().Select(t => t.GetInt32()), segment.Tokens);
+                AssertSegmentTokens(expected[s].GetProperty("tokens").EnumerateArray().Select(t => t.GetInt32()).ToArray(), segment.Tokens, timestampBegin,
+                    device == "cpu" ? 0 : ClosingTimestampSteps, $"{clip.Name} segment {s}");
                 var expectedWords = expected[s].GetProperty("words").EnumerateArray().ToArray();
                 Assert.Equal(expectedWords.Select(w => w.GetProperty("word").GetString()), segment.Words.Select(w => w.Text));
                 for (int w = 0; w < expectedWords.Length; w++)
@@ -177,6 +186,32 @@ public sealed class WhisperWordTimestampTests
         (text, time) = WordAlignment.Dtw([-1, -1, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, -1, -1], 3, 5);
         Assert.Equal([0, 0, 1, 1, 2, 2, 2], text);
         Assert.Equal([0, 1, 1, 2, 2, 3, 4], time);
+    }
+
+    /// <summary>
+    /// The segment's tokens are the reference's; with <paramref name="closingSteps"/> &gt; 0 the closing timestamp (the last token, a timestamp
+    /// in both) may differ by that many steps, a near-tie of the timestamp logits (#1570). The CPU stays exact.
+    /// </summary>
+    private static void AssertSegmentTokens(int[] expected, IReadOnlyList<int> actual, int timestampBegin, int closingSteps, string what)
+    {
+        if (closingSteps > 0 && expected.Length > 0 && expected.Length == actual.Count && expected[^1] >= timestampBegin && actual[^1] >= timestampBegin
+            && expected[^1] != actual[^1])
+        {
+            Assert.Equal(expected[..^1], actual.Take(actual.Count - 1));
+            int steps = Math.Abs(actual[^1] - expected[^1]);
+            TestContext.Current.TestOutputHelper?.WriteLine($"{what}: closing timestamp {actual[^1]} instead of {expected[^1]} ({steps} steps)");
+            Assert.True(steps <= closingSteps, $"{what}: closing timestamp {actual[^1]} instead of {expected[^1]}, {steps} steps apart (at most {closingSteps})");
+            return;
+        }
+
+        Assert.Equal(expected, actual);
+    }
+
+    /// <summary>The id of the first timestamp token (<c>&lt;|0.00|&gt;</c>) in the checkpoint's tokenizer.</summary>
+    private static int TimestampBegin(string name)
+    {
+        using var tokenizer = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(SpeechEnvironment.HuggingFace(name), "tokenizer.json")));
+        return tokenizer.RootElement.GetProperty("added_tokens").EnumerateArray().First(t => t.GetProperty("content").GetString() == "<|0.00|>").GetProperty("id").GetInt32();
     }
 
     private static AudioBuffer Clip(string name)

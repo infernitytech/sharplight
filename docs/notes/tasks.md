@@ -3,6 +3,15 @@
 Agent notes moved from CLAUDE.md (#1065). Vision task models, time-series models, 3D generation, retrieval (ColBERT, rerankers), DeBERTa, text / token classification, GLiNER. Coverage: docs/model-support.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+- Prepared at load (#1522, docs/benchmarks/1522.md; mechanism in docs/notes/speech.md "Prepared at load"): every built-in vision client implements
+  `ITaskClient.PrepareAsync` with a small grey image (`Vision/VisionWarmUp`). Clients whose graphs take a fixed input size (classifier / image embedder,
+  detectors, depth, semantic, SAM, TrOCR-style recognizers) compile in their constructors and the warm-up only moves the first run (10-15 ms on Metal);
+  the lazily compiling ones gain most: `UniversalSegmenterClient` prepares the semantic graph (hosts create these models as `ISemanticSegmenter`; instance /
+  panoptic requests still compile the query graph), `PaddleOcrRecognizerClient` the recognizer at its configured width plus the orientation classifier (detector graphs per page size and wider
+  line buckets still compile on first use), `LanguageModelTextRecognizerClient` one token over a grey image, `VisualDocumentEmbedderClient` a grey page
+  (fixed image size or 448 x 448) plus a query. `ImageUpscalerClient` is **compile-only** at the default tile window (192 + 2 x 16, rounded): running one
+  window costs as much as the compile saves. A client that compiles a new graph per request shape must make its warm-up reach the default shape, or
+  Vision `WarmUpTests.FirstRequestCompilesNothing` (Embeddings `WarmUpTests` for the visual embedder) fails.
 - Vision task models (#20, docs/model-support.md section 14): references from `tools/vision-reference.py <dir> <image>` (68a2a82ba96a: venv `~/venvs/internvl`,
   transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself
   moves 3-8 % under 8-bit-sized noise) are compared on an image already at the processor size, since the host resize rounds to 8 bits per pass.

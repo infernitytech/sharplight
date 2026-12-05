@@ -11,7 +11,7 @@ namespace Sharplight.Vision;
 /// the host as transformers' Mask2Former image processor does: the mask logits are resampled to the model input size (bilinear, half-pixel), instance masks then to
 /// the image size by nearest neighbour, panoptic probabilities bilinearly. Each graph compiles on its first request. OneFormer (#970): the graph's <c>task</c> input
 /// gets the token ids of the request's task (component config <c>taskInputs</c>; the semantic graph has the semantic task built in), and the post-processing
-/// follows OneFormer's processor (component config <c>postProcessing</c> <c>oneformer</c>).
+/// follows OneFormer's processor (component config <c>postProcessing</c> <c>oneformer</c>). <see cref="PrepareAsync"/> prepares the semantic graph only.
 /// </summary>
 internal sealed class UniversalSegmenterClient : IUniversalSegmenter
 {
@@ -92,6 +92,17 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
             int height = settings.ResizeToInput ? image.Height : outputs.InputSize;
             return Mask2FormerPostProcessing.Panoptic(outputs, width, height, settings, ClassNames, _model.BufferPool);
         }, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Prepares the semantic path (#1522): creates the <see cref="SemanticSegmenterClient"/> and runs one small grey image through it — hosts create these
+    /// models for their kind's interface, <see cref="ISemanticSegmenter"/>. The query graph of instance and panoptic requests still compiles on the first such
+    /// request: preparing both would hold the backbone twice for clients that only ever use one.
+    /// </remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        using var result = await SegmentAsync(VisionWarmUp.Image(), new SemanticSegmentationOptions { ResizeToInput = false }, cancellationToken).ConfigureAwait(false);
     }
 
     public void Dispose()

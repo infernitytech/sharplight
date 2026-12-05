@@ -334,43 +334,15 @@ internal sealed partial class DecoderGgufMapping : IGgufArchitectureMapping, IGg
         int headCount = g.Int("attention.head_count");
         if (w.Name.EndsWith("attention.q.weight", StringComparison.Ordinal) || w.Name.EndsWith("attention.q.bias", StringComparison.Ordinal))
         {
-            return UnpermuteRows(w, headCount);
+            return RopePermutation.ToRotateHalf(w, headCount);
         }
 
         if (w.Name.EndsWith("attention.k.weight", StringComparison.Ordinal) || w.Name.EndsWith("attention.k.bias", StringComparison.Ordinal))
         {
-            return UnpermuteRows(w, g.Int("attention.head_count_kv", headCount));
+            return RopePermutation.ToRotateHalf(w, g.Int("attention.head_count_kv", headCount));
         }
 
         return w;
-    }
-
-    /// <summary>
-    /// Inverts llama.cpp's convert-time permutation (per head: rows [a₀ b₀ a₁ b₁ …] back to [a₀ a₁ … b₀ b₁ …]).
-    /// Rows are independent, so this is a byte-level row reorder for every weight type including quantized ones.
-    /// </summary>
-    internal static WeightInfo UnpermuteRows(WeightInfo w, int headCount)
-    {
-        long rows = w.Shape[0].Fixed;
-        int headRows = checked((int)(rows / headCount));
-        int half = headRows / 2;
-        return WeightInfo.Derived(w.Name, w.Type, w.Shape, () =>
-        {
-            using var pooled = w.ReadPooled();
-            ReadOnlySpan<byte> src = pooled.Span;
-            int rowBytes = checked((int)(src.Length / rows));
-            var dst = new byte[src.Length];
-            for (int h = 0; h < headCount; h++)
-            {
-                for (int r = 0; r < headRows; r++)
-                {
-                    int from = h * headRows + (r < half ? 2 * r : 2 * (r - half) + 1);
-                    src.Slice(from * rowBytes, rowBytes).CopyTo(dst.AsSpan((h * headRows + r) * rowBytes, rowBytes));
-                }
-            }
-
-            return dst;
-        });
     }
 
     /// <summary>The rotary dimension the metadata implies (RoPE dimension count, else head size).</summary>

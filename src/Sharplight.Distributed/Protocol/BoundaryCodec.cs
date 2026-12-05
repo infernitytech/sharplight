@@ -63,7 +63,7 @@ internal static class BoundaryCodec
                 var bits = MemoryMarshal.Cast<float, uint>(values);
                 for (int i = 0; i < bits.Length; i++)
                 {
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(2 * i)..], ToBFloat16(bits[i]));
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(2 * i)..], BFloat16.FromBits(bits[i]));
                 }
 
                 break;
@@ -100,17 +100,6 @@ internal static class BoundaryCodec
         {
             bits[i] = (uint)BinaryPrimitives.ReadUInt16LittleEndian(source[(2 * i)..]) << 16;
         }
-    }
-
-    /// <summary>The f32 bits rounded to bfloat16, to nearest even; NaN stays a (quiet) NaN.</summary>
-    public static ushort ToBFloat16(uint bits)
-    {
-        if ((bits & 0x7FFF_FFFF) > 0x7F80_0000)
-        {
-            return (ushort)((bits >> 16) | 0x0040);
-        }
-
-        return (ushort)((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16);
     }
 
     private static void SwapHalves(Span<byte> data)

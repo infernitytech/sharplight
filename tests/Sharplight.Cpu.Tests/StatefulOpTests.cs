@@ -65,7 +65,7 @@ public class StatefulOpTests
             o.CopyTo(exp, t * Hv * Dv);
             for (int i = 0; i < S.Length; i++)
             {
-                S[i] = stateType == DataType.BF16 ? Simd.BFloatToFloat(Simd.FloatToBFloat(S[i])) : (float)(Half)S[i];
+                S[i] = stateType == DataType.BF16 ? BFloat16.Round(S[i]) : (float)(Half)S[i];
             }
         }
 

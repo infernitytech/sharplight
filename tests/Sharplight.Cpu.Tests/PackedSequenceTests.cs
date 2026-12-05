@@ -120,15 +120,27 @@ public class PackedSequenceTests
     /// </summary>
     [Theory]
     [InlineData(4, 4), InlineData(4, 2), InlineData(3, 1)]
-    public void AttentionWithinSpansDisentangled(int Hq, int Hkv)
+    public void AttentionWithinSpansDisentangled(int Hq, int Hkv) => CheckDisentangled(Hq, Hkv, 8, [5, 1, 40, 3, 70], batched: false);
+
+    /// <summary>
+    /// The disentangled bias in the batched form (<c>sequence_rows</c> = <c>sequence_keys</c>, #1569): bias rows [B·R, H, 2W], distances within
+    /// each sequence, the same as packed spans of equal length. Value width 8 runs the tiled row / lane paths, 12 the general path.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 2, 8, 3, 2)]
+    [InlineData(4, 4, 8, 4, 37)]
+    [InlineData(3, 1, 8, 2, 70)]
+    [InlineData(4, 2, 12, 3, 37)]
+    public void BatchedAttentionDisentangled(int Hq, int Hkv, int Dv, int batch, int rows)
+        => CheckDisentangled(Hq, Hkv, Dv, [.. Enumerable.Repeat(rows, batch)], batched: true);
+
+    private static void CheckDisentangled(int Hq, int Hkv, int Dv, int[] lengths, bool batched)
     {
         int D = 16;
-        int Dv = 8;
         int W = 6;
         float scale = 0.25f;
         long[] index = [5, 4, 3, 2, 1, 0, 1, 2, 3];   // distances -4..4
         int R = (index.Length - 1) / 2;
-        int[] lengths = [5, 1, 40, 3, 70];
         var (spans, T) = RowSpans(lengths);
         var q = Kit.Rand(T * Hq * D, 1);
         var k = Kit.Rand(T * Hkv * D, 2);
@@ -139,14 +151,24 @@ public class PackedSequenceTests
         var qi = tg.InF("q", Tm, Hq, D);
         var ki = tg.InF("k", Tm, Hkv, D);
         var vi = tg.InF("v", Tm, Hkv, Dv);
-        var si = tg.In("spans", DataType.I32, Tm, 2);
+        var si = batched ? null : tg.In("spans", DataType.I32, Tm, 2);
         var bi = tg.InF("bias", Tm, Hq, 2 * W);
-        tg.B.Output("o", tg.B.Emit1("Attention", [qi, ki, vi, si, bi], Attributes.From(("scale", scale), ("causal", false), (DisentangledAttention.IndexAttribute, index))));
+        var attributes = Attributes.From(("scale", scale), ("causal", false), (DisentangledAttention.IndexAttribute, index));
+        if (batched)
+        {
+            attributes = attributes.With(BatchedAttention.RowsAttribute, (long)lengths[0]).With(BatchedAttention.KeysAttribute, (long)lengths[0]);
+        }
+
+        tg.B.Output("o", tg.B.Emit1("Attention", si is null ? [qi, ki, vi, bi] : [qi, ki, vi, si, bi], attributes));
         using var m = Kit.Compile(tg.B.Build(), maxTokens: T, ctx: T);
         Kit.Set(m, qi, q);
         Kit.Set(m, ki, k);
         Kit.Set(m, vi, v);
-        Kit.Set(m, si, spans);
+        if (si is not null)
+        {
+            Kit.Set(m, si, spans);
+        }
+
         Kit.Set(m, bi, bias);
         var p = Kit.P(T);
         m.Run(p);

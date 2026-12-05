@@ -312,9 +312,9 @@ internal sealed partial class GraphLowerer
             var dis = inputs[^1];
             // An f32 mask adds up with it in every kernel that takes DIS_BIAS (main, fa, fe), as in the ONNX exports AttentionFusion fuses (#1550).
             if (dis.Type != DataType.F32 || dis.Rank != 3 || dis.Shape[1] != inputs[0].Shape[1] || dis.Shape[2] is not { IsSymbolic: false } w
-                || w.Fixed % 2 != 0 || inputs[0].Shape[0] != inputs[1].Shape[0] || BatchedAttention.SequenceRows(node) > 0)
+                || w.Fixed % 2 != 0 || inputs[0].Shape[0] != inputs[1].Shape[0])
             {
-                return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention without the batched form");
+                return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention");
             }
         }
 
@@ -325,7 +325,7 @@ internal sealed partial class GraphLowerer
 
         if (BatchedAttention.SequenceRows(node) > 0 && !BatchedAttention.IsValid(node))
         {
-            return OpSupport.No("Attention: the batched form needs sequence_keys > 0 and no spans, causal mask, window or position bias");
+            return OpSupport.No("Attention: the batched form needs sequence_keys > 0 and no spans, causal mask, window or ALiBi (a disentangled bias: as many key as query rows per sequence)");
         }
 
         // Distance biases (ALiBi, T5's position bias) and an f32 mask add up in the kernels that serve biased attention (main, fa; the encoder
@@ -357,7 +357,8 @@ internal sealed partial class GraphLowerer
         }
 
         bool scoreBias = node.Attributes.Has("alibi_slopes") || node.Attributes.Has("position_bias") || node.Attributes.Get("window", 0) > 0;
-        if (!spans && !selfAttention && scoreBias)
+        // The batched form measures position_bias distances within each sequence (main, fa), also with as many keys as queries per sequence.
+        if (!spans && !selfAttention && scoreBias && BatchedAttention.SequenceRows(node) == 0)
         {
             return OpSupport.No("Attention: cross-attention takes no position bias or window");
         }

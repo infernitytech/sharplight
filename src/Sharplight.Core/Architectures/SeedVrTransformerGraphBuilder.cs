@@ -57,7 +57,7 @@ internal sealed class SeedVrTransformerGraphBuilder
         _tokens = _frames * _rows * _columns;
         var text = weights(TextEmbedding) ?? throw new InvalidDataException($"SeedVR2: the model has no '{TextEmbedding}'.");
         _textRows = (int)text.Shape[0].Fixed;
-        var frequencies = ReadFloats(weights(P + "rope_frequencies") ?? throw new InvalidDataException("SeedVR2: the model has no 'transformer.rope_frequencies'."));
+        var frequencies = WeightValues.ReadFloats(weights(P + "rope_frequencies") ?? throw new InvalidDataException("SeedVR2: the model has no 'transformer.rope_frequencies'."));
         _plans = new WindowAttentionPlan[2];
         _rotations = new WindowRotation[2];
         for (int layout = 0; layout < 2; layout++)
@@ -289,16 +289,5 @@ internal sealed class SeedVrTransformerGraphBuilder
         var values = new float[count];
         Array.Fill(values, 1f);
         return _b.Constant(name, DataType.F32, new Shape(count), MemoryMarshal.AsBytes(values.AsSpan()).ToArray());
-    }
-
-    private static float[] ReadFloats(WeightInfo weight)
-    {
-        if (weight.Type != DataType.F32)
-        {
-            throw new InvalidDataException($"SeedVR2: '{weight.Name}' must be f32.");
-        }
-
-        using var buffer = weight.ReadPooled();
-        return MemoryMarshal.Cast<byte, float>(buffer.Span).ToArray();
     }
 }

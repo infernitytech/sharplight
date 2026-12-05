@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Sharplight.Audio;
 using Sharplight.Llm;
@@ -6,7 +5,6 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
-using Sharplight.Tensors;
 
 namespace Sharplight.Architectures;
 
@@ -688,23 +686,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
 
         public void TextRow(int token, Span<float> destination)
         {
-            if (_text.Type == DataType.F32)
-            {
-                _text.Source.Read((long)token * Hidden * sizeof(float), MemoryMarshal.AsBytes(destination));
-            }
-            else if (_text.Type == DataType.BF16 || _text.Type == DataType.F16)
-            {
-                var raw = new ushort[Hidden];
-                _text.Source.Read((long)token * Hidden * sizeof(ushort), MemoryMarshal.AsBytes(raw.AsSpan()));
-                for (int i = 0; i < raw.Length; i++)
-                {
-                    destination[i] = _text.Type == DataType.BF16 ? BitConverter.Int32BitsToSingle(raw[i] << 16) : (float)BitConverter.UInt16BitsToHalf(raw[i]);
-                }
-            }
-            else
-            {
-                throw new NotSupportedException($"OmniVoice: text embedding of type {_text.Type} is not supported.");
-            }
+            WeightValues.ReadFloats(_text, (long)token * Hidden, Hidden).CopyTo(destination);
         }
     }
 }
