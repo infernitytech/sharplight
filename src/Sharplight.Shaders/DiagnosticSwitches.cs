@@ -862,6 +862,19 @@ internal static class DiagnosticSwitches
     public static bool NormSplitCopy { get; } = IsNotZero("SHARPLIGHT_NORM_SPLIT_COPY");
 
     /// <summary>
+    /// Let workgroup LayerNorms whose every reader is an f16 tensor-core GEMM write the row-ranged f16 copy those GEMMs read (no
+    /// <c>to_f16_ranged</c> launch; an encoder's q / k / v and up projections, #1708); <c>SHARPLIGHT_LAYERNORM_HALF_COPY=0</c> disables it.
+    /// </summary>
+    public static bool LayerNormHalfCopy { get; } = IsNotZero("SHARPLIGHT_LAYERNORM_HALF_COPY");
+
+    /// <summary>
+    /// Let the hand-written f16 GEMM with an elementwise group in its store (<c>H_EPI1</c>, CUDA) write the row-ranged f16 copy that the
+    /// next f16 tensor-core GEMM reads (an encoder's up projection with GELU feeding the down projection, #1708) and, where every reader takes
+    /// it, leave out its f32 rows; <c>SHARPLIGHT_EPILOGUE_HALF_COPY=0</c> disables it.
+    /// </summary>
+    public static bool EpilogueHalfCopy { get; } = IsNotZero("SHARPLIGHT_EPILOGUE_HALF_COPY");
+
+    /// <summary>
     /// Let the fused row norms (RmsNorm / L2 norm groups) write the split activation rows of a pass-2 value that a split-f16 GEMM reads as x,
     /// next to its f32 rows (no <c>split_rows</c> launch; #1352: Gemma 4's per-layer-embedding gate input);
     /// <c>SHARPLIGHT_ROW_NORM_SPLIT_COPY=0</c> disables it.

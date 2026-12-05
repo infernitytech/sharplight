@@ -54,6 +54,14 @@
 #ifndef MM_EPI
 #define MM_EPI 0
 #endif
+// MM_EPI_F16 (gemm_cm2's unsplit MM_EPI store, #1708): the store also writes the group's output rounded to f16 (f32tof16) into yh16,
+// dense rows of N halves (N even): the f16 copy the next f16 tensor-core GEMM reads (an encoder's down projection after the up
+// projection's bias + GELU) instead of its to_f16_ranged launch. With MM_EPI_F16_RANGE the copy is row-ranged and written unscaled:
+// values from 2^15 on raise the row's flag in yh16_flags (atomic max of their magnitude's bits), and f16_range_fixup (FIXUP_FROM_HALF)
+// completes those rows. MM_EPI_F16 2 (every reader takes the copy): y keeps only the values whose f16 reaches 2^15 (the fixup reads those).
+#ifndef MM_EPI_F16
+#define MM_EPI_F16 0
+#endif
 // Y_SPLIT (gemm_cm2 with GEMM_SPLIT and SPLITK 1, splitk_reduce; #429): the store also writes the stored values (after MM_EPI) as
 // block-split rows (common.slang, SPLIT_BLOCK_ROW_BYTES) into ys, the x of a split-f16 GEMM reading them with X_BLOCKS; 1 = f32 rows
 // too, 2 = the block-split rows only. Needs N % 32 == 0 (gemm_cm2: FRAG_N even, so a subgroup's fragment pair is one block) and,
@@ -163,6 +171,12 @@ struct Params
 #endif
 #if Y_HALF
     uint8_t* yh;   // Y_HALF: the f16 rows of y's columns Y_HALF_C0 .. N - 1
+#endif
+#if MM_EPI_F16
+    uint8_t* yh16;   // MM_EPI_F16: the f16 copy of the group's output (dense rows of N halves)
+#if MM_EPI_F16_RANGE
+    uint* yh16_flags;   // per row: 0, or the bits of the largest magnitude from 2^15 on (f16_range_fixup clears them)
+#endif
 #endif
 #if SPLITK_FUSED || MULTI > 1
     float* yout;      // gemm_cm2 with SPLITK_FUSED (splitk.slang): the reduced output (y holds the partial slices)
@@ -4439,9 +4453,57 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #if MOE || SPLITK != 1
 #error "gemm_cm2's unsplit store epilogue (MM_EPI without GEMM_SPLIT) is the single-matrix form without experts or a K split"
 #endif
+#if MM_EPI_F16 && N % 2 != 0
+#error "gemm_cm2's f16 copy (MM_EPI_F16) needs an even N"
+#endif
     // Unsplit with a store epilogue (#1707; the f16-activation GEMM of f16 / bf16 weights): each subgroup stages its accumulators
     // through its own shared slice, so each lane knows its row and column. A row-ranged copy's (X_RS) scaled rows are undone first,
     // as splitk_reduce does (f16_range_unscale does not run after these launches): the group must see the unscaled products.
+#if MM_EPI_F16
+    // With the f16 copy (#1708) each lane takes two adjacent columns of a row (one f16 word, one 8-byte f32 store).
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j++)
+        {
+            acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 4; e++)
+            {
+                uint w = (lane + e * 32) * 2;
+                uint t = t0 + GEMM_ROW(i) + w / 16;
+                uint n = n0 + wn + j * 16 + w % 16;
+                if (t < p.T && n < N)
+                {
+                    float s0 = gC[sg * 256 + w], s1 = gC[sg * 256 + w + 1];
+#ifdef X_RS
+                    float inverse = f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
+                    s0 *= inverse;
+                    s1 *= inverse;
+#endif
+                    float v0 = MM_STORE(s0, t, n), v1 = MM_STORE(s1, t, n + 1);
+                    uint h0 = f32tof16(v0), h1 = f32tof16(v1);
+                    *(uint*)(p.yh16 + (uint64_t(t) * N + n) * 2) = h0 | (h1 << 16);
+#if MM_EPI_F16_RANGE
+                    float big = max(abs(v0), abs(v1));
+                    if (big >= 32768.0) InterlockedMax(p.yh16_flags[t], asuint(big));
+#endif
+                    float* yr = yb + uint64_t(t) * Y_STRIDE + n;
+#if MM_EPI_F16 == 2
+                    // Only the values whose f16 reaches 2^15 (f16_range_fixup reads those from y).
+                    if ((h0 & 0x7FFFu) >= 0x7800u) yr[0] = v0;
+                    if ((h1 & 0x7FFFu) >= 0x7800u) yr[1] = v1;
+#else
+                    *(float2*)yr = float2(v0, v1);
+#endif
+                }
+            }
+            GroupMemoryBarrierWithWaveSync();
+        }
+    }
+#else
     [ForceUnroll]
     for (int i = 0; i < FRAG_M; i++)
     {
@@ -4468,6 +4530,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             GroupMemoryBarrierWithWaveSync();
         }
     }
+#endif
     return;
 #endif
 #if SPLITK_FUSED
