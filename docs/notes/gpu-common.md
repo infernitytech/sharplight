@@ -349,10 +349,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   key over the split-K rows (decode rows from the prompt's end; a short prompt's rows from 0) to `EngineSequence.Content`, so block hashes
   and slot reuse (`SameContentUntil`) keep flash and split-K rows apart (a short prompt never reuses a long one's rows, the next chat turn
   reuses the earlier prompt but not its answer). Split-K decoding is run-length invariant (`ShortPrompt_DoesNotDependOnItsRuns`), so short
-  prompts may be cut anywhere. Replays of preempted contexts are not covered (their decode rows come back as prompt rows).
+  prompts may be cut anywhere. Replays of preempted contexts (#1530, `ReplayRunChunk`): the prompt part of a long prompt replays in
+  whole runs that end at the prompt's end (never across it), the decoded rows (and a short prompt's) in runs of at most 15 rows (split-K);
+  a replay attaches cached blocks only up to a whole run before the prompt's end
+  (`ReplayBlockLimit`). Bit-identical logprobs after 16 preemptions: `Generation_DoesNotDependOnPreemption` (were 7e-4 .. 0.3 apart).
   Check with `ServingBatchInvarianceTests` (Families, CUDA; exact, Qwen3-8B-FP4 with bf16 and Q8_0 heads, Qwen3.5-0.8B bf16, Qwen3-8B-FP8
-  up to 40 sequences = 2,040-row prompt steps; engine chunking / cache hits: `Generation_DoesNotDependOnChunkingOrCacheHits` and
-  `ShortPrompt_DoesNotDependOnItsRuns`, also Qwen3-8B-FP8, Qwen2.5-0.5B / Llama-3.1-8B bf16), `BatchInvariantPromptRunTests` (Serving) and `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
+  up to 40 sequences = 2,040-row prompt steps; engine chunking / cache hits: `Generation_DoesNotDependOnChunkingOrCacheHits`,
+  `Generation_DoesNotDependOnPreemption` and `ShortPrompt_DoesNotDependOnItsRuns`, also Qwen3-8B-FP8, Qwen2.5-0.5B / Llama-3.1-8B bf16), `BatchInvariantPromptRunTests` (Serving) and `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
