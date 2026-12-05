@@ -122,9 +122,11 @@ public class LatencyBoundStepTests
             var prompted = e.Submit(Req(prompt, LongContext), cts.Token);
             Assert.True(await T.WaitUntil(() => d.Steps.Count > start + 20));
             var rows = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).Select(s => s.Sum(x => x.Rows)).ToList();
-            // 2 decode rows + half the waiting prompt rows per step.
-            Assert.Equal(2 + (length + 1) / 2, rows[0]);
-            Assert.Equal(2 + (length - (length + 1) / 2 + 1) / 2, rows[1]);
+            // 2 decode rows + half the waiting prompt rows per step, rounded up to whole 32-row tiles.
+            static int Tiles(int r) => (r + 31) / 32 * 32;
+            int first = Tiles(2 + (length + 1) / 2);
+            Assert.Equal(first, rows[0]);
+            Assert.Equal(Tiles(2 + (length - (first - 2) + 1) / 2), rows[1]);
 
             cts.Cancel();
             await Task.WhenAll(running.Append(prompted).Select(h => h.CompleteAsync()));
