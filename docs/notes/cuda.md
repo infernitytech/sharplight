@@ -237,7 +237,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   behind the MMAs, a per-warp scale table (two steps in flight) and register prefetch of the next K32 block's fragments all measured slower.
   Q6_K runs it too (#378 §196, 98304 B: 2-byte-aligned blocks, so the copies take the 16-byte chunks around ql / qh / scales and readers
   add the block's offset m = (row address + 2 sb) & 15; ql with the activations in 2 stages, qh + scales + d in two superblock slots;
-  10-15 % fewer cycles); Q8_0R stays staged but its scales arrive by cp.async two steps ahead (no WRegs). `bench_mmq.cu -DMQN_FMT=8`
+  10-15 % fewer cycles); Q8_0R stays staged but its scales arrive by cp.async two steps ahead (no WRegs). Q8_0 repacks to Q8_0R from
+  K % 64 == 0 (#1449; was 128): rows of 17 K / 16 bytes are then only 4-byte aligned (8 at K % 256 == 128), every Q8_0R kernel reads them
+  through `Q8R_ALIGN` / `LOAD_U*_ALIGNED` (CUDA faults on a misaligned vector load), and `gemm_mmq_native` copies them in 4 / 8-byte
+  cp.async parts (`MQN_Q8A`) with a 64-value last K step (`MQN_KTAIL`: copies stop at the row ends, the MMAs take 2 of 4 blocks). On Ada
+  Q8_0R runs it from 33 rows (the generated `mmq.slang` before, 33-64): gpt-oss-20b's q8_0 LM head [2880 → 201088] at 64 rows 1.66 ms
+  (`gemm_cm2`, stored blocks) → 0.97 ms, Qwen3-8B Q8_0 decode at 33-64 rows -4..-8 % (benchmarks/1449.md). `bench_mmq.cu -DMQN_FMT=8`
   writes Q8_0R weights; `bench/results/s378/harness.sh` takes `CCBIN` and `@<kernel file>` variants (A/B against main's kernel copy).
   On fedora-ws nvcc 13.3 needs `-ccbin g++-15` (the default gcc 16 is too new). q / k / v groups of one format run as one launch
   (`MQN_MULTI`, `EmitNativeMmqMultiGemm`, #353 §192); each member splits K by `NativeMmqSplitOf` whether or not that form runs (the

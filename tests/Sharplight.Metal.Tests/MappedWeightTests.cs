@@ -250,7 +250,7 @@ public sealed unsafe class MappedWeightTests
         var metal = new MetalProvider();
         Assert.SkipUnless(metal.CheckAvailability().IsAvailable, "No usable Metal device.");
 
-        // A file like a Q8_0 GGUF: f32 weights read in place around a Q8_0 matrix the lowering repacks (Q8_0Split, K % 128 == 0).
+        // A file like a Q8_0 GGUF: f32 weights read in place around a Q8_0 matrix the lowering repacks (Q8_0Split, K % 64 == 0).
         const int K = 1024;
         byte[] dense0 = Rnd.WeightBytes(DataType.F32, (long)K * K, 1, 0.05f);
         byte[] quant = Rnd.WeightBytes(DataType.Q8_0, (long)K * K, 2, 0.05f);
