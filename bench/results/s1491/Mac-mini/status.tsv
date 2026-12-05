@@ -1,0 +1,121 @@
+model	precision	engine	batch	status	images_per_s	median_ms	p90_ms	note
+dinov2-l14	fp16	ort-coreml	1	ok	62.1	16.1039	16.1596	
+dinov2-l14	fp16	ort-coreml	8	ok	44.02	181.7193	183.581	
+dinov2-l14	fp16	ort-coreml	32	ok	2.23	14379.7547	16312.6793	
+dinov2-l14	fp16	ort-cpu-arm64	1	ok	4.6	217.4602	225.8167	
+dinov2-l14	fp16	ort-cpu-arm64	8	ok	5.24	1525.8292	1679.6956	
+dinov2-l14	fp16	ort-cpu-arm64	32	ok	4.41	7258.1298	13629.0659	
+dinov2-l14	fp16	sharplight-cpu-arm64	1	ok	2.69	371.468	382.193	
+dinov2-l14	fp16	sharplight-cpu-arm64	8	ok	3.08	2599.556	2645.227	
+dinov2-l14	fp16	sharplight-cpu-arm64	32	ok	3.0	10665.049	14078.784	
+dinov2-l14	fp16	sharplight-metal	1	ok	28.04	35.659	35.733	
+dinov2-l14	fp16	sharplight-metal	8	ok	34.38	232.662	232.827	
+dinov2-l14	fp16	sharplight-metal	32	ok	36.42	878.688	879.264	
+dinov2-l14	fp16	tensorrt-mac	1	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	fp16	tensorrt-mac	8	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	fp16	tensorrt-mac	32	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	fp32	ort-coreml	1	fail				RuntimeException: [ONNXRuntimeError] : 6 : RUNTIME_EXCEPTION : Encountered unknown exception in Run()
+dinov2-l14	fp32	ort-coreml	8	ok	24.79	322.7743	325.3095	
+dinov2-l14	fp32	ort-coreml	32	ok	24.75	1292.8201	1293.6181	
+dinov2-l14	fp32	ort-cpu-arm64	1	ok	6.14	162.9377	164.6537	
+dinov2-l14	fp32	ort-cpu-arm64	8	ok	6.61	1209.9131	1215.9139	
+dinov2-l14	fp32	ort-cpu-arm64	32	ok	5.98	5350.8696	5455.0265	
+dinov2-l14	fp32	sharplight-cpu-arm64	1	ok	3.48	287.589	321.396	
+dinov2-l14	fp32	sharplight-cpu-arm64	8	ok	3.54	2256.854	2270.28	
+dinov2-l14	fp32	sharplight-cpu-arm64	32	ok	3.55	9002.24	9045.688	
+dinov2-l14	fp32	sharplight-metal	1	ok	17.94	55.745	55.793	
+dinov2-l14	fp32	sharplight-metal	8	ok	23.44	341.271	341.373	
+dinov2-l14	fp32	sharplight-metal	32	ok	24.8	1290.07	1290.416	
+dinov2-l14	fp32	tensorrt-mac	1	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	fp32	tensorrt-mac	8	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	fp32	tensorrt-mac	32	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	int8-dyn	ort-coreml	1	ok	4.6	217.3352	223.7355	
+dinov2-l14	int8-dyn	ort-coreml	8	ok	5.59	1430.8954	1514.974	
+dinov2-l14	int8-dyn	ort-coreml	32	n/a				does not fit: killed by macOS under memory pressure (16 GB unified memory, SIGKILL)
+dinov2-l14	int8-dyn	ort-cpu-arm64	1	ok	7.91	126.4871	130.0628	
+dinov2-l14	int8-dyn	ort-cpu-arm64	8	ok	8.95	894.0766	930.8015	
+dinov2-l14	int8-dyn	ort-cpu-arm64	32	ok	8.72	3667.7579	3695.3056	
+dinov2-l14	int8-dyn	sharplight-cpu-arm64	1	ok	2.32	431.727	456.063	
+dinov2-l14	int8-dyn	sharplight-cpu-arm64	8	ok	3.27	2444.049	2452.846	
+dinov2-l14	int8-dyn	sharplight-cpu-arm64	32	ok	2.93	10918.105	10947.166	
+dinov2-l14	int8-dyn	sharplight-metal	1	ok	13.47	74.225	74.336	
+dinov2-l14	int8-dyn	sharplight-metal	8	ok	13.94	573.883	575.657	
+dinov2-l14	int8-dyn	sharplight-metal	32	ok	13.34	2397.965	2402.514	
+dinov2-l14	int8-dyn	tensorrt-mac	1	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	int8-dyn	tensorrt-mac	8	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	int8-dyn	tensorrt-mac	32	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	int8-qdq	ort-coreml	1	ok	2.22	450.2025	454.1273	
+dinov2-l14	int8-qdq	ort-coreml	8	ok	5.63	1420.726	1582.3538	
+dinov2-l14	int8-qdq	ort-coreml	32	n/a				does not fit: killed by macOS under memory pressure (16 GB unified memory, SIGKILL)
+dinov2-l14	int8-qdq	ort-cpu-arm64	1	ok	5.15	194.1197	201.0939	
+dinov2-l14	int8-qdq	ort-cpu-arm64	8	ok	5.84	1370.575	1387.6883	
+dinov2-l14	int8-qdq	ort-cpu-arm64	32	ok	6.47	4948.3998	5118.3442	
+dinov2-l14	int8-qdq	sharplight-cpu-arm64	1	ok	3.31	301.976	425.709	
+dinov2-l14	int8-qdq	sharplight-cpu-arm64	8	ok	3.46	2314.215	2496.722	
+dinov2-l14	int8-qdq	sharplight-cpu-arm64	32	ok	3.06	10450.877	11245.629	
+dinov2-l14	int8-qdq	sharplight-metal	1	ok	17.62	56.753	57.028	
+dinov2-l14	int8-qdq	sharplight-metal	8	ok	22.47	356.035	356.722	
+dinov2-l14	int8-qdq	sharplight-metal	32	ok	23.1	1385.539	1386.786	
+dinov2-l14	int8-qdq	tensorrt-mac	1	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	int8-qdq	tensorrt-mac	8	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+dinov2-l14	int8-qdq	tensorrt-mac	32	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	fp16	ort-coreml	1	ok	110.92	9.0158	9.3713	
+vit-b16	fp16	ort-coreml	8	ok	362.1	22.0935	22.1616	
+vit-b16	fp16	ort-coreml	32	ok	333.36	95.9915	96.6873	
+vit-b16	fp16	ort-cpu-arm64	1	ok	26.38	37.908	39.2551	
+vit-b16	fp16	ort-cpu-arm64	8	ok	26.54	301.482	305.0299	
+vit-b16	fp16	ort-cpu-arm64	32	ok	26.28	1217.6873	1222.9667	
+vit-b16	fp16	sharplight-cpu-arm64	1	ok	13.54	73.877	79.13	
+vit-b16	fp16	sharplight-cpu-arm64	8	ok	15.18	527.044	531.954	
+vit-b16	fp16	sharplight-cpu-arm64	32	ok	14.58	2194.597	2208.593	
+vit-b16	fp16	sharplight-metal	1	ok	191.72	5.216	5.235	
+vit-b16	fp16	sharplight-metal	8	ok	245.54	32.581	32.771	
+vit-b16	fp16	sharplight-metal	32	ok	244.06	131.116	131.36	
+vit-b16	fp16	tensorrt-mac	1	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	fp16	tensorrt-mac	8	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	fp16	tensorrt-mac	32	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	fp32	ort-coreml	1	ok	96.16	10.3993	10.4595	
+vit-b16	fp32	ort-coreml	8	ok	99.28	80.5777	80.7252	
+vit-b16	fp32	ort-coreml	32	ok	99.35	322.0942	322.5065	
+vit-b16	fp32	ort-cpu-arm64	1	ok	33.78	29.6004	30.6832	
+vit-b16	fp32	ort-cpu-arm64	8	ok	36.09	221.6376	224.6965	
+vit-b16	fp32	ort-cpu-arm64	32	ok	34.63	924.0843	933.0108	
+vit-b16	fp32	sharplight-cpu-arm64	1	ok	16.3	61.34	68.378	
+vit-b16	fp32	sharplight-cpu-arm64	8	ok	16.49	485.104	508.139	
+vit-b16	fp32	sharplight-cpu-arm64	32	ok	16.51	1938.328	1970.8	
+vit-b16	fp32	sharplight-metal	1	ok	74.23	13.471	13.52	
+vit-b16	fp32	sharplight-metal	8	ok	91.02	87.896	88.037	
+vit-b16	fp32	sharplight-metal	32	ok	105.21	304.168	304.346	
+vit-b16	fp32	tensorrt-mac	1	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	fp32	tensorrt-mac	8	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	fp32	tensorrt-mac	32	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	int8-dyn	ort-coreml	1	ok	18.0	55.5662	55.9886	
+vit-b16	int8-dyn	ort-coreml	8	ok	23.41	341.715	346.4731	
+vit-b16	int8-dyn	ort-coreml	32	ok	24.6	1300.5851	1321.7873	
+vit-b16	int8-dyn	ort-cpu-arm64	1	ok	29.84	33.5103	36.0903	
+vit-b16	int8-dyn	ort-cpu-arm64	8	ok	28.89	276.909	279.3548	
+vit-b16	int8-dyn	ort-cpu-arm64	32	ok	29.81	1073.3133	1077.0678	
+vit-b16	int8-dyn	sharplight-cpu-arm64	1	ok	14.19	70.476	76.256	
+vit-b16	int8-dyn	sharplight-cpu-arm64	8	ok	14.99	533.542	538.567	
+vit-b16	int8-dyn	sharplight-cpu-arm64	32	ok	14.74	2171.303	2198.321	
+vit-b16	int8-dyn	sharplight-metal	1	ok	53.03	18.859	18.927	
+vit-b16	int8-dyn	sharplight-metal	8	ok	54.0	148.151	149.479	
+vit-b16	int8-dyn	sharplight-metal	32	ok	52.95	604.291	605.32	
+vit-b16	int8-dyn	tensorrt-mac	1	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	int8-dyn	tensorrt-mac	8	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	int8-dyn	tensorrt-mac	32	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	int8-qdq	ort-coreml	1	ok	7.8	128.1995	130.1504	
+vit-b16	int8-qdq	ort-coreml	8	ok	19.92	401.6142	404.9408	
+vit-b16	int8-qdq	ort-coreml	32	ok	34.49	927.8723	1001.777	
+vit-b16	int8-qdq	ort-cpu-arm64	1	ok	29.92	33.4199	35.697	
+vit-b16	int8-qdq	ort-cpu-arm64	8	ok	28.98	276.0106	277.6366	
+vit-b16	int8-qdq	ort-cpu-arm64	32	ok	29.3	1092.32	1097.3128	
+vit-b16	int8-qdq	sharplight-cpu-arm64	1	ok	14.68	68.13	72.877	
+vit-b16	int8-qdq	sharplight-cpu-arm64	8	ok	15.82	505.708	515.47	
+vit-b16	int8-qdq	sharplight-cpu-arm64	32	ok	15.47	2068.738	2074.99	
+vit-b16	int8-qdq	sharplight-metal	1	ok	73.25	13.651	13.704	
+vit-b16	int8-qdq	sharplight-metal	8	ok	89.22	89.666	89.804	
+vit-b16	int8-qdq	sharplight-metal	32	ok	98.38	325.261	325.52	
+vit-b16	int8-qdq	tensorrt-mac	1	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	int8-qdq	tensorrt-mac	8	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)
+vit-b16	int8-qdq	tensorrt-mac	32	n/a				TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)

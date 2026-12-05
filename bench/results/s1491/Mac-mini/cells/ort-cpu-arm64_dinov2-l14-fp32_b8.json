@@ -1,0 +1,31 @@
+{
+ "engine": "ort-cpu-arm64",
+ "model": "dinov2-l14",
+ "precision": "fp32",
+ "batch": 8,
+ "ortVersion": "1.32.0",
+ "stage": "ok",
+ "providers": [
+  "CPUExecutionProvider"
+ ],
+ "loadS": 1.47,
+ "cosMin": 1.0,
+ "top1": null,
+ "gateOk": true,
+ "gateNote": "",
+ "warmupRuns": 3,
+ "runs": 25,
+ "medMs": 1209.9131,
+ "p90Ms": 1215.9139,
+ "minMs": 1183.7498,
+ "imagesPerS": 6.61,
+ "foreignSm": 0,
+ "gpuUtil": 0.0,
+ "loadBefore": 3.7,
+ "loadAfter": 4.7,
+ "cell": "ort-cpu-arm64_dinov2-l14-fp32_b8",
+ "attempt": 1,
+ "wallS": 35.3,
+ "quietNote": "",
+ "status": "ok"
+}

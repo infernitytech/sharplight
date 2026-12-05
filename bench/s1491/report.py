@@ -37,8 +37,8 @@ SERIES = {
     "ort-cpu": ("ort", "ORT CPU EP", "cpu", "cpu"),
     "sharplight-metal": ("sharplight", "Sharplight Metal", "metal", "mac-gpu"),
     "ort-coreml": ("ort", "ORT CoreML EP", "metal", "mac-gpu"),
-    "sharplight-cpu-arm64": ("sharplight", "Sharplight CPU", "cpu", "mac-cpu"),
-    "ort-cpu-arm64": ("ort", "ORT CPU EP", "cpu", "mac-cpu"),
+    "sharplight-cpu-arm64": ("sharplight", "Sharplight CPU (M6)", "cpu", "mac-cpu"),
+    "ort-cpu-arm64": ("ort", "ORT CPU EP (M6)", "cpu", "mac-cpu"),
 }
 # engines written as n/a rows only (matrix.py): label of their table row
 NA_ROWS = {"ort-vulkan": "ORT Vulkan", "tensorrt-mac": "TensorRT (Mac)"}

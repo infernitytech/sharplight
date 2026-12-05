@@ -12,7 +12,8 @@ for the LayerNorm overflow trt_cell.py avoids with precision constraints), the i
 quantization); an engine for exactly this batch (profile min = opt = max), no engine cache, so `buildS` (session creation + first
 run) is the engine build; nodes TensorRT cannot take run on the CUDA EP.
 CPU EP: intra-op threads = physical cores (--threads; 16 on the 9950X). ORT's default (0) was 1.8x slower on this host
-(ViT-B/16 fp32 batch 8: 320 vs 175 ms; 32 threads 251 ms), so pass 1 / 2's ORT CPU cells were re-run with it."""
+(ViT-B/16 fp32 batch 8: 320 vs 175 ms; 32 threads 251 ms), so pass 1 / 2's ORT CPU cells were re-run with it. On macOS it is the
+other way round (#1493): 12 threads on the M6 were 2.2x slower than ORT's default, which the Mac rows use."""
 import argparse
 import os
 import sys
@@ -55,7 +56,10 @@ def main():
     ap.add_argument("--budget-s", type=float, default=120)
     ap.add_argument("--min-runs", type=int, default=30)
     ap.add_argument("--warmup-s", type=float, default=2)
-    ap.add_argument("--threads", type=int, default=physical_cores(), help="CPU EP intra-op threads (default: physical cores)")
+    # macOS (#1493): ORT's own default (0) - on the M6 (2 + 4 + 6 cores of three performance levels) 12 threads ran ViT-B/16 fp32
+    # batch 8 in 522-531 ms against 237-250 ms with the default
+    ap.add_argument("--threads", type=int, default=0 if sys.platform == "darwin" else physical_cores(),
+                    help="CPU EP intra-op threads (default: physical cores; macOS: 0 = ORT's default)")
     ap.add_argument("--out", help="write the output tensor (f32) here")
     ap.add_argument("--coreml-units", default="ALL", choices=["ALL", "CPUAndGPU", "CPUAndNeuralEngine", "CPUOnly"],
                     help="CoreML EP MLComputeUnits (ALL in the matrix; CPUAndGPU shows what the Neural Engine adds)")
@@ -82,7 +86,7 @@ def run(a, res):
     x = common.load_input(a.model, a.batch, r["size"])
     so = ort.SessionOptions()
     so.log_severity_level = 3
-    if a.provider == "cpu":
+    if a.provider == "cpu" and a.threads:
         so.intra_op_num_threads = a.threads
         res["threads"] = a.threads
     shape = f"pixel_values:{a.batch}x3x{r['size']}x{r['size']}"
