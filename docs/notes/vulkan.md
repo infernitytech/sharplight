@@ -7,6 +7,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   too, less (#1316, docs/benchmarks/1316.md: P2 at once, SM boost 2,550 → ~2,800 MHz only after a few hundred ms of load, ~9 % on a 6 ms prefill). `--bench` warms up
   both for 1 s (`SHARPLIGHT_BENCH_WARMUP_MS`); other tools need enough warm-up. `SHARPLIGHT_BENCH_STEPS=1` prints the GPU time of every decode step
   and the wall / GPU ms of every timed prefill repeat in run order.
+  Per-kernel tables taken while the GPU idles between short graph runs are not comparable across shapes: #1651's "bmm cliff past 31 K
+  steps" (58 → 121 µs at K 482 → 498) did not reproduce at P0 (#1687, docs/benchmarks/1687.md: a smooth 32 → 33 µs). Before blaming
+  loop unrolling, check `SHARPLIGHT_VK_PIPELINE_STATS=1` (the bmm's binary is 3,584 bytes / 38 registers for every K).
 
 - Device code on NVIDIA (#1324, docs/load-times.md): the proprietary driver's VK_KHR_pipeline_binary binaries depend on the capturing
   process's shader disk cache (`~/.cache/nvidia/GLCache`): once it is large the driver adds a 2 MiB `_NVDICT_` dictionary binary to every
