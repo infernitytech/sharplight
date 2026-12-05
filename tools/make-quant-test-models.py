@@ -7,7 +7,10 @@ tests/Sharplight.Families.Tests/Fixtures/quant_next_token.json, is what Quantize
 
 usage: make-quant-test-models.py <llama.cpp runtime dir (CPU build)> <source model .gguf> <output dir> <fixture .json> [calibration text file]
 
-The IQ1/IQ2 formats need an importance matrix; it is computed from the calibration text (default: the repository's docs).
+The IQ1/IQ2 formats need an importance matrix; it is computed from the calibration text (llama-imatrix --chunks 20 -c 256 into
+<output dir>/imatrix.gguf). There is no default: pass the file. The IQ1 pair is chaotic: a different calibration text gives a different
+next-token distribution, so the fixture's IQ1_S / IQ1_M entries only hold for the files made from the pinned calibration (#1539:
+artifact models/quant-test-iq1-issue-1539.tar.gz has the files, imatrix and calibration-iq1.txt = docs/*.md at 32ff7c0a3).
 """
 import json
 import math
