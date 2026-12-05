@@ -27,6 +27,9 @@
 #define WaveActiveAnyTrue(c) WaveMaskAnyTrue(WaveGetConvergedMask(), c)
 #define WaveIsFirstLane() WaveMaskIsFirstLane(WaveGetConvergedMask())
 #define WavePrefixSum(v) WaveMaskPrefixSum(WaveGetConvergedMask(), v)
+// A warp has 32 lanes on every CUDA GPU. Slang emits warpSize, which NVVM does not fold: `256 / lanes` and `tid / lanes` of the
+// workgroup reductions became integer divisions and their loops over the per-warp partials runtime-bounded ones (#1711).
+#define WaveGetLaneCount() 32u
 
 // exp as the hardware approximation (__expf: ex2.approx after a scale), the precision SPIR-V's Exp has on NVIDIA's Vulkan driver
 // (GLSL.std.450 allows 3 + 2|x| ULP); Slang's CUDA output otherwise calls the correctly rounded expf (the prefill attention fe:
@@ -40,6 +43,56 @@ float3 cu_fast_exp(float3 x) { return float3(cu_fast_exp(x.x), cu_fast_exp(x.y),
 float4 cu_fast_exp(float4 x) { return float4(cu_fast_exp(x.x), cu_fast_exp(x.y), cu_fast_exp(x.z), cu_fast_exp(x.w)); }
 half cu_fast_exp(half x) { return half(cu_fast_exp(float(x))); }
 #define exp(x) cu_fast_exp(x)
+#endif
+
+// Float sums / maxima over a subgroup for the workgroup reductions of the row kernels (rows.slang, RowNormKernelSource), and the
+// subgroup's first lane. CUDA: Slang's _waveSum / _waveMax take the lane count of the active mask at run time and loop over the
+// shuffle offsets; with every lane active (the row kernels reduce in uniform control flow) the shuffles here are unrolled, in the
+// same order (xor 16, 8, 4, 2, 1), so the results are bit-identical. Other masks take Slang's path (#1711).
+#if SL_TARGET_CUDA
+#define SL_WAVE_PRELUDE R"(
+#ifndef SL_WAVE_PRELUDE_H
+#define SL_WAVE_PRELUDE_H
+__device__ __forceinline__ float sl_wave_sum_f(float v)
+{
+    const unsigned m = __activemask();
+    if (m != 0xffffffffu) return _waveSum(m, v);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+    return v;
+}
+__device__ __forceinline__ float sl_wave_max_f(float v)
+{
+    const unsigned m = __activemask();
+    if (m != 0xffffffffu) return _waveMax(m, v);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, o));
+    return v;
+}
+__device__ __forceinline__ bool sl_wave_first()
+{
+    unsigned l;
+    asm("mov.u32 %0, %%laneid;" : "=r"(l));
+    return (int)l == __ffs(__activemask()) - 1;
+}
+#endif
+)"
+float wave_sum_f(float v)
+{
+    __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_sum_f($0)"; }
+}
+float wave_max_f(float v)
+{
+    __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_max_f($0)"; }
+}
+bool wave_first_lane()
+{
+    __target_switch { case cuda: __requirePrelude(SL_WAVE_PRELUDE); __intrinsic_asm "sl_wave_first()"; }
+}
+#else
+float wave_sum_f(float v) { return WaveActiveSum(v); }
+float wave_max_f(float v) { return WaveActiveMax(v); }
+bool wave_first_lane() { return WaveIsFirstLane(); }
 #endif
 
 // Runtime scalar slot of the KV offset (n_past) in the `rt` buffer (uint array).
