@@ -310,10 +310,11 @@ internal sealed partial class GraphLowerer
         if (DisentangledAttention.Index(node) is not null)
         {
             var dis = inputs[^1];
-            if (mask || dis.Type != DataType.F32 || dis.Rank != 3 || dis.Shape[1] != inputs[0].Shape[1] || dis.Shape[2] is not { IsSymbolic: false } w
+            // An f32 mask adds up with it in every kernel that takes DIS_BIAS (main, fa, fe), as in the ONNX exports AttentionFusion fuses (#1550).
+            if (dis.Type != DataType.F32 || dis.Rank != 3 || dis.Shape[1] != inputs[0].Shape[1] || dis.Shape[2] is not { IsSymbolic: false } w
                 || w.Fixed % 2 != 0 || inputs[0].Shape[0] != inputs[1].Shape[0] || BatchedAttention.SequenceRows(node) > 0)
             {
-                return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention without a mask or the batched form");
+                return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention without the batched form");
             }
         }
 

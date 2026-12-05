@@ -19,7 +19,13 @@ namespace Sharplight.Graph.Optimization;
 /// <item>a masked_fill <c>Where(cond, fill, scores)</c> with a fill of at most −10⁴ (−inf, finfo.min), read as the additive mask
 /// <c>Where(cond, fill, 0)</c>;</item>
 /// <item>at batch 1, a constant causal mask (0 on and below the diagonal, removed above it; what a Range / Less / Where mask folds to)
-/// becomes the op's <c>causal</c> form without a mask operand.</item>
+/// becomes the op's <c>causal</c> form without a mask operand;</item>
+/// <item>at batch 1, a constant per-head bias [1, H, S, S] that depends only on the key − query distance (T5's relative position bias,
+/// which the exporter folds to a tensor; also summed with a mask) becomes the op's <c>position_bias</c> / <c>position_bias_range</c>
+/// (<see cref="AttentionScoreTerms.DistanceBias"/>);</item>
+/// <item>at batch 1, DeBERTa's disentangled terms, c2p <c>GatherElements(Q · Krᵀ, index) / c</c> and p2c
+/// <c>GatherElements(K · Qrᵀ, index)ᵀ / c</c> with a constant index by distance, become the op's <see cref="DisentangledAttention"/> bias;
+/// the probabilities zeroed after the softmax where the fill applies (XSoftmax) become the output zeroed for rows without a visible key.</item>
 /// </list>
 /// <c>torch.nn.MultiheadAttention</c> exports (sequence-first [S, B·H, D] heads transposed to [B·H, S, D], the query scaled before the
 /// product by <see cref="ScaleFolding"/>) take the rank-3 form.
@@ -58,12 +64,14 @@ internal sealed class AttentionFusion : IGraphPass
     }
 
     /// <summary>
-    /// The operands of a matched attention ending in the <c>P · V</c> product <see cref="Matched.Node"/>. The mask is additive
-    /// (<see cref="Mask"/>) or a fill (<see cref="FillCondition"/>: <c>Where(cond, fill, scores)</c>, the masked_fill form, with the fill
-    /// where the condition is <see cref="FillWhenTrue"/>). <see cref="Scores"/> is the shape the mask is applied at.
+    /// The operands of a matched attention ending in the <c>P · V</c> product <see cref="Matched.Node"/>. <see cref="Terms"/> are the additive
+    /// terms on the scores (masks, distance biases, disentangled terms), each with the shape of the scores it is added to; a fill
+    /// (<see cref="FillCondition"/>: <c>Where(cond, fill, scores)</c>, the masked_fill form, with the fill where the condition is
+    /// <see cref="FillWhenTrue"/>) may join them. <see cref="Scores"/> is the shape the outermost mask is applied at; <see cref="ZeroFilled"/>:
+    /// the probabilities are zeroed where the fill applies (<c>Where(cond, 0, P)</c>, DeBERTa's XSoftmax), so rows without a visible key give 0.
     /// </summary>
-    private sealed record Matched(Node Node, Value Q, Value K, bool KeysTransposed, Value V, Value? Mask, float Scale, Shape Scores,
-        Value? FillCondition = null, bool FillWhenTrue = true, float Fill = 0);
+    private sealed record Matched(Node Node, Value Q, Value K, bool KeysTransposed, Value V, IReadOnlyList<(Value Term, Shape At)> Terms, float Scale,
+        Shape Scores, Value? FillCondition = null, bool FillWhenTrue = true, float Fill = 0, bool ZeroFilled = false);
 
     /// <summary>Smallest fill a masked_fill may use to count as removing the key (−10⁴ in fp16-era exports, finfo.min, −inf).</summary>
     private const float MaskedFill = -1e4f;
@@ -79,7 +87,7 @@ internal sealed class AttentionFusion : IGraphPass
         var probabilities = n.Inputs[0];
         var v = n.Inputs[1];
         if (v.Kind is ValueKind.Constant or ValueKind.Weight || v.Type != DataType.F32
-            || SoftmaxOf(probabilities, n, uses) is not { } softmax || softmax.Attributes.Get("log", false))
+            || SoftmaxOf(probabilities, n, uses, out var zeroFill) is not { } softmax || softmax.Attributes.Get("log", false))
         {
             return null;
         }
@@ -87,48 +95,83 @@ internal sealed class AttentionFusion : IGraphPass
         var scores = softmax.Inputs[0];
         float softmaxScale = softmax.Attributes.Get("scale", 1f);
 
-        // The mask may be applied at another rank than the softmax (rank-3 [B·H, S, T] scores reshaped to [B, H, S, T] for the mask).
-        var masked = SkipReshapes(scores);
-        Value? mask = null;
+        // Peel additive terms and a masked_fill off the scores down to the Q·Kᵀ product; each may be applied at another rank than the softmax
+        // (rank-3 [B·H, S, T] scores reshaped to [B, H, S, T] for the mask).
+        var terms = new List<(Value, Shape)>();
         Value? condition = null;
         bool fillWhenTrue = true;
         float fill = 0;
-        Node? product;
-        if (masked.Producer is { Op.Name: "Add" } add)
+        Shape? masked = null;
+        Node? product = null;
+        var x = scores;
+        for (int depth = 0; depth < 8 && product is null; depth++)
         {
-            int side = ProductOf(add.Inputs[0]) is not null && add.Inputs[0].Shape.Equals(masked.Shape) ? 0
-                : ProductOf(add.Inputs[1]) is not null && add.Inputs[1].Shape.Equals(masked.Shape) ? 1 : -1;
-            if (side < 0 || softmaxScale != 1f)
+            var level = SkipReshapes(x);
+            if (level.Producer is { Op.Name: "BatchMatMul" } p)
+            {
+                product = p;
+            }
+            else if (level.Producer is { Op.Name: "Add", Inputs.Length: 2 } add && ScoresSide(add, level.Shape) is int side and >= 0)
+            {
+                terms.Add((add.Inputs[1 - side], level.Shape));
+                masked ??= level.Shape;
+                x = add.Inputs[side];
+            }
+            else if (level.Producer is { Op.Name: "Where" } where && condition is null && FillOf(where) is var (branch, value, whenTrue)
+                     && where.Inputs[branch].Shape.Equals(level.Shape))
+            {
+                (condition, fill, fillWhenTrue) = (where.Inputs[0], value, whenTrue);
+                masked ??= level.Shape;
+                x = where.Inputs[branch];
+            }
+            else
             {
                 return null;
             }
-
-            mask = add.Inputs[1 - side];
-            product = ProductOf(add.Inputs[side]);
-        }
-        else if (masked.Producer is { Op.Name: "Where" } where && softmaxScale == 1f && FillOf(where) is var (branch, value, whenTrue))
-        {
-            if (!where.Inputs[branch].Shape.Equals(masked.Shape) || ProductOf(where.Inputs[branch]) is not { } p)
-            {
-                return null;
-            }
-
-            (condition, fill, fillWhenTrue, product) = (where.Inputs[0], value, whenTrue, p);
-        }
-        else
-        {
-            masked = scores;
-            product = ProductOf(scores);
         }
 
-        if (product is null || product.Attributes.Get("trans_a", false) || scores.Type != DataType.F32 || (mask is not null && mask.Type != DataType.F32)
-            || !probabilities.Shape.Equals(product.Output.Shape))
+        if (product is null || product.Attributes.Get("trans_a", false) || scores.Type != DataType.F32 || terms.Any(t => t.Item1.Type != DataType.F32)
+            || ((terms.Count > 0 || condition is not null) && softmaxScale != 1f) || !probabilities.Shape.Equals(product.Output.Shape))
         {
             return null;
         }
 
-        return new Matched(n, product.Inputs[0], product.Inputs[1], product.Attributes.Get("trans_b", false), v, mask,
-            product.Attributes.Get("alpha", 1f) * softmaxScale, masked.Shape, condition, fillWhenTrue, fill);
+        // The probabilities zeroed after the softmax must be zeroed where the fill removed the keys.
+        if (zeroFill is var (zeroCondition, zeroWhenTrue) && (!ReferenceEquals(zeroCondition, condition) || zeroWhenTrue != fillWhenTrue))
+        {
+            return null;
+        }
+
+        return new Matched(n, product.Inputs[0], product.Inputs[1], product.Attributes.Get("trans_b", false), v, terms,
+            product.Attributes.Get("alpha", 1f) * softmaxScale, masked ?? scores.Shape, condition, fillWhenTrue, fill, zeroFill is not null);
+    }
+
+    /// <summary>
+    /// The operand of an Add on the scores that carries the scores (in the scores' shape, leading to the Q·Kᵀ product through Reshapes, Adds
+    /// and fills), or −1 when neither or both do.
+    /// </summary>
+    private static int ScoresSide(Node add, Shape shape)
+    {
+        bool first = add.Inputs[0].Shape.Equals(shape) && ReachesProduct(add.Inputs[0], 0);
+        bool second = add.Inputs[1].Shape.Equals(shape) && ReachesProduct(add.Inputs[1], 0);
+        return first == second ? -1 : first ? 0 : 1;
+    }
+
+    private static bool ReachesProduct(Value x, int depth)
+    {
+        x = SkipReshapes(x);
+        if (depth > 6 || x.Producer is not { } p)
+        {
+            return false;
+        }
+
+        return p.Op.Name switch
+        {
+            "BatchMatMul" => true,
+            "Add" when p.Inputs.Length == 2 => ReachesProduct(p.Inputs[0], depth + 1) || ReachesProduct(p.Inputs[1], depth + 1),
+            "Where" when FillOf(p) is var (branch, _, _) => ReachesProduct(p.Inputs[branch], depth + 1),
+            _ => false,
+        };
     }
 
     /// <summary>
@@ -165,12 +208,14 @@ internal sealed class AttentionFusion : IGraphPass
     }
 
     /// <summary>
-    /// The Softmax whose probabilities <paramref name="reader"/> reads as <paramref name="p"/>, directly or through Reshapes; every value on
-    /// the way is read by its next node alone.
+    /// The Softmax whose probabilities <paramref name="reader"/> reads as <paramref name="p"/>, directly or through Reshapes and at most one
+    /// <c>Where(cond, 0, P)</c> zeroing them (<paramref name="zeroFill"/>: its condition and whether it zeroes where the condition holds); every
+    /// value on the way is read by its next node alone.
     /// </summary>
-    private static Node? SoftmaxOf(Value p, Node reader, ValueUses uses)
+    private static Node? SoftmaxOf(Value p, Node reader, ValueUses uses, out (Value Condition, bool WhenTrue)? zeroFill)
     {
-        for (int depth = 0; depth < 4; depth++)
+        zeroFill = null;
+        for (int depth = 0; depth < 5; depth++)
         {
             if (!uses.OnlyReadBy(p, reader) || p.Producer is not { } producer)
             {
@@ -182,6 +227,20 @@ internal sealed class AttentionFusion : IGraphPass
                 return producer;
             }
 
+            if (producer.Op.Name == "Where" && zeroFill is null && producer.Inputs.Length == 3 && producer.Inputs[0].Shape.Rank <= p.Rank)
+            {
+                int zero = PatternValues.IsScalar(producer.Inputs[1], 0) ? 1 : PatternValues.IsScalar(producer.Inputs[2], 0) ? 2 : -1;
+                if (zero < 0 || !producer.Inputs[3 - zero].Shape.Equals(p.Shape))
+                {
+                    return null;
+                }
+
+                zeroFill = (producer.Inputs[0], zero == 1);
+                reader = producer;
+                p = producer.Inputs[3 - zero];
+                continue;
+            }
+
             if (producer.Op.Name != "Reshape")
             {
                 return null;
@@ -189,27 +248,6 @@ internal sealed class AttentionFusion : IGraphPass
 
             reader = producer;
             p = producer.Inputs[0];
-        }
-
-        return null;
-    }
-
-    /// <summary>The <c>BatchMatMul</c> producing <paramref name="x"/>, directly or through Reshapes.</summary>
-    private static Node? ProductOf(Value x)
-    {
-        for (int depth = 0; depth < 4 && x.Producer is { } p; depth++)
-        {
-            if (p.Op.Name == "BatchMatMul")
-            {
-                return p;
-            }
-
-            if (p.Op.Name != "Reshape")
-            {
-                return null;
-            }
-
-            x = p.Inputs[0];
         }
 
         return null;
@@ -231,7 +269,11 @@ internal sealed class AttentionFusion : IGraphPass
         try
         {
             var outShape = m.Node.Output.Shape;
-            var mask = m.FillCondition is { } condition ? FillMask(e, rewriter, condition, m.FillWhenTrue, m.Fill) : m.Mask;
+            if (Sort(m, a, b) is not { } bias)
+            {
+                return false;
+            }
+
             if (rank == 4)
             {
                 var k4 = m.KeysTransposed ? b : e.Permute(b, [0, 1, 3, 2]);
@@ -250,7 +292,7 @@ internal sealed class AttentionFusion : IGraphPass
                     q4 = e.ReshapeOuter(a, a.Shape[0], m.Scores[1].Fixed, m.Scores[2].Fixed, a.Shape[3].Fixed);
                 }
 
-                if (Fused(e, q4, k4, v, m.Scale, mask) is not { } y4)
+                if (Fused(e, rewriter, q4, k4, v, m.Scale, bias) is not { } y4)
                 {
                     return false;
                 }
@@ -261,7 +303,7 @@ internal sealed class AttentionFusion : IGraphPass
             }
 
             // A mask applied to the scores reshaped to [B, H, S, T] needs the operands split into those B and H.
-            bool masked = mask is not null;
+            bool masked = bias.Masks.Count > 0 || bias.FillCondition is not null;
             if (masked ? m.Scores.Rank != 4 || m.Scores[0] * m.Scores[1] != outShape[0] || m.Scores[2] != outShape[1]
                 : !m.Scores.Equals(outShape.WithLast(m.Scores[-1])))
             {
@@ -293,7 +335,7 @@ internal sealed class AttentionFusion : IGraphPass
                 return false;
             }
 
-            if (Fused(e, q4r, k4r, v4r, m.Scale, mask) is not { } y)
+            if (Fused(e, rewriter, q4r, k4r, v4r, m.Scale, bias) is not { } y)
             {
                 return false;
             }
@@ -307,11 +349,65 @@ internal sealed class AttentionFusion : IGraphPass
     }
 
     /// <summary>
-    /// Bidirectional attention of q [B, Hq, S, D] over k [B, Hkv, T, D] / v [B, Hkv, T, Dv] with an optional additive mask broadcastable
-    /// to [B, Hq, S, T], as one Attention node (the batched form for B ≠ 1). Returns its output as [B, S, Hq, Dv] (<c>Unpermuted</c>) and
-    /// [B, Hq, S, Dv] (<c>Permuted</c>, a view), or null when the shapes or the mask do not fit the fused op.
+    /// The score terms of a match by kind: <see cref="ScoreBias.Masks"/> (additive masks and distance biases, applied at the match's scores
+    /// shape), the masked_fill and DeBERTa's disentangled terms (<see cref="AttentionScoreTerms.Gather"/>: c2p gathers rows of a product of
+    /// Q, p2c transposed rows of a product of K). Null when a term fits none of them.
     /// </summary>
-    private static (Value Unpermuted, Value Permuted)? Fused(NodeEmitter e, Value q4, Value k4, Value v4, float scale, Value? mask)
+    private static ScoreBias? Sort(Matched m, Value q, Value k)
+    {
+        var masks = new List<Value>();
+        AttentionScoreTerms.Gathered? c2p = null;
+        AttentionScoreTerms.Gathered? p2c = null;
+        var addends = new List<Value>();
+        foreach (var (term, at) in m.Terms)
+        {
+            addends.Clear();
+            AttentionScoreTerms.Addends(term, addends);
+            foreach (var addend in addends)
+            {
+                if (at.Rank >= 2 && !at[-1].IsSymbolic && AttentionScoreTerms.Gather(addend, at[-1].Fixed) is { } g)
+                {
+                    var rows = g.Product.Inputs[0];
+                    if (!g.Transposed && c2p is null && ReferenceEquals(rows, q))
+                    {
+                        c2p = g;
+                    }
+                    else if (g.Transposed && p2c is null && m.KeysTransposed && ReferenceEquals(rows, k))
+                    {
+                        p2c = g;
+                    }
+                    else
+                    {
+                        return null;
+                    }
+                }
+                else if (at.Equals(m.Scores))
+                {
+                    masks.Add(addend);
+                }
+                else
+                {
+                    return null;
+                }
+            }
+        }
+
+        return new ScoreBias(masks, m.FillCondition, m.FillWhenTrue, m.Fill, m.ZeroFilled, c2p, p2c);
+    }
+
+    /// <summary>The sorted score terms of a match (see <see cref="Sort"/>).</summary>
+    private sealed record ScoreBias(IReadOnlyList<Value> Masks, Value? FillCondition, bool FillWhenTrue, float Fill, bool ZeroFilled,
+        AttentionScoreTerms.Gathered? C2p, AttentionScoreTerms.Gathered? P2c);
+
+    /// <summary>
+    /// Bidirectional attention of q [B, Hq, S, D] over k [B, Hkv, T, D] / v [B, Hkv, T, Dv] with the score terms <paramref name="bias"/> as one
+    /// Attention node (the batched form for B ≠ 1). The masks (broadcastable to [B, Hq, S, T]) and the fill become the mask operand, except at
+    /// batch 1 a constant causal mask (the op's causal form) and a constant per-head distance bias (<c>position_bias</c>,
+    /// <see cref="AttentionScoreTerms.DistanceBias"/>); the disentangled terms become the <see cref="DisentangledAttention"/> bias (batch 1,
+    /// self-attention). Returns the output as [B, S, Hq, Dv] (<c>Unpermuted</c>) and [B, Hq, S, Dv] (<c>Permuted</c>, a view), or null when the
+    /// shapes or the terms do not fit the fused op.
+    /// </summary>
+    private static (Value Unpermuted, Value Permuted)? Fused(NodeEmitter e, GraphRewriter rewriter, Value q4, Value k4, Value v4, float scale, ScoreBias bias)
     {
         if (q4.Rank != 4 || k4.Rank != 4 || v4.Rank != 4
             || q4.Shape.Dims[1..].Any(x => x.IsSymbolic) || k4.Shape.Dims[1..].Any(x => x.IsSymbolic) || v4.Shape.Dims[1..].Any(x => x.IsSymbolic)
@@ -333,8 +429,30 @@ internal sealed class AttentionFusion : IGraphPass
             return null;
         }
 
+        bool single = batch == Dim.Of(1) && s == t;
+        var masks = new List<Value>();
+        (float[] Table, int Range)? distance = null;
+        foreach (var term in bias.Masks)
+        {
+            if (distance is null && single && AttentionScoreTerms.DistanceBias(term, heads, s) is { } table)
+            {
+                distance = table;
+            }
+            else
+            {
+                masks.Add(term);
+            }
+        }
+
+        if (bias.FillCondition is { } condition)
+        {
+            masks.Add(FillMask(e, rewriter, condition, bias.FillWhenTrue, bias.Fill));
+        }
+
+        var mask = masks.Count == 0 ? null : masks.Aggregate((x, y) => e.Insert(OpRegistry.Get("Add"), Attributes.Empty, x, y));
+
         // A constant causal mask (keys after the query removed) at batch 1 is the op's causal form, without a mask operand.
-        bool causal = mask is not null && batch == Dim.Of(1) && s == t && IsCausal(HeadInvariantSource(mask), s);
+        bool causal = mask is not null && single && IsCausal(HeadInvariantSource(mask), s);
         Value? maskOperand = null;
         if (mask is not null && !causal && (maskOperand = MaskOperand(e, mask, batch, s, t)) is null)
         {
@@ -347,17 +465,119 @@ internal sealed class AttentionFusion : IGraphPass
             attributes = attributes.With(BatchedAttention.RowsAttribute, s).With(BatchedAttention.KeysAttribute, t);
         }
 
+        if (distance is var (positionBias, range))
+        {
+            attributes = attributes.With("position_bias", positionBias).With("position_bias_range", range);
+        }
+
         List<Value> operands = [Rows(e, q4, batch, s, heads, d), Rows(e, k4, batch, t, kvHeads, d), Rows(e, v4, batch, t, kvHeads, dv)];
         if (maskOperand is not null)
         {
             operands.Add(maskOperand);
         }
 
+        if (bias.C2p is not null || bias.P2c is not null)
+        {
+            if (!single || causal || distance is not null || heads != kvHeads || DisentangledBias(e, bias.C2p, bias.P2c, heads, s) is not var (relative, index))
+            {
+                return null;
+            }
+
+            attributes = attributes.With(DisentangledAttention.IndexAttribute, index);
+            operands.Add(relative);
+        }
+
+        Value? keep = null;
+        if (bias.ZeroFilled && (bias.FillCondition is null || (keep = RowsWithKeys(e, rewriter, bias.FillCondition, bias.FillWhenTrue, batch, s)) is null))
+        {
+            return null;
+        }
+
         var y = e.Insert(StandardOps.Attention, attributes, [.. operands]);
 
         // [B·S, H, Dv] → [B, S, H, Dv] (→ [B, H, S, Dv]).
         var unpermuted = e.ReshapeOuter(y, batch, s, heads, dv);
+        if (keep is not null)
+        {
+            unpermuted = e.Insert(OpRegistry.Get("Mul"), Attributes.Empty, unpermuted, keep);
+        }
+
         return (unpermuted, e.Permute(unpermuted, [0, 2, 1, 3]));
+    }
+
+    /// <summary>
+    /// The disentangled bias [rows, heads, 2W] of the fused op from the c2p and p2c terms (a missing one contributes zeros) and its column table
+    /// (distances −(rows − 1)..rows − 1); null when the terms disagree on the width or the columns or their products are not [heads, rows, W]
+    /// (batch 1).
+    /// </summary>
+    private static (Value Bias, long[] Index)? DisentangledBias(NodeEmitter e, AttentionScoreTerms.Gathered? c2p, AttentionScoreTerms.Gathered? p2c,
+        long heads, long rows)
+    {
+        if (c2p is not null && p2c is not null && (c2p.Width != p2c.Width || !c2p.Columns.AsSpan().SequenceEqual(p2c.Columns)))
+        {
+            return null;
+        }
+
+        bool fits = true;
+        Value? Terms(AttentionScoreTerms.Gathered? g)
+        {
+            if (g is null)
+            {
+                return null;
+            }
+
+            var product = g.Product.Output;
+            if (!GraphFacts.IsFullyStatic(product.Shape) || product.Shape.Elements() != heads * rows * g.Width
+                || (g.ScaleNode is { } sn && sn.Inputs.Any(i => i.Rank > 3)))
+            {
+                fits = false;
+                return null;
+            }
+
+            // [.., heads, rows, W] → [rows, heads, W], then the term's own scale.
+            var r = e.Permute(e.ReshapeOuter(product, Dim.Of(heads), rows, g.Width), [1, 0, 2]);
+            if (g.ScaleNode is { } scaleNode)
+            {
+                bool first = PatternValues.Scalar(scaleNode.Inputs[0]) is null;
+                r = first ? e.Insert(scaleNode.Op, scaleNode.Attributes, r, scaleNode.Inputs[1]) : e.Insert(scaleNode.Op, scaleNode.Attributes, scaleNode.Inputs[0], r);
+            }
+
+            return r;
+        }
+
+        var c = Terms(c2p);
+        var p = Terms(p2c);
+        if (!fits)
+        {
+            return null;
+        }
+
+        var any = (c ?? p)!;
+        var zero = c is null || p is null ? e.Insert(StandardOps.Scale, Attributes.From(("scale", 0f)), any) : null;
+        return (e.Insert(StandardOps.Concat, Attributes.From(("axis", 2)), c ?? zero!, p ?? zero!), (c2p ?? p2c)!.Columns);
+    }
+
+    /// <summary>
+    /// 1 for the query rows that keep at least one key under the fill condition, 0 for rows it removes entirely, as [B or 1, S or 1, 1, 1] to
+    /// multiply the output [B, S, H, Dv] by; null when the condition differs by head or does not broadcast to [B, 1, S, T].
+    /// </summary>
+    private static Value? RowsWithKeys(NodeEmitter e, GraphRewriter rewriter, Value condition, bool fillWhenTrue, Dim batch, long s)
+    {
+        if (condition.Rank is < 1 or > 4)
+        {
+            return null;
+        }
+
+        var dims = Enumerable.Repeat(Dim.Of(1), 4 - condition.Rank).Concat(condition.Shape.Dims).ToArray();
+        if (dims[1] != Dim.Of(1) || (dims[2] != Dim.Of(1) && dims[2] != Dim.Of(s)) || (dims[0] != Dim.Of(1) && dims[0] != batch))
+        {
+            return null;
+        }
+
+        // 1 where the key stays visible, 0 where the fill removes it; a row's maximum is 1 when it keeps a key.
+        var visible = FillMask(e, rewriter, condition, !fillWhenTrue, 1f);
+        var rowMax = e.Insert(StandardOps.ReduceMax, Attributes.Empty, visible);
+        return e.Insert(StandardOps.Reshape, NodeEmitter.ReshapeAttributes(rowMax, dims[0], dims[2].Fixed, 1, 1), rowMax);
     }
 
     /// <summary>

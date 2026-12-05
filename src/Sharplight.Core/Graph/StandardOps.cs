@@ -367,7 +367,7 @@ public static partial class StandardOps
     /// coincide). An empty span yields zeros. Lets one pass attend independently within many concatenated sequences.</item>
     /// </list>
     /// With attribute <c>disentangled_index</c> a last input follows: DeBERTa's disentangled relative position bias (see
-    /// <see cref="DisentangledAttention"/>).
+    /// <see cref="DisentangledAttention"/>), beside spans or an f32 mask.
     /// Batched form (attributes <c>sequence_rows</c> = R &gt; 0 and <c>sequence_keys</c> = L &gt; 0, bidirectional, without spans,
     /// window or position biases): the T query rows are T / R sequences of R rows and the S key rows the same number of
     /// sequences of L rows; query rows [b·R, (b+1)·R) see only key rows [b·L, (b+1)·L). Batched encoders (B images or
