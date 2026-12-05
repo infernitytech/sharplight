@@ -1,6 +1,7 @@
 // K-quant decode GEMM written in CUDA C++ for the CUDA provider (DeviceFeatures.NativeGemmKQuant, compute capability 8.0 and later):
 // y[t, n] = sum_k x[t, k] * W[n, k] for batches of at most KQ_BM token rows per token tile (decode steps of 9-64 sequences), with f16
-// activations (the generated GEMMs' f16 copy of x) and Q4_K / Q5_K / Q6_K weights in the GGUF block layout (KQ_FMT 4 / 5 / 6), f32
+// activations (the generated GEMMs' f16 copy of x) and Q4_K / Q5_K / Q6_K weights in the GGUF block layout (KQ_FMT 4 / 5 / 6; Q4Z_G32 /
+// Q4Z_G128: 61 / 62, below), f32
 // accumulation and output. Compiled by NVRTC from this file.
 //
 // A block covers KQ_BM (16, 32, 48 or 64) token rows and 64 weight rows; each of its eight warps takes 8 weight rows and every token row,
@@ -26,6 +27,10 @@
 // u8 qs[64] } (four 32-value runs, run r's value i in the low nibble of qs[16 r + i % 16] for i < 16, the high one above), so a K step
 // is two blocks (136 bytes, 4-byte aligned: the 16-byte window around them). The decode is gemm_cm2's (matmul.slang):
 // (1024 + q) - (1024 + z) = q - z is exact in half (integer zero points), one rounding at * d.
+//
+// KQ_FMT 61 (#1652): Q4Z_G32 weights (AWQ / compressed-tensors int4, group 32): rows of 20-byte blocks { f16 d; f16 z; u8 qs[16] }
+// (value i in the low nibble of qs[i % 16] for i < 16, the high one above), so a K step is eight blocks (160 bytes; rows are multiples
+// of 160 bytes, so every step starts 16-byte aligned). Same decode as KQ_FMT 62 with one d / z per 32 values.
 //
 // Specialization macros: K (a multiple of 256), N (all rows with MULTI), Y_STRIDE, KQ_FMT, MULTI, MULTI_O1, MULTI_O2, KQ_BM (16, 32, 48
 // or 64), KQ_STAGES, KQ_SPLIT, H_BIAS, H_XRS. Requires 16-byte aligned x and weights; weight rows may start at any even byte (Q6_K rows of 210-byte blocks). Grid: x = token tiles,
@@ -63,10 +68,12 @@
 #define KQ_BB 176
 #elif KQ_FMT == 6
 #define KQ_BB 210
+#elif KQ_FMT == 61
+#define KQ_BB 160
 #elif KQ_FMT == 62
 #define KQ_BB 136
 #else
-#error "gemm_kq_native: KQ_FMT 4, 5, 6 or 62"
+#error "gemm_kq_native: KQ_FMT 4, 5, 6, 61 or 62"
 #endif
 #define KQ_BN 64
 #define KQ_THREADS 256
@@ -558,6 +565,41 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
                     }
                     mma(q, b);
                 }
+            }
+        }
+#elif KQ_FMT == 61
+#pragma unroll
+        for (int bi = 0; bi < 8; bi++)
+        {
+            // Block bi's d and 1024 + z as f16 pairs (exact for the integer zero points 0..15), and its code bytes 2 c4 + 8 o (values
+            // 2 c4 + 8 o + {0, 1} in the low nibbles, + 16 in the high ones).
+            kq_u32 d2[KQ_FN], z2[KQ_FN], qs[KQ_FN][2];
+#pragma unroll
+            for (int j = 0; j < KQ_FN; j++)
+            {
+                const unsigned char* b = blk[j] + 20 * bi;
+                d2[j] = kq_splat(kq_half(b));
+                z2[j] = kq_splat(kq_half(b + 2) + 1024.0f);
+#pragma unroll
+                for (int o = 0; o < 2; o++)
+                {
+                    qs[j][o] = kq_spread(kq_ld16(b + 4 + 2 * c4 + 8 * o));
+                }
+            }
+#pragma unroll
+            for (int hi = 0; hi < 2; hi++)
+            {
+                kq_u32 b[KQ_FN][2];
+#pragma unroll
+                for (int j = 0; j < KQ_FN; j++)
+                {
+#pragma unroll
+                    for (int o = 0; o < 2; o++)
+                    {
+                        b[j][o] = kq_mul2(kq_codes((qs[j][o] >> (4 * hi)) & 0x000F000Fu, z2[j]), d2[j]);   // (q - z) * d
+                    }
+                }
+                mma(2 * bi + hi, b);
             }
         }
 #elif KQ_FMT == 62

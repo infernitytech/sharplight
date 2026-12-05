@@ -862,6 +862,19 @@ internal static class DiagnosticSwitches
     public static bool NormSplitCopy { get; } = IsNotZero("SHARPLIGHT_NORM_SPLIT_COPY");
 
     /// <summary>
+    /// Let workgroup LayerNorms whose every reader is an f16 tensor-core GEMM write the row-ranged f16 copy those GEMMs read (no
+    /// <c>to_f16_ranged</c> launch; an encoder's q / k / v and up projections, #1708); <c>SHARPLIGHT_LAYERNORM_HALF_COPY=0</c> disables it.
+    /// </summary>
+    public static bool LayerNormHalfCopy { get; } = IsNotZero("SHARPLIGHT_LAYERNORM_HALF_COPY");
+
+    /// <summary>
+    /// Let the hand-written f16 GEMM with an elementwise group in its store (<c>H_EPI1</c>, CUDA) write the row-ranged f16 copy that the
+    /// next f16 tensor-core GEMM reads (an encoder's up projection with GELU feeding the down projection, #1708) and, where every reader takes
+    /// it, leave out its f32 rows; <c>SHARPLIGHT_EPILOGUE_HALF_COPY=0</c> disables it.
+    /// </summary>
+    public static bool EpilogueHalfCopy { get; } = IsNotZero("SHARPLIGHT_EPILOGUE_HALF_COPY");
+
+    /// <summary>
     /// Let the fused row norms (RmsNorm / L2 norm groups) write the split activation rows of a pass-2 value that a split-f16 GEMM reads as x,
     /// next to its f32 rows (no <c>split_rows</c> launch; #1352: Gemma 4's per-layer-embedding gate input);
     /// <c>SHARPLIGHT_ROW_NORM_SPLIT_COPY=0</c> disables it.
@@ -1933,7 +1946,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// False (<c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c>) keeps the decode batches (9-64 rows) of Q4Z_G128 weights (GPTQ / AWQ int4) off the
-    /// hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, #1448): they run on the skinny GEMM and split-K gemm_cm2 as before.
+    /// hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, #1448): they run on the skinny GEMM and split-K gemm_cm2 as before. Also
+    /// Q4Z_G32's (AWQ / compressed-tensors int4, #1652): its 5-8 rows go back to the int-dot matvec, 9-32 to the skinny GEMM / split-K gemm_cm2,
+    /// and Blackwell's int8 MMA GEMM starts at 96 (above 128 SMs) or 65 rows again instead of 33.
     /// </summary>
     public static bool NativeKQuantQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_Q4Z");
 

@@ -1,0 +1,11 @@
+toggle: SHARPLIGHT_NATIVE_KQ_Q4Z=0
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 8 | 31.2 | 839 / 0 | 21.04 / 21.66, 20.81; mean 21.70 ± 0.41 |
+| 16 | 34.1 | 982 / 0 | 27.24 / 27.82, 27.14; mean 27.93 ± 0.47 |
+| 32 | 48.2 | 1327 / 0 | 40.63 / 41.26, 40.45; mean 41.27 ± 0.42 |
+| 48 | 55.5 | 1305 / 0 | 46.53 / 47.41, 46.40; mean 47.29 ± 0.36 |
+| 64 | 64.6 | 1305 / 0 | 56.10 / 57.01, 55.87; mean 56.98 ± 0.45 |

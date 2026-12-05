@@ -1230,6 +1230,11 @@ public sealed class CudaCodeTests
     [InlineData("q4z_g128", 64, false)]
     [InlineData("q4z_g128", 16, true)]
     [InlineData("q4z_g128", 64, true)]
+    [InlineData("q4z_g32", 9, false)]
+    [InlineData("q4z_g32", 20, false)]
+    [InlineData("q4z_g32", 32, false)]
+    [InlineData("q4z_g32", 16, true)]
+    [InlineData("q4z_g32", 32, true)]
     public void NativeKQuantDecodeGemmMatchesTheCpu(string format, int rows, bool multi)
     {
         var provider = new CudaProvider();
@@ -1241,7 +1246,8 @@ public sealed class CudaCodeTests
         // K-quant projections with bias rows at decode sizes (9-64 rows: one or two token tiles, with a K split) on the hand-written
         // K-quant decode GEMM: K = 1280 (five superblocks; Q6_K rows of 1050 bytes, so its blocks start at any even byte) and 336
         // outputs (a partial weight tile), or q / k / v of 256 + 128 + 80 outputs on its multi-output form. Q4Z_G128 (GPTQ / AWQ int4, #1448):
-        // rows of 680 bytes, so the 68-byte blocks start at any multiple of 4, with random integer zero points.
+        // rows of 680 bytes, so the 68-byte blocks start at any multiple of 4, with random integer zero points. Q4Z_G32 (AWQ / compressed-tensors
+        // int4, #1652): rows of 800 bytes, eight 20-byte blocks per K step; up to 32 rows (Blackwell's int8 MMA GEMM takes it from 33).
         var type = DataType.Get(format);
         int[] widths = multi ? [256, 128, 80] : [336];
         // The CPU's integer dots quantize the activations to 8 bits below 32 rows: the reference dequantizes into f32 products instead.

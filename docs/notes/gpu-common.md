@@ -215,6 +215,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   without GEMM_SPLIT undoes the row-ranged copy's `X_RS` row scale before the group, so no `f16_range_unscale` launch is emitted then;
   `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off) or their own launch (gemm_nv2, the matvec rows). A gemm_cm2 store that applies a nonlinear group
   must see unscaled rows.
+  Producer-written f16 copies in encoders (#1708): the workgroup LayerNorm writes the row-ranged f16 copy its f16 GEMM readers take (rows.slang
+  `LN_F16` / `LN_F16_RS`, complete with scale words since the norm holds the whole row; `LayerNormHalfCopy`, `SHARPLIGHT_LAYERNORM_HALF_COPY=0`
+  off), and the `H_EPI1` store / unsplit gemm_cm2 MM_EPI store writes the down projection's copy (`H_EPI_F16` / `MM_EPI_F16`, unscaled + range
+  flags + `f16_range_fixup` FIXUP_FROM_HALF; mode 2 drops the f32 rows except the values whose f16 reaches 2^15; `EpilogueHalfCopy`,
+  `SHARPLIGHT_EPILOGUE_HALF_COPY=0` off). `QuantizedActivations` shares a producer's copy also with `PlanMatMul`'s flattened [B·T, K] view
+  (`FlattenedRowsOf`), which is a new TensorRef, not `Ref(source)`. Kernel variants of one launch that must agree bit for bit (layernorm_wg's
+  LN_SPLIT 0 / 1 / 2) need explicit `fma`: NVIDIA Vulkan contracted `r * w + b` differently with the extra copy stores.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:

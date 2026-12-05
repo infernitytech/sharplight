@@ -1,0 +1,20 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 22.9 | 769 / 0 | 12.71 / 13.64, 12.58; mean 13.48 ± 0.46 |
+| 4 | 22.6 | 839 / 0 | 14.91 / 15.98, 14.78; mean 15.79 ± 0.52 |
+| 5 | 25.3 | 902 / 0 | 15.83 / 16.76, 15.63; mean 16.73 ± 0.58 |
+| 6 | 21.7 | 902 / 0 | 16.21 / 17.09, 16.07; mean 17.07 ± 0.51 |
+| 8 | 21.9 | 902 / 0 | 16.90 / 17.48, 16.61; mean 17.58 ± 0.41 |
+--- profile batch 8 (greedy)
+GPU time 361.91 ms
+   101.572 ms  28.1%   1280x  min     76.4 us  matmul2 [5120→17408]x2 q4z_g32 fused[Silu,Mul] native kquant decode gemm_kq_native T=8,U=8,R=8,empty_runs=0|2,3
+    58.257 ms  16.1%   1280x  min     41.5 us  matmul [17408→5120] q4z_g32 native kquant decode gemm_kq_native T=8,U=8,R=8,empty_runs=0|2,3
+    24.530 ms   6.8%    880x  min     24.2 us  matmul [5120→10240] q4z_g32 native kquant decode gemm_kq_native T=8,U=8,R=8,empty_runs=0|2,3
+    23.498 ms   6.5%   1260x  min     17.2 us  matmul [6144→5120] q4z_g32 native kquant decode gemm_kq_native T=8,U=8,R=8,empty_runs=0|2,3
+    22.747 ms   6.3%    960x  min     21.9 us  delta_rule delta_rule T=8,U=8,R=8,empty_runs=0|2,3
+    19.908 ms   5.5%    960x  min     18.1 us  matmul [5120→6144] q4z_g32 native kquant decode gemm_kq_native T=8,U=8,R=8,empty_runs=0|2,3
+
+| 9 | 23.8 | 874 / 0 | 16.88 / 17.80, 16.77; mean 17.67 ± 0.36 |

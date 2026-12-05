@@ -967,19 +967,34 @@ internal sealed partial class GraphLowerer
         // The workgroup form also writes the split-f16 GEMMs' activation rows (#69) for the steps their GEMM runs.
         Func<Bindings, bool> splitRows = b => Rows(b, tx) * r1 > MatvecMaxRows && Rows(b, tx) * r1 <= ushort.MaxValue;
         var split = workgroups ? ProducerSplitCopy(n.Output, y, rows => rows > MatvecMaxRows && rows <= ushort.MaxValue) : null;
-        if (workgroups)
+        // Or the f16 copy of the f16 tensor-core GEMMs reading it (#1708), complete with its range scales.
+        var half = workgroups && split is null ? LayerNormHalfCopy(n.Output, y, ushort.MaxValue) : null;
+        if (half is { } h)
+        {
+            var halfMacros = new Dictionary<string, string>(macros) { ["LN_F16"] = "1" };
+            if (_rangeScales.TryGetValue(h.Copy, out long scales))
+            {
+                halfMacros["LN_F16_RS"] = scales.ToString(System.Globalization.CultureInfo.InvariantCulture) + "ull";
+            }
+
+            variants.AddRange(LayerNormCopyVariants(n.Output, halfMacros, m => Lib("rows.slang", "layernorm_wg", m),
+                b => Rows(b, tx) * r1 <= ushort.MaxValue, b => new Grid((uint)Math.Max(1, Rows(b, tx) * r1)), b => h.Written(Rows(b, tx) * r1),
+                b => Rows(b, tx) * r1, NormCopyPrefillMinRows, h.MaxRows));
+        }
+        else if (workgroups)
         {
             variants.AddRange(LayerNormSplitVariants(n.Output, split, macros, m => Lib("rows.slang", "layernorm_wg", m),
                 b => Rows(b, tx) * r1 <= ushort.MaxValue, b => new Grid((uint)Math.Max(1, Rows(b, tx) * r1)), splitRows, b => Rows(b, tx) * r1,
                 MatvecMaxRows + 1, ushort.MaxValue));
         }
 
-        var plainMacros = split is null ? macros : new Dictionary<string, string>(macros) { ["LN_YS"] = "1" };
+        TensorRef? copy = split?.Copy ?? half?.Copy;
+        var plainMacros = copy is null ? macros : new Dictionary<string, string>(macros) { ["LN_YS"] = "1" };
         variants.Add(Always(Lib("rows.slang", "layernorm", plainMacros), b => new Grid(Grid.Div(Rows(b, tx) * r1, 4))));
-        KernelArg[] splitArg = split is { } sc ? [Pointer(sc.Copy)] : [];
+        KernelArg[] copyArg = copy is not null ? [Pointer(copy)] : [];
         Emit($"layernorm {n.Output.Name}", [n], variants,
-            [Pointer(x), Pointer(wp), Pointer(bp), Pointer(y), .. splitArg, TokenArg(x)],
-            [.. new[] { x, w, bi }.Where(t => t is not null).Select(t => t!)], [y, .. split is { } sw ? new[] { sw.Copy } : []]);
+            [Pointer(x), Pointer(wp), Pointer(bp), Pointer(y), .. copyArg, TokenArg(x)],
+            [.. new[] { x, w, bi }.Where(t => t is not null).Select(t => t!)], [y, .. copy is not null ? new[] { copy } : []]);
     }
 
     /// <summary>

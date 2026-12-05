@@ -1,3 +1,4 @@
+using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Shaders.Lowering;
@@ -165,5 +166,59 @@ public sealed class NativeEpilogueGemmCodeTests
             Assert.True(Runs(shape, native), $"{shape} native={native}: {all}");
             Assert.False(Runs(shape, !native), $"{shape} native={!native} also runs: {all}");
         }
+    }
+
+    /// <summary>
+    /// #1708: in a pre-norm encoder layer at a fixed batch no product converts its activations itself: the LayerNorms write the row-ranged f16
+    /// copies of the q / k / v-like and up products, and the up projection's <c>H_EPI1</c> store writes the down projection's (its range fixup
+    /// runs after it). Only the [768→768] product, whose input is no LayerNorm's or store's, keeps its <c>to_f16_ranged</c>.
+    /// </summary>
+    [Theory]
+    [InlineData(89, 8)]
+    [InlineData(120, 8)]
+    public void EncoderLayerProductsReadTheirProducersCopies(int computeCapability, int batch)
+    {
+        Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.NativeGemmEpilogue && Sharplight.Shaders.DiagnosticSwitches.FlattenStaticMatMulRows
+            && Sharplight.Shaders.DiagnosticSwitches.HalfWeightEpilogues && !Sharplight.Shaders.DiagnosticSwitches.NoMatMulEpilogue
+            && Sharplight.Shaders.DiagnosticSwitches.LayerNormHalfCopy && Sharplight.Shaders.DiagnosticSwitches.EpilogueHalfCopy
+            && Sharplight.Shaders.DiagnosticSwitches.NormHalfCopy && Sharplight.Shaders.DiagnosticSwitches.F16RangeGuard, "a #1691 / #1708 switch is off");
+        const int Hidden = 768;
+        const int Inner = 3072;
+        const int Tokens = 197;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", batch, Tokens, Hidden);
+        var ln1 = b.Emit1("LayerNorm", [x, tg.Const("ln1w", Rnd.F(Hidden, 21, 1f), Hidden), tg.Const("ln1b", Rnd.F(Hidden, 22), Hidden)], Attributes.From(("eps", 1e-6f)));
+        var qkv = b.Add(tg.Const("bq", Rnd.F(3 * Hidden, 10), 3 * Hidden), b.MatMul(ln1, tg.RandW("wq", DataType.F16, 0.03f, 3 * Hidden, Hidden)));
+        var o = b.Add(b.Add(tg.Const("bo", Rnd.F(Hidden, 13), Hidden), b.MatMul(x, tg.RandW("wo", DataType.F16, 0.03f, Hidden, Hidden))), x);
+        var ln2 = b.Emit1("LayerNorm", [o, tg.Const("ln2w", Rnd.F(Hidden, 23, 1f), Hidden), tg.Const("ln2b", Rnd.F(Hidden, 24), Hidden)], Attributes.From(("eps", 1e-6f)));
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11), Inner), b.MatMul(ln2, tg.RandW("w1", DataType.F16, 0.03f, Inner, Hidden)));
+        var h = b.Unary("Gelu", up);
+        var y = b.Add(b.Add(tg.Const("b2", Rnd.F(Hidden, 12), Hidden), b.MatMul(h, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner))), o);
+        b.Output("qkv", qkv);
+        b.Output("y", y);
+        var graph = b.Build();
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [qkv, y], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(new NvrtcTranslator(computeCapability)), new LoweringOptions
+        {
+            Target = ShaderTarget.Ptx,
+            Features = DeviceFeatures.Effective(CudaDeviceProperties.FeaturesFor(computeCapability)),
+            MaxSharedMemory = 101376,
+            ComputeUnits = computeCapability == 89 ? 128 : 188,
+            Compile = new CompileOptions { MaxTokens = 2048, MatrixPrecision = MatrixPrecision.Fast },
+        });
+
+        var bindings = new Bindings(new Dictionary<string, long>());
+        var running = program.Launches.Where(l => l.Variants.Any(v => v.When(bindings))).Select(l => l.Name).ToList();
+        string all = string.Join("; ", running);
+        bool Converts(string shape) => running.Any(n => n.Contains(shape, StringComparison.Ordinal) && n.Contains("x→ranged", StringComparison.Ordinal));
+        Assert.False(Converts($"[{Hidden}→{3 * Hidden}]"), all);
+        Assert.False(Converts($"[{Hidden}→{Inner}]"), all);
+        Assert.False(Converts($"[{Inner}→{Hidden}]"), all);
+        Assert.True(Converts($"[{Hidden}→{Hidden}]"), all);
+        Assert.Contains(running, n => n.Contains($"[{Hidden}→{Inner}]", StringComparison.Ordinal) && n.Contains("native fused[Add,Gelu] f16 copy", StringComparison.Ordinal));
+        Assert.Contains(running, n => n.Contains("f16 range", StringComparison.Ordinal));
+        Assert.Equal(2, running.Count(n => n.StartsWith("layernorm", StringComparison.Ordinal)));
     }
 }
