@@ -313,6 +313,20 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   keeps them by copying the selected experts through `CudaStagedCopier`: two page-locked slots, filled by `cuLaunchHostFunc` host functions on the
   load threads and copied on the upload stream. It is off by default because split decode measured slower than the CPU alone on the RTX 4090.
   Check a driver with `tools/cuda-host-register-check.py`.
+- HMM expert copies (#1432, benchmarks/1432.md): where the device has no read-only registration but reads pageable memory
+  (`CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS` = 1, `CudaDevice.PageableMemoryAccess`; driver 610 on fedora-ws / fedora-blackwell), sparse
+  compilations keep their expert banks with an empty `_registeredWeights` range and copy the selected experts with `CudaHostGather`: a
+  hand-written PTX kernel (ISA 7.0, no NVRTC) that reads the host virtual addresses over PCIe, up to 128 copies per launch on the upload stream,
+  no CPU work. It needs the pages mapped for the device first: a GPU fault on pageable memory is serviced by the CPU (0.3 GB/s, every core
+  busy), so `RegisterHostRange` maps each bank's experts at load with `cuMemPrefetchAsync` to the device (`CudaDevice.MapForDevice`;
+  ~3.3 GB/s, ~2 s for Qwen3.6-35B-A3B's 22 sparse layers). A prefetch of a shared file mapping migrates nothing; `cuMemAdvise(ACCESSED_BY)`
+  does not map. Warm gathers ran 13 GB/s (the x8 link's pinned rate) and CPU reads don't unmap the pages. Only ranges the *driver* refused take
+  this path (`TryRegisterHost(..., out overBudget)`): anonymous memory would migrate on the prefetch, and the expert cache's slots
+  (`CopyDiskChunk`) never go through the gather. Opt-in, `SHARPLIGHT_CUDA_HMM_COPIES=1` (`CudaDevice.HmmExpertCopies`); it takes precedence over
+  `SHARPLIGHT_CUDA_STAGED_COPIES`. Off by default because on the RTX 4090's x8 link split decode is only on par with the CPU alone (copying an
+  expert over the link costs more than the CPU's product on it; the balance keeps ~0.2 of 8 slots on the GPU) and the device mappings of a
+  loaded host's page cache are sometimes dropped (a later gather faults: 9 -> 2 GB/s after 60 s idle in one of two tries). Worth measuring
+  where the link is wider (PCIe 5.0 x16). `tools/cuda-hmm-copy-check.py FILE` measures the copy paths on a driver.
 
 - Available memory and driver objects (#1422): `CudaDevice.GetMemoryInfo` adds `ReusableDriverBytes` to the driver's free memory — the
   modules of the kernels the device keeps loaded (cubins), the cuBLASLt handle and the idle part of the driver's stream pool (it keeps a
