@@ -82,19 +82,22 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (#1569: distances within each sequence, disentangled rows [B·S, H, 2W]), and a per-sequence [B, 1, S, T] mask becomes the batched
   form's [B·S, T] mask (`BatchedAttention.HasSequenceMask`; the older per-row form is [B·S, B·T]). `GraphStats --batch 4` checks it.
 - Static int8 QDQ files (#1692, docs/benchmarks/1692.md): the translator stays generic (QuantizeLinear → `Div, Round, Clip`, DequantizeLinear →
-  `Mul`, constant weight DQs folded to f32); the Core pass `QuantizedProducts` recovers the int8 codes (per-row scale = largest magnitude / 127,
+  `Mul`, constant weight DQs folded to f32 — lazily for int8 / uint8 with f32 scales (#1743): `OnnxFold.Dequantize` computes the values only
+  when read and keeps the codes (`OnnxConst.ScaledCodes`, kept by `Transposed` / same-axis `Reshaped`; int8 with zero points 0, uint8 with 128),
+  and `WeightValue` makes a weight with scales along rows a Core `ScaledCodesWeightSource`, whose codes `QuantizedProducts` (and
+  `WeightInfo.ConcatRows` for merged projections) take directly, bit-identical to recovering them from the values); the Core pass `QuantizedProducts` recovers the int8 codes (per-row scale = largest magnitude / 127,
   smaller codes tried, values within 1e-3 of a code) and rewrites `MatMul(Clip(Round(·)) · s, W)` into `MatMul(codes, <w>.q8) · (s · sₙ)`
   (`q8_0` weight, unit block scales). GPU: `IntegerProductMmq` takes the int8 GEMM (also Vulkan `gemm_mmq` below Q8_0's large-only bound),
   `QuantizedProducts.IsInt8` sources quantize with `Q8_INTEGER` (q8_1 rows = the codes, d = 1: exact), CUDA's dense `gemm_mmq_native` applies the
   elementwise group in its store (`MQN_EPI1`, `GraphLowerer.NativeMmqEpilogue.cs`; `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off; one-element constants
-  are literals in every matmul store epilogue). Patch convolutions (#1703, docs/benchmarks/1703.md: one group, strides = kernel > 1x1, no
+  are float kernel arguments there, #1740, but literals in the Slang matmul store epilogues). Patch convolutions (#1703, docs/benchmarks/1703.md: one group, strides = kernel > 1x1, no
   padding, a map the kernel tiles; ViT / DINOv2 patch embedding) become the codes' patch rows (Reshape → Permute → Reshape, zero `Pad` to
   K % 64 = 0, which Q8_0R repacking and `gemm_mmq_native` need) × `<w>.q8` [O, K], scale vector, bias, Permute back (cancelled by the
   token flatten / transpose: `ViewChainSimplification` moves value-wise ops such as the output QDQ out from between the two reshapes so
   `TransposeSinking` can cancel them); `IsInt8` sees through Reshape / Permute / Contiguous / zero Pad. Every other one-group conv (3x3, 1x1, strided
   CNN convs; #1709, docs/benchmarks/1709.md) becomes `Conv(codes, <w>.int8codes)` with the attribute `int8_codes` (W' = codes · s · sₙ, f32:
-  the same values, no dequantizing Mul in front), which CUDA runs on `conv_int8.cu` (docs/notes/cuda.md) and every other backend as a plain
-  f32 conv; `QuantizedProducts.ConvCodes` gives the backends the codes and row scales back. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
+  the same values, no dequantizing Mul in front), which CUDA runs on `conv_int8.cu` (docs/notes/cuda.md), Vulkan with int8 cooperative matrices on `conv_int8.slang`
+  (#1723, docs/notes/vulkan.md) and every other backend as a plain f32 conv; `QuantizedProducts.ConvCodes` gives the backends the codes and row scales back. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
   from the producer (#1702, below); a faster Vulkan int8 GEMM (#1704).
 - QDQ activation codes from their producer (#1702, docs/benchmarks/1702.md): the row kernel computing `Clip(Round(x / s))` (a LayerNorm folds
   into it as a head norm, `RowNormKernelSource.LayerNormMode`, `SHARPLIGHT_LAYERNORM_HEAD=0` off) stores the integer q8_1 rows of the int8 GEMM

@@ -708,7 +708,7 @@ internal sealed partial class GraphLowerer
 
             var shape = conv.Output.Shape;
             var kinds = external.Where(v => v != conv.Output).Select(v => ConvEpilogueArgKind(v, shape)).ToList();
-            // The int8 convolution's CUDA epilogue (#1709) takes any number of literals, per-channel vectors and residuals.
+            // The int8 convolution's store epilogue (CUDA #1709, Vulkan #1723) takes any number of literals, per-channel vectors and residuals.
             bool int8 = ConvInt8EpilogueFits(conv, group, external, shape);
             if (!int8 && (external.Count > MaxConvEpilogueArgs + 2 || kinds.Any(k => k < 0) || kinds.Count(k => k == 2) > 1 || kinds.Count(k => k != 2) > MaxConvEpilogueArgs)
                 || group.Any(n => !n.Output.Shape.Equals(shape)))
