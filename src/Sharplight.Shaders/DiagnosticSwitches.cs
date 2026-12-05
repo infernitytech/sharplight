@@ -468,8 +468,14 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool BatchInvariantGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_GEMM");
 
-    /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471; default: the split of 32 rows), or null.</summary>
+    /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471, and of the FP8 products, #1508; default: the split of 32 rows / of the FP8 rule), or null.</summary>
     public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
+
+    /// <summary>
+    /// Most rows a batch-invariant FP8 product with a fixed K split runs as the split launch (<c>SHARPLIGHT_BATCH_INVARIANT_FP8_LAUNCH_ROWS=n</c>,
+    /// #1508; default 16, at most 64; larger batches sum the slices in each block), or null.
+    /// </summary>
+    public static long? BatchInvariantFp8LaunchRows { get; } = ReadLong("SHARPLIGHT_BATCH_INVARIANT_FP8_LAUNCH_ROWS");
 
     /// <summary>
     /// Forced first row count from which batch-invariant matmuls sum their K slices inside one gemm_cm2 workgroup (<c>GEMM_SLICES</c>, #1484)
