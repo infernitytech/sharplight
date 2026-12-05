@@ -977,6 +977,13 @@ internal sealed partial class GraphLowerer
         // The epilogue the other launches apply (bias, activation, residual of an f32-weight group); none with residualNorm: there only the
         // prompt GEMMs above add the residual (at decode sizes the residual read costs the GEMM more than the norm saves, #1149).
         var generic = residualNorm ? null : epilogue;
+        // A group with more tensors than the other stores take (#1710: DINOv2's scale, bias, layer-scale gamma and residual) goes only
+        // into the int8 MMA GEMM's store; every other launch writes the product and the group runs as its own launch.
+        var mmqEpilogue = generic;
+        if (generic is not null && MatMulEpilogueTensorCount(n, generic) > MaxMatMulEpilogueArgs)
+        {
+            generic = null;
+        }
 
         // The split-f16 GEMM applies the epilogue in its store; the f16 tensor-core path in its split-K reduction (the bias / residual of
         // projections at 9-256 rows, whose grids split K), the group's own launch covering the other row counts.
@@ -1038,7 +1045,7 @@ internal sealed partial class GraphLowerer
             // Emitted under the outer condition only, so that matmuls reading the same rows share the q8 activations.
             var beforeMmq = _launchCondition;
             _launchCondition = outer;
-            if (EmitMmq(plan, generic) is { } mmqServed)
+            if (EmitMmq(plan, mmqEpilogue) is { } mmqServed)
             {
                 residualServed = mmqServed;
             }

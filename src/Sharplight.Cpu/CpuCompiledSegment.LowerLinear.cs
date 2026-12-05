@@ -65,6 +65,12 @@ internal sealed unsafe partial class CpuCompiledSegment
 
     private void LowerMatMul(Node n)
     {
+        if (_dynamicInt8.TryGetValue(n, out var dynamicInt8))
+        {
+            LowerDynamicInt8(n, dynamicInt8);
+            return;
+        }
+
         var ins = n.Inputs;
         var x = RowContig(RefF32(ins[0]));
         var w = WeightOperand(ins[1]);

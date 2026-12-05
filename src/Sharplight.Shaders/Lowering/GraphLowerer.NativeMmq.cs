@@ -200,10 +200,12 @@ internal sealed partial class GraphLowerer
             y8From: long.MaxValue, NativeMmqSplitOf(p.Node, p.N, p.K));
         if (epilogue is not null)
         {
+            // MQN_YSPLIT (#1710): the column members' outputs (y, y_1, y_2) instead of one output.
+            TensorRef[] outputs = epilogue.Members ?? [epilogue.Output];
             Emit($"{MatMulLabel(p)}{epilogue.Label} native mmq", [p.Node, .. epilogue.Group], variants,
-                [Pointer(quantized), Pointer(p.W), Pointer(epilogue.Output), Pointer(scratch), Pointer(arrivals), .. epilogue.Args.Select(a => Pointer(a)),
+                [Pointer(quantized), Pointer(p.W), .. outputs.Select(o => Pointer(o)), Pointer(scratch), Pointer(arrivals), .. epilogue.Args.Select(a => Pointer(a)),
                     TokenArg(p.X, p.RowsPerLead)],
-                [quantized, p.W, .. epilogue.Args], [epilogue.Output, scratch, arrivals]);
+                [quantized, p.W, .. epilogue.Args], [.. outputs, scratch, arrivals]);
             return;
         }
 

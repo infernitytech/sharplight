@@ -24,9 +24,10 @@ public sealed class QuantizedProductGemmTests
     private const float OutputScale = 0.05f;
 
     /// <summary>
-    /// x [T, K] → [LayerNorm] → QDQ → MatMul (int8 codes × row scales) → [QDQ] → + bias → GELU or + residual, as an ONNX QDQ file imports.
+    /// x [T, K] → [LayerNorm] → QDQ → MatMul (int8 codes × row scales) → [QDQ] → + bias → GELU or ([· layer-scale gamma] + residual), as an
+    /// ONNX QDQ file imports (DINOv2's layer scale: four tensors after the product, #1710).
     /// </summary>
-    private static (ComputeGraph Graph, Value X, Value? Residual) QdqLayer(bool outputQdq, bool residual, bool layerNorm = false)
+    private static (ComputeGraph Graph, Value X, Value? Residual) QdqLayer(bool outputQdq, bool residual, bool layerNorm = false, bool layerScale = false)
     {
         var tg = new TG();
         var b = tg.B;
@@ -63,6 +64,11 @@ public sealed class QuantizedProductGemmTests
         if (residual)
         {
             r0 = tg.InF("r", TG.T, N);
+            if (layerScale)
+            {
+                y = b.Mul(y, Constant("gamma", Rnd.F(N, 8, 0.3f), N));
+            }
+
             y = b.Add(y, r0);
         }
         else
@@ -83,10 +89,13 @@ public sealed class QuantizedProductGemmTests
     [InlineData(true, false, 40, true)]
     [InlineData(true, true, 20, true)]
     [InlineData(false, true, 4, true)]
-    public void QdqProductRunsAsAnInt8Gemm(bool outputQdq, bool residual, int t, bool layerNorm)
+    [InlineData(true, true, 200, false, true)]
+    [InlineData(true, true, 20, false, true)]
+    [InlineData(true, true, 2, false, true)]
+    public void QdqProductRunsAsAnInt8Gemm(bool outputQdq, bool residual, int t, bool layerNorm, bool layerScale = false)
     {
         Gpu.Require();
-        var (g, x, r) = QdqLayer(outputQdq, residual, layerNorm);
+        var (g, x, r) = QdqLayer(outputQdq, residual, layerNorm, layerScale);
         Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
         var labels = new List<string>();
         var inputs = new List<(Value V, Array Data)> { (x, Rnd.F((long)t * K, 3, 2f)) };
@@ -98,7 +107,7 @@ public sealed class QuantizedProductGemmTests
         // A requantized output may move by one step of its scale where the product lands on a rounding tie (f32 rounding of the scales).
         double atol = outputQdq ? OutputScale * 1.01 : 1e-4;
         Diff.Check("MatMul.qdq-int8", g, [new Step(t, 0, [.. inputs])], atol: atol, rtol: 1e-4, maxTokens: 256,
-            what: $"T={t} output QDQ {outputQdq} residual {residual} LayerNorm {layerNorm}",
+            what: $"T={t} output QDQ {outputQdq} residual {residual} LayerNorm {layerNorm} layer scale {layerScale}",
             inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
@@ -114,7 +123,72 @@ public sealed class QuantizedProductGemmTests
         }
         if (Gpu.Device.Info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred))
         {
-            Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? "Add,Add]" : "Gelu]", StringComparison.Ordinal));
+            Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? layerScale ? "Add,Mul,Add]" : "Add,Add]" : "Gelu]", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// x [T, K] → QDQ → q / k / v products (int8 codes × row scales, one x) → output QDQ (each its own scale) → + bias, as an ONNX QDQ
+    /// encoder's attention projections import (#1710): the optimizer merges them into one product over the concatenated rows.
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqProjections(int members)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, K);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s, string name)
+        {
+            var scale = Constant(name, [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        var codes = Qdq(x, InputScale, "sx");
+        for (int m = 0; m < members; m++)
+        {
+            var w = Rnd.F((long)N * K, 1710 + m, 127f);
+            for (int r = 0; r < N; r++)
+            {
+                float scale = 0.0005f * (1 + (r + m) % 7);
+                w[r * K] = 127;
+                for (int c = 0; c < K; c++)
+                {
+                    w[r * K + c] = MathF.Round(w[r * K + c]) * scale;
+                }
+            }
+
+            var y = Qdq(b.MatMul(codes, tg.WF($"w{m}", w, N, K)), OutputScale * (1 + 0.3f * m), $"so{m}");
+            b.Output($"y{m}", b.Add(y, Constant($"bias{m}", Rnd.F(N, 70 + m, 0.5f), N)));
+        }
+
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    /// <summary>
+    /// q / k / v projections of a QDQ encoder (#1710): on the int8 GEMMs; on CUDA the hand-written int8 MMA GEMM's store applies each
+    /// member's group (scales, output quantize / dequantize, bias), so no elementwise launch remains after the product.
+    /// </summary>
+    [Theory]
+    [InlineData(3, 200)]
+    [InlineData(3, 40)]
+    [InlineData(2, 200)]
+    [InlineData(3, 1)]
+    public void QdqProjectionsRunInTheInt8GemmsStore(int members, int t)
+    {
+        Gpu.Require();
+        var (g, x) = QdqProjections(members);
+        Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
+        Assert.Equal(members, g.Nodes.Count(n => n.Op.Name == "Slice"));
+        var labels = new List<string>();
+        double atol = OutputScale * 1.31 * 1.01;
+        Diff.Check("MatMul.qdq-int8-qkv", g, [new Step(t, 0, [(x, Rnd.F((long)t * K, 5, 2f))])], atol: atol, rtol: 1e-4, maxTokens: 256,
+            what: $"T={t} members {members}",
+            inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        if (Gpu.Device!.Info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred) && Sharplight.Shaders.DiagnosticSwitches.NativeMmqSlicedEpilogue)
+        {
+            Assert.Contains(labels, l => l.Contains($"+{members} slices fused[Div,Round,Clip,Mul,Add] native mmq", StringComparison.Ordinal));
         }
     }
 

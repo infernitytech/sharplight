@@ -286,11 +286,17 @@ internal sealed partial class GraphLowerer
         }
 
         var src = new StringBuilder();
-        src.Append(CudaEpilogueHelpers);
+        src.Append(NativeMmqEpilogueHelpers);
         src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((_, i) => $"const float* e{i}; "))}");
         src.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))})");
         src.AppendLine("{");
-        AppendCudaEpilogueBody(src, fused.Group, name);
+        foreach (var node in fused.Group)
+        {
+            var local = "v" + name.Count;
+            src.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {NativeMmqEpilogueExpression(node, name)};");
+            name[node.Output] = local;
+        }
+
         src.AppendLine(CultureInfo.InvariantCulture, $"    return {name[fused.Output]};");
         src.AppendLine("}");
         src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))})");

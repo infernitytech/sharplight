@@ -739,6 +739,9 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
 
 #else
 
+#ifndef O_SPLIT
+#define O_SPLIT 0
+#endif
 struct Params
 {
     float* q;
@@ -781,6 +784,9 @@ struct Params
     int* look;   // [T] rows of this pass each query row also sees after its own (Gemma 3's image rows; see LOOKAHEAD)
 #endif
     uint* arrivals;   // DEC_FUSED_COMBINE: [T, DEC_GROUPS] split arrivals of `decode`, zero between launches (else unused)
+#if O_SPLIT
+    uint8_t* ys;      // O_SPLIT (fe): the o projection's block-scaled (or block-split) rows of the output, FE_YS_ROW_BYTES per row
+#endif
     uint T;
     uint row0;   // first query row of this launch (long prefills are sliced into several launches)
 #if CROSS_ATTN
@@ -2934,6 +2940,20 @@ using namespace linalg;
 #if FE_DS > 1 && (FE_ND % FE_DS != 0 || FE_NO % FE_DS != 0)
 #error "FE_DS needs head sizes split into whole fragments"
 #endif
+// O_SPLIT (bidirectional FE_REG with FE_DS 1, no key ranges, DV % 32 == 0; #1712): the epilogue also writes the output as the rows the
+// o projection's split-f16 GEMM reads with X_BLOCKS (common.slang, block-scaled rows with O_SPLIT_HALVES 1, block-split rows with 2), row
+// qRow0 + t of HQ · DV values, so no split_rows / split_blocks launch converts the f32 rows. O_SPLIT 1: the f32 rows too; 2: these rows only.
+// A 32-value block is two output fragments of one head: each lane holds 8 values of each of its two rows, the 4 lanes of a quad the
+// whole block row, as in gemm_cm2's Y_SPLIT store, whose rounding and scale rule (split_scale of the block's largest magnitude,
+// split_h2) it repeats.
+#ifndef O_SPLIT_HALVES
+#define O_SPLIT_HALVES 1
+#endif
+#if O_SPLIT && (!FE_REG || FE_DS != 1 || FA_KSPLIT != 1 || FE_CAUSAL || !FULL_ATTN || DV % 32 != 0)
+#error "O_SPLIT takes bidirectional fe with the register softmax, FE_DS 1, no key ranges and DV % 32 == 0"
+#endif
+#define FE_YS_K (uint64_t(HQ) * DV)
+#define FE_YS_ROW_BYTES (2 * O_SPLIT_HALVES * FE_YS_K + SPLIT_BLOCK_SCALE_BYTES(FE_YS_K))
 #define FE_P_SCALE 4096.0
 // FE_KCHUNK > 0 (FE_CAUSAL, FA_KSPLIT > 1; no WINDOW, LOOKAHEAD or sinks): adaptive key ranges. A block whose last query
 // sees L keys splits them into ceil(L / FE_KCHUNK) ranges (at most FA_KSPLIT, equal whole tiles), one workgroup each (grid z = range,
@@ -3757,6 +3777,51 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             }
         }
 #endif
+#if O_SPLIT
+        // The o projection's rows (see O_SPLIT): fragments i, i + 1 are one 32-value block of the head's output row.
+        [ForceUnroll]
+        for (uint i = 0; i < FE_NOW; i += 2)
+        {
+            [ForceUnroll]
+            for (uint hr = 0; hr < 2; hr++)
+            {
+                uint t = tq0 + 8 * hr;
+                float fr = hr == 0 ? f2.x : f2.y;
+                float v[8];
+                [ForceUnroll] for (uint q = 0; q < 8; q++) v[q] = o[i + (q >> 2)][4 * hr + (q & 3)] * fr;
+                float m = 0;
+                [ForceUnroll] for (uint q = 0; q < 8; q++) m = max(m, abs(v[q]));
+                m = max(m, WaveReadLaneAt(m, lane ^ 1));
+                m = max(m, WaveReadLaneAt(m, lane ^ 2));
+                float sc = split_scale(m);
+                uint hw[4], lw[4];
+                [ForceUnroll] for (uint q = 0; q < 8; q += 2) hw[q / 2] = split_h2(v[q] * sc, v[q + 1] * sc, lw[q / 2]);
+                // Lane pairs swap words so that each lane stores 4 adjacent columns as 8 bytes (as gemm_cm2's Y_SPLIT store).
+                bool odd = (lane & 1) != 0;
+                uint gh[2], gl[2];
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    gh[f] = WaveReadLaneAt(odd ? hw[2 * f] : hw[2 * f + 1], lane ^ 1);
+                    gl[f] = WaveReadLaneAt(odd ? lw[2 * f] : lw[2 * f + 1], lane ^ 1);
+                }
+                if (t >= qT) continue;
+                uint64_t row = uint64_t(p.ys) + uint64_t(qRow0 + t) * FE_YS_ROW_BYTES;
+                uint nb = h * DV + i * 16;
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    uint n = nb + 16 * f + c2 + (odd ? 6 : 0);
+                    *(uint2*)(row + uint64_t(n) * 2) = odd ? uint2(gh[f], hw[2 * f + 1]) : uint2(hw[2 * f], gh[f]);
+#if O_SPLIT_HALVES == 2
+                    *(uint2*)(row + (FE_YS_K + n) * 2) = odd ? uint2(gl[f], lw[2 * f + 1]) : uint2(lw[2 * f], gl[f]);
+#endif
+                }
+                if (lane % 4 == 0) *(float*)(row + 2 * O_SPLIT_HALVES * FE_YS_K + (nb / 32) * 4) = 1.0 / sc;
+            }
+        }
+#endif
+#if O_SPLIT != 2
         [ForceUnroll]
         for (uint i = 0; i < FE_NOW; i++)
         {
@@ -3780,6 +3845,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
                 }
             }
         }
+#endif
     }
 #else
     // Row factors: 1 / (2^12 · l) for the output; 1 / 2^12 for unnormalized partials (part[range][row][h] = (o[DV], m, l)).

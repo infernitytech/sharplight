@@ -55,8 +55,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   compile to branches and cost ~50 %, so keep the mask arithmetic, and time it single-core (`DOTNET_PROCESSOR_COUNT=1 taskset -c N`).
 
 - Dynamic int8 files (#1696, benchmarks/1696.md): DynamicQuantizeLinear is emitted as Reduce / Round(Div) / Clip (bit-equal to ORT's codes)
-  and MatMulInteger / ConvInteger as f32 GEMMs / convs of the zero-point-shifted integers (exact products, f32 sums; never the CPU's u8 × s8 VNNI tiles, so no
-  int16 saturation). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
+  and MatMulInteger / ConvInteger as f32 GEMMs / convs of the zero-point-shifted integers (exact products, f32 sums). The CPU lowering (#1714,
+  benchmarks/1714.md, `CpuCompiledSegment.DynamicInt8.cs`) runs `MatMul(Clip(Add(Round(Div(x, s)), z), 0, 255) - z', W)` with integer weights in [-128, 127]
+  as one `DynamicInt8MatMulOp`: codes u - 128 quantized while packing (`IntGemm.PackDynamic`, bit-equal to the graph's), the int8 tile, the
+  zero points as (128 - z') · Σw per column, then the file's scale Mul / bias Add / layer-scale Mul (per Slice of a merged q / k / v product too)
+  and the usual epilogue; only on tiles with exact int32 products (`IntGemm.ExactProducts`: VNNI, Arm64 `sdot`; not `pmaddubsw`, whose int16 pairs
+  saturate on -128 · -128, nor the x86 `sdot` emulation). Same values as the decomposed graph; `SHARPLIGHT_CPU_DYNAMIC_INT8=0` off. Whole-tensor
+  Reduce max / min run as one parallel `MinMaxOp`. GPUs still run the decomposed graph (Vulkan follow-up #1716). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
   per-tensor scales, so one batch's worst-image cosine to fp32 varies by ±0.03 between runtimes, ORT's own optimization levels and 1e-4
   input noise. Compare engines with `bench/onnx/int8_spread.py` (distribution over perturbed inputs), not one draw.
 
@@ -90,7 +95,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   readers from their first row (`AddIntegerQ8CopyOutput`, `Q8Integer`: a byte per code, subgroup sums per block; readers take them through
   `_integerQ8Copies` / `ProducerQ8CopyOf`; `SHARPLIGHT_INTEGER_Q8_COPY=0` off) and skips the f32 codes there. Readers' weight types are
   predicted with `ReaderWeightType` (Q8_0 → Q8_0R before the weight is bound): without it every Q8_0 reader looked like an f16 GEMM and its
-  producer wrote an unread f16 copy. Open: q / k / v output QDQ, attention-output codes, DINOv2 layer scale (#1710). Disable with `disabledGraphPasses: [GraphPasses.QuantizedProducts]`.
+  producer wrote an unread f16 copy. Disable with `disabledGraphPasses: [GraphPasses.QuantizedProducts]`.
+- QDQ q / k / v and layer scale in the int8 GEMM's store (#1710, docs/benchmarks/1710.md): `ProjectionMerge` makes one product of the q / k / v
+  projections, sliced into members that each requantize and add their bias; `FindSlicedProductEpilogues` (`LoweringUnit.SlicedEpilogues` /
+  `SliceHead`) lets CUDA's `gemm_mmq_native` store every member's group into its own output (`MQN_YSPLIT`, `MQN_EPIS`; the member units run only
+  for the batches the GEMM does not serve; `SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0` off). Groups with more than 3 tensors (DINOv2's scales,
+  bias, layer-scale gamma, residual) fold only for int8 MMA products (`MaxNativeMmqEpilogueArgs`); the other launches run them on their own.
+  Open: attention-output codes (#1715).
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
   `Tile` the bias over heads, which `HeadInvariantSource` (Core `AttentionFusion`) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0 on CUDA C++: half blocks of 16 weights, `MV_Q4_HALF`;

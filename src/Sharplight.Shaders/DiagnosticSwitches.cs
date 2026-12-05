@@ -193,6 +193,10 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_SPLITK_EPILOGUE=0</c>: run a matmul's bias / residual group as its own launch instead of in the split-K
 /// reduction of the f16 tensor-core GEMM.</item>
 /// <item><c>SHARPLIGHT_NATIVE_GEMM_EPILOGUE=0</c>: keep f16-weight matmuls with a folded group off the hand-written f16 GEMM (#1691).</item>
+/// <item><c>SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0</c>: a fixed-batch product with a folded group takes the hand-written f16 GEMM at every
+/// row count from 1,024 instead of where it is estimated faster than gemm_cm2 + the group's launch (#1706).</item>
+/// <item><c>SHARPLIGHT_NATIVE_F16_WAVE_COST=0</c>: the hand-written f16 GEMM's tile choice without tensor copies counts a token tile past the
+/// batch's last row as a full one and no stores (the estimate before #1706).</item>
 /// <item><c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>: fold no elementwise group into f16 / bf16 weight matmuls (#1691).</item>
 /// <item><c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>: the many-tile K split rule ignores the reduction (#1691).</item>
 /// <item><c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: whole tiles before a part-filled one that still take the part-tile K split (default 2, #1691).</item>
@@ -605,6 +609,13 @@ internal static class DiagnosticSwitches
     /// reading its output; every such reader stages it from the f32 codes (<c>conv_int8_stage</c>, #1709).
     /// </summary>
     public static bool ConvInt8Producers { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_PRODUCERS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0</c>: a product whose columns are sliced into the members of a QDQ encoder's merged q / k / v
+    /// projection stores its own group's output, and each member's group (output quantize / dequantize, bias) runs as its own launch,
+    /// instead of the dense int8 MMA GEMM storing every member's group output (#1710).
+    /// </summary>
+    public static bool NativeMmqSlicedEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE");
 
     /// <summary>
     /// <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>: the row kernel producing the int8 codes of a static quantization (<c>Clip(Round(x / s))</c>, read by
@@ -1128,6 +1139,13 @@ internal static class DiagnosticSwitches
     /// keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
+
+    /// <summary>
+    /// True (default): bidirectional attention on <c>fe</c>'s register softmax whose output only split-f16 GEMMs read (an encoder's o
+    /// projection) writes their block-scaled (or block-split) rows from its epilogue (<c>O_SPLIT</c>, #1712) instead of f32 rows and a
+    /// <c>split_rows</c> launch per layer; <c>SHARPLIGHT_ATTN_SPLIT_OUT=0</c> keeps the f32 output.
+    /// </summary>
+    public static bool AttentionSplitOutput { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_OUT");
 
     /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
@@ -2091,6 +2109,18 @@ internal static class DiagnosticSwitches
     /// on the generated GEMMs instead of the hand-written f16 GEMM with the group in its store (<c>H_EPI1</c>, #1691).
     /// </summary>
     public static bool NativeGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_GEMM_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0</c>) runs a fixed-batch f16-weight matmul with a folded group on the hand-written f16 GEMM
+    /// at every row count from 1,024 (as #1691 did) instead of only where it is estimated faster than gemm_cm2 + the group's own launch (#1706).
+    /// </summary>
+    public static bool NativeEpilogueChoice { get; } = IsNotZero("SHARPLIGHT_NATIVE_EPILOGUE_CHOICE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_F16_WAVE_COST=0</c>) estimates the hand-written f16 GEMM's tiles without tensor copies as before #1706:
+    /// a token tile past the batch's last row costs a full one, no K or store term, the speeds of the RTX PRO 4500 fit.
+    /// </summary>
+    public static bool NativeF16WaveCost { get; } = IsNotZero("SHARPLIGHT_NATIVE_F16_WAVE_COST");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>) folds no elementwise group into f16 / bf16 weight matmuls (as before #1691): the

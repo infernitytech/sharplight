@@ -84,6 +84,11 @@ internal sealed partial class GraphLowerer
             FoldResidualMatMuls(units, consumers);
         }
 
+        if (!DiagnosticSwitches.NoMatMulEpilogue && DiagnosticSwitches.NativeMmqSlicedEpilogue)
+        {
+            FindSlicedProductEpilogues(units, consumers);
+        }
+
         if (!DiagnosticSwitches.NoGroupMerge)
         {
             MergeSiblingGroups(units, consumers);
@@ -260,7 +265,7 @@ internal sealed partial class GraphLowerer
     private void MergeSiblingGroups(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
         var halves = units.Where(u => u.Halves is not null).Select(u => u.Halves!.Value.Group).ToHashSet();
-        bool Plain(LoweringUnit u) => IsPlainElementwiseUnit(u) && u.Gathers is null && u.Absorbed is null && !halves.Contains(u);
+        bool Plain(LoweringUnit u) => IsPlainElementwiseUnit(u) && u.Gathers is null && u.Absorbed is null && !halves.Contains(u) && u.SliceHead is null;
         HashSet<Value> External(List<Node> group)
         {
             var produced = group.Select(n => n.Output).ToHashSet();
@@ -786,7 +791,8 @@ internal sealed partial class GraphLowerer
             var inGroup = group.ToHashSet();
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             var matmul = external.Select(v => v.Producer).OfType<Node>().FirstOrDefault(p => p.Op.Name == "MatMul" && position.ContainsKey(p));
-            if (matmul is null || external.Count(v => EpilogueLiteral(v) is null) > MaxMatMulEpilogueArgs + 1 || _segmentOutputs.Contains(matmul.Output)
+            if (matmul is null || external.Count(v => EpilogueLiteral(v) is null) > (NativeMmqEpilogueWeights(matmul) ? MaxNativeMmqEpilogueArgs : MaxMatMulEpilogueArgs) + 1
+                || _segmentOutputs.Contains(matmul.Output)
                 || matmul.Output.Type != DataType.F32 || consumers[matmul.Output].Any(c => !inGroup.Contains(c)))
             {
                 continue;
@@ -843,6 +849,20 @@ internal sealed partial class GraphLowerer
 
     /// <summary>Most extra tensors (besides the product) a matmul store epilogue reads (one-element constants are literals).</summary>
     private const int MaxMatMulEpilogueArgs = 3;
+
+    /// <summary>
+    /// Most extra tensors the int8 MMA GEMM's store epilogue reads (<see cref="NativeMmqEpilogueSource"/>, #1710): a group with more than
+    /// <see cref="MaxMatMulEpilogueArgs"/> (DINOv2's o / down projection: scales, bias, layer-scale gamma, residual) folds only for
+    /// the matmuls it serves, and only that GEMM applies it (the other launches run the group on its own).
+    /// </summary>
+    private const int MaxNativeMmqEpilogueArgs = 6;
+
+    /// <summary>The tensors (not one-element constants) <paramref name="epilogue"/> reads besides <paramref name="matmul"/>'s product.</summary>
+    private static int MatMulEpilogueTensorCount(Node matmul, MatMulEpilogue epilogue)
+    {
+        var produced = epilogue.Group.Select(n => n.Output).ToHashSet();
+        return epilogue.Group.SelectMany(n => n.Inputs).Where(v => v != matmul.Output && !produced.Contains(v) && EpilogueLiteral(v) is null).Distinct().Count();
+    }
 
     /// <summary>
     /// How a matmul epilogue reads <paramref name="v"/>: 0 one scalar, 1 a row vector indexed by the output column (its last

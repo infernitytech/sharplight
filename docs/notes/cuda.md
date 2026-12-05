@@ -21,6 +21,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §311): no f16 cell slower. The FP8 tensor-copy
   GEMM (`F8N_SK`) takes the same rule with a fixup of 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`; `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off,
   fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
+- f16 prompt GEMM without tensor copies (Ada / Ampere, #1706, docs/benchmarks/1706.md): the tile choice (`NativeF16Estimate`) counts K steps at
+  K-dependent speeds (`NativeF16WaveSpeed`: 64 x 256 is relatively fast at K ≤ 1,024, 128 x 128 at K ≥ 4,096), the store of a wave's outputs
+  (`NativeF16StoreStepsPerByte`; the non-persistent blocks of a wave store together, nothing hides it) and the token tile past the last row at
+  0.45-0.75 of a whole one (`PartialTileWaves`); `SHARPLIGHT_NATIVE_F16_WAVE_COST=0` restores the old estimate. The TMA estimate is unchanged.
+  Fixed-batch products with an `H_EPI1` group compare that estimate with gemm_cm2 + the group's launch (`NativeEpilogueFaster`,
+  `SHARPLIGHT_NATIVE_EPILOGUE_CHOICE=0`): on the RTX 4090 gemm_cm2's 128 x 128 tiles are ~1.2x faster per tile, so the hand-written GEMM wins
+  only where the group's launch (wide GELU outputs) costs more than that. Fitted on the 4090 only; LLM prefill (Llama-3.2-1B, Ministral-3B bf16)
+  keeps its launches.
 - Narrow f16 products at prompt sizes (#1283, benchmarks §371): at most 128 outputs (Qwen3.8's merged β / α [5120 → 96], routers) take the f16
   GEMM's decode form (`H_CFG 2`, 64 x 32 tiles, no K split) past 64 rows where `NativeF16NarrowFaster` estimates it faster than gemm_cm2's
   split-K + `splitk_reduce` (128-column tiles pad them; label `native narrow`; `SHARPLIGHT_NATIVE_F16_NARROW=0|1` off / always). The decode form
@@ -415,7 +423,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   f32 row scales, derived on upload. Tiles 128x64 / 64x128 (8 warps) or 64x64 (4 warps) with a K split whose last block adds the int32 slices
   (`ChooseConvInt8`, tuned in a harness: the split's partial traffic costs about an idle third of the SMs). Each block starts its K steps at
   its own offset (`CI8_ROTATE`): blocks of one wave otherwise read the same weight lines in lockstep (-5-8 %). Its epilogue is generated CUDA
-  (`ConvInt8EpilogueSource`, shared helpers `CudaEpilogueHelpers` / `AppendCudaEpilogueBody` with the int8 GEMM's) with any number of literals,
+  (`ConvInt8EpilogueSource`, with the int8 GEMM's `NativeMmqEpilogueHelpers` / `NativeMmqEpilogueExpression`) with any number of literals,
   per-channel vectors and residuals, so the fusion planner gives int8 convs `ConvHead`s beyond `MaxConvEpilogueArgs` (`ConvInt8EpilogueFits`).
   Efficiency is still low (~150-200 TOPS of the RTX 5090's ~1,020 int8 mma.sync TOPS at ResNet-18 b8 shapes; loads-bound, not latency-bound:
   more stages changed nothing; #1724). Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off.
@@ -427,3 +435,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   correction (`div_rc`), and erff is ~13 µs of a [768 → 3072] GELU store (common.slang's A&S `erf_approx` with an IEEE reciprocal was slower
   still, 80 vs 72 µs). Fused vs separate at 1,576 rows (RTX 4090): q / k / v + scale 41 vs 50 µs, o + QDQ + bias + residual 23 vs 25.5,
   up + QDQ + bias + GELU 72 vs 72. `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off.
+  #1710: the epilogue runs over all accumulators before the first store — `mq_st2` / `mq_st1` are `asm volatile` with a memory clobber, so
+  epilogue loads interleaved with the stores each waited for the previous store (up + GELU 70.5 → 63.2 µs, DINOv2-L o + layer scale + residual
+  36.2 → 32.7). `MQN_YSPLIT` (column members of a sliced product, each with its own output and `MQN_EPIS`) runs one store loop per member
+  (a generic lambda over `mq_member<M>`), so each loop holds only its member's epilogue (46.1 → 43.9 µs before the pre-store pass).

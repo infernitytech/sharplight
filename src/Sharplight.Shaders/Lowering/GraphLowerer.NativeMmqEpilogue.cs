@@ -9,46 +9,35 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The CUDA C++ store epilogue of the dense int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_EPI1</c> over <c>MQN_EPI_FIELDS</c>, #1692):
     /// the source before the kernel file, the tensors it reads (after the GEMM's own parameters), the tensor it writes instead of the product,
-    /// the fused group and its label.
+    /// the fused group and its label. With <paramref name="Members"/> (#1710, <see cref="NativeMmqSlicedEpilogueSource"/>): the outputs of
+    /// the column members (<paramref name="Output"/> the first), each written through its own group (<c>MQN_YSPLIT</c>), and the member
+    /// units the GEMM serves.
     /// </summary>
-    private sealed record NativeMmqEpilogueCode(string Source, TensorRef[] Args, TensorRef Output, List<Node> Group, string Label);
+    private sealed record NativeMmqEpilogueCode(string Source, TensorRef[] Args, TensorRef Output, List<Node> Group, string Label,
+        TensorRef[]? Members = null, LoweringUnit[]? MemberUnits = null);
+
+    /// <summary>The device helpers of the generated store epilogues (<see cref="NativeMmqEpilogueSource"/>).</summary>
+    private const string NativeMmqEpilogueHelpers =
+        "static __device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.0f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }\n"
+        + "static __device__ __forceinline__ float gelu_erf(float x) { return 0.5f * x * (1.0f + erff(x * 0.7071067811865476f)); }\n"
+        + "static __device__ __forceinline__ float div_ieee(float a, float b) { return __fdiv_rn(a, b); }\n"
+        + "static __device__ __forceinline__ float round_even(float x) { return rintf(x); }\n"
+        + "static __device__ __forceinline__ float asfloat(unsigned int u) { return __uint_as_float(u); }\n"
+        // a / b for a constant b with its rounded reciprocal rb: q = a · rb corrected once by the remainder (div_ieee's form, math_ext.slang),
+        // instead of the full division's instruction sequence (a store epilogue runs while the tensor cores wait).
+        + "static __device__ __forceinline__ float div_rc(float a, float b, float rb) { float q = a * rb; return fmaf(fmaf(-q, b, a), rb, q); }\n";
+
+    /// <summary>
+    /// The CUDA statement computing <paramref name="node"/> of a store epilogue from the locals in <paramref name="name"/>: a division by
+    /// a one-element constant as <c>div_rc</c> with its rounded reciprocal, any other operation as the elementwise launch's expression.
+    /// </summary>
+    private static string NativeMmqEpilogueExpression(Node node, Dictionary<Value, string> name)
+        => node.Op.Name == "Div" && EpilogueLiteral(node.Inputs[1]) is { } divisor
+            ? $"div_rc({name[node.Inputs[0]]}, {divisor}, asfloat(0x{BitConverter.SingleToUInt32Bits(1f / BitConverter.ToSingle(node.Inputs[1].ConstantData!)):x8}u))"
+            : CudaExpression(OpExpr(node, [.. node.Inputs.Select(i => name[i])]));
 
     /// <summary>Elementwise operations the dense int8 MMA GEMM's store epilogue expresses (<see cref="NativeMmqEpilogueSource"/>).</summary>
     private static readonly HashSet<string> s_nativeMmqEpilogueOps = [.. s_cudaEpilogueOps, "Div", "Round"];
-
-    /// <summary>
-    /// Device functions the generated CUDA store epilogues call (<see cref="NativeMmqEpilogueSource"/>, <see cref="ConvInt8EpilogueSource"/>):
-    /// the GELUs, <c>div_ieee</c> as <c>__fdiv_rn</c>, <c>round_even</c> as <c>rintf</c>, <c>asfloat</c> and <c>div_rc</c> (a / b for a
-    /// constant b with its rounded reciprocal rb: q = a · rb corrected once by the remainder, div_ieee's form in math_ext.slang, instead of
-    /// the full division's instruction sequence while the tensor cores wait).
-    /// </summary>
-    private const string CudaEpilogueHelpers = """
-        static __device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.0f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }
-        static __device__ __forceinline__ float gelu_erf(float x) { return 0.5f * x * (1.0f + erff(x * 0.7071067811865476f)); }
-        static __device__ __forceinline__ float div_ieee(float a, float b) { return __fdiv_rn(a, b); }
-        static __device__ __forceinline__ float round_even(float x) { return rintf(x); }
-        static __device__ __forceinline__ float asfloat(unsigned int u) { return __uint_as_float(u); }
-        static __device__ __forceinline__ float div_rc(float a, float b, float rb) { float q = a * rb; return fmaf(fmaf(-q, b, a), rb, q); }
-
-        """;
-
-    /// <summary>
-    /// Appends one <c>float vN = ...;</c> line per node of <paramref name="group"/> (in order) to a generated CUDA epilogue function:
-    /// the elementwise launch's expressions (<see cref="OpExpr"/>) in their CUDA form (<see cref="CudaExpression"/>), a division by a
-    /// one-element constant as <c>div_rc</c>. <paramref name="name"/> maps the values already named (inputs, arguments) and gets the nodes' outputs.
-    /// </summary>
-    private static void AppendCudaEpilogueBody(StringBuilder src, List<Node> group, Dictionary<Value, string> name)
-    {
-        foreach (var node in group)
-        {
-            var local = "v" + name.Count;
-            string expression = node.Op.Name == "Div" && EpilogueLiteral(node.Inputs[1]) is { } divisor
-                ? $"div_rc({name[node.Inputs[0]]}, {divisor}, asfloat(0x{BitConverter.SingleToUInt32Bits(1f / BitConverter.ToSingle(node.Inputs[1].ConstantData!)):x8}u))"
-                : CudaExpression(OpExpr(node, [.. node.Inputs.Select(i => name[i])]));
-            src.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {expression};");
-            name[node.Output] = local;
-        }
-    }
 
     /// <summary>
     /// The store epilogue of <paramref name="epilogue"/> over the product of plan <paramref name="p"/> for the dense int8 MMA GEMM, or null
@@ -66,6 +55,12 @@ internal sealed partial class GraphLowerer
             || epilogue.Group.Any(node => !s_nativeMmqEpilogueOps.Contains(node.Op.Name)) || !epilogue.Output.Shape.Equals(matmul.Output.Shape))
         {
             return null;
+        }
+
+        if (_slicedHead is { SlicedEpilogues: { } members, MatMulHead: { } head } && head == matmul
+            && NativeMmqSlicedEpilogueSource(p, epilogue, members) is { } sliced)
+        {
+            return sliced;
         }
 
         var output = Produce(epilogue.Output);
@@ -105,11 +100,17 @@ internal sealed partial class GraphLowerer
         }
 
         var src = new StringBuilder();
-        src.Append(CudaEpilogueHelpers);
+        src.Append(NativeMmqEpilogueHelpers);
         src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_EPI_FIELDS {string.Concat(args.Select((_, i) => $"const float* e{i}; "))}");
         src.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_mqn_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))})");
         src.AppendLine("{");
-        AppendCudaEpilogueBody(src, epilogue.Group, name);
+        foreach (var node in epilogue.Group)
+        {
+            var local = "v" + name.Count;
+            src.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {NativeMmqEpilogueExpression(node, name)};");
+            name[node.Output] = local;
+        }
+
         src.AppendLine(CultureInfo.InvariantCulture, $"    return {name[epilogue.Output]};");
         src.AppendLine("}");
         src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_EPI1(m, n, t) sl_mqn_epi(m{string.Concat(reads.Select(r => ", " + r))})");

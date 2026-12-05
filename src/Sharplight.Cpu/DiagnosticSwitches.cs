@@ -11,6 +11,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_PIN=core|cache</c>: pin pool worker i to one CPU / one last-level cache's CPUs (Linux / Android, performance cores first; <see cref="CpuAffinity"/>, off by default, #622).</item>
 /// <item><c>SHARPLIGHT_CPU_HEAP_TRIM=0</c>: do not hand freed native memory back to the OS with glibc's <c>malloc_trim</c> after segments are disposed (<see cref="NativeHeapTrim"/>, #1632).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_FUSION=1</c>: disable elementwise fusion into producing ops.</item>
+/// <item><c>SHARPLIGHT_CPU_DYNAMIC_INT8=0</c>: dynamically quantized products (ONNX DynamicQuantizeLinear → MatMulInteger, #1714) run as the decomposed f32 graph instead of <see cref="DynamicInt8MatMulOp"/>.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>: no L2 row blocking of GEMMs on prepacked f32 weights (one panel over all rows per task).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1</c>: GEMMs on prepacked f32 weights whose packed operands exceed the L3 budget run all of K in one pass (no K chunks).</item>

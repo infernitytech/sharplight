@@ -83,7 +83,7 @@ internal sealed partial class GraphLowerer
         var halvesGroups = units.Where(u => u.Halves is not null).Select(u => u.Halves!.Value.Group).ToHashSet();
         foreach (var unit in units)
         {
-            if (IsPlainElementwiseUnit(unit) && !halvesGroups.Contains(unit))
+            if (IsPlainElementwiseUnit(unit) && !halvesGroups.Contains(unit) && unit.SliceHead is null)
             {
                 stridedWriters.UnionWith(unit.FusedOutputs ?? []);
             }
