@@ -283,6 +283,27 @@ def normalize_sharplight(res, model, precision, batch, out_file):
         res["error"] = "no output dump"
 
 
+def regate_dir(out):
+    """common.regate over every cell JSON of a results folder, then its status.tsv line (status ok <-> failed)."""
+    import glob
+    for path in sorted(glob.glob(os.path.join(out, "cells", "*.json"))):
+        with open(path) as f:
+            res = json.load(f)
+        if res.get("status") not in ("ok", "failed", "disturbed") or res.get("cosMin") is None:
+            continue
+        before = res["status"]
+        common.regate(res)
+        if res["gateOk"]:
+            res["status"] = "disturbed" if before == "disturbed" else "ok"
+        else:
+            res["status"] = "failed"
+        with open(path, "w") as f:
+            json.dump(res, f, indent=1)
+        record_status(out, res)
+        if res["status"] != before:
+            print(f"{res['cell']}: {before} -> {res['status']} (cosine {res['cosMin']})")
+
+
 def record_status(out, res):
     path = os.path.join(out, "status.tsv")
     key = (res["model"], res["precision"], res["engine"], str(res["batch"]))
@@ -355,7 +376,11 @@ def main():
     ap.add_argument("--timeout-s", type=float, default=1800)
     ap.add_argument("--sharplight-strict", action="store_true", help="Sharplight GPU cells at the default Strict precision")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--regate", action="store_true", help="re-apply the current quality gate to --out's cell JSONs and status.tsv, run nothing")
     a = ap.parse_args()
+    if a.regate:
+        regate_dir(a.out)
+        return
     cells = os.path.join(a.out, "cells")
     os.makedirs(cells, exist_ok=True)
     if not a.dry_run:

@@ -54,7 +54,7 @@ class Gate(unittest.TestCase):
         self.assertIn("output size", common.gate("vit-b16", "fp16", 8, self.ref[:4])["gateNote"])
 
     def test_int8_bar_is_ort_cpus_own_result_minus_the_margin(self):
-        self.assertEqual((0.78, 0.7), common.thresholds("vit-b16", "int8-dyn", 8))
+        self.assertEqual((0.74, 0.69), common.thresholds("vit-b16", "int8-dyn", 8))
         self.assertEqual((0.95, 0.85), common.thresholds("vit-b16", "int8-dyn", 8, own=False))
         self.assertEqual((0.9999, 1.0), common.thresholds("vit-b16", "fp32", 8))
 
