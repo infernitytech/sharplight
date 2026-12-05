@@ -31,6 +31,17 @@ public sealed class BatchInvariantHeadTests
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
+        if (!batchInvariant)
+        {
+            // GraphLowerer.PlainDeepK: only CUDA devices with the int8 MMA GEMM (Ada 8.9, Blackwell 12.x) take 128-value K blocks in plain
+            // compiles; elsewhere (Ampere, Hopper) or with SHARPLIGHT_GEMM_DEEP_K=0, the 17-64-row tiles keep 64-value blocks and their sums
+            // differ from the 128-row tiles' (#1695: the RTX 5090 failed this case before #1690 enabled the rule on 12.x).
+            var cudaDevice = (CudaDevice)device;
+            Assert.SkipUnless(cudaDevice.EnabledFeatures.Contains(DeviceFeatures.NativeGemmInt8)
+                && FeatureToggles.ReadBool("SHARPLIGHT_GEMM_DEEP_K") is not false,
+                $"Plain compiles keep 64-value K blocks on compute capability {cudaDevice.Properties.ComputeCapability} (GraphLowerer.PlainDeepK).");
+        }
+
         const int Rows = 300;
         var random = new Random(1639);
         var x = new float[(long)Rows * k];
