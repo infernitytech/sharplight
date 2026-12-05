@@ -202,8 +202,21 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   common.slang's `wave_sum_f` / `wave_max_f` / `wave_first_lane`: unrolled full-warp shuffles, same order, bit-identical, other masks fall back)
   and CUDA math library calls that are one instruction in SPIR-V (`fmodf` in `round_even` → `rintf`). With these the row norms run as fast as
   their SPIR-V form (layernorm_wg at 1,576 x 768 rows 5.0 µs, the fused LayerNorm + QDQ codes kernel 8.8 → 5.9 µs back to back).
-  `--profile` on CUDA times each launch alone (event pair + synchronize), which adds ~1.5 µs per small launch against launches back to back
-  (fill 3.1 vs 1.4 µs); compare tiny kernels across providers with that in mind (#1721).
+
+- Profiles (`--profile`, `CudaSegment.Profile`, `SHARPLIGHT_CUDA_PROFILE=1`; #1721, docs/benchmarks/1721.md): `CudaQueuedProfile` holds the
+  segment's stream on a host-mapped word (`cuStreamWaitValue32`), queues up to 120 launches with a one-thread `%globaltimer` stamp kernel
+  after each, then releases the stream; a launch's time is the interval between its stamps minus the stamp's own time (17 stamps back to back
+  at each chunk's start). So the launches run back to back and per-launch times add up to the chunk's back-to-back GPU time (ViT-B/16 QDQ b8:
+  2.955 vs 2.954 ms; Llama-3.2-1B 2,048-row step 29.64 ms profiled vs 29.56 unprofiled), like Vulkan's in-command-buffer timestamps.
+  Not events between the launches: an event record stops the front end from preparing the next launch, ~1-3 µs per launch on the RTX 4090
+  (same chunk 3.30 ms) — the cost the old profile paid, not the host's launch gap (queued events measured the same as one launch at a
+  time). Profiled launches are never programmatic dependents and never side by side, so a step's sum can still exceed its unprofiled
+  graph time where those overlap. Profile numbers before #1721 (benchmark docs up to #1711) timed each launch alone (event, launch, event,
+  synchronize): small kernels read ~1-3 µs higher (fill 2.0-3.1 → 0.7 µs, `LayerNorm+fused[Div,Round,Clip]` 7.2 → 5.8, `layernorm_wg` 7.2 →
+  5.0 µs minima); large kernels about the same (Llama `gemm_f16_native` 852 → 849 µs; the RTX 4090's clocks move them ±5 % between
+  processes anyway); `SHARPLIGHT_CUDA_PROFILE_ISOLATED=1` brings that mode back (also used where the
+  driver cannot wait on host memory, and with `SHARPLIGHT_CUDA_SYNC`). The timer counts in ~1 µs steps on the RTX 4090, so read per-kernel
+  means over many launches, not single minima of sub-µs kernels.
 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous

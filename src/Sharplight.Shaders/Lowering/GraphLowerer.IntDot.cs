@@ -394,13 +394,22 @@ internal sealed partial class GraphLowerer
         return result;
     }
 
+    /// <summary>
+    /// True when <paramref name="x"/> is <paramref name="source"/>'s static dense rows seen as one row axis (PlanMatMul's [B·T, K] view of a
+    /// fixed-batch encoder's [B, T, K], #1691): the same memory, so the copies of the source's rows (a producer's f16 copy, #1708) serve it.
+    /// </summary>
+    private static bool FlattenedRowsOf(TensorRef x, TensorRef source)
+        => x.Buffer == source.Buffer && x.ByteOffset == source.ByteOffset && x.Type == source.Type && x.Symbol is null && source.Symbol is null
+           && x.IsDense && source.IsDense && x.Rank == 2 && source.Rank > 2 && source.Shape[^1] == x.Shape[1]
+           && source.Shape.Aggregate(1L, (a, d) => a * d) == x.Shape[0] * x.Shape[1];
+
     private TensorRef QuantizedActivationsCore(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, long k, long minRows,
         long maxRows, ActivationCode code, long plainMinRows)
     {
         var root = RootOf(source);
         // Shared only while x is the root's own arena memory (not a concatenation computed in slices: its slices and views
         // share one root): copies made for this matmul are temporaries.
-        bool shareable = x.Buffer == _arena && ReferenceEquals(x, Ref(source)) && !_concatSliceRoots.Contains(root)
+        bool shareable = x.Buffer == _arena && (ReferenceEquals(x, Ref(source)) || FlattenedRowsOf(x, Ref(source))) && !_concatSliceRoots.Contains(root)
                          && _refs.TryGetValue(root, out var rootRef) && rootRef.Buffer == _arena;
         var cacheKey = (root, x.ByteOffset, xStride, k, minRows, maxRows, code, (object?)_launchCondition, plainMinRows);
         if (shareable && _quantizedActivations.TryGetValue(cacheKey, out var cached))

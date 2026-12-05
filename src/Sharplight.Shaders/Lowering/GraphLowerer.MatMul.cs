@@ -1370,6 +1370,10 @@ internal sealed partial class GraphLowerer
         {
             code = BlockCodeOf(fast);
             p.Macros["X_BLOCKS"] = "1";
+            if (fast && !DiagnosticSwitches.BlockScaledRowReference)
+            {
+                p.Macros["XB_ROW_REF"] = "0";
+            }
         }
 
         // The GEMM's rows start above the matvecs and, on the tensor-operation form (#1318), above the two-tile matvec_mma, which reads
@@ -1433,6 +1437,7 @@ internal sealed partial class GraphLowerer
         copy.Remove("SPLIT_PARTS");
         copy.Remove("SPLIT_W16");
         copy.Remove("X_BLOCKS");
+        copy.Remove("XB_ROW_REF");
         copy.Remove("GEMM_FRAG8");
         copy.Remove("GEMM_TM");
         copy.Remove("SG_TM2_K");
@@ -1914,6 +1919,8 @@ internal sealed partial class GraphLowerer
         }
 
         List<KernelVariant> gemmVariants;
+        TensorRef? storedHalf = null;
+        TensorRef? storedFlags = null;
         // The group in gemm_cm2's store where its output is dense rows of N (as the store epilogue writes them); not gemm_nv2.
         var stored = epilogue is not null && !p.WorkgroupMatrix && DiagnosticSwitches.UnsplitGemmEpilogue
                      && p.Macros["Y_STRIDE"] == p.N.ToString(CultureInfo.InvariantCulture) && DenseRowsOf(epilogue.Output, p.N)
@@ -1932,8 +1939,35 @@ internal sealed partial class GraphLowerer
         {
             var notDense = OutsideMultiGemmDense(p.Node);
             Func<Bindings, bool> gemmRows = b => p.RowCount(b) >= p.GemmMinRows && notDense(b);
-            gemmVariants = Gemm2Variants(p, halfMacros, gemmRows,
-                stored is null ? null : macros => MatMulEpilogueKernel(stored, "gemm_cm2", macros));
+            // #1708: the unsplit store also writes the f16 copy of the group's output that the next f16 GEMM reads (MM_EPI_F16), from the
+            // row count from which every reader takes it without the f32 values the range fixup does not read (MM_EPI_F16 2). Not for members
+            // of a multi-output group, whose dense GEMM (no copy) may serve some bindings instead.
+            storedHalf = stored is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _multiGemmOf.ContainsKey(p.Node) ? null
+                : EpilogueHalfCopy(stored.OutputValue, stored.Output, rows => rows >= p.GemmMinRows && p.SplitRows(rows) == 1);
+            if (storedHalf is not null)
+            {
+                storedFlags = _rangeScales.ContainsKey(storedHalf) ? RangeFlags(p.X.Shape[0] * rowsPerLead) : null;
+                var copyOf = stored!.OutputValue;
+                long skipFrom = long.MaxValue;
+                _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(copyOf, p.GemmMinRows));
+                List<KernelVariant> Forms(int mode) => [.. Unless([.. Gemm2Variants(p, halfMacros, gemmRows, macros =>
+                    {
+                        var m = new Dictionary<string, string>(macros) { ["MM_EPI_F16"] = mode.ToString(CultureInfo.InvariantCulture) };
+                        if (storedFlags is not null)
+                        {
+                            m["MM_EPI_F16_RANGE"] = "1";
+                        }
+
+                        return MatMulEpilogueKernel(stored, "gemm_cm2", m);
+                    })], mode == 2 ? b => p.RowCount(b) >= skipFrom : b => p.RowCount(b) < skipFrom)];
+                gemmVariants = [.. Forms(1), .. Forms(2)];
+            }
+            else
+            {
+                gemmVariants = Gemm2Variants(p, halfMacros, gemmRows,
+                    stored is null ? null : macros => MatMulEpilogueKernel(stored, "gemm_cm2", macros));
+            }
+
             if (stored is not null)
             {
                 var condition = _launchCondition;
@@ -1942,9 +1976,16 @@ internal sealed partial class GraphLowerer
         }
 
         var y = stored?.Output ?? p.Y;
-        Emit(MatMulLabel(p) + (stored?.Label ?? ""), [p.Node, .. stored?.Group ?? []], gemmVariants,
-            [Pointer(half), Pointer(p.W), Pointer(y), .. MatMulEpilogueArgs(stored), TokenArg(x, rowsPerLead)],
-            [half, p.W, .. stored?.Args ?? []], [y]);
+        KernelArg[] copyArgs = storedHalf is null ? [] : storedFlags is null ? [Pointer(storedHalf)] : [Pointer(storedHalf), Pointer(storedFlags)];
+        TensorRef[] copyWrites = storedHalf is null ? [] : storedFlags is null ? [storedHalf] : [storedHalf, storedFlags];
+        Emit(MatMulLabel(p) + (stored?.Label ?? "") + (storedHalf is null ? "" : " f16 copy"), [p.Node, .. stored?.Group ?? []], gemmVariants,
+            [Pointer(half), Pointer(p.W), Pointer(y), .. MatMulEpilogueArgs(stored), .. copyArgs, TokenArg(x, rowsPerLead)],
+            [half, p.W, .. stored?.Args ?? []], [y, .. copyWrites]);
+        if (storedHalf is not null && storedFlags is not null && served is not null)
+        {
+            EmitRangeFixup(MatMulLabel(p) + stored!.Label, [p.Node, .. stored.Group], stored.Output, storedHalf, storedFlags, p.N,
+                b => p.RowCount(b), TokenArg(x, rowsPerLead), served, fromHalf: true);
+        }
         if (served is null && _rangeScales.TryGetValue(half, out long scales))
         {
             // The rows of a row-ranged copy that were scaled leave scaled outputs; split-K undoes them in its reduction. With the store

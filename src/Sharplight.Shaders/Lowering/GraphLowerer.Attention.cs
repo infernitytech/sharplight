@@ -1490,12 +1490,13 @@ internal sealed partial class GraphLowerer
     /// Queries per <c>fe</c> workgroup: <see cref="DiagnosticSwitches.AttentionRegisterSoftmaxRows"/> (default 128, 8 subgroups) with
     /// the register softmax, whose subgroups need no shared memory of their own, so a K / V tile serves twice the queries; else 64.
     /// Head sizes above 128 take 64 with the register softmax too: the query rows are staged through the shared memory once, and
-    /// 128 rows of 256 values would not fit the 48 KiB Vulkan offers. So does bidirectional attention (<see cref="EncoderTiles"/>).
+    /// 128 rows of 256 values would not fit the 48 KiB Vulkan offers. So do bidirectional attention and causal prefill over f16 caches
+    /// (f32 caches on CUDA; <see cref="NarrowTiles"/>).
     /// </summary>
     private int FeBlockRows(AttentionPlan plan)
         => !RegisterSoftmax(plan) ? 64
             : FeDimensionSplit(plan) > 1 ? DiagnosticSwitches.AttentionSplitHeadRows
-            : WideFlashHead(plan) || EncoderTiles(plan) ? Math.Min(64, DiagnosticSwitches.AttentionRegisterSoftmaxRows) : DiagnosticSwitches.AttentionRegisterSoftmaxRows;
+            : WideFlashHead(plan) || NarrowTiles(plan) ? Math.Min(64, DiagnosticSwitches.AttentionRegisterSoftmaxRows) : DiagnosticSwitches.AttentionRegisterSoftmaxRows;
 
     /// <summary>
     /// Whether bidirectional attention (image / text encoders, FULL_ATTN) takes <c>fe</c>'s register softmax in 64-query blocks with 32-key
@@ -1506,6 +1507,24 @@ internal sealed partial class GraphLowerer
     /// DINOv2-L batch 8 (257) 43.1 -> 32.8 µs, DINOv2-L at 896 px (4,097) batch 8 4,116 -> 3,518 µs (docs/benchmarks/1693.md).
     /// </summary>
     private static bool EncoderTiles(AttentionPlan plan) => plan.Full && DiagnosticSwitches.AttentionEncoderTiles;
+
+    /// <summary>
+    /// Whether causal prefill (FE_CAUSAL) takes <c>fe</c>'s register softmax in 64-query blocks with 32-key tiles instead of 128 x 64
+    /// (#1713), unless <c>SHARPLIGHT_ATTN_FE_CAUSAL_TILES=0</c>: over f16 caches, and over f32 caches on CUDA (f32 caches reach the
+    /// register softmax only under fast or reduced matrix precision; strict precision runs the split-f16 form in 64-query blocks anyway).
+    /// Half the threads per workgroup at the same registers per thread (head size 128: 253-255 registers either way on NVIDIA Vulkan)
+    /// let two workgroups share an SM where 128 x 64 ran one. RTX 4090, <c>fe</c> + combine over a whole prompt of 512 / 2,048 / 8,192
+    /// tokens: Vulkan f16 cache Qwen3-8B (head size 128) -21 / -10 / -6 %, Llama-3.2-1B (64) -21 / -8 / -1 %; CUDA f32 cache (fast) -19 /
+    /// -10 / -11 % and -16 / -20 / -7 %. Vulkan f32 caches keep 128 x 64: -8 / +3 / +4 % and +7 / -5 / -3 % (docs/benchmarks/1713.md).
+    /// CUDA runs f16 caches on its hand-written prefill kernel unless <c>SHARPLIGHT_NATIVE_ATTN=0</c>. The causal key ranges
+    /// (<see cref="CausalKeyRanges"/>, <c>FE_KCHUNK</c>) split per block of <see cref="FeBlockRows"/> rows, so they follow.
+    /// </summary>
+    private bool CausalTiles(AttentionPlan plan)
+        => !plan.Full && plan.V.Type == plan.K.Type && DiagnosticSwitches.AttentionCausalTiles
+           && (plan.K.Type == DataType.F16 || (plan.K.Type == DataType.F32 && _compiler.CompilesCuda(_opt.Target)));
+
+    /// <summary>Whether <c>fe</c>'s register softmax takes 64-query blocks with 32-key tiles: <see cref="EncoderTiles"/> or <see cref="CausalTiles"/>.</summary>
+    private bool NarrowTiles(AttentionPlan plan) => EncoderTiles(plan) || CausalTiles(plan);
 
     /// <summary>
     /// Passes in which <c>fe</c> with the register softmax stages its block's queries (<c>FE_QPASS</c>): 1 when the staged rows fit beside
@@ -1523,20 +1542,20 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Keys per tile of <c>fe</c> with the register softmax (<c>FE_BC</c>): 64, 32 for head sizes above 128 and bidirectional attention
-    /// (<see cref="EncoderTiles"/>), and above 256
+    /// Keys per tile of <c>fe</c> with the register softmax (<c>FE_BC</c>): 64, 32 for head sizes above 128, bidirectional attention and
+    /// causal prefill over f16 caches (f32 on CUDA; <see cref="NarrowTiles"/>), and above 256
     /// <see cref="DiagnosticSwitches.AttentionSplitHeadKeys"/> (32: K and V take turns in one buffer, <see cref="FeSharedTiles"/>; 16: both
     /// tiles at once; see <see cref="FlashTileFits"/>).
     /// </summary>
-    private static int FeRegisterKeys(AttentionPlan plan)
-        => FeDimensionSplit(plan) > 1 ? (DiagnosticSwitches.AttentionSplitHeadKeys >= 32 ? 32 : 16) : WideFlashHead(plan) || EncoderTiles(plan) ? 32 : 64;
+    private int FeRegisterKeys(AttentionPlan plan)
+        => FeDimensionSplit(plan) > 1 ? (DiagnosticSwitches.AttentionSplitHeadKeys >= 32 ? 32 : 16) : WideFlashHead(plan) || NarrowTiles(plan) ? 32 : 64;
 
     /// <summary>
     /// Whether the K and V tiles of <c>fe</c> take turns in one shared buffer that the score exchange of split head dimensions also reuses
     /// (<c>FE_KVSHARE</c>): head sizes above 256 with 32-key tiles (Gemma 4's 512: 32.5 KiB per tile, two of them and the 16 KiB exchange
     /// would not fit 48 KiB).
     /// </summary>
-    private static bool FeSharedTiles(AttentionPlan plan) => FeDimensionSplit(plan) > 1 && FeRegisterKeys(plan) == 32;
+    private bool FeSharedTiles(AttentionPlan plan) => FeDimensionSplit(plan) > 1 && FeRegisterKeys(plan) == 32;
 
     /// <summary>
     /// Subgroups sharing a row group of <c>fe</c> with the register softmax (<c>FE_DS</c>): 2 above padded head size 256 (Gemma 4's

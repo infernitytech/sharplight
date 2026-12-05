@@ -138,28 +138,47 @@ internal sealed partial class GraphLowerer
     /// blocks: the other launches of the plan (128-row tiles, in-workgroup slices, where deeper blocks spill or lose) give bit-identical rows.
     /// Q8_0 [4096 → 24576] (split in 2, 3 waves of workgroups) 202 → 129 µs, [4096 → 65536] 606 → 331. Grids under
     /// <see cref="DeepBlockKMinWaves"/> waves of workgroups (<see cref="GemmWaveTiles"/>) lost ([4096 → 12288], 1.5 waves: 47 → 51 µs), and so
-    /// did short slices (narrow projections' deep splits), so only grids of at least that many waves and slices of at least
+    /// did short slices (narrow projections' deep splits), so only grids of at least that many waves (Blackwell: <see cref="DeepBlockKMinHalfWaves"/>)
+    /// and slices of at least
     /// <see cref="DeepBlockKMinValues"/> values; slices must be whole deep blocks so that the split's K ranges stay those of 64-value blocks.
     /// <c>SHARPLIGHT_BATCH_INVARIANT_DEEP_K=0</c> keeps 64-value blocks.
     /// </summary>
     private bool InvariantDeepK(MatMulPlan p, int tileRows, int split)
         => (p.BatchInvariant ? DiagnosticSwitches.BatchInvariantDeepK : PlainDeepK) && DiagnosticSwitches.GemmBlockK == 64 && tileRows <= 64 && !p.SplitHalf
            && !p.WorkgroupMatrix && !p.TensorOpsSplit && p.K % (DeepBlockK * split) == 0 && p.K / split >= DeepBlockKMinValues
-           && Grid.Div(p.N, Gemm2Columns(tileRows)) * split >= DeepBlockKMinWaves * GemmWaveTiles;
+           && 2 * Grid.Div(p.N, Gemm2Columns(tileRows)) * split >= DeepBlockKMinHalfWaves(tileRows) * GemmWaveTiles;
 
     /// <summary>
-    /// True when plain (not batch-invariant) compiles take <see cref="InvariantDeepK"/>'s 128-value K blocks too (#1657): CUDA on Ada
+    /// True when plain (not batch-invariant) compiles take <see cref="InvariantDeepK"/>'s 128-value K blocks too (#1657, #1690): CUDA on Ada
     /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, compute capability 8.9). There gemm_cm2 serves the 17-32-row decode batches
     /// of Q8_0 heads and the 17-64-row ones of f16 / bf16 heads on 64-value blocks, weight-stream bound as in #1639 (RTX 4090, single
     /// products: Q8_0 [4096 → 151936] 1,426-1,444 → 794-811 µs, [4096 → 65536] 614-623 → 340-347, split Q8_0 [4096 → 24576] 207-212 →
     /// 135-140, bf16 [4096 → 151936] 1,418-1,449 → 1,350-1,414; Qwen3-8B Q8_0 decode steps at 17-32 rows −0.6 to −0.7 ms,
-    /// benchmarks/1657.md). The sums are those of 64-value blocks (the MMAs chain in K order), so outputs do not change. Blackwell and
-    /// Vulkan are not measured and keep 64-value blocks. <c>SHARPLIGHT_GEMM_DEEP_K=0</c> turns it off.
+    /// benchmarks/1657.md), and CUDA on Blackwell workstation / desktop GPUs (<see cref="DeepKBlackwell"/>; RTX 5090, 170 SMs: Q8_0
+    /// [4096 → 151936] at 17-32 rows 658-666 → 437-445 µs, [4096 → 65536] 333-340 → 229-237, split [4096 → 24576] 107-116 → 91-95, bf16
+    /// [4096 → 151936] at 17-64 rows −0.5 %, benchmarks/1690.md). The sums are those of 64-value blocks (the MMAs chain in K order), so
+    /// outputs do not change. Ampere, Hopper and Vulkan are not measured and keep 64-value blocks. <c>SHARPLIGHT_GEMM_DEEP_K=0</c> turns it off.
     /// </summary>
-    private bool PlainDeepK => DiagnosticSwitches.GemmDeepK && _opt.Target == ShaderTarget.Ptx && _opt.Has(DeviceFeatures.NativeGemmInt8Preferred);
+    private bool PlainDeepK => DiagnosticSwitches.GemmDeepK && _opt.Target == ShaderTarget.Ptx && (_opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || DeepKBlackwell);
+
+    /// <summary>
+    /// CUDA compute capability 12.x (Blackwell workstation / desktop): the int8 MMA GEMM without its preference
+    /// (<see cref="DeviceFeatures.NativeGemmInt8"/> and not <see cref="DeviceFeatures.NativeGemmInt8Preferred"/>, which only 12.x has).
+    /// </summary>
+    private bool DeepKBlackwell => _opt.Target == ShaderTarget.Ptx && _opt.Has(DeviceFeatures.NativeGemmInt8) && !_opt.Has(DeviceFeatures.NativeGemmInt8Preferred);
 
     /// <summary>Fewest waves of workgroups (<see cref="GemmWaveTiles"/>) a deep-K gemm_cm2 launch has (<see cref="InvariantDeepK"/>).</summary>
     private const long DeepBlockKMinWaves = 2;
+
+    /// <summary>
+    /// Fewest half waves of workgroups (<see cref="GemmWaveTiles"/>) a deep-K gemm_cm2 launch on <paramref name="tileRows"/>-row tiles has
+    /// (<see cref="InvariantDeepK"/>): 2 · <see cref="DeepBlockKMinWaves"/>, but 3 (1.5 waves) for 32-row tiles on Blackwell
+    /// (<see cref="DeepKBlackwell"/>), where grids of 1.5-1.9 waves won too (RTX 5090, 17-32 rows: Q8_0 [4096 → 32768] 256 workgroups
+    /// 152-156 → 119-121 µs, split [5120 → 17408] 272 workgroups 69-77 → 57-58, [5120 → 34816] 204-209 → 154-156, split [4096 → 16384]
+    /// 256 workgroups 48-49 → 46-47) while the 48- / 64-row tiles of bf16 [4096 → 32768] at 1.5 waves lost (174-176 → 181-184 µs;
+    /// benchmarks/1690.md).
+    /// </summary>
+    private long DeepBlockKMinHalfWaves(int tileRows) => DeepKBlackwell && tileRows <= 32 ? 3 : 2 * DeepBlockKMinWaves;
 
     /// <summary>K block (values) of the deep-K gemm_cm2 launches (<see cref="InvariantDeepK"/>).</summary>
     private const int DeepBlockK = 128;

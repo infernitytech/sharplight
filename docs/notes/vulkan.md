@@ -101,6 +101,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   leave compute units idle, at least 256 keys per range. At 197-257 keys the combine cost as much as the attention. Skipping the MMAs
   of padded key fragments / row groups was slower (branches around the products). `SHARPLIGHT_ATTN_FE_ENCODER_TILES=0` restores the old form.
   The remaining gap to TensorRT's fused MHA (1.45-1.7x on the RTX 5090) is the f32 Q / K / V reads.
+- Causal prefill on `fe` (#1713, docs/benchmarks/1713.md): 64 x 32 too over f16 caches (Vulkan) and f32 caches on CUDA (`CausalTiles`;
+  at head size 128 both shapes sit at 255 registers, so 128 x 64 runs one 256-thread workgroup per SM and 64 x 32 runs two). Vulkan f32
+  caches keep 128 x 64 (no shape won across lengths). Under strict precision f32 caches run `FA_SPLIT` in 64-row blocks regardless, and
+  `SHARPLIGHT_FE_MACROS` reaches the causal `fe` of prompt steps, not the flash half of mixed steps. `SHARPLIGHT_ATTN_FE_CAUSAL_TILES=0` restores 128 x 64.
 - Encoder K / V as f16 rows (#1705, docs/benchmarks/1705.md, CUDA and Vulkan): under single f16 products a fused Q / K / V projection
   whose every reader is `Attention` (through `Slice` + `Reshape` views, queries before keys / values) gets a `KvHalfCopy`
   (`GraphLowerer.AttentionKvHalf.cs`): gemm_cm2's staged split-f16 store and `splitk_reduce` write columns `Y_HALF_C0`.. as f16 rows
