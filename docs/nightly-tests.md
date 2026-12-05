@@ -187,6 +187,8 @@ Triage hint (#1660 / #1664 / #1668 / #1670 / #1673): an `InsufficientMemoryExcep
 for a model far smaller than the GPU (e.g. 15 GiB on fedora-blackwell's 96 GB) means the GPU was shared that night (the placement
 planner sizes against free VRAM), not a regression of the blamed merge. Check the merge's diff, rerun the reproduce command on an idle
 GPU, and close it as flaky when it passes. "needs 0.00 GiB, group 'input' (0.00 GiB) has no room" (a tiny-random model, #1673) is the same: no free VRAM at all.
+A `DeviceOutOfMemoryException` "out of memory allocating N MiB … ErrorOutOfDeviceMemory" whose heap line shows a budget far below the
+card (#1680: "device-local 97887 MiB, budget 4432.1 MiB, process usage 2096.1 MiB") is the same — the budget is what other processes left.
 
 Where it runs:
 
