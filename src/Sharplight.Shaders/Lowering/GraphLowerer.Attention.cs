@@ -548,6 +548,12 @@ internal sealed partial class GraphLowerer
             q = DenseTemp(q, "attn-q");
         }
 
+        if (full)
+        {
+            // K / V columns of a fused Q / K / V projection stored as f16 rows by its GEMM (#1705): read as an f16 cache.
+            (k, v) = KvHalfViews(n, q, k, v);
+        }
+
         bool stridedKv = full && DiagnosticSwitches.AttentionStridedKv && StridedKvReadable(k) && StridedKvReadable(v);
         if (full && !stridedKv)
         {
@@ -715,11 +721,11 @@ internal sealed partial class GraphLowerer
             : (AsDenseF32(k, "attn-k"), AsDenseF32(v, "attn-v"));
 
     /// <summary>
-    /// True when the strided-K/V kernels can read <paramref name="t"/> in place: f32 [T, H, D] with unit element stride, row
-    /// and head strides in 8-value groups and 16-byte alignment.
+    /// True when the strided-K/V kernels can read <paramref name="t"/> in place: f32 or f16 (#1705, <see cref="KvHalfViews"/>) [T, H, D]
+    /// with unit element stride, row and head strides in 8-value groups and 16-byte alignment.
     /// </summary>
     private static bool StridedKvReadable(TensorRef t)
-        => t.Rank == 3 && t.Type == DataType.F32 && t.Strides[2] == 1 && t.Strides[1] % 8 == 0 && t.Strides[0] % 8 == 0 && t.ByteOffset % 16 == 0
+        => t.Rank == 3 && (t.Type == DataType.F32 || t.Type == DataType.F16) && t.Strides[2] == 1 && t.Strides[1] % 8 == 0 && t.Strides[0] % 8 == 0 && t.ByteOffset % 16 == 0
            && t.Shape[2] % 8 == 0;
 
     /// <summary>
