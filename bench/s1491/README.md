@@ -142,4 +142,5 @@ $ORT_PY bench/s1491/report.py bench/results/s1491/fedora-blackwell bench/results
 ```
 
 Profiles of the gap cells (batch 8): `ONNXBENCH_PROFILE_TOP=40 OnnxBench <manifest> cuda --batch 8 --profile` (Sharplight per-kernel
-times), `nsys profile` of `ort_cell.py` / `trt_cell.py` for the references; see docs/benchmarks/1491.md "Gaps".
+times), `kernel_profile.py <model> <precision> ort-cuda|ort-trt|tensorrt 8` (CUPTI kernel records through the `cupti-python`
+wheel; no nsys on the host) for the references; see docs/benchmarks/1491.md "Gaps".

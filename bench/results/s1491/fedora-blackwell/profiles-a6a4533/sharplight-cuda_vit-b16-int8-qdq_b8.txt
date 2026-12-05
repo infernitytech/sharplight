@@ -1,0 +1,22 @@
+median 2.784 ms (3 profiled runs below)
+GPU time 9.35 ms
+     1.861 ms  19.9%     36x  min     50.8 us  matmul [768→3072] q8_0r fused[Mul,Div,Round,Clip,Mul,Add,Gelu] native mmq gemm_mmq_native N=8,197*N=1576
+     1.693 ms  18.1%     36x  min     45.4 us  matmul [3072→768] f32 split-k gemm_cm2 N=8,197*N=1576
+     1.545 ms  16.5%     36x  min     41.0 us  matmul [768→2304] q8_0r fused[Mul] native mmq gemm_mmq_native N=8,197*N=1576
+     0.947 ms  10.1%     36x  min     24.7 us  matmul [768→768] q8_0r fused[Mul,Div,Round,Clip,Mul,Add,Add] native mmq gemm_mmq_native N=8,197*N=1576
+     0.890 ms   9.5%    108x  min      7.3 us  fused[Div,Round,Clip,Mul,Add] main N=8,197*N=1576
+     0.598 ms   6.4%     36x  min     15.7 us  attention fe N=8,197*N=1576
+     0.597 ms   6.4%     72x  min      6.7 us  LayerNorm+fused[Div,Round,Clip] main N=8,197*N=1576
+     0.304 ms   3.3%     36x  min      7.7 us  matmul split-k reduce fused[Add,Add] splitk_reduce N=8,197*N=1576
+     0.300 ms   3.2%     36x  min      7.7 us  matmul [3072→768] f32 x→scaled f16 split_rows N=8,197*N=1576
+     0.229 ms   2.4%     39x  min      3.4 us  fused[Div,Round,Clip] main N=8,197*N=1576
+     0.177 ms   1.9%      3x  min     55.0 us  conv [3→768 16x16 s16 g1] f32 fused[Div,Round,Clip,Mul] scaled-f16 cm gemm conv_cm N=8,197*N=1576
+     0.042 ms   0.4%      6x  min      2.6 us  fused[Add] main N=8,197*N=1576
+     0.041 ms   0.4%      3x  min     13.1 us  concat main N=8,197*N=1576
+     0.027 ms   0.3%      3x  min      8.4 us  conv [3→768 16x16 s16 g1] f32 fused[Div,Round,Clip,Mul] scaled-f16 cm reduce conv_splitk_reduce N=8,197*N=1576
+     0.026 ms   0.3%      3x  min      8.2 us  matmul [768→1000] q8_0r fused[Mul,Add,Div,Round,Clip,Mul] int-dot mmvq N=8,197*N=1576
+     0.025 ms   0.3%      3x  min      8.2 us  layernorm layernorm_wg N=8,197*N=1576
+     0.025 ms   0.3%      3x  min      7.7 us  fused[Div,Round,Clip,Mul] main N=8,197*N=1576
+     0.015 ms   0.2%      3x  min      1.7 us  fill main N=8,197*N=1576
+     0.010 ms   0.1%      3x  min      2.1 us  matmul [768→1000] q8_0r fused[Mul,Add,Div,Round,Clip,Mul] x→int8 q8 quantize_q8_1 N=8,197*N=1576
+

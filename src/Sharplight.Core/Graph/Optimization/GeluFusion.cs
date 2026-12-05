@@ -73,7 +73,7 @@ internal sealed class GeluFusion : IGraphPass
                     continue;
                 }
 
-                bool exact = op == "Erf" && Is(argument, 0, 1 / Sqrt2, 0, 0);
+                bool exact = op == "Erf" && (Is(argument, 0, 1 / Sqrt2, 0, 0) || IsHalfRoundedErfSlope(argument));
                 bool tanh = op == "Tanh" && Is(argument, 0, TanhSlope, 0, TanhSlope * TanhCubic);
                 if (exact || tanh)
                 {
@@ -84,6 +84,31 @@ internal sealed class GeluFusion : IGraphPass
 
         return null;
     }
+
+    /// <summary>
+    /// Whether the exact form's argument is x / √2 with √2 (or 1/√2) rounded to f16 or bf16, as fp16 / bf16 exports store the constant
+    /// (#1691: ViT-B/16's model_fp16.onnx divides by 1.4140625, a slope 1.1e-4 off 1/√2). The fused op then evaluates the GELU of the
+    /// unrounded constant: within the 16-bit model's own rounding of the constant.
+    /// </summary>
+    private static bool IsHalfRoundedErfSlope(double[] p)
+    {
+        foreach (double slope in HalfRoundedErfSlopes)
+        {
+            if (Is(p, 0, slope, 0, 0))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>1/√2 from √2 or 1/√2 rounded to f16 and to bf16.</summary>
+    private static readonly double[] HalfRoundedErfSlopes =
+    [
+        1 / (double)(float)(Half)Sqrt2, (double)(float)(Half)(1 / Sqrt2),
+        1 / (double)BFloat16.Round((float)Sqrt2), (double)BFloat16.Round((float)(1 / Sqrt2)),
+    ];
 
     /// <summary>Whether the polynomial's coefficients are the given ones (zero exactly where expected zero).</summary>
     private static bool Is(double[] p, params ReadOnlySpan<double> expected)

@@ -965,9 +965,10 @@ internal sealed partial class GraphLowerer
     /// <paramref name="y16Min"/> (#1301; one per member of the multi-output form, else one): the step rows from which each output is stored
     /// as bf16 (<c>Y16_MIN</c>, <c>Y16_MIN_1</c>, <c>Y16_MIN_2</c>; 0: never; see <see cref="GemmOutputBf16MinRows"/>); a threshold no larger
     /// than <paramref name="minRows"/> becomes 1 (every step, no runtime test). Such kernels go into <see cref="_bf16StoreKernels"/>.
+    /// <paramref name="epilogueSource"/> (#1691, single matrix): the CUDA source defining <c>H_EPI1</c> (<see cref="EmitNativeEpilogueGemm"/>).
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
-        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null)
+        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null, string? epilogueSource = null)
     {
         bool dual = dualEpilogue is not null;
         if (y16Min is not null && y16Min.All(m => m == 0))
@@ -1051,7 +1052,7 @@ internal sealed partial class GraphLowerer
                 maps = NativeF16TensorMaps(k, maxRows, s_nativeF16TileRows[c], columns, dual, weightRows ?? [n], bias);
             }
 
-            var kernel = _compiler.CompileCuda("gemm_f16_native.cu", dualEpilogue?.Replace("F8N_EPI2", "H_EPI2", StringComparison.Ordinal) ?? "",
+            var kernel = _compiler.CompileCuda("gemm_f16_native.cu", dualEpilogue?.Replace("F8N_EPI2", "H_EPI2", StringComparison.Ordinal) ?? epilogueSource ?? "",
                 "gemm_f16_native", s_nativeF16Threads[c], s_nativeF16Shared[c] + (maps is null ? 0 : NativeF16BarrierBytes), _opt.Target, macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
             if (y16Min is not null)
             {

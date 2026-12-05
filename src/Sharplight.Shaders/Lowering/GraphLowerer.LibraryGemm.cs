@@ -58,13 +58,13 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when matmul <paramref name="p"/> with the epilogue <paramref name="epilogue"/> runs on the hand-written f16 GEMM with the
     /// epilogue in its store from <see cref="NativeBiasGemmMinRows"/> rows: the epilogue adds a constant f32 bias row of the output's width
-    /// (the q / k / v / o biases of gpt-oss or Qwen2), and the matmul suits the library path. <c>SHARPLIGHT_NATIVE_GEMM_BIAS=0</c> keeps
+    /// (the q / k / v / o biases of gpt-oss or Qwen2; a weight, or an ONNX model's inline constant, #1691), and the matmul suits the library path. <c>SHARPLIGHT_NATIVE_GEMM_BIAS=0</c> keeps
     /// such matmuls on the generated GEMMs. Marked matmuls (<see cref="StandardOps.F32ActivationsAttribute"/>) as in <see cref="UseLibraryGemm"/>.
     /// </summary>
     private bool UseNativeBiasGemm(MatMulPlan p, MatMulEpilogue? epilogue)
         => epilogue is { Group: [{ Op.Name: "Add" } add] } && add.Output == epilogue.Output && DiagnosticSwitches.NativeGemmBias && NativeGemmF16
            && (!p.SplitHalf || p.SplitActivationsOnly) && LibraryGemmUsable(p.W.Type, p.N, p.K, p.RowsPerLead, p.X.Shape[0]) && p.X.Shape[0] * p.RowsPerLead >= NativeBiasGemmMinRows
-           && add.Inputs[add.Inputs[0] == p.Node.Output ? 1 : 0] is { Kind: ValueKind.Weight, Shape.Rank: 1 } row && row.Type == DataType.F32
+           && add.Inputs[add.Inputs[0] == p.Node.Output ? 1 : 0] is { Kind: ValueKind.Weight or ValueKind.Constant, Shape.Rank: 1 } row && row.Type == DataType.F32
            && row.Shape[0].Equals(p.Node.Inputs[1].Shape[0]) && (add.Inputs[0] == p.Node.Output || add.Inputs[1] == p.Node.Output);
 
     /// <summary>
@@ -111,6 +111,10 @@ internal sealed partial class GraphLowerer
         return any;
     }
 
+    /// <summary>The f16 activations of the library path: the shared copy <paramref name="half"/>, else a copy from <see cref="LibraryGemmMinRows"/> rows.</summary>
+    private TensorRef LibraryActivations(MatMulPlan p, TensorRef? half)
+        => half ?? QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, 1, p.K, LibraryGemmMinRows, p.X.Shape[0], ActivationCode.F16);
+
     /// <summary>
     /// The library GEMM of <paramref name="p"/> for <see cref="LibraryGemmMinRows"/> rows and more, on the f16 copy of x the
     /// generated GEMMs read (<paramref name="half"/>, else converted here), with the row-range fix-up of that copy.
@@ -118,7 +122,7 @@ internal sealed partial class GraphLowerer
     private void EmitLibraryGemm(MatMulPlan p, TensorRef? half, MatMulEpilogue? bias = null, MatMulEpilogue? residual = null)
     {
         string label = MatMulLabel(p);
-        var x = half ?? QuantizedActivations(label, [p.Node], p.Node.Inputs[0], p.X, p.XStride, 1, p.K, LibraryGemmMinRows, p.X.Shape[0], ActivationCode.F16);
+        var x = LibraryActivations(p, half);
         if (residual is not null)
         {
             // #1149: the hand-written GEMM adds the residual rows in its store (after undoing the rows' range scales) and writes the Add's output.

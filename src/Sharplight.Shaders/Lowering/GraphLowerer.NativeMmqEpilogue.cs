@@ -1,0 +1,101 @@
+using System.Globalization;
+using System.Text;
+using Sharplight.Graph;
+
+namespace Sharplight.Shaders.Lowering;
+
+internal sealed partial class GraphLowerer
+{
+    /// <summary>
+    /// The CUDA C++ store epilogue of the dense int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_EPI1</c> over <c>MQN_EPI_FIELDS</c>, #1692):
+    /// the source before the kernel file, the tensors it reads (after the GEMM's own parameters), the tensor it writes instead of the product,
+    /// the fused group and its label.
+    /// </summary>
+    private sealed record NativeMmqEpilogueCode(string Source, TensorRef[] Args, TensorRef Output, List<Node> Group, string Label);
+
+    /// <summary>Elementwise operations the dense int8 MMA GEMM's store epilogue expresses (<see cref="NativeMmqEpilogueSource"/>).</summary>
+    private static readonly HashSet<string> s_nativeMmqEpilogueOps = [.. s_cudaEpilogueOps, "Div", "Round"];
+
+    /// <summary>
+    /// The store epilogue of <paramref name="epilogue"/> over the product of plan <paramref name="p"/> for the dense int8 MMA GEMM, or null
+    /// when it does not apply: an operation without a CUDA form here, an operand that is neither a scalar, a vector along the output columns
+    /// nor a tensor of the product's shape (<see cref="MatMulEpilogueArgKind"/>), a product that is not dense rows of
+    /// N, a member of a q / k / v group or of split columns, or <c>SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0</c>. The expressions are those of the
+    /// elementwise launch (<see cref="OpExpr"/>) in their CUDA form: <c>div_ieee</c> as <c>__fdiv_rn</c>, <c>round_even</c> as <c>rintf</c>
+    /// (both exact, as the Slang forms), single-precision literals and <c>__expf</c> (<see cref="CudaExpression"/>).
+    /// </summary>
+    private NativeMmqEpilogueCode? NativeMmqEpilogueSource(MatMulPlan p, MatMulEpilogue epilogue)
+    {
+        var matmul = p.Node;
+        if (!DiagnosticSwitches.NativeMmqEpilogue || !p.Y.IsDense || p.Macros["Y_STRIDE"] != p.N.ToString(CultureInfo.InvariantCulture)
+            || _multiGemmOf.ContainsKey(matmul) || _columnSlices.Contains(matmul.Output) || _columnSlices.Contains(epilogue.Output)
+            || epilogue.Group.Any(node => !s_nativeMmqEpilogueOps.Contains(node.Op.Name)) || !epilogue.Output.Shape.Equals(matmul.Output.Shape))
+        {
+            return null;
+        }
+
+        var output = Produce(epilogue.Output);
+        if (!output.IsDense || output.Type != Tensors.DataType.F32)
+        {
+            return null;
+        }
+
+        var name = new Dictionary<Value, string> { [matmul.Output] = "m0" };
+        var inGroup = epilogue.Group.Select(n => n.Output).ToHashSet();
+        var args = new List<TensorRef>();
+        var reads = new List<string>();
+        var columns = matmul.Inputs[1].Shape[0];
+        foreach (var v in epilogue.Group.SelectMany(n => n.Inputs).Where(v => v != matmul.Output && !inGroup.Contains(v)).Distinct())
+        {
+            if (EpilogueLiteral(v) is { } literal)
+            {
+                name[v] = literal;
+                continue;
+            }
+
+            int kind = MatMulEpilogueArgKind(v, matmul.Output.Shape, columns);
+            if (kind < 0)
+            {
+                return null;
+            }
+
+            string arg = "a" + args.Count;
+            name[v] = arg;
+            reads.Add(kind switch
+            {
+                0 => $"p.e{args.Count}[0]",
+                1 => $"p.e{args.Count}[n]",
+                _ => $"p.e{args.Count}[(unsigned long long)(t) * {p.N}ull + (n)]",
+            });
+            args.Add(AsDenseF32(Ref(v), "matmul-epilogue"));
+        }
+
+        var src = new StringBuilder();
+        src.AppendLine("static __device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.0f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }");
+        src.AppendLine("static __device__ __forceinline__ float gelu_erf(float x) { return 0.5f * x * (1.0f + erff(x * 0.7071067811865476f)); }");
+        src.AppendLine("static __device__ __forceinline__ float div_ieee(float a, float b) { return __fdiv_rn(a, b); }");
+        src.AppendLine("static __device__ __forceinline__ float round_even(float x) { return rintf(x); }");
+        src.AppendLine("static __device__ __forceinline__ float asfloat(unsigned int u) { return __uint_as_float(u); }");
+        // a / b for a constant b with its rounded reciprocal rb: q = a · rb corrected once by the remainder (div_ieee's form, math_ext.slang),
+        // instead of the full division's instruction sequence (a store epilogue runs while the tensor cores wait).
+        src.AppendLine("static __device__ __forceinline__ float div_rc(float a, float b, float rb) { float q = a * rb; return fmaf(fmaf(-q, b, a), rb, q); }");
+        src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_EPI_FIELDS {string.Concat(args.Select((_, i) => $"const float* e{i}; "))}");
+        src.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_mqn_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))})");
+        src.AppendLine("{");
+        foreach (var node in epilogue.Group)
+        {
+            var local = "v" + name.Count;
+            string expression = node.Op.Name == "Div" && EpilogueLiteral(node.Inputs[1]) is { } divisor
+                ? $"div_rc({name[node.Inputs[0]]}, {divisor}, asfloat(0x{BitConverter.SingleToUInt32Bits(1f / BitConverter.ToSingle(node.Inputs[1].ConstantData!)):x8}u))"
+                : CudaExpression(OpExpr(node, [.. node.Inputs.Select(i => name[i])]));
+            src.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {expression};");
+            name[node.Output] = local;
+        }
+
+        src.AppendLine(CultureInfo.InvariantCulture, $"    return {name[epilogue.Output]};");
+        src.AppendLine("}");
+        src.AppendLine(CultureInfo.InvariantCulture, $"#define MQN_EPI1(m, n, t) sl_mqn_epi(m{string.Concat(reads.Select(r => ", " + r))})");
+        string label = $" fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]";
+        return new NativeMmqEpilogueCode(src.ToString(), [.. args], output, epilogue.Group, label);
+    }
+}

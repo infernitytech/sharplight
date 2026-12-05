@@ -196,6 +196,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   a `split-k reduce` without its `split-k`.
   Since #791 the gemm_cm2 split also depends on the fill of the last 128-row tile (`Gemm2PartTile`: ≤ 96 rows after whole tiles take a 4x
   deeper split), so `NextSplitProbe` visits 128t + 96 and 128t + 127 too; a new split rule must keep its classes' largest row counts probed.
+  Since #1691 that deeper split only holds for batches of at most two whole tiles (`PartTileMaxWholeTiles`), and grids of a wave or more
+  count the reduction's cost (`SplitReduceWaveSteps`; not for f32 weights' split-f16 GEMM, where unsplit long K drifts in the MMA
+  accumulator). Both depend on the tile count and the last tile's fill only, which the probes visit.
+- 16-bit-weight products of fixed-batch encoders (#1691): ONNX activations [B, T, K] have `rowsPerLead` T, and the hand-written f16 GEMM reads
+  one row per lead, so `PlanMatMul` views static leading axes as one row axis (16-bit weights, from `NativeBiasGemmMinRows` rows). Groups
+  folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
+  (`GraphLowerer.NativeEpilogue.cs`, from the same rows) or their own launch; unsplit gemm_cm2 on f16 activations has no store epilogue yet.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:
@@ -437,3 +444,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   A new lowering that holds launch state across segments' buffers must keep `Merge`'s mapping (weights / constants / states by identity, inputs / outputs / scratch by name). Choices a multi-sequence or row-invariant compile makes for larger steps must
   match the session's (#485): `fa_mqa` splits keys up to `DecodeMaxSequenceRows` rows in single- and multi-sequence compiles alike, and shared f16 activation copies are keyed by the plain compile's first row too (`QuantizedActivations(plainMinRows)`, `Plain(...)`),
   since a shared copy forms multi-output GEMMs, which round differently from separate launches.
+- Producer predictions of the readers' activation form (`PrefillCopyCode`, `Int8GemmMinRows`, `Q8ReaderRow`, ...) run before the readers'
+  weights are bound: take the type through `ReaderWeightType` (the repack `ChooseRepack` will choose, e.g. Q8_0 → Q8_0R), never the graph
+  type, and int8 GEMM readers through `TakesInt8Gemm` (also integer QDQ products); #1702 found every Q8_0 prompt reader mispredicted as f16.

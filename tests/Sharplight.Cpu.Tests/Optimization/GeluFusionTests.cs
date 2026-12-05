@@ -162,6 +162,28 @@ public class GeluFusionTests
         Assert.Same(g, new GeluFusion().Run(g));
     }
 
+    /// <summary>fp16 / bf16 exports store √2 rounded to 16 bits (1.4140625, #1691: ViT-B/16's model_fp16.onnx): still the exact form.</summary>
+    [Fact]
+    public void HalfRoundedSqrt2Fuses()
+    {
+        var (g, x) = ExactWith(coefficient: 0.5f, divisor: (float)(Half)Sqrt2);
+        Assert.Equal(1.4140625f, (float)(Half)Sqrt2);
+
+        var fused = new GeluFusion().Run(g);
+
+        Assert.Equal(1, Count(fused, "Gelu"));
+        Assert.Same(x, fused.Nodes.Single(n => n.Op.Name == "Gelu").Inputs[0]);
+    }
+
+    /// <summary>A divisor near √2 that no 16-bit rounding gives is no GELU.</summary>
+    [Fact]
+    public void DivisorNearSqrt2DoesNotFuse()
+    {
+        var (g, _) = ExactWith(coefficient: 0.5f, divisor: 1.4150f);
+
+        Assert.Same(g, new GeluFusion().Run(g));
+    }
+
     [Fact]
     public void ErfOfXOverTwoDoesNotFuse()
     {

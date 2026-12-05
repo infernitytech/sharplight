@@ -190,10 +190,23 @@ internal sealed partial class GraphLowerer
     /// Emits the hand-written int8 MMA GEMM of a planned matmul for the batches of <paramref name="minRows"/> to <paramref name="rowsMax"/>
     /// rows, reading the q8_1 activations <paramref name="quantized"/> (see <see cref="EmitQuantizedGemm"/>).
     /// </summary>
-    private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax)
+    /// <remarks>
+    /// With <paramref name="epilogue"/> (<see cref="NativeMmqEpilogueSource"/>, never for a q / k / v group member) the store writes the
+    /// fused group's output instead of the product.
+    /// </remarks>
+    private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax, NativeMmqEpilogueCode? epilogue = null)
     {
-        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, "", dual: false, q8Only: null, y8From: long.MaxValue,
-            NativeMmqSplitOf(p.Node, p.N, p.K));
+        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, epilogue?.Source ?? "", dual: false, q8Only: null,
+            y8From: long.MaxValue, NativeMmqSplitOf(p.Node, p.N, p.K));
+        if (epilogue is not null)
+        {
+            Emit($"{MatMulLabel(p)}{epilogue.Label} native mmq", [p.Node, .. epilogue.Group], variants,
+                [Pointer(quantized), Pointer(p.W), Pointer(epilogue.Output), Pointer(scratch), Pointer(arrivals), .. epilogue.Args.Select(a => Pointer(a)),
+                    TokenArg(p.X, p.RowsPerLead)],
+                [quantized, p.W, .. epilogue.Args], [epilogue.Output, scratch, arrivals]);
+            return;
+        }
+
         // A member of a q / k / v group leaves the batches the group's multi-output form serves to it (emitted after the last member).
         if (DiagnosticSwitches.NativeMmqMulti is not ("0" or "own") && p.RowsPerLead == 1 && DenseRowsOf(p.Y, p.N)
             && _multiGemmOf.TryGetValue(p.Node, out var group) && NativeMmqGroupWidths(p.Node) is not null)
@@ -231,24 +244,27 @@ internal sealed partial class GraphLowerer
     /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts (inside the hand-written grouped GEMM's batches), Q4_K / Q5_K / Q4Z_G32 experts
     /// (#1580) and Q6_K experts (#1641; inside gemm_cm2's), which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
     /// token or per (token, slot) item (<paramref name="rowsPerLead"/> 1 or <paramref name="slots"/>), where reduced-precision activations
-    /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate) and, for
-    /// Q4Z_G128 experts, also on the other GPUs with the int8 GEMM and half-rate f32 accumulation (<see cref="NativeMmqMoeQ4zPreferred"/>),
+    /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate) and also on the
+    /// other GPUs with the int8 GEMM and half-rate f32 accumulation (<see cref="NativeMmqMoeHalfRatePreferred"/>, GeForce Blackwell),
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
     /// </summary>
     private bool UseNativeMmqMoe(Node n, DataType type, long k, long rowsPerLead, long slots)
         => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32)
-           && (DiagnosticSwitches.NativeMoeInt8 ?? (NativeMmqPreferred || (type == DataType.Q4Z_G128 && NativeMmqMoeQ4zPreferred))) && UseNativeMmq(type, k) && NativeMmqRaw(type)
+           && (DiagnosticSwitches.NativeMoeInt8 ?? (NativeMmqPreferred || NativeMmqMoeHalfRatePreferred)) && UseNativeMmq(type, k) && NativeMmqRaw(type)
            && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
 
     /// <summary>
-    /// Q4Z_G128 experts take the expert-grouped int8 MMA GEMM instead of gemm_moe_native's f16 MMAs (from <see cref="NativeMmqMoeMinItemsPerExpert"/>
-    /// items per expert) on GPUs with the int8 GEMM whose f16 MMAs accumulate in f32 at half rate (GeForce Blackwell 12.x, #1581), not only where
-    /// the int8 GEMM is preferred for every format. RTX 5090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, uniform routing, gate / up + down µs,
-    /// int8 on 128-row tiles vs gemm_moe_native on 64-row tiles): 256 tokens (16 per expert) 213 + 121 vs 201 + 107, 512 tokens 219 + 129 vs
+    /// Expert products take the expert-grouped int8 MMA GEMM on GPUs with the int8 GEMM whose f16 MMAs accumulate in f32 at half rate
+    /// (GeForce Blackwell 12.x), not only where the int8 GEMM is preferred for every format: Q4Z_G128 experts instead of gemm_moe_native's
+    /// f16 MMAs (from <see cref="NativeMmqMoeMinItemsPerExpert"/> items per expert, #1581), Q4_K / Q5_K / Q6_K / Q4Z_G32 experts instead of
+    /// gemm_cm2 (#1684; RTX 5090, Qwen3.8-35B-A3B Q4_K_M prefill at 40 / 128 / 512 / 2,048 / 8,192 tokens 9.4 / 15.4 / 25.3 / 65.5 / 283 ms
+    /// vs 13.3 / 20.7 / 33.8 / 88.9 / 378, +33-41 %; batched decode from 33 sequences 22-24 % less GPU time per step; benchmarks/1684.md).
+    /// #1581: RTX 5090, Qwen3-30B-A3B expert shapes (bench/s1455_moe, uniform routing, gate / up + down µs, int8 on 128-row tiles vs
+    /// gemm_moe_native on 64-row tiles): 256 tokens (16 per expert) 213 + 121 vs 201 + 107, 512 tokens 219 + 129 vs
     /// 232 + 125, 2,048 tokens 369 + 231 vs 588 + 313; prefill of Qwen3-30B-A3B-GPTQ-Int4 in benchmarks/1581.md. Unmeasured on full-rate parts
     /// (RTX PRO 6000).
     /// </summary>
-    private bool NativeMmqMoeQ4zPreferred => _opt.Has(DeviceFeatures.NativeGemmInt8) && _opt.Has(DeviceFeatures.HalfRateF32Accumulation);
+    private bool NativeMmqMoeHalfRatePreferred => _opt.Has(DeviceFeatures.NativeGemmInt8) && _opt.Has(DeviceFeatures.HalfRateF32Accumulation);
 
     /// <summary>
     /// Average routed rows per expert from which the expert-grouped int8 MMA GEMM serves expert products without a hand-written grouped
@@ -303,9 +319,15 @@ internal sealed partial class GraphLowerer
     /// 12 / 16 sequences (0.375-1 per expert) 8.07 → 7.45 / 8.50 → 7.80 / 10.33 → 9.22 / 11.50 → 10.08, and the per-item matvec, which then
     /// reaches past a quarter of the expert count (<see cref="IntDotPerItemMaxItems"/>; up to 80 items since #1658, <see cref="IntDotBeforeInt8Items"/>),
     /// below both: OLMoE at 3 / 4 sequences 2.46 → 1.86 / 2.77 → 2.12, Qwen3-30B-A3B at 6 / 8 sequences 8.07 → 6.40 / 8.50 → 7.32 (benchmarks/1642.md).
+    /// Only where the int8 GEMM is preferred (GeForce Ada) or forced (<c>SHARPLIGHT_NATIVE_MOE_INT8=1</c>): on GeForce Blackwell, where
+    /// <see cref="NativeMmqMoeHalfRatePreferred"/> puts these experts on the int8 GEMM only above the staged skinny GEMM's one item per
+    /// expert (#1684), the skinny GEMM wins at 0.5-0.75 items per expert. RTX 5090, Qwen3.8-35B-A3B Q4_K_M (256 experts, 8 slots), BatchBench GPU
+    /// min ms, skinny (and a quarter-count matvec) → int8 from the matvec's 128 items: 16 / 17 / 20 / 24 sequences 6.82 / 6.99 / 7.70 / 8.49 →
+    /// 6.88 / 7.39 / 7.99 / 8.54, 32 sequences (1 per expert) 10.08 → 9.72 (benchmarks/1684.md).
     /// </summary>
     private bool NativeMmqMoeReplacesStagedSkinny(Node n, TensorRef w, long k, long slots)
-        => !UseDirectSkinny(w.Type, half: true, 1, k) && !Q4zMoe(w.Type) && !UseNativeMoeGemm(w, k, w.Shape[1]) && DiagnosticSwitches.MoeTile == 0
+        => (NativeMmqPreferred || DiagnosticSwitches.NativeMoeInt8 == true)
+           && !UseDirectSkinny(w.Type, half: true, 1, k) && !Q4zMoe(w.Type) && !UseNativeMoeGemm(w, k, w.Shape[1]) && DiagnosticSwitches.MoeTile == 0
            && w.ByteOffset % (w.Type == DataType.Q6_K ? 2 : 16) == 0 && UseNativeMmqMoe(n, w.Type, k, n.Inputs[0].Shape.Rank == 3 ? slots : 1, slots);
 
     /// <summary>

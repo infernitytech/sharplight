@@ -6,11 +6,13 @@ quality gate against ORT CPU fp32 (common.gate).
 
 Timed: one inference with the input already resident (CUDA / TensorRT EP: an OrtValue on the GPU through IOBinding) and the output
 copied to the host, as OnnxBench (Sharplight) and trt_cell.py (TensorRT) time it. Session options are ORT's defaults (all graph
-optimizations; CPU: intra-op threads = physical cores; CUDA EP: its default TF32 for fp32 MatMuls). TensorRT EP: as trt_cell.py builds
+optimizations; CUDA EP: its default TF32 for fp32 MatMuls). TensorRT EP: as trt_cell.py builds
 TensorRT natively - the fp16 cell is the fp32 file with trt_fp16_enable (and trt_layer_norm_fp32_fallback, the EP's switch
 for the LayerNorm overflow trt_cell.py avoids with precision constraints), the int8 cell the QDQ file with trt_int8_enable (explicit
 quantization); an engine for exactly this batch (profile min = opt = max), no engine cache, so `buildS` (session creation + first
-run) is the engine build; nodes TensorRT cannot take run on the CUDA EP."""
+run) is the engine build; nodes TensorRT cannot take run on the CUDA EP.
+CPU EP: intra-op threads = physical cores (--threads; 16 on the 9950X). ORT's default (0) was 1.8x slower on this host
+(ViT-B/16 fp32 batch 8: 320 vs 175 ms; 32 threads 251 ms), so pass 1 / 2's ORT CPU cells were re-run with it."""
 import argparse
 import os
 import sys
@@ -26,6 +28,23 @@ import common  # noqa: E402
 KEEP = None  # kernel_profile.py: a dict that receives the inference closure instead of timing it
 
 
+
+def physical_cores():
+    """Distinct (physical id, core id) pairs of /proc/cpuinfo; os.cpu_count() where that file is missing."""
+    try:
+        cores, phys = set(), "0"
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                key, _, value = line.partition(":")
+                key = key.strip()
+                if key == "physical id":
+                    phys = value.strip()
+                elif key == "core id":
+                    cores.add((phys, value.strip()))
+        return len(cores) or os.cpu_count()
+    except OSError:
+        return os.cpu_count()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model")
@@ -36,6 +55,7 @@ def main():
     ap.add_argument("--budget-s", type=float, default=120)
     ap.add_argument("--min-runs", type=int, default=30)
     ap.add_argument("--warmup-s", type=float, default=2)
+    ap.add_argument("--threads", type=int, default=physical_cores(), help="CPU EP intra-op threads (default: physical cores)")
     ap.add_argument("--out", help="write the output tensor (f32) here")
     ap.add_argument("--coreml-units", default="ALL", choices=["ALL", "CPUAndGPU", "CPUAndNeuralEngine", "CPUOnly"],
                     help="CoreML EP MLComputeUnits (ALL in the matrix; CPUAndGPU shows what the Neural Engine adds)")
@@ -62,6 +82,9 @@ def run(a, res):
     x = common.load_input(a.model, a.batch, r["size"])
     so = ort.SessionOptions()
     so.log_severity_level = 3
+    if a.provider == "cpu":
+        so.intra_op_num_threads = a.threads
+        res["threads"] = a.threads
     shape = f"pixel_values:{a.batch}x3x{r['size']}x{r['size']}"
     cache = tempfile.mkdtemp(prefix="s1491-trt-")
     if a.provider == "cpu":

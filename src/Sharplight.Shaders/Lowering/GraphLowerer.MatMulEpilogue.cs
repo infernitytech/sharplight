@@ -25,6 +25,12 @@ internal sealed partial class GraphLowerer
         var columns = matmul.Inputs[1].Shape[0];
         foreach (var v in epilogue.Group.SelectMany(n => n.Inputs).Where(v => v != matmul.Output && !inGroup.Contains(v)).Distinct())
         {
+            if (EpilogueLiteral(v) is { } literal)
+            {
+                name[v] = literal;
+                continue;
+            }
+
             name[v] = "a" + args.Count;
             kinds.Add(MatMulEpilogueArgKind(v, matmul.Output.Shape, columns));
             args.Add(AsDenseF32(Ref(v), "matmul-epilogue"));
@@ -46,6 +52,15 @@ internal sealed partial class GraphLowerer
         string label = $" fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]";
         return new MatMulEpilogueCode(src.ToString(), [.. args], [.. kinds], Produce(epilogue.Output), epilogue.Group, label, epilogue.Output);
     }
+
+    /// <summary>
+    /// A one-element f32 constant read by a store epilogue as an exact literal (<c>asfloat(bits)</c>) instead of a tensor argument (a
+    /// quantization scale), or null for any other value (#1692).
+    /// </summary>
+    private static string? EpilogueLiteral(Value v)
+        => v.Kind == ValueKind.Constant && v.Type == Tensors.DataType.F32 && v.ConstantData is { Length: 4 } data
+            ? $"asfloat(0x{BitConverter.ToUInt32(data):x8}u)"
+            : null;
 
     /// <summary>
     /// A kernel compiled with the store epilogue <paramref name="code"/> (MM_EPI, mm_epi.slang): of matmul.slang, or of mmvq.slang for

@@ -1,0 +1,16 @@
+v=0 load 44.41
+decode: best 396.37, median 390.79
+GPU ms/step: best 2.36, median 2.37, wall best 2.52
+median of 5: 377.2 ms
+v=1 load 40.41
+decode: best 396.90, median 389.23
+GPU ms/step: best 2.36, median 2.37, wall best 2.52
+median of 5: 287.1 ms
+v=0 load 34.43
+decode: best 404.02, median 393.11
+GPU ms/step: best 2.36, median 2.37, wall best 2.48
+median of 5: 377.5 ms
+v=1 load 33.28
+decode: best 402.20, median 392.30
+GPU ms/step: best 2.37, median 2.37, wall best 2.49
+median of 5: 287.5 ms

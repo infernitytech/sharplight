@@ -364,7 +364,7 @@ internal sealed partial class GraphLowerer
             }
 
             var w = node.Inputs[1];
-            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            var type = ReaderWeightType(w);
             if (type != DataType.F32 && UseIntDotMatvec(node, type, k) && IntDotFirstRow(type) == 1 && IntDotMaxRows(type, k, w.Shape.Dims[0].Fixed) >= 1)
             {
                 return true;
@@ -433,18 +433,23 @@ internal sealed partial class GraphLowerer
             return normCopy.Copy;
         }
 
-        if (code == ActivationCode.Q8_1 && shareable && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
+        // Integer activations in [-128, 127] (the int8 codes of a static quantization, #1692) quantize exactly with unit block scales;
+        // the producers' q8_1 rows scale by block maxima, so these take their own conversion, or the integer rows their row kernel
+        // wrote (#1702, AddIntegerQ8CopyOutput).
+        bool integerRows = code == ActivationCode.Q8_1 && Graph.Optimization.QuantizedProducts.IsInt8(root);
+        if (code == ActivationCode.Q8_1 && (!integerRows || _integerQ8Copies.Contains(root)) && shareable
+            && ProducerQ8CopyOf(root, x, xStride, k, rowsPerLead) is { } produced)
         {
             // The producer writes the rows for some steps only; the others quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, produced.Copy))
             {
-                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written);
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, produced.Copy, produced.Written, integerRows);
             }
 
             return produced.Copy;
         }
 
-        if (code == ActivationCode.Q8_1 && shareable && NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } q8Copy)
+        if (code == ActivationCode.Q8_1 && !integerRows && shareable && NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } q8Copy)
         {
             // The norm writes the rows for steps up to q8Copy.MaxRows; larger steps of this reader's range quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, q8Copy.Copy) && maxRows > q8Copy.MaxRows)
@@ -544,16 +549,17 @@ internal sealed partial class GraphLowerer
             _rangeScales[quantized] = rowsMax * k * 2;
         }
 
-        EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, quantized);
+        EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, quantized, integerRows: integerRows);
         return quantized;
     }
 
     /// <summary>
     /// The launch converting x into <paramref name="quantized"/> while x has <paramref name="minRows"/> to <paramref name="maxRows"/> rows,
-    /// except for the row counts where <paramref name="written"/> holds (the producer of x wrote the copy).
+    /// except for the row counts where <paramref name="written"/> holds (the producer of x wrote the copy). With <paramref name="integerRows"/>
+    /// (q8_1 of integers in [-128, 127]) the codes are x itself and every block scale 1 (<c>Q8_INTEGER</c>).
     /// </summary>
     private void EmitActivationConversion(string label, Node[] nodes, TensorRef x, long xStride, long rowsPerLead, long k, long minRows, long maxRows,
-        ActivationCode code, TensorRef quantized, Func<long, bool>? written = null)
+        ActivationCode code, TensorRef quantized, Func<long, bool>? written = null, bool integerRows = false)
     {
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
         bool ranged = code == ActivationCode.F16 && _rangeScales.ContainsKey(quantized);
@@ -566,7 +572,7 @@ internal sealed partial class GraphLowerer
             ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride),
             ActivationCode.SplitF16Blocks => Lib("data.slang", "split_blocks", Macros(("K", k), ("X_STRIDE", xStride))),
             ActivationCode.ScaledF16Blocks => Lib("data.slang", "split_blocks", Macros(("K", k), ("X_STRIDE", xStride), ("SPLIT_PARTS", 1))),
-            _ => Lib("mmvq.slang", "quantize_q8_1", AlignIntDotLoads(Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1)))),
+            _ => Lib("mmvq.slang", "quantize_q8_1", AlignIntDotLoads(Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1), ("Q8_INTEGER", integerRows ? 1 : 0)))),
         };
         long valuesPerThread = code == ActivationCode.F16 ? 8 : 4;
         int splitLanes = code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 ? SplitRowsLanes(k) : 0;
@@ -577,7 +583,7 @@ internal sealed partial class GraphLowerer
             : code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.Fp4 || ranged
             ? b => new Grid((uint)rows(b))
             : b => new Grid(Grid.Div(rows(b) * (k / valuesPerThread), 256));
-        string what = code switch { ActivationCode.Fp8 => "fp8", ActivationCode.Fp4 => "fp4", ActivationCode.F16 => ranged ? "ranged f16" : "f16", ActivationCode.SplitF16 => "split f16", ActivationCode.ScaledF16 => "scaled f16", ActivationCode.SplitF16Blocks => "block-split f16", ActivationCode.ScaledF16Blocks => "block-scaled f16", _ => "q8" };
+        string what = code switch { ActivationCode.Fp8 => "fp8", ActivationCode.Fp4 => "fp4", ActivationCode.F16 => ranged ? "ranged f16" : "f16", ActivationCode.SplitF16 => "split f16", ActivationCode.ScaledF16 => "scaled f16", ActivationCode.SplitF16Blocks => "block-split f16", ActivationCode.ScaledF16Blocks => "block-scaled f16", _ => integerRows ? "int8 q8" : "q8" };
         Emit($"{label} x→{what}", nodes,
             [new KernelVariant(b => rows(b) >= minRows && rows(b) <= maxRows && !(written?.Invoke(rows(b)) ?? false), kernel, grid)],
             [Pointer(x), Pointer(quantized), TokenArg(x, rowsPerLead)],

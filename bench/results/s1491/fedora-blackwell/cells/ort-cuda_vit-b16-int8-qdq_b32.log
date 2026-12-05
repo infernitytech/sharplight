@@ -1,0 +1,2 @@
+[0;93m2026-12-05 15:46:12.939874449 [W:onnxruntime:Default, onnxruntime_pybind_state.cc:824 operator()] No registered plugin EP device found for 'CUDAExecutionProvider' with device_id=0[m
+RESULT {"engine": "ort-cuda", "model": "vit-b16", "precision": "int8-qdq", "batch": 32, "ortVersion": "1.32.0", "stage": "ok", "providers": ["CUDAExecutionProvider", "CPUExecutionProvider"], "loadS": 0.56, "cosMin": 0.987929, "top1": 1.0, "gateOk": true, "gateNote": "", "warmupRuns": 113, "runs": 200, "medMs": 17.9661, "p90Ms": 17.9907, "minMs": 17.9151, "imagesPerS": 1781.14}

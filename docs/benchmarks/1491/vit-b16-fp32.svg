@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1192" height="444" viewBox="0 0 1192 444" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<title>ViT-B/16 (google/vit-base-patch16-224), fp32: images/s</title>
+<rect width="1192" height="444" rx="8" fill="#ffffff" stroke="#d8d8d8"/>
+<text x="16" y="24" font-size="15" font-weight="700" fill="#191919">ViT-B/16 (google/vit-base-patch16-224), fp32: images/s</text>
+<text x="16" y="43" fill="#666666">Images per second (higher is better) over the batch size; every engine runs the fp32 file.</text>
+<line x1="16" y1="64" x2="42" y2="64" stroke="#257de0" stroke-width="2"/><circle cx="29.0" cy="64.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><text x="48" y="68" fill="#191919">Sharplight</text>
+<line x1="130" y1="64" x2="156" y2="64" stroke="#ec4647" stroke-width="2"/><rect x="138.5" y="59.5" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><text x="162" y="68" fill="#191919">ONNX Runtime</text>
+<line x1="258" y1="64" x2="284" y2="64" stroke="#008a17" stroke-width="2"/><path d="M271.0 58.0L277.0 64.0L271.0 70.0L265.0 64.0Z" fill="#008a17" stroke="#ffffff" stroke-width="2"/><text x="290" y="68" fill="#191919">TensorRT</text>
+<line x1="358" y1="64" x2="388" y2="64" stroke="#555555" stroke-width="2"/><text x="394" y="68" fill="#191919">CUDA</text>
+<line x1="434" y1="64" x2="464" y2="64" stroke="#555555" stroke-width="2" stroke-dasharray="7 4"/><text x="470" y="68" fill="#191919">Vulkan</text>
+<line x1="524" y1="64" x2="554" y2="64" stroke="#555555" stroke-width="2" stroke-dasharray="2 3"/><text x="560" y="68" fill="#191919">TensorRT EP</text>
+<text x="16" y="86" font-size="11" fill="#666666">x on the baseline = the cell failed the quality gate (cosine / top-1 vs ORT CPU fp32) and has no speed.</text>
+<text x="74" y="118" font-size="13" font-weight="700" fill="#191919">GPU (RTX PRO 6000)</text>
+<line x1="74" y1="390.0" x2="454" y2="390.0" stroke="#c2c2c2"/><text x="68" y="394.0" text-anchor="end" font-size="10.5" fill="#666666">0</text>
+<line x1="74" y1="327.5" x2="454" y2="327.5" stroke="#e7e7e7"/><text x="68" y="331.5" text-anchor="end" font-size="10.5" fill="#666666">1K</text>
+<line x1="74" y1="265.0" x2="454" y2="265.0" stroke="#e7e7e7"/><text x="68" y="269.0" text-anchor="end" font-size="10.5" fill="#666666">2K</text>
+<line x1="74" y1="202.5" x2="454" y2="202.5" stroke="#e7e7e7"/><text x="68" y="206.5" text-anchor="end" font-size="10.5" fill="#666666">3K</text>
+<line x1="74" y1="140.0" x2="454" y2="140.0" stroke="#e7e7e7"/><text x="68" y="144.0" text-anchor="end" font-size="10.5" fill="#666666">4K</text>
+<text x="68" y="131" text-anchor="end" font-size="10" fill="#666666">images/s</text>
+<text x="92.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">1</text>
+<text x="264.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">8</text>
+<text x="436.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">32</text>
+<text x="264.0" y="422" text-anchor="middle" font-size="10" fill="#666666">batch size</text>
+<polyline points="92.0,326.0 264.0,259.8 436.0,240.5" fill="none" stroke="#008a17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><path d="M92.0 320.0L98.0 326.0L92.0 332.0L86.0 326.0Z" fill="#008a17" stroke="#ffffff" stroke-width="2"/><title>TensorRT, batch size 1: 1,024 images/s (median 0.98 ms, p90 0.98 ms)</title></g>
+<g><path d="M264.0 253.8L270.0 259.8L264.0 265.8L258.0 259.8Z" fill="#008a17" stroke="#ffffff" stroke-width="2"/><title>TensorRT, batch size 8: 2,084 images/s (median 3.84 ms, p90 3.85 ms)</title></g>
+<g><path d="M436.0 234.5L442.0 240.5L436.0 246.5L430.0 240.5Z" fill="#008a17" stroke="#ffffff" stroke-width="2"/><title>TensorRT, batch size 32: 2,392 images/s (median 13.38 ms, p90 13.40 ms)</title></g>
+<polyline points="92.0,328.1 264.0,260.1 436.0,240.9" fill="none" stroke="#ec4647" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 3"/>
+<g><rect x="87.5" y="323.6" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT TensorRT EP, batch size 1: 990 images/s (median 1.01 ms, p90 1.01 ms)</title></g>
+<g><rect x="259.5" y="255.6" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT TensorRT EP, batch size 8: 2,079 images/s (median 3.85 ms, p90 3.85 ms)</title></g>
+<g><rect x="431.5" y="236.4" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT TensorRT EP, batch size 32: 2,386 images/s (median 13.41 ms, p90 13.45 ms)</title></g>
+<polyline points="92.0,343.9 264.0,274.2 436.0,260.8" fill="none" stroke="#ec4647" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="87.5" y="339.4" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CUDA EP, batch size 1: 737 images/s (median 1.36 ms, p90 1.37 ms)</title></g>
+<g><rect x="259.5" y="269.7" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CUDA EP, batch size 8: 1,852 images/s (median 4.32 ms, p90 4.33 ms)</title></g>
+<g><rect x="431.5" y="256.3" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CUDA EP, batch size 32: 2,068 images/s (median 15.47 ms, p90 15.51 ms)</title></g>
+<polyline points="92.0,341.8 264.0,243.7 436.0,193.0" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 4"/>
+<g><circle cx="92.0" cy="341.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Vulkan, batch size 1: 770 images/s (median 1.30 ms, p90 1.46 ms)</title></g>
+<g><circle cx="264.0" cy="243.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Vulkan, batch size 8: 2,341 images/s (median 3.42 ms, p90 3.72 ms)</title></g>
+<g><circle cx="436.0" cy="193.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight Vulkan, batch size 32: 3,152 images/s (median 10.15 ms, p90 11.01 ms)</title></g>
+<polyline points="92.0,322.1 264.0,234.6 436.0,181.9" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><circle cx="92.0" cy="322.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CUDA, batch size 1: 1,086 images/s (median 0.92 ms, p90 0.93 ms)</title></g>
+<g><circle cx="264.0" cy="234.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CUDA, batch size 8: 2,487 images/s (median 3.22 ms, p90 3.22 ms)</title></g>
+<g><circle cx="436.0" cy="181.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CUDA, batch size 32: 3,329 images/s (median 9.61 ms, p90 9.63 ms)</title></g>
+<text x="445.0" y="185.9" font-size="11" fill="#191919">Sharplight CUDA 3.33K</text>
+<text x="445.0" y="198.9" font-size="11" fill="#191919">Sharplight Vulkan 3.15K</text>
+<text x="445.0" y="244.5" font-size="11" fill="#191919">TensorRT 2.39K</text>
+<text x="445.0" y="257.5" font-size="11" fill="#191919">ORT TensorRT EP 2.39K</text>
+<text x="445.0" y="270.5" font-size="11" fill="#191919">ORT CUDA EP 2.07K</text>
+<text x="662" y="118" font-size="13" font-weight="700" fill="#191919">CPU (Ryzen 9 9950X)</text>
+<line x1="662" y1="390.0" x2="1042" y2="390.0" stroke="#c2c2c2"/><text x="656" y="394.0" text-anchor="end" font-size="10.5" fill="#666666">0</text>
+<line x1="662" y1="327.5" x2="1042" y2="327.5" stroke="#e7e7e7"/><text x="656" y="331.5" text-anchor="end" font-size="10.5" fill="#666666">20</text>
+<line x1="662" y1="265.0" x2="1042" y2="265.0" stroke="#e7e7e7"/><text x="656" y="269.0" text-anchor="end" font-size="10.5" fill="#666666">40</text>
+<line x1="662" y1="202.5" x2="1042" y2="202.5" stroke="#e7e7e7"/><text x="656" y="206.5" text-anchor="end" font-size="10.5" fill="#666666">60</text>
+<line x1="662" y1="140.0" x2="1042" y2="140.0" stroke="#e7e7e7"/><text x="656" y="144.0" text-anchor="end" font-size="10.5" fill="#666666">80</text>
+<text x="656" y="131" text-anchor="end" font-size="10" fill="#666666">images/s</text>
+<text x="680.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">1</text>
+<text x="852.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">8</text>
+<text x="1024.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">32</text>
+<text x="852.0" y="422" text-anchor="middle" font-size="10" fill="#666666">batch size</text>
+<polyline points="680.0,275.7 852.0,257.8 1024.0,273.0" fill="none" stroke="#ec4647" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="675.5" y="271.2" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 1: 36.6 images/s (median 27.34 ms, p90 28.18 ms)</title></g>
+<g><rect x="847.5" y="253.2" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 8: 42.3 images/s (median 189.05 ms, p90 195.71 ms)</title></g>
+<g><rect x="1019.5" y="268.5" width="9" height="9" rx="1.5" fill="#ec4647" stroke="#ffffff" stroke-width="2"/><title>ORT CPU EP, batch size 32: 37.4 images/s (median 854.84 ms, p90 886.05 ms)</title></g>
+<polyline points="680.0,255.4 852.0,179.9 1024.0,192.0" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><circle cx="680.0" cy="255.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 1: 43.1 images/s (median 23.22 ms, p90 25.18 ms)</title></g>
+<g><circle cx="852.0" cy="179.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 8: 67.2 images/s (median 119.02 ms, p90 128.45 ms)</title></g>
+<g><circle cx="1024.0" cy="192.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/><title>Sharplight CPU, batch size 32: 63.4 images/s (median 504.97 ms, p90 513.66 ms)</title></g>
+<text x="1033.0" y="196.0" font-size="11" fill="#191919">Sharplight CPU 63.4</text>
+<text x="1033.0" y="277.0" font-size="11" fill="#191919">ORT CPU EP 37.4</text>
+</svg>

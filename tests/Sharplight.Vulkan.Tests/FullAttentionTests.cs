@@ -55,6 +55,8 @@ public sealed class FullAttentionTests
     [InlineData(1, 197, 12, 64)]
     [InlineData(1, 1500, 6, 64)]
     [InlineData(3, 50, 4, 64)]
+    [InlineData(8, 197, 12, 64)]
+    [InlineData(8, 257, 16, 64)]
     public void FastPrecision(int batch, int rows, int heads, int d)
     {
         var (g, step) = Graph(batch, rows, rows, heads, d, mask: 0, seed: 1, magnitude: 2f);

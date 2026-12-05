@@ -891,10 +891,20 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when a batch of <paramref name="rows"/> ends in a 128-row gemm_cm2 tile (<paramref name="tileRows"/>) holding at most
-    /// <see cref="PartTileMaxRows"/> rows after whole ones: its K split is chosen with <see cref="PartTileWaveFactor"/>.
+    /// <see cref="PartTileMaxRows"/> rows after at most <see cref="PartTileMaxWholeTiles"/> whole ones: its K split is chosen with
+    /// <see cref="PartTileWaveFactor"/>.
     /// </summary>
     private static bool Gemm2PartTile(long rows, int tileRows)
-        => tileRows == Gemm2TileRows && rows > tileRows && rows % tileRows != 0 && rows % tileRows <= PartTileMaxRows;
+        => tileRows == Gemm2TileRows && rows > tileRows && rows % tileRows != 0 && rows % tileRows <= PartTileMaxRows
+           && rows / tileRows <= PartTileMaxWholeTiles;
+
+    /// <summary>
+    /// Most whole 128-row tiles before a part-filled one for <see cref="PartTileWaveFactor"/> (<c>SHARPLIGHT_PART_TILE_MAX_WHOLE</c>, default 2):
+    /// the factor was tuned on one whole tile and a part-filled one (144-224 rows, #791). With many token tiles the part-filled one is a small
+    /// share of the grid, and the factor made every product of a fixed-batch encoder split K: ViT-B/16 fp16 at 1,576 rows (12 whole tiles and
+    /// 40 rows) took 91 + 35 µs (split + reduction) for [768 → 3072] against 99 µs unsplit on Vulkan, RTX 4090 (#1691).
+    /// </summary>
+    private static long PartTileMaxWholeTiles => DiagnosticSwitches.PartTileMaxWholeTiles ?? 2;
 
     /// <summary>
     /// Most rows of a part-filled last tile that take the deeper K split (<see cref="PartTileWaveFactor"/>). Fuller tiles skip too few
@@ -952,7 +962,7 @@ internal sealed partial class GraphLowerer
         bool invariant = plan.BatchInvariant;
         EmitWeightPrefetch(n, plan);
         var outer = _launchCondition;
-        bool mmq = !invariant && QuantizedActivationsAllowed(n) && UseMmq(plan.W.Type, plan.N, plan.K);
+        bool mmq = !invariant && QuantizedActivationsAllowed(n) && (UseMmq(plan.W.Type, plan.N, plan.K) || IntegerProductMmq(n, plan));
         bool fp8Gemm = !invariant && !mmq && UseFp8Gemm(plan.W.Buffer.Weight, plan.W.Type, plan.K);
         bool fp4Gemm = !invariant && !mmq && !fp8Gemm && UseNativeFp4Gemm(plan);
         // #1149: the hand-written f16 or FP8 GEMM (#1554: the FP4 GEMM) that adds the residual rows in its store; without one the matmul runs as before.
@@ -978,9 +988,12 @@ internal sealed partial class GraphLowerer
                               && DiagnosticSwitches.GemmHalfActivations && DiagnosticSwitches.SplitKReduceEpilogue;
         var epilogueCode = generic is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue) ? MatMulEpilogueSource(n, generic) : null;
         Func<Bindings, bool> intDotEpilogue = _ => false;
+        // Batches whose group a GEMM store applies (the residual GEMMs of #1149, the int8 MMA GEMM's store epilogue of #1692).
         Func<Bindings, bool> residualServed = _ => false;
         bool nativeBias = !invariant && !mmq && !fp8Gemm && !fp4Gemm && UseNativeBiasGemm(plan, generic);
-        bool library = !invariant && !mmq && !fp8Gemm && !fp4Gemm && (UseLibraryGemm(plan, epilogue is not null && !residualF16) || nativeBias);
+        // #1691: any other folded group in the hand-written f16 GEMM's store (bias + GELU, bias + residual).
+        bool nativeEpilogue = !invariant && !mmq && !fp8Gemm && !fp4Gemm && !nativeBias && UseNativeEpilogueGemm(plan, generic);
+        bool library = !invariant && !mmq && !fp8Gemm && !fp4Gemm && (UseLibraryGemm(plan, epilogue is not null && !residualF16) || nativeBias || nativeEpilogue);
         // Metal: rows 9-16 on the two-tile few-row MMA kernel (#907), the launches below (no skinny GEMM) from 17.
         long wideMmaRows = WideFewRowMmaRows(plan);
         bool skinny = !invariant && UseSkinnyGemm(plan) && wideMmaRows == MatvecMaxRows;
@@ -1025,7 +1038,11 @@ internal sealed partial class GraphLowerer
             // Emitted under the outer condition only, so that matmuls reading the same rows share the q8 activations.
             var beforeMmq = _launchCondition;
             _launchCondition = outer;
-            EmitMmq(plan);
+            if (EmitMmq(plan, generic) is { } mmqServed)
+            {
+                residualServed = mmqServed;
+            }
+
             long mmqMin = MmqMinRowsFor(plan.W.Type, plan.N, plan.K);
             _launchCondition = b => (beforeMmq?.Invoke(b) ?? true) && plan.RowCount(b) < mmqMin;
         }
@@ -1056,8 +1073,16 @@ internal sealed partial class GraphLowerer
         {
             var beforeLibrary = _launchCondition;
             _launchCondition = outer;
-            EmitLibraryGemm(plan, half, nativeBias ? epilogue : null, residualF16 ? epilogue : null);
-            long libraryMin = nativeBias ? NativeBiasGemmMinRows : LibraryGemmMinRows;
+            if (nativeEpilogue)
+            {
+                EmitNativeEpilogueGemm(plan, LibraryActivations(plan, half), generic!, MatMulLabel(plan));
+            }
+            else
+            {
+                EmitLibraryGemm(plan, half, nativeBias ? epilogue : null, residualF16 ? epilogue : null);
+            }
+
+            long libraryMin = nativeBias || nativeEpilogue ? NativeBiasGemmMinRows : LibraryGemmMinRows;
             if (residualF16)
             {
                 residualServed = b => plan.RowCount(b) >= libraryMin;
@@ -1131,7 +1156,7 @@ internal sealed partial class GraphLowerer
         if (epilogue is not null && epilogueCode is null)
         {
             unapplied = b => (outer?.Invoke(b) ?? true) && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b)
-                && !skinnyEpilogue(b) && !residualServed(b);
+                && !(nativeEpilogue && plan.RowCount(b) >= NativeBiasGemmMinRows) && !skinnyEpilogue(b) && !residualServed(b);
         }
         else if (epilogue is not null && plan.SplitHalf && wideMmaRows > MatvecMaxRows)
         {
@@ -1143,7 +1168,8 @@ internal sealed partial class GraphLowerer
             // Row counts whose split-K reduction did not apply the group (no K split, or another launch served them: e.g. the fp8
             // GEMM, whose multi-output form writes the products without the bias), nor the hand-written GEMM's bias store.
             unapplied = b => (outer?.Invoke(b) ?? true) && !(reduced?.Invoke(b) ?? false)
-                && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b) && !skinnyEpilogue(b) && !residualServed(b);
+                && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !(nativeEpilogue && plan.RowCount(b) >= NativeBiasGemmMinRows)
+                && !intDotEpilogue(b) && !skinnyEpilogue(b) && !residualServed(b);
         }
 
         if (residualNorm)
@@ -1479,6 +1505,18 @@ internal sealed partial class GraphLowerer
         long N = w.Shape[0];
         long K = w.Shape[1];
         x = PrepareMatMulInput(x, "matmul", out long xStride, out long rowsPerLead);
+        if (rowsPerLead > 1 && x.Symbol is null && DiagnosticSwitches.FlattenStaticMatMulRows && LibraryGemmAvailable
+            && (w.Type == DataType.F16 || w.Type == DataType.BF16) && x.Shape[0] * rowsPerLead >= NativeBiasGemmMinRows)
+        {
+            // #1691: static leading axes (a fixed-batch encoder's [B, T, K]) as one [B·T, K] row axis, so the paths that read one row per
+            // leading index (the hand-written f16 GEMM / the library, their bias / epilogue forms) serve them; the rows' addresses are the
+            // same. Only for the 16-bit weights those take (f32 weights on the split-f16 GEMM lost 8 %, ViT-B/16 fp32) and from the rows where
+            // the hand-written GEMM takes a product with a bias (NativeBiasGemmMinRows): ViT-B/16 fp16 at batch 1 (197 rows, RTX 4090) ran
+            // its projections 1.5-1.8x slower there than on gemm_cm2's K splits.
+            x = x with { Shape = [x.Shape[0] * rowsPerLead, K], Strides = [xStride, 1] };
+            rowsPerLead = 1;
+        }
+
         var y = Produce(n.Output);
         int format = WeightFormat(w.Type) ?? throw new NotSupportedException($"MatMul weight type {w.Type}");
         // A split weight's product in its columns of the concatenation stores rows of the concatenation's width (#759).
@@ -1563,7 +1601,7 @@ internal sealed partial class GraphLowerer
                                  && DiagnosticSwitches.GemmBlockK == 64 && K % 64 == 0;
                     long wave = !splitHalf && Gemm2PartTile(rows, tileRows) && Gemm2SkipTile(tileRows, macros) ? PartTileWaveFactor * GemmWaveTiles : GemmWaveTiles;
                     return NativeKQuantPlanSplit(w.Type, N, K, rows, splitHalf,
-                        ChooseSplit(N, K, rows, tileRows, Gemm2Columns(tileRows), wideK ? 64 : 32, wave));
+                        ChooseSplit(N, K, rows, tileRows, Gemm2Columns(tileRows), wideK ? 64 : 32, wave, reduceCost: !splitHalf));
                 }
                 : rows => ChooseSimtSplit(N, K, rows);
 
@@ -2202,11 +2240,20 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Cost of a K split's partials and reduction in <see cref="ChooseSplit"/>'s many-tile rule, in K steps of a whole wave per pass over a
+    /// wave's worth of f32 outputs (the reduction reads both halves' partials and stores the sum: three passes). Calibrated on the RTX 4090
+    /// (#1691, ViT-B/16 fp16 [768 → 3072] at 1,576 rows: the reduction took 35 µs next to 91 µs for the split GEMM's 60 half-wave steps,
+    /// 7.3 passes of a wave's outputs: ~3 steps each). <c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c> leaves it out (the earlier rule).
+    /// </summary>
+    private const long SplitReduceWaveSteps = 3;
+
+    /// <summary>
     /// K split for the tensor-core GEMM tiles: aim for about 4/3 waves of <paramref name="wave"/> concurrent tiles, keep at least
-    /// 4 K blocks per split and no empty splits.
+    /// 4 K blocks per split and no empty splits. <paramref name="reduceCost"/>: grids of a wave and more count the reduction's cost
+    /// (<see cref="SplitReduceWaveSteps"/>, #1691).
     /// </summary>
     private static int ChooseSplit(long N, long K, long rows, long blockRows = Gemm2TileRows, long blockColumns = Gemm2TileColumns, long blockK = 32,
-        long wave = DefaultGemmWaveTiles)
+        long wave = DefaultGemmWaveTiles, bool reduceCost = false)
     {
         if (rows <= MatvecMaxRows)
         {
@@ -2233,7 +2280,13 @@ internal sealed partial class GraphLowerer
                 return Fill(2 * tiles) > Fill(tiles) + 0.15 ? 2 : 1;
             }
 
-            return Waves(2 * tiles) * 10 < Waves(tiles) * 2 * 9 ? 2 : 1;
+            // #1691: the split's f32 partials and their reduction (SplitReduceWaveSteps K steps of a whole wave per pass over a wave's
+            // outputs: two partial reads and the store) count against the half waves saved, which only long K amortizes: an f16 ViT-B/16's
+            // [768 → 3072] / [768 → 2304] at 1,576 rows (Vulkan, RTX 4090, 128 SMs; 312 / 234 tiles of 12 K steps) took 91 + 35 µs split vs 99 µs unsplit.
+            // Not for the split-f16 GEMM of f32 weights (reduceCost false): its products left unsplit sum the whole K in one MMA accumulator,
+            // whose f32 sums do not round to nearest; DINOv2-L fp32's relative error to onnxruntime rose 0.0014 -> 0.0051 (o and q / k / v, K 1,024).
+            long reduceSteps = reduceCost && DiagnosticSwitches.SplitReduceCost ? SplitReduceWaveSteps * 3 * tiles / wave : 0;
+            return (Waves(2 * tiles) * steps + 2 * reduceSteps) * 10 < Waves(tiles) * 2 * steps * 9 ? 2 : 1;
         }
 
         if (DiagnosticSwitches.SplitWaveFill && rows <= blockRows)

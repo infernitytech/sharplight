@@ -24,6 +24,8 @@ Start with the [public API overview](docs/api-overview.md). Benchmarks against l
 CUDA, Vulkan and Metal, one chart per context size) are in [docs/benchmarks/1444.md](docs/benchmarks/1444.md).
 Serving many requests at once (1-64 concurrent streams against vLLM and llama-server: throughput, time to first token,
 inter-token latency) is charted in [docs/benchmarks/1452.md](docs/benchmarks/1452.md).
+Vision transformers from ONNX files (ViT-B/16 and DINOv2-L at fp32 / fp16 / int8, batch 1-32) against ONNX Runtime and TensorRT
+on CUDA, Vulkan and CPU are charted in [docs/benchmarks/1491.md](docs/benchmarks/1491.md).
 
 ## Getting started
 

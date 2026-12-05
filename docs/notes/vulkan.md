@@ -92,6 +92,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   prompt's rows sum alike in the session, prompt-only and mixed steps. The partial scratch is ranges x step rows x heads x (DV + 2) f32. Check occupancy with `SHARPLIGHT_VK_PIPELINE_STATS=1` before reading a
   long-context gap as a kernel-speed gap: llama.cpp's FA (`GGML_VK_PERF_LOGGER=1`) was slower than `fe` at depth 0.
 
+- Bidirectional (encoder) attention on `fe` (#1693, docs/benchmarks/1693.md, CUDA and Vulkan alike): 64-query blocks with 32-key tiles
+  (`EncoderTiles`; f32 K / V tiles in registers made 128 x 64 one workgroup per SM), and key ranges + `combine` only while the blocks
+  leave compute units idle, at least 256 keys per range. At 197-257 keys the combine cost as much as the attention. Skipping the MMAs
+  of padded key fragments / row groups was slower (branches around the products). `SHARPLIGHT_ATTN_FE_ENCODER_TILES=0` restores the old form.
+  The remaining gap to TensorRT's fused MHA (1.45-1.7x on the RTX 5090) is the f32 Q / K / V reads.
+
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
   out-of-memory right after a load starts streaming is not necessarily the planner: read the heap figures in the exception.

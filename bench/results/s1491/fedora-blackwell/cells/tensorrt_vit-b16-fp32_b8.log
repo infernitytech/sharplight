@@ -1,0 +1,1 @@
+RESULT {"engine": "tensorrt", "model": "vit-b16", "precision": "fp32", "batch": 8, "trtVersion": "10.16.1.11", "stage": "ok", "buildS": 4.45, "engineMB": 333.4, "cosMin": 0.999988, "top1": 1.0, "gateOk": true, "gateNote": "", "warmupRuns": 524, "runs": 200, "medMs": 3.8394, "p90Ms": 3.8472, "minMs": 3.8252, "imagesPerS": 2083.65}

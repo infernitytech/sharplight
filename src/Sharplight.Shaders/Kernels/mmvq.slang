@@ -30,8 +30,12 @@
 #endif
 
 // ---------------------------------------------------------------------------------------------
-// Activation quantization: one thread per 4 values, 8 threads per 32-value block (X_STRIDE: f32 row stride).
+// Activation quantization: one thread per 4 values, 8 threads per 32-value block (X_STRIDE: f32 row stride). Q8_INTEGER: x holds
+// integers in [-128, 127], stored as they are with block scale 1.
 #ifdef KERNEL_QUANTIZE_Q8_1
+#ifndef Q8_INTEGER
+#define Q8_INTEGER 0
+#endif
 struct QuantParams
 {
     float* x;
@@ -49,13 +53,19 @@ void quantize_q8_1(uint3 dtid : SV_DispatchThreadID, uniform QuantParams p)
     bool live = t < p.T;
     float4 v = 0;
     if (live) v = MQ_F4(p.x + uint64_t(t) * X_STRIDE + k4 * 4);
-    float amax = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
     uint lane = WaveGetLaneIndex();
+#if Q8_INTEGER
+    // Integers in [-128, 127] (the int8 codes of a static quantization, #1692): the codes themselves, block scale 1.
+    float d = 1.0;
+    int4 q = int4(v);
+#else
+    float amax = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
     [ForceUnroll]
     for (uint m = 1; m < 8; m <<= 1) amax = max(amax, WaveReadLaneAt(amax, lane ^ m));
     float d = amax / 127.0;
     float id = d > 0 ? 1.0 / d : 0.0;
     int4 q = int4(round(v * id));
+#endif
     int s = q.x + q.y + q.z + q.w;
     [ForceUnroll]
     for (uint m = 1; m < 8; m <<= 1) s += WaveReadLaneAt(s, lane ^ m);
