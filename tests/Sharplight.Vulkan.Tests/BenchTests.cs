@@ -964,7 +964,7 @@ public sealed class BenchTests
     /// <summary>
     /// <see cref="ChunkedDeltaRule"/> on multi-sequence batches (#1108): prompts of 256 / 512 / 2048 rows, 8 / 4 / 1 of them per step
     /// (2,048 rows; the serving benchmark's prompt step is 8 x 256), each from a fresh state. 4 key / 16 value heads size the grids of a smaller
-    /// model, where the state pass's form changes with the batch (#1116, <c>DeltaChunkRowsWarps</c>).
+    /// model, where the state pass's form changes with the batch (#1116, <c>DeltaChunkRowsForm</c>).
     /// </summary>
     [Theory]
     [InlineData(false, 16, 48)]

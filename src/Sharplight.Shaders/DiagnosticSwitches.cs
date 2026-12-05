@@ -1341,6 +1341,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? DeltaChunkRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_DELTA_CHUNK_ROWS");
 
+    /// <summary>
+    /// The key-split row form of the CUDA delta rule state pass (<c>delta_chunk_rows.cu</c> <c>DCR_KSPLIT</c>, #1543;
+    /// <c>SHARPLIGHT_DELTA_CHUNK_ROWS_SPLIT</c>): two warps per 16 state rows, each with half of the key columns. Unset = where the lowering
+    /// chooses it (few head-runs), 0 = never, 2 = whenever the row form runs (with <see cref="DeltaChunkRows"/> warps per block if set).
+    /// </summary>
+    public static int? DeltaChunkRowsSplit { get; } = FeatureToggles.ReadInt("SHARPLIGHT_DELTA_CHUNK_ROWS_SPLIT");
+
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = ReadInt("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? 0;
 
