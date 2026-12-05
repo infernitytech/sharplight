@@ -581,5 +581,249 @@ class BisectTests(unittest.TestCase):
         self.assertEqual(file_pending.search_query(draft), "S failed only in the full run")
 
 
+OOM = "System.InsufficientMemoryException : Model does not fit: needs 14.22 GiB, layers.7 has no room"
+
+
+def occupancy(foreign_percent, foreign_mib=None):
+    """A gpu_occupancy summary of a 96 GiB GPU."""
+    foreign_mib = foreign_percent * 983.04 if foreign_mib is None else foreign_mib
+    return {"used_before_mib": foreign_mib, "total_mib": 98304, "foreign_before_mib": foreign_mib, "peak_foreign_mib": foreign_mib,
+            "peak_foreign_percent": foreign_percent, "samples": 3,
+            "foreign": [{"pid": 4711, "name": "/home/x/.venvs/vllm/bin/python3", "mib": foreign_mib, "gpu": "0"}] if foreign_mib else []}
+
+
+class FakeWatch:
+    def __init__(self, summary):
+        self.value = summary
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def summary(self):
+        return self.value
+
+
+def fake_gpu(summaries, waits=None):
+    """A NightGpu whose watches return the next summary of summaries (a list, or a function of the label-less call count)."""
+    calls = []
+
+    def watch():
+        calls.append(1)
+        return FakeWatch(summaries(len(calls)) if callable(summaries) else summaries[len(calls) - 1])
+
+    def wait(budget, note):
+        if waits is not None:
+            waits.append(budget)
+        return 60.0
+
+    return run.NightGpu("0", 10.0, 30, watch=watch, wait=wait)
+
+
+class GpuOccupancyTests(unittest.TestCase):
+    """#1686: occupancy of the night's GPU, foreign = compute apps outside the run's process tree."""
+
+    SMI_GPUS = "0, GPU-aaaa1111, 90000, 98304\n1, GPU-bbbb2222, 500, 24564\n"
+    SMI_APPS = ("GPU-aaaa1111, 4711, /home/x/.venvs/vllm/bin/python3, 88000\n"
+                "GPU-aaaa1111, 301, /w/tests/Sharplight.Speech.Tests, 1500\n"
+                "GPU-bbbb2222, 900, Xorg, 300\n")
+    PS = "  1     0\n200     1\n300   200\n301   300\n4711     1\n"
+
+    def query(self, command, timeout=60):
+        if command[0] == "ps":
+            return self.PS
+        return self.SMI_GPUS if "--query-gpu=index,uuid,memory.used,memory.total" in command else self.SMI_APPS
+
+    def test_foreign_processes_are_outside_the_run_tree(self):
+        sample = run.gpu_occupancy.sample("0", own_pid=200, query=self.query)
+        self.assertEqual([p["pid"] for p in sample["foreign"]], [4711])
+        self.assertEqual(sample["foreign_mib"], 88000)
+        self.assertEqual(sample["total_mib"], 98304)
+        self.assertAlmostEqual(sample["foreign_percent"], 100 * 88000 / 98304)
+
+    def test_all_gpus_without_cuda_visible_devices(self):
+        sample = run.gpu_occupancy.sample(None, own_pid=200, query=self.query)
+        self.assertEqual(sorted(p["pid"] for p in sample["foreign"]), [900, 4711])
+        self.assertEqual(len(sample["gpus"]), 2)
+        only_second = run.gpu_occupancy.sample("GPU-bbbb", own_pid=200, query=self.query)
+        self.assertEqual([p["pid"] for p in only_second["foreign"]], [900])
+
+    def test_no_nvidia_smi_is_no_sample(self):
+        def missing(command, timeout=60):
+            raise FileNotFoundError("nvidia-smi")
+        self.assertIsNone(run.gpu_occupancy.sample("0", query=missing))
+
+    def test_watch_keeps_the_first_and_the_most_foreign_sample(self):
+        values = iter([{"used_mib": 1000, "total_mib": 98304, "foreign_mib": 0, "foreign_percent": 0.0, "foreign": []},
+                       {"used_mib": 90000, "total_mib": 98304, "foreign_mib": 88000, "foreign_percent": 89.5,
+                        "foreign": [{"pid": 4711, "name": "python3", "mib": 88000, "gpu": "0"}]}])
+        watch = run.gpu_occupancy.Watch(interval=0, sampler=lambda: next(values))
+        with watch:
+            watch._take()  # a sample taken while the suite runs
+        summary = watch.summary()
+        self.assertEqual(summary["used_before_mib"], 1000)
+        self.assertEqual(summary["peak_foreign_mib"], 88000)
+        self.assertTrue(run.gpu_occupancy.shared(summary, 10))
+        self.assertIn("4711 python3 (85.9 GiB)", run.gpu_occupancy.describe(summary))
+
+    def test_unlisted_memory_before_the_suite_is_foreign(self):
+        # A Vulkan client may not be a compute app: before the suite starts, used memory nobody lists is someone else's.
+        values = iter([{"used_mib": 60000, "total_mib": 98304, "foreign_mib": 0, "unlisted_mib": 59000, "foreign_percent": 0.0,
+                        "foreign": []},
+                       {"used_mib": 90000, "total_mib": 98304, "foreign_mib": 0, "unlisted_mib": 89000, "foreign_percent": 0.0,
+                        "foreign": []}])
+        watch = run.gpu_occupancy.Watch(interval=0, sampler=lambda: next(values))
+        with watch:
+            watch._take()  # during the suite: unlisted memory may be the suite's own
+        summary = watch.summary()
+        self.assertEqual(summary["peak_foreign_mib"], 59000)
+        self.assertTrue(run.gpu_occupancy.shared(summary, 10))
+        self.assertIn("not a compute app (57.6 GiB)", run.gpu_occupancy.describe(summary))
+
+    def test_placement_oom_markers(self):
+        self.assertTrue(run.gpu_occupancy.is_placement_oom(OOM))
+        self.assertTrue(run.gpu_occupancy.is_placement_oom("group 'input' (0.00 GiB) has no room"))
+        self.assertFalse(run.gpu_occupancy.is_placement_oom("Assert.Equal() Failure: expected 3, actual 4"))
+
+    def test_wait_until_free_is_bounded(self):
+        clock = [0.0]
+        notes = []
+        busy = {"foreign_percent": 90.0}
+        waited = run.gpu_occupancy.wait_until_free("0", 10, 600, poll_seconds=30, sampler=lambda: busy, clock=lambda: clock[0],
+                                                   sleep=lambda s: clock.__setitem__(0, clock[0] + s), note=notes.append)
+        self.assertEqual(waited, 600)
+        samples = iter([busy, busy, {"foreign_percent": 2.0}])
+        clock[0] = 0.0
+        waited = run.gpu_occupancy.wait_until_free("0", 10, 600, poll_seconds=30, sampler=lambda: next(samples),
+                                                   clock=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+                                                   note=notes.append)
+        self.assertEqual(waited, 60)
+        self.assertEqual(run.gpu_occupancy.wait_until_free("0", 10, 600, sampler=lambda: None), 0.0)
+
+    def test_night_gpu_spends_one_wait_budget(self):
+        waits = []
+        gpu = fake_gpu([occupancy(0)] * 3, waits)
+        for i in range(3):
+            gpu.watched(f"S{i}", lambda: None)
+        self.assertEqual(waits, [1800, 1740, 1680])
+        self.assertEqual([label for label, _ in gpu.log], ["S0", "S1", "S2"])
+
+
+class SharedGpuBisectTests(unittest.TestCase):
+    """#1686: a GPU placement OOM on a shared GPU is not blamed on a merge."""
+
+    def bisect(self, failing_at, summary_at, commits=("c1", "c2", "c3", "c4")):
+        probed = []
+        current = [None]
+
+        def run_suite(worktree, suite, env, xml, log, timeout, filters=(), cap=()):
+            commit = current[0]
+            probed.append(commit)
+            message = failing_at(commit)
+            case = (f'<test type="T" method="a" name="T.a" result="Fail"><failure><message>{message}</message></failure></test>'
+                    if message else '<test type="T" method="a" name="T.a" result="Pass"/>')
+            Path(xml).write_text(f"<assemblies><assembly>{case}</assembly></assemblies>")
+            return 0, 1.0
+
+        gpu = fake_gpu(lambda n: summary_at(current[0]))
+        patches = {"checkout": lambda worktree, commit: current.__setitem__(0, commit), "build": lambda *a: [],
+                   "run_suite": run_suite, "first_parent_commits": lambda *a: list(commits)}
+        saved = {k: getattr(run, k) for k in patches}
+        try:
+            for k, v in patches.items():
+                setattr(run, k, v)
+            with tempfile.TemporaryDirectory() as folder:
+                found = run.bisect(Path(folder), "S", {}, ["T.a"], "c0", commits[-1], Path(folder), None, 8, 90, gpu=gpu)
+        finally:
+            for k, v in saved.items():
+                setattr(run, k, v)
+        return found, probed, gpu
+
+    def test_oom_at_head_on_a_shared_gpu_is_not_bisected(self):
+        found, probed, gpu = self.bisect(lambda c: OOM, lambda c: occupancy(90))
+        self.assertEqual(found, {"T.a": "shared"})
+        self.assertEqual(probed, ["c4"])
+        self.assertEqual([label for label, _ in gpu.log], ["probe c4 S"])
+
+    def test_oom_at_head_on_an_idle_gpu_is_bisected(self):
+        found, _, _ = self.bisect(lambda c: OOM if c in ("c3", "c4") else None, lambda c: occupancy(1))
+        self.assertEqual(found, {"T.a": ("c3", "c2", True)})
+
+    def test_a_shared_oom_inside_the_range_is_unknown(self):
+        # c4 fails on an idle GPU (a real regression); c2's probe hits a busy GPU: unknown, so c3 is probed instead.
+        found, probed, _ = self.bisect(lambda c: OOM if c in ("c2", "c3", "c4") else None,
+                                       lambda c: occupancy(90 if c == "c2" else 0))
+        self.assertEqual(probed[:3], ["c4", "c2", "c3"])
+        self.assertEqual(found["T.a"][0], "c3")
+
+    def test_other_failures_on_a_shared_gpu_are_bisected(self):
+        found, _, _ = self.bisect(lambda c: "Assert.Equal() Failure" if c == "c4" else None, lambda c: occupancy(90))
+        self.assertEqual(found, {"T.a": ("c4", "c3", True)})
+
+    def test_shared_draft_names_the_occupancy(self):
+        failures = {f"T.m{i}": (f"T.m{i}", OOM) for i in range(2)}
+        log = [("S", occupancy(91)), ("probe 012345678 S", occupancy(90))]
+        draft = run.full_run_only_draft("vulkan", "S", failures, "0123456789ab", {"S": {"exit": 1, "total": 9, "failed": 2}}, None,
+                                        shared=set(failures), occupancy=log)
+        self.assertIn("2 tests of S failed with GPU placement OOMs on a shared GPU", draft["title"])
+        self.assertIn("other processes held 91 % of VRAM", draft["title"])
+        self.assertEqual(draft["priority"], "medium")
+        self.assertIsNone(draft["first_bad"])
+        self.assertIn("4711 python3 (", draft["body"])
+        self.assertIn("- probe 012345678 S: GPU", draft["body"])
+        self.assertEqual(file_pending.search_query(draft), "S on a shared GPU")
+
+    def test_mixed_draft_keeps_the_full_run_title(self):
+        failures = {"T.a": ("T.a", OOM), "T.b": ("T.b", OOM)}
+        draft = run.full_run_only_draft("vulkan", "S", failures, "0123456789ab", {}, None, shared={"T.b"},
+                                        occupancy=[("S", occupancy(50))])
+        self.assertIn("had 1 failing tests in `S` that pass when run on their own", draft["body"])
+        self.assertIn("Another 1 test of `S`", draft["body"])
+        self.assertIn("failed only in the full run", draft["title"])
+        self.assertIn("`T.b` (GPU placement OOM on a shared GPU)", draft["body"])
+
+
+class SharedGpuNightTests(unittest.TestCase):
+    """main() on a shared GPU (#1686): the occupancy is in the report, and a placement OOM is drafted as memory pressure."""
+
+    def test_shared_oom_is_not_filed_as_a_regression(self):
+        night = RunMainTests()
+        gpu = fake_gpu(lambda n: occupancy(90))
+        saved = run.NightGpu
+        run.NightGpu = lambda *a, **k: gpu
+        gpu.available = lambda: True
+        saved_results = run.results
+
+        def results(xml):
+            failed, total = saved_results(xml)
+            return ({k: (name, OOM) for k, (name, _) in failed.items()} if failed else failed), total
+        try:
+            run.results = results
+            with tempfile.TemporaryDirectory() as folder:
+                work = Path(folder)
+                night.night(work, {"Sharplight.Speech.Tests": ["Pass", "Pass"]})
+                for d in (work / "runs").iterdir():
+                    for f in d.iterdir():
+                        f.unlink()
+                    d.rmdir()
+                gpu.log.clear()
+                code, _, report, drafts = night.night(work, {"Sharplight.Speech.Tests": ["Fail", "Pass"]})
+                state = json.loads((work / "state.json").read_text())
+        finally:
+            run.NightGpu, run.results = saved, saved_results
+        self.assertEqual(code, 1)
+        self.assertEqual(len(drafts), 1)
+        self.assertIn("on a shared GPU", drafts[0]["title"])
+        self.assertIn("New failures: 0", report)
+        self.assertIn("GPU placement OOMs on a shared GPU (not bisected, #1686): 1 tests", report)
+        self.assertNotIn("Failed only in the full run", report)
+        self.assertIn("GPU occupancy per suite and probe", report)
+        self.assertIn("| GPU: used before / total, foreign peak |", report)
+        self.assertIn("86.4 / 96.0 GiB, 86.4 GiB (90 %)", report)
+        self.assertFalse(any(e["status"] == "fail" for e in state["tests"].values()))
+
+
 if __name__ == "__main__":
     unittest.main()
