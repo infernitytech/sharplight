@@ -42,6 +42,12 @@ public static class GraphPasses
     /// <summary>Merges products of one activation by several weights (Q / K / V projections, with their biases) into one product.</summary>
     public const string ProjectionMerge = "projection-merge";
 
+    /// <summary>
+    /// Turns products of fake-quantized int8 activations and int8-valued weights (static QDQ files) into integer products with the scales
+    /// after them (<see cref="QuantizedProducts"/>).
+    /// </summary>
+    public const string QuantizedProducts = "quantized-products";
+
     /// <summary>Merges equal nodes over equal operands.</summary>
     public const string CommonSubexpressions = "common-subexpressions";
 
@@ -52,6 +58,6 @@ public static class GraphPasses
     public static IReadOnlyList<string> All { get; } =
         [
             Identities, ViewChains, ConstantFolding, TransposeSinking, BatchNormFolding, ScaleFolding, GeluFusion, LayerNormFusion, ActivationFusion,
-            RmsNormFusion, AttentionFusion, ProjectionMerge, CommonSubexpressions, DeadNodes,
+            RmsNormFusion, AttentionFusion, ProjectionMerge, QuantizedProducts, CommonSubexpressions, DeadNodes,
         ];
 }

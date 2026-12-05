@@ -407,3 +407,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
   In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
   cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.
+- Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
+  `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as `asfloat`
+  literals) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.
+  The store runs at one block per SM (180 registers) while the tensor cores wait, so epilogue arithmetic costs directly: `__fdiv_rn` by the
+  output-QDQ scale made a [768 → 768] store 12 µs slower than the separate launch until it became a reciprocal multiply with one FMA
+  correction (`div_rc`), and erff is ~13 µs of a [768 → 3072] GELU store (common.slang's A&S `erf_approx` with an IEEE reciprocal was slower
+  still, 80 vs 72 µs). Fused vs separate at 1,576 rows (RTX 4090): q / k / v + scale 41 vs 50 µs, o + QDQ + bias + residual 23 vs 25.5,
+  up + QDQ + bias + GELU 72 vs 72. `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off.

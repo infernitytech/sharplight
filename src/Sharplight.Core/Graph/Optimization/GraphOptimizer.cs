@@ -30,7 +30,7 @@ public sealed class GraphOptimizer
     /// Id of the default pipeline (<see cref="Default"/>). Changing what the default pipeline does changes this id, so stored
     /// definitions optimized by an older pipeline are optimized again when loaded.
     /// </summary>
-    internal const string PipelineId = "sharplight-ir/5";
+    internal const string PipelineId = "sharplight-ir/6";
 
     /// <summary>The <see cref="ModelDefinition.Properties"/> key that records the id of the pipeline that optimized the definition.</summary>
     internal const string OptimizedProperty = "graph.optimized";
@@ -64,13 +64,13 @@ public sealed class GraphOptimizer
     /// <summary>
     /// The passes of the default pipeline (<see cref="GraphPasses.All"/>): identity removal, view chain simplification, constant folding,
     /// transpose sinking, batch-norm folding, scale folding, GELU, LayerNorm, activation (SiLU / HardSwish / Mish), RMSNorm and attention
-    /// fusion, projection merging, common-subexpression elimination and dead-node elimination.
+    /// fusion, projection merging, static int8 products, common-subexpression elimination and dead-node elimination.
     /// </summary>
     internal static IReadOnlyList<IGraphPass> CreateDefaultPasses() =>
     [
         new IdentityElimination(), new ViewChainSimplification(), new ConstantFolding(), new TransposeSinking(), new BatchNormFolding(),
         new ScaleFolding(), new GeluFusion(), new LayerNormFusion(), new ActivationFusion(), new RmsNormFusion(), new AttentionFusion(),
-        new ProjectionMerge(),
+        new ProjectionMerge(), new QuantizedProducts(),
         new CommonSubexpressionElimination(), new DeadNodeElimination(),
     ];
 
