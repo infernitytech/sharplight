@@ -742,6 +742,9 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
 #ifndef O_SPLIT
 #define O_SPLIT 0
 #endif
+#ifndef O_Q8
+#define O_Q8 0
+#endif
 struct Params
 {
     float* q;
@@ -787,10 +790,16 @@ struct Params
 #if O_SPLIT
     uint8_t* ys;      // O_SPLIT (fe): the o projection's block-scaled (or block-split) rows of the output, FE_YS_ROW_BYTES per row
 #endif
+#if O_Q8
+    uint8_t* yq;      // O_Q8 (fe): the output's int8 codes as integer q8_1 rows (FE_YS_K + FE_YS_K / 4 bytes per row)
+#endif
     uint T;
     uint row0;   // first query row of this launch (long prefills are sliced into several launches)
 #if CROSS_ATTN
     uint S;      // key rows (FULL_ATTN cross-attention: K/V are [S, HKV, D], independent of the T queries)
+#endif
+#if O_Q8
+    float qs;    // O_Q8: the codes' quantization scale s (codes = Clip(Round(o / s), O_Q8_LO, O_Q8_HI))
 #endif
 };
 
@@ -2952,6 +2961,38 @@ using namespace linalg;
 #if O_SPLIT && (!FE_REG || FE_DS != 1 || FA_KSPLIT != 1 || FE_CAUSAL || !FULL_ATTN || DV % 32 != 0)
 #error "O_SPLIT takes bidirectional fe with the register softmax, FE_DS 1, no key ranges and DV % 32 == 0"
 #endif
+#if O_Q8 && (O_SPLIT || !FE_REG || FE_DS != 1 || FA_KSPLIT != 1 || FE_CAUSAL || !FULL_ATTN || DV % 32 != 0)
+#error "O_Q8 takes bidirectional fe with the register softmax, FE_DS 1, no key ranges and DV % 32 == 0, without O_SPLIT"
+#endif
+// O_Q8 (same fe forms as O_SPLIT; #1715): the output o feeds a static quantization Clip(Round(o / s), O_Q8_LO, O_Q8_HI) whose int8 codes
+// the o projection's int8 GEMM reads; the epilogue writes them as that GEMM's integer q8_1 rows (codes as bytes, per 32-value block
+// (1, Σ codes): quantize_q8_1's Q8_INTEGER form, row qRow0 + t of HQ · DV codes), with the elementwise group's arithmetic (div_ieee,
+// round half to even, max then min), so no Div·Round·Clip launch runs. O_Q8 1: the f32 rows too; 2: the codes only.
+#ifndef O_Q8_LO
+#define O_Q8_LO -128.0
+#endif
+#ifndef O_Q8_HI
+#define O_Q8_HI 127.0
+#endif
+#if O_Q8
+// Clip(Round(v / s)) as the elementwise group computes it (math_ext.slang's div_ieee and round_even, ClipExpr's max then min), with the
+// quotient from the reciprocal r = 1 / s and div_ieee's correction step instead of a division: q = v · r is within an ulp of v / s, and
+// fma(fma(-q, s, v), r, q) the correctly rounded quotient (Markstein). An exhaustive check on CUDA (every f32 v with |v / s| < 200, 48
+// scales from 1e-4 to 10; #1715) found no code that differs from the group's, while the division and its slow path cost fe 2-4 us per
+// DINOv2-L layer (batch 8).
+float fe_q8_code(float v, float s, float r)
+{
+    float q = v * r;
+    float x = fma(fma(-q, s, v), r, q);
+    if (abs(x) < 8388608.0)
+    {
+        float rn = floor(x + 0.5);
+        if (rn - x == 0.5 && (int(rn) & 1) != 0) rn -= 1.0;
+        x = rn;
+    }
+    return min(max(x, O_Q8_LO), O_Q8_HI);
+}
+#endif
 #define FE_YS_K (uint64_t(HQ) * DV)
 #define FE_YS_ROW_BYTES (2 * O_SPLIT_HALVES * FE_YS_K + SPLIT_BLOCK_SCALE_BYTES(FE_YS_K))
 #define FE_P_SCALE 4096.0
@@ -3821,7 +3862,52 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             }
         }
 #endif
-#if O_SPLIT != 2
+#if O_Q8
+        // The o projection's integer q8_1 rows (see O_Q8): fragments i, i + 1 are one 32-value block of the head's output row; each
+        // lane holds columns c2, c2 + 1, c2 + 8, c2 + 9 of both, the 4 lanes of a quad the whole block row.
+        float qr = 1.0 / p.qs;
+        [ForceUnroll]
+        for (uint i = 0; i < FE_NOW; i += 2)
+        {
+            [ForceUnroll]
+            for (uint hr = 0; hr < 2; hr++)
+            {
+                uint t = tq0 + 8 * hr;
+                float fr = hr == 0 ? f2.x : f2.y;
+                uint w[4];   // 16-bit pairs: fragment f's columns (c2, c2 + 1) in w[2f], (c2 + 8, c2 + 9) in w[2f + 1]
+                int s = 0;
+                [ForceUnroll]
+                for (uint q = 0; q < 8; q += 2)
+                {
+                    int c0 = int(fe_q8_code(o[i + (q >> 2)][4 * hr + (q & 3)] * fr, p.qs, qr));
+                    int c1 = int(fe_q8_code(o[i + (q >> 2)][4 * hr + (q & 3) + 1] * fr, p.qs, qr));
+                    s += c0 + c1;
+                    w[q / 2] = (uint(c0) & 0xFF) | ((uint(c1) & 0xFF) << 8);
+                }
+                s += WaveReadLaneAt(s, lane ^ 1);
+                s += WaveReadLaneAt(s, lane ^ 2);
+                // Lane pairs swap halves: the even lane stores columns c2 .. c2 + 3, the odd one c2 + 6 .. c2 + 9 (4 bytes each).
+                bool odd = (lane & 1) != 0;
+                uint g[2];
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    g[f] = WaveReadLaneAt(odd ? w[2 * f] : w[2 * f + 1], lane ^ 1);
+                }
+                if (t >= qT) continue;
+                uint8_t* row = p.yq + uint64_t(qRow0 + t) * (FE_YS_K + FE_YS_K / 4);
+                uint nb = h * DV + i * 16;
+                [ForceUnroll]
+                for (uint f = 0; f < 2; f++)
+                {
+                    uint n = nb + 16 * f + c2 + (odd ? 6 : 0);
+                    *(uint*)(row + n) = odd ? g[f] | (w[2 * f + 1] << 16) : w[2 * f] | (g[f] << 16);
+                }
+                if (lane % 4 == 0) *(float2*)(row + FE_YS_K + (nb / 32) * 8) = float2(1.0, float(s));
+            }
+        }
+#endif
+#if O_SPLIT != 2 && O_Q8 != 2
         [ForceUnroll]
         for (uint i = 0; i < FE_NOW; i++)
         {
