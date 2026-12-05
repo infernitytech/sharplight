@@ -10,7 +10,8 @@ namespace Sharplight.Cuda.Tests;
 /// whose decode grid does not fill the GPU take one K split S for every row count. Small decode batches (up to 16 rows) run
 /// <c>gemm_fp8_native.cu</c>'s split launch (<c>F8N_KS</c>; the last block of each output tile adds the slices' partials in slice order),
 /// larger ones its decode-form (32- / 64-row) and prompt (64- / 128-row) tiles with <c>F8N_SLICES</c> S, which sum the same slices in
-/// each block and add them in the same order. Rows must come out bit-identical either way: a batch's leading rows alone against the same
+/// each block and add them in the same order; on devices with tensor copies and the copy warpgroup the 128-row prompt tiles are
+/// <c>gemm_fp8_tma.cu</c>'s with the same slices (#1640), also in a q / k / v group's multi-output form. Rows must come out bit-identical either way: a batch's leading rows alone against the same
 /// rows in larger batches.
 /// </summary>
 public sealed class BatchInvariantFp8SplitTests
@@ -19,7 +20,23 @@ public sealed class BatchInvariantFp8SplitTests
     [InlineData(4096, 1024)]
     [InlineData(4096, 4096)]
     [InlineData(12288, 1024)]
-    public void SplitDecodeMatchesSlicedTilesBitForBit(int k, int n)
+    public void SplitDecodeMatchesSlicedTilesBitForBit(int k, int n) => AssertSplitRowsMatch(k, [n]);
+
+    /// <summary>
+    /// A q / k / v group (Qwen3-8B's [4096 → 4096 + 1024 + 1024]) whose members share the fixed K split: on devices whose tensor-copy tiles
+    /// have the slice form (#1640, the copy warpgroup) the prompt rows run the group's sliced multi-output launch of <c>gemm_fp8_tma.cu</c>,
+    /// and each member's rows must still come out bit-identical to the split launch's.
+    /// </summary>
+    [Fact]
+    public void SplitGroupMatchesSlicedMultiOutputTilesBitForBit() => AssertSplitRowsMatch(4096, [4096, 1024, 1024]);
+
+    /// <summary>
+    /// Products of <paramref name="widths"/> outputs over one activation (one product, or a q / k / v group) at decode and prompt row counts:
+    /// a batch's leading rows alone must equal the same rows in larger batches bit for bit, the large batch must match the compile without
+    /// the option, small batches must take the split launch and larger ones the sliced tiles (<c>gemm_fp8_native.cu</c>, or for the
+    /// prompt rows on devices with tensor copies and the copy warpgroup <c>gemm_fp8_tma.cu</c>'s, #1640).
+    /// </summary>
+    private static void AssertSplitRowsMatch(int k, int[] widths)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
@@ -35,8 +52,13 @@ public sealed class BatchInvariantFp8SplitTests
 
         var tg = new TG("cuda-batch-invariant-fp8-split");
         var input = tg.InF("x", TG.T, k);
-        tg.B.Output("y", tg.B.MatMul(input, tg.RandW("w", DataType.Get("f8e4m3_b128"), 0.05f, n, k)));
+        for (int m = 0; m < widths.Length; m++)
+        {
+            tg.B.Output($"y{m}", tg.B.MatMul(input, tg.RandW($"w{m}", DataType.Get("f8e4m3_b128"), 0.05f, widths[m], k)));
+        }
+
         var graph = tg.B.Build();
+        string shape = $"[{k} -> {string.Join(" + ", widths)}]";
         using var model = CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = device }],
@@ -45,7 +67,7 @@ public sealed class BatchInvariantFp8SplitTests
         });
 
         var launches = new List<string>();
-        float[] Run(CompiledModel m, int rows, bool profile)
+        float[][] Run(CompiledModel m, int rows, bool profile)
         {
             m.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(x.AsSpan(0, rows * k)));
             var parameters = new RunParameters();
@@ -68,9 +90,14 @@ public sealed class BatchInvariantFp8SplitTests
                 segment.Profile = false;
             }
 
-            var result = new float[(long)rows * n];
-            m.GetOutput<float>("y", result);
-            return result;
+            var results = new float[widths.Length][];
+            for (int o = 0; o < widths.Length; o++)
+            {
+                results[o] = new float[(long)rows * widths[o]];
+                m.GetOutput<float>($"y{o}", results[o]);
+            }
+
+            return results;
         }
 
         // The products themselves: the large batch against the compile without the option (the same E4M3 products, unsplit sums).
@@ -83,42 +110,49 @@ public sealed class BatchInvariantFp8SplitTests
         {
             var expected = Run(plain, Rows, profile: false);
             var actual = Run(model, Rows, profile: false);
-            for (int row = 0; row < Rows; row++)
+            for (int o = 0; o < widths.Length; o++)
             {
-                double scale = 0, error = 0;
-                for (long i = (long)row * n; i < (long)(row + 1) * n; i++)
+                int n = widths[o];
+                for (int row = 0; row < Rows; row++)
                 {
-                    scale = Math.Max(scale, Math.Abs(expected[i]));
-                    error = Math.Max(error, Math.Abs(actual[i] - expected[i]));
-                }
+                    double scale = 0, error = 0;
+                    for (long i = (long)row * n; i < (long)(row + 1) * n; i++)
+                    {
+                        scale = Math.Max(scale, Math.Abs(expected[o][i]));
+                        error = Math.Max(error, Math.Abs(actual[o][i] - expected[o][i]));
+                    }
 
-                Assert.True(error <= 1e-4 * scale, string.Create(CultureInfo.InvariantCulture,
-                    $"[{k} -> {n}]: row {row} differs from the plain compile by {error} (largest |y| {scale})"));
+                    Assert.True(error <= 1e-4 * scale, string.Create(CultureInfo.InvariantCulture,
+                        $"{shape} y{o}: row {row} differs from the plain compile by {error} (largest |y| {scale})"));
+                }
             }
         }
 
-        var alone = new Dictionary<int, float[]>();
+        var alone = new Dictionary<int, float[][]>();
         foreach (int rows in new[] { 1, 12, 16 })
         {
             alone[rows] = Run(model, rows, profile: true);
         }
 
-        foreach (int rows in new[] { 33, 64, 65, 300, Rows })
+        foreach (int rows in new[] { 33, 64, 65, 300, 640, Rows })
         {
             var batch = Run(model, rows, profile: true);
             foreach (var (small, values) in alone)
             {
-                int differing = 0;
-                for (long i = 0; i < values.Length; i++)
+                for (int o = 0; o < widths.Length; o++)
                 {
-                    if (BitConverter.SingleToUInt32Bits(values[i]) != BitConverter.SingleToUInt32Bits(batch[i]))
+                    int differing = 0;
+                    for (long i = 0; i < values[o].Length; i++)
                     {
-                        differing++;
+                        if (BitConverter.SingleToUInt32Bits(values[o][i]) != BitConverter.SingleToUInt32Bits(batch[o][i]))
+                        {
+                            differing++;
+                        }
                     }
-                }
 
-                Assert.True(differing == 0, string.Create(CultureInfo.InvariantCulture,
-                    $"[{k} -> {n}]: {differing} of {values.Length} outputs of the first {small} rows differ in the {rows}-row batch"));
+                    Assert.True(differing == 0, string.Create(CultureInfo.InvariantCulture,
+                        $"{shape} y{o}: {differing} of {values[o].Length} outputs of the first {small} rows differ in the {rows}-row batch"));
+                }
             }
         }
 
@@ -130,10 +164,29 @@ public sealed class BatchInvariantFp8SplitTests
             Assert.DoesNotContain(launches, l => l.StartsWith($"T={rows}: ", StringComparison.Ordinal) && l.Contains("splitk_reduce", StringComparison.Ordinal));
         }
 
-        foreach (int rows in new[] { 33, 64, 65, 300, Rows })
+        foreach (int rows in new[] { 33, 64, 65 })
         {
             Assert.Contains(launches, l => l.StartsWith($"T={rows}: ", StringComparison.Ordinal) && l.Contains("gemm_fp8_native", StringComparison.Ordinal));
+        }
+
+        foreach (int rows in new[] { 33, 64, 65, 300, 640, Rows })
+        {
             Assert.DoesNotContain(launches, l => l.StartsWith($"T={rows}: ", StringComparison.Ordinal) && l.Contains("split-k", StringComparison.Ordinal));
+        }
+
+        // Tensor copies with the copy warpgroup (#1640): the largest batch's 128-row tiles stay on gemm_fp8_tma.cu with the slices, a group
+        // in its multi-output launch.
+        bool slicedTensorCopies = device.EnabledFeatures.Contains(DeviceFeatures.TensorCopies) && device.EnabledFeatures.Contains(DeviceFeatures.RegisterReallocation);
+        if (slicedTensorCopies)
+        {
+            // The group's launch is labeled with the members' concatenated widths.
+            string launch = $"[{k}→{string.Join("+", widths)}]";
+            Assert.Contains(launches, l => l.StartsWith($"T={Rows}: matmul {launch} ", StringComparison.Ordinal) && l.Contains("gemm_fp8_tma", StringComparison.Ordinal));
+            Assert.DoesNotContain(launches, l => l.StartsWith($"T={Rows}: ", StringComparison.Ordinal) && l.Contains("gemm_fp8_native", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.DoesNotContain(launches, l => l.Contains("gemm_fp8_tma", StringComparison.Ordinal));
         }
     }
 

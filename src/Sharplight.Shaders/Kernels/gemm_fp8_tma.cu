@@ -91,8 +91,15 @@
 // adds res[t, n] (rows of Y_STRIDE, the residual stream a following row norm reads): y = res + product, one round-to-nearest f32 add (no
 // contraction), the Add the row norm's group computed before; y may be res (in place).
 //
+// F8N_SLICES (#1640; not with DUAL, QOUT, F8N_SK or F8N_WIDE; (K / 128) % F8N_SLICES == 0): gemm_fp8_native.cu's F8N_SLICES on the 128-row
+// tiles (batch-invariant products with a fixed K split, #1508): the K blocks of each of F8N_SLICES equal slices are summed into fresh
+// accumulators (promoting: the per-block multiply-adds; F8N_BLOCK_SCALED: the running MMA accumulation), which join a running total in
+// slice order with one round-to-nearest add each, ((0 + s0) + s1) + ...; the total is the tile's result (F8N_BLOCK_SCALED: then the rows'
+// mantissa factors). So a split product's outputs here equal gemm_fp8_native.cu's sliced tiles and its split launch bit for bit. The total
+// holds another 64 floats per thread: the lowering runs it with F8N_WG only (232 registers).
+//
 // Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WIDE, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL, F8N_SK, F8N_KADD and
-// Y16_MIN (Y16_MIN_1, Y16_MIN_2), F8N_RES. Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
+// Y16_MIN (Y16_MIN_1, Y16_MIN_2), F8N_RES, F8N_SLICES. Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
 // even Y_STRIDE. Grid: x = persistent blocks (at most the number of tiles), 288 threads (F8N_WG: 384), F8N_SHARED bytes of dynamic shared memory.
 //
 // SL_NVRTC_SASS: NVRTC also compiles this kernel to machine code for the GPU (compute capability 12.x), which the device loads instead
@@ -152,6 +159,15 @@
 #endif
 #if F8N_WIDE && (!F8N_BLOCK_SCALED || !F8N_WG || QOUT || F8N_SK || F8N_PARTIAL)
 #error "gemm_fp8_tma: F8N_WIDE needs F8N_BLOCK_SCALED and F8N_WG, not QOUT, F8N_SK or F8N_PARTIAL"
+#endif
+#ifndef F8N_SLICES
+#define F8N_SLICES 1
+#endif
+#if F8N_SLICES > 1 && (DUAL || QOUT || F8N_SK || F8N_WIDE)
+#error "gemm_fp8_tma: F8N_SLICES with DUAL, QOUT, F8N_SK or F8N_WIDE"
+#endif
+#if (K / 128) % F8N_SLICES != 0
+#error "gemm_fp8_tma: F8N_SLICES must divide the K blocks"
 #endif
 #if F8N_WIDE
 // 256 x 128 tiles: two stages of 48 KB (no room for a scale ring: the computing warps read the scales from global memory), 4 x 2
@@ -910,6 +926,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
         }
     }
 
+#if F8N_SLICES > 1
+    // The running total of the slices' sums (zero at each tile's start: reset where the tile's result leaves it).
+    float sliceSum[F8N_FM][F8N_FN][4];
+#pragma unroll
+    for (int i = 0; i < F8N_FM; i++)
+    {
+#pragma unroll
+        for (int j = 0; j < F8N_FN; j++)
+        {
+#pragma unroll
+            for (int e = 0; e < 4; e++)
+            {
+                sliceSum[i][j][e] = 0.0f;
+            }
+        }
+    }
+#endif
 #if QOUT
     // The first tile's outputs of the current pair.
     float held[F8N_FM][2][F8N_FN / 2][2];
@@ -1188,6 +1221,27 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
                 {
                     f8n_mbar_arrive(emptyBars + s * 8);
                 }
+#if F8N_SLICES > 1
+                // The slice's last K block: its sums join the running total (no contraction: a plain round-to-nearest add, as
+                // gemm_fp8_native.cu's F8N_SLICES and splitk_reduce).
+                if ((kb + 1) % (nk / F8N_SLICES) == 0)
+                {
+#pragma unroll
+                    for (int i = 0; i < FA; i++)
+                    {
+#pragma unroll
+                        for (int j = 0; j < F8N_FN; j++)
+                        {
+#pragma unroll
+                            for (int e = 0; e < 4; e++)
+                            {
+                                sliceSum[i][j][e] = __fadd_rn(sliceSum[i][j][e], acc[i][j][e]);
+                                acc[i][j][e] = 0.0f;
+                            }
+                        }
+                    }
+                }
+#endif
 #endif
             }
 #if F8N_PARTIAL
@@ -1213,6 +1267,23 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
         }
 #endif
 
+#if F8N_SLICES > 1
+        // The tile's result is the slices' total (the fragments the partial loop skipped hold zeros in both).
+#pragma unroll
+        for (int i = 0; i < F8N_FM; i++)
+        {
+#pragma unroll
+            for (int j = 0; j < F8N_FN; j++)
+            {
+#pragma unroll
+                for (int e = 0; e < 4; e++)
+                {
+                    acc[i][j][e] = sliceSum[i][j][e];
+                    sliceSum[i][j][e] = 0.0f;
+                }
+            }
+        }
+#endif
 #if F8N_BLOCK_SCALED && !F8N_SK
         f8n_residuals(p, acc, n0, wn, c4);
 #endif

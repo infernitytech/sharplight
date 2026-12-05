@@ -468,7 +468,7 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool BatchInvariantGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_GEMM");
 
-    /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471, and of the FP8 products, #1508; default: the split of 32 rows / of the FP8 rule), or null.</summary>
+    /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471, and of the FP8 products, #1508; default: the split of 32 rows / of the FP8 rule, at most 4 there), or null.</summary>
     public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
 
     /// <summary>
@@ -630,6 +630,13 @@ internal static class DiagnosticSwitches
     /// and the next tensor copy into it (section 93).
     /// </summary>
     public static bool Fp8CopyWarpgroup { get; } = IsNotZero("SHARPLIGHT_FP8_WG");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_TMA_SLICES=0</c> keeps the 128-row tiles of batch-invariant FP8 products with a fixed K split (#1508) on
+    /// <c>gemm_fp8_native.cu</c> where the device runs tensor copies (default: <c>gemm_fp8_tma.cu</c> with <c>F8N_SLICES</c> when it has the
+    /// copy warpgroup, #1640; the same bits).
+    /// </summary>
+    public static bool NativeFp8TmaSlices { get; } = IsNotZero("SHARPLIGHT_FP8_TMA_SLICES");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP8_WIDE=0</c> keeps the block-scaled FP8 tensor-copy GEMM's prompt batches above 256 rows on 128-row tiles
