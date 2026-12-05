@@ -61,6 +61,10 @@
 // Q6_K (#1641) too: its ring reads the rows through MQN_XROW / mq_wrow as well, and the 2-byte aligned rows' offsets (m, mrow / mb)
 // come from the expert's own row addresses (EXPERT_BYTES = N * ROW_BYTES is even).
 //
+// MQN_EPI1(m, n, t) (dense single form, #1692; defined by a generated source before this file with MQN_EPI_FIELDS, the tensors it
+// reads, after arrivals in the parameters): the store writes MQN_EPI1 of output column n of row t into y instead of the product (an
+// elementwise group fused into the GEMM: scales of static int8 products, output quantize / dequantize, bias, activation, residual).
+//
 // Specialization macros: K (a multiple of 256; Q8_0R: 64, see MQN_KTAIL), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
 // MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP; MQN_MOE, MQN_X_DIV, S, MAXTILES, EXPERT_BYTES.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
@@ -292,9 +296,43 @@ struct MqnParams
 #endif
     float* part;        // MQN_SPLIT > 1: the partial slices
     mq_u32* arrivals;   // MQN_SPLIT > 1: one counter per output tile
+#ifdef MQN_EPI1
+    MQN_EPI_FIELDS      // the generated store epilogue's tensors (#1692)
+#endif
     mq_u32 T;
 };
 #endif
+
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
+// lane's row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a
+// per-lane condition ..."; gemm_fp4_native.cu's f4n_st2). st2: two f32 (8-byte aligned), st1: one f32.
+static __device__ __forceinline__ void mq_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((mq_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void mq_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((mq_u32)live) : "memory");
+}
+
+// One 32-bit word; st2 / st1 through the L2 only (__stcg) for the split's partial sums.
+static __device__ __forceinline__ void mq_stw1(void* a, mq_u32 w, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.b32 [%0], %1;\n}\n" :: "l"(a), "r"(w), "r"((mq_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void mq_st2cg(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.cg.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((mq_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void mq_st1cg(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.cg.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((mq_u32)live) : "memory");
+}
 
 static __device__ __forceinline__ void mq_cp16(mq_u32 dst, const void* src)
 {
@@ -1676,35 +1714,22 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
+                // Rows past the batch store nothing: predicated stores at the last row, no per-lane branch around the accumulator reads
+                // (mq_st2, #1636).
                 const mq_u32 t = t0 + MQN_FROW(i) + g + h * 8;
-                if (t >= p.T)
-                {
-                    continue;
-                }
-                float* pr = p.part + ((mq_u64)bz * p.T + t) * MQN_PN;
+                const bool live = t < p.T;
+                float* pr = p.part + ((mq_u64)bz * p.T + (live ? t : p.T - 1)) * MQN_PN;
 #pragma unroll
                 for (int j = 0; j < MQN_FN; j++)
                 {
                     const mq_u32 col = bc * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
 #if (MQN_PN % 2) == 0
-                    if (col + 1 < (mq_u32)MQN_PN)
-                    {
-                        __stcg((float2*)(pr + col), make_float2(acc[i][j][h * 2], acc[i][j][h * 2 + 1]));
-                    }
-                    else if (col < (mq_u32)MQN_PN)
-                    {
-                        __stcg(pr + col, acc[i][j][h * 2]);
-                    }
+                    mq_st2cg(pr + col, acc[i][j][h * 2], acc[i][j][h * 2 + 1], live && col + 1 < (mq_u32)MQN_PN);
+                    mq_st1cg(pr + col, acc[i][j][h * 2], live && col + 1 == (mq_u32)MQN_PN);
 #else
                     // Odd row stride: odd rows are not 8-byte aligned, store the pair as two floats.
-                    if (col < (mq_u32)MQN_PN)
-                    {
-                        __stcg(pr + col, acc[i][j][h * 2]);
-                    }
-                    if (col + 1 < (mq_u32)MQN_PN)
-                    {
-                        __stcg(pr + col + 1, acc[i][j][h * 2 + 1]);
-                    }
+                    mq_st1cg(pr + col, acc[i][j][h * 2], live && col < (mq_u32)MQN_PN);
+                    mq_st1cg(pr + col + 1, acc[i][j][h * 2 + 1], live && col + 1 < (mq_u32)MQN_PN);
 #endif
                 }
             }
@@ -1859,21 +1884,18 @@ MQN_UNROLL(MQN_KB_UNROLL)
                     const mq_u32 from = __shfl_sync(0xFFFFFFFFu, packed[i][h], (lane & ~3u) | (mq_u32)l);
                     word |= ((from >> (8 * t4)) & 0xFFu) << (8 * l);
                 }
+                // Rows past the tile (and columns past N) store nothing: predicated stores at the last row (mq_st2).
                 const mq_u32 r = i * 16 + h * 8 + g, t = t0 + MQN_FROW(i) + h * 8 + g;
-                if (t < rowsT && o4 < (mq_u32)N)
-                {
+                const bool live = t < rowsT && o4 < (mq_u32)N;
+                const mq_u32 tc = t < rowsT ? t : rowsT - 1;
 #if MQN_MOE
-                    unsigned char* row = p.y8 + (mq_u64)p.scratch[1 + 3 * MAXTILES + rowOff + t] * (N + N / 4);
+                unsigned char* row = p.y8 + (mq_u64)p.scratch[1 + 3 * MAXTILES + rowOff + tc] * (N + N / 4);
 #else
-                    unsigned char* row = p.y8 + (mq_u64)t * (N + N / 4);
+                unsigned char* row = p.y8 + (mq_u64)tc * (N + N / 4);
 #endif
-                    *(mq_u32*)(row + o4) = word;
-                    if ((ww & 1) == 0 && t4 == 0)
-                    {
-                        const int s = qsum[i][h] + xsum[partner * MQN_TM + r];
-                        *(float2*)(row + N + (o4 / 32) * 8) = make_float2(dq[i][h], __fmul_rn(dq[i][h], (float)s));
-                    }
-                }
+                mq_stw1(row + o4, word, live);
+                const int s = qsum[i][h] + xsum[partner * MQN_TM + r];
+                mq_st2((float*)(row + N + (o4 / 32) * 8), dq[i][h], __fmul_rn(dq[i][h], (float)s), live && (ww & 1) == 0 && t4 == 0);
             }
         }
     }
@@ -1887,12 +1909,11 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #pragma unroll
         for (int h = 0; h < 2; h++)
         {
-            const mq_u32 t = t0 + MQN_FROW(i) + g + h * 8;
-            if (t >= rowsT)
-            {
-                continue;
-            }
-
+            // Rows past the tile compute with its last row's tables and store nothing: predicated stores, no per-lane branch around
+            // the accumulator reads (mq_st2, #1636).
+            mq_u32 t = t0 + MQN_FROW(i) + g + h * 8;
+            const bool live = t < rowsT;
+            t = live ? t : rowsT - 1;
 #if MQN_MOE
             const mq_u32 item = p.scratch[1 + 3 * MAXTILES + rowOff + t];
             float* yr = yp + (mq_u64)item * Y_STRIDE;
@@ -1908,39 +1929,26 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #if MQN_DUAL
                 // v0 is w's row o, v1 w_1's: the pair's activation product.
                 const mq_u32 o = bc * (MQN_BN / 2) + ww * (MQN_TN / 2) + j * 4 + t4;
-                if (o < (mq_u32)N)
-                {
-                    yr[o] = MQN_EPI2O(v0, v1, o);
-                }
+                // Columns past N read the clamped last column's tables and store nothing.
+                mq_st1(yr + o, MQN_EPI2O(v0, v1, min(o, (mq_u32)N - 1)), live && o < (mq_u32)N);
 #else
                 const mq_u32 n = bc * MQN_BN - ycol + ww * MQN_TN + j * 8 + t4 * 2;
 #if MQN_MOE && defined(NM_EPI1)
-                // The expert's single epilogue (its tables are read only for columns below N).
-                if (n < ny)
-                {
-                    v0 = NM_EPI1(v0, expert, n, item / S, item % S);
-                }
-                if (n + 1 < ny)
-                {
-                    v1 = NM_EPI1(v1, expert, n + 1, item / S, item % S);
-                }
+                // The expert's single epilogue (columns past N read the clamped last column's tables and store nothing).
+                v0 = NM_EPI1(v0, expert, min(n, ny - 1), item / S, item % S);
+                v1 = NM_EPI1(v1, expert, min(n + 1, ny - 1), item / S, item % S);
 #endif
-                if (n + 1 < ny && ((mq_u64)(yr + n) & 7) == 0)
-                {
-                    *(float2*)(yr + n) = make_float2(v0, v1);
-                }
-                else
-                {
-                    // Last odd column, or a row that is not 8-byte aligned (odd Y_STRIDE / output offset).
-                    if (n < ny)
-                    {
-                        yr[n] = v0;
-                    }
-                    if (n + 1 < ny)
-                    {
-                        yr[n + 1] = v1;
-                    }
-                }
+#if !MQN_MOE && !MQN_MULTI && defined(MQN_EPI1)
+                // The dense form's generated store epilogue over output column n of row t (#1692; columns past N read the clamped last
+                // column and store nothing).
+                v0 = MQN_EPI1(v0, min(n, ny - 1), t);
+                v1 = MQN_EPI1(v1, min(n + 1, ny - 1), t);
+#endif
+                // The pair as one store, or (last odd column, a row that is not 8-byte aligned: odd Y_STRIDE / output offset) as two.
+                const bool pair = n + 1 < ny && ((mq_u64)(yr + n) & 7) == 0;
+                mq_st2(yr + n, v0, v1, live && pair);
+                mq_st1(yr + n, v0, live && !pair && n < ny);
+                mq_st1(yr + n + 1, v1, live && !pair && n + 1 < ny);
 #endif
             }
         }

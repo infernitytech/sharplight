@@ -103,6 +103,20 @@ struct F8dParams
 };
 
 // A weight load: read once, kept out of L1.
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
+// lane's row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a
+// per-lane condition ..."; gemm_fp4_native.cu's f4n_st2). st2: two f32 (8-byte aligned), st1: one f32.
+static __device__ __forceinline__ void f8d_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((f8d_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void f8d_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f8d_u32)live) : "memory");
+}
+
 static __device__ __forceinline__ uint4 f8d_ldw(const f8d_u8* p)
 {
     uint4 v;
@@ -414,14 +428,14 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
                     for (int e = 0; e < 4; e++)
                     {
                         const f8d_u32 n = n0 + f * 16 + g + (e >> 1) * 8, t = j * 8 + 2 * c + (e & 1);
-                        if (t < p.T)
-                        {
+                        // Tokens past the batch store nothing (predicated at the last token's row: no per-lane branch, f8d_st1).
+                        const bool live = t < p.T;
+                        float* y = yb + (f8d_u64)(live ? t : p.T - 1) * ys + n;
 #if DUAL
-                            yb[(f8d_u64)t * ys + n] = F8D_EPI2(acc[f][j][e], acc[f + F8D_OUT_FRAGS][j][e]);
+                        f8d_st1(y, F8D_EPI2(acc[f][j][e], acc[f + F8D_OUT_FRAGS][j][e]), live);
 #else
-                            yb[(f8d_u64)t * ys + n] = acc[f][j][e];
+                        f8d_st1(y, acc[f][j][e], live);
 #endif
-                        }
                     }
                 }
             }

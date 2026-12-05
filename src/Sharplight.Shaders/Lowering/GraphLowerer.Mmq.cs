@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -22,6 +23,29 @@ internal sealed partial class GraphLowerer
         => _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32
            && k % 32 == 0 && (MmqFormats.Contains(type) || NativeMmqByDefault(type, n, k)) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
            && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, n, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
+
+    /// <summary>
+    /// True when matmul <paramref name="n"/> multiplies int8 codes (<see cref="Graph.Optimization.QuantizedProducts.IsInt8"/>: x is
+    /// <c>Clip(Round(·))</c> within [-128, 127]) by Q8_0 weights (<see cref="Graph.Optimization.QuantizedProducts"/>, static QDQ files, #1692)
+    /// and the int8 GEMM can serve it, also where Q8_0 takes it only for large matmuls (<see cref="MmqLargeOnlyFormats"/>): the codes quantize
+    /// exactly (unit block scales), where gemm_cm2 over the dequantized f16 tiles is slower. NVIDIA Vulkan on the RTX 4090, ViT-B/16 QDQ at
+    /// batch 8 (1,576 rows): [768 → 3072] 106.5 µs (gemm_cm2, split K) vs 78.8 (gemm_mmq), [768 → 2304] 81.9 vs 57.3. <c>SHARPLIGHT_MMQ</c> keeps
+    /// its say (an explicit format list or <c>0</c>).
+    /// </summary>
+    private bool IntegerProductMmq(Node n, MatMulPlan p) => IntegerProductMmq(n, p.W.Type, p.K);
+
+    /// <summary><see cref="IntegerProductMmq(Node, MatMulPlan)"/> for weights of <paramref name="type"/> (the lowered type) and reduction length <paramref name="k"/>.</summary>
+    private bool IntegerProductMmq(Node n, DataType type, long k)
+        => DiagnosticSwitches.MmqFormats is null && type == ShaderTypes.Q8_0R && _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps)
+           && _opt.SubgroupSize == 32 && k % 32 == 0 && Sharplight.Graph.Optimization.QuantizedProducts.IsInt8(RootOf(n.Inputs[0]));
+
+    /// <summary>
+    /// True when the prompt-sized batches of matmul <paramref name="node"/> (weights of the lowered <paramref name="type"/>, [<paramref name="n"/>,
+    /// <paramref name="k"/>]) run on the int8 GEMMs, as <see cref="LowerMatMul"/> decides it: <see cref="UseMmq"/>, or an integer product
+    /// (<see cref="IntegerProductMmq(Node, DataType, long)"/>). The producers of x use it to predict which activation form the reader takes (#1702).
+    /// </summary>
+    private bool TakesInt8Gemm(Node node, DataType type, long n, long k)
+        => UseMmq(type, n, k) || (QuantizedActivationsAllowed(node) && IntegerProductMmq(node, type, k));
 
     /// <summary>
     /// True when the format takes the int8 GEMMs at every size because the hand-written int8 MMA GEMM serves it (no <c>SHARPLIGHT_MMQ</c>
@@ -88,10 +112,39 @@ internal sealed partial class GraphLowerer
     /// Activation rows from which the int8 GEMMs serve a matmul with [<paramref name="n"/>, <paramref name="k"/>] weights of
     /// <paramref name="type"/>: <see cref="MmqMinRows"/>, or
     /// <see cref="NativeMmqMinRowsFor"/> for formats that take them only because the hand-written int8 MMA GEMM serves them
-    /// (<see cref="NativeMmqByDefault"/>; smaller batches keep the K-quant decode GEMM, which is faster there).
+    /// (<see cref="NativeMmqByDefault"/>; smaller batches keep the K-quant decode GEMM, which is faster there), or
+    /// <see cref="NativeQ8DecodeMinRows"/> where <see cref="NativeQ8Decode"/> holds.
     /// </summary>
     private long MmqMinRowsFor(DataType type, long n, long k)
-        => DiagnosticSwitches.MmqMinRows is null && !MmqFormats.Contains(type) && NativeMmqByDefault(type, n, k) ? NativeMmqMinRowsFor(type) : MmqMinRows;
+        => DiagnosticSwitches.MmqMinRows is not null ? MmqMinRows
+           : NativeQ8Decode(type, n, k) ? NativeQ8DecodeMinRows
+           : !MmqFormats.Contains(type) && NativeMmqByDefault(type, n, k) ? NativeMmqMinRowsFor(type) : MmqMinRows;
+
+    /// <summary>
+    /// True when Q8_0 weights [<paramref name="n"/>, <paramref name="k"/>] take the hand-written int8 MMA GEMM from
+    /// <see cref="NativeQ8DecodeMinRows"/> rows instead of <see cref="MmqMinRows"/> (#1689): where it is preferred (GeForce Ada) and serves
+    /// the weights, for reductions of at least <see cref="NativeQ8DecodeMinK"/> values or outputs of at least
+    /// <see cref="NativeQ8DecodeHeadColumns"/> columns (LM heads). Below 33 rows those matmuls took split-K gemm_cm2 (and gate / up as two
+    /// launches instead of the fused dual form). RTX 4090, Qwen3-8B Q8_0 per layer at 24 rows: gate + up 2 x 114 → 137 µs (dual), down
+    /// [12288 → 4096] 106 → 70, qkv 50 → 35, o 31 → 29; Qwen3-0.6B's head [1024 → 151936] 298 → 199 µs (benchmarks/1689.md). 16 rows lose
+    /// on it (Qwen3-8B steps 11.0 → 11.5 ms) and keep the skinny GEMM. The bound is on K so that the members of a q / k / v group (one K)
+    /// start at one row count and keep the multi-output form (<see cref="NativeMmqGroupWidths"/>), as gate / up keep the dual form.
+    /// </summary>
+    private bool NativeQ8Decode(DataType type, long n, long k)
+        => type == ShaderTypes.Q8_0R && NativeMmqPreferred && (k >= NativeQ8DecodeMinK || n >= NativeQ8DecodeHeadColumns) && NativeMmqByDefault(type, n, k);
+
+    /// <summary>First activation rows of the int8 GEMMs where <see cref="NativeQ8Decode"/> holds (above the skinny GEMM's 16).</summary>
+    private const long NativeQ8DecodeMinRows = 17;
+
+    /// <summary>
+    /// Fewest K values for <see cref="NativeQ8Decode"/>: shorter reductions split K too little to fill the SMs with the 128-column tiles of
+    /// narrow products, where split-K gemm_cm2 wins (Qwen3-0.6B Q8_0 at 24 rows: [3072 → 1024] 13.3 µs vs 9.2 + reduce,
+    /// [2048 → 1024] 11.3 vs 7.2 + reduce; steps +1.5-2 % with every matmul on it).
+    /// </summary>
+    private const long NativeQ8DecodeMinK = 4096;
+
+    /// <summary>Fewest output columns for which <see cref="NativeQ8Decode"/> holds at any K (LM heads; no q / k / v member is this wide).</summary>
+    private const long NativeQ8DecodeHeadColumns = 32768;
 
     /// <summary>
     /// Activation rows from which the fp8 GEMM serves a matmul: from 17 rows (above the skinny GEMM) its E4M3 operands read the
@@ -196,21 +249,37 @@ internal sealed partial class GraphLowerer
     /// From <see cref="NativeMmqMinRowsFor"/> rows the hand-written int8 MMA GEMM (<c>gemm_mmq_native.cu</c>) serves the matmul where
     /// <see cref="UseNativeMmq"/> holds.
     /// </remarks>
-    private void EmitMmq(MatMulPlan p) => EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
-        (tileRows, split) => Lib("mmq.slang", "gemm_mmq", MmqMacros(p.W.Type, p.N, p.K, tileRows, split)),
-        nativeEmit: UseNativeMmq(p.W.Type, p.K)
-            ? (quantized, min, max) =>
-            {
-                if (!NativeMmqAligned(p.W, quantized))
+    /// <remarks>
+    /// With <paramref name="epilogue"/> (the group after the product), the hand-written GEMM applies it in its store where
+    /// <see cref="NativeMmqEpilogueSource"/> gives a CUDA form; the returned condition holds for the batches it does (null: none).
+    /// </remarks>
+    private Func<Bindings, bool>? EmitMmq(MatMulPlan p, MatMulEpilogue? epilogue = null)
+    {
+        Func<Bindings, bool>? served = null;
+        var condition = _launchCondition;
+        EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
+            (tileRows, split) => Lib("mmq.slang", "gemm_mmq", MmqMacros(p.W.Type, p.N, p.K, tileRows, split)),
+            nativeEmit: UseNativeMmq(p.W.Type, p.K)
+                ? (quantized, min, max) =>
                 {
-                    return false;
-                }
+                    if (!NativeMmqAligned(p.W, quantized))
+                    {
+                        return false;
+                    }
 
-                EmitNativeMmq(p, quantized, min, max);
-                return true;
-            }
-            : null,
-        nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null);
+                    var code = epilogue is null ? null : NativeMmqEpilogueSource(p, epilogue);
+                    EmitNativeMmq(p, quantized, min, max, code);
+                    if (code is not null)
+                    {
+                        served = b => (condition?.Invoke(b) ?? true) && p.RowCount(b) >= min && p.RowCount(b) <= max;
+                    }
+
+                    return true;
+                }
+                : null,
+            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null);
+        return served;
+    }
 
     /// <summary>
     /// Emits an 8-bit tensor-core GEMM (activations quantized to <paramref name="code"/>, 64- or 128-token tiles of the

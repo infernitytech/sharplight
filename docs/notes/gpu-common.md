@@ -196,6 +196,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   a `split-k reduce` without its `split-k`.
   Since #791 the gemm_cm2 split also depends on the fill of the last 128-row tile (`Gemm2PartTile`: ≤ 96 rows after whole tiles take a 4x
   deeper split), so `NextSplitProbe` visits 128t + 96 and 128t + 127 too; a new split rule must keep its classes' largest row counts probed.
+  Since #1691 that deeper split only holds for batches of at most two whole tiles (`PartTileMaxWholeTiles`), and grids of a wave or more
+  count the reduction's cost (`SplitReduceWaveSteps`; not for f32 weights' split-f16 GEMM, where unsplit long K drifts in the MMA
+  accumulator). Both depend on the tile count and the last tile's fill only, which the probes visit.
+- 16-bit-weight products of fixed-batch encoders (#1691): ONNX activations [B, T, K] have `rowsPerLead` T, and the hand-written f16 GEMM reads
+  one row per lead, so `PlanMatMul` views static leading axes as one row axis (16-bit weights, from `NativeBiasGemmMinRows` rows). Groups
+  folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
+  (`GraphLowerer.NativeEpilogue.cs`, from the same rows) or their own launch; unsplit gemm_cm2 on f16 activations has no store epilogue yet.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:
@@ -344,15 +351,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `NativeFp8BlockScaledTiles`, only under the option; `gemm_fp8_tma.cu`'s 128- and 256-row `F8N_WIDE` tiles; `BatchInvariantFp8BlockScaledTests`),
   without it (plain mode) a K block's MMAs into a fresh accumulator, then one fma by the two scales. Off under the option:
   `gemm_fp8_decode.cu` (K split across warps), the generated gemm_fp8 + split-K, stream-K (`NativeFp8StreamK`), the E4M3 output store of the dual
-  pair (`Fp8StoreMinRows`), the residual add in the prompt tiles' store (#1149 `UseResidualFp8Gemm`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
+  pair (`Fp8StoreMinRows`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
   (`GemmOutputBf16MinRows` with storeMin > 1, `DeltaOutputBf16MinRows`, `PlanConvValueBf16`). FP8 weights the native GEMM does not take
-  decode on gemm_cm2 (`BatchInvariantMatMul`).
+  decode on gemm_cm2 (`BatchInvariantMatMul`). Kept under the option since #1648: the residual add in the prompt tiles' store (#1149
+  `UseResidualFp8Gemm`, `F8N_RES`: one `__fadd_rn` of the same product, the norm's add for the decode rows; split products add it to the
+  slices' total, also in `gemm_fp8_native.cu`, which allows `F8N_RES` with `F8N_SLICES`).
   Their fixed K split (#1508, `BatchInvariantFp8Split`): products whose decode grid (64 weight rows per block) does not fill two waves,
   counting a q / k / v group's siblings (they run side by side on the concurrent lanes), take S equal slices of whole K blocks at every
   row count: up to `BatchInvariantFp8SplitLaunchMaxRows` (16) rows `gemm_fp8_native.cu`'s split launch (`F8N_KS`; the tile's last block
   adds the partials in slice order, arrival counters from `SplitArrivals`), above that every tile form with `F8N_SLICES` (fresh
   accumulators per slice, `__fadd_rn` into a running total): bit-identical (`BatchInvariantFp8SplitTests`). Split launches above 16 rows
-  and splits sized per product alone made steps slower (benchmarks/1508.md). Split products skip `gemm_fp8_tma.cu` (no slice form yet). Block-scaled split products: each slice from a fresh accumulator, the factors on the total (`F8N_KS`: in the fix-up).
+  and splits sized per product alone made steps slower (benchmarks/1508.md). At most `BatchInvariantFp8MaxSplit` (4) slices (#1640: on 170 / 188 SMs the two-wave target took o 8 / down 6, slower than 4 / 4). Split products' 128-row prompt tiles run `gemm_fp8_tma.cu` with `F8N_SLICES` (#1640, `NativeFp8TmaSlices`: only with the copy warpgroup `F8N_WG`, the total's 64 extra floats spill the 168-register 9-warp form; also the q / k / v multi-output form, `MultiGemmTallPart.KSplit`; never the 256-row `F8N_WIDE` tiles), else `gemm_fp8_native.cu`'s. Block-scaled split products: each slice from a fresh accumulator, the factors on the total (`F8N_KS`: in the fix-up).
   Dual gate / up pairs (no split) up to `NativeFp8DeepMaxRows` (16) rows: the 32-row decode tile with a deeper cp.async ring
   (`NativeFp8DeepStages`, 4; one block per SM; #1638). Stage counts and tile shapes change only how K blocks are copied, never the sums. The
   tiles copy no activation rows past the batch (an MMA's output rows depend only on their own A rows; those outputs are never stored).
@@ -435,3 +444,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   A new lowering that holds launch state across segments' buffers must keep `Merge`'s mapping (weights / constants / states by identity, inputs / outputs / scratch by name). Choices a multi-sequence or row-invariant compile makes for larger steps must
   match the session's (#485): `fa_mqa` splits keys up to `DecodeMaxSequenceRows` rows in single- and multi-sequence compiles alike, and shared f16 activation copies are keyed by the plain compile's first row too (`QuantizedActivations(plainMinRows)`, `Plain(...)`),
   since a shared copy forms multi-output GEMMs, which round differently from separate launches.
+- Producer predictions of the readers' activation form (`PrefillCopyCode`, `Int8GemmMinRows`, `Q8ReaderRow`, ...) run before the readers'
+  weights are bound: take the type through `ReaderWeightType` (the repack `ChooseRepack` will choose, e.g. Q8_0 → Q8_0R), never the graph
+  type, and int8 GEMM readers through `TakesInt8Gemm` (also integer QDQ products); #1702 found every Q8_0 prompt reader mispredicted as f16.

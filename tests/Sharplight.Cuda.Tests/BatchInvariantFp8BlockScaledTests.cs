@@ -13,8 +13,9 @@ namespace Sharplight.Cuda.Tests;
 /// the prompt rows <c>gemm_fp8_tma.cu</c>'s block-scaled 128-row and 256-row (<c>F8N_WIDE</c>) tiles; both sum an output's block-scaled MMAs
 /// in one accumulator, K block by K block, and apply the weight rows' mantissa factors (#1339) after the K loop, so a row must come out
 /// bit-identical alone and in any batch. Covered: a single product wide enough to take no K split (tensor-copy tiles for prompts), the dual
-/// gate / up pair, and a narrow product with the fixed K split of #1508 (split launch with the factor in its fix-up, sliced tiles above),
-/// each over weights mixing per-channel rows (one non-power-of-two scale: factor != 1) with requantized ones.
+/// gate / up pair, a narrow product with the fixed K split of #1508 (split launch with the factor in its fix-up, sliced tiles above) and
+/// a split residual product whose prompt tiles add the residual in their store before a row norm (#1648), each over weights mixing
+/// per-channel rows (one non-power-of-two scale: factor != 1) with requantized ones.
 /// </summary>
 public sealed class BatchInvariantFp8BlockScaledTests
 {
@@ -50,8 +51,13 @@ public sealed class BatchInvariantFp8BlockScaledTests
         tg.B.Output("h", tg.B.Mul(tg.B.Silu(gate), up));
         // Another activation (x + x, exact): the narrow product runs alone with its fixed K split instead of joining y's multi-output form.
         tg.B.Output("v", tg.B.MatMul(tg.B.Add(input, input), Weight("wv", Narrow, 74)));
+        // A residual sublayer (#1648): s = x + x² · Woᵀ (another activation again; [4096 → 4096] takes the fixed K split on 128-188 SMs),
+        // then a row norm. The prompt tiles add the residual in their store (F8N_RES, with the slices), the decode rows leave it to the norm.
+        var s = tg.B.Add(input, tg.B.MatMul(tg.B.Mul(input, input), Weight("wo", Inner, 75)));
+        tg.B.Output("s", s);
+        tg.B.Output("n", tg.B.RmsNorm(s, tg.RandW("nw", DataType.F32, 1f, K), 1e-6f));
         var graph = tg.B.Build();
-        (string Name, int Width)[] outputs = [("y", Wide), ("h", Inner), ("v", Narrow)];
+        (string Name, int Width)[] outputs = [("y", Wide), ("h", Inner), ("v", Narrow), ("s", K), ("n", K)];
 
         CompiledModel Compile(bool invariant) => CompiledModel.Compile(graph, new PlacementOptions
         {
@@ -163,6 +169,20 @@ public sealed class BatchInvariantFp8BlockScaledTests
         foreach (int rows in new[] { 1, 12, 16 })
         {
             Assert.Contains(launches, l => l.StartsWith($"T={rows}: ", StringComparison.Ordinal) && l.Contains("split-k gemm_fp8_native", StringComparison.Ordinal));
+        }
+
+        // The residual product's prompt rows add the residual in the store of the tensor-copy tiles (#1648; sliced where the copy warpgroup
+        // runs them), its decode rows store the product.
+        bool slicedTensorCopies = device.EnabledFeatures.Contains(DeviceFeatures.RegisterReallocation);
+        foreach (int rows in new[] { 129, 1024, Rows })
+        {
+            Assert.Contains(launches, l => l.StartsWith($"T={rows}: matmul [{K}→{Inner}] ", StringComparison.Ordinal) && l.Contains("+residual", StringComparison.Ordinal)
+                && l.Contains(slicedTensorCopies ? "gemm_fp8_tma" : "gemm_fp8_native", StringComparison.Ordinal));
+        }
+
+        foreach (int rows in new[] { 1, 12, 16, 40, 64 })
+        {
+            Assert.DoesNotContain(launches, l => l.StartsWith($"T={rows}: ", StringComparison.Ordinal) && l.Contains("+residual", StringComparison.Ordinal));
         }
     }
 

@@ -192,6 +192,11 @@ namespace Sharplight.Shaders;
 /// gemm_cm2, bit 1 expert-grouped skinny GEMM; default 3, 0: two launches and the group's).</item>
 /// <item><c>SHARPLIGHT_SPLITK_EPILOGUE=0</c>: run a matmul's bias / residual group as its own launch instead of in the split-K
 /// reduction of the f16 tensor-core GEMM.</item>
+/// <item><c>SHARPLIGHT_NATIVE_GEMM_EPILOGUE=0</c>: keep f16-weight matmuls with a folded group off the hand-written f16 GEMM (#1691).</item>
+/// <item><c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>: fold no elementwise group into f16 / bf16 weight matmuls (#1691).</item>
+/// <item><c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>: the many-tile K split rule ignores the reduction (#1691).</item>
+/// <item><c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: whole tiles before a part-filled one that still take the part-tile K split (default 2, #1691).</item>
+/// <item><c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>: keep a weight matmul's static leading axes as leads of rows instead of one row axis (#1691).</item>
 /// <item><c>SHARPLIGHT_FP8_SHORT_TILES=1</c>: the fp8 GEMM takes 64-row tiles at 129-192 and 257-320 rows (opt-in).</item>
 /// <item><c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: the int8 / fp8 GEMMs take 64-row tiles exactly up to n rows.</item>
 /// <item><c>SHARPLIGHT_CONV_NO_MATRIX=1</c>: run convolutions on the SIMT conv_gemm instead of the cooperative-matrix conv_cm.</item>
@@ -468,7 +473,7 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool BatchInvariantGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_GEMM");
 
-    /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471, and of the FP8 products, #1508; default: the split of 32 rows / of the FP8 rule), or null.</summary>
+    /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471, and of the FP8 products, #1508; default: the split of 32 rows / of the FP8 rule, at most 4 there), or null.</summary>
     public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
 
     /// <summary>
@@ -499,6 +504,12 @@ internal static class DiagnosticSwitches
     /// instead of 128 (#1639, <c>GraphLowerer.InvariantDeepK</c>; bit-identical results, measurements).
     /// </summary>
     public static bool BatchInvariantDeepK { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_DEEP_K");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_GEMM_DEEP_K=0</c>: the gemm_cm2 launches of plain (not batch-invariant) compiles that would stage 128-value K blocks keep
+    /// 64-value blocks (#1657, <c>GraphLowerer.PlainDeepK</c>; measurements).
+    /// </summary>
+    public static bool GemmDeepK { get; } = IsNotZero("SHARPLIGHT_GEMM_DEEP_K");
 
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = ReadLong("SHARPLIGHT_MMVQ_MAX_ROWS");
@@ -578,6 +589,24 @@ internal static class DiagnosticSwitches
     public static string? NativeMmqMulti { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MULTI");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0</c>: the dense int8 MMA GEMM stores its products and the elementwise group after it (scales of
+    /// static int8 products, output quantize / dequantize, bias, activation, residual) runs as its own launch (#1692).
+    /// </summary>
+    public static bool NativeMmqEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_EPILOGUE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>: the row kernel producing the int8 codes of a static quantization (<c>Clip(Round(x / s))</c>, read by
+    /// int8 GEMMs) stores them as f32 rows only, and every GEMM reading them quantizes them in a <c>quantize_q8_1</c> launch of its own (#1702).
+    /// </summary>
+    public static bool IntegerQ8Copy { get; } = IsNotZero("SHARPLIGHT_INTEGER_Q8_COPY");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_LAYERNORM_HEAD=0</c>: a LayerNorm whose output only the next elementwise group reads stays a launch of its own
+    /// (<c>layernorm_wg</c>) instead of being computed in the group's row kernel (#1702).
+    /// </summary>
+    public static bool LayerNormHead { get; } = IsNotZero("SHARPLIGHT_LAYERNORM_HEAD");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0</c>: the int8 MMA GEMM's dual gate / up form stores only the f32 products, and the next matmul
     /// quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual store writes).
     /// </summary>
@@ -624,6 +653,13 @@ internal static class DiagnosticSwitches
     /// and the next tensor copy into it (section 93).
     /// </summary>
     public static bool Fp8CopyWarpgroup { get; } = IsNotZero("SHARPLIGHT_FP8_WG");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_TMA_SLICES=0</c> keeps the 128-row tiles of batch-invariant FP8 products with a fixed K split (#1508) on
+    /// <c>gemm_fp8_native.cu</c> where the device runs tensor copies (default: <c>gemm_fp8_tma.cu</c> with <c>F8N_SLICES</c> when it has the
+    /// copy warpgroup, #1640; the same bits).
+    /// </summary>
+    public static bool NativeFp8TmaSlices { get; } = IsNotZero("SHARPLIGHT_FP8_TMA_SLICES");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP8_WIDE=0</c> keeps the block-scaled FP8 tensor-copy GEMM's prompt batches above 256 rows on 128-row tiles
@@ -1068,6 +1104,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
+    /// True (default): bidirectional attention on <c>fe</c>'s register softmax takes 64-query blocks with 32-key tiles (#1693);
+    /// <c>SHARPLIGHT_ATTN_FE_ENCODER_TILES=0</c> keeps the 128-query blocks with 64-key tiles of causal prefill.
+    /// </summary>
+    public static bool AttentionEncoderTiles { get; } = IsNotZero("SHARPLIGHT_ATTN_FE_ENCODER_TILES");
+
+    /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
     /// <c>SHARPLIGHT_ATTN_FE_KCHUNK</c>, default 4096; 0 = one workgroup per query block, as before): a block whose last query sees L keys
     /// splits them into ceil(L / chunk) ranges, at most <see cref="AttentionCausalKeyRanges"/>.
@@ -1499,7 +1541,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// (token, slot) items up to which the per-item int-dot expert matvec beats grouping by expert; 0 (default) for half the expert
-    /// count (16-128) with the tensor-core grouped GEMM, 128 without.
+    /// count (16-128) with the tensor-core grouped GEMM (up to 80 items, at most 1.25 per expert, where the expert-grouped int8 MMA GEMM
+    /// follows, #1658), 128 without.
     /// </summary>
     public static int MoeIntDotMaxItems { get; } = ReadInt("SHARPLIGHT_MOE_MMVQ_MAX") ?? 0;
 
@@ -1589,6 +1632,12 @@ internal static class DiagnosticSwitches
     /// its own launch instead of applying it in the split-K reduction.
     /// </summary>
     public static bool SplitKReduceEpilogue { get; } = IsNotZero("SHARPLIGHT_SPLITK_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>) keeps a 16-bit-weight matmul's static leading axes ([B, T, K] of a fixed-batch encoder)
+    /// as B leads of T rows instead of one [B·T, K] row axis (#1691), so the hand-written f16 GEMM (one row per lead) does not serve them.
+    /// </summary>
+    public static bool FlattenStaticMatMulRows { get; } = IsNotZero("SHARPLIGHT_FLAT_MATMUL_ROWS");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_SKINNY_EPILOGUE=0</c>) keeps the elementwise group after a skinny GEMM (2-16 rows: a projection's bias,
@@ -1697,9 +1746,10 @@ internal static class DiagnosticSwitches
     public static bool NativeMoeQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_MOE_Q4Z");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_MOE_INT8=0|1</c>: Q4Z_G128 / Q4_K / Q5_K / Q4Z_G32 expert products (#1580) at prompt sizes on the expert-grouped int8 MMA GEMM
-    /// (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) off, or on also where the int8 GEMM is not preferred (Blackwell); null for the
-    /// default (on where <c>DeviceFeatures.NativeGemmInt8Preferred</c>: GeForce Ada).
+    /// <c>SHARPLIGHT_NATIVE_MOE_INT8=0|1</c>: Q4Z_G128 / Q4_K / Q5_K / Q6_K / Q4Z_G32 expert products (#1580, #1641) at prompt sizes on the expert-grouped
+    /// int8 MMA GEMM (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) off, or on also where the default leaves it (RTX PRO 6000 and other
+    /// full-rate f16 GPUs); null for the default (on where <c>DeviceFeatures.NativeGemmInt8Preferred</c>, GeForce Ada, or the int8 GEMM with
+    /// <c>DeviceFeatures.HalfRateF32Accumulation</c>, GeForce Blackwell: #1581, #1684).
     /// </summary>
     public static bool? NativeMoeInt8 { get; } = ReadBool("SHARPLIGHT_NATIVE_MOE_INT8");
 
@@ -2015,6 +2065,30 @@ internal static class DiagnosticSwitches
     /// hand-written f16 GEMM with the bias in its store.
     /// </summary>
     public static bool NativeGemmBias { get; } = IsNotZero("SHARPLIGHT_NATIVE_GEMM_BIAS");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_GEMM_EPILOGUE=0</c>) keeps f16-weight matmuls with a folded elementwise group (bias + GELU, bias + residual)
+    /// on the generated GEMMs instead of the hand-written f16 GEMM with the group in its store (<c>H_EPI1</c>, #1691).
+    /// </summary>
+    public static bool NativeGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_GEMM_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>) folds no elementwise group into f16 / bf16 weight matmuls (as before #1691): the
+    /// group runs as its own launch after the product.
+    /// </summary>
+    public static bool HalfWeightEpilogues { get; } = IsNotZero("SHARPLIGHT_HALF_WEIGHT_EPILOGUES");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>): the many-tile K split rule ignores its reduction's cost (as before #1691), so short-K
+    /// products of many tiles split K in two where the half waves save 10 %.
+    /// </summary>
+    public static bool SplitReduceCost { get; } = IsNotZero("SHARPLIGHT_SPLIT_REDUCE_COST");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: most whole 128-row gemm_cm2 tiles before a part-filled last one for which the K split assumes the
+    /// deeper part-tile wave (#791; default 2, #1691); a large n restores the earlier rule (any number).
+    /// </summary>
+    public static long? PartTileMaxWholeTiles { get; } = ReadLong("SHARPLIGHT_PART_TILE_MAX_WHOLE");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_RESIDUAL_GEMM=0</c>) keeps the residual add of a fused <c>[Add]+RmsNorm</c> in the norm's launch instead of the

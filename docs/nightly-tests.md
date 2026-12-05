@@ -275,8 +275,9 @@ Where it runs:
   - `gguf/quant-test/qwen3-0.6b-*.gguf`: made with llama-quantize b11177 (`--pure --imatrix`). The IQ1_S / IQ1_M pair is chaotic in the
     calibration text, and the files behind the original fixture exist on no machine. #1539 re-baselined their fixture entries for a pair made
     from a pinned calibration (artifact `models/quant-test-iq1-issue-1539.tar.gz`, with `imatrix-iq1.gguf` and `calibration-iq1.txt`).
-    Extracted on fedora-ws (#1650; `tar xzf <artifact> -C ~/models --skip-old-files`): both pass the CPU comparison, IQ1_M fails
-    the CPU-vs-Vulkan step on the RTX 4090 (token 220: 0.1316 vs 0.2415, tolerance 0.1; #1659).
+    Extracted on fedora-ws (#1650; `tar xzf <artifact> -C ~/models --skip-old-files`): both pass the CPU comparison. IQ1_M's CPU-vs-Vulkan
+    step gets the loose 0.3 bound (#1659: token 220 0.24 CPU / 0.13 Vulkan; llama.cpp's own CPU / CUDA / Vulkan give 0.023 / 0.017 / 0.49,
+    and its IQ1_M kernels match the CPU oracle at the model's shapes, so it is rounding chaos, not a kernel bug).
   - Audio suite: `libsharplight_audio.so` is built locally and named by `SHARPLIGHT_AUDIO_LIBRARY` in `~/.config/sharplight/nightly.env`:
     `ZIG=$(bash native/sharplight_audio/install-zig.sh /tmp/audio_zig | tail -1) SLA_OUT=/tmp/audio_native bash native/sharplight_audio/build.sh linux-x64`,
     then copy it to `~/models/native-audio/`.
@@ -338,6 +339,10 @@ Where it runs:
     Speech joined `SERIAL_SUITES` after the 2026-12-05 night (#1633): with the default parallelism its classes peaked at 24.2 GB RSS
     on 2026-12-04 (passed in 3 min) and were OOM-killed in the scope the next night (exit 137 after 1:09, no result XML, the GigaAM
     loads failing with "has no room" at 24.0 GB first).
+    The fedora-blackwell `vulkan` night at 5c6d6c03e (#1682: exit 137 after 2:05, peak 24.69 GB, no result XML) predates that change
+    (f256a499a is not in 5c6d6c03e). Serial, on main 13405ca28 under the 24G scope on an RTX 4090 (Vulkan):
+    635 tests, 0 failed, 73 skipped, 42 min, peak RSS 20.2 GB. Its Parakeet Vulkan OOMs ("out of memory allocating 16.0 MiB") were
+    the shared GPU (#1686).
     Vision joined after the same night (#1634): 24.05 GB RSS on 2026-12-04 (passed, 29:45, about the summed test time: its CPU cases each
     use every core, so the parallel classes saved nothing), then OOM-killed after 11:43 at 24.02 GB on 2026-12-05 during MiniCpmVVisionTests.
 

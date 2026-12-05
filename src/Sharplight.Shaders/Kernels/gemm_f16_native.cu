@@ -25,6 +25,10 @@
 // start at byte H_XRS of x (common.slang, f16_range_scale); the store multiplies each row's products by the inverse of its scale
 // (before the bias; exact: a power of two), as the unscale launch (and the Add) would.
 //
+// H_EPI1 (single matrix, #1691): the store applies the generated elementwise group H_EPI1(v, t, n) (the lowering's source, after H_XRS;
+// bias + GELU of an encoder's up projection, bias + residual of its down projection) reading H_EPI_ARGS (0-3) f32 tensors e0 .. e2
+// (each a scalar, a row over the outputs or rows of the output's shape; the source indexes them with t and n).
+//
 // Y16_MIN (#1301; prompt tiles, not with DUAL or H_RES): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest
 // even, after H_XRS and H_BIAS) in the first half of its bytes, element (t, c) as 16-bit word t N + c (Y_STRIDE == N; MULTI: the
 // member's width), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs; gemm_fp8_native.cu's Y16_MIN). 0: never,
@@ -70,7 +74,7 @@
 // past a matrix's end are filled with zeros, and their outputs are never stored.
 //
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_RES, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// MULTI_O2, H_BIAS, H_RES, H_EPI1, H_EPI_ARGS, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -83,6 +87,9 @@
 #endif
 #ifndef H_RES
 #define H_RES 0
+#endif
+#ifndef H_EPI_ARGS
+#define H_EPI_ARGS 0
 #endif
 #ifndef H_PARTIAL
 #define H_PARTIAL 1
@@ -138,6 +145,9 @@
 #endif
 #if H_RES && (DUAL || MULTI || H_BIAS)
 #error "gemm_f16_native: H_RES is for single matrices without a bias"
+#endif
+#if defined(H_EPI1) && (DUAL || MULTI || H_BIAS || H_RES || H_Y16)
+#error "gemm_f16_native: H_EPI1 is for single matrices without a bias, residual or bf16 store"
 #endif
 #if H_CFG == 0
 #define H_BM 128
@@ -208,6 +218,15 @@ struct HParams
 #endif
 #if H_RES
     const float* res;
+#endif
+#if H_EPI_ARGS > 0
+    const float* e0;
+#endif
+#if H_EPI_ARGS > 1
+    const float* e1;
+#endif
+#if H_EPI_ARGS > 2
+    const float* e2;
 #endif
 #if MULTI
     const unsigned char* w_1;
@@ -297,6 +316,34 @@ static __device__ __forceinline__ void h_mma(float* c, const h_u32* a, h_u32 b0,
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
+
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each lane's
+// row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a per-lane
+// condition ..."). st2: two f32 (8-byte aligned), st1: one f32, stw2: two 32-bit words (8-byte aligned), sth: one 16-bit value.
+static __device__ __forceinline__ void h_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((h_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void h_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((h_u32)live) : "memory");
+}
+
+#if H_Y16
+static __device__ __forceinline__ void h_stw2(void* a, h_u32 w0, h_u32 w1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "r"(w0), "r"(w1), "r"((h_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void h_sth(unsigned short* a, h_u32 v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.u16.u32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "r"(v), "r"((h_u32)live) : "memory");
+}
+#endif
 
 #if H_Y16
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
@@ -961,6 +1008,9 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
             for (int h = 0; h < 2; h++)
             {
                 h_u32 t = t0 + wm * H_TM + i * 16 + g + h * 8;
+                // Rows past the batch compute with the last row's tables and store nothing: no per-lane branch around the accumulator
+                // reads (h_st2, #1636).
+                const bool live = t < p.T;
 #if H_Y16
                 if (y16)
                 {
@@ -994,37 +1044,20 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                         const h_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
                         const h_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
                         const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 4;
-                        if (t >= p.T)
-                        {
-                            continue;
-                        }
-
-                        if (n + 3 < m.rows)
-                        {
-                            *(uint2*)(yr16 + n) = make_uint2(lo, hi);
-                        }
-                        else
-                        {
-                            const h_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
+                        // Rows past the batch store nothing (predicated, no branch on the lane's row: h_st2).
+                        h_stw2(yr16 + n, lo, hi, live && n + 3 < m.rows);
+                        const h_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
 #pragma unroll
-                            for (int e = 0; e < 4; e++)
-                            {
-                                if (n + e < m.rows)
-                                {
-                                    yr16[n + e] = (unsigned short)v[e];
-                                }
-                            }
+                        for (int e = 0; e < 4; e++)
+                        {
+                            h_sth(yr16 + n + e, v[e], live && n + 3 >= m.rows && n + e < m.rows);
                         }
                     }
 
                     continue;
                 }
 #endif
-                if (t >= p.T)
-                {
-                    continue;
-                }
-
+                t = live ? t : p.T - 1;
 #if MULTI
                 float* yr = m.y + (h_u64)t * m.rows;
 #else
@@ -1059,15 +1092,13 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     v0 = __fadd_rn(rv[h][j].x, v0);
                     v1 = __fadd_rn(rv[h][j].y, v1);
 #endif
+#ifdef H_EPI1
+                    v0 = H_EPI1(v0, t, n);
+                    v1 = H_EPI1(v1, t, n + 1);
 #endif
-                    if (n + 1 < m.rows)
-                    {
-                        *(float2*)(yr + n) = make_float2(v0, v1);
-                    }
-                    else if (n < m.rows)
-                    {
-                        yr[n] = v0;
-                    }
+#endif
+                    h_st2(yr + n, v0, v1, live && n + 1 < m.rows);
+                    h_st1(yr + n, v0, live && n + 1 == m.rows);
                 }
             }
         }

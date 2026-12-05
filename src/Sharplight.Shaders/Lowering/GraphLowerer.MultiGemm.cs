@@ -995,7 +995,7 @@ internal sealed partial class GraphLowerer
         if (parts.Any(pt => !pt.Fp8 || pt.Bias is not null || pt.Activations.Buffer != first.Activations.Buffer
                             || pt.Activations.ByteOffset != first.Activations.ByteOffset || pt.MinRows != first.MinRows || pt.MaxRows != first.MaxRows
                             || pt.Weight.Type != first.Weight.Type || pt.Weight.Shape[1] != first.Weight.Shape[1]
-                            || !DenseRowsOf(pt.Output, pt.Weight.Shape[0]) || pt.Weight.Shape[0] % NativeFp8Tile != 0)
+                            || !DenseRowsOf(pt.Output, pt.Weight.Shape[0]) || pt.Weight.Shape[0] % NativeFp8Tile != 0 || pt.KSplit != first.KSplit)
             || DenseScaleCapacityOf(first.Activations) <= 0 || !NativeFp8TensorCopies)
         {
             return;
@@ -1011,8 +1011,11 @@ internal sealed partial class GraphLowerer
         // Members whose output a bf16 reader loads (#1300: the z gate's norm, under Reduced the conv's in-projection) store bf16 from their
         // plane's rows on; every step the form serves has at least MinRows rows.
         long[] y16 = [.. parts.Select(pt => TmaY16Min(pt.Y16Min, first.MinRows))];
-        var variants = NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: false, y16Min: y16);
-        var streamKVariants = NativeFp8StreamKUsed(n, k, first.MinRows, first.MaxRows)
+        // A fixed K split (#1640): the sliced tiles, tile by tile (batch-invariant serving runs no stream-K).
+        int kSplit = first.KSplit;
+        var variants = NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: false, y16Min: y16,
+            kSplit: kSplit);
+        var streamKVariants = kSplit == 1 && NativeFp8StreamKUsed(n, k, first.MinRows, first.MaxRows)
             ? NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: true, y16Min: y16) : [];
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];

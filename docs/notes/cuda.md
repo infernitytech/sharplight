@@ -139,8 +139,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the Q4_K_M layers) take it too (#1641, benchmarks/1641.md): Q6_K's own raw ring already reads rows through `MQN_XROW` / `mq_wrow`, and its
   2-byte row offsets come from the expert's row addresses, so only the `#error` and the lowering's 16-byte weight check (Q6_K: 2) changed.
   Batched decode (#1642, benchmarks/1642.md): where `MQN_MOE` serves these formats (`NativeMmqMoeReplacesStagedSkinny`) the skinny GEMM's
-  staged path is off (`MoeSkinnyItems` 0), so the per-item matvec reaches half the expert count and the int8 GEMM starts right above
-  it; the direct skinny path (MXFP4R, FP8, Q8_0) is unchanged. `SHARPLIGHT_MOE_SKINNY=1` restores the staged skinny range for A/Bs.
+  staged path is off (`MoeSkinnyItems` 0), so the per-item matvec reaches `IntDotBeforeInt8Items` (#1658, benchmarks/1658.md: 80 items but
+  at most 1.25 per expert, at least half the expert count, clamped 16-128 — the decode crossover is ~80-88 items at 64 and 128 experts,
+  ~124 at 256) and the int8 GEMM starts right above it; the direct skinny path (MXFP4R, FP8, Q8_0) is unchanged. `SHARPLIGHT_MOE_SKINNY=1`
+  restores the staged skinny range for A/Bs, `SHARPLIGHT_MOE_MMVQ_MAX=n` moves the matvec boundary. CLI `--bench N` prefill overstates the
+  crossover (Qwen3-30B-A3B ~120 items vs ~84 in BatchBench decode): measure it as decode steps (BatchBench `--cpu-fallback` for models
+  slightly larger than the GPU).
 - Dense Q4Z_G128 projections at 9-64 rows (#1448, benchmarks/1448.md) run `gemm_kq_native.cu` with `KQ_FMT` 62 (a 256-value step =
   two 68-byte blocks). `NativeKQuantBlockBytes` makes the lowering treat them as a K-quant, so the skinny GEMM stops at 8 rows. The int8 MMA
   `gemm_mmq_native` from 9 rows was tried and barely moved the step: its prompt tiles are slow at decode sizes. Only the CUDA C++ kernel
@@ -190,7 +194,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `tools/cuda-mma-sass-audit.py <dump dirs> [--ptx]` builds every dump and flags MMAs inside a forward per-lane branch region that holds a
   global store and no loop (the #1274 shape; it reports #1274's pre-fix kernel, 85 instead of 64 `OMMA`, and nothing else): run it on the dumps of
   the affected tests / a BatchBench run after changing a kernel's tile shapes or stores, or after a toolkit update. #1322 audited all MMA kernels
-  (CUDA 13.2, sm_120f; docs/benchmarks/1322.md): none affected, though f16 / fp8 / mmq / kq / moe / attention stores still branch per lane.
+  (CUDA 13.2, sm_120f; docs/benchmarks/1322.md): none affected. Since #1636 every hand-written MMA kernel stores that way (gemm_f16 / fp8_native /
+  fp8_tma / fp8_decode / mmq / kq / moe_native, attn_prefill_native: a per-file `<prefix>_st2` / `_st1` / `_stw2` / `_sth` helper, rows past
+  T clamped to the last row for the address and table reads, columns past N clamped for epilogue tables); keep new epilogues the same.
   Kernel stores through `float2` / `float4` must check the address (rows of an odd width start at odd floats every other row; `gemm_kq_native.cu`'s
   `kq_aligned8`, #1032). Ada's lowering differs from Blackwell's mainly by `native_gemm_int8_preferred` (K-quant 5-8 rows on the int-dot matvec
   instead of `gemm_kq_native` / `gemm_sk`): `SHARPLIGHT_DISABLE_FEATURES=native_gemm_int8_preferred` runs Blackwell's choices on an RTX 4090.
@@ -284,7 +290,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   through `Q8R_ALIGN` / `LOAD_U*_ALIGNED` (CUDA faults on a misaligned vector load), and `gemm_mmq_native` copies them in 4 / 8-byte
   cp.async parts (`MQN_Q8A`) with a 64-value last K step (`MQN_KTAIL`: copies stop at the row ends, the MMAs take 2 of 4 blocks). On Ada
   Q8_0R runs it from 33 rows (the generated `mmq.slang` before, 33-64): gpt-oss-20b's q8_0 LM head [2880 → 201088] at 64 rows 1.66 ms
-  (`gemm_cm2`, stored blocks) → 0.97 ms, Qwen3-8B Q8_0 decode at 33-64 rows -4..-8 % (benchmarks/1449.md). `bench_mmq.cu -DMQN_FMT=8`
+  (`gemm_cm2`, stored blocks) → 0.97 ms, Qwen3-8B Q8_0 decode at 33-64 rows -4..-8 % (benchmarks/1449.md). Since #1689 from 17 rows where K ≥ 4096 or N ≥ 32768 (`NativeQ8Decode`; the bound is on K so q / k / v groups and gate / up pairs start
+  at one row count and keep the multi / dual forms): Qwen3-8B Q8_0 decode at 17-32 rows −32 % (benchmarks/1689.md). `bench_mmq.cu -DMQN_FMT=8`
   writes Q8_0R weights; `bench/results/s378/harness.sh` takes `CCBIN` and `@<kernel file>` variants (A/B against main's kernel copy).
   On fedora-ws nvcc 13.3 needs `-ccbin g++-15` (the default gcc 16 is too new). q / k / v groups of one format run as one launch
   (`MQN_MULTI`, `EmitNativeMmqMultiGemm`, #353 §192); each member splits K by `NativeMmqSplitOf` whether or not that form runs (the
@@ -400,3 +407,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
   In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
   cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.
+- Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
+  `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as `asfloat`
+  literals) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.
+  The store runs at one block per SM (180 registers) while the tensor cores wait, so epilogue arithmetic costs directly: `__fdiv_rn` by the
+  output-QDQ scale made a [768 → 768] store 12 µs slower than the separate launch until it became a reciprocal multiply with one FMA
+  correction (`div_rc`), and erff is ~13 µs of a [768 → 3072] GELU store (common.slang's A&S `erf_approx` with an IEEE reciprocal was slower
+  still, 80 vs 72 µs). Fused vs separate at 1,576 rows (RTX 4090): q / k / v + scale 41 vs 50 µs, o + QDQ + bias + residual 23 vs 25.5,
+  up + QDQ + bias + GELU 72 vs 72. `SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0` off.

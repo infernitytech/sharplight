@@ -194,11 +194,12 @@ internal sealed partial class GraphLowerer
     /// <paramref name="minRows"/> to <paramref name="maxRows"/> rows: one per token tile height (<see cref="NativeFp8TileRows"/>).
     /// </summary>
     /// <paramref name="residual"/> (#1149): the prompt tiles add the residual rows (the argument after y) in their store (<c>F8N_RES</c>); only
-    /// for launches above the decode forms' rows.
+    /// for launches above the decode forms' rows. With <paramref name="kSplit"/> too (#1648, batch-invariant serving): the store adds the
+    /// residual to the slices' total.
     /// <paramref name="kSplit"/> above 1 (#1508, <see cref="BatchInvariantFp8Split"/>): the tiles sum that many K slices in each block
-    /// (<c>F8N_SLICES</c>, on <c>gemm_fp8_native.cu</c> also where the device runs tensor copies, and the decode form's tiles above
-    /// <see cref="BatchInvariantFp8SplitLaunchMaxRows"/> rows); the rows up to that are left to the split launch of
-    /// <see cref="EmitNativeFp8SplitDecode"/> (no variants for them here).
+    /// (<c>F8N_SLICES</c>; the 128-row tiles on <c>gemm_fp8_tma.cu</c> where it has the slice form, <see cref="NativeFp8TmaSlices"/>, else on
+    /// <c>gemm_fp8_native.cu</c>; the decode form's tiles above <see cref="BatchInvariantFp8SplitLaunchMaxRows"/> rows); the rows up to that
+    /// are left to the split launch of <see cref="EmitNativeFp8SplitDecode"/> (no variants for them here).
     private KernelVariant[] NativeFp8Variants(long n, long k, string? dualEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows,
         bool uniformScales = false, bool? streamK = null, long y16Min = 0, bool residual = false, int kSplit = 1)
     {
@@ -208,14 +209,23 @@ internal sealed partial class GraphLowerer
             throw new InvalidOperationException("The FP8 GEMMs add residual rows only in the single-matrix f32 form of their prompt tiles.");
         }
 
-        if (kSplit > 1 && (dual || y16Min > 0 || residual || NativeFp8DecodeColumns == NativeFp8Tile))
+        if (kSplit > 1 && (dual || y16Min > 0 || NativeFp8DecodeColumns == NativeFp8Tile))
         {
             throw new InvalidOperationException("The FP8 GEMM sums K slices only in the single-matrix f32 form with a decode form.");
         }
 
-        bool tensorCopies = NativeFp8TensorCopies && kSplit == 1;
-        Dictionary<string, string>? tileRes = residual ? new() { ["F8N_RES"] = "1" }
-            : kSplit > 1 ? new() { ["F8N_SLICES"] = kSplit.ToString(CultureInfo.InvariantCulture) } : null;
+        bool tensorCopies = NativeFp8TensorCopies && (kSplit == 1 || NativeFp8TmaSlices);
+        Dictionary<string, string>? tileRes = residual || kSplit > 1 ? [] : null;
+        if (residual)
+        {
+            tileRes!["F8N_RES"] = "1";
+        }
+
+        if (kSplit > 1)
+        {
+            tileRes!["F8N_SLICES"] = kSplit.ToString(CultureInfo.InvariantCulture);
+        }
+
         int decodeColumns = NativeFp8DecodeColumns;
         bool decodeForm = decodeColumns != NativeFp8Tile && minRows <= NativeFp8DecodeFormMaxRows;
         bool Decode(long r) => decodeForm && r <= NativeFp8DecodeFormMaxRows;
@@ -242,7 +252,7 @@ internal sealed partial class GraphLowerer
             {
                 return streamK is true && !NativeFp8StreamKUsed(n, k, minRows, maxRows)
                     ? [] : NativeFp8TmaVariants(n, k, dualEpilogue, xcap, Serves, rows, uniformScales: uniformScales, streamK: streamK,
-                        y16Min: y16Min > 0 ? [TmaY16Min(y16Min, tileMin)] : null, residual: residual);
+                        y16Min: y16Min > 0 ? [TmaY16Min(y16Min, tileMin)] : null, residual: residual, kSplit: kSplit);
             }
 
             if (streamK is true)
@@ -544,6 +554,14 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool NativeFp8CopyWarpgroup => DiagnosticSwitches.Fp8CopyWarpgroup && NativeFp8TensorCopies && _opt.Has(DeviceFeatures.RegisterReallocation);
 
+    /// <summary>
+    /// True when the 128-row tiles of a batch-invariant FP8 product with a fixed K split (<see cref="BatchInvariantFp8Split"/>) run on
+    /// <c>gemm_fp8_tma.cu</c> with <c>F8N_SLICES</c> (#1640) instead of <c>gemm_fp8_native.cu</c>'s 128-row tiles: with the copy warpgroup only
+    /// (<see cref="NativeFp8CopyWarpgroup"/>), since the slices' running total holds another 64 floats per thread beside the accumulators,
+    /// which the 168 registers of the 9-warp form cannot. Both kernels' sliced tiles give the same bits. <c>SHARPLIGHT_FP8_TMA_SLICES=0</c> off.
+    /// </summary>
+    private bool NativeFp8TmaSlices => DiagnosticSwitches.NativeFp8TmaSlices && NativeFp8CopyWarpgroup;
+
     /// <summary>Dynamic shared memory of <c>gemm_fp8_tma.cu</c>: three stages of 256 rows of 128 codes, two slots of 256 scales, eight barriers.</summary>
     private const int NativeFp8TmaSharedBytes = 3 * 256 * 128 + 2 * 256 * 4 + 64;
 
@@ -628,8 +646,13 @@ internal sealed partial class GraphLowerer
     /// which it stores its output as bf16 (<c>Y16_MIN</c>, <c>Y16_MIN_1</c>, <c>Y16_MIN_2</c>, #1300; 0: never, 1: at every step, see
     /// <see cref="TmaY16Min"/>); such kernels go into <see cref="_bf16StoreKernels"/>.
     private KernelVariant[] NativeFp8TmaVariants(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap = 0,
-        bool uniformScales = false, long[]? multiWidths = null, bool? streamK = null, long[]? y16Min = null, bool residual = false)
+        bool uniformScales = false, long[]? multiWidths = null, bool? streamK = null, long[]? y16Min = null, bool residual = false, int kSplit = 1)
     {
+        if (kSplit > 1 && (dualEpilogue is not null || qcap > 0 || streamK is true || !NativeFp8TmaSlices))
+        {
+            throw new InvalidOperationException("gemm_fp8_tma.cu sums K slices only in its single and multi-output tile-by-tile forms with the copy warpgroup.");
+        }
+
         if (y16Min is not null && (dualEpilogue is not null || qcap > 0 || y16Min.Length != (multiWidths?.Length ?? 1)))
         {
             throw new InvalidOperationException("gemm_fp8_tma.cu stores bf16 outputs only in its single and multi-output forms, one threshold per member.");
@@ -649,7 +672,8 @@ internal sealed partial class GraphLowerer
         // Above 256 rows the 256-row tile where it covers the batch in fewer rounds of the persistent blocks (NativeFp8WideRows), else the
         // 128-row forms below.
         KernelVariant? wide = null;
-        if (streamK is not true && NativeFp8WideTile(dualEpilogue, qcap))
+        // The 256-row tiles have no slice form (their 128 accumulators per thread leave no room for a total).
+        if (streamK is not true && kSplit == 1 && NativeFp8WideTile(dualEpilogue, qcap))
         {
             var all = serves;
             wide = NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => all(b) && NativeFp8WideRows(rows(b), n), rows, qcap, uniformScales, multiWidths,
@@ -661,7 +685,7 @@ internal sealed partial class GraphLowerer
         if (DiagnosticSwitches.NativeFp8Partial is false)
         {
             return Plus(NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min,
-                residual: residual));
+                residual: residual, kSplit: kSplit));
         }
 
         // A batch whose last token tile holds at most 96 rows runs the form whose consumer warps multiply only their fragments with rows
@@ -669,8 +693,9 @@ internal sealed partial class GraphLowerer
         bool Tail(Bindings b) => rows(b) % NativeFp8Tile is > 0 and <= NativeFp8PartialMaxTailRows;
         return Plus(
             NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => serves(b) && Tail(b), rows, qcap, uniformScales, multiWidths, partial: true, streamK is true, y16Min,
-                residual: residual),
-            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min, residual: residual));
+                residual: residual, kSplit: kSplit),
+            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min, residual: residual,
+                kSplit: kSplit));
     }
 
     /// <summary>
@@ -732,9 +757,12 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const long NativeFp8PartialMaxTailRows = 96;
 
-    /// <summary>One form of <see cref="NativeFp8TmaVariants"/>: with <paramref name="partial"/>, the consumer loop's forms for warps with fewer rows (<c>F8N_PARTIAL</c>).</summary>
+    /// <summary>
+    /// One form of <see cref="NativeFp8TmaVariants"/>: with <paramref name="partial"/>, the consumer loop's forms for warps with fewer rows (<c>F8N_PARTIAL</c>);
+    /// <paramref name="kSplit"/> above 1, the tiles sum that many K slices (<c>F8N_SLICES</c>, <see cref="NativeFp8TmaSlices"/>).
+    /// </summary>
     private KernelVariant NativeFp8TmaVariant(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap,
-        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false, bool residual = false)
+        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false, bool residual = false, int kSplit = 1)
     {
         bool dual = dualEpilogue is not null;
         long rowBytes = k + k / 32;
@@ -809,6 +837,11 @@ internal sealed partial class GraphLowerer
         if (wide)
         {
             macros["F8N_WIDE"] = "1";
+        }
+
+        if (kSplit > 1)
+        {
+            macros["F8N_SLICES"] = kSplit.ToString(inv);
         }
 
         if (y16Min is not null)
@@ -932,9 +965,10 @@ internal sealed partial class GraphLowerer
     /// <paramref name="y16Min"/> (#1301; one per member of the multi-output form, else one): the step rows from which each output is stored
     /// as bf16 (<c>Y16_MIN</c>, <c>Y16_MIN_1</c>, <c>Y16_MIN_2</c>; 0: never; see <see cref="GemmOutputBf16MinRows"/>); a threshold no larger
     /// than <paramref name="minRows"/> becomes 1 (every step, no runtime test). Such kernels go into <see cref="_bf16StoreKernels"/>.
+    /// <paramref name="epilogueSource"/> (#1691, single matrix): the CUDA source defining <c>H_EPI1</c> (<see cref="EmitNativeEpilogueGemm"/>).
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
-        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null)
+        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null, string? epilogueSource = null)
     {
         bool dual = dualEpilogue is not null;
         if (y16Min is not null && y16Min.All(m => m == 0))
@@ -1018,7 +1052,7 @@ internal sealed partial class GraphLowerer
                 maps = NativeF16TensorMaps(k, maxRows, s_nativeF16TileRows[c], columns, dual, weightRows ?? [n], bias);
             }
 
-            var kernel = _compiler.CompileCuda("gemm_f16_native.cu", dualEpilogue?.Replace("F8N_EPI2", "H_EPI2", StringComparison.Ordinal) ?? "",
+            var kernel = _compiler.CompileCuda("gemm_f16_native.cu", dualEpilogue?.Replace("F8N_EPI2", "H_EPI2", StringComparison.Ordinal) ?? epilogueSource ?? "",
                 "gemm_f16_native", s_nativeF16Threads[c], s_nativeF16Shared[c] + (maps is null ? 0 : NativeF16BarrierBytes), _opt.Target, macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
             if (y16Min is not null)
             {

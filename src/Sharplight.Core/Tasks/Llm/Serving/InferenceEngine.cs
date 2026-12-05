@@ -67,7 +67,12 @@ public sealed class InferenceEngine : IDisposable
         public bool Suspect;
     }
 
-    /// <summary>Below this many sequences with logits, sampling runs on the scheduler thread alone.</summary>
+    /// <summary>
+    /// Below this many sequences sampled on the CPU (<see cref="HostSampledInputs"/>), sampling runs on the scheduler thread alone. Tokens
+    /// chosen on the device are only committed (microseconds per sequence), so their steps never fork: a <c>Parallel.For</c> waits for
+    /// its slowest thread-pool worker, and on a host whose CPUs are busy with other processes a worker that is preempted or not yet
+    /// scheduled holds the step (and the GPU) for a scheduler time slice, 3-6 ms (#1653).
+    /// </summary>
     private const int ParallelSamplingThreshold = 4;
 
     private readonly IBatchDecoder _decoder;
@@ -3222,8 +3227,8 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>
-    /// Records the fed tokens, samples every sequence that got logits (in parallel for larger batches: sampling, detokenizing
-    /// and streaming are per-sequence work), then applies rollbacks and completions on the scheduler thread.
+    /// Records the fed tokens, samples every sequence that got logits (in parallel when several are sampled on the CPU: sampling,
+    /// detokenizing and streaming are per-sequence work), then applies rollbacks and completions on the scheduler thread.
     /// </summary>
     private void ProcessResults(IReadOnlyList<Memory<float>> results)
     {
@@ -3233,8 +3238,8 @@ public sealed class InferenceEngine : IDisposable
             _outcomes = new Outcome[Math.Max(count, _slots.Length)];
         }
 
-        int withLogits = RecordFedTokens();
-        if (withLogits >= ParallelSamplingThreshold)
+        RecordFedTokens();
+        if (HostSampledInputs() >= ParallelSamplingThreshold)
         {
             Parallel.For(0, count, i => SampleStep(i, results[i]));
         }
@@ -3260,10 +3265,24 @@ public sealed class InferenceEngine : IDisposable
         }
     }
 
-    /// <summary>Appends the fed tokens to their slots, advances replay and prefill positions and returns how many inputs want logits.</summary>
-    private int RecordFedTokens()
+    /// <summary>The inputs of this step whose logits are sampled on the CPU (not by <see cref="_deviceSampler"/>).</summary>
+    private int HostSampledInputs()
     {
-        int withLogits = 0;
+        int count = 0;
+        for (int i = 0; i < _inputs.Count; i++)
+        {
+            if (_inputs[i].WantLogits && _stepSeqs[i].Finished == 0 && (_deviceSampler is null || _deviceRows[i] is null))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>Appends the fed tokens to their slots and advances replay and prefill positions.</summary>
+    private void RecordFedTokens()
+    {
         for (int i = 0; i < _inputs.Count; i++)
         {
             var s = _stepSeqs[i];
@@ -3298,11 +3317,7 @@ public sealed class InferenceEngine : IDisposable
                 // The first token follows the whole prompt: it has no drafts, and its context is everything fed so far.
                 _stepBaseLength[i] = s.Slot!.Tokens.Count - 1;
             }
-
-            withLogits += input.WantLogits ? 1 : 0;
         }
-
-        return withLogits;
     }
 
     /// <summary>Applies sampling errors, speculation rollbacks and completions on the scheduler thread.</summary>

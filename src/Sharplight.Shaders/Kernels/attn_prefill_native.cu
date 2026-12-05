@@ -220,6 +220,34 @@ struct FnParams
     fn_u32 row0;
 };
 
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
+// lane's row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a
+// per-lane condition ..."; gemm_fp4_native.cu's f4n_st2). st2: two f32 (8-byte aligned), st1: one f32.
+static __device__ __forceinline__ void fn_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((fn_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void fn_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((fn_u32)live) : "memory");
+}
+
+// Two 32-bit words (8-byte aligned).
+static __device__ __forceinline__ void fn_stw2(void* a, fn_u32 w0, fn_u32 w1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "r"(w0), "r"(w1), "r"((fn_u32)live) : "memory");
+}
+
+// Four 32-bit words (16-byte aligned).
+static __device__ __forceinline__ void fn_stw4(void* a, fn_u32 w0, fn_u32 w1, fn_u32 w2, fn_u32 w3, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %5, 0;\n @q st.global.v4.b32 [%0], {%1, %2, %3, %4};\n}\n"
+                 :: "l"(a), "r"(w0), "r"(w1), "r"(w2), "r"(w3), "r"((fn_u32)live) : "memory");
+}
+
 #if LOOKAHEAD && WINDOW && LOOK_BLOCK
 // Rows of the pass before query row t in its block (attention.slang's look_back): the first row r <= t whose limit r + look[r] reaches t.
 __device__ __forceinline__ fn_u32 fn_look_back(const int* look, fn_u32 t)
@@ -1511,10 +1539,11 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
         }
 
         const int mr = r / 2, e = r % 2;
+        // Rows past the batch store nothing: predicated stores at the last row, no per-lane branch around the outputs (fn_st2, #1636).
         const fn_u32 t = tw0 + mr * 16 + g + e * 8;
-        if (t < qT)
+        const bool live = t < qT;
         {
-            const fn_u32 row = qRow0 + t;
+            const fn_u32 row = qRow0 + (live ? t : qT - 1);
             unsigned char* qr = qbase + (fn_u64)(row / 128) * FN_QGB + (fn_u64)(row % 128) * (FN_QK / 2) + g0 * 8;
             float* sr = p.ys + (fn_u64)row * (FN_QK / 16) + g0;
             fn_u32 bytes[FN_QG4 * 2];
@@ -1537,16 +1566,16 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             }
             if (FN_QG4 == 1)
             {
-                *(uint2*)qr = make_uint2(bytes[0], bytes[1]);
-                *sr = sc[0];
+                fn_stw2(qr, bytes[0], bytes[1], live);
+                fn_st1(sr, sc[0], live);
             }
             else
             {
 #pragma unroll
                 for (int s4 = 0; s4 < FN_QG4; s4 += 2)
                 {
-                    *(uint4*)(qr + s4 * 8) = make_uint4(bytes[2 * s4], bytes[2 * s4 + 1], bytes[2 * s4 + 2], bytes[2 * s4 + 3]);
-                    *(float2*)(sr + s4) = make_float2(sc[s4], sc[s4 + 1]);
+                    fn_stw4(qr + s4 * 8, bytes[2 * s4], bytes[2 * s4 + 1], bytes[2 * s4 + 2], bytes[2 * s4 + 3], live);
+                    fn_st2(sr + s4, sc[s4], sc[s4 + 1], live);
                 }
             }
         }
@@ -1579,14 +1608,9 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #pragma unroll
         for (fn_u32 i = 0; i < FN_NO; i++)
         {
-            if (ta < qT)
-            {
-                *(float2*)(oa + i * 8) = make_float2(o[mr][i][0] * fA, o[mr][i][1] * fA);
-            }
-            if (tb < qT)
-            {
-                *(float2*)(ob + i * 8) = make_float2(o[mr][i][2] * fB, o[mr][i][3] * fB);
-            }
+            // Rows past the batch store nothing: predicated, no per-lane branch around the accumulator reads (fn_st2, #1636).
+            fn_st2(oa + i * 8, o[mr][i][0] * fA, o[mr][i][1] * fA, ta < qT);
+            fn_st2(ob + i * 8, o[mr][i][2] * fB, o[mr][i][3] * fB, tb < qT);
         }
     }
 #endif

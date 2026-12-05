@@ -88,6 +88,9 @@ internal static unsafe partial class CudaApi
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuStreamSynchronize(nint stream);
 
+    [LibraryImport(CudaLibraries.Driver)]
+    public static partial int cuStreamQuery(nint stream);
+
     /// <summary><c>CU_STREAM_CAPTURE_MODE_THREAD_LOCAL</c>: only this thread's unsafe calls are prohibited during a capture.</summary>
     public const int CaptureModeThreadLocal = 1;
 
@@ -251,6 +254,9 @@ internal static unsafe partial class CudaApi
 
     /// <summary><c>CU_STREAM_NON_BLOCKING</c>: the stream does not synchronize with the legacy default stream.</summary>
     public const uint StreamNonBlocking = 1;
+
+    /// <summary><c>CUDA_ERROR_NOT_READY</c>: the queried work has not completed yet.</summary>
+    public const int ErrorNotReady = 600;
 
     /// <summary><c>CUDA_ERROR_OUT_OF_MEMORY</c>.</summary>
     public const int ErrorOutOfMemory = 2;

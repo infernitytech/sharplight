@@ -115,9 +115,13 @@ internal sealed partial class GraphLowerer
     // without int-dot only 16, and reusing the gate's routing left the down GEMM without one for 17-128 items) under the same
     // launch condition, or a routing emitted for every batch (gpt-oss's gate / up, whose down product is lowered under the
     // condition its int-dot expert sum leaves: a second routing per block before). Tiling: the tile heights and the item bounds that
-    // choose them.
+    // choose them; Tile: the tile height per batch, so a routing that differs only in its tiling launches just where the height changes.
     private BufferDecl? _moeScratch;
-    private (Value Ids, long E, long MaxTiles, bool Coop, long MatvecMaxItems, object? Condition, bool Native, string Tiling)? _moeRouted;
+
+    // The int8 MMA GEMM's first routed item count of the last dual expert product (x, ids; long.MaxValue when it has none), which its
+    // partner's tiling follows.
+    private (Value X, Value Ids, long MinItems)? _moeDualInt8;
+    private (Value Ids, long E, long MaxTiles, bool Coop, long MatvecMaxItems, object? Condition, bool Native, string Tiling, Func<Bindings, int> Tile)? _moeRouted;
 
     // Expert-sorted f16 copy of the activations of the grouped GEMMs, shared by the MatMulIds that read the same x with the same
     // routing (gate and up of an expert block).
@@ -245,6 +249,7 @@ internal sealed partial class GraphLowerer
     /// item per two experts (RTX PRO 4500: Qwen3-30B-A3B, 128 experts, 16 sequences 21.0 → 15.5 ms per step; gpt-oss-20b, 32
     /// experts, 16 sequences 20.6 → 10.7 ms) and the skinny GEMM from one per four (gpt-oss-20b at 3 / 4 sequences 8.04 / 9.19 →
     /// 7.48 / 7.67 ms; Qwen3-30B-A3B at 8 sequences 13.71 → 12.45 ms); without tensor cores the scalar GEMM only wins much later.
+    /// Where the expert-grouped int8 MMA GEMM follows (<see cref="NativeMmqMoeReplacesStagedSkinny"/>), <see cref="IntDotBeforeInt8Items"/>.
     /// </summary>
     private long IntDotPerItemMaxItems(Node n, TensorRef w, long k, long slots)
     {
@@ -252,8 +257,23 @@ internal sealed partial class GraphLowerer
         long quarter = Math.Clamp(experts / 4, 8, 128);
         return InvariantMatvecItems(DiagnosticSwitches.MoeIntDotMaxItems > 0 ? DiagnosticSwitches.MoeIntDotMaxItems
             : MoeSkinnyItems(n, w, k, slots) > quarter ? quarter
-            : MoeTensorCoreGemm(w, k) ? Math.Clamp(experts / 2, 16, 128) : 128, slots);
+            : !MoeTensorCoreGemm(w, k) ? 128
+            : NativeMmqMoeReplacesStagedSkinny(n, w, k, slots) ? IntDotBeforeInt8Items(experts)
+            : Math.Clamp(experts / 2, 16, 128), slots);
     }
+
+    /// <summary>
+    /// Items up to which the per-item int-dot expert matvec serves a step of <paramref name="experts"/> experts when the expert-grouped int8
+    /// MMA GEMM takes the next steps (#1658): 80 items but at most 1.25 per expert, at least half the expert count, clamped 16-128. The
+    /// crossover is about 80-88 items at 64 and at 128 experts (1.3 / 0.66 per expert) and 120-128 at 256 (0.5 per expert). RTX 4090,
+    /// BatchBench GPU min ms per decode step, int8 vs matvec: OLMoE Q4_K_M (64 experts, 8 slots) at 64 / 72 / 80 / 88 / 96 items 3.38 / 3.67 /
+    /// 3.77 / 4.08 / 4.25 vs 3.21 / 3.54 / 3.70 / 4.10 / 4.43; Qwen3-30B-A3B Q4_K_M (128 experts) at 72 / 80 / 88 / 96 items 8.33 / 8.82 /
+    /// 8.68 / 9.14 vs 8.02 / 8.59 / 8.91 / 9.53; Qwen3.6-35B-A3B UD-Q4_K_M (256 experts) at 96 / 112 / 128 / 144 items 10.0 / 9.88 / 10.3 /
+    /// 11.1 vs 9.47 / 9.77 / 10.4 / 11.5 (benchmarks/1658.md). Below 64 experts the per-expert cap keeps the matvec under the 64-expert
+    /// crossover's 1.3 items per expert.
+    /// </summary>
+    private static long IntDotBeforeInt8Items(long experts)
+        => Math.Clamp(Math.Max(experts / 2, Math.Min(80, experts * 5 / 4)), 16, 128);
 
     /// <summary>
     /// True when <c>moe_gemm_cm</c>'s 8x8 form runs each K step's product as one Metal 4 <c>matmul2d</c> over the staged tiles
@@ -819,7 +839,18 @@ internal sealed partial class GraphLowerer
         var int8X = int8MinItems != long.MaxValue && !skipGrouped && (dual is null || dual.Value.Cuda is not null) && (single is null || single.Value.Cuda is not null)
             ? NativeMmqMoeActivations(label, n, x, xs, rowsPerLead, S, K, int8MinItems)
             : null;
-        Func<Bindings, bool> int8Rows = b => int8X is not null && items(b) >= int8MinItems && (nativeMoe ? nativeRows(b) : items(b) > mv && !isWide(b));
+        // The partner of a dual pair (skipGrouped) quantizes nothing but tiles as its dual launches did (their 128-row tiles from the dual's
+        // first int8 count), so its routing matches the one in the scratch and the down projection's after it (#1684: two more routings per
+        // block in the int8 GEMM's batches before).
+        long int8TileItems = int8X is not null ? int8MinItems
+            : skipGrouped && _moeDualInt8 is { } di && di.X == n.Inputs[0] && di.Ids == n.Inputs[2] ? di.MinItems
+            : long.MaxValue;
+        if (dual is not null)
+        {
+            _moeDualInt8 = (n.Inputs[0], n.Inputs[2], int8X is null ? long.MaxValue : int8MinItems);
+        }
+
+        Func<Bindings, bool> int8Rows = b => int8TileItems != long.MaxValue && items(b) >= int8TileItems && (nativeMoe ? nativeRows(b) : items(b) > mv && !isWide(b));
         // NVFP4 experts on the block-scaled FP4 MMA (CUDA 12.x): every batch above the matvec range on the grouped FP4 GEMM.
         // A dual pair takes it with the group in its store when the group reads no per-expert tables (its CUDA form as for dense pairs).
         var fp4Dual = dual is { Tables.Length: 0, Halves: false, Cuda: not null, Y.IsDense: true } dd4 && dd4.W2.Type == w.Type ? dd4 : default;
@@ -847,18 +878,24 @@ internal sealed partial class GraphLowerer
         var scratchArg = new PointerArg(_moeScratch, 0);
 
         string routeKey = string.Create(CultureInfo.InvariantCulture,
-            $"{string.Join(",", routeTiles)} {skinnyItems} {wideItems} {wideTile} {nativeMinItems} {gemm2} {(int8X is null ? 0 : int8MinItems)}");
-        if (_moeRouted is not { } r || r.Ids != n.Inputs[2] || r.E != E || r.MaxTiles != maxTiles || r.Coop != coop || r.MatvecMaxItems != mv
-            || !(r.Condition is null || ReferenceEquals(r.Condition, _launchCondition)) || r.Native != nativeMoe || r.Tiling != routeKey)
+            $"{string.Join(",", routeTiles)} {skinnyItems} {wideItems} {wideTile} {nativeMinItems} {gemm2} {(int8TileItems == long.MaxValue ? 0 : int8TileItems)}");
+        bool sameRouting = _moeRouted is { } r && r.Ids == n.Inputs[2] && r.E == E && r.MaxTiles == maxTiles && r.Coop == coop && r.MatvecMaxItems == mv
+                           && (r.Condition is null || ReferenceEquals(r.Condition, _launchCondition));
+        if (!sameRouting || _moeRouted!.Value.Native != nativeMoe || _moeRouted.Value.Tiling != routeKey)
         {
+            // Only the tiling differs from the routing already in the scratch (the products of one block choose tiles by their own
+            // bounds, e.g. one with the int8 MMA GEMM's 128-row tiles above its first count and one without): batches whose tile height
+            // matches keep its tables (the routing depends only on the ids, E, S, the tile height and MAXTILES), so the launch runs only
+            // where the height changes (#1684: below the int8 GEMM's range on GeForce Blackwell, three routings per block before).
+            var previousTile = sameRouting ? _moeRouted!.Value.Tile : null;
             int[] tiling = coop ? routeTiles : [64];
             Emit($"moe-route {n.Inputs[2].Name} [{E} experts]", [n],
-                [.. tiling.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t,
+                [.. tiling.Select(t => new KernelVariant(b => items(b) > mv && tile(b) == t && (previousTile is null || previousTile(b) != t),
                     Lib("moe.slang", "moe_route", new Dictionary<string, string>(Macros(("E", E), ("S", S), ("TILE_M", t), ("MAXTILES", maxTiles)))),
                     _ => new Grid(1)))],
                 [Pointer(ids), scratchArg, TokenArg(ids)],
                 [ids], [scratch]);
-            _moeRouted = (n.Inputs[2], E, maxTiles, coop, mv, _launchCondition, nativeMoe, routeKey);
+            _moeRouted = (n.Inputs[2], E, maxTiles, coop, mv, _launchCondition, nativeMoe, routeKey, tile);
             _moeRouteSerial++;
         }
 

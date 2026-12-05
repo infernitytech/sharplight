@@ -7,6 +7,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   too, less (#1316, docs/benchmarks/1316.md: P2 at once, SM boost 2,550 → ~2,800 MHz only after a few hundred ms of load, ~9 % on a 6 ms prefill). `--bench` warms up
   both for 1 s (`SHARPLIGHT_BENCH_WARMUP_MS`); other tools need enough warm-up. `SHARPLIGHT_BENCH_STEPS=1` prints the GPU time of every decode step
   and the wall / GPU ms of every timed prefill repeat in run order.
+  Per-kernel tables taken while the GPU idles between short graph runs are not comparable across shapes: #1651's "bmm cliff past 31 K
+  steps" (58 → 121 µs at K 482 → 498) did not reproduce at P0 (#1687, docs/benchmarks/1687.md: a smooth 32 → 33 µs). Before blaming
+  loop unrolling, check `SHARPLIGHT_VK_PIPELINE_STATS=1` (the bmm's binary is 3,584 bytes / 38 registers for every K).
+  Short transfer-bound graphs (#1694, docs/benchmarks/1694.md: log-mel passes) never raise an idle NVIDIA Vulkan device out of P5,
+  where the SM runs at ~810 MHz and the PCIe link at Gen 2 (Gen 1 at P8). Uploads through the BAR window and downloads then run at ~3 GB/s,
+  so a 10 min NeMo extraction takes 35-46 ms instead of 12 ms. A CUDA context holds P2 / Gen 4 while it lives. In a test or benchmark
+  that times several cases in one process, only the first is at P0, so compare cases one per process or log
+  `nvidia-smi --query-gpu=pstate,pcie.link.gen.current -lms 100`.
 
 - Device code on NVIDIA (#1324, docs/load-times.md): the proprietary driver's VK_KHR_pipeline_binary binaries depend on the capturing
   process's shader disk cache (`~/.cache/nvidia/GLCache`): once it is large the driver adds a 2 MiB `_NVDICT_` dictionary binary to every
@@ -83,6 +91,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   alike; their `combine` finds each row's block in the seq / runs tables (the mixed form skips rows of runs shorter than `MIX_RUN`), so a
   prompt's rows sum alike in the session, prompt-only and mixed steps. The partial scratch is ranges x step rows x heads x (DV + 2) f32. Check occupancy with `SHARPLIGHT_VK_PIPELINE_STATS=1` before reading a
   long-context gap as a kernel-speed gap: llama.cpp's FA (`GGML_VK_PERF_LOGGER=1`) was slower than `fe` at depth 0.
+
+- Bidirectional (encoder) attention on `fe` (#1693, docs/benchmarks/1693.md, CUDA and Vulkan alike): 64-query blocks with 32-key tiles
+  (`EncoderTiles`; f32 K / V tiles in registers made 128 x 64 one workgroup per SM), and key ranges + `combine` only while the blocks
+  leave compute units idle, at least 256 keys per range. At 197-257 keys the combine cost as much as the attention. Skipping the MMAs
+  of padded key fragments / row groups was slower (branches around the products). `SHARPLIGHT_ATTN_FE_ENCODER_TILES=0` restores the old form.
+  The remaining gap to TensorRT's fused MHA (1.45-1.7x on the RTX 5090) is the f32 Q / K / V reads.
 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an

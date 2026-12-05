@@ -19,6 +19,7 @@ namespace Sharplight.Shaders.Lowering;
 /// a grouped E4M3 weight instead of f16 ones.</param>
 /// <param name="UniformScales">FP8: the weight's 128-row groups share each block's scale.</param>
 /// <param name="Y16Min">The step rows from which the member stores its output as bf16 (FP8: #1300; f16: #1301; <c>GemmOutputBf16MinRows</c>; 0: never).</param>
+/// <param name="KSplit">FP8: the fixed K split of a batch-invariant member (#1508, #1640; 1: none); the multi-output form needs the same for all.</param>
 internal sealed record MultiGemmTallPart(TensorRef Activations, TensorRef Weight, TensorRef Output, TensorRef? Bias, long? RangeScales,
     Func<Bindings, long> Rows, long MinRows, long MaxRows, Func<Bindings, bool> Serves, KernelArg Tokens, bool Fp8 = false, bool UniformScales = false,
-    long Y16Min = 0);
+    long Y16Min = 0, int KSplit = 1);

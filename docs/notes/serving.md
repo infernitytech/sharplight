@@ -74,6 +74,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `bench/results/s375/engine.sh` + `compare.py` check token parity. Batched GPU output differs from serial at near ties (other GEMM shapes),
   so compare runs under the same batching (#375, §195).
 
+- Scheduler thread under CPU contention (#1653, benchmarks/1653.md): per-step work on the scheduler thread must not fork-join over the
+  thread pool when the work is small. A `Parallel.For` waits for its slowest worker, and on a host whose CPUs other processes keep busy
+  that costs a time slice (3-6 ms) per step. Device-sampled steps commit serially (`ProcessResults`, `HostSampledInputs`). Waits for the
+  GPU must not spin through a whole step: `CudaSegment.SleepWhileRunning` sleeps until ~2 ms before the predicted end
+  (`SHARPLIGHT_CUDA_SLEEP_WAIT`). A controlled A/B runs on a pinned CPU set with busy loops: `bench/s1653_cpuload.sh`, `bench/s1653_idle.py`.
 - Load-time and connection work must not block thread-pool threads (#386: cold compiles grew a server's pool to 160 threads, 4-5 s
   waits for every awaited continuation): blocking bodies go on `LoadThreads.ForEachAsync` / dedicated threads, short parallel loops of a
   load take `LoadThreads.Options` (bounded dedicated scheduler), timed reads use `TimedReceive`, never `Task.Run(blocking).WaitAsync`.
