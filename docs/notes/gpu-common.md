@@ -317,7 +317,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   also take 1024-thread workgroups sums in the wide order (`RowNormKernelSource.ReductionLanes`; `SHARPLIGHT_NORM_INVARIANT=0` off).
   Dense matmuls of 16-bit / Q8_0 / K-quant weights (#1471, `BatchInvariantMatMul`, CUDA): `MatMulPlan.BatchInvariant` = gemm_cm2 on the f16
   copy from one row (`GemmMinRows` 1; no matvec / int-dot / skinny / int8 GEMM / library / native f16 or K-quant decode GEMM / multi-output
-  group; gate / up pairs as two products + their group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
+  group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
   rows; partials reduced in split order). gemm_cm2's per-output sum does not depend on its token tile (one 64-value K block, MMAs chained in
   K order, ranged f16 rows scaled per row). NVFP4 dense is row-invariant in every compile since #1110 where the FP4 MMA serves (Blackwell);
   without it (Ada) only in batch-invariant compiles (gemm_cm2; plain ones switch from the int-dot matvec to a GEMM at 9 rows, #1635).
@@ -327,6 +327,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   reduce launch, bit-identical (`BatchInvariantSliceTests`). Rule: from the rows whose 32-row tile grid covers half a wave (S <= 4) / a
   wave (S > 4), 48-row tiles once their grid fills a wave; 64-row tiles measured slower, 128-row (4 x 4 fragments per warp) spills.
   Keep the slice form's GBK equal to the split launch's (both 64: `GemmBlockK` 64, K % 64 == 0) or KS and so the arithmetic differ.
+  Gate / up pairs (#1584, `LowerBatchInvariantDualMatMul`, `SHARPLIGHT_BATCH_INVARIANT_DUAL=0` off): the dual gemm_cm2 with the group as `epi2`
+  — split-K dual (`DUAL` + `SPLITK`: w's partials, then w2's, as two [S][T][N] sets) + `splitk_reduce_dual` below `BatchInvariantDualSliceRows`
+  (the single rule on 2 N columns), `DUAL` + `GEMM_SLICES` above, `DUAL_STAGED` when S = 1; X_RS inverse on both sums before `epi2`.
+  Bit-identical to two products + the group's launch (`BatchInvariantDualTests`); falls back to those when the plans differ (split, format).
   Block-scaled FP8 (#1472, `BatchInvariantFp8`, `BatchInvariantGemmForms`): the hand-written FP8 GEMM on quantize_fp8's E4M3 rows from one
   row (`Fp8GemmMinRows` / native min 1, gate / up on its dual form from one row, no fused matvec / skinny GEMM): every tile form of
   `gemm_fp8_native.cu` and the tiles of `gemm_fp8_tma.cu` sum an output alike, so tile height / width, tensor copies, dual and multi-output

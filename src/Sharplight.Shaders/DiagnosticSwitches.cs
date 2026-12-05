@@ -484,6 +484,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long? BatchInvariantSliceRows { get; } = ReadLong("SHARPLIGHT_BATCH_INVARIANT_SLICE_ROWS");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_BATCH_INVARIANT_DUAL=0</c>) when batch-invariant gate / up pairs run as two gemm_cm2 products and their elementwise
+    /// group instead of the dual gemm_cm2 forms (split-K dual + <c>splitk_reduce_dual</c>, in-workgroup dual slices; #1584,
+    /// <c>GraphLowerer.LowerBatchInvariantDualMatMul</c>).
+    /// </summary>
+    public static bool BatchInvariantDualGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_DUAL");
+
     /// <summary>Forced token tile (32, 48, 64 or 128) of the in-workgroup K slices of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE</c>, #1484), or null.</summary>
     public static int? BatchInvariantSliceTile { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE") is { } tile && tile is 32 or 48 or 64 or 128 ? tile : null;
 
