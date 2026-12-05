@@ -61,9 +61,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   zero points as (128 - z') · Σw per column, then the file's scale Mul / bias Add / layer-scale Mul (per Slice of a merged q / k / v product too)
   and the usual epilogue; only on tiles with exact int32 products (`IntGemm.ExactProducts`: VNNI, Arm64 `sdot`; not `pmaddubsw`, whose int16 pairs
   saturate on -128 · -128, nor the x86 `sdot` emulation). Same values as the decomposed graph; `SHARPLIGHT_CPU_DYNAMIC_INT8=0` off. Whole-tensor
-  Reduce max / min run as one parallel `MinMaxOp`. GPUs still run the decomposed graph (Vulkan follow-up #1716). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
+  Reduce max / min run as one parallel `MinMaxOp`. GPUs (#1716, benchmarks/1716.md): the Core pass `QuantizedProducts` rewrites the product
+  into `MatMul(Clip(Add(Round(Div(x, s)), z - 128), -128, 127), <w>.q8) + (128 - z') · Σₖ W` (`RewriteDynamic`; `IsInt8` accepts
+  `Round` + an integer one-element zero point), so CUDA / Vulkan take their int8 GEMMs with the scale / bias / layer-scale / residual in
+  the store epilogue; it waits until CSE + `ProjectionMerge` have merged q / k / v (the import has one zero-point `Sub` per
+  MatMulInteger), and the CPU lowering recognizes the rewritten form (zero-point offset 128, correction `Add` absorbed; still bit-equal).
+  `SHARPLIGHT_DYNAMIC_INT8_PRODUCTS=0` keeps the f32 form. The GPUs' whole-tensor max / min (one workgroup per output: ~270 µs each at
+  1.2 M values) run as split reductions (`ReduceSplit`, spatial.slang `reduce` with SPLIT, `SHARPLIGHT_SPLIT_REDUCE=0` off). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
   per-tensor scales, so one batch's worst-image cosine to fp32 varies by ±0.03 between runtimes, ORT's own optimization levels and 1e-4
-  input noise. Compare engines with `bench/onnx/int8_spread.py` (distribution over perturbed inputs), not one draw.
+  input noise. Compare engines with `bench/onnx/int8_spread.py` (distribution over perturbed inputs; engines `sharplight-<provider>`), not one draw.
 
 - Pattern fusions (#1526): the translator emits attention, GELU, LayerNorm, scaled scores and sibling projections as written in
   the file (`MultiHeadAttention` / contrib attention cores too, as BatchMatMul → [Add] → Softmax → BatchMatMul); the shared Core passes
