@@ -1980,7 +1980,10 @@ internal sealed partial class GraphLowerer
     /// and keep the whole group: Qwen2.5-0.5B, 7 heads per KV head, 64 rows at depth 1,500 25.4 against 45.2 ms per step).
     /// Qwen2.5-0.5B on the Apple M6, 1 against 7 heads per workgroup: single-row decode at depth 512 4.37 → 3.29 GPU ms per step
     /// (220 → 287 tok/s, llama.cpp 267), at 8192 6.9 → 4.9 ms; 16 rows at depth 700 20.1 → 8.1 ms (benchmarks/1005.md). Groups of 2-6 heads
-    /// (Qwen3-0.6B, Llama-3.1-8B, Gemma 4 12B, Qwen3.8-27B) measure level with any heads per workgroup. <c>SHARPLIGHT_ATTN_DECODE_HPW</c>
+    /// (Qwen3-0.6B, Llama-3.1-8B, Gemma 4 12B, Qwen3.8-27B) measure level with any heads per workgroup. Not on NVIDIA (RTX 4090, Vulkan and
+    /// CUDA's <c>attn_decode_native</c>): there the 7-head merge costs a few µs per layer, and one head per workgroup, which reads the cache
+    /// once per head, is level at 1-4 rows and slower beyond: Qwen2.5-7B single rows at depth 8,192 on CUDA 5.94 → 6.16 GPU ms per step,
+    /// 64 rows at depth 1,500 Vulkan 18.93 → 21.28, CUDA 15.78 → 17.63 (benchmarks/1404.md). <c>SHARPLIGHT_ATTN_DECODE_HPW</c>
     /// caps the heads per workgroup of every form instead.
     /// </summary>
     private long FewRowDecodeHeads(long group, long headsPerGroup)
