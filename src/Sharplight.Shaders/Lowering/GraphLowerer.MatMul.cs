@@ -1258,8 +1258,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The f32-activation launches of a planned matmul: matvec variants, GEMM (optionally on the f16 activations
-    /// <paramref name="half"/>), split-K. Returns the condition under which the split-K reduction runs (and applies
-    /// <paramref name="epilogue"/>), or null when no row count splits K.
+    /// <paramref name="half"/>), split-K. Returns the condition under which the split-K reduction or the unsplit f16-activation GEMM's
+    /// store applies <paramref name="epilogue"/> (#1707), or null when no launch applies it.
     /// </summary>
     /// <param name="plan">The planned matmul.</param>
     /// <param name="half">The shared f16 copy of the activations, if any.</param>
@@ -1269,6 +1269,7 @@ internal sealed partial class GraphLowerer
         MatMulEpilogueCode? multiBias = null)
     {
         var activations = plan.X;
+        Func<Bindings, bool>? unsplitEpilogue = null;
         BlockSplitStore? blockStore = null;
         KvHalfCopy? kvStore = null;
         if (plan.Coop && !plan.SplitHalf && DiagnosticSwitches.Gemm2 && DiagnosticSwitches.GemmHalfActivations)
@@ -1283,7 +1284,7 @@ internal sealed partial class GraphLowerer
                 return null;
             }
 
-            var (halfActivations, halfMacros) = EmitHalfActivationMatMul(plan, half);
+            (var halfActivations, var halfMacros, unsplitEpilogue) = EmitHalfActivationMatMul(plan, half, epilogue);
             activations = halfActivations;
             NoteMultiGemmDensePart(plan, halfActivations, halfMacros, epilogue, multiBias);
             plan = new MatMulPlan
@@ -1320,7 +1321,13 @@ internal sealed partial class GraphLowerer
             EmitDirectMatMul(plan);
         }
 
-        return EmitSplitKMatMul(plan, activations, epilogue, multiBias, blockStore, kvStore);
+        var reduced = EmitSplitKMatMul(plan, activations, epilogue, multiBias, blockStore, kvStore);
+        if (unsplitEpilogue is null)
+        {
+            return reduced;
+        }
+
+        return b => unsplitEpilogue(b) || (reduced?.Invoke(b) ?? false);
     }
 
     /// <summary>
@@ -1854,9 +1861,12 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Emits the matvec launch, the f32→f16 activation conversion and the GEMM launch reading the f16 copy.
-    /// Returns the f16 activations and the macros the GEMM variants were built from.
+    /// Returns the f16 activations, the macros the GEMM variants were built from and the bindings whose unsplit gemm_cm2 applied
+    /// <paramref name="epilogue"/> in its store (#1707; null when none does): it writes the group's output there, the row-ranged copy's
+    /// row scales undone before the group, so the copy's <c>f16_range_unscale</c> launch does not run for them.
     /// </summary>
-    private (TensorRef Activations, Dictionary<string, string> Macros) EmitHalfActivationMatMul(MatMulPlan p, TensorRef? shared)
+    private (TensorRef Activations, Dictionary<string, string> Macros, Func<Bindings, bool>? EpilogueServed) EmitHalfActivationMatMul(MatMulPlan p,
+        TensorRef? shared, MatMulEpilogueCode? epilogue)
     {
         var x = p.X;
         long K = p.K;
@@ -1897,6 +1907,12 @@ internal sealed partial class GraphLowerer
         }
 
         List<KernelVariant> gemmVariants;
+        // The group in gemm_cm2's store where its output is dense rows of N (as the store epilogue writes them); not gemm_nv2.
+        var stored = epilogue is not null && !p.WorkgroupMatrix && DiagnosticSwitches.UnsplitGemmEpilogue
+                     && p.Macros["Y_STRIDE"] == p.N.ToString(CultureInfo.InvariantCulture) && DenseRowsOf(epilogue.Output, p.N)
+            ? epilogue
+            : null;
+        Func<Bindings, bool>? served = null;
         if (p.WorkgroupMatrix)
         {
             gemmVariants =
@@ -1908,15 +1924,25 @@ internal sealed partial class GraphLowerer
         else
         {
             var notDense = OutsideMultiGemmDense(p.Node);
-            gemmVariants = Gemm2Variants(p, halfMacros, b => p.RowCount(b) >= p.GemmMinRows && notDense(b));
+            Func<Bindings, bool> gemmRows = b => p.RowCount(b) >= p.GemmMinRows && notDense(b);
+            gemmVariants = Gemm2Variants(p, halfMacros, gemmRows,
+                stored is null ? null : macros => MatMulEpilogueKernel(stored, "gemm_cm2", macros));
+            if (stored is not null)
+            {
+                var condition = _launchCondition;
+                served = b => (condition?.Invoke(b) ?? true) && gemmRows(b) && p.Split(b) == 1;
+            }
         }
 
-        Emit(MatMulLabel(p), [p.Node], gemmVariants,
-            [Pointer(half), Pointer(p.W), Pointer(p.Y), TokenArg(x, rowsPerLead)],
-            [half, p.W], [p.Y]);
-        if (_rangeScales.TryGetValue(half, out long scales))
+        var y = stored?.Output ?? p.Y;
+        Emit(MatMulLabel(p) + (stored?.Label ?? ""), [p.Node, .. stored?.Group ?? []], gemmVariants,
+            [Pointer(half), Pointer(p.W), Pointer(y), .. MatMulEpilogueArgs(stored), TokenArg(x, rowsPerLead)],
+            [half, p.W, .. stored?.Args ?? []], [y]);
+        if (served is null && _rangeScales.TryGetValue(half, out long scales))
         {
-            // The rows of a row-ranged copy that were scaled leave scaled outputs; split-K undoes them in its reduction.
+            // The rows of a row-ranged copy that were scaled leave scaled outputs; split-K undoes them in its reduction. With the store
+            // epilogue gemm_cm2 undoes them itself: every batch with a launch here is then served by it (a multi-output group's unsplit
+            // GEMM, which the condition leaves out, takes no row-ranged copy).
             Emit($"{MatMulLabel(p)} f16 range", [p.Node],
                 [new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == 1,
                     Lib("data.slang", "f16_range_unscale", Macros(("N", p.N), ("Y_STRIDE", p.Macros["Y_STRIDE"]), ("X_RS", scales + "ull"))),
@@ -1925,7 +1951,7 @@ internal sealed partial class GraphLowerer
                 [half, p.Y], [p.Y]);
         }
 
-        return (half, halfMacros);
+        return (half, halfMacros, served);
     }
 
     /// <summary>

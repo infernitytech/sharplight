@@ -1704,6 +1704,12 @@ internal static class DiagnosticSwitches
     public static bool SplitKReduceEpilogue { get; } = IsNotZero("SHARPLIGHT_SPLITK_EPILOGUE");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0</c>) keeps the elementwise group after an f16 tensor-core matmul as its own launch for
+    /// the batches whose gemm_cm2 on the f16 activation copy does not split K, instead of applying it in that GEMM's store (#1707).
+    /// </summary>
+    public static bool UnsplitGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE");
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>) keeps a 16-bit-weight matmul's static leading axes ([B, T, K] of a fixed-batch encoder)
     /// as B leads of T rows instead of one [B·T, K] row axis (#1691), so the hand-written f16 GEMM (one row per lead) does not serve them.
     /// </summary>

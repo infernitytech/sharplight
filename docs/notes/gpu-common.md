@@ -211,7 +211,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   symbolic leading axis too (dynamic-batch ONNX files: x's symbol becomes the expression `T*N`, Shape[0] its bound; launches select per binding,
   `SHARPLIGHT_FLAT_SYMBOLIC_MATMUL_ROWS=0` off). Code that reads `p.X.Symbol` must accept an expression (`Bindings` / `Bound` / `SymbolArg` do). Groups
   folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
-  (`GraphLowerer.NativeEpilogue.cs`, from the same rows) or their own launch; unsplit gemm_cm2 on f16 activations has no store epilogue yet.
+  (`GraphLowerer.NativeEpilogue.cs`, from the same rows), unsplit gemm_cm2's store on the f16 copy (#1707, `EmitHalfActivationMatMul`: MM_EPI
+  without GEMM_SPLIT undoes the row-ranged copy's `X_RS` row scale before the group, so no `f16_range_unscale` launch is emitted then;
+  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off) or their own launch (gemm_nv2, the matvec rows). A gemm_cm2 store that applies a nonlinear group
+  must see unscaled rows.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:
