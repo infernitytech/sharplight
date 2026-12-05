@@ -7,7 +7,7 @@
 #
 # usage: bench/s1452/run.sh [cell-label-pattern...]    (no pattern: every cell; a pattern is a bash glob on the label, e.g. 'qwen27b-fp8.*')
 # env: OUT (bench/results/s1452/<host>), MODELS_DIR (~/models/s1292), LIMIT (6), MAX_LOAD (16: the value #1021 used on this shared machine; human decision for #1452, 2026-12-05), PMON_GPU (first of CUDA_VISIBLE_DEVICES),
-#      PER_SCALE_E4B (4: requests per stream x4 for the small Gemma 4 E4B; the slow --max-itl-ms rows (*-itl20) always x1), SKIP_DONE (1: a cell whose textcheck.json exists is skipped), plus everything serve.sh reads.
+#      PER_SCALE_E4B (4: requests per stream x4 for the small Gemma 4 E4B; the --max-itl-ms rows (*-itl20) as their default rows since #1555; PER_SCALE_ITL=1 is the #1452 rule for them), SKIP_DONE (1: a cell whose textcheck.json exists is skipped), plus everything serve.sh reads.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; BENCH="$(cd "$HERE/.." && pwd)"
 HOST=$(hostname -s)
@@ -33,7 +33,8 @@ grep -v '^#' "$HERE/cells.tsv" | while IFS=$'\t' read -r label engine model args
     quiet $T.before.txt || break; echo "$(date +%T) $label try $TRY"
     mon $T
     # shellcheck disable=SC2086
-    case $label in *-itl20) ps=1 ;; e4b-*) ps=${PER_SCALE_E4B:-4} ;; *) ps=${PER_SCALE:-1} ;; esac
+    case $label in *-itl20) ps=${PER_SCALE_ITL:-} ;; *) ps= ;; esac
+    [ -n "$ps" ] || case $label in e4b-*) ps=${PER_SCALE_E4B:-4} ;; *) ps=${PER_SCALE:-1} ;; esac
     PER_SCALE=$ps OUT_DIR=$D "$HERE/serve.sh" "$engine" "$label" "$mp" $args < /dev/null > "$D/$label.run.log" 2>&1; rc=$?
     unmon $T
     echo "rc=$rc" >> "$D/$label.run.log"

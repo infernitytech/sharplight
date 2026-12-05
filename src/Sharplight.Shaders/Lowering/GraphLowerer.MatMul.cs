@@ -1846,8 +1846,8 @@ internal sealed partial class GraphLowerer
             Emit($"matmul {p.Node.Output.Name} x→{(ranged ? "ranged " : "")}f16", [p.Node],
                 [new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows,
                     ranged
-                        ? Lib("data.slang", "to_f16_ranged", Macros(("K", K), ("X_STRIDE", p.XStride), ("Y_RS", _rangeScales[half] + "ull")))
-                        : Lib("data.slang", "to_f16", Macros(("K", K), ("X_STRIDE", p.XStride))),
+                        ? Lib("data.slang", "to_f16_ranged", AlignConversion(Macros(("K", K), ("X_STRIDE", p.XStride), ("Y_RS", _rangeScales[half] + "ull")), x, p.XStride, half, K))
+                        : Lib("data.slang", "to_f16", AlignConversion(Macros(("K", K), ("X_STRIDE", p.XStride)), x, p.XStride, half, K)),
                     ranged ? b => new Grid((uint)p.RowCount(b)) : b => new Grid(Grid.Div(p.RowCount(b) * (K / 8), 256)))],
                 [Pointer(x), Pointer(half), TokenArg(x, rowsPerLead)],
                 [x], [half]);

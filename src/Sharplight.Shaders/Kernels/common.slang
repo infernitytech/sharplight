@@ -832,7 +832,8 @@ void xwg_fence_metal()
 
 // 16-byte-aligned loads outside the GEMM fetch paths (#189), one switch per kernel family so each can be measured on its
 // own: SL_A16_MV (matmul.slang matvecs), SL_A16_KQ (gemm_kq), SL_A16_SK (matmul_skinny), SL_A16_MQ (mmvq int-dot matvecs),
-// SL_A16_ATT (attention K / V loads). Set by the lowering (MV, MQ, SK for E4M3, on Blackwell, #517) or SHARPLIGHT_ALIGNED_LOADS=MV,KQ,...
+// SL_A16_ATT (attention K / V loads); stores too: SL_A16_CV (activation conversions), SL_A16_CH (chunked.slang's P planes), below (#627).
+// Set by the lowering (MV, MQ, CV, CH, SK for E4M3 on Blackwell; #517, #626, #627) or SHARPLIGHT_ALIGNED_LOADS=MV,KQ,...
 // (SPIR-V and Metal compiles only; CUDA C++ reads `*(uint4*)p` as one 16-byte load already). Off, each such load (MV_U4, KQ_U4, ...) is the
 // plain `*(T*)p` of before. A declared alignment that does not hold gives wrong results on NVIDIA's Vulkan driver. That CUDA reads the
 // expression as a vector is no proof: the lowering may keep the misaligned shapes from CUDA only (LoweringOptions.AlignedVectorAccess: the
@@ -872,6 +873,27 @@ void xwg_fence_metal()
 #define MQ_U4(p) (*(uint4*)(p))
 #define MQ_U4A(p, align) (*(uint4*)(p))
 #define MQ_F4(p) (*(float4*)(p))
+#endif
+// SL_A16_CV (#627): the f32 -> f16 / split-f16 activation conversions (data.slang to_f16, to_f16_ranged and moe.slang's ranged
+// moe_gather_x16 through f16_range_row.slang, f16_range_fixup, split_rows, split_rows_narrow, split_blocks, split_strided; the plain
+// moe_gather_x16): their 16-byte stores of 8 f16 values (CV_ST16), their f32 loads of 8 values (CV_F4) and the f16 reloads (CV_U4).
+// The lowering (AlignConversion) sets it only where both hold: x f32 at a byte offset % 16 == 0 with X_STRIDE % 4 == 0, the copy at
+// a byte offset % 16 == 0 with K % 8 == 0 (its rows are 2 K, 4 K + 16 or 2 K + SPLIT_BLOCK_SCALE_BYTES bytes, all multiples of 16).
+#if defined(SL_A16_CV) && SL_A16_CV
+#define CV_ST16(p, v) STORE16A((uint4*)(p), v)
+#define CV_F4(p) LOAD16AF(p)
+#define CV_U4(p) LOAD16A(p)
+#else
+#define CV_ST16(p, v) (*(uint4*)(p) = (v))
+#define CV_F4(p) (*(float4*)(p))
+#define CV_U4(p) (*(uint4*)(p))
+#endif
+// SL_A16_CH (#627): chunked.slang's 8-byte stores of four f16 P values (delta_chunk_prep): tp_off is a multiple of 64 halves and
+// the column a multiple of 4, in tp planes at a 256-byte-aligned offset of the delta-chunk scratch, so 8 bytes are certain.
+#if defined(SL_A16_CH) && SL_A16_CH
+#define CH_ST8(p, v) storeAligned<8>((uint2*)(p), v)
+#else
+#define CH_ST8(p, v) (*(uint2*)(p) = (v))
 #endif
 #if defined(SL_A16_ATT) && SL_A16_ATT
 #define ATT_U4(p) LOAD16A(p)

@@ -57,7 +57,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
   (`ATT`) have aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`). The lowering sets MQ and MV on devices with
   `aligned_vector_loads` (Vulkan on Blackwell and Ada, #517 / #626, benchmarks §287 / §380): Q4_K_M steps of 1-8 rows -3 to -30 %; SK for E4M3
-  weights only with `aligned_skinny_loads` (Blackwell; the RTX 4090 loses 0.4-1.8 %). SK loses 2 % on Q8_0, KQ / ATT gain nothing. `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
+  weights only with `aligned_skinny_loads` (Blackwell; the RTX 4090 loses 0.4-1.8 %), for MXFP4R on both (gpt-oss-20b decode -8 to -9.5 % on the
+  RTX 4090, #627). SK loses 2 % on Q8_0, KQ / ATT gain nothing. The MatMulId lowering applies the same (`AlignMatMulLoads`). Stores too (#627,
+  [benchmarks/627.md](../benchmarks/627.md)): `CV` (the f32 → f16 / split-f16 activation conversions of data.slang and moe_gather_x16, 8-45 %
+  per kernel; set by `AlignConversion` only where x and the copy provably are 16-byte aligned) and `CH` (chunked.slang's 8-byte P stores).
+  `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
   Check with `AlignedLoadKernelCodeTests` (no device). New such loads must be provably 16-byte aligned
   (common.slang lists what guarantees each): a wrong declaration gives wrong results on NVIDIA Vulkan. CUDA reading the address as a vector is not enough,
   check for lowering gates on `AlignedVectorAccess` (int-dot matvecs at K % 64 != 0 run on Vulkan only, `MQ_X4`).
