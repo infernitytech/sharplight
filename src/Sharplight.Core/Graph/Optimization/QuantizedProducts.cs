@@ -31,11 +31,19 @@ internal sealed class QuantizedProducts : IGraphPass
     /// <summary>Largest distance of a weight value from a code (in codes) that still counts as that code.</summary>
     private const double CodeTolerance = 1e-3;
 
+    /// <summary>
+    /// Patch rows (C·kh·kw codes) are padded with zero codes to a multiple of this: two Q8_0 blocks, the K granularity of the GPUs' int8
+    /// GEMMs over repacked Q8_0 weights (DINOv2's 3·14·14 = 588 → 640).
+    /// </summary>
+    private const int PatchRowMultiple = 64;
+
     /// <inheritdoc/>
     public string Name => GraphPasses.QuantizedProducts;
 
     /// <inheritdoc/>
-    public bool RepeatUntilStable => false;
+    /// <remarks>True: a rewritten patch convolution leaves views that the next round's view passes cancel (its products are int8 by then, so
+    /// the pass itself finds nothing more).</remarks>
+    public bool RepeatUntilStable => true;
 
     /// <inheritdoc/>
     public bool RequiresStatelessModel => false;
@@ -47,6 +55,12 @@ internal sealed class QuantizedProducts : IGraphPass
         var weights = new Dictionary<Value, (WeightInfo Codes, float[] Scales)?>();
         foreach (var n in graph.Nodes)
         {
+            if (n.Op.Name == "Conv")
+            {
+                RewritePatchConv(n, rewriter, weights);
+                continue;
+            }
+
             if (n.Op.Name != "MatMul" || n.Inputs.Length != 2 || n.Outputs.Length != 1 || n.Writes.Length > 0
                 || IntegerActivations(n.Inputs[0]) is not var (codes, scale)
                 || n.Inputs[1] is not { Type: var type } w || type != DataType.F32 || w.Rank != 2 || !GraphFacts.IsFullyStatic(w.Shape)
@@ -57,7 +71,7 @@ internal sealed class QuantizedProducts : IGraphPass
 
             if (!weights.TryGetValue(w, out var quantized))
             {
-                weights[w] = quantized = Quantize(w);
+                weights[w] = quantized = Quantize(w, w.Shape[1].Fixed);
             }
 
             if (quantized is not { } q)
@@ -67,20 +81,97 @@ internal sealed class QuantizedProducts : IGraphPass
 
             var e = new NodeEmitter(rewriter, n);
             var product = e.Insert(n.Op, n.Attributes.With(StandardOps.F32ActivationsAttribute, false), codes, rewriter.NewWeight(q.Codes));
-            var factors = new float[q.Scales.Length];
-            for (int i = 0; i < factors.Length; i++)
-            {
-                factors[i] = scale * q.Scales[i];
-            }
-
-            var vector = rewriter.NewConstant($"{q.Codes.Name}.scales", DataType.F32, new Shape(factors.Length), MemoryMarshal.AsBytes(factors.AsSpan()).ToArray());
-            if (!e.Finish(OpRegistry.Get("Mul"), Attributes.Empty, product, vector))
+            if (!e.Finish(OpRegistry.Get("Mul"), Attributes.Empty, product, ScaleVector(rewriter, q, scale)))
             {
                 throw new InvalidOperationException($"Quantized products: the scaled product of {n.Output} does not give its shape.");
             }
         }
 
         return rewriter.Build();
+    }
+
+    /// <summary>
+    /// A patch convolution (#1703) of fake-quantized activations and int8-valued weights: <c>Conv(Clip(Round(·)) · s, W)</c> with one group,
+    /// no padding or dilation, strides equal to a kernel [kh, kw] larger than one pixel and a map that the kernel tiles exactly (the patch
+    /// embedding of vision transformers). 1x1 convolutions are left alone: in channels-first CNNs their rows would cost two transposes
+    /// per conv. Each output pixel is the product of one patch of the codes with the weight rows
+    /// [O, C·kh·kw], so the conv becomes the codes' patches as rows (reshape, permute, reshape; zero codes pad the row length to a multiple of
+    /// <see cref="PatchRowMultiple"/>), the int8 product of <see cref="Run"/>, the scale vector and bias, and the permutation back to [N, O, HO, WO], which
+    /// a following flatten + transpose to tokens cancels (<see cref="ViewChainSimplification"/>, <see cref="TransposeSinking"/>,
+    /// <see cref="IdentityElimination"/>).
+    /// Other convolutions keep the float form.
+    /// </summary>
+    private static void RewritePatchConv(Node n, GraphRewriter rewriter, Dictionary<Value, (WeightInfo Codes, float[] Scales)?> weights)
+    {
+        if (n.Inputs.Length is not (2 or 3) || n.Outputs.Length != 1 || n.Writes.Length > 0
+            || n.Inputs[0] is not { Rank: 4 } x || n.Inputs[1] is not { Rank: 4 } w || w.Type != DataType.F32 || !GraphFacts.IsFullyStatic(w.Shape)
+            || x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) || n.Attributes.Get("groups", 1L) != 1
+            || (n.Inputs.Length == 3 && (n.Inputs[2].Rank != 1 || n.Inputs[2].Type != DataType.F32)))
+        {
+            return;
+        }
+
+        long o = w.Shape[0].Fixed;
+        long c = w.Shape[1].Fixed;
+        long kh = w.Shape[2].Fixed;
+        long kw = w.Shape[3].Fixed;
+        long h = x.Shape[2].Fixed;
+        long wd = x.Shape[3].Fixed;
+        long[] strides = n.Attributes.Get("strides", new long[] { 1, 1 });
+        long[] pads = n.Attributes.Get("pads", new long[4]);
+        long[] dilations = n.Attributes.Get("dilations", new long[] { 1, 1 });
+        if (kh * kw == 1 || strides.Length != 2 || strides[0] != kh || strides[1] != kw || pads.Any(p => p != 0) || dilations.Any(d => d != 1)
+            || x.Shape[1].Fixed != c || h % kh != 0 || wd % kw != 0 || IntegerActivations(x) is not var (codes, scale))
+        {
+            return;
+        }
+
+        long k = c * kh * kw;
+        long padded = (k + PatchRowMultiple - 1) / PatchRowMultiple * PatchRowMultiple;
+        if (!weights.TryGetValue(w, out var quantized))
+        {
+            weights[w] = quantized = Quantize(w, padded);
+        }
+
+        if (quantized is not { } q || q.Codes.Shape[1].Fixed != padded)
+        {
+            return;
+        }
+
+        long ho = h / kh;
+        long wo = wd / kw;
+        var batch = x.Shape[0];
+        var e = new NodeEmitter(rewriter, n);
+        var rows = e.ReshapeOuter(e.Permute(e.ReshapeOuter(codes, batch, c, ho, kh, wo, kw), [0, 2, 4, 1, 3, 5]), batch, ho * wo, k);
+        if (padded != k)
+        {
+            rows = e.Insert(StandardOps.Pad, Attributes.From(("pads", (long[])[0, 0, 0, 0, 0, padded - k]), ("mode", "constant"), ("value", 0f)), rows);
+        }
+
+        var product = e.Insert(StandardOps.MatMul, Attributes.From((StandardOps.F32ActivationsAttribute, false)), rows, rewriter.NewWeight(q.Codes));
+        var y = e.Insert(OpRegistry.Get("Mul"), Attributes.Empty, product, ScaleVector(rewriter, q, scale));
+        if (n.Inputs.Length == 3)
+        {
+            y = e.Insert(OpRegistry.Get("Add"), Attributes.Empty, y, n.Inputs[2]);
+        }
+
+        var channelsFirst = e.Permute(y, [0, 2, 1]);
+        if (!e.Finish(StandardOps.Reshape, NodeEmitter.ReshapeAttributes(channelsFirst, batch, o, ho, wo), channelsFirst))
+        {
+            throw new InvalidOperationException($"Quantized products: the patch product of {n.Output} does not give its shape.");
+        }
+    }
+
+    /// <summary>The f32 vector s · sₙ of one int8 product: the activations' scale times each weight row's scale.</summary>
+    private static Value ScaleVector(GraphRewriter rewriter, (WeightInfo Codes, float[] Scales) q, float scale)
+    {
+        var factors = new float[q.Scales.Length];
+        for (int i = 0; i < factors.Length; i++)
+        {
+            factors[i] = scale * q.Scales[i];
+        }
+
+        return rewriter.NewConstant($"{q.Codes.Name}.scales", DataType.F32, new Shape(factors.Length), MemoryMarshal.AsBytes(factors.AsSpan()).ToArray());
     }
 
     /// <summary>
@@ -116,10 +207,21 @@ internal sealed class QuantizedProducts : IGraphPass
 
     /// <summary>
     /// Whether <paramref name="v"/> holds integers inside [-128, 127]: <c>Clip(Round(·))</c> with integer bounds in that range (the int8
-    /// codes of a quantization).
+    /// codes of a quantization), possibly reshaped, permuted or padded with zeros.
     /// </summary>
     internal static bool IsInt8(Value v)
     {
+        // Layout ops keep the values: the patch rows of a convolution (#1703) are a reshape / permutation of the codes, padded with zeros.
+        for (int depth = 0; depth < 8 && v.Producer is { Op.Name: "Reshape" or "Permute" or "Contiguous" or "Pad" } p && p.Inputs.Length == 1; depth++)
+        {
+            if (p.Op.Name == "Pad" && (p.Attributes.Get("mode", "constant") != "constant" || p.Attributes.Get("value", 0f) != 0))
+            {
+                return false;
+            }
+
+            v = p.Inputs[0];
+        }
+
         if (v.Type != DataType.F32 || PatternValues.Producer(v, "Clip") is not { } clip || clip.Inputs.Length != 1
             || PatternValues.Producer(clip.Inputs[0], "Round") is null
             || !clip.Attributes.Has("min") || !clip.Attributes.Has("max"))
@@ -133,10 +235,11 @@ internal sealed class QuantizedProducts : IGraphPass
     }
 
     /// <summary>
-    /// The int8 codes of an f32 weight or constant [N, K] as a <see cref="DataType.Q8_0"/> weight with unit block scales, and the scale
-    /// of each row; <see langword="null"/> when a row is not integer multiples of one scale (see the remarks of the class).
+    /// The int8 codes of an f32 weight or constant [N, ...] (rows of K values: the product of the other dimensions) as a
+    /// <see cref="DataType.Q8_0"/> weight [N, <paramref name="padded"/>] with unit block scales (codes past K are 0), and the scale of each
+    /// row; <see langword="null"/> when a row is not integer multiples of one scale (see the remarks of the class).
     /// </summary>
-    private static (WeightInfo Codes, float[] Scales)? Quantize(Value w)
+    private static (WeightInfo Codes, float[] Scales)? Quantize(Value w, long padded)
     {
         Func<float[]>? read = w.Kind switch
         {
@@ -150,7 +253,7 @@ internal sealed class QuantizedProducts : IGraphPass
         }
 
         long rows = w.Shape[0].Fixed;
-        long k = w.Shape[1].Fixed;
+        long k = w.Shape.Dims.Skip(1).Aggregate(1L, (a, d) => a * d.Fixed);
         var values = read();
         var scales = new float[rows];
         for (long r = 0; r < rows; r++)
@@ -164,8 +267,8 @@ internal sealed class QuantizedProducts : IGraphPass
         }
 
         string name = (w.Weight?.Name ?? w.Name) + ".q8";
-        var shape = new Shape(rows, k);
-        var codes = WeightInfo.Derived(name, DataType.Q8_0, shape, () => Encode(read(), scales, rows, k));
+        var shape = new Shape(rows, padded);
+        var codes = WeightInfo.Derived(name, DataType.Q8_0, shape, () => Encode(read(), scales, rows, k, padded));
         return (codes, scales);
     }
 
@@ -215,11 +318,11 @@ internal sealed class QuantizedProducts : IGraphPass
         return true;
     }
 
-    /// <summary>Q8_0 blocks ({ f16 d = 1; i8 q[32] }) of the codes round(value / row scale).</summary>
-    private static byte[] Encode(float[] values, float[] scales, long rows, long k)
+    /// <summary>Q8_0 blocks ({ f16 d = 1; i8 q[32] }) of the codes round(value / row scale), rows of <paramref name="k"/> values padded with zero codes to <paramref name="padded"/>.</summary>
+    private static byte[] Encode(float[] values, float[] scales, long rows, long k, long padded)
     {
         int blockBytes = (int)DataType.Q8_0.ByteSize(DataType.Q8_0.BlockSize);
-        int blocksPerRow = (int)(k / DataType.Q8_0.BlockSize);
+        int blocksPerRow = (int)(padded / DataType.Q8_0.BlockSize);
         var bytes = new byte[rows * blocksPerRow * blockBytes];
         ushort one = BitConverter.HalfToUInt16Bits((Half)1f);
         for (long r = 0; r < rows; r++)
@@ -232,7 +335,8 @@ internal sealed class QuantizedProducts : IGraphPass
                 bytes[at + 1] = (byte)(one >> 8);
                 for (int i = 0; i < DataType.Q8_0.BlockSize; i++)
                 {
-                    float v = values[r * k + b * DataType.Q8_0.BlockSize + i];
+                    long column = b * DataType.Q8_0.BlockSize + i;
+                    float v = column < k ? values[r * k + column] : 0;
                     int code = scale == 0 ? 0 : (int)Math.Round(v / scale);
                     bytes[at + 2 + i] = (byte)(sbyte)Math.Clamp(code, -128, 127);
                 }

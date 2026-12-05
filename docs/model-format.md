@@ -35,7 +35,7 @@ A pass pipeline over `ComputeGraph`, independent of devices:
 - Importers keep their own source-level folding (e.g. ONNX `OnnxFold`), the IR phase catches what remains and what every importer
   shares.
 
-Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/6`, #1526, #1527, #1549, #1646, #1692): `GraphOptimizer.Default` runs `IdentityElimination`,
+Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/7`, #1526, #1527, #1549, #1646, #1692, #1703): `GraphOptimizer.Default` runs `IdentityElimination`,
 `ViewChainSimplification`, `ConstantFolding` (bit-exact with the CPU backend, results up to 256 KiB), `TransposeSinking` (permutations
 moved past elementwise ops / last-axis normalizations until they cancel, merge or become a `BatchMatMul`'s `trans_a` / `trans_b`;
 bit-exact), `BatchNormFolding` (per-channel `· s + t` after a `Conv` / `MatMul` folded into its weight and bias as lazily derived f32
@@ -45,7 +45,8 @@ HardSwish, Mish), `RmsNormFusion`, `AttentionFusion` (also masked_fill masks, co
 the mask added at rank 4) and `ProjectionMerge` (what exporters and traced modules write out
 with elementary ops, for every importer and hand-built graph; results within f32 rounding of the decomposed form),
 `QuantizedProducts` (static int8 QDQ products: `MatMul(Clip(Round(·)) · s, W)` with int8-valued f32 weight rows becomes a product of the
-integer codes with a derived `q8_0` weight `<w>.q8` of unit block scales, times the f32 vector s · sₙ; #1692),
+integer codes with a derived `q8_0` weight `<w>.q8` of unit block scales, times the f32 vector s · sₙ; #1692; patch convolutions,
+strides = kernel and no padding, as the codes' patch rows times such a weight [O, C·kh·kw padded to 64], #1703),
 `CommonSubexpressionElimination` and `DeadNodeElimination`, also inside `If` branches. Values that are graph outputs, nodes that read
 or write state, own data-dependent symbols or run subgraphs are never removed or merged; graph inputs are kept as they are.
 `ProjectionMerge` and `BatchNormFolding` skip definitions with states (decoders); their derived weights (`a+b+c` merged views,
