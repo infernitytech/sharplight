@@ -315,7 +315,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   copy from one row (`GemmMinRows` 1; no matvec / int-dot / skinny / int8 GEMM / library / native f16 or K-quant decode GEMM / multi-output
   group; gate / up pairs as two products + their group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
   rows; partials reduced in split order). gemm_cm2's per-output sum does not depend on its token tile (one 64-value K block, MMAs chained in
-  K order, ranged f16 rows scaled per row). NVFP4 dense is row-invariant since #1110.
+  K order, ranged f16 rows scaled per row). NVFP4 dense is row-invariant in every compile since #1110 where the FP4 MMA serves (Blackwell);
+  without it (Ada) only in batch-invariant compiles (gemm_cm2; plain ones switch from the int-dot matvec to a GEMM at 9 rows, #1635).
   Larger batches of such plans sum the same split in one workgroup (#1484, `MatMulPlan.SliceMinRows`, `BatchInvariantSliceRows`): gemm_cm2
   with `GEMM_SLICES` S zeroes its accumulators per K slice (split-K's KS, same GBK), adds each slice into an f32 running total in slice order
   (= `splitk_reduce`'s `((0 + p0) + p1) + ...`) and stores `MM_STORE(total * X_RS inverse)` as the reduction does — no partial scratch, no
@@ -348,10 +349,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   key over the split-K rows (decode rows from the prompt's end; a short prompt's rows from 0) to `EngineSequence.Content`, so block hashes
   and slot reuse (`SameContentUntil`) keep flash and split-K rows apart (a short prompt never reuses a long one's rows, the next chat turn
   reuses the earlier prompt but not its answer). Split-K decoding is run-length invariant (`ShortPrompt_DoesNotDependOnItsRuns`), so short
-  prompts may be cut anywhere. Replays of preempted contexts are not covered (their decode rows come back as prompt rows).
+  prompts may be cut anywhere. Replays of preempted contexts (#1530, `ReplayRunChunk`): the prompt part of a long prompt replays in
+  whole runs that end at the prompt's end (never across it), the decoded rows (and a short prompt's) in runs of at most 15 rows (split-K);
+  a replay attaches cached blocks only up to a whole run before the prompt's end
+  (`ReplayBlockLimit`). Bit-identical logprobs after 16 preemptions: `Generation_DoesNotDependOnPreemption` (were 7e-4 .. 0.3 apart).
   Check with `ServingBatchInvarianceTests` (Families, CUDA; exact, Qwen3-8B-FP4 with bf16 and Q8_0 heads, Qwen3.5-0.8B bf16, Qwen3-8B-FP8
-  up to 40 sequences = 2,040-row prompt steps; engine chunking / cache hits: `Generation_DoesNotDependOnChunkingOrCacheHits` and
-  `ShortPrompt_DoesNotDependOnItsRuns`, also Qwen3-8B-FP8, Qwen2.5-0.5B / Llama-3.1-8B bf16), `BatchInvariantPromptRunTests` (Serving) and `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
+  up to 40 sequences = 2,040-row prompt steps; engine chunking / cache hits: `Generation_DoesNotDependOnChunkingOrCacheHits`,
+  `Generation_DoesNotDependOnPreemption` and `ShortPrompt_DoesNotDependOnItsRuns`, also Qwen3-8B-FP8, Qwen2.5-0.5B / Llama-3.1-8B bf16), `BatchInvariantPromptRunTests` (Serving) and `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC

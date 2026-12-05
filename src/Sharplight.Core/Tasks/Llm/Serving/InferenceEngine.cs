@@ -1723,7 +1723,7 @@ public sealed class InferenceEngine : IDisposable
     /// <paramref name="windowBudget"/>.
     /// </summary>
     private int AttachCached(EngineSequence seq, EngineSlot slot, IReadOnlyList<int> tokens, List<UInt128> hashes, int pos, bool prompt, int freeBudget = int.MaxValue,
-        int windowBudget = int.MaxValue)
+        int windowBudget = int.MaxValue, int blockLimit = int.MaxValue)
     {
         int bs = _decoder.KvBlockSize;
         int first = pos / bs;
@@ -1739,7 +1739,7 @@ public sealed class InferenceEngine : IDisposable
         }
 
         // A prompt keeps its last rows to compute (ComputedPromptRows: on a batch-invariant decoder a whole run, WholeRunChunk).
-        int blocks = (prompt ? Math.Min(hashes.Count, (tokens.Count - ComputedPromptRows(tokens.Count)) / bs) : hashes.Count) - first;
+        int blocks = Math.Min(blockLimit, prompt ? Math.Min(hashes.Count, (tokens.Count - ComputedPromptRows(tokens.Count)) / bs) : hashes.Count) - first;
         if (blocks <= 0)
         {
             return 0;
@@ -2921,7 +2921,8 @@ public sealed class InferenceEngine : IDisposable
             {
                 // Blocks of the preempted context that are still cached come back without recomputation (taking cached free blocks).
                 int free = _decoder.KvBlocksFree, windowFree = _decoder.KvWindowBlocksFree;
-                s.ReplayPos += AttachCached(s, s.Slot!, replay, rh, s.ReplayPos, prompt: false, budget.KvBlocks, budget.WindowBlocks);
+                s.ReplayPos += AttachCached(s, s.Slot!, replay, rh, s.ReplayPos, prompt: false, budget.KvBlocks, budget.WindowBlocks,
+                    ReplayBlockLimit(s, replay.Length, rh));
                 budget.KvBlocks -= free - _decoder.KvBlocksFree;
                 budget.WindowBlocks -= windowFree - _decoder.KvWindowBlocksFree;
                 if (s.ReplayPos == replay.Length)
@@ -2934,7 +2935,7 @@ public sealed class InferenceEngine : IDisposable
 
             int replayRoom = Math.Min(budget.Tokens, KvRoom(s.Slot!, budget));
             int chunk = Math.Min(Math.Min(_prefillChunk, replay.Length - s.ReplayPos), replayRoom);
-            chunk = ClipToWholeMedia(s, s.ReplayPos, ClipToEncodedMedia(s, s.ReplayPos, chunk), replayRoom);
+            chunk = ClipToWholeMedia(s, s.ReplayPos, ReplayRunChunk(s, replay.Length, ClipToEncodedMedia(s, s.ReplayPos, chunk)), replayRoom);
             if (chunk <= 0)
             {
                 continue;
@@ -3051,6 +3052,63 @@ public sealed class InferenceEngine : IDisposable
         }
 
         return whole;
+    }
+
+    /// <summary>
+    /// Batch-invariant decoders (<see cref="WholeRunChunk"/>, #1530): a replay chunk of <paramref name="chunk"/> rows of a preempted context of
+    /// <paramref name="length"/> tokens (prompt, then generated tokens) that computes each row in the attention form it had before the
+    /// preemption. The rows of a prompt of at least <see cref="_minPromptRun"/> tokens took flash attention in runs of at least that many
+    /// rows: the replay keeps that rule up to the prompt's end (or the context's, for a sequence preempted while prefilling) and never runs
+    /// across it. A shorter prompt's rows and the generated tokens (decode rows) took split-K decoding, whose result does not depend on how
+    /// the rows are cut into runs: the replay feeds them in runs of fewer than <see cref="_minPromptRun"/> rows. Returns 0 when this step
+    /// has no room for a whole run (the replay waits).
+    /// </summary>
+    private int ReplayRunChunk(EngineSequence s, int length, int chunk)
+    {
+        if (_minPromptRun == 0 || chunk <= 0)
+        {
+            return chunk;
+        }
+
+        int promptRows = Math.Min(s.Prompt.Length, length);
+        if (s.Prompt.Length < _minPromptRun || s.ReplayPos >= promptRows)
+        {
+            return Math.Min(chunk, _minPromptRun - 1);
+        }
+
+        int rest = promptRows - s.ReplayPos;
+        if (chunk >= rest)
+        {
+            // A rest shorter than a run only follows cached blocks that did not leave a whole run (ReplayBlockLimit), so it is unavoidable.
+            return rest;
+        }
+
+        int whole = Math.Min(chunk, rest - _minPromptRun);
+        return whole < _minPromptRun ? 0 : whole;
+    }
+
+    /// <summary>
+    /// Blocks (counted from the context's start) a preempted context of <paramref name="length"/> tokens may attach from the cache before
+    /// it recomputes the rest: on a batch-invariant decoder (<see cref="ReplayRunChunk"/>) not so many that fewer than
+    /// <see cref="_minPromptRun"/> flash-attention prompt rows are left to compute, which no run could recompute in their form.
+    /// </summary>
+    private int ReplayBlockLimit(EngineSequence s, int length, List<UInt128> hashes)
+    {
+        int promptRows = Math.Min(s.Prompt.Length, length);
+        int bs = _decoder.KvBlockSize;
+        if (_minPromptRun == 0 || promptRows < _minPromptRun || bs <= 0 || s.ReplayPos >= promptRows || s.ReplayPos % bs != 0)
+        {
+            return int.MaxValue;
+        }
+
+        int first = s.ReplayPos / bs;
+        if (first >= hashes.Count)
+        {
+            return int.MaxValue;
+        }
+
+        int end = (first + _decoder.FindKvBlocks(CollectionsMarshal.AsSpan(hashes)[first..], out _)) * bs;
+        return end > promptRows - _minPromptRun && end < promptRows ? Math.Max(first, (promptRows - _minPromptRun) / bs) : int.MaxValue;
     }
 
     /// <summary>Hash of the <see cref="WithAttentionForm"/> key: the rows it covers were computed on split-K decoding.</summary>

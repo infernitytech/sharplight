@@ -160,4 +160,61 @@ public sealed class BatchInvariantPromptRunTests
         Assert.Equal(91, next.Length);
         Assert.Equal(minRun > 0 ? 91 - 66 : 91 - 69, d.Steps[steps].Single().Rows);
     }
+
+    /// <summary>Every step input: its first position, rows and whether it has a logits row.</summary>
+    private static List<(int Start, int Rows, bool Logits)> Runs(FakeBatchDecoder d)
+    {
+        var runs = new List<(int, int, bool)>();
+        int row = 0;
+        for (int i = 0; i < d.Steps.Count; i++)
+        {
+            foreach (var (_, rows, logits) in d.Steps[i])
+            {
+                runs.Add((d.Rows[row].Position, rows, logits));
+                row += rows;
+            }
+        }
+
+        return runs;
+    }
+
+    [Theory]
+    [InlineData(MinRun, 4, false)]
+    [InlineData(0, 4, false)]
+    [InlineData(MinRun, 0, false)]
+    [InlineData(0, 0, false)]
+    [InlineData(MinRun, 4, true)]
+    [InlineData(0, 4, true)]
+    public async Task Replay_KeepsEachRowsAttentionForm(int minRun, int promptMargin, bool samePrompt)
+    {
+        // #1530: two 41-row prompts that each grow by 40 decoded tokens in a pool of 32 blocks of 4: the newer sequence is preempted and
+        // replays its context (prompt and decoded tokens). The prompt's rows took flash attention in runs of at least 16 rows, the decoded
+        // tokens split-K decoding (1-row runs): the replay feeds the prompt rows in whole runs that end at the prompt's end and the decoded
+        // rows in runs shorter than 16 rows. The plain engine replays in chunks of up to 64 rows across the prompt's end. Prompts that
+        // differ only in their last row share cached blocks: the replay attaches them only up to a whole run before the prompt's end.
+        int promptLength = 41 + promptMargin;
+        var d = new FakeBatchDecoder(2, kvBlockSize: 4, kvBlocks: samePrompt ? 26 : 32 + promptMargin / 2) { MinPromptRunRows = minRun };
+        string reply = new('r', 40);
+        d.Script(reply);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { KvAdmission = KvAdmissionPolicy.Preempt });
+        var a = e.Submit(Req(new string('a', promptLength - 1), max: 40), TestContext.Current.CancellationToken);
+        var b = e.Submit(Req(samePrompt ? new string('a', promptLength - 2) + "b" : new string('b', promptLength - 1), max: 40), TestContext.Current.CancellationToken);
+        var ra = await a.CompleteAsync(TestContext.Current.CancellationToken);
+        var rb = await b.CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(reply, ra.Text);
+        Assert.Equal(reply, rb.Text);
+        Assert.True(e.GetMetrics().Preemptions >= 1, "expected a preemption");
+        var runs = Runs(d);
+        string shown = string.Join(" ", runs.Select(r => $"{r.Start}+{r.Rows}{(r.Logits ? "L" : "")}"));
+        // Replayed decoded rows: several rows without logits from the prompt's end on.
+        Assert.Contains(runs, r => r.Start >= promptLength && r.Rows > 1 && !r.Logits);
+        bool keepsForms = runs.All(r => r.Start < promptLength ? r.Rows >= MinRun && r.Start + r.Rows <= promptLength : r.Rows < MinRun);
+        Assert.True(keepsForms == minRun > 0, shown);
+        if (samePrompt)
+        {
+            // The other sequence holds the cached blocks of the first 40 prompt rows: the plain replay attaches them and computes the
+            // prompt's last 5 rows together with decoded ones, the batch-invariant replay attaches 7 blocks and computes 17 prompt rows.
+            Assert.Contains(runs, r => !r.Logits && (minRun > 0 ? r.Start == 28 && r.Rows == 17 : r.Start == 40 && r.Rows > 5));
+        }
+    }
 }
