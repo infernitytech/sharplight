@@ -296,6 +296,12 @@ void resize(uint3 dtid : SV_DispatchThreadID, uniform ResizeParams p)
 // Output dense over the kept dims. TPO threads cooperate on one output (SG = subgroup, 256 = workgroup).
 // Macros: KN KSH KST RN RSH RST R_TOTAL TPO (R_TOTAL is p.nRed when a reduced axis is symbolic)
 //   MODE: 0 sum 1 mean 2 max 3 min 4 prod 5 l1 6 l2 7 sumsquare 8 logsumexp
+//   SPLIT (> 1, TPO 256, MODE 2 / 3 only; #1716): SPLIT workgroups share one output, each takes every SPLIT-th run of 256 reduced
+//   elements and writes its partial to y[o * SPLIT + part]; a second reduce over the SPLIT partials gives the output (max / min are
+//   exact in any order, so the result equals the one-workgroup form).
+#ifndef SPLIT
+#define SPLIT 1
+#endif
 struct ReduceParams { float* x; float* y; uint nOut; uint nRed; };
 static const int R_KSH[KN] = { KSH };
 static const int R_KST[KN] = { KST };
@@ -348,7 +354,11 @@ float reduce_threads(float v, uint tid, int cls)
 void reduce(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ReduceParams p)
 {
     uint tid = ltid.x;
-#if TPO == 256
+#if SPLIT > 1
+    uint o = gid.x / SPLIT;
+    uint part = gid.x % SPLIT;
+    uint lane = tid;
+#elif TPO == 256
     uint o = gid.x;
     uint lane = tid;
 #else
@@ -389,7 +399,11 @@ void reduce(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Reduc
         float acc = init_cls(pass == 0 ? CLS : 0);   // (logsumexp: pass 0 = max, pass 1 = sum)
         if (active)
         {
+#if SPLIT > 1
+            for (uint r = part * 256 + lane; r < R_TOTAL; r += SPLIT * 256)
+#else
             for (uint r = lane; r < R_TOTAL; r += TPO)
+#endif
             {
                 uint rem = r;
                 uint64_t off = base;
@@ -421,7 +435,9 @@ void reduce(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Reduc
 #elif MODE == 6
         acc = sqrt(acc);
 #endif
-#if TPO == 256
+#if SPLIT > 1
+        if (tid == 0 && active) p.y[o * SPLIT + part] = acc;
+#elif TPO == 256
         if (tid == 0 && active) p.y[o] = acc;
 #else
         if (lane == 0 && active) p.y[o] = acc;
