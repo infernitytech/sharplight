@@ -17,7 +17,10 @@ internal sealed partial class GraphLowerer
     /// (<see cref="KvHalfColumn"/>: an encoder's fused Q / K / V projection, ViT / DINOv2). Attention then reads K / V as an f16 cache
     /// (<see cref="KvHalfViews"/>): half the bytes per key tile, stored without conversion (the copy rounds as <c>fe</c>'s own conversion
     /// does, so the scores are bit-identical), and once every reader takes it the store skips the f32 rows of those columns. Null when
-    /// not planned; <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> disables it.
+    /// not planned; <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> disables it. When the query columns start on a 16-column boundary the copy holds
+    /// them too (#1720, unless <c>SHARPLIGHT_ATTN_Q_F16_COPY=0</c>): <c>fe</c> then reads the queries from it (<c>Q_F16</c>,
+    /// <see cref="QueryHalfPlan"/>), and at the steps where every query reader does the store skips their f32 rows as well, so the
+    /// projection stores no f32 rows at all (<see cref="KvHalfCopy.QueryHalfOnly"/>).
     /// </summary>
     private KvHalfCopy? ProducerKvHalfCopy(MatMulPlan p, Value value, TensorRef y)
     {
@@ -36,23 +39,29 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
+        // The query columns too (#1720), when they start on a fragment boundary of the store (Y_HALF_C0 % 16 == 0).
+        bool queries = DiagnosticSwitches.AttentionQueryHalfCopy && DiagnosticSwitches.AttentionEncoderFlash && !SmallFragments && plan.Queries.Count > 0
+                       && plan.QueryColumn0 % 16 == 0;
+        long column0 = queries ? plan.QueryColumn0 : plan.Column0;
         long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / p.N;
         var allocation = new object();
-        long offset = _alloc.Allocate(allocation, rows * (p.N - plan.Column0) * 2);
+        long offset = _alloc.Allocate(allocation, rows * (p.N - column0) * 2);
         if (!_rootScratch.TryGetValue(value, out var list))
         {
             _rootScratch[value] = list = [];
         }
 
         list.Add(allocation);
-        long[] shape = [.. y.Shape[..^1], p.N - plan.Column0];
+        long[] shape = [.. y.Shape[..^1], p.N - column0];
         var copy = new KvHalfCopy
         {
             Y = y,
             Copy = new TensorRef(_arena, offset, DataType.F16, shape, TensorRef.DenseStrides(shape), y.Symbol),
             Columns = p.N,
-            Column0 = plan.Column0,
+            Column0 = column0,
+            KvColumn0 = plan.Column0,
             Expected = plan.Readers,
+            ExpectedQueries = queries ? plan.Queries : [],
         };
         _kvHalfCopies[value] = copy;
         _deferredCopyChecks.Add(copy.Settle);
@@ -60,8 +69,9 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The launch converting the f32 K / V columns of <paramref name="copy"/>'s projection rows into the copy at the steps where
-    /// <paramref name="when"/> holds: those of the matvecs (up to <c>MatvecMaxRows</c> rows), which store f32 rows only.
+    /// The launch converting the f32 columns of <paramref name="copy"/>'s projection rows (K / V, and the queries when the copy holds them:
+    /// <c>fe</c> runs from <c>SplitMaxRows</c> + 1 rows) into the copy at the steps where <paramref name="when"/> holds: those of the matvecs
+    /// (up to <c>MatvecMaxRows</c> rows), which store f32 rows only.
     /// </summary>
     private void EmitKvHalfConversion(KvHalfCopy copy, IEnumerable<Node> nodes, Func<Bindings, bool> when)
     {
@@ -79,9 +89,10 @@ internal sealed partial class GraphLowerer
     /// The first column of the K / V rows of <paramref name="value"/> (rows of <paramref name="n"/> values) and the attention inputs
     /// reading them, when every reader of the value is an <c>Attention</c> node reading it as q, k or v through views (a <c>Slice</c> of
     /// its last axis followed by reshapes, as ProjectionMerge leaves them) and every query view lies before every key and value view;
-    /// else null. A prediction from the graph: <see cref="KvHalfViews"/> checks the lowered views.
+    /// else null. Also the first query column and the attentions reading their queries from the value (#1720). A prediction from the
+    /// graph: <see cref="KvHalfViews"/> and <see cref="QueryHalfPlan"/> check the lowered views.
     /// </summary>
-    private (long Column0, HashSet<(Node Node, int Input)> Readers)? KvHalfColumn(Value value, long n)
+    private (long Column0, HashSet<(Node Node, int Input)> Readers, long QueryColumn0, HashSet<Node> Queries)? KvHalfColumn(Value value, long n)
     {
         var producers = new Dictionary<Value, Node>();
         foreach (var node in _seg.Nodes)
@@ -92,8 +103,9 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        long column0 = long.MaxValue, queryEnd = 0;
+        long column0 = long.MaxValue, queryEnd = 0, queryStart = long.MaxValue;
         var readers = new HashSet<(Node, int)>();
+        var queries = new HashSet<Node>();
         foreach (var node in _seg.Nodes)
         {
             for (int i = 0; i < node.Inputs.Length; i++)
@@ -122,6 +134,8 @@ internal sealed partial class GraphLowerer
                 if (i == 0)
                 {
                     queryEnd = Math.Max(queryEnd, columns.End);
+                    queryStart = Math.Min(queryStart, columns.Start);
+                    queries.Add(node);
                 }
                 else
                 {
@@ -131,7 +145,7 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        return readers.Count > 0 && queryEnd <= column0 && column0 % 16 == 0 && n % 8 == 0 ? (column0, readers) : null;
+        return readers.Count > 0 && queryEnd <= column0 && column0 % 16 == 0 && n % 8 == 0 ? (column0, readers, queryStart, queries) : null;
     }
 
     /// <summary>
@@ -193,10 +207,11 @@ internal sealed partial class GraphLowerer
             return (k, v);
         }
 
-        // The query rows must lie before the copy's columns (the f32 rows there may be skipped).
-        bool queryOk = RootOf(n.Inputs[0]) != root || CopyColumns(q, copy) is { } qc && qc.End <= copy.Column0;
-        var kh = CopyView(k, copy);
-        var vh = CopyView(v, copy);
+        // The query rows must lie before the K / V columns (the f32 rows there may be skipped; those of the queries only where fe reads
+        // them from the copy, QueryHalfPlan).
+        bool queryOk = RootOf(n.Inputs[0]) != root || CopyColumns(q, copy) is { } qc && qc.End <= copy.KvColumn0;
+        var kh = CopyView(k, copy, copy.KvColumn0);
+        var vh = CopyView(v, copy, copy.KvColumn0);
         if (!queryOk || kh is null || vh is null)
         {
             copy.Failed = true;
@@ -228,10 +243,10 @@ internal sealed partial class GraphLowerer
         return end <= copy.Columns ? (start, end) : null;
     }
 
-    /// <summary>The f16 view of the copy holding the values of f32 view <paramref name="t"/> (<see cref="CopyColumns"/> within the copy's columns), else null.</summary>
-    private static TensorRef? CopyView(TensorRef t, KvHalfCopy copy)
+    /// <summary>The f16 view of the copy holding the values of f32 view <paramref name="t"/> (<see cref="CopyColumns"/> from <paramref name="column0"/>, at least the copy's first column), else null.</summary>
+    private static TensorRef? CopyView(TensorRef t, KvHalfCopy copy, long column0)
     {
-        if (CopyColumns(t, copy) is not { } columns || columns.Start < copy.Column0)
+        if (CopyColumns(t, copy) is not { } columns || columns.Start < Math.Max(column0, copy.Column0))
         {
             return null;
         }

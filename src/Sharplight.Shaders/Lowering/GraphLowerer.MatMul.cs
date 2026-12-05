@@ -1406,7 +1406,12 @@ internal sealed partial class GraphLowerer
         else if (kvStore is { } kv)
         {
             variants = [.. Gemm2Variants(p, kv.With(p.Macros, 1), b => gemmRows(b) && !kv.HalfOnly, compile),
-                        .. Gemm2Variants(p, kv.With(p.Macros, 2), b => gemmRows(b) && kv.HalfOnly, compile)];
+                        .. Gemm2Variants(p, kv.With(p.Macros, 2), b => gemmRows(b) && kv.HalfOnly && !kv.QueriesHalfAt(b), compile)];
+            if (kv.HasQueries)
+            {
+                // #1720: no f32 column at the steps where every query reader takes the copy too.
+                variants = [.. variants, .. Gemm2Variants(p, kv.With(p.Macros, 2, queries: true), b => gemmRows(b) && kv.HalfOnly && kv.QueriesHalfAt(b), compile)];
+            }
         }
         else
         {
@@ -2146,14 +2151,19 @@ internal sealed partial class GraphLowerer
                     Reduce(store.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
             })
             : kvStore is { } kv
-            ? splits.SelectMany(split => new[]
-            {
-                // The reduction also writes the f16 K / V rows attention reads (#1705; Y_HALF 2: their f32 rows not).
+            ? splits.SelectMany(split => (KernelVariant[])
+            [
+                // The reduction also writes the f16 K / V rows attention reads (#1705; Y_HALF 2: their f32 rows not; #1720: nor the
+                // queries' where every query reader takes the copy too).
                 new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && !kv.HalfOnly,
                     Reduce(kv.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
-                new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && kv.HalfOnly,
+                new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && kv.HalfOnly && !kv.QueriesHalfAt(b),
                     Reduce(kv.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
-            })
+                .. kv.HasQueries
+                    ? (KernelVariant[])[new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && kv.HalfOnly && kv.QueriesHalfAt(b),
+                        Reduce(kv.With(splitMacros(split), 2, queries: true)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256)))]
+                    : [],
+            ])
             : splits.Select(split => new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && splitBatch(b),
                 Reduce(splitMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));
         var y = epilogue?.Output ?? p.Y;

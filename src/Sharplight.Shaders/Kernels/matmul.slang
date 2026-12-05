@@ -72,12 +72,17 @@
 // Y_HALF (gemm_cm2's staged GEMM_SPLIT store with SPLITK 1, splitk_reduce; #1705): the store also writes the stored values (after
 // MM_EPI) of columns Y_HALF_C0 .. N - 1 rounded to f16 (f32tof16, as attention's own conversion of f32 K / V tiles) into yh, dense
 // rows of N - Y_HALF_C0 halves: the K / V rows that encoder attention then reads as an f16 cache (the slices of a fused Q / K / V
-// projection). 1 = every f32 column too, 2 = the f32 columns below Y_HALF_C0 only (every reader of the others takes the copy).
+// projection). 1 = every f32 column too, 2 = the f32 columns below Y_HALF_F32 only (every reader of the others takes the copy).
+// Y_HALF_F32 (default Y_HALF_C0; #1720): when the copy also holds the query columns (from Y_HALF_C0), Y_HALF 2 keeps the f32 columns
+// below Y_HALF_F32: the first K / V column at steps whose attention reads f32 queries, Y_HALF_C0 where it reads them from the copy.
 #ifndef Y_HALF
 #define Y_HALF 0
 #endif
 #ifndef Y_HALF_C0
 #define Y_HALF_C0 0
+#endif
+#ifndef Y_HALF_F32
+#define Y_HALF_F32 Y_HALF_C0
 #endif
 // Y_SPLIT_PARTS (with Y_SPLIT; #835): 1 writes block-scaled rows (hi halves only, SCALED_BLOCK_ROW_BYTES) for a single-product
 // (fast precision, SPLIT_PARTS 1) reader, 3 (default) block-split rows.
@@ -207,14 +212,14 @@ struct Params
 
 #if Y_HALF
 // The store of value v at row t, column n of y (rows of Y_STRIDE) with Y_HALF: the f16 copy of columns from Y_HALF_C0 and, with
-// Y_HALF 1 or below Y_HALF_C0, the f32 value.
+// Y_HALF 1 or below Y_HALF_F32, the f32 value.
 void y_half_store(float* y, uint8_t* yh, uint64_t t, uint n, float v)
 {
     if (n >= Y_HALF_C0)
     {
         *(uint16_t*)(yh + (t * uint64_t(N - Y_HALF_C0) + (n - Y_HALF_C0)) * 2) = uint16_t(f32tof16(v));
     }
-    if (Y_HALF == 1 || n < Y_HALF_C0)
+    if (Y_HALF == 1 || n < Y_HALF_F32)
     {
         y[t * Y_STRIDE + n] = v;
     }
@@ -4178,6 +4183,9 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                     hv[e] = f32tof16(val);
 #if Y_HALF == 1
                     if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = val;
+#elif Y_HALF_F32 > Y_HALF_C0
+                    // Y_HALF 2 with f32 query columns (Y_HALF_F32, #1720): those below the K / V columns too.
+                    if (t < p.T && n < Y_HALF_F32) yb[uint64_t(t) * Y_STRIDE + n] = val;
 #endif
                 }
                 bool odd = (lane & 1) != 0;
