@@ -331,6 +331,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   pair (`Fp8StoreMinRows`), the residual add in the prompt tiles' store (#1149 `UseResidualFp8Gemm`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
   (`GemmOutputBf16MinRows` with storeMin > 1, `DeltaOutputBf16MinRows`, `PlanConvValueBf16`). FP8 weights the native GEMM does not take
   decode on gemm_cm2 (`BatchInvariantMatMul`).
+  Their fixed K split (#1508, `BatchInvariantFp8Split`): products whose decode grid (64 weight rows per block) does not fill two waves,
+  counting a q / k / v group's siblings (they run side by side on the concurrent lanes), take S equal slices of whole K blocks at every
+  row count: up to `BatchInvariantFp8SplitLaunchMaxRows` (16) rows `gemm_fp8_native.cu`'s split launch (`F8N_KS`; the tile's last block
+  adds the partials in slice order, arrival counters from `SplitArrivals`), above that every tile form with `F8N_SLICES` (fresh
+  accumulators per slice, `__fadd_rn` into a running total): bit-identical (`BatchInvariantFp8SplitTests`). Split launches above 16 rows
+  and splits sized per product alone made steps slower (benchmarks/1508.md). Split products skip `gemm_fp8_tma.cu` (no slice form yet).
   The row norm's `ReductionLanes` forms add squares with an explicit `fma` (`RowNormKernelSource.SquareSum`): NVRTC contracted
   `s += v * v` differently in the 1024- and 256-thread kernels (`fma(v0, v0, v1 * v1)` vs `fma(v1, v1, v0 * v0)`), last-bit apart — any
   sum that must agree across kernel variants needs explicit fma, not source-level equality.
