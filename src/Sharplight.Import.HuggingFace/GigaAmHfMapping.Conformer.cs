@@ -119,7 +119,7 @@ internal sealed partial class GigaAmHfMapping
         var bytes = new byte[values.Length * sizeof(float)];
         for (int i = 0; i < values.Length; i++)
         {
-            float rounded = BitConverter.UInt32BitsToSingle((uint)Fp8Codec.ToBFloat16(values[i]) << 16);
+            float rounded = BFloat16.Round(values[i]);
             BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * sizeof(float)), rounded);
         }
 

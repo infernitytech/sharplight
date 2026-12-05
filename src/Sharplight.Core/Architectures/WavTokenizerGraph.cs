@@ -1,4 +1,3 @@
-using Sharplight.Audio;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -83,7 +82,7 @@ internal static class WavTokenizerGraph
         var spectrum = b.Concat(2, real, imag);                                                                     // [T, bins, 2]
         var frames = b.Emit1("Dft", [spectrum], Attributes.From(("length", (long)p.NFft), ("out_bins", (long)p.NFft), ("inverse", true), ("real_output", true)));
         frames = b.Reshape(frames, 0, p.NFft);
-        var window = b.Constant("hann_window", DataType.F32, new Shape(p.NFft), Floats(Window.Hann(p.NFft)));
+        var window = VocoderBlocks.HannWindow(b, "hann_window", p.NFft);
         b.Output(FramesOutput, b.Mul(frames, window));
         return b.Build();
     }
@@ -124,12 +123,5 @@ internal static class WavTokenizerGraph
         var attended = b.Emit1("Attention", [Project("q"), Project("k"), Project("v")], Attributes.From(("scale", 1f / MathF.Sqrt(c)), ("causal", false)));
         var o = b.Linear(b.Reshape(attended, 0, c), prefix + n + "o.weight", prefix + n + "o.bias");
         return b.Add(x, o);
-    }
-
-    private static byte[] Floats(float[] values)
-    {
-        var bytes = new byte[values.Length * sizeof(float)];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 }

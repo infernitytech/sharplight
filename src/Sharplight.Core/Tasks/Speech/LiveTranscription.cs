@@ -120,6 +120,25 @@ internal static class LiveTranscription
             : AudioResampler.Resample(mono.Samples.Span, 1, mono.SampleRate, sampleRate, pool);
     }
 
+    /// <summary>
+    /// Runs one step of a native live transcription on the current thread and reports the bytes it allocated there
+    /// (<see cref="GC.GetAllocatedBytesForCurrentThread"/>; tests measure the steady-state step with it, #1547).
+    /// </summary>
+    /// <param name="step">The step.</param>
+    /// <param name="allocated">Receives the step's allocated bytes, or <see langword="null"/>.</param>
+    internal static List<SpeechRecognitionUpdate> Step(Func<List<SpeechRecognitionUpdate>> step, Action<long>? allocated)
+    {
+        if (allocated is null)
+        {
+            return step();
+        }
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var updates = step();
+        allocated(GC.GetAllocatedBytesForCurrentThread() - before);
+        return updates;
+    }
+
     private static async IAsyncEnumerable<SpeechRecognitionUpdate> RunAsync(ISpeechRecognizer recognizer, IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -154,9 +173,9 @@ internal static class LiveTranscription
                     continue;
                 }
 
-                // A pooled copy of the pending audio per pass (the state's buffer changes with the next append), returned once the pass is done.
+                // The pass reads the pending audio in place (#1547): nothing appends to or cuts the state's buffer until the pass is done.
                 SpeechRecognitionResult transcription;
-                using (var pending = AudioBuffer.CopyOf(state.PendingSamples, rate))
+                using (var pending = new AudioBuffer(state.PendingMemory, rate))
                 {
                     transcription = await recognizer.TranscribeAsync(pending, PassOptions(options, state), cancellationToken).ConfigureAwait(false);
                 }

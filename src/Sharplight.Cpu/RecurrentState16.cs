@@ -45,7 +45,7 @@ internal static unsafe class RecurrentState16
     {
         for (long i = 0; i < n; i++)
         {
-            row[i] = bf16 ? Simd.BFloatToFloat(Simd.FloatToBFloat(row[i])) : Simd.HalfToFloat(Simd.FloatToHalf(row[i]));
+            row[i] = bf16 ? BFloat16.Round(row[i]) : Simd.HalfToFloat(Simd.FloatToHalf(row[i]));
         }
     }
 }

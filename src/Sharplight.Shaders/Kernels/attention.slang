@@ -70,8 +70,10 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #ifndef CAUSAL
 #define CAUSAL 0
 #endif
-// SEQ_ROWS > 0 (FULL_ATTN only, without SPANS, CROSS_ATTN, WINDOW, CAUSAL or score biases): the batched form, query rows
-// [b·SEQ_ROWS, (b+1)·SEQ_ROWS) see only key rows [b·SEQ_KEYS, (b+1)·SEQ_KEYS) (equal-length sequences of a batch).
+// SEQ_ROWS > 0 (FULL_ATTN only, without SPANS, CROSS_ATTN, WINDOW, CAUSAL or ALiBi): the batched form, query rows
+// [b·SEQ_ROWS, (b+1)·SEQ_ROWS) see only key rows [b·SEQ_KEYS, (b+1)·SEQ_KEYS) (equal-length sequences of a batch). Distances
+// (HAS_POS_BIAS, DIS_BIAS) are within the sequence: query row t at t mod SEQ_ROWS, key row j at j mod SEQ_KEYS; DIS_BIAS needs
+// SEQ_ROWS = SEQ_KEYS (its rows are the batch's query rows).
 #ifndef SEQ_ROWS
 #define SEQ_ROWS 0
 #endif
@@ -79,12 +81,16 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #define SEQ_KEYS 0
 #endif
 // HAS_MASK (FULL_ATTN only): p.mask is an additive f32 score mask, dense [rows, key rows] with MASK_PER_ROW, else one bias
-// per key row shared by every query.
+// per key row shared by every query. MASK_SEQ (with MASK_PER_ROW and SEQ_ROWS): the rows only hold the keys of their own sequence,
+// [rows, SEQ_KEYS] (a per-sequence [B, 1, R, L] mask of a batched encoder, #1569).
 #ifndef HAS_MASK
 #define HAS_MASK 0
 #endif
 #ifndef MASK_PER_ROW
 #define MASK_PER_ROW 0
+#endif
+#ifndef MASK_SEQ
+#define MASK_SEQ 0
 #endif
 // FA_SPLIT (`fa` only): f32 Q/K/V/P are each split into two f16 parts (hi + lo) and every product is formed as
 // hi·hi + hi·lo + lo·hi on the tensor cores, which keeps about 22 significant bits (near-f32 accuracy) for values within
@@ -798,7 +804,10 @@ uint look_back(int* look, uint t)
 uint64_t mask_row(uint T, uint S, uint t)
 {
 #if MASK_PER_ROW
-#if SEQ_ROWS
+#if SEQ_ROWS && MASK_SEQ
+    // Rows of SEQ_KEYS columns; every caller adds the sequence's first key row (keyBase = t / SEQ_ROWS * SEQ_KEYS), which this takes back.
+    return uint64_t(t) * SEQ_KEYS - uint64_t(t / SEQ_ROWS) * SEQ_KEYS;
+#elif SEQ_ROWS
     return uint64_t(t) * (uint64_t(T / SEQ_ROWS) * SEQ_KEYS);
 #elif CROSS_ATTN
     return uint64_t(t) * S;
@@ -904,7 +913,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint L = p.rt[RT_N_PAST] + t + 1;
 #endif
-#if FULL_ATTN
+#if FULL_ATTN && SEQ_ROWS
+    uint qPos = t % SEQ_ROWS;   // batched form: j counts from the sequence's first key row, so does the query's position
+#elif FULL_ATTN
     uint qPos = t;       // self-attention: query row t is key row t
 #else
     uint qPos = L - 1;   // the query sits at the last visible key
@@ -982,7 +993,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         if (valid && j <= qPos && qPos - j < REL_BIAS) s += p.relb[(uint64_t(t) * HQ + h) * REL_BIAS + (qPos - j)];
 #endif
 #if DIS_BIAS
-        if (valid) s += dis_bias(p.dreb, p.disi, h, qPos, j);
+        if (valid) s += dis_bias(p.dreb, p.disi, h, t, keyBase + j);
 #endif
 #if HAS_MASK
         if (valid) s += maskRow[j];
@@ -1108,7 +1119,7 @@ void fa_split(float x, out half hi, out half lo)
 // registers, so rescaling rows is plain arithmetic — then P·V with cooperative matrices, staged through shared memory
 // in FA_DC-wide chunks and accumulated into the registers. Causal: query t sees keys [0, n_past + t]; FULL_ATTN:
 // every key of the launch (bidirectional); WINDOW: only the last WINDOW keys (FULL_ATTN: the symmetric window); HAS_SOFTCAP: capped
-// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases; DIS_BIAS: the disentangled bias (one sequence or SPANS, as `main`).
+// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases (SEQ_ROWS: within the sequence); DIS_BIAS: the disentangled bias (as `main`).
 // Head sizes are zero-padded in shared memory (D to 16, DV to 64), so D % 8 == DV % 8 == 0 suffices.
 // K/V: any KV_FMT (converted to f16 in shared memory). Requires padded D, DV <= 256 and 32-wide subgroups with quad operations.
 using namespace linalg;
@@ -2795,7 +2806,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // Flash attention for bidirectional encoders: FULL_ATTN without WINDOW, CAUSAL, distance biases or softcap (optional HAS_SINKS: one
 // logit per head joining the softmax denominator of direct outputs, not SINK_ROWS;
 // HAS_MASK, SEQ_ROWS, CROSS_ATTN, FA_KSPLIT, FA_SPLIT; SPANS: packed sequences, the block's keys the union of its rows' spans, each
-// row seeing its own; DIS_BIAS with one sequence or SPANS, added where the mask is). A workgroup handles FE_BR = 64 queries of one head with 4 subgroups;
+// row seeing its own; DIS_BIAS with one sequence, SPANS or SEQ_ROWS = SEQ_KEYS, added where the mask is). A workgroup handles FE_BR = 64 queries of one head with 4 subgroups;
 // subgroup sg owns rows sg * 16 .. + 16 for the whole key loop, so its query fragments and output accumulators stay in
 // registers and its scores and probabilities only pass through its own shared slices (subgroup barriers). The workgroup shares
 // the K/V tiles of FE_BC keys, fetched into registers one tile ahead: two workgroup barriers per tile. FA_SPLIT: Q, K, V and P
@@ -2917,8 +2928,8 @@ using namespace linalg;
 #if SPANS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN || CAUSAL || WINDOW || FA_KSPLIT > 1)
 #error "fe takes SPANS in the bidirectional self-attention form without key splits"
 #endif
-#if DIS_BIAS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN)
-#error "fe takes DIS_BIAS in the bidirectional self-attention form (one sequence or SPANS)"
+#if DIS_BIAS && (FE_CAUSAL || CROSS_ATTN || SEQ_ROWS != SEQ_KEYS)
+#error "fe takes DIS_BIAS in the bidirectional self-attention form (one sequence, SPANS or SEQ_ROWS = SEQ_KEYS)"
 #endif
 #if SPANS
 groupshared uint feSpan[2 * (FE_T / 32)];   // per subgroup the first and the end key row of its rows' spans (block key range)
@@ -3321,6 +3332,10 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if !(FE_CAUSAL && MULTI_SEQ)
     uint64_t kvRow = uint64_t(keyBase) * HKV;
 #endif
+#if DIS_BIAS
+    // The sequence's bias rows (batched form: qRow0 = keyBase, SEQ_ROWS = SEQ_KEYS), so the block-relative rows tq and keys j index them.
+    float* feDreb = p.dreb + uint64_t(keyBase) * HQ * (2 * DIS_BIAS);
+#endif
 #if FE_CAUSAL && LOOKAHEAD
     L += uint(p.look[qRow0 + min(qT, t0 + FE_BR) - 1]);   // the block's last row has the largest limit (see LOOKAHEAD)
 #endif
@@ -3552,7 +3567,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             , rowSpan
 #endif
 #if DIS_BIAS
-            , p.dreb, p.disi, h
+            , feDreb, p.disi, h
 #endif
             , tq0, qT);
 #if FE_KVSHARE
@@ -3610,7 +3625,7 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             bool visible = rowValid && j < jStop;
 #endif
 #if DIS_BIAS
-            if (visible) sc += dis_bias(p.dreb, p.disi, h, tq, j);
+            if (visible) sc += dis_bias(feDreb, p.disi, h, tq, j);
 #endif
 #if HAS_MASK
             if (visible) sc += maskRow[j];

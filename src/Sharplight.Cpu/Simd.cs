@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using Sharplight.Tensors;
 
 namespace Sharplight.Cpu;
 
@@ -641,21 +642,6 @@ internal static unsafe partial class Simd
         return Unsafe.As<Half, ushort>(ref h);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static float BFloatToFloat(ushort h) => BitConverter.UInt32BitsToSingle((uint)h << 16);
-
-    public static ushort FloatToBFloat(float f)
-    {
-        uint b = BitConverter.SingleToUInt32Bits(f);
-        if ((b & 0x7FFFFFFF) > 0x7F800000)
-        {
-            return (ushort)((b >> 16) | 0x40);
-        }
-
-        b += 0x7FFF + ((b >> 16) & 1);
-        return (ushort)(b >> 16);
-    }
-
     /// <summary>Converts 16 half values (as widened uint lanes) to float.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector512<float> HalfBitsToSingle(Vector512<uint> h)
@@ -731,7 +717,7 @@ internal static unsafe partial class Simd
 
         for (; i < n; i++)
         {
-            dst[i] = BFloatToFloat(src[i]);
+            dst[i] = BFloat16.ToFloat(src[i]);
         }
     }
 

@@ -1,3 +1,4 @@
+using Sharplight.Tensors;
 using Sharplight.Video;
 
 namespace Sharplight.Vision;
@@ -317,8 +318,8 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
             {
                 for (int c = 0; c < 3; c++)
                 {
-                    float rescaled = Bfloat16(px[i + c] * (1f / 255f));
-                    values[i + c] = Bfloat16((rescaled - Bfloat16(p.ImageMean[c])) / Bfloat16(p.ImageStd[c]));
+                    float rescaled = BFloat16.Round(px[i + c] * (1f / 255f));
+                    values[i + c] = BFloat16.Round((rescaled - BFloat16.Round(p.ImageMean[c])) / BFloat16.Round(p.ImageStd[c]));
                 }
             }
 
@@ -334,14 +335,6 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
         }
 
         return values;
-    }
-
-    // A float rounded to the nearest bfloat16 (ties to even), as a float.
-    private static float Bfloat16(float v)
-    {
-        uint bits = BitConverter.SingleToUInt32Bits(v);
-        bits = (bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u;
-        return BitConverter.UInt32BitsToSingle(bits);
     }
 
     /// <summary>

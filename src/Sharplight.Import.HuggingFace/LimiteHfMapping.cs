@@ -299,7 +299,7 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
         var bytes = new byte[values.LongLength * 2];
         for (long i = 0; i < values.LongLength; i++)
         {
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(checked((int)(i * 2))), Fp8Codec.ToBFloat16(values[i]));
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(checked((int)(i * 2))), BFloat16.FromFloat(values[i]));
         }
 
         return bytes;

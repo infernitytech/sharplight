@@ -1,3 +1,4 @@
+using Sharplight.Models;
 using Sharplight.Tensors;
 
 namespace Sharplight.Graph.Optimization;
@@ -26,13 +27,7 @@ internal sealed class HostTensor(DataType type, long[] dims, byte[] data)
     /// <summary>Element <paramref name="i"/> read as f32 (types the reference backend reads as f32: f32, f16, bf16).</summary>
     public float ReadFloat(long i)
     {
-        if (Type == DataType.F32)
-        {
-            return BitConverter.ToSingle(Data, (int)(i * 4));
-        }
-
-        ushort bits = BitConverter.ToUInt16(Data, (int)(i * 2));
-        return Type == DataType.F16 ? (float)BitConverter.UInt16BitsToHalf(bits) : BitConverter.Int32BitsToSingle(bits << 16);
+        return WeightValues.DecodeAt(Type, Data, i);
     }
 
     /// <summary>Whether <see cref="ReadFloat"/> supports the type.</summary>

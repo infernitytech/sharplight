@@ -94,7 +94,7 @@ internal static class JointSchemaSpanHead
 
     private static Value Pool(GraphBuilder b, Value x, Value spans, string mode) => b.Emit1("SequencePool", [x, spans], Attributes.From(("mode", mode)));
 
-    private static Value Norm(GraphBuilder b, Value x, string name, JointSchemaSpanHeadSettings s) => SpanScoring.LayerNorm(b, x, P + name, s.Eps);
+    private static Value Norm(GraphBuilder b, Value x, string name, JointSchemaSpanHeadSettings s) => b.LayerNormModule(x, P + name, s.Eps);
 
     /// <summary>Multi-head attention with biased projections of <paramref name="x"/> [N, W] over <paramref name="kv"/> [S, W], unmasked.</summary>
     private static Value Attention(GraphBuilder b, Value x, Value kv, string name, JointSchemaSpanHeadSettings s)

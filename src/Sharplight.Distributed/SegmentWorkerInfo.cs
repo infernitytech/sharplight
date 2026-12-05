@@ -28,6 +28,12 @@ public sealed record SegmentWorkerInfo
     /// <summary>Device features enabled on every pipeline device of the worker (<see cref="DeviceFeatures"/> names).</summary>
     public required IReadOnlySet<string> Features { get; init; }
 
+    /// <summary>
+    /// The largest weight in bytes every device of the worker holds in one buffer: the smallest <see cref="SegmentWorkerDevice.LargestWeightBuffer"/>
+    /// (<see cref="long.MaxValue"/>: no limit).
+    /// </summary>
+    public long LargestWeightBuffer => Devices.Select(d => d.LargestWeightBuffer).DefaultIfEmpty(long.MaxValue).Min();
+
     /// <summary>The worker's Sharplight version.</summary>
     public required string Version { get; init; }
 
@@ -37,7 +43,7 @@ public sealed record SegmentWorkerInfo
         w.Int32(Devices.Count);
         foreach (var d in Devices)
         {
-            w.String(d.Provider).String(d.Name).Int32((int)d.Kind).Int64(d.TotalMemory).Int64(d.AvailableMemory).Bool(d.IsFallback);
+            w.String(d.Provider).String(d.Name).Int32((int)d.Kind).Int64(d.TotalMemory).Int64(d.AvailableMemory).Bool(d.IsFallback).Int64(d.LargestWeightBuffer);
         }
 
         w.Strings([.. Features.Order(StringComparer.Ordinal)]);
@@ -55,7 +61,7 @@ public sealed record SegmentWorkerInfo
         var devices = new List<SegmentWorkerDevice>(count);
         for (int i = 0; i < count; i++)
         {
-            devices.Add(new SegmentWorkerDevice(r.String(), r.String(), (DeviceKind)r.Int32(), r.Int64(), r.Int64(), r.Bool()));
+            devices.Add(new SegmentWorkerDevice(r.String(), r.String(), (DeviceKind)r.Int32(), r.Int64(), r.Int64(), r.Bool(), r.Int64()));
         }
 
         return new SegmentWorkerInfo

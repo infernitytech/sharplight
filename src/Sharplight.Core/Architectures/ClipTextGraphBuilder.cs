@@ -53,13 +53,13 @@ internal static class ClipTextGraphBuilder
         {
             using var _ = b.Group($"layers.{layer}");
             string p = $"{prefix}layers.{layer}.";
-            var h = DiffusionBlocks.LayerNorm(b, x, p + "norm1", hp.NormEps);
+            var h = b.LayerNormModule(x, p + "norm1", hp.NormEps);
             var q = b.Reshape(b.Linear(h, p + "attn.q.weight", p + "attn.q.bias"), rows, hp.HeadCount, headDim);
             var k = b.Reshape(b.Linear(h, p + "attn.k.weight", p + "attn.k.bias"), rows, hp.HeadCount, headDim);
             var v = b.Reshape(b.Linear(h, p + "attn.v.weight", p + "attn.v.bias"), rows, hp.HeadCount, headDim);
             var attended = b.Emit1("Attention", [q, k, v, span], Attributes.From(("scale", 1f / MathF.Sqrt(headDim)), ("causal", true)));
             x = b.Add(x, b.Linear(b.Reshape(attended, rows, hp.HiddenSize), p + "attn.o.weight", p + "attn.o.bias"));
-            var up = b.Linear(DiffusionBlocks.LayerNorm(b, x, p + "norm2", hp.NormEps), p + "mlp.up.weight", p + "mlp.up.bias");
+            var up = b.Linear(b.LayerNormModule(x, p + "norm2", hp.NormEps), p + "mlp.up.weight", p + "mlp.up.bias");
             var activated = hp.Activation == "quick_gelu" ? b.Mul(up, b.Sigmoid(b.Scale(up, QuickGeluScale))) : b.Unary("Gelu", up);
             x = b.Add(x, b.Linear(activated, p + "mlp.down.weight", p + "mlp.down.bias"));
             if (layer == conditioningLayer)
@@ -70,12 +70,12 @@ internal static class ClipTextGraphBuilder
 
         if (hidden)
         {
-            b.Output(DiffusionGraphs.Hidden, hp.FinalNorm ? DiffusionBlocks.LayerNorm(b, conditioning!, prefix + "final_norm", hp.NormEps) : conditioning!);
+            b.Output(DiffusionGraphs.Hidden, hp.FinalNorm ? b.LayerNormModule(conditioning!, prefix + "final_norm", hp.NormEps) : conditioning!);
         }
 
         if (pooled)
         {
-            var normed = DiffusionBlocks.LayerNorm(b, x, prefix + "final_norm", hp.NormEps);
+            var normed = b.LayerNormModule(x, prefix + "final_norm", hp.NormEps);
             var end = b.Reshape(b.Emit1("ArgMax", [b.Reshape(b.Emit1("Cast", [tokens], Attributes.From(("type", "f32"))), 1, rows)]), 1);
             var state = b.Gather(normed, end);
             var projected = b.HasWeight(prefix + "projection.weight") ? b.Linear(state, prefix + "projection.weight") : state;

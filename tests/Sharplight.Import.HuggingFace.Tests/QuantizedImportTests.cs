@@ -144,7 +144,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
     private static float Round(float value, string dtype) => dtype switch
     {
         "F16" => (float)(Half)value,
-        "BF16" => BitConverter.Int32BitsToSingle(Fp8Codec.ToBFloat16(value) << 16),
+        "BF16" => BFloat16.Round(value),
         _ => value,
     };
 

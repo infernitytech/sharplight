@@ -147,7 +147,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
             };
             if (samples.Length / hop <= encoder.MaxFrames)
             {
-                var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
+                using var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
                 int content = Math.Max(Math.Min(features.Frames, samples.Length / hop), 1);
                 var segment = await Task.Run(() => RecognizeWindow(encoder, features, 0, new FrameWindow(0, content, int.MaxValue, int.MaxValue), state, options, cancellationToken),
                     cancellationToken).ConfigureAwait(false);
@@ -169,7 +169,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
                 int end = (int)Math.Min(samples.Length, ((long)window.Start + window.Frames + 4) * hop);
                 var segment = await Task.Run(() =>
                 {
-                    var features = _features.Extract(samples.Span[first..end]);
+                    using var features = _features.Extract(samples.Span[first..end]);
                     return RecognizeWindow(encoder, features, window.Start, window, state, options, cancellationToken);
                 }, cancellationToken).ConfigureAwait(false);
                 if (segment is not null)

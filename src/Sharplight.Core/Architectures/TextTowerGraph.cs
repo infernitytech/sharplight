@@ -43,7 +43,7 @@ internal static class TextTowerGraph
         x = TowerBlocks.Layers(b, x, t, length, causal);
         using (b.Group(p + "output"))
         {
-            x = TowerBlocks.LayerNorm(b, x, p + "final_norm", t.Eps);
+            x = b.LayerNormModule(x, p + "final_norm", t.Eps);
             var pooled = b.Gather(x, poolIndex, "pooled_row");
             if (b.HasWeight(p + "projection.weight"))
             {

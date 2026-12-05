@@ -308,11 +308,11 @@ internal sealed class UNetGraphBuilder
         for (int block = 0; block < depth; block++)
         {
             string p = $"{prefix}.blocks.{block}";
-            var selfInput = DiffusionBlocks.LayerNorm(_b, rows, p + ".norm1", LayerNormEps);
+            var selfInput = _b.LayerNormModule(rows, p + ".norm1", LayerNormEps);
             rows = _b.Add(rows, DiffusionBlocks.Attention(_b, selfInput, selfInput, p + ".self", heads, pixels, pixels));
-            var crossInput = DiffusionBlocks.LayerNorm(_b, rows, p + ".norm2", LayerNormEps);
+            var crossInput = _b.LayerNormModule(rows, p + ".norm2", LayerNormEps);
             rows = _b.Add(rows, DiffusionBlocks.Attention(_b, crossInput, _context, p + ".cross", heads, pixels, _contextRows));
-            rows = _b.Add(rows, FeedForward(DiffusionBlocks.LayerNorm(_b, rows, p + ".norm3", LayerNormEps), p + ".ff"));
+            rows = _b.Add(rows, FeedForward(_b.LayerNormModule(rows, p + ".norm3", LayerNormEps), p + ".ff"));
         }
 
         rows = _b.Linear(rows, prefix + ".proj_out.weight", prefix + ".proj_out.bias");

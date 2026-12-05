@@ -60,7 +60,7 @@ internal static class AceStepGraph
         var referencePositions = b.Input(AudioGenerationGraphs.ReferencePositionsInput, InputRole.Positions, DataType.I32, new Shape(p.ReferenceFrames, 1));
         var rope = Rope(p.HeadDim, p.RopeBase);
 
-        var lyricStates = Linear(b, lyric, "cond.lyric_encoder.embed_tokens");
+        var lyricStates = b.LinearModule(lyric, "cond.lyric_encoder.embed_tokens");
         for (int il = 0; il < p.LyricLayers; il++)
         {
             using var _ = b.Group($"cond.lyric_encoder.layers.{il}");
@@ -70,7 +70,7 @@ internal static class AceStepGraph
 
         lyricStates = b.RmsNorm(lyricStates, b.Weight("cond.lyric_encoder.norm.weight"), p.Eps);
 
-        var timbre = Linear(b, reference, "cond.timbre_encoder.embed_tokens");
+        var timbre = b.LinearModule(reference, "cond.timbre_encoder.embed_tokens");
         for (int il = 0; il < p.TimbreLayers; il++)
         {
             using var _ = b.Group($"cond.timbre_encoder.layers.{il}");
@@ -82,7 +82,7 @@ internal static class AceStepGraph
 
         var projectedText = b.MatMul(text, b.Weight("cond.text_projector.weight"));
         var packed = b.Concat(0, lyricStates, timbre, projectedText);
-        b.Output(AudioGenerationGraphs.ConditionOutput, Linear(b, packed, "dit.condition_embedder"));
+        b.Output(AudioGenerationGraphs.ConditionOutput, b.LinearModule(packed, "dit.condition_embedder"));
         return b.Build();
     }
 
@@ -155,8 +155,6 @@ internal static class AceStepGraph
         => window > 0
             ? Attributes.From(("scale", 1f / MathF.Sqrt(headDim)), ("causal", causal), ("window", window))
             : Attributes.From(("scale", 1f / MathF.Sqrt(headDim)), ("causal", causal));
-
-    private static Value Linear(GraphBuilder b, Value x, string name) => b.Linear(x, name + ".weight", name + ".bias");
 
     // A Qwen3 layer: pre-norm self-attention with per-head query and key norms, then a SwiGLU feed-forward layer.
     private static Value Layer(GraphBuilder b, Value x, string n, Value positions, int heads, int kvHeads, int headDim, float eps, Attributes rope, Attributes attention,

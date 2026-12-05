@@ -33,7 +33,6 @@ internal static class AudioVaeV2Graph
     /// <summary>The audio output of the decoder graph.</summary>
     public const string AudioOutput = "audio";
 
-    private const float SnakeEpsilon = 1e-9f;
     private const int Kernel = 7;
 
     /// <summary>Builds the decoder graph: <paramref name="frames"/> latent frames [frames, latent] to audio [frames · decoder hop, 1].</summary>
@@ -64,7 +63,7 @@ internal static class AudioVaeV2Graph
             string n = $"{W}model.{layer}.block.";
             long stride = p.DecoderRates[i];
             long output = channels / 2;
-            x = Snake(b, x, n + "0.alpha");
+            x = SnakeActivation.Apply(b, x, n + "0.alpha");
             x = emit.ConvTranspose(x, n + "1", channels, rows, stride);
             rows *= stride;
             channels = output;
@@ -72,7 +71,7 @@ internal static class AudioVaeV2Graph
         }
 
         int last = 2 + p.DecoderRates.Length;
-        x = Snake(b, x, $"{W}model.{last}.alpha");
+        x = SnakeActivation.Apply(b, x, $"{W}model.{last}.alpha");
         x = emit.Conv(x, $"{W}model.{last + 1}", channels, rows, Kernel, 1, 1, 1);
         b.Output(AudioOutput, b.Unary("Tanh", x));
         return b.Build();
@@ -98,7 +97,7 @@ internal static class AudioVaeV2Graph
             string n = $"{W}block.{i + 1}.block.";
             long stride = p.EncoderRates[i];
             x = ResidualUnits(b, emit, x, n, 0, channels, rows);
-            x = Snake(b, x, n + "3.alpha");
+            x = SnakeActivation.Apply(b, x, n + "3.alpha");
             x = emit.Conv(x, n + "4", channels, rows, (int)(2 * stride), stride, 1, 1);
             rows /= stride;
             channels *= 2;
@@ -115,15 +114,13 @@ internal static class AudioVaeV2Graph
         for (int u = 0; u < dilations.Length; u++)
         {
             string r = $"{prefix}{first + u}.block.";
-            var y = emit.Conv(Snake(b, x, r + "0.alpha"), r + "1", channels, rows, Kernel, 1, dilations[u], channels);
-            y = emit.Conv(Snake(b, y, r + "2.alpha"), r + "3", channels, rows, 1, 1, 1, 1);
+            var y = emit.Conv(SnakeActivation.Apply(b, x, r + "0.alpha"), r + "1", channels, rows, Kernel, 1, dilations[u], channels);
+            y = emit.Conv(SnakeActivation.Apply(b, y, r + "2.alpha"), r + "3", channels, rows, 1, 1, 1, 1);
             x = b.Add(x, y);
         }
 
         return x;
     }
-
-    private static Value Snake(GraphBuilder b, Value x, string alpha) => SnakeActivation.Apply(b, x, b.Weight(alpha), SnakeEpsilon);
 
     /// <summary>Emits the causal convolutions with their caches.</summary>
     private sealed class Emitter

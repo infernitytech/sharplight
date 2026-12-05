@@ -62,7 +62,6 @@ internal static class Qwen25OmniToken2WavGraphs
     private const string Dit = "dit.";
     private const string Big = "bigvgan.";
     private const int FilterTaps = 12;
-    private const float SnakeEpsilon = 1e-9f;
 
     /// <summary>The span input of the attention variant that looks <paramref name="back"/> blocks back and <paramref name="ahead"/> blocks ahead [R, 2].</summary>
     /// <param name="back">Blocks seen before the row's block.</param>
@@ -108,7 +107,7 @@ internal static class Qwen25OmniToken2WavGraphs
             frequencies[i] = MathF.Exp(i * -step);
         }
 
-        var angles = b.Mul(b.Scale(time, 1000f), b.Constant("t2w.time_frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies)));
+        var angles = b.Mul(b.Scale(time, 1000f), b.Constant("t2w.time_frequencies", new Shape(1, half), frequencies));
         var t = b.Concat(1, b.Unary("Sin", angles), b.Unary("Cos", angles));
         t = b.Linear(b.Silu(b.Linear(t, Dit + "time_embed.time_mlp.0.weight", Dit + "time_embed.time_mlp.0.bias")), Dit + "time_embed.time_mlp.2.weight", Dit + "time_embed.time_mlp.2.bias");
         var activated = b.Silu(t);
@@ -127,7 +126,7 @@ internal static class Qwen25OmniToken2WavGraphs
             inverse[i] = (float)(1.0 / Math.Pow(p.RopeTheta, (2.0 * i) / p.HeadDim));
         }
 
-        var rotary = b.Mul(b.Emit1("Cast", [positions], Attributes.From(("type", "f32"))), b.Constant("t2w.rope_frequencies", DataType.F32, new Shape(1, pairs), KokoroBlocks.Bytes(inverse)));
+        var rotary = b.Mul(b.Emit1("Cast", [positions], Attributes.From(("type", "f32"))), b.Constant("t2w.rope_frequencies", new Shape(1, pairs), inverse));
         var cos = b.Reshape(b.Unary("Cos", rotary), 0, pairs, 1);
         var sin = b.Reshape(b.Unary("Sin", rotary), 0, pairs, 1);
         for (int i = 0; i < p.Layers; i++)
@@ -305,7 +304,7 @@ internal static class Qwen25OmniToken2WavGraphs
         long crop = (pad * 2) + ((FilterTaps - 2) / 2);
         var padded = Replicate(b, x, last, pad, pad);
         var h = b.Emit1("ConvTranspose1d", [padded, up], Attributes.From(("stride", 2L), ("crop_left", crop), ("crop_right", crop), ("groups", (long)channels)));
-        h = Snake(b, h, act);
+        h = SnakeActivation.ApplyBeta(b, h, act);
 
         // DownSample1d: 5 replicated rows before, 6 after, a depthwise convolution with stride 2.
         var down = b.Constant($"t2w.downsample_filter.{channels}", DataType.F32, new Shape(channels, 1, FilterTaps), Filter(channels, 1f));
@@ -322,14 +321,6 @@ internal static class Qwen25OmniToken2WavGraphs
         return b.Concat(0, [.. Enumerable.Repeat(first, before), x, .. Enumerable.Repeat(last, after)]);
     }
 
-    // SnakeBeta: x + sin²(x · e^alpha) / (e^beta + 1e-9).
-    private static Value Snake(GraphBuilder b, Value x, string name)
-    {
-        var alpha = b.Unary("Exp", b.Weight(name + ".alpha"));
-        var inverse = b.Unary("Recip", b.Scale(b.Unary("Exp", b.Weight(name + ".beta")), 1f, SnakeEpsilon));
-        return b.Add(x, b.Mul(inverse, b.Unary("Square", b.Unary("Sin", b.Mul(x, alpha)))));
-    }
-
     // The ×2 Kaiser filter for every channel [C, 1, 12], times a gain.
     private static byte[] Filter(int channels, float gain)
     {
@@ -343,14 +334,10 @@ internal static class Qwen25OmniToken2WavGraphs
             }
         }
 
-        return KokoroBlocks.Bytes(values);
+        return WeightValues.ToBytes(values);
     }
 
     // A convolution with "same" zero padding (dilation · (kernel − 1) / 2 on each side).
     private static Value Conv(GraphBuilder b, Value x, string n, int kernel, int dilation, bool bias)
-    {
-        long pad = (long)dilation * (kernel - 1) / 2;
-        Value[] inputs = bias ? [x, b.Weight(n + ".weight"), b.Weight(n + ".bias")] : [x, b.Weight(n + ".weight")];
-        return b.Emit1("Conv1d", inputs, Attributes.From(("dilation", (long)dilation), ("pad_left", pad), ("pad_right", pad)));
-    }
+        => b.Conv1dModule(x, n, (long)dilation * (kernel - 1) / 2, dilation: dilation, bias: bias);
 }

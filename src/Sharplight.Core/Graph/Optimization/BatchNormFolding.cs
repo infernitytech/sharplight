@@ -6,9 +6,11 @@ namespace Sharplight.Graph.Optimization;
 /// <summary>
 /// Folds inference-time batch normalization (and any other per-channel affine map) into the convolution or linear product before it:
 /// <list type="bullet">
-/// <item><c>Conv(x, W, b) · s</c> becomes <c>Conv(x, W·s, b·s)</c> (also <c>DeformConv</c>) and <c>Conv(x, W, b) + t</c> becomes <c>Conv(x, W, b + t)</c>, with s and t
-/// constant or weight vectors along the output channels ([O, 1, 1], [1, O, 1, 1] or one element); also through a reshape that keeps the batch
-/// and channel axes (1-D convolutions run as 2-D ones);</item>
+/// <item><c>Conv(x, W, b) · s</c> becomes <c>Conv(x, W·s, b·s)</c> (also <c>DeformConv</c>, <c>ConvTranspose</c> with W [C, O/groups, kh, kw]
+/// scaled along its second axis, and the time-major <c>Conv1d</c> [T, O] / <c>SequenceConv2d</c> [T, O, W]) and <c>Conv(x, W, b) + t</c> becomes
+/// <c>Conv(x, W, b + t)</c>, with s and t constant or weight vectors along the output channels ([O, 1, 1], [1, O, 1, 1], [O] or one element);
+/// also through a reshape that keeps the batch and channel axes (1-D convolutions run as 2-D ones) and for a weight read through a
+/// <c>Permute</c> (the folded weight is stored permuted);</item>
 /// <item><c>MatMul(x, W) · s</c> becomes <c>MatMul(x, W·s)</c> with s along the output features (the last axis);</item>
 /// <item><c>(z + c) · s</c> becomes <c>z · s + c · s</c> and <c>(z + c₁) + c₂</c> becomes <c>z + (c₁ + c₂)</c> for channel vectors c, when z is
 /// such a product, so a linear layer's bias does not stop a following normalization from folding.</item>
@@ -87,64 +89,65 @@ internal sealed class BatchNormFolding : IGraphPass
 
         var (op, attributes) = rewriter.OpOf(linear);
         var inputs = rewriter.InputsOf(linear);
-        switch (op.Name)
+        if (op.Name == "Add" && reshape is null)
         {
-            case "Conv" or "DeformConv":
-                return FoldIntoProduct(n, y, operand, multiply, linear, op, attributes, inputs, channelAxis: 1, reshape, rewriter, absorbed);
-            case "MatMul" when multiply && reshape is null:
-                return FoldIntoProduct(n, y, operand, multiply, linear, op, attributes, inputs, channelAxis: y.Rank - 1, null, rewriter, absorbed);
-            case "Add" when reshape is null:
-                return Reassociate(n, y, operand, multiply, linear, inputs, uses, rewriter, absorbed);
-            default:
-                return false;
+            return Reassociate(n, y, operand, multiply, linear, inputs, uses, rewriter, absorbed);
         }
+
+        if (ProductOf(op.Name, y.Rank) is not { } product || (reshape is not null && op.Name is not ("Conv" or "DeformConv")) || (product.BiasIndex < 0 && !multiply))
+        {
+            return false;
+        }
+
+        return FoldIntoProduct(n, y, operand, multiply, linear, op, attributes, inputs, product, reshape, rewriter, absorbed);
     }
 
-    private static bool FoldIntoProduct(Node n, Value y, Value operand, bool multiply, Node linear, OpSchema op, Attributes attributes,
-        System.Collections.Immutable.ImmutableArray<Value> inputs, int channelAxis, Node? reshape, GraphRewriter rewriter, HashSet<Node> absorbed)
+    /// <summary>
+    /// The output-channel layout of a product <paramref name="op"/> with a rank-<paramref name="rank"/> output, or <see langword="null"/> when it
+    /// is no product this pass folds into: <c>Conv</c> / <c>DeformConv</c> / <c>ConvTranspose</c> over [N, O, ...], the time-major <c>Conv1d</c>
+    /// [T, O] and <c>SequenceConv2d</c> [T, O, W], <c>MatMul</c> [..., O].
+    /// </summary>
+    private static FoldedProduct? ProductOf(string op, int rank) => op switch
     {
-        var w = inputs[1];
-        long channels = w.Rank > 0 && !w.Shape[0].IsSymbolic ? w.Shape[0].Fixed : -1;
-        if (channels <= 0 || ChannelVector.Of(operand, channelAxis, y.Rank, channels) is not { } vector || ProductWeight(w) is not { } weight)
+        "Conv" or "Conv1d" or "SequenceConv2d" => new FoldedProduct(1, 2, Transposed: false),
+        "DeformConv" => new FoldedProduct(1, 3, Transposed: false),
+        "ConvTranspose" => new FoldedProduct(1, 2, Transposed: true),
+        "MatMul" => new FoldedProduct(rank - 1, -1, Transposed: false),
+        _ => null,
+    };
+
+    private static bool FoldIntoProduct(Node n, Value y, Value operand, bool multiply, Node linear, OpSchema op, Attributes attributes,
+        System.Collections.Immutable.ImmutableArray<Value> inputs, FoldedProduct product, Node? reshape, GraphRewriter rewriter, HashSet<Node> absorbed)
+    {
+        long channels = y.Shape[product.Axis].IsSymbolic ? -1 : y.Shape[product.Axis].Fixed;
+        if (channels <= 0 || ChannelVector.Of(operand, product.Axis, y.Rank, channels) is not { } vector
+            || ProductWeight(inputs[1], rewriter) is not { } weight || ChannelOf(weight.Shape, channels, product.Transposed) is not { } channelOf)
         {
             return false;
         }
 
-        // Conv: x, w[, b]; DeformConv: x, w, offset, b[, mask].
-        int biasIndex = op.Name == "DeformConv" ? 3 : 2;
         ChannelVector? bias = null;
-        if (inputs.Length > biasIndex && (bias = ChannelVector.Of(inputs[biasIndex], 0, 1, channels)) is null)
+        if (product.BiasIndex >= 0 && inputs.Length > product.BiasIndex && (bias = ChannelVector.Of(inputs[product.BiasIndex], 0, 1, channels)) is null)
         {
             return false;
         }
 
-        if (!multiply && op.Name == "MatMul")
-        {
-            return false;
-        }
-
-        Value newWeight = w;
+        List<Value> operands = [.. inputs];
         if (multiply)
         {
-            long perChannel = w.Shape.Elements() / channels;
-            newWeight = ChannelVector.Create(rewriter, $"{ChannelVector.Key(w)}*{ChannelVector.Key(operand)}", w.Shape, w.Weight, () =>
+            operands[1] = ChannelVector.Create(rewriter, $"{weight.Key}*{ChannelVector.Key(operand)}", weight.Shape, weight.Owner, () =>
             {
-                var values = weight();
+                var values = weight.Read();
                 var scale = vector.Read();
-                for (long o = 0; o < channels; o++)
+                for (long i = 0; i < values.Length; i++)
                 {
-                    for (long i = 0; i < perChannel; i++)
-                    {
-                        values[(o * perChannel) + i] *= scale[o];
-                    }
+                    values[i] *= scale[channelOf(i)];
                 }
 
                 return values;
             });
         }
 
-        List<Value> operands = [.. inputs];
-        operands[1] = newWeight;
         if (bias is not null || !multiply)
         {
             string name = bias is null ? $"bias&{ChannelVector.Key(operand)}" : $"{ChannelVector.Key(bias.Value)}{(multiply ? "*" : "&")}{ChannelVector.Key(operand)}";
@@ -160,9 +163,9 @@ internal sealed class BatchNormFolding : IGraphPass
 
                 return values;
             });
-            if (operands.Count > biasIndex)
+            if (operands.Count > product.BiasIndex)
             {
-                operands[biasIndex] = newBias;
+                operands[product.BiasIndex] = newBias;
             }
             else
             {
@@ -194,8 +197,44 @@ internal sealed class BatchNormFolding : IGraphPass
     }
 
     /// <summary>
-    /// <c>(z + c) · s → z · s + c · s</c> and <c>(z + c₁) + c₂ → z + (c₁ + c₂)</c>, when z is computed by a <c>Conv</c> or <c>MatMul</c> and c, s
-    /// are channel vectors along the same axis.
+    /// The output channel of each element of a product weight of <paramref name="shape"/>: the first axis ([O, ...]), or for a transposed
+    /// convolution ([C, O/groups, ...]) the second axis within the group of the input channel; <see langword="null"/> when the shape does not
+    /// hold <paramref name="channels"/> output channels.
+    /// </summary>
+    private static Func<long, long>? ChannelOf(Shape shape, long channels, bool transposed)
+    {
+        if (!GraphFacts.IsFullyStatic(shape) || shape.Rank < (transposed ? 2 : 1))
+        {
+            return null;
+        }
+
+        long elements = shape.Elements();
+        if (!transposed)
+        {
+            if (shape[0].Fixed != channels)
+            {
+                return null;
+            }
+
+            long perChannel = elements / channels;
+            return i => i / perChannel;
+        }
+
+        long inputs = shape[0].Fixed;
+        long perGroup = shape[1].Fixed;
+        if (perGroup <= 0 || channels % perGroup != 0 || inputs % (channels / perGroup) != 0)
+        {
+            return null;
+        }
+
+        long inputsPerGroup = inputs / (channels / perGroup);
+        long kernel = elements / (inputs * perGroup);
+        return i => ((i / (perGroup * kernel)) / inputsPerGroup * perGroup) + (i / kernel % perGroup);
+    }
+
+    /// <summary>
+    /// <c>(z + c) · s → z · s + c · s</c> and <c>(z + c₁) + c₂ → z + (c₁ + c₂)</c>, when z is computed by a product (<see cref="ProductOf"/>) and
+    /// c, s are channel vectors along its channel axis.
     /// </summary>
     private static bool Reassociate(Node n, Value y, Value operand, bool multiply, Node add, System.Collections.Immutable.ImmutableArray<Value> addInputs,
         ValueUses uses, GraphRewriter rewriter, HashSet<Node> absorbed)
@@ -204,13 +243,13 @@ internal sealed class BatchNormFolding : IGraphPass
         {
             var z = addInputs[side];
             var c = addInputs[1 - side];
-            if (!z.Shape.Equals(y.Shape) || rewriter.ProducerOf(z) is not { } zp || rewriter.OpOf(zp).Op.Name is not ("Conv" or "MatMul") || absorbed.Contains(zp)
-                || ProductWeight(rewriter.InputsOf(zp)[1]) is null)
+            if (!z.Shape.Equals(y.Shape) || rewriter.ProducerOf(z) is not { } zp || ProductOf(rewriter.OpOf(zp).Op.Name, y.Rank) is not { } product
+                || absorbed.Contains(zp) || ProductWeight(rewriter.InputsOf(zp)[1], rewriter) is null)
             {
                 continue;
             }
 
-            int axis = rewriter.OpOf(zp).Op.Name == "Conv" ? 1 : y.Rank - 1;
+            int axis = product.Axis;
             long channels = y.Shape[axis].IsSymbolic ? -1 : y.Shape[axis].Fixed;
             if (channels <= 0 || ChannelVector.Of(c, axis, y.Rank, channels) is not { } first || ChannelVector.Of(operand, axis, y.Rank, channels) is not { } second)
             {
@@ -249,8 +288,31 @@ internal sealed class BatchNormFolding : IGraphPass
         return false;
     }
 
-    /// <summary>Reads the product weight's values (a float weight or constant), or <see langword="null"/> when it cannot be folded.</summary>
-    private static Func<float[]>? ProductWeight(Value w)
+    /// <summary>
+    /// The product weight <paramref name="w"/> as the folded weight's source (a float weight or constant, or a <c>Permute</c> of a float weight,
+    /// read permuted), or <see langword="null"/> when it cannot be folded.
+    /// </summary>
+    private static FoldedProductWeight? ProductWeight(Value w, GraphRewriter rewriter)
+    {
+        if (Floats(w) is { } read)
+        {
+            return new FoldedProductWeight(w.Shape, ChannelVector.Key(w), w.Kind == ValueKind.Weight ? w.Weight : null, read);
+        }
+
+        if (rewriter.ProducerOf(w) is not { } producer || rewriter.OpOf(producer) is not { Op.Name: "Permute" } permute
+            || rewriter.InputsOf(producer)[0] is not { Kind: ValueKind.Weight } source || Floats(source) is not { } readSource
+            || !GraphFacts.IsFullyStatic(source.Shape))
+        {
+            return null;
+        }
+
+        var perm = permute.Attributes.Get<int[]>("perm");
+        var from = source.Shape;
+        return new FoldedProductWeight(w.Shape, $"{ChannelVector.Key(source)}^{string.Join('.', perm)}", source.Weight, () => Permute(readSource(), from, perm));
+    }
+
+    /// <summary>Reads a float weight's or constant's values, or <see langword="null"/> for any other value (quantized weights included).</summary>
+    private static Func<float[]>? Floats(Value w)
     {
         if (w.Kind == ValueKind.Weight && w.Weight is { InputOrder: null, Codebook: null } info && WeightValues.IsFloat(info.Type))
         {
@@ -272,5 +334,44 @@ internal sealed class BatchNormFolding : IGraphPass
         }
 
         return null;
+    }
+
+    /// <summary>The row-major <paramref name="values"/> of <paramref name="shape"/> with their axes in the order <paramref name="perm"/>.</summary>
+    private static float[] Permute(float[] values, Shape shape, int[] perm)
+    {
+        int rank = shape.Rank;
+        var dims = new long[rank];
+        var strides = new long[rank];
+        long stride = 1;
+        for (int a = rank - 1; a >= 0; a--)
+        {
+            dims[a] = shape[a].Fixed;
+            strides[a] = stride;
+            stride *= dims[a];
+        }
+
+        var result = new float[values.Length];
+        var index = new long[rank];
+        for (long o = 0; o < result.Length; o++)
+        {
+            long from = 0;
+            for (int a = 0; a < rank; a++)
+            {
+                from += index[a] * strides[perm[a]];
+            }
+
+            result[o] = values[from];
+            for (int a = rank - 1; a >= 0; a--)
+            {
+                if (++index[a] < dims[perm[a]])
+                {
+                    break;
+                }
+
+                index[a] = 0;
+            }
+        }
+
+        return result;
     }
 }

@@ -75,12 +75,6 @@ internal static class HfVptqWeights
             return (float)(Half)value;
         }
 
-        if (float.IsNaN(value))
-        {
-            return value;
-        }
-
-        uint bits = BitConverter.SingleToUInt32Bits(value);
-        return BitConverter.UInt32BitsToSingle(((bits + 0x7FFFu + ((bits >> 16) & 1)) >> 16) << 16);
+        return BFloat16.Round(value);
     }
 }
