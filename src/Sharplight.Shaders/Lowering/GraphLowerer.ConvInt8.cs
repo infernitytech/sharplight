@@ -17,6 +17,9 @@ internal sealed partial class GraphLowerer
     /// <summary>Values of <see cref="_int8ConvInputs"/> that nothing else reads (their producer may skip the f32 store).</summary>
     private readonly HashSet<Value> _int8ConvInputsOnly = [];
 
+    /// <summary>All reads of each value of <see cref="_int8ConvInputs"/> (<see cref="PlanInt8ConvInputs"/>).</summary>
+    private readonly Dictionary<Value, int> _int8ConvInputReads = [];
+
     /// <summary>The int8 channels-last form [N][H][W][CP] of a value read by int8 convolutions, written by its producer or a reader's stage.</summary>
     private readonly Dictionary<Value, TensorRef> _int8Staged = [];
 
@@ -65,8 +68,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Counts the int8 convolution readers of each value (<see cref="_int8ConvInputs"/>), so that the value's int8 channels-last form is
-    /// written once: by its producer where that is an int8 convolution with whole 16-channel items (<see cref="Int8OutputFor"/>), else
-    /// staged by its first reader for the others.
+    /// written once: by its producer where that is an int8 convolution with whole 16-channel items (<see cref="Int8OutputFor"/>) or a
+    /// fused elementwise group (<see cref="TryLowerElementwiseInt8"/>, #1722), else staged by its first reader for the others.
     /// </summary>
     private void PlanInt8ConvInputs(List<LoweringUnit> units)
     {
@@ -91,6 +94,7 @@ internal sealed partial class GraphLowerer
 
         foreach (var (value, readers) in _int8ConvInputs)
         {
+            _int8ConvInputReads[value] = reads[value];
             if (reads[value] == readers.Count && !_segmentOutputs.Contains(value))
             {
                 _int8ConvInputsOnly.Add(value);
@@ -288,7 +292,8 @@ internal sealed partial class GraphLowerer
         var src = new StringBuilder();
         src.Append(NativeMmqEpilogueHelpers);
         src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((_, i) => $"const float* e{i}; "))}");
-        src.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))})");
+        string codesParam = fused.Codes is null ? "" : ", float& codes";
+        src.AppendLine(CultureInfo.InvariantCulture, $"static __device__ __forceinline__ float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))}{codesParam})");
         src.AppendLine("{");
         foreach (var node in fused.Group)
         {
@@ -297,9 +302,22 @@ internal sealed partial class GraphLowerer
             name[node.Output] = local;
         }
 
+        if (fused.Codes is { } codes)
+        {
+            src.AppendLine(CultureInfo.InvariantCulture, $"    codes = {name[codes]};");
+        }
+
         src.AppendLine(CultureInfo.InvariantCulture, $"    return {name[fused.Output]};");
         src.AppendLine("}");
-        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))})");
+        if (fused.Codes is null)
+        {
+            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))})");
+        }
+        else
+        {
+            src.AppendLine("#define CI8_EPI_CODES 1");
+            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r, c) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))}, c)");
+        }
         return (src.ToString(), [.. args]);
     }
 
@@ -309,6 +327,68 @@ internal sealed partial class GraphLowerer
     /// which the fusion prevents: <see cref="ConvInt8EpilogueFits"/>).
     /// </summary>
     private bool LowerConvInt8(Node n, ConvEpilogue? fused)
+        => fused?.Codes is not null ? LowerConvInt8WithCodes(n, fused) : LowerConvInt8Launch(n, fused);
+
+    /// <summary>
+    /// Lowers int8 convolution <paramref name="n"/> with a group that also materializes codes for int8 convolutions (<see cref="ConvEpilogue.Codes"/>,
+    /// #1722): for the batches whose configuration does not split K (<see cref="ChooseConvInt8"/>) one launch with the group in its store,
+    /// for the others the convolution alone and the group as its own launch (<see cref="LowerElementwise"/> with the codes), which writes the
+    /// same int8 tensor. A split's last block runs the store for its whole tile after the other slices arrive, so the group's residual reads
+    /// and f32 store lengthen the convolution's tail by more than the separate launch costs (ResNet-18 QDQ batch 1, RTX 4090: 128→128 3x3
+    /// 9.2 → 14.1 µs with the group, 3.1 µs on its own).
+    /// </summary>
+    private bool LowerConvInt8WithCodes(Node n, ConvEpilogue fused)
+    {
+        var w = n.Inputs[1];
+        var output = n.Output;
+        long o = w.Shape[0].Fixed, c = w.Shape[1].Fixed;
+        long kp = (w.Shape[2].Fixed * w.Shape[3].Fixed * ConvInt8Channels(c).Channels + ConvInt8StepK - 1) / ConvInt8StepK * ConvInt8StepK;
+        long hwo = output.Shape[2].Fixed * output.Shape[3].Fixed;
+        string? symbol = output.Shape[0].IsSymbolic ? output.Shape[0].Symbol : null;
+        long first = symbol is null ? output.Shape[0].Fixed : 1;
+        long last = symbol is null ? first : Bound(Dim.Sym(symbol));
+        bool Folds(long batch) => ChooseConvInt8(batch * hwo, o, kp / ConvInt8StepK).Split == 1;
+        bool any = false, all = true;
+        for (long b = first; b <= last; b++)
+        {
+            bool folds = Folds(b);
+            any |= folds;
+            all &= folds;
+        }
+
+        if (all)
+        {
+            return LowerConvInt8Launch(n, fused);
+        }
+
+        var outer = _launchCondition;
+        long fixedBatch = first;
+        Func<Bindings, bool> folded = b => Folds(symbol is null ? fixedBatch : b[symbol]);
+        try
+        {
+            if (any)
+            {
+                _launchCondition = b => (outer?.Invoke(b) ?? true) && folded(b);
+                if (!LowerConvInt8Launch(n, fused))
+                {
+                    return false;
+                }
+
+                _launchCondition = b => (outer?.Invoke(b) ?? true) && !folded(b);
+            }
+
+            LowerConvInt8Launch(n, null);
+            LowerElementwise(fused.Group, [fused.Output], int8Codes: fused.Codes);
+            return true;
+        }
+        finally
+        {
+            _launchCondition = outer;
+        }
+    }
+
+    /// <summary>One launch of <see cref="LowerConvInt8"/>: the convolution with <paramref name="fused"/> in its store, or alone.</summary>
+    private bool LowerConvInt8Launch(Node n, ConvEpilogue? fused)
     {
         var epilogue = fused is null ? null : ConvInt8EpilogueSource(n, fused);
         if (fused is not null && epilogue is null)
@@ -331,7 +411,11 @@ internal sealed partial class GraphLowerer
         var outputValue = fused?.Output ?? n.Output;
         var y = Produce(outputValue);
         long ho = y.Shape[2], wo = y.Shape[3], hwo = ho * wo;
-        var int8Out = Int8OutputFor(outputValue, y, o);
+        // A group's codes (#1722): only their int8 channels-last form, beside y.
+        var int8Out = fused?.Codes is { } codesValue
+            ? Int8OutputFor(codesValue, y, o) is { } co ? co with { Only = false }
+                : throw new InvalidOperationException($"conv {n.Output.Name}: the int8 form of {codesValue.Name} cannot be stored by the convolution.")
+            : Int8OutputFor(outputValue, y, o);
         long bound = y.Symbol is null ? y.Shape[0] : Bound(Dim.Sym(y.Symbol));
         Func<long, ConvInt8Config> choose = batch => ChooseConvInt8(batch * hwo, o, steps);
 
@@ -378,7 +462,7 @@ internal sealed partial class GraphLowerer
         var epilogueArgs = epilogue?.Args ?? [];
         Node[] nodes = fused is null ? [n] : [n, .. fused.Group];
         string label = $"conv {n.Output.Name} [{c}→{o} {kh}x{kw} s{st[0]} g1]{(fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]")} int8"
-                       + (int8Out is { Only: true } ? " int8 out only" : int8Out is not null ? " +int8 out" : "");
+                       + (int8Out is { Only: true } ? " int8 out only" : fused?.Codes is not null ? " +int8 codes out" : int8Out is not null ? " +int8 out" : "");
         var writes = new List<TensorRef>();
         if (int8Out is not { Only: true })
         {
@@ -400,6 +484,21 @@ internal sealed partial class GraphLowerer
                 Pointer(int8Out?.X ?? x), .. epilogueArgs.Select(t => (KernelArg)Pointer(t)), TokenArg(y)],
             [x, codes, scales, .. bias is { } br ? [br] : Array.Empty<TensorRef>(), .. epilogueArgs], [.. writes]);
         return true;
+    }
+
+    /// <summary>
+    /// True when <paramref name="codes"/>, a value of the elementwise group <paramref name="group"/> that int8 convolution <paramref name="conv"/>
+    /// would take as its store epilogue, can be stored by that convolution in its int8 channels-last form only (<see cref="LoweringUnit.ConvCodes"/>,
+    /// #1722): int8 codes (<see cref="QuantizedProducts.IsInt8"/>) of the output's shape, not a segment output, read outside the group only as
+    /// x by int8 convolutions, and O a multiple of 16 (<see cref="Int8OutputFor"/>).
+    /// </summary>
+    private bool IsConvInt8StoredCodes(Node conv, Value codes, HashSet<Node> group, Dictionary<Value, List<Node>> consumers)
+    {
+        var shape = conv.Output.Shape;
+        return DiagnosticSwitches.ConvInt8Producers && DiagnosticSwitches.ConvInt8Codes && !_segmentOutputs.Contains(codes) && codes.Shape.Equals(shape) && QuantizedProducts.IsInt8(codes)
+               && shape[1] is { IsSymbolic: false } o && o.Fixed % 16 == 0 && !shape.Dims.Skip(1).Any(d => d.IsSymbolic)
+               && consumers.TryGetValue(codes, out var readers)
+               && readers.Where(r => !group.Contains(r)).All(r => UseConvInt8(r) && r.Inputs[0] == codes && r.Inputs.Skip(1).All(i => i != codes));
     }
 
     /// <summary>

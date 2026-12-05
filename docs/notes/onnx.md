@@ -61,9 +61,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   zero points as (128 - z') · Σw per column, then the file's scale Mul / bias Add / layer-scale Mul (per Slice of a merged q / k / v product too)
   and the usual epilogue; only on tiles with exact int32 products (`IntGemm.ExactProducts`: VNNI, Arm64 `sdot`; not `pmaddubsw`, whose int16 pairs
   saturate on -128 · -128, nor the x86 `sdot` emulation). Same values as the decomposed graph; `SHARPLIGHT_CPU_DYNAMIC_INT8=0` off. Whole-tensor
-  Reduce max / min run as one parallel `MinMaxOp`. GPUs still run the decomposed graph (Vulkan follow-up #1716). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
+  Reduce max / min run as one parallel `MinMaxOp`. GPUs (#1716, benchmarks/1716.md): the Core pass `QuantizedProducts` rewrites the product
+  into `MatMul(Clip(Add(Round(Div(x, s)), z - 128), -128, 127), <w>.q8) + (128 - z') · Σₖ W` (`RewriteDynamic`; `IsInt8` accepts
+  `Round` + an integer one-element zero point), so CUDA / Vulkan take their int8 GEMMs with the scale / bias / layer-scale / residual in
+  the store epilogue; it waits until CSE + `ProjectionMerge` have merged q / k / v (the import has one zero-point `Sub` per
+  MatMulInteger), and the CPU lowering recognizes the rewritten form (zero-point offset 128, correction `Add` absorbed; still bit-equal).
+  `SHARPLIGHT_DYNAMIC_INT8_PRODUCTS=0` keeps the f32 form. The GPUs' whole-tensor max / min (one workgroup per output: ~270 µs each at
+  1.2 M values) run as split reductions (`ReduceSplit`, spatial.slang `reduce` with SPLIT, `SHARPLIGHT_SPLIT_REDUCE=0` off). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
   per-tensor scales, so one batch's worst-image cosine to fp32 varies by ±0.03 between runtimes, ORT's own optimization levels and 1e-4
-  input noise. Compare engines with `bench/onnx/int8_spread.py` (distribution over perturbed inputs), not one draw.
+  input noise. Compare engines with `bench/onnx/int8_spread.py` (distribution over perturbed inputs; engines `sharplight-<provider>`), not one draw.
 
 - Pattern fusions (#1526): the translator emits attention, GELU, LayerNorm, scaled scores and sibling projections as written in
   the file (`MultiHeadAttention` / contrib attention cores too, as BatchMatMul → [Add] → Softmax → BatchMatMul); the shared Core passes
@@ -101,7 +107,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SliceHead`) lets CUDA's `gemm_mmq_native` store every member's group into its own output (`MQN_YSPLIT`, `MQN_EPIS`; the member units run only
   for the batches the GEMM does not serve; `SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0` off). Groups with more than 3 tensors (DINOv2's scales,
   bias, layer-scale gamma, residual) fold only for int8 MMA products (`MaxNativeMmqEpilogueArgs`); the other launches run them on their own.
-  Open: attention-output codes (#1715).
+- QDQ attention-output codes from `fe` (#1715, docs/benchmarks/1715.md, CUDA and Vulkan): `FindAttentionCodeGroups` marks plain units that are
+  exactly `Clip(Round(o / s))` (int8 bounds, one-element constant s) of an `Attention` output (through reshapes); `PlanAttentionQ8Output`
+  (`GraphLowerer.AttentionQ8Out.cs`) gives `fe` (same forms as #1712's `O_SPLIT`) an `O_Q8` launch whose epilogue writes the codes as the int8
+  GEMM's integer q8_1 rows (`ProducerQ8Copy` + `_integerQ8Copies`; scale as a `FloatArg`, bounds as `O_Q8_LO` / `O_Q8_HI`). The codes' unit runs
+  only where the attention did not write them (`AttentionCodesServed`), `O_Q8` 2 skips the f32 rows where only the Div read them. The codes use
+  `v · (1 / s)` plus div_ieee's correction step instead of a division (exhaustively equal to the group's codes on CUDA; the division cost `fe`
+  2-4 us per DINOv2-L layer); its rounding must stay math_ext.slang's round_even (rintf on CUDA). `SHARPLIGHT_ATTN_Q8_OUT=0` off. Not done: codes from `combine` (key-split attention; the #1491 ViTs run unsplit).
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
   `Tile` the bias over heads, which `HeadInvariantSource` (Core `AttentionFusion`) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0 on CUDA C++: half blocks of 16 weights, `MV_Q4_HALF`;

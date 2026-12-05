@@ -208,6 +208,7 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c>: compile Metal kernels without Slang's standard debug information, which lets Slang fold
 /// groupshared loads past barriers (#827, <see cref="MetalKeepsLocals"/>).</item>
 /// <item><c>SHARPLIGHT_DFT_DIRECT=1</c>: lower every <c>Dft</c> to the direct O(L²) kernel instead of the mixed-radix FFT (#1022).</item>
+/// <item><c>SHARPLIGHT_SPLIT_REDUCE=0</c>: max / min reductions of few outputs over many values stay on one workgroup per output (#1716).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -232,6 +233,12 @@ internal static class DiagnosticSwitches
     public static bool TensorOpsConv { get; } = ReadBool("SHARPLIGHT_CONV_TM") is not false;
 
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
+
+    /// <summary>
+    /// True (<c>SHARPLIGHT_SPLIT_REDUCE=0</c>) when max / min reductions of few outputs over many values keep one workgroup per output
+    /// instead of partial reductions on many workgroups and a second pass (#1716).
+    /// </summary>
+    public static bool NoSplitReduce { get; } = ReadBool("SHARPLIGHT_SPLIT_REDUCE") is false;
 
     /// <summary>
     /// Metal code keeps Slang's named locals (#827): Slang's MSL emitter folds a local that is used once into its use, also past a
@@ -606,10 +613,23 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8 { get; } = IsNotZero("SHARPLIGHT_CONV_INT8");
 
     /// <summary>
-    /// <c>SHARPLIGHT_CONV_INT8_PRODUCERS=0</c>: an int8 convolution never stores the int8 channels-last input of the int8 convolutions
-    /// reading its output; every such reader stages it from the f32 codes (<c>conv_int8_stage</c>, #1709).
+    /// <c>SHARPLIGHT_CONV_INT8_PRODUCERS=0</c>: neither an int8 convolution (#1709) nor a fused elementwise group (#1722) stores the int8
+    /// channels-last input of the int8 convolutions reading its output; every such reader stages it from the f32 codes (<c>conv_int8_stage</c>).
     /// </summary>
     public static bool ConvInt8Producers { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_PRODUCERS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_ELEMENTWISE=0</c>: a fused elementwise group whose output int8 convolutions read stores only its f32 values;
+    /// the readers stage their int8 channels-last input (<c>conv_int8_stage</c>) instead (#1722).
+    /// </summary>
+    public static bool ConvInt8Elementwise { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_ELEMENTWISE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_CODES=0</c>: an elementwise group that materializes both codes read by int8 convolutions and another value
+    /// (a ResNet stage's first residual block: the quantized output and its dequantized value) stays its own launch instead of an int8
+    /// convolution's store epilogue that writes the codes' int8 channels-last form (#1722).
+    /// </summary>
+    public static bool ConvInt8Codes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_CODES");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0</c>: a product whose columns are sliced into the members of a QDQ encoder's merged q / k / v
@@ -1147,6 +1167,14 @@ internal static class DiagnosticSwitches
     /// <c>split_rows</c> launch per layer; <c>SHARPLIGHT_ATTN_SPLIT_OUT=0</c> keeps the f32 output.
     /// </summary>
     public static bool AttentionSplitOutput { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_OUT");
+
+    /// <summary>
+    /// True (default): bidirectional attention on <c>fe</c>'s register softmax whose output only a static quantization
+    /// <c>Clip(Round(o / s))</c> reads, whose int8 codes the o projection's int8 GEMM reads (QDQ encoders), writes those codes as the GEMM's
+    /// integer q8_1 rows from its epilogue (<c>O_Q8</c>, #1715) instead of f32 rows and a <c>fused[Div,Round,Clip]</c> launch per layer;
+    /// <c>SHARPLIGHT_ATTN_Q8_OUT=0</c> keeps the f32 output and the launch. Also off with <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c>.
+    /// </summary>
+    public static bool AttentionQ8Output { get; } = IsNotZero("SHARPLIGHT_ATTN_Q8_OUT");
 
     /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;

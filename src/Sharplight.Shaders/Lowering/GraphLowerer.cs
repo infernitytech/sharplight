@@ -446,7 +446,8 @@ internal sealed partial class GraphLowerer
         }
         else if (unit.ConvHead is { } conv)
         {
-            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs![0]));
+            var codes = unit.ConvCodes;
+            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs!.First(v => v != codes), codes));
             FreeTemps();
         }
         else if (unit is { MatMulHead: not null, NormTail: not null })
@@ -470,6 +471,13 @@ internal sealed partial class GraphLowerer
             if (_halvesServed.Remove(unit, out var served))
             {
                 _launchCondition = b => (outer?.Invoke(b) ?? true) && !served(b);
+            }
+
+            // An attention output's codes run only for the batches whose attention did not write their q8_1 rows (#1715).
+            if (AttentionCodesServed(unit) is { } codesServed)
+            {
+                var before = _launchCondition;
+                _launchCondition = b => (before?.Invoke(b) ?? true) && !codesServed(b);
             }
 
             LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead);

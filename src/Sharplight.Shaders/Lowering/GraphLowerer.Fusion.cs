@@ -95,6 +95,7 @@ internal sealed partial class GraphLowerer
         }
 
         FindFusedOutputs(units, consumers);
+        FindAttentionCodeGroups(units, consumers);
         if (!DiagnosticSwitches.NoSlotSumFold)
         {
             FindSlotSumReaders(units, consumers);
@@ -695,8 +696,11 @@ internal sealed partial class GraphLowerer
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             // The first conv whose output only the group reads, not just the first conv: a residual Add of two conv outputs whose
             // shortcut conv has other readers (mobilenetv2's first residual of a stage reads the previous block's project conv first, #573).
-            var conv = external.Select(v => v.Producer).OfType<Node>()
-                .FirstOrDefault(p => p.Op.Name == "Conv" && position.ContainsKey(p) && consumers[p.Output].All(inGroup.Contains));
+            var candidates = external.Select(v => v.Producer).OfType<Node>()
+                .Where(p => p.Op.Name == "Conv" && position.ContainsKey(p) && consumers[p.Output].All(inGroup.Contains)).ToList();
+            // Int8 convolutions (#1722): the last one scheduled, so that a residual block's shortcut conv still runs beside its first conv
+            // instead of waiting for the second (ResNet-18 QDQ batch 1 on an RTX 4090: 0.176 ms with the epilogue in the shortcut, 0.159 without).
+            var conv = candidates.Count > 1 && candidates.All(UseConvInt8) ? candidates.MaxBy(p => position[p]) : candidates.FirstOrDefault();
             if (conv is null || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32 || conv.Output.Shape.Rank != 4)
             {
                 continue;
@@ -714,6 +718,13 @@ internal sealed partial class GraphLowerer
 
             var withConv = new HashSet<Node>(inGroup) { conv };
             var escaping = group.Select(n => n.Output).Where(v => EscapesGroup(v, consumers, withConv)).ToList();
+            // An int8 convolution's store also writes the int8 channels-last form of codes that only int8 convolutions read (#1722).
+            var codes = int8 && escaping.Count == 2 ? escaping.FirstOrDefault(v => IsConvInt8StoredCodes(conv, v, inGroup, consumers)) : null;
+            if (codes is not null)
+            {
+                escaping.Remove(codes);
+            }
+
             int at = position[conv];
             if (escaping.Count != 1 || at > j || removed.Contains(units[at])
                 || units.Skip(at + 1).Take(j - at - 1).Any(u => u.Nodes.Any(n => !n.Writes.IsEmpty)))
@@ -722,6 +733,7 @@ internal sealed partial class GraphLowerer
             }
 
             unit.ConvHead = conv;
+            unit.ConvCodes = codes;
             removed.Add(units[at]);
         }
 

@@ -37,6 +37,13 @@ internal sealed class LoweringUnit
     public Node? ConvHead;
 
     /// <summary>
+    /// With <see cref="ConvHead"/> an int8 convolution: the group's second materialized value, the codes only int8 convolutions read
+    /// besides the group (a residual block's quantized output, whose dequantized value the group also stores), written only in their int8
+    /// channels-last form by the convolution's store (#1722).
+    /// </summary>
+    public Value? ConvCodes;
+
+    /// <summary>
     /// A weight matmul whose output only feeds this group: the split-f16 GEMM applies the group in its store (bias, activation,
     /// per-column scale, residual), other kernels run the matmul and the group as separate launches.
     /// </summary>

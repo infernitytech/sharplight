@@ -36,7 +36,12 @@ internal sealed partial class GraphLowerer
     /// For a group of one Add with <paramref name="normTail"/> (#1149, <see cref="LowerResidualMatMul"/>): the batches whose Add output the
     /// producing GEMM already stored; those run the norm's stored form (<see cref="RowNormStoredForm"/>) over that output.
     /// </param>
-    private void LowerElementwise(List<Node> group, List<Value> outputs, Node? normTail = null, Node? normHead = null, Func<Bindings, bool>? storedBy = null)
+    /// <param name="int8Codes">
+    /// A value of the group that only int8 convolutions read besides the group, stored only in their int8 channels-last form (#1722,
+    /// <see cref="LowerConvInt8WithCodes"/>: an int8 convolution's codes epilogue for the batches where the convolution splits K).
+    /// </param>
+    private void LowerElementwise(List<Node> group, List<Value> outputs, Node? normTail = null, Node? normHead = null, Func<Bindings, bool>? storedBy = null,
+        Value? int8Codes = null)
     {
         var shapeValue = group[0].Output.Shape;
         var inputs = new List<TensorRef>();
@@ -183,7 +188,7 @@ internal sealed partial class GraphLowerer
         }
 
         // #1148: a group whose output quantized GEMMs read at prefill sizes writes their activations itself, in the row form.
-        if (loads.Count == 0 && intLocals.Count == 0 && ElementwiseRowCopies(outputs, outs, shape))
+        if (int8Codes is null && loads.Count == 0 && intLocals.Count == 0 && ElementwiseRowCopies(outputs, outs, shape))
         {
             var rowLoads = ElementwiseBf16Loads(group, inputs, inputIndex, shape, shape[^1]).ToDictionary(l => l.Key, l => l.Value!);
             EmitRowNormKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, preStmts: [], normExpr: "0", pass1Outputs: [],
@@ -193,6 +198,20 @@ internal sealed partial class GraphLowerer
 
         // Inputs a matmul stores as bf16 planes at prefill sizes (#1373): their own loads, in a launch of its own (p.n tells the step).
         var bf16Loads = ElementwiseBf16Loads(group, inputs, inputIndex, shape);
+
+        // #1722: the codes int8 convolutions read, also stored in their int8 channels-last form.
+        if (loads.Count == 0 && bf16Loads.Count == 0 && intLocals.Count == 0
+            && TryLowerElementwiseInt8($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, outputs, outs, statements,
+                int8Codes is null ? null : (int8Codes, Stored(int8Codes))))
+        {
+            return;
+        }
+
+        if (int8Codes is not null)
+        {
+            throw new InvalidOperationException($"fused[{label}]: the int8 form of {int8Codes.Name} has no elementwise store.");
+        }
+
         foreach (var (i, load) in bf16Loads)
         {
             loads[i] = load;

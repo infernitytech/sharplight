@@ -87,6 +87,76 @@ public class DynamicInt8MatMulTests
         }
     }
 
+    /// <summary>
+    /// The default graph optimizer (#1716) merges q / k / v products of one DynamicQuantizeLinear (one zero-point Sub per MatMulInteger, as the
+    /// importer writes them) and rewrites every product into the int8 form <c>MatMul(u - 128, W₈) + (128 - z') · Σₖ W</c>
+    /// (<see cref="Graph.Optimization.QuantizedProducts"/>); the CPU lowers that form to the same <see cref="DynamicInt8MatMulOp"/>s and gives bit for
+    /// bit the decomposed graph's values. Without the MatMulInteger's zero point the correction is a constant.
+    /// </summary>
+    [Theory]
+    [InlineData(37, true)]
+    [InlineData(200, false)]
+    public void Optimized_graph_matches_the_decomposed_graph(int tokens, bool shift)
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var xin = tg.InF("x", TestGraph.T, K);
+        var yin = tg.InF("y", TestGraph.T, K);
+        string[] outputs = ["q", "k", "v", "o"];
+
+        // q / k / v of one quantized x, each MatMulInteger with its own zero-point Sub, scale and bias.
+        var (codes, scale, zeroPoint) = DynamicQuantize(b, tg, xin, "x");
+        var s = b.Reshape(scale, 1);
+        for (int i = 0; i < 3; i++)
+        {
+            var a = shift ? b.Sub(codes, b.Reshape(zeroPoint, 1)) : codes;
+            var product = b.MatMul(a, tg.WF($"w{i}", IntegerWeight(N * K, 101 + i), N, K));
+            var columnScale = b.Mul(s, tg.WF($"ws{i}", Kit.Rand(N, 104 + i, 0.01f), N));
+            b.Output(outputs[i], b.Add(tg.WF($"b{i}", Kit.Rand(N, 107 + i), N), b.Mul(product, columnScale)));
+        }
+
+        // A lone product with its scale only.
+        var (codesY, scaleY, zeroPointY) = DynamicQuantize(b, tg, yin, "y");
+        var ay = shift ? b.Sub(codesY, b.Reshape(zeroPointY, 1)) : codesY;
+        b.Output("o", b.Mul(b.MatMul(ay, tg.WF("wo", IntegerWeight(N * K, 110), N, K)), b.Mul(b.Reshape(scaleY, 1), tg.WF("wso", Kit.Rand(N, 111, 0.01f), N))));
+        var graph = b.Build();
+        var optimized = Optimization.FusionKit.Optimize(graph);
+        var products = optimized.Nodes.Where(n => n.Op.Name == "MatMul").ToArray();
+        Assert.Equal(2, products.Length);   // q / k / v merged, the lone product
+        foreach (var product in products)
+        {
+            Assert.Equal(Tensors.DataType.Q8_0, product.Inputs[1].Type);
+            Assert.True(Graph.Optimization.QuantizedProducts.IsInt8(product.Inputs[0]));
+        }
+
+        var x = Kit.Rand(tokens * K, 112, 3f);
+        var y = Kit.Rand(tokens * K, 113, 3f);
+        x[0] = 7.5f;
+        var p = Kit.P(tokens);
+        (float[][] Values, int Fused) Run(ComputeGraph g, bool intDot)
+        {
+            using var m = Kit.Compile(g, maxTokens: 256, intDot: intDot);
+            Kit.Set(m, g.Inputs.Single(v => v.Name == "x"), x);
+            Kit.Set(m, g.Inputs.Single(v => v.Name == "y"), y);
+            m.Run(p);
+            var segment = m.Segments.OfType<CpuCompiledSegment>().Single();
+            return (outputs.Select(o => Kit.Out(m, o, p)).ToArray(), segment.Ops.OfType<DynamicInt8MatMulOp>().Count());
+        }
+
+        var (expected, _) = Run(graph, intDot: false);
+        var (actual, fused) = Run(optimized, intDot: true);
+        if (!(IntGemm.Enabled && IntGemm.ExactProducts))
+        {
+            return;   // no exact integer tile: the optimized graph runs the Q8_0 products (not bit-equal)
+        }
+
+        Assert.Equal(2, fused);
+        for (int i = 0; i < outputs.Length; i++)
+        {
+            Assert.True(expected[i].AsSpan().SequenceEqual(actual[i]), $"{outputs[i]} differs from the decomposed graph");
+        }
+    }
+
     /// <summary>A whole-tensor max and min of one tensor run as one <see cref="MinMaxOp"/>; a lone max as one too; values as the reduction's.</summary>
     [Theory]
     [InlineData(3)]

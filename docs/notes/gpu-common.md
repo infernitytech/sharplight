@@ -449,3 +449,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Producer predictions of the readers' activation form (`PrefillCopyCode`, `Int8GemmMinRows`, `Q8ReaderRow`, ...) run before the readers'
   weights are bound: take the type through `ReaderWeightType` (the repack `ChooseRepack` will choose, e.g. Q8_0 → Q8_0R), never the graph
   type, and int8 GEMM readers through `TakesInt8Gemm` (also integer QDQ products); #1702 found every Q8_0 prompt reader mispredicted as f16.
+- `Reduce` (spatial.slang `reduce`) puts one workgroup (or one subgroup) on each output. Max / min of at most 16 outputs over at least
+  64 Ki values split over 4-256 workgroups per output plus a second `reduce` over the partials (#1716, `ReduceSplit`; exact in any order,
+  `SHARPLIGHT_SPLIT_REDUCE=0` off); sum-like modes keep one workgroup (their summation order would change). A whole-tensor max of 1.2 M
+  values took ~270 µs on one workgroup.

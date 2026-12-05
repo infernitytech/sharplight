@@ -1416,6 +1416,36 @@
      224
     ]
    }
+  },
+  {
+   "name": "vit-b16-int8-dyn",
+   "path": "onnx/s1491/vit-base-patch16-224/onnx/model_quantized.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "dinov2-l14-int8-dyn",
+   "path": "onnx/s1491/dinov2-large/onnx/model_int8.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
   }
  ]
 }
