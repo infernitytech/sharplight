@@ -1888,9 +1888,15 @@ internal sealed partial class GraphLowerer
                 macros["DEC_INVARIANT_ROWS"] = invariantRows.ToString(CultureInfo.InvariantCulture);
             }
 
+            // Workgroups that share a KV head (SharedKvWaveGroups or more per KV head) keep the wave target beyond the wave too.
+            bool waveAll = wave > 0 && group / heads >= SharedKvWaveGroups;
             if (wave > 0)
             {
                 macros["DEC_WAVE_WG"] = wave.ToString(CultureInfo.InvariantCulture);
+                if (waveAll)
+                {
+                    macros["DEC_WAVE_ALL"] = "1";
+                }
             }
 
             if (perRun)
@@ -1911,6 +1917,7 @@ internal sealed partial class GraphLowerer
                 MaxRows = rows,
                 TargetWorkgroups = target,
                 WaveWorkgroups = wave,
+                WaveAtEveryRow = waveAll,
                 MaxSplitCount = cfg[2],
                 InvariantRows = invariantRows,
                 SingleRange = window > 0 && window <= keys,
@@ -1963,9 +1970,22 @@ internal sealed partial class GraphLowerer
     /// combine) at depth 4,096 / 16,384, 1024 → 48 workgroups: Qwen3-0.6B 129 → 119 / 480 → 462 µs, Llama-3.1-8B 140 → 125 / 486 → 474,
     /// Gemma 4 12B's global layers (head size 512) 180 → 120 / 963 → 482; 24-48 level, 64-96 in between, 192-384 like 1024. Launches whose
     /// rows go beyond the wave keep the configured target: Llama-3.1-8B's 8 rows at depth 4,000 took 70.6 ms per step with one 4,000-key
-    /// range per row (64 workgroups) against 68.2 with 16 ranges (benchmarks/1478.md).
+    /// range per row (64 workgroups) against 68.2 with 16 ranges (benchmarks/1478.md); except where workgroups share KV heads
+    /// (<see cref="SharedKvWaveGroups"/>).
     /// </summary>
     private const long SingleDecodeWorkgroupsPerCore = 4;
+
+    /// <summary>
+    /// Workgroups per KV head (GQA group / query heads per workgroup) from which the single decode form aims at the wave at every row count
+    /// (<see cref="DecodeAttentionPlan.WaveAtEveryRow"/>, <c>DEC_WAVE_ALL</c>), i.e. one key range per row once the launch's rows go beyond it:
+    /// where several workgroups read the same keys, splitting a row slows the split kernel itself instead of spreading memory reads. Gemma 4
+    /// 12B's global layers (16 heads on one 512-wide KV head, 2 per workgroup: 8 workgroups per KV head) on the 12-core Apple M6 at depth
+    /// 4,000, 8 rows: 1.22 ms per layer with one range per row, 1.77 with 2 ranges, 1.90 with 16 (the 1024 target); 91.2 → 84.1 ms per step.
+    /// Llama-3.1-8B at the same launch with 1 head per workgroup (4 per KV head) 97.3 → 83.1 ms with one range per row, with 2 heads (2 per KV
+    /// head) 67.6 → 68.1, with its default 4 (one per KV head) 68.7 → 70.8: below 4 workgroups per KV head the configured target stays
+    /// (benchmarks/1556.md).
+    /// </summary>
+    private const long SharedKvWaveGroups = 4;
 
     /// <summary>
     /// Query rows up to which a launch takes the few-row form of the decode attention (<see cref="FewRowDecodeHeads"/>): at 16 rows

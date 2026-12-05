@@ -241,6 +241,24 @@ public class EndToEndTests
         AssertShapes(Describe(model, Env.Shapes()));
     }
 
+    /// <summary>
+    /// Opt-in (SHARPLIGHT_TEST_LARGE=1): Qwen4-35B-A3B Q4_K_M (33 GB, qwen4exp) with ggml-org's Q8_0 mmproj on the Vulkan device, the CPU taking
+    /// the layers that do not fit (#1402). The answer starts with the same sentence as llama-server b13001's ("This image features two simple, bold
+    /// geometric shapes set against a plain white background"), both reading the image as 100 rows.
+    /// </summary>
+    [Fact]
+    public void Gguf_qwen4_35b_a3b_with_mmproj_on_vulkan_describes_the_image()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_LARGE") is not null, "set SHARPLIGHT_TEST_LARGE=1 to run the Qwen4-35B-A3B end-to-end test");
+        Assert.SkipUnless(File.Exists(Env.GgufQwen4) && File.Exists(Env.MmprojQwen4), "Qwen4-35B-A3B GGUF or mmproj not available");
+        var slot = Env.Vulkan();
+        Assert.SkipUnless(slot is not null, "no Vulkan device");
+        var options = Options(Env.GgufQwen4, slot!, KeyValuePair.Create(AuxiliaryRoles.Mmproj, Env.MmprojQwen4));
+        options.Fallback = Env.Cpu();
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options, cancellationToken: TestContext.Current.CancellationToken));
+        AssertShapes(Describe(model, Env.Shapes()));
+    }
+
     /// <summary>Text-only generation on the multimodal graph is unchanged (zero mask, no image).</summary>
     [Fact]
     public void Text_only_prompts_work_on_the_multimodal_session()

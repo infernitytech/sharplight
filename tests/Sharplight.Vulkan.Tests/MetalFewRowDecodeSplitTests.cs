@@ -40,6 +40,20 @@ public sealed class MetalFewRowDecodeSplitTests
     public void SingleFormRangesFillOneWave(int gpuCores, int rows, int kvHeads, int splits)
         => AssertSplits(gpuCores, rows, splits, 2 * kvHeads, kvHeads, 128);
 
+    /// <summary>
+    /// The single form where several workgroups share a KV head (#1556): Gemma 4-style global heads (8 query heads per KV head of size 512)
+    /// take 2 heads per workgroup in 32 KiB of shared memory, so 4 workgroups read the same keys. Those launches aim at the wave at every row
+    /// count: with 4 KV heads (16 workgroups per range) one row takes 3 ranges, four rows (64 workgroups, beyond the wave) one range per row
+    /// where the plain single form takes the configured 1024 target (16 ranges, as without the core count).
+    /// </summary>
+    [Theory]
+    [InlineData(12, 1, 3)]
+    [InlineData(12, 2, 1)]
+    [InlineData(12, 4, 1)]
+    [InlineData(0, 4, 16)]
+    public void SharedKvHeadRangesStayInOneWave(int gpuCores, int rows, int splits)
+        => AssertSplits(gpuCores, rows, splits, 32, 4, 512);
+
     private static void AssertSplits(int gpuCores, int rows, int splits, int hq, int hkv, int d)
     {
         Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeConfigSet || Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeHeadsPerGroup is not null

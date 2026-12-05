@@ -1,0 +1,33 @@
+## 48,0
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 2256 x 16, window pool 568 blocks (67 per slot)
+| 8 | 88.6 | 622 / 437 | 83.94 / 83.94, 83.75; mean 83.94 ± 0.00 |
+    29.567 ms   1.7%     20x  min   1220.1 us  attention layers.35.attn T=8,U=8,R=8,empty_runs=0
+    29.191 ms   1.7%     20x  min   1232.6 us  attention layers.47.attn T=8,U=8,R=8,empty_runs=0
+    28.792 ms   1.7%     20x  min   1190.0 us  attention layers.29.attn T=8,U=8,R=8,empty_runs=0
+    28.725 ms   1.7%     20x  min   1232.7 us  attention layers.5.attn T=8,U=8,R=8,empty_runs=0
+    28.721 ms   1.7%     20x  min   1206.6 us  attention layers.41.attn T=8,U=8,R=8,empty_runs=0
+    27.894 ms   1.6%     20x  min   1195.9 us  attention layers.23.attn T=8,U=8,R=8,empty_runs=0
+    27.398 ms   1.6%     20x  min   1219.5 us  attention layers.17.attn T=8,U=8,R=8,empty_runs=0
+    27.378 ms   1.6%     20x  min   1222.7 us  attention layers.11.attn T=8,U=8,R=8,empty_runs=0
+## 144,0
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 2256 x 16, window pool 568 blocks (67 per slot)
+| 8 | 93.6 | 670 / 485 | 88.56 / 88.56, 88.36; mean 88.56 ± 0.00 |
+    37.805 ms   2.1%     20x  min   1812.5 us  attention layers.41.attn T=8,U=8,R=8,empty_runs=0
+    37.760 ms   2.1%     20x  min   1796.6 us  attention layers.35.attn T=8,U=8,R=8,empty_runs=0
+    37.753 ms   2.1%     20x  min   1766.0 us  attention layers.47.attn T=8,U=8,R=8,empty_runs=0
+    37.746 ms   2.1%     20x  min   1735.2 us  attention layers.17.attn T=8,U=8,R=8,empty_runs=0
+    37.546 ms   2.1%     20x  min   1769.6 us  attention layers.23.attn T=8,U=8,R=8,empty_runs=0
+    37.476 ms   2.1%     20x  min   1784.0 us  attention layers.5.attn T=8,U=8,R=8,empty_runs=0
+    37.333 ms   2.1%     20x  min   1770.6 us  attention layers.11.attn T=8,U=8,R=8,empty_runs=0
+    37.289 ms   2.1%     20x  min   1764.8 us  attention layers.29.attn T=8,U=8,R=8,empty_runs=0
+## 1024,0
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 2256 x 16, window pool 568 blocks (67 per slot)
+| 8 | 95.6 | 670 / 485 | 91.54 / 91.54, 91.25; mean 91.54 ± 0.00 |
+    40.255 ms   2.2%     20x  min   1879.8 us  attention layers.17.attn T=8,U=8,R=8,empty_runs=0
+    40.040 ms   2.2%     20x  min   1921.4 us  attention layers.23.attn T=8,U=8,R=8,empty_runs=0
+    39.968 ms   2.2%     20x  min   1890.9 us  attention layers.35.attn T=8,U=8,R=8,empty_runs=0
+    39.907 ms   2.2%     20x  min   1946.1 us  attention layers.5.attn T=8,U=8,R=8,empty_runs=0
+    39.762 ms   2.2%     20x  min   1880.8 us  attention layers.47.attn T=8,U=8,R=8,empty_runs=0
+    39.704 ms   2.2%     20x  min   1908.4 us  attention layers.11.attn T=8,U=8,R=8,empty_runs=0
+    39.686 ms   2.2%     20x  min   1891.4 us  attention layers.41.attn T=8,U=8,R=8,empty_runs=0
+    39.646 ms   2.2%     20x  min   1922.8 us  attention layers.29.attn T=8,U=8,R=8,empty_runs=0

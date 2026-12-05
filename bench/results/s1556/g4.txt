@@ -1,0 +1,42 @@
+### gemma r=1 depth=4000 SL1556_NOALL=1 load 2.08
+| 1 | 61.6 | 582 / 485 | 52.12 / 52.18, 51.92; mean 52.20 ± 0.06 |
+| 2 | 60.6 | 766 / 581 | 58.43 / 58.68, 58.23; mean 58.69 ± 0.31 |
+| 4 | 69.1 | 622 / 437 | 68.18 / 68.29, 67.95; mean 68.65 ± 0.70 |
+| 8 | 92.9 | 670 / 485 | 91.27 / 91.73, 91.07; mean 92.13 ± 1.05 |
+### gemma r=1 depth=4000 base load 1.09
+| 1 | 56.4 | 582 / 485 | 52.11 / 52.26, 51.91; mean 52.29 ± 0.18 |
+| 2 | 60.5 | 766 / 581 | 58.50 / 58.62, 58.29; mean 58.60 ± 0.09 |
+| 4 | 68.9 | 622 / 437 | 68.11 / 68.20, 67.90; mean 68.19 ± 0.04 |
+| 8 | 85.1 | 662 / 477 | 84.27 / 85.01, 84.05; mean 84.80 ± 0.40 |
+### gemma r=1 depth=4000 0,0,1024 load 0.53
+| 1 | 56.4 | 582 / 485 | 52.20 / 52.25, 52.01; mean 52.25 ± 0.05 |
+| 2 | 60.3 | 766 / 581 | 58.36 / 58.56, 58.16; mean 58.54 ± 0.10 |
+| 4 | 69.1 | 622 / 437 | 68.16 / 68.21, 67.93; mean 68.27 ± 0.20 |
+| 8 | 88.4 | 622 / 437 | 83.54 / 84.48, 83.32; mean 84.34 ± 0.58 |
+### gemma r=2 depth=4000 SL1556_NOALL=1 load 0.25
+| 1 | 56.1 | 582 / 485 | 52.23 / 52.32, 52.03; mean 52.31 ± 0.09 |
+| 2 | 61.6 | 766 / 581 | 58.44 / 58.49, 58.20; mean 58.51 ± 0.07 |
+| 4 | 68.8 | 622 / 437 | 68.17 / 68.25, 67.96; mean 68.25 ± 0.05 |
+| 8 | 92.3 | 670 / 485 | 91.15 / 91.77, 90.95; mean 91.65 ± 0.31 |
+### gemma r=2 depth=4000 base load 0.28
+| 1 | 56.4 | 582 / 485 | 52.33 / 52.37, 52.07; mean 52.40 ± 0.09 |
+| 2 | 61.8 | 766 / 581 | 58.57 / 58.60, 58.28; mean 58.70 ± 0.23 |
+| 4 | 68.9 | 622 / 437 | 68.16 / 68.29, 67.96; mean 68.34 ± 0.23 |
+| 8 | 85.3 | 662 / 477 | 84.08 / 85.17, 83.88; mean 85.10 ± 1.09 |
+### gemma r=2 depth=4000 0,0,1024 load 0.24
+| 1 | 57.0 | 582 / 485 | 52.22 / 52.39, 52.04; mean 52.37 ± 0.11 |
+| 2 | 61.1 | 766 / 581 | 58.51 / 58.63, 58.32; mean 58.61 ± 0.06 |
+| 4 | 68.9 | 622 / 437 | 68.15 / 68.27, 67.94; mean 68.25 ± 0.08 |
+| 8 | 84.9 | 622 / 437 | 83.54 / 84.17, 83.33; mean 84.16 ± 0.51 |
+### gemma r=1 depth=1500 SL1556_NOALL=1 load 0.40
+Unhandled exception. System.InvalidOperationException: The step needs 30 KV blocks, 5 are free.
+### gemma r=1 depth=1500 base load 0.52
+Unhandled exception. System.InvalidOperationException: The step needs 30 KV blocks, 5 are free.
+### gemma r=1 depth=1500 0,0,1024 load 0.81
+Unhandled exception. System.InvalidOperationException: The step needs 30 KV blocks, 5 are free.
+### gemma r=2 depth=1500 SL1556_NOALL=1 load 0.53
+Unhandled exception. System.InvalidOperationException: The step needs 30 KV blocks, 5 are free.
+### gemma r=2 depth=1500 base load 0.52
+Unhandled exception. System.InvalidOperationException: The step needs 30 KV blocks, 5 are free.
+### gemma r=2 depth=1500 0,0,1024 load 0.34
+Unhandled exception. System.InvalidOperationException: The step needs 30 KV blocks, 5 are free.

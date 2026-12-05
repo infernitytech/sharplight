@@ -1,4 +1,4 @@
-// PplBench <model> --text file.txt [--provider cuda|vulkan|cpu] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
+// PplBench <model> --text file.txt [--provider cuda|vulkan|cpu] [--cpu-offload] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
 //          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1] [--score-from N] [--bos 0|1|auto] [--prefix "<chat turn>"]
 // PplBench --compare a.f16 b.f16 [--vocab V] [--seq S --score-from N]
 // Perplexity of a model on a fixed text through the prompt path: the text's tokens (no special tokens) are cut into sequences of --seq
@@ -58,10 +58,20 @@ string? providerName = Opt("--provider");
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover()
     .First(x => x.Availability.IsAvailable && (providerName is null ? x.Provider.Name != "cpu" : x.Provider.Name == providerName)).Provider;
 using var device = provider.OpenDevice(BenchDevices.Select(provider), new DeviceOptions());
+// --cpu-offload (#1402): the CPU takes what does not fit the GPU (models larger than the device, e.g. Qwen4-35B-A3B Q4_K_M on a 24 GB GPU).
+IComputeDevice? cpuDevice = null;
+if (argv.Contains("--cpu-offload") && provider.Name != "cpu")
+{
+    var cpuProvider = services.GetRequiredService<ExecutionProviderCatalog>().Discover().First(x => x.Provider.Name == "cpu").Provider;
+    cpuDevice = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], new DeviceOptions());
+}
+
+using var cpuDeviceOwner = cpuDevice;
 using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
     ModelPath = argv[0],
-    Devices = [new DeviceSlot { Device = device }], ContextLength = seq, MaxBatchTokens = chunk,
+    Devices = [new DeviceSlot { Device = device }], Fallback = cpuDevice is null ? null : new DeviceSlot { Device = cpuDevice },
+    ContextLength = seq, MaxBatchTokens = chunk,
     KvCacheType = Opt("--kv-type") is { } kvType ? Sharplight.Tensors.DataType.Get(kvType) : null,
     ExactSingleRowActivations = Opt("--exact-q8") is { } exact ? exact == "1" : null,
 }));
