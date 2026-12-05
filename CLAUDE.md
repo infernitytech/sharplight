@@ -107,7 +107,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   Graph-pattern fusions (attention, GELU, LayerNorm, projections, ...) are passes of the shared Core optimizer
   (`src/Sharplight.Core/Graph/Optimization`, #1526), never importer-specific code; backend-specific fusions stay in the backends' lowering.
   Inference BatchNorm (#1527): importers emit it as a per-channel `· scale + shift` after the conv (arithmetic `Sharplight.Models.BatchNormValues`,
-  graph side `Architectures/ConvNormalization`, weights `<conv>.norm.scale` / `.shift`) and `BatchNormFolding` folds it — never fold it into weights in an importer.
+  graph side `Architectures/ConvNormalization`, weights `<conv>.norm.scale` / `.shift`) and `BatchNormFolding` folds it (into Conv / DeformConv / ConvTranspose /
+  time-major Conv1d / SequenceConv2d / MatMul, #1552) — never fold it into weights in an importer.
 - Where shared import code lives (#1528, docs/import-sharing.md; "we do not want duplicate code"): before writing a helper in an importer,
   reuse or move it. Format-neutral pieces are internal Core types every importer sees through InternalsVisibleTo: decode a weight to
   floats / lazy f32 conversion `Sharplight.Models.WeightValues`, weight transforms `WeightTransforms`, weight_norm folds `WeightNormFolding`,
