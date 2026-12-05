@@ -89,6 +89,31 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
         }, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Reads one grey line at the recognizer's configured width (#1522), through the orientation classifier when the model has one: the recognizer graph of
+    /// lines up to that width and the classifier are compiled and run at load. The detector compiles per page size (both sides rounded to 32 after the side
+    /// limits), and recognizer graphs for wider lines per 160-pixel bucket, so those still compile on the first page or line that needs them.
+    /// </remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.Run(() =>
+        {
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                var line = VisionWarmUp.Image(_minWidth, _height);
+                if (_orientationProcessor is not null)
+                {
+                    IsUpsideDown(line, cancellationToken);
+                }
+
+                ReadLine(line, cancellationToken);
+            }
+        }, cancellationToken);
+    }
+
     public void Dispose()
     {
         lock (_gate)

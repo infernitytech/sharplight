@@ -179,6 +179,20 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         }, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>Embeds one small grey image and, with a text tower, one short text (#1522): both graphs take fixed input sizes, so their first runs (weight pages, host code paths, GPU pipelines) happen at load.</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        using (var image = await EmbedImageAsync(VisionWarmUp.Image(), null, cancellationToken).ConfigureAwait(false))
+        {
+        }
+
+        if (SupportsText)
+        {
+            using var text = await EmbedTextAsync("a photo", null, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public void Dispose()
     {
         _textCompiled?.Dispose();

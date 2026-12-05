@@ -146,7 +146,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   denoiser and VAE decoder at the native size, `VideoDiffusionGenerator` the text encoders and first denoiser at the default size and
   frame count (VAE decoders, image encoders, second experts and other sizes still compile on the request that needs them; models that
   barely fit compile only the text encoders); `RefinedImageGenerator` prepares both stages. Check: ImageGeneration `WarmUpTests`.
-  Vision clients, upscalers and the visual-document embedder still compile on their first request.
+  #1522 (benchmarks/1522.md): vision clients, upscalers and the visual-document embedder are prepared too (docs/notes/tasks.md "Prepared at load").
 
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817, and Metal, #1170; exposed as hosting `audioFeatureExtraction`, CLI `--audio-features`, Studio *Audio features*, #819)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
