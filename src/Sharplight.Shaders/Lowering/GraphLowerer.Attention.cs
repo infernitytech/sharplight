@@ -25,6 +25,9 @@ internal sealed partial class GraphLowerer
     /// <summary>Workgroups that key-split flash attention aims for (a few per compute unit on large GPUs).</summary>
     private const long FlashTargetWorkgroups = 768;
 
+    /// <summary>Fewest keys per key range of bidirectional attention on <c>fe</c>'s encoder tiles (see <see cref="FlashKeySplits"/>).</summary>
+    private const long EncoderRangeKeys = 256;
+
     /// <summary>Multi-sequence query rows (batched decode) up to which split-K decoding replaces the per-head kernel.</summary>
     private const long DecodeMaxSequenceRows = 64;
 
@@ -1454,12 +1457,22 @@ internal sealed partial class GraphLowerer
     /// Queries per <c>fe</c> workgroup: <see cref="DiagnosticSwitches.AttentionRegisterSoftmaxRows"/> (default 128, 8 subgroups) with
     /// the register softmax, whose subgroups need no shared memory of their own, so a K / V tile serves twice the queries; else 64.
     /// Head sizes above 128 take 64 with the register softmax too: the query rows are staged through the shared memory once, and
-    /// 128 rows of 256 values would not fit the 48 KiB Vulkan offers.
+    /// 128 rows of 256 values would not fit the 48 KiB Vulkan offers. So does bidirectional attention (<see cref="EncoderTiles"/>).
     /// </summary>
     private int FeBlockRows(AttentionPlan plan)
         => !RegisterSoftmax(plan) ? 64
             : FeDimensionSplit(plan) > 1 ? DiagnosticSwitches.AttentionSplitHeadRows
-            : WideFlashHead(plan) ? Math.Min(64, DiagnosticSwitches.AttentionRegisterSoftmaxRows) : DiagnosticSwitches.AttentionRegisterSoftmaxRows;
+            : WideFlashHead(plan) || EncoderTiles(plan) ? Math.Min(64, DiagnosticSwitches.AttentionRegisterSoftmaxRows) : DiagnosticSwitches.AttentionRegisterSoftmaxRows;
+
+    /// <summary>
+    /// Whether bidirectional attention (image / text encoders, FULL_ATTN) takes <c>fe</c>'s register softmax in 64-query blocks with 32-key
+    /// tiles instead of the 128-query blocks with 64-key tiles of causal prefill, unless <c>SHARPLIGHT_ATTN_FE_ENCODER_TILES=0</c> (#1693).
+    /// Encoders read f32 K / V (slices of the fused Q / K / V projection), whose prefetched tiles take twice the registers of an f16 cache:
+    /// 128 x 64 ran one 256-thread workgroup per SM (168 registers), 64 x 32 runs several, and short sequences pad less (197 keys: 224
+    /// instead of 256). RTX 5090, f32 ONNX files, per layer: ViT-B/16 batch 8 (197 tokens) 26.7 -> 16.5 µs without key ranges,
+    /// DINOv2-L batch 8 (257) 43.1 -> 32.8 µs, DINOv2-L at 896 px (4,097) batch 8 4,116 -> 3,518 µs (docs/benchmarks/1693.md).
+    /// </summary>
+    private static bool EncoderTiles(AttentionPlan plan) => plan.Full && DiagnosticSwitches.AttentionEncoderTiles;
 
     /// <summary>
     /// Passes in which <c>fe</c> with the register softmax stages its block's queries (<c>FE_QPASS</c>): 1 when the staged rows fit beside
@@ -1477,12 +1490,13 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Keys per tile of <c>fe</c> with the register softmax (<c>FE_BC</c>): 64, 32 for head sizes above 128 and above 256
+    /// Keys per tile of <c>fe</c> with the register softmax (<c>FE_BC</c>): 64, 32 for head sizes above 128 and bidirectional attention
+    /// (<see cref="EncoderTiles"/>), and above 256
     /// <see cref="DiagnosticSwitches.AttentionSplitHeadKeys"/> (32: K and V take turns in one buffer, <see cref="FeSharedTiles"/>; 16: both
     /// tiles at once; see <see cref="FlashTileFits"/>).
     /// </summary>
     private static int FeRegisterKeys(AttentionPlan plan)
-        => FeDimensionSplit(plan) > 1 ? (DiagnosticSwitches.AttentionSplitHeadKeys >= 32 ? 32 : 16) : WideFlashHead(plan) ? 32 : 64;
+        => FeDimensionSplit(plan) > 1 ? (DiagnosticSwitches.AttentionSplitHeadKeys >= 32 ? 32 : 16) : WideFlashHead(plan) || EncoderTiles(plan) ? 32 : 64;
 
     /// <summary>
     /// Whether the K and V tiles of <c>fe</c> take turns in one shared buffer that the score exchange of split head dimensions also reuses
@@ -1614,7 +1628,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Key ranges per query block of bidirectional flash attention (FA_KSPLIT): enough workgroups for about
-    /// <see cref="FlashTargetWorkgroups"/>, at least two key tiles per range, at most 8 ranges; 1 when the attention has spans,
+    /// <see cref="FlashTargetWorkgroups"/>, at least two key tiles per range, at most 8 ranges (<c>fe</c>'s encoder tiles: one workgroup
+    /// per compute unit, at least <see cref="EncoderRangeKeys"/> keys per range); 1 when the attention has spans,
     /// a window, causal masking or sinks, or when <c>SHARPLIGHT_ATTN_FA_KSPLIT=0</c>. Causal prompt attention on <c>fe</c> takes the
     /// adaptive key ranges of <see cref="CausalKeyRanges"/> instead.
     /// </summary>
@@ -1637,6 +1652,17 @@ internal sealed partial class GraphLowerer
         long keys = plan.SequenceRows > 0 ? BatchedAttention.SequenceKeys(plan.Node) : plan.K.Symbol is null ? plan.K.Shape[0] : Bound(Dim.Sym(plan.K.Symbol));
         long blockRows = EncoderFlash(plan) ? FeBlockRows(plan) : !CanUseFlashAttention(plan) ? 64 : 32;
         long workgroups = plan.HQ * ((rowsPerSequence + blockRows - 1) / blockRows) * sequences;
+        if (EncoderFlash(plan) && RegisterSoftmax(plan) && EncoderTiles(plan))
+        {
+            // fe's encoder tiles (#1693): key ranges only while the blocks leave compute units idle, and of at least
+            // EncoderRangeKeys keys each. The combine re-reads every range's partial rows, which cost about as much as the attention
+            // over short keys: ViT-B/16 batch 8 (197 keys, 3 ranges) fe 26.7 + combine 19.3 µs per layer on the RTX 5090; DINOv2-L
+            // batch 1 (257 keys, 80 blocks) 11.6 + 6.5 µs with 4 ranges, 12.3 µs without.
+            long units = _opt.ComputeUnits > 0 ? _opt.ComputeUnits : FlashTargetWorkgroups / 4;
+            long fill = (units + workgroups - 1) / workgroups;
+            return (int)Math.Clamp(Math.Min(fill, keys / EncoderRangeKeys), 1, 8);
+        }
+
         long wanted = (FlashTargetWorkgroups + workgroups - 1) / workgroups;
         return (int)Math.Clamp(Math.Min(wanted, (keys + 31) / 32 / 2), 1, 8);
     }
