@@ -374,7 +374,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   least 4096) and Q6_K from 1024 for N of at least 4096 (§199 / §200); smaller batches keep the f16 GEMMs. `SHARPLIGHT_NATIVE_MMQ=1` applies the
   Ada rules anywhere, `SHARPLIGHT_NATIVE_MMQ_FORMATS` / `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS` override the formats / rows.
 
-- **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) projections
+- **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) and
+  Q4Z_G128 (GPTQ / AWQ int4 group 128 in the file layout, `KQ_FMT` 62, #1448: two 68-byte blocks per 256-value step, decoded as gemm_cm2
+  does; not on Vulkan's cooperative-matrix form; `SHARPLIGHT_NATIVE_KQ_Q4Z=0` keeps the skinny GEMM and split-K gemm_cm2) projections
   at decode batches of 9-64 rows (single matmuls from the first batch past the matvec, `SHARPLIGHT_NATIVE_KQ_MIN_ROWS`), the q / k / v
   multi-output form, and a dual gate / up form (`KQ_DUAL`: the tiles interleave the rows of both matrices, 32 outputs of each per block, and
   the store applies the activation product; `SHARPLIGHT_NATIVE_KQ_DUAL=0` keeps two launches and the elementwise launch); batches whose
@@ -499,6 +501,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   loading the current one (key ranges of four tiles per warp or more), so its loads wait on L2 rather than DRAM: 4 x 130,048 keys of gpt-oss-20b 1.44 → 1.31 ms per layer
   (739 → 815 GB/s) in the harness, 2-9 % at every shape measured, gpt-oss-20b 4 x 128K decode step -2 %
   ([benchmarks.md §78](benchmarks.md)); `SHARPLIGHT_ATTN_DECODE_PF=0` turns it off (`=n`: n tiles ahead).
+  Where a launch's blocks per key range (rows x blocks per row) reach one per SM, every row runs one key range and the
+  `decode_combine` launch is skipped (`DEC_ONE_RANGE_WG`; head size 64, and 128 with at least 4 query heads per block since #1448,
+  [benchmarks/1448.md](benchmarks/1448.md); `SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n` blocks per SM, `0` off).
   `SHARPLIGHT_NATIVE_DECODE=0` keeps `decode`.
 
 **Tensor maps.** A CUDA C++ kernel can take tensor maps (`CUtensorMap`) after its scalars: the lowering states them in a header line

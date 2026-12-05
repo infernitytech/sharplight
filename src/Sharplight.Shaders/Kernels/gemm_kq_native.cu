@@ -22,6 +22,11 @@
 // H_BIAS: the store adds bias[n]. H_XRS: x is a row-ranged f16 copy whose scale words start at byte H_XRS of x (common.slang,
 // f16_range_scale); the store multiplies each row's sums by the inverse of its scale (before the bias).
 //
+// KQ_FMT 62 (#1448): Q4Z_G128 weights (GPTQ / AWQ int4, group 128) in their file layout: rows of 68-byte blocks { f16 d; f16 z;
+// u8 qs[64] } (four 32-value runs, run r's value i in the low nibble of qs[16 r + i % 16] for i < 16, the high one above), so a K step
+// is two blocks (136 bytes, 4-byte aligned: the 16-byte window around them). The decode is gemm_cm2's (matmul.slang):
+// (1024 + q) - (1024 + z) = q - z is exact in half (integer zero points), one rounding at * d.
+//
 // Specialization macros: K (a multiple of 256), N (all rows with MULTI), Y_STRIDE, KQ_FMT, MULTI, MULTI_O1, MULTI_O2, KQ_BM (16, 32, 48
 // or 64), KQ_STAGES, KQ_SPLIT, H_BIAS, H_XRS. Requires 16-byte aligned x and weights; weight rows may start at any even byte (Q6_K rows of 210-byte blocks). Grid: x = token tiles,
 // y = weight tiles (64 rows), z = K splits.
@@ -58,8 +63,10 @@
 #define KQ_BB 176
 #elif KQ_FMT == 6
 #define KQ_BB 210
+#elif KQ_FMT == 62
+#define KQ_BB 136
 #else
-#error "gemm_kq_native: KQ_FMT 4, 5 or 6"
+#error "gemm_kq_native: KQ_FMT 4, 5, 6 or 62"
 #endif
 #define KQ_BN 64
 #define KQ_THREADS 256
@@ -293,7 +300,7 @@ static __device__ __forceinline__ const unsigned char* kq_row(const KqParams& p,
 #endif
 }
 
-#if KQ_FMT != 6
+#if KQ_FMT == 4 || KQ_FMT == 5
 // The 6-bit scales and minimums of a Q4_K / Q5_K block's 12 scale bytes q (2-byte aligned), one byte each: out[0] = sc[0..3],
 // out[1] = sc[4..7], out[2] = m[0..3], out[3] = m[4..7].
 static __device__ __forceinline__ void kq_scales_mins(const unsigned char* q, kq_u32* out)
@@ -517,6 +524,48 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
                         }
                     }
                     mma(q, b);
+                }
+            }
+        }
+#elif KQ_FMT == 62
+#pragma unroll
+        for (int b2 = 0; b2 < 2; b2++)
+        {
+            // The block's d and 1024 + z as f16 pairs (exact for the integer zero points 0..15).
+            kq_u32 d2[KQ_FN], z2[KQ_FN];
+#pragma unroll
+            for (int j = 0; j < KQ_FN; j++)
+            {
+                d2[j] = kq_splat(kq_half(blk[j] + 68 * b2));
+                z2[j] = kq_splat(kq_half(blk[j] + 68 * b2 + 2) + 1024.0f);
+            }
+#pragma unroll
+            for (int run = 0; run < 4; run++)
+            {
+                kq_u32 qs[KQ_FN][2];
+#pragma unroll
+                for (int j = 0; j < KQ_FN; j++)
+                {
+#pragma unroll
+                    for (int o = 0; o < 2; o++)
+                    {
+                        qs[j][o] = kq_spread(kq_ld16(blk[j] + 68 * b2 + 4 + 16 * run + 2 * c4 + 8 * o));
+                    }
+                }
+#pragma unroll
+                for (int hi = 0; hi < 2; hi++)
+                {
+                    kq_u32 b[KQ_FN][2];
+#pragma unroll
+                    for (int j = 0; j < KQ_FN; j++)
+                    {
+#pragma unroll
+                        for (int o = 0; o < 2; o++)
+                        {
+                            b[j][o] = kq_mul2(kq_codes((qs[j][o] >> (4 * hi)) & 0x000F000Fu, z2[j]), d2[j]);   // (q - z) * d
+                        }
+                    }
+                    mma(8 * b2 + 2 * run + hi, b);
                 }
             }
         }

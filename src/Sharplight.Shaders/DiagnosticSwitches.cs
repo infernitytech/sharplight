@@ -1194,7 +1194,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n</c>: workgroups per SM (per key range: rows x workgroups per row) from which the hand-written CUDA
-    /// decode kernel (head size 64) runs one key range per row without the combine launch (#713; default 1 since #896, 0 turns the rule off).
+    /// decode kernel (head size 64; 128 with at least 4 query heads per block, #1448) runs one key range per row without the combine launch
+    /// (#713; default 1 since #896, 0 turns the rule off).
     /// </summary>
     public static int? AttentionDecodeOneRange { get; } = ReadInt("SHARPLIGHT_ATTN_DECODE_ONE_RANGE");
 
@@ -1727,6 +1728,12 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_KQ_WM=1|2</c>: warps along the token rows of the hand-written K-quant decode GEMM's tile, or null for the default (chosen per tile).</summary>
     public static int? NativeKQuantWarpRows { get; } = ReadInt("SHARPLIGHT_NATIVE_KQ_WM");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c>) keeps the decode batches (9-64 rows) of Q4Z_G128 weights (GPTQ / AWQ int4) off the
+    /// hand-written K-quant decode GEMM (<c>gemm_kq_native.cu</c>, #1448): they run on the skinny GEMM and split-K gemm_cm2 as before.
+    /// </summary>
+    public static bool NativeKQuantQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_KQ_Q4Z");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_DUAL=0</c>: K-quant gate / up pairs at decode batches run two hand-written K-quant GEMM launches and the

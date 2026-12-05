@@ -1,0 +1,28 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24109 MiB)
+decoder: MultiSequenceDecoder, slots 32, vocab 151936, device sampling: True, KV paged 8704 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 32 | 44.5 | 511 / 0 | 18.47 / 18.87, 18.22; mean 18.85 ± 0.29 |
+--- profile batch 32 (greedy)
+GPU time 432.04 ms
+   334.044 ms  77.3%    560x  min    589.8 us  attention attn_decode_native T=32,U=32,R=32,empty_runs=0|2,3
+    16.178 ms   3.7%   2240x  min      2.0 us  matmul split-k reduce splitk_reduce T=32,U=32,R=32,empty_runs=0|2,3
+    13.987 ms   3.2%   1120x  min      8.2 us  matmul [1024→3072] q8_0r split-k gemm_cm2 T=32,U=32,R=32,empty_runs=0|2,3
+     8.797 ms   2.0%   1120x  min      3.0 us  fused[Add]+RmsNorm main T=32,U=32,R=32,empty_runs=0|2,3
+     7.584 ms   1.8%    560x  min      9.2 us  matmul [1024→2048+1024+1024] q8_0r split-k gemm_cm2 T=32,U=32,R=32,empty_runs=0|2,3
+     7.545 ms   1.7%    560x  min      9.2 us  matmul [3072→1024] q8_0r split-k gemm_cm2 T=32,U=32,R=32,empty_runs=0|2,3
+     6.813 ms   1.6%    560x  min      5.1 us  attention combine decode_combine T=32,U=32,R=32,empty_runs=0|2,3
+     6.798 ms   1.6%    560x  min      7.2 us  matmul [2048→1024] q8_0r split-k gemm_cm2 T=32,U=32,R=32,empty_runs=0|2,3
+     6.248 ms   1.4%     20x  min    301.1 us  matmul [1024→151936] q8_0r gemm_cm2 T=32,U=32,R=32,empty_runs=0|2,3
+     4.651 ms   1.1%    560x  min      2.7 us  matmul [2048→1024] q8_0r x→ranged f16 to_f16_ranged T=32,U=32,R=32,empty_runs=0|2,3
+     4.613 ms   1.1%    560x  min      3.1 us  rope+qkv+cache_write rope_qkv T=32,U=32,R=32,empty_runs=0|2,3
+     4.349 ms   1.0%    560x  min      2.7 us  matmul [1024→2048+1024+1024] split-k reduce splitk_reduce T=32,U=32,R=32,empty_runs=0|2,3
+     4.197 ms   1.0%    560x  min      2.7 us  matmul [3072→1024] q8_0r x→ranged f16 to_f16_ranged T=32,U=32,R=32,empty_runs=0|2,3
+     4.063 ms   0.9%    560x  min      2.0 us  fused[Silu,Mul] main T=32,U=32,R=32,empty_runs=0|2,3
+     0.709 ms   0.2%     20x  min     28.7 us  sample sample T=32,U=32,R=32,empty_runs=0|2,3
+     0.646 ms   0.1%     40x  min      4.2 us  gather gather T=32,U=32,R=32,empty_runs=0|2,3
+     0.317 ms   0.1%     20x  min      4.0 us  matmul [1024→151936] q8_0r x→ranged f16 to_f16_ranged T=32,U=32,R=32,empty_runs=0|2,3
+     0.293 ms   0.1%     20x  min      6.2 us  matmul [1024→151936] q8_0r f16 range f16_range_unscale T=32,U=32,R=32,empty_runs=0|2,3
+     0.215 ms   0.0%     20x  min      4.1 us  RmsNorm main T=32,U=32,R=32,empty_runs=0|2,3
+
