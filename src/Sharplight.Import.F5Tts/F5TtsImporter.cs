@@ -19,8 +19,8 @@ namespace Sharplight.Import.F5Tts;
 /// <remarks>Register with <c>services.AddF5TtsImporter()</c> so that the <see cref="ModelLoader"/> opens F5-TTS checkpoints, or call <see cref="Open"/>.</remarks>
 internal sealed class F5TtsImporter : IModelImporter
 {
-    /// <summary>The canonical architecture id.</summary>
-    public const string Architecture = "f5-tts";
+    /// <summary>The canonical architecture id (<c>f5tts</c>, the adapter's; the format id is <c>f5-tts</c>).</summary>
+    public const string Architecture = Sharplight.Architectures.F5Parameters.Architecture;
 
     /// <summary>The attachment holding the character vocabulary.</summary>
     public const string CharactersAttachment = "tokenizer/characters.json";
