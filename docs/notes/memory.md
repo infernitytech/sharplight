@@ -116,6 +116,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
   disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
   `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
+  Segment workers (#1529, #1561): workers resolve the coordinator's split pieces by name (`SegmentWorker.Weight`), report each device's
+  `LargestWeightBuffer` in their hello (protocol 6) and `RemoteComputeDevice.LargestWeightBuffer` returns the smallest, so the coordinator's split and
+  its automatic rows per pass (`LlmModel`, the arena bound) respect a phone worker; the worker's own `CompiledModel` splits again (a no-op then).
   Vulkan `WeightSplittingTests` (expert-row banks, expert ranges at K=16384, grouped / transposed convolutions with a strided input `Slice`)
   pass on llvmpipe in ~30 s: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json dotnet run --project tests/Sharplight.Vulkan.Tests -c Release -- -class Sharplight.Vulkan.Tests.WeightSplittingTests` (#989).
   Row-split banks stream on Vulkan (#991): a piece's experts are read from the mapped bank it was cut from (`WeightSourceMemory.PartPointer` /
