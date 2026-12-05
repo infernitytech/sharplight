@@ -46,6 +46,13 @@ public sealed class WeightInfo
     /// the zero point's bytes (Metal, #1314). Kept by renames, row slices and joins of parts that all have it; not stored in packages.
     /// </summary>
     internal bool SymmetricZero { get; init; }
+    /// <summary>
+    /// For a block-scaled weight (<see cref="DataType.Q8_0"/>): every block scale is exactly 1, so the blocks are plain int8 codes (the
+    /// integer products of static int8 QDQ files, <see cref="Graph.Optimization.QuantizedProducts"/>, #1692). An int8 GEMM over integer
+    /// activations may then sum the int32 block products over all of K and scale once at the end (#1704). Kept by renames, row slices and
+    /// joins of parts that all have it; not stored in packages (a stored weight reads as an ordinary Q8_0 weight).
+    /// </summary>
+    internal bool UnitBlockScales { get; init; }
     /// <summary>Size of the tensor in bytes, from <see cref="Type"/> and <see cref="Shape"/>.</summary>
     public long ByteSize => Type.ByteSize(Shape.Elements());
     /// <inheritdoc/>
@@ -62,6 +69,14 @@ public sealed class WeightInfo
     /// <param name="produce">Computes the bytes on first read; the result is cached until <see cref="IWeightSource.Release"/> (a package writer releases it after writing the weight).</param>
     public static WeightInfo Derived(string name, DataType type, Shape shape, Func<byte[]> produce)
         => new() { Name = name, Type = type, Shape = shape, Source = new DerivedWeightSource(type.ByteSize(shape.Elements()), produce) };
+
+    /// <summary>A derived weight (<see cref="Derived"/>) of <see cref="DataType.Q8_0"/> blocks whose every scale is 1 (<see cref="UnitBlockScales"/>).</summary>
+    internal static WeightInfo DerivedUnitScaleCodes(string name, Shape shape, Func<byte[]> produce)
+        => new()
+        {
+            Name = name, Type = DataType.Q8_0, Shape = shape, Source = new DerivedWeightSource(DataType.Q8_0.ByteSize(shape.Elements()), produce),
+            UnitBlockScales = true,
+        };
 
     /// <summary>Same bytes under a different name and/or shape (element count must match).</summary>
     /// <param name="name">The new name.</param>
@@ -83,7 +98,7 @@ public sealed class WeightInfo
         return new()
         {
             Name = name, Type = Type, Shape = s, Source = Source, InputOrder = InputOrder, ScaleRowBlock = ViewScaleRowBlock(s), Activations = Activations,
-            Codebook = s.Equals(Shape) ? Codebook : null, SymmetricZero = SymmetricZero,
+            Codebook = s.Equals(Shape) ? Codebook : null, SymmetricZero = SymmetricZero, UnitBlockScales = UnitBlockScales,
         };
     }
 
@@ -92,7 +107,7 @@ public sealed class WeightInfo
         => new()
         {
             Name = Name, Type = Type, Shape = Shape, Source = Source, InputOrder = InputOrder, ScaleRowBlock = scaleRowBlock, Activations = activations, Codebook = Codebook,
-            SymmetricZero = SymmetricZero,
+            SymmetricZero = SymmetricZero, UnitBlockScales = UnitBlockScales,
         };
 
     /// <summary><see cref="ScaleRowBlock"/> of a view of this tensor as <paramref name="shape"/> (the same elements, row-major).</summary>
@@ -145,7 +160,7 @@ public sealed class WeightInfo
             // Slices of a stack keep whole matrices; slices of a matrix keep the groups where they start on one.
             ScaleRowBlock = Shape.Rank > 2 || (ScaleRowBlock > 0 && firstRow % ScaleRowBlock == 0) ? ScaleRowBlock : 0,
             Activations = Activations,
-            SymmetricZero = SymmetricZero,
+            SymmetricZero = SymmetricZero, UnitBlockScales = UnitBlockScales,
         };
     }
 
@@ -180,6 +195,7 @@ public sealed class WeightInfo
             ScaleRowBlock = first.Shape.Rank >= 2 ? CommonScaleRowBlock(parts, _ => true) : 0,
             Activations = CommonActivations(parts),
             SymmetricZero = parts.All(w => w.SymmetricZero),
+            UnitBlockScales = parts.All(w => w.UnitBlockScales),
         };
     }
 
@@ -219,6 +235,7 @@ public sealed class WeightInfo
             ScaleRowBlock = CommonScaleRowBlock(parts, w => w.Shape.Rank > 2 || w.Shape[0].Fixed % w.ScaleRowBlock == 0),
             Activations = CommonActivations(parts),
             SymmetricZero = parts.All(w => w.SymmetricZero),
+            UnitBlockScales = parts.All(w => w.UnitBlockScales),
         };
     }
 

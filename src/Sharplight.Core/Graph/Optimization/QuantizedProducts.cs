@@ -359,7 +359,7 @@ internal sealed partial class QuantizedProducts : IGraphPass
         long k = w.Shape.Dims.Skip(1).Aggregate(1L, (a, d) => a * d.Fixed);
         string name = (w.Weight?.Name ?? w.Name) + ".q8";
         var shape = new Shape(rows, padded);
-        var codes = WeightInfo.Derived(name, DataType.Q8_0, shape, () => Encode(readCodes(), rows, k, padded));
+        var codes = WeightInfo.DerivedUnitScaleCodes(name, shape, () => Encode(readCodes(), rows, k, padded));
         return (codes, scales);
     }
 

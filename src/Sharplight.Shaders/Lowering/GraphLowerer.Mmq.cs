@@ -180,12 +180,15 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Warp layout (warps M, warps N, fragments M, fragments N) of the int8 GEMM for a tile of <paramref name="tileRows"/>
-    /// tokens: 128-token tiles use 2x4 subgroups with 4x2 fragments, 64-token tiles 2x4 with 2x2.
+    /// tokens: 128-token tiles use 2x4 subgroups with 4x2 fragments, 64-token tiles 2x4 with 2x2. The integer form (<paramref name="integer"/>,
+    /// #1704) takes tiles of 64 columns: 128 x 64 as 4x2 subgroups with 2x2 fragments, 64 x 64 as 2x2 with 2x2 (with no block scaling its
+    /// time goes to the stores, and narrower tiles give more workgroups; RTX 4090, ViT-B/16 QDQ GPU ms at batch 1 / 2 / 8 / 32 with the
+    /// 128-row form everywhere 0.884 / 1.203 / 2.70 / 10.78 vs 0.915 / 1.243 / 2.79 / 11.31 on the default layouts, benchmarks/1704.md).
     /// </summary>
-    private static int[] MmqLayout(int tileRows) => tileRows switch
+    private static int[] MmqLayout(int tileRows, bool integer = false) => tileRows switch
     {
-        64 => DiagnosticSwitches.MmqLayout64 ?? [2, 4, 2, 2],
-        _ => DiagnosticSwitches.MmqLayout ?? [2, 4, 4, 2],
+        64 => DiagnosticSwitches.MmqLayout64 ?? (integer ? [2, 2, 2, 2] : [2, 4, 2, 2]),
+        _ => DiagnosticSwitches.MmqLayout ?? (integer ? [4, 2, 2, 2] : [2, 4, 4, 2]),
     };
 
     /// <summary>
@@ -198,9 +201,10 @@ internal sealed partial class GraphLowerer
     /// large enough to need no K split. RTX PRO 4500, Qwen3-8B-FP8 BatchBench steps of 64 decode rows plus a prompt chunk, GPU ms: 150 / 171 /
     /// 300 rows 31.1 / 31.7 / 42.0 → 27.0 / 27.7 / 36.8 (104 / 128 rows: 128-row tiles faster); serving at 16 / 64 streams moved by +4 % /
     /// +1 %, within the session spread, and greedy outputs of 129-384-token prompts round differently, so it is not the default
-    /// (benchmarks section 47). <c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: 64-row tiles exactly up to n rows.
+    /// (benchmarks section 47). <c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: 64-row tiles exactly up to n rows. The integer form
+    /// (<paramref name="integer"/>, #1704) takes 64-row tiles up to 64 rows and 128-row tiles above (the cost model is fitted to the scaled form).
     /// </summary>
-    private int MmqTileRowsFor(long rows, long n, long k, int blockK, bool fp8 = false)
+    private int MmqTileRowsFor(long rows, long n, long k, int blockK, bool fp8 = false, bool integer = false)
     {
         if (DiagnosticSwitches.MmqShortTileMaxRows is { } forced)
         {
@@ -212,7 +216,7 @@ internal sealed partial class GraphLowerer
             return 64;
         }
 
-        return !fp8 && k <= MmqShortTileMaxK && DiagnosticSwitches.MmqTileCost
+        return !fp8 && !integer && k <= MmqShortTileMaxK && DiagnosticSwitches.MmqTileCost
             && MmqTileCost(64, rows, n, k, blockK) < MmqTileCost(128, rows, n, k, blockK) ? 64 : 128;
     }
 
@@ -246,15 +250,20 @@ internal sealed partial class GraphLowerer
     /// <summary>Rows up to which the fp8 GEMM may take 64-row tiles above 64 rows (see <see cref="MmqTileRowsFor"/>).</summary>
     private const long Fp8ShortTileMaxRows = 384;
 
-    private static int MmqColumns(int tileRows)
+    private static int MmqColumns(int tileRows, bool integer = false)
     {
-        var layout = MmqLayout(tileRows);
+        var layout = MmqLayout(tileRows, integer);
         return layout[1] * layout[3] * 16;
     }
 
-    private Dictionary<string, string> MmqMacros(DataType type, long n, long k, int tileRows, int split)
+    /// <remarks>
+    /// <paramref name="integer"/>: the integer form (<c>MQ_INTEGER</c>, <see cref="MmqIntegerProduct"/>); <paramref name="yAligned"/>: the
+    /// tensor the launch writes (dense rows of N, or the split partials' scratch) starts 8-byte aligned, so even N stores column pairs as one
+    /// 8-byte store (<c>MQ_Y_PAIRS</c>; the partials' [SPLITK][T][N] slices then start aligned too).
+    /// </remarks>
+    private Dictionary<string, string> MmqMacros(DataType type, long n, long k, int tileRows, int split, bool integer = false, bool yAligned = false)
     {
-        var layout = MmqLayout(tileRows);
+        var layout = MmqLayout(tileRows, integer);
         if (layout[0] * layout[2] * 16 != tileRows)
         {
             throw new NotSupportedException($"int8 GEMM layout {string.Join(',', layout)} does not give {tileRows}-token tiles.");
@@ -262,7 +271,8 @@ internal sealed partial class GraphLowerer
 
         var macros = Macros(("WFMT", WeightFormat(type)!.Value), ("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"),
             ("MQ_WM", layout[0]), ("MQ_WN", layout[1]), ("MQ_FM", layout[2]), ("MQ_FN", layout[3]), ("MQ_BK", MmqBlockK(type, k)),
-            ("SPLITK", split), ("MQ_GENERIC_LAYOUT", DiagnosticSwitches.MmqGenericLayout));
+            ("SPLITK", split), ("MQ_GENERIC_LAYOUT", DiagnosticSwitches.MmqGenericLayout), ("MQ_INTEGER", integer ? 1 : 0),
+            ("MQ_Y_PAIRS", yAligned && DiagnosticSwitches.MmqStorePairs && n % 2 == 0 ? 1 : 0));
         AddTileGroup(macros);
         return macros;
     }
@@ -271,10 +281,10 @@ internal sealed partial class GraphLowerer
     /// K split of an 8-bit GEMM (int8 or fp8) staging <paramref name="blockK"/> values per step for <paramref name="rows"/>
     /// activation rows (grids too small to fill the GPU).
     /// </summary>
-    private int QuantizedGemmSplit(long n, long k, long rows, int blockK, bool fp8 = false)
+    private int QuantizedGemmSplit(long n, long k, long rows, int blockK, bool fp8 = false, bool integer = false)
     {
-        int tileRows = MmqTileRowsFor(rows, n, k, blockK, fp8);
-        return ChooseSplit(n, k, rows, tileRows, MmqColumns(tileRows), blockK, GemmWaveTiles);
+        int tileRows = MmqTileRowsFor(rows, n, k, blockK, fp8, integer);
+        return ChooseSplit(n, k, rows, tileRows, MmqColumns(tileRows, integer), blockK, GemmWaveTiles);
     }
 
     /// <summary>
@@ -287,14 +297,20 @@ internal sealed partial class GraphLowerer
     /// </remarks>
     /// <remarks>
     /// With <paramref name="epilogue"/> (the group after the product), the hand-written GEMM applies it in its store where
-    /// <see cref="NativeMmqEpilogueSource"/> gives a CUDA form; the returned condition holds for the batches it does (null: none).
+    /// <see cref="NativeMmqEpilogueSource"/> gives a CUDA form, the Slang GEMM for integer products (<see cref="MmqIntegerProduct"/>) where
+    /// <see cref="MmqEpilogueSource"/> gives one, for the batches it runs without a K split (#1704); the returned condition holds for the
+    /// batches whose group a store applies (null: none).
     /// </remarks>
     private Func<Bindings, bool>? EmitMmq(MatMulPlan p, MatMulEpilogue? epilogue = null)
     {
         Func<Bindings, bool>? served = null;
         var condition = _launchCondition;
-        EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
-            (tileRows, split) => Lib("mmq.slang", "gemm_mmq", MmqMacros(p.W.Type, p.N, p.K, tileRows, split)),
+        bool integer = MmqIntegerProduct(p);
+        var store = epilogue is not null && integer ? MmqEpilogueSource(p, epilogue) : null;
+        var storeServed = EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
+            (tileRows, split) => split == 1 && store is not null
+                ? MmqEpilogueKernel(store, MmqMacros(p.W.Type, p.N, p.K, tileRows, split, integer, store.Output.ByteOffset % 8 == 0))
+                : Lib("mmq.slang", "gemm_mmq", MmqMacros(p.W.Type, p.N, p.K, tileRows, split, integer, split > 1 || p.Y.ByteOffset % 8 == 0)),
             nativeEmit: UseNativeMmq(p.W.Type, p.K)
                 ? (quantized, min, max) =>
                 {
@@ -319,7 +335,13 @@ internal sealed partial class GraphLowerer
                     return true;
                 }
                 : null,
-            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null);
+            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null, store: store, integer: integer);
+        if (storeServed is not null)
+        {
+            var native = served;
+            served = native is null ? storeServed : b => native(b) || storeServed(b);
+        }
+
         return served;
     }
 
@@ -345,11 +367,19 @@ internal sealed partial class GraphLowerer
     /// split-K form that reduces in the last workgroup of each tile (splitk.slang, SPLITK_FUSED), which then replaces the partial
     /// launch and the reduction. <paramref name="nativeEmit"/>, when given instead of <paramref name="native"/>, emits a hand-written GEMM
     /// with launch arguments of its own for the quantized activations and the same row range, returning false when it does not apply.
+    /// <paramref name="store"/>: the store epilogue <paramref name="kernel"/> compiles in for K split 1 (#1704; not with <paramref name="native"/>
+    /// variants, which share the launch's arguments); the unsplit launch then writes the group's output with the epilogue's arguments, and the
+    /// returned condition holds for the batches it serves (null without <paramref name="store"/> or when the GEMM serves no batch).
     /// </summary>
-    private void EmitQuantizedGemm(MatMulPlan p, string name, ActivationCode code, int blockK, Func<int, int, CompiledKernel> kernel,
+    private Func<Bindings, bool>? EmitQuantizedGemm(MatMulPlan p, string name, ActivationCode code, int blockK, Func<int, int, CompiledKernel> kernel,
         bool tokenTilesFirst = false, Func<TensorRef, long, long, KernelVariant[]?>? native = null, Func<int, int, CompiledKernel>? fusedKernel = null,
-        long? nativeMinRows = null, Func<TensorRef, long, long, bool>? nativeEmit = null)
+        long? nativeMinRows = null, Func<TensorRef, long, long, bool>? nativeEmit = null, MmqEpilogueCode? store = null, bool integer = false)
     {
+        if (store is not null && native is not null)
+        {
+            throw new ArgumentException("A store epilogue of the quantized GEMM cannot share its launch with native variants.", nameof(store));
+        }
+
 
         long n = p.N;
         long k = p.K;
@@ -361,7 +391,7 @@ internal sealed partial class GraphLowerer
         long minRows = QuantizedGemmMinRows(p, code);
         if (rowsMax < minRows)
         {
-            return;
+            return null;
         }
 
         string label = MatMulLabel(p);
@@ -375,7 +405,9 @@ internal sealed partial class GraphLowerer
 
         bool InRange(Bindings b) => p.RowCount(b) >= minRows && p.RowCount(b) < nativeMin;
         bool fp8 = code == ActivationCode.Fp8;
-        int Split(Bindings b) => QuantizedGemmSplit(n, k, p.RowCount(b), blockK, fp8);
+        int Split(Bindings b) => QuantizedGemmSplit(n, k, p.RowCount(b), blockK, fp8, integer);
+        int TileRows(long rows) => MmqTileRowsFor(rows, n, k, blockK, fp8, integer);
+        int Columns(int tileRows) => MmqColumns(tileRows, integer);
 
         var direct = new List<KernelVariant>();
         if (nativeVariants is not null)
@@ -390,22 +422,26 @@ internal sealed partial class GraphLowerer
         foreach (int tileRows in new[] { 64, 128 })
         {
             if (minRows > splitMax || ownRows is not null
-                && !ownRows.Any(rows => MmqTileRowsFor(rows, n, k, blockK, fp8) == tileRows && QuantizedGemmSplit(n, k, rows, blockK, fp8) == 1))
+                && !ownRows.Any(rows => TileRows(rows) == tileRows && QuantizedGemmSplit(n, k, rows, blockK, fp8, integer) == 1))
             {
                 continue;
             }
 
-            int columns = MmqColumns(tileRows);
-            direct.Add(new KernelVariant(b => InRange(b) && MmqTileRowsFor(p.RowCount(b), n, k, blockK, fp8) == tileRows && Split(b) == 1,
+            int columns = Columns(tileRows);
+            direct.Add(new KernelVariant(b => InRange(b) && TileRows(p.RowCount(b)) == tileRows && Split(b) == 1,
                 kernel(tileRows, 1),
                 b => TileGrid(p.RowCount(b), tileRows, columns)));
         }
 
+        var directY = store?.Output ?? p.Y;
+        Func<Bindings, bool>? storeServed = null;
         if (direct.Count > 0)
         {
-            Emit($"{label} {name}", [p.Node], direct,
-                [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
-                [quantized, p.W], [p.Y]);
+            Emit($"{label} {name}{store?.Label}", [p.Node, .. store?.Group ?? []], direct,
+                [Pointer(quantized), Pointer(p.W), Pointer(directY), .. store?.Args.Select(a => (KernelArg)Pointer(a)) ?? [], TokenArg(p.X, p.RowsPerLead), .. store?.Scalars ?? []],
+                [quantized, p.W, .. store?.Args ?? []], [directY]);
+            var outerCondition = _launchCondition;
+            storeServed = store is null ? null : b => (outerCondition?.Invoke(b) ?? true) && InRange(b) && Split(b) == 1;
         }
 
         // Split-K: the same tiles summing K ranges into partials, then the reduction of matmul.slang.
@@ -416,17 +452,17 @@ internal sealed partial class GraphLowerer
         IEnumerable<long> probes = ownRows ?? SplitProbes(minRows, splitMax);
         foreach (long rows in probes)
         {
-            int split = QuantizedGemmSplit(n, k, rows, blockK, fp8);
+            int split = QuantizedGemmSplit(n, k, rows, blockK, fp8, integer);
             if (split > 1)
             {
-                tiledSplits.Add((MmqTileRowsFor(rows, n, k, blockK, fp8), split));
+                tiledSplits.Add((TileRows(rows), split));
                 scratchBytes = Math.Max(scratchBytes, split * rows * n * 4);
             }
         }
 
         if (tiledSplits.Count == 0)
         {
-            return;
+            return storeServed;
         }
 
         var scratch = SplitScratch(scratchBytes);
@@ -438,22 +474,22 @@ internal sealed partial class GraphLowerer
             : _ => true;
         if (fusedKernel is not null && DiagnosticSwitches.SplitKFused)
         {
-            long tiles = tiledSplits.Max(ts => Grid.Div(n, MmqColumns(ts.TileRows)) * Grid.Div(splitMax, ts.TileRows));
+            long tiles = tiledSplits.Max(ts => Grid.Div(n, Columns(ts.TileRows)) * Grid.Div(splitMax, ts.TileRows));
             var arrivals = SplitArrivals(tiles);
             var fusedVariants = tiledSplits.Select(ts => new KernelVariant(
-                b => InRange(b) && MmqTileRowsFor(p.RowCount(b), n, k, blockK, fp8) == ts.TileRows && Split(b) == ts.Split && notMulti(b),
+                b => InRange(b) && TileRows(p.RowCount(b)) == ts.TileRows && Split(b) == ts.Split && notMulti(b),
                 fusedKernel(ts.TileRows, ts.Split),
-                b => TileGrid(p.RowCount(b), ts.TileRows, MmqColumns(ts.TileRows), (uint)ts.Split)));
+                b => TileGrid(p.RowCount(b), ts.TileRows, Columns(ts.TileRows), (uint)ts.Split)));
             Emit($"{label} {name} split-k", [p.Node], [.. fusedVariants],
                 [Pointer(quantized), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
                 [quantized, p.W], [partial, p.Y, arrivals]);
-            return;
+            return storeServed;
         }
 
         var partialVariants = tiledSplits.Select(ts => new KernelVariant(
-            b => InRange(b) && MmqTileRowsFor(p.RowCount(b), n, k, blockK, fp8) == ts.TileRows && Split(b) == ts.Split && notMulti(b),
+            b => InRange(b) && TileRows(p.RowCount(b)) == ts.TileRows && Split(b) == ts.Split && notMulti(b),
             kernel(ts.TileRows, ts.Split),
-            b => TileGrid(p.RowCount(b), ts.TileRows, MmqColumns(ts.TileRows), (uint)ts.Split)));
+            b => TileGrid(p.RowCount(b), ts.TileRows, Columns(ts.TileRows), (uint)ts.Split)));
         Emit($"{label} {name} split-k", [p.Node], [.. partialVariants],
             [Pointer(quantized), Pointer(p.W), new PointerArg(scratch, 0), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W], [partial]);
@@ -465,5 +501,6 @@ internal sealed partial class GraphLowerer
         Emit($"matmul {p.Node.Output.Name} {name} split-k reduce", [p.Node], [.. reduceVariants],
             [new PointerArg(scratch, 0), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
             [partial], [p.Y]);
+        return storeServed;
     }
 }
