@@ -17698,15 +17698,16 @@
       ],
       "verification": {
         "reference": "moshi package 0.2.13 (CPU, f32, seed 0, cfg 2)",
-        "summary": "\u0027Hello world, this is a test of the speech: one two three.\u0027 with the voice expresso/ex03-ex01_happy_001_channel1_334s.wav, teacher forced over 56 steps (issue #1040): script entries, input tokens, depformer inputs, frames, end step and transcript identical; summed conditions exact, voice cross-attention rows 7.9e-7; text logits relative RMS 3.5e-5 (CPU) / 6.8e-5 (CUDA), temporal output 4.5e-5 / 1.2e-4, depformer logits 4.3e-4 / 3.6e-4; Mimi decode of the frames vs the package\u0027s audio 8.9e-7 / 7.8e-7; streamed = whole synthesis, .slm round trip identical; SynthesizeAsync (cfg 2) heard back by whisper.cpp base.en word for word (26 of 26) with the expresso and the Unmute default voice; 17.2-18.2 ms (CUDA) / 183-211 ms (CPU) per 80 ms frame on an RTX 5090 / EPYC 7543; tiny random model in the release\u0027s layout within 4.1e-4 on CPU and CUDA",
+        "summary": "\u0027Hello world, this is a test of the speech: one two three.\u0027 with the voice expresso/ex03-ex01_happy_001_channel1_334s.wav, teacher forced over 56 steps (issue #1040): script entries, input tokens, depformer inputs, frames, end step and transcript identical; summed conditions exact, voice cross-attention rows 7.9e-7; text logits relative RMS 3.5e-5 (CPU) / 6.8e-5 (CUDA) / 4.3e-5 (Vulkan, issue #1434), temporal output 4.5e-5 / 1.2e-4 / 5.7e-5, depformer logits 4.3e-4 / 3.6e-4 / 4.9e-4; Mimi decode of the frames vs the package\u0027s audio 8.9e-7 / 7.8e-7 / 8.3e-7; streamed = whole synthesis, .slm round trip identical; SynthesizeAsync (cfg 2) heard back by whisper.cpp base.en word for word (26 of 26) with the expresso and the Unmute default voice (CPU, CUDA, Vulkan); 17.2-18.2 ms (CUDA) / 183-211 ms (CPU) per 80 ms frame on an RTX 5090 / EPYC 7543, 18.4-36.2 ms (Vulkan) / 18.0-28.1 ms (CUDA) on a shared RTX 4090; tiny random model in the release\u0027s layout within 4.1e-4 on CPU and CUDA",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-04",
+        "date": "2026-12-05",
         "tests": []
       },
-      "notes": "Text to speech in English and French with voice embeddings (Voice: a voice name, or a kyutai/tts-voices .safetensors file by path); CFG is distilled into the model (GuidanceScale 1 to 4 in steps of 0.5, default 2). The catalog installs only kyutai/tts-voices\u0027 CC-BY / CC0 voices (alba-mackenna, Kyutai\u0027s Unmute voices with the default unmute-prod-website/default_voice.wav, VCTK p329, four CML-TTS French voices); its expresso and EARS voices (run_tts.py\u0027s default among them) are CC-BY-NC 4.0, non-commercial: place them in a tts-voices folder beside the model or pass the file by path. No voice cloning (the voice encoder is not released). Not verified on Vulkan or Metal.",
+      "notes": "Text to speech in English and French with voice embeddings (Voice: a voice name, or a kyutai/tts-voices .safetensors file by path); CFG is distilled into the model (GuidanceScale 1 to 4 in steps of 0.5, default 2). The catalog installs only kyutai/tts-voices\u0027 CC-BY / CC0 voices (alba-mackenna, Kyutai\u0027s Unmute voices with the default unmute-prod-website/default_voice.wav, VCTK p329, four CML-TTS French voices); its expresso and EARS voices (run_tts.py\u0027s default among them) are CC-BY-NC 4.0, non-commercial: place them in a tts-voices folder beside the model or pass the file by path. No voice cloning (the voice encoder is not released). Not verified on Metal.",
       "doc": [
         {
           "section": "3",
