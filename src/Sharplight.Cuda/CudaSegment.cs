@@ -330,6 +330,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     }
 
     private double _lastGpuMs;
+    /// <summary>When the pending execution was submitted (<see cref="SleepWhileRunning"/>).</summary>
+    private long _submitted;
+    /// <summary>How long before an execution's predicted end <see cref="SleepWhileRunning"/> stops sleeping (ms).</summary>
+    private const double SleepWaitMarginMs = 2;
+    /// <summary>Executions predicted shorter than this (ms) are waited for by spinning alone (<see cref="SleepWhileRunning"/>).</summary>
+    private const double SleepWaitMinMs = 4;
     private SegmentRunTimings _lastRunTimings;
     private readonly object _completion = new();
     /// <summary>What the submitted, not yet waited for execution ran (for error messages); null when none is in flight.</summary>
@@ -1465,8 +1471,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             _graphs[key] = first with { Runs = first.Runs + 1 };
             CudaApi.Check(CudaApi.cuEventRecord(_end, _stream), "cuEventRecord");
             QueueDownloads(downloads);
-            _pendingTimed = true;
-            _pending = "the launches of segment " + Segment.Index;
+            MarkPending("the launches of segment " + Segment.Index);
         }
         else
         {
@@ -1648,6 +1653,38 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         CopyForwardedInputs(bindings);
     }
 
+    /// <summary>Marks the execution just queued as pending: timed by <see cref="_start"/> / <see cref="_end"/>, submitted now.</summary>
+    private void MarkPending(string what)
+    {
+        _pendingTimed = true;
+        _submitted = Stopwatch.GetTimestamp();
+        _pending = what;
+    }
+
+    /// <summary>
+    /// Sleeps through most of a long execution instead of spinning in <c>cuStreamSynchronize</c> for all of it (#1653): until
+    /// <see cref="SleepWaitMarginMs"/> before the end the last execution's GPU time predicts, while the stream still runs, in 1 ms
+    /// sleeps; the synchronize then spins only for the rest. A thread that spins for a whole step uses up its CPU share, so on a host
+    /// whose CPUs other processes keep busy the kernel preempts it for a time slice (3-6 ms), often right when the GPU finished, and
+    /// the GPU waits for the next submission (gpt-oss-20b serving at 64 streams, RTX 4090, 2x CPU oversubscription: 2.4 of 13.3 ms per
+    /// step). A thread that slept most of the step runs at once when it wakes up. Executions predicted shorter than
+    /// <see cref="SleepWaitMinMs"/> spin as before (a sleep's granularity, ~1.1 ms, would cost more than it saves); a step shorter
+    /// than predicted is noticed by the next query, at most one sleep late. <c>SHARPLIGHT_CUDA_SLEEP_WAIT=0</c> spins always.
+    /// </summary>
+    private void SleepWhileRunning()
+    {
+        if (!DiagnosticSwitches.SleepWait || _lastGpuMs < SleepWaitMinMs)
+        {
+            return;
+        }
+
+        double sleepUntil = _lastGpuMs - SleepWaitMarginMs;
+        while (Stopwatch.GetElapsedTime(_submitted).TotalMilliseconds < sleepUntil && CudaApi.cuStreamQuery(_stream) == CudaApi.ErrorNotReady)
+        {
+            Thread.Sleep(1);
+        }
+    }
+
     /// <summary>
     /// Waits for the submitted execution, if any: checks it for errors and records its GPU time and the host's wait
     /// (<see cref="LastRunTimings"/>). Thread-safe (several threads may read outputs at once).
@@ -1668,6 +1705,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
             long start = Stopwatch.GetTimestamp();
             _dev.Enter();
+            SleepWhileRunning();
             Synchronize(what);
             double waitMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             float ms = 0;
@@ -1837,8 +1875,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         // The graph records the timing events itself (event record nodes around its launches).
         CudaApi.Check(CudaApi.cuGraphLaunch(entry.Exec, _stream), "cuGraphLaunch");
         _replayed = true;
-        _pendingTimed = true;
-        _pending = "the graph of segment " + Segment.Index;
+        MarkPending("the graph of segment " + Segment.Index);
     }
 
     /// <summary>
@@ -1857,8 +1894,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
         CudaApi.Check(CudaApi.cuEventRecord(_end, _stream), "cuEventRecord");
         QueueDownloads(downloads);
-        _pendingTimed = true;
-        _pending = what;
+        MarkPending(what);
     }
 
     /// <summary>

@@ -60,6 +60,9 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_CUDA_SYNC=1</c>.</summary>
     public static bool SyncEachLaunch { get; } = IsSet("SHARPLIGHT_CUDA_SYNC");
 
+    /// <summary><c>SHARPLIGHT_CUDA_SLEEP_WAIT</c> (default on): sleep through most of a long execution before spinning for its end (#1653).</summary>
+    public static bool SleepWait { get; } = ReadBool("SHARPLIGHT_CUDA_SLEEP_WAIT") is not false;
+
     /// <summary><c>SHARPLIGHT_CUDA_STAGED_COPIES</c> (default off).</summary>
     public static bool StagedCopies { get; } = IsSet("SHARPLIGHT_CUDA_STAGED_COPIES");
 
