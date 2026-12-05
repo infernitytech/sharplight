@@ -719,9 +719,10 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Macros of gemm_cm2 for a tile of <paramref name="tileRows"/> tokens (layouts: <see cref="Gemm2Layout"/>) launched with
-    /// <paramref name="kSplit"/> K slices (the caller adds SPLITK).
+    /// <paramref name="kSplit"/> K slices (the caller adds SPLITK). <paramref name="deepK"/>: K blocks of <see cref="DeepBlockK"/> values
+    /// with the unconditional prefetch (<see cref="InvariantDeepK"/>).
     /// </summary>
-    private Dictionary<string, string> Gemm2Macros(Dictionary<string, string> m, int tileRows, int kSplit = 1)
+    private Dictionary<string, string> Gemm2Macros(Dictionary<string, string> m, int tileRows, int kSplit = 1, bool deepK = false)
     {
         bool split = m.TryGetValue("GEMM_SPLIT", out var splitMacro) && splitMacro == "1";
         // The single-product form (SPLIT_PARTS 1, fast matrix precision) stages 64-value K blocks like the f16 GEMM (vit-base b1
@@ -743,7 +744,7 @@ internal sealed partial class GraphLowerer
         int[] layout = Gemm2Layout(tileRows, split, wideK);
         int threads = layout[0] * layout[1] * 32;
         int columns = layout[1] * layout[3] * 16;
-        int blockK = wideK ? 64 : 32;
+        int blockK = deepK && wideK ? DeepBlockK : wideK ? 64 : 32;
         if (layout[0] * layout[2] * 16 != tileRows || (tileRows == Gemm2TileRows && columns != Gemm2TileColumns)
             || columns != Gemm2Columns(tileRows) || tileRows * blockK / 8 % threads != 0 || columns * blockK / 16 % threads != 0)
         {
@@ -759,7 +760,7 @@ internal sealed partial class GraphLowerer
             ["GBK"] = blockK.ToString(CultureInfo.InvariantCulture),
         };
         AddTileGroup(result);
-        if (FetchAlways(m, blockK, kSplit))
+        if (blockK == DeepBlockK || FetchAlways(m, blockK, kSplit))
         {
             result["GEMM_FETCH_ALWAYS"] = "1";
         }
@@ -851,7 +852,7 @@ internal sealed partial class GraphLowerer
         foreach (int tileRows in new[] { 32, 48, 64 }.Where(rows => rows < widest))
         {
             variants.Add(new KernelVariant(b => when(b) && p.Split(b) == 1 && Gemm2TileRowsFor(p, p.RowCount(b)) == tileRows,
-                compile(Gemm2Macros(m, tileRows)), b => Gemm2Grid(p, b)));
+                compile(Gemm2Macros(m, tileRows, deepK: InvariantDeepK(p, tileRows, 1))), b => Gemm2Grid(p, b)));
         }
 
         variants.AddRange(Gemm2TileVariants(b => when(b) && p.Split(b) == 1, Gemm2Macros(m, widest), widest, p.RowCount, compile,
@@ -1931,7 +1932,7 @@ internal sealed partial class GraphLowerer
                 b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))]
             : Gemm2TileVariants(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p, p.RowCount(b)) == ts.TileRows
                                      && notMulti(b) && splitBatch(b),
-                new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
+                new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split, InvariantDeepK(p, ts.TileRows, ts.Split)))
                 {
                     ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
                     ["Y_STRIDE"] = N.ToString(CultureInfo.InvariantCulture),

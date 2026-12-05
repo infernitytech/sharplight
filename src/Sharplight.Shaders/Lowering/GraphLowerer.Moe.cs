@@ -25,18 +25,20 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// (token, slot) items up to which the expert-grouped skinny GEMM serves a step of <paramref name="w"/> (<see cref="MoeSkinnyTile"/>-row
     /// tiles; above, gemm_cm2's 32-128-row tiles), or 0 when it does not serve the matrix: 12 per expert where the skinny GEMM loads
-    /// the operands straight into the fragments (<see cref="UseDirectSkinny"/>), 1 per expert on its staged path.
+    /// the operands straight into the fragments (<see cref="UseDirectSkinny"/>), 1 per expert on its staged path, none on the staged path
+    /// where the expert-grouped int8 MMA GEMM serves the product <paramref name="n"/> (<see cref="NativeMmqMoeReplacesStagedSkinny"/>, #1642).
     /// Where the hand-written grouped MXFP4 GEMM serves the matrix it takes over earlier (<see cref="NativeMoeMinItems"/>).
     /// <c>SHARPLIGHT_MOE_SKINNY=n</c> sets the items per expert, 0 disables the skinny form. RTX PRO 4500, ms per decode step:
     /// gpt-oss-20b (MXFP4, direct, 32 experts) at 8 / 16 / 32 / 64 sequences 11.05 / 11.78 / 14.16 / 18.85 → 9.53 / 10.07 / 12.91 /
     /// 18.62, uniform routing at 96 sequences (12 per expert) 731 → 615 us per expert block, at 128 level; Qwen3-30B-A3B (Q4_K,
     /// staged, 128 experts) at 8 / 16 sequences 13.45 → 12.44 / 15.20 → 14.35 but 32 sequences (2 per expert) 18.98 → 19.87.
     /// </summary>
-    private long MoeSkinnyItems(TensorRef w, long k)
+    private long MoeSkinnyItems(Node n, TensorRef w, long k, long slots)
     {
         bool served = MoeTensorCoreGemm(w, k) && DiagnosticSwitches.MoeGemm2 && !SmallFragments && DiagnosticSwitches.MoeSortedHalfActivations
                       && DiagnosticSwitches.SkinnyGemm && k % 32 == 0;
-        long perExpert = DiagnosticSwitches.MoeSkinnyItemsPerExpert ?? (UseDirectSkinny(w.Type, half: true, 1, k) ? 12 : 1);
+        long perExpert = DiagnosticSwitches.MoeSkinnyItemsPerExpert
+                         ?? (UseDirectSkinny(w.Type, half: true, 1, k) ? 12 : NativeMmqMoeReplacesStagedSkinny(n, w, k, slots) ? 0 : 1);
         return served ? perExpert * w.Shape[0] : 0;
     }
 
@@ -244,12 +246,12 @@ internal sealed partial class GraphLowerer
     /// experts, 16 sequences 20.6 → 10.7 ms) and the skinny GEMM from one per four (gpt-oss-20b at 3 / 4 sequences 8.04 / 9.19 →
     /// 7.48 / 7.67 ms; Qwen3-30B-A3B at 8 sequences 13.71 → 12.45 ms); without tensor cores the scalar GEMM only wins much later.
     /// </summary>
-    private long IntDotPerItemMaxItems(TensorRef w, long k, long slots)
+    private long IntDotPerItemMaxItems(Node n, TensorRef w, long k, long slots)
     {
         long experts = w.Shape[0];
         long quarter = Math.Clamp(experts / 4, 8, 128);
         return InvariantMatvecItems(DiagnosticSwitches.MoeIntDotMaxItems > 0 ? DiagnosticSwitches.MoeIntDotMaxItems
-            : MoeSkinnyItems(w, k) > quarter ? quarter
+            : MoeSkinnyItems(n, w, k, slots) > quarter ? quarter
             : MoeTensorCoreGemm(w, k) ? Math.Clamp(experts / 2, 16, 128) : 128, slots);
     }
 
@@ -311,7 +313,7 @@ internal sealed partial class GraphLowerer
             var m = Macros(("WFMT", WeightFormat(w.Type)!.Value), ("K", K), ("N", N), ("E", w.Shape[0]), ("S", S), ("PER_SLOT", x.Rank == 3),
                 ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
             string source = DualExpertEpilogueSource(a, bNode, gathers, group, output, N)!;
-            long mv = IntDotPerItemMaxItems(w, K, S);
+            long mv = IntDotPerItemMaxItems(a, w, K, S);
             var tids = ids;
             EmitIntDotExpertMatvec($"matmul-id2 {output.Name} [{w.Shape[0]}x{K}→{N}]x2 {w.Type} fused[{string.Join(",", group.Select(g => g.Op.Name))}]",
                 [.. gathers, a, bNode, .. group], a, x, xs, rowsPerLead, [w, Ref(bNode.Inputs[1])], ids, y, m, mv, S,
@@ -519,7 +521,7 @@ internal sealed partial class GraphLowerer
                 ("X_STRIDE", xs), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"), ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, K, N) + "ull"));
             string source = ExpertSumEpilogueSource(product, gathers, [.. group.SelectMany(g => g.Inputs).Where(v => v != product.Output && !inGroup.Contains(v)
                 && !gathered.Contains(v)).Distinct()], scalars, group, summed, N)!;
-            long mv = IntDotPerItemMaxItems(w, K, S);
+            long mv = IntDotPerItemMaxItems(product, w, K, S);
             var tids = ids;
             EmitIntDotExpertMatvec($"matmul-id-sum {reduce.Output.Name} [{w.Shape[0]}x{K}→{N}] {w.Type} fused[{string.Join(",", group.Select(g => g.Op.Name))}]+slot-sum",
                 [.. gathers, product, .. group, permute, reduce], product, x, xs, rowsPerLead, [w], ids, y, m, mv, S,
@@ -711,7 +713,7 @@ internal sealed partial class GraphLowerer
     private long MoeMatvecMaxItems(Node n, TensorRef w, long slots)
     {
         long k = w.Shape[2];
-        return UseIntDotExpertMatvec(n, w.Type, k) ? IntDotPerItemMaxItems(w, k, slots)
+        return UseIntDotExpertMatvec(n, w.Type, k) ? IntDotPerItemMaxItems(n, w, k, slots)
             : InvariantMatvecItems(MoeTensorCoreGemm(w, k) ? DiagnosticSwitches.MoeMatvecMaxItems
                 : Math.Max(DiagnosticSwitches.MoeMatvecMaxItems, DiagnosticSwitches.MoeScalarRows * w.Shape[0]), slots);
     }
@@ -794,7 +796,7 @@ internal sealed partial class GraphLowerer
         // The hand-written grouped MXFP4 GEMM (CUDA, many rows per expert) takes over from the skinny GEMM at nativeMinItems.
         bool nativeMoe = gemm2 && UseNativeMoeGemm(w, K, N);
         long nativeMinItems = NativeMoeMinItems(E, Q4zMoe(w.Type));
-        long skinnyItems = nativeMoe ? Math.Min(MoeSkinnyItems(w, K), nativeMinItems - 1) : MoeSkinnyItems(w, K);
+        long skinnyItems = nativeMoe ? Math.Min(MoeSkinnyItems(n, w, K, S), nativeMinItems - 1) : MoeSkinnyItems(n, w, K, S);
         bool skinnyMoe = gemm2 && skinnyItems > 0;
         var wide = skinnyMoe ? MoeWideTiles(w, K) : null;
         long wideItems = wide is { } wc ? wc.ItemsPerExpert * E : 0;

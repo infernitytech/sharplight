@@ -353,6 +353,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   adds the partials in slice order, arrival counters from `SplitArrivals`), above that every tile form with `F8N_SLICES` (fresh
   accumulators per slice, `__fadd_rn` into a running total): bit-identical (`BatchInvariantFp8SplitTests`). Split launches above 16 rows
   and splits sized per product alone made steps slower (benchmarks/1508.md). Split products skip `gemm_fp8_tma.cu` (no slice form yet). Block-scaled split products: each slice from a fresh accumulator, the factors on the total (`F8N_KS`: in the fix-up).
+  Dual gate / up pairs (no split) up to `NativeFp8DeepMaxRows` (16) rows: the 32-row decode tile with a deeper cp.async ring
+  (`NativeFp8DeepStages`, 4; one block per SM; #1638). Stage counts and tile shapes change only how K blocks are copied, never the sums. The
+  tiles copy no activation rows past the batch (an MMA's output rows depend only on their own A rows; those outputs are never stored).
   The row norm's `ReductionLanes` forms add squares with an explicit `fma` (`RowNormKernelSource.SquareSum`): NVRTC contracted
   `s += v * v` differently in the 1024- and 256-thread kernels (`fma(v0, v0, v1 * v1)` vs `fma(v1, v1, v0 * v0)`), last-bit apart — any
   sum that must agree across kernel variants needs explicit fma, not source-level equality.

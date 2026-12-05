@@ -494,6 +494,12 @@ internal static class DiagnosticSwitches
     /// <summary>Forced token tile (32, 48, 64 or 128) of the in-workgroup K slices of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE</c>, #1484), or null.</summary>
     public static int? BatchInvariantSliceTile { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_SLICE_TILE") is { } tile && tile is 32 or 48 or 64 or 128 ? tile : null;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_DEEP_K=0</c>: batch-invariant gemm_cm2 launches of long K ranges (the output head) keep 64-value K blocks
+    /// instead of 128 (#1639, <c>GraphLowerer.InvariantDeepK</c>; bit-identical results, measurements).
+    /// </summary>
+    public static bool BatchInvariantDeepK { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_DEEP_K");
+
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = ReadLong("SHARPLIGHT_MMVQ_MAX_ROWS");
 
@@ -1945,6 +1951,15 @@ internal static class DiagnosticSwitches
     /// (1, every row count: batch invariance, #1110; 9 = the integer-dot matvec with 8-bit activations up to 8 rows, as before #1110).
     /// </summary>
     public static long? NativeFp4MinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_FP4_MIN_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP8_DEEP_STAGES=n</c>: most stages of the cp.async ring of <c>gemm_fp8_native.cu</c>'s 32-row decode tiles at the
+    /// fewest rows (#1638; capped by one block's shared memory; 0 or 3: the three-stage ring), or null for the default (4).
+    /// </summary>
+    public static int? NativeFp8DeepStages { get; } = ReadInt("SHARPLIGHT_NATIVE_FP8_DEEP_STAGES");
+
+    /// <summary><c>SHARPLIGHT_NATIVE_FP8_DEEP_MAX_ROWS=n</c>: most rows of that deeper ring (#1638), or null for the default (16).</summary>
+    public static long? NativeFp8DeepMaxRows { get; } = ReadLong("SHARPLIGHT_NATIVE_FP8_DEEP_MAX_ROWS");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP8_DECODE_BN=n</c>: weight rows per tile of the hand-written FP8 GEMM at decode batches (at most 64 rows), or null for the default (128: no decode form).</summary>
     public static int? NativeFp8DecodeColumns { get; } = ReadInt("SHARPLIGHT_NATIVE_FP8_DECODE_BN");
