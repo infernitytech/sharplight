@@ -446,14 +446,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   f32 row scales, derived on upload. Tiles 128x64 / 64x128 (8 warps) or 64x64 (4 warps) with a K split whose last block adds the int32 slices
   (`ChooseConvInt8`, tuned in a harness: the split's partial traffic costs about an idle third of the SMs). Each block starts its K steps at
   its own offset (`CI8_ROTATE`): blocks of one wave otherwise read the same weight lines in lockstep (-5-8 %). Its epilogue is generated CUDA
-  (`ConvInt8EpilogueSource`, with the int8 GEMM's `NativeMmqEpilogueHelpers` / `NativeMmqEpilogueExpression`) with any number of literals,
+  (`ConvInt8EpilogueSource`, with the int8 GEMM's `NativeMmqEpilogueHelpers` / `NativeMmqEpilogueExpression`) with any number of scalars (`CI8_EPI_SCALARS`, #1740),
   per-channel vectors and residuals, so the fusion planner gives int8 convs `ConvHead`s beyond `MaxConvEpilogueArgs` (`ConvInt8EpilogueFits`).
   Efficiency is still low (~150-200 TOPS of the RTX 5090's ~1,020 int8 mma.sync TOPS at ResNet-18 b8 shapes; loads-bound, not latency-bound:
   more stages changed nothing; #1724). Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off;
   `SHARPLIGHT_CONV_INT8_ELEMENTWISE=0` / `SHARPLIGHT_CONV_INT8_CODES=0` turn off #1722's two parts.
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
-  `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as `asfloat`
-  literals) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.
+  `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
+  kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.
   The store runs at one block per SM (180 registers) while the tensor cores wait, so epilogue arithmetic costs directly: `__fdiv_rn` by the
   output-QDQ scale made a [768 → 768] store 12 µs slower than the separate launch until it became a reciprocal multiply with one FMA
   correction (`div_rc`), and erff is ~13 µs of a [768 → 3072] GELU store (common.slang's A&S `erf_approx` with an IEEE reciprocal was slower
@@ -463,3 +463,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   epilogue loads interleaved with the stores each waited for the previous store (up + GELU 70.5 → 63.2 µs, DINOv2-L o + layer scale + residual
   36.2 → 32.7). `MQN_YSPLIT` (column members of a sliced product, each with its own output and `MQN_EPIS`) runs one store loop per member
   (a generic lambda over `mq_member<M>`), so each loop holds only its member's epilogue (46.1 → 43.9 µs before the pre-store pass).
+  #1740: never write a layer's constants into a generated kernel's source. The QDQ scales (and `div_rc`'s rounded reciprocal) were
+  `asfloat` literals, so every layer compiled its own ~2,000-line `gemm_mmq_native` (52 of ViT-B/16 QDQ b1's 175 PTX kernels, 136
+  of DINOv2-L b8's 275; docs/benchmarks/1740.md); `EpilogueScalars` now passes them as `FloatArg`s (a slot per constant value, in order of use, so the source depends only on
+  the group's structure) for the int8 GEMM's single and `MQN_YSPLIT` epilogues and `conv_int8`'s. Same value, same arithmetic: outputs bit-identical.

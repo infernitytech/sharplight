@@ -232,6 +232,13 @@ internal sealed partial class GraphLowerer
             macros[key] = value;
         }
 
+        // delta_chunk_prep's 8-byte P stores into the tp planes (256-byte-aligned offset, 64-half rows, 4-value columns) declare
+        // their alignment (SL_A16_CH, common.slang; #627).
+        if (AlignedLoadsByDefault)
+        {
+            macros["SL_A16_CH"] = "1";
+        }
+
         foreach (var (key, value) in DiagnosticSwitches.DeltaChunkExtraMacros)
         {
             macros[key] = value;

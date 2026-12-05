@@ -196,14 +196,14 @@ void to_f16(uint3 dtid : SV_DispatchThreadID, uniform ToF16Params p)
     uint64_t g = dtid.x;
     uint64_t row = g / (K / 8), c = (g % (K / 8)) * 8;
     if (row >= p.T) return;
-    float4* xp = (float4*)(p.x + row * X_STRIDE + c);
-    float4 a = xp[0], b = xp[1];
+    float* xp = p.x + row * X_STRIDE + c;
+    float4 a = CV_F4(xp), b = CV_F4(xp + 4);
     uint4 u;
     u.x = f32tof16(a.x) | (f32tof16(a.y) << 16);
     u.y = f32tof16(a.z) | (f32tof16(a.w) << 16);
     u.z = f32tof16(b.x) | (f32tof16(b.y) << 16);
     u.w = f32tof16(b.z) | (f32tof16(b.w) << 16);
-    ((uint4*)(p.y + row * K + c))[0] = u;
+    CV_ST16(p.y + row * K + c, u);
 }
 #endif
 
@@ -269,16 +269,16 @@ void f16_range_fixup(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     for (uint c = tid * 8; c < K; c += 2048)
     {
 #ifdef FIXUP_FROM_HALF
-        uint4 h = *(uint4*)(yr + uint64_t(c) * 2);
+        uint4 h = CV_U4(yr + uint64_t(c) * 2);
         float v[8] = { f16tof32(h.x & 0xFFFFu), f16tof32(h.x >> 16), f16tof32(h.y & 0xFFFFu), f16tof32(h.y >> 16),
                        f16tof32(h.z & 0xFFFFu), f16tof32(h.z >> 16), f16tof32(h.w & 0xFFFFu), f16tof32(h.w >> 16) };
         [ForceUnroll] for (uint e = 0; e < 8; e++) if (abs(v[e]) >= 32768.0) v[e] = xr[c + e];
         float4 a = float4(v[0], v[1], v[2], v[3]) * s, b = float4(v[4], v[5], v[6], v[7]) * s;
 #else
-        float4 a = ((float4*)(xr + c))[0] * s, b = ((float4*)(xr + c))[1] * s;
+        float4 a = CV_F4(xr + c) * s, b = CV_F4(xr + c + 4) * s;
 #endif
-        *(uint4*)(yr + uint64_t(c) * 2) = uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
-                                                f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));
+        CV_ST16(yr + uint64_t(c) * 2, uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
+                                            f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16)));
     }
     if (tid == 0)
     {
@@ -351,7 +351,7 @@ void split_rows(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform S
     float m = 0;
     for (uint c = tid * 8; c < K; c += 2048)
     {
-        float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+        float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
         m = max(m, max(max(max(abs(a.x), abs(a.y)), max(abs(a.z), abs(a.w))), max(max(abs(b.x), abs(b.y)), max(abs(b.z), abs(b.w)))));
     }
     m = WaveActiveMax(m);
@@ -362,13 +362,13 @@ void split_rows(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform S
     uint64_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
     for (uint c = tid * 8; c < K; c += 2048)
     {
-        float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+        float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
         float v[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
         uint4 lo;
         uint4 hi = split8_scaled(v, s, lo);
-        *(uint4*)(yr + uint64_t(c) * 2) = hi;
+        CV_ST16(yr + uint64_t(c) * 2, hi);
 #if SPLIT_HALVES == 2
-        *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
+        CV_ST16(yr + (uint64_t(K) + c) * 2, lo);
 #endif
     }
     if (tid == 0) *(float*)(yr + 2 * SPLIT_HALVES * uint64_t(K)) = 1.0 / s;
@@ -391,7 +391,7 @@ void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     {
         for (uint c = l * 8; c < K; c += SPLIT_LANES * 8)
         {
-            float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+            float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
             m = max(m, max(max(max(abs(a.x), abs(a.y)), max(abs(a.z), abs(a.w))), max(max(abs(b.x), abs(b.y)), max(abs(b.z), abs(b.w)))));
         }
     }
@@ -401,13 +401,13 @@ void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     uint64_t yr = uint64_t(p.y) + uint64_t(row) * (2 * SPLIT_HALVES * uint64_t(K) + 16);
     for (uint c = l * 8; c < K; c += SPLIT_LANES * 8)
     {
-        float4 a = ((float4*)(xr + c))[0], b = ((float4*)(xr + c))[1];
+        float4 a = CV_F4(xr + c), b = CV_F4(xr + c + 4);
         float v[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
         uint4 lo;
         uint4 hi = split8_scaled(v, s, lo);
-        *(uint4*)(yr + uint64_t(c) * 2) = hi;
+        CV_ST16(yr + uint64_t(c) * 2, hi);
 #if SPLIT_HALVES == 2
-        *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
+        CV_ST16(yr + (uint64_t(K) + c) * 2, lo);
 #endif
     }
     if (l == 0) *(float*)(yr + 2 * SPLIT_HALVES * uint64_t(K)) = 1.0 / s;
@@ -447,7 +447,7 @@ void split_blocks(uint3 dtid : SV_DispatchThreadID, uniform SplitBlocksParams p)
     if (live)
     {
         float* xr = p.x + row * X_STRIDE + c;
-        float4 a = ((float4*)xr)[0], b = ((float4*)xr)[1];
+        float4 a = CV_F4(xr), b = CV_F4(xr + 4);
         v[0] = a.x; v[1] = a.y; v[2] = a.z; v[3] = a.w; v[4] = b.x; v[5] = b.y; v[6] = b.z; v[7] = b.w;
     }
     float m = 0;
@@ -459,9 +459,9 @@ void split_blocks(uint3 dtid : SV_DispatchThreadID, uniform SplitBlocksParams p)
     uint4 lo;
     uint4 hi = split8_scaled(v, s, lo);
     uint64_t yr = uint64_t(p.y) + row * (2 * SPLIT_BLOCK_HALVES * uint64_t(K) + SPLIT_BLOCK_SCALE_BYTES(K));
-    *(uint4*)(yr + c * 2) = hi;
+    CV_ST16(yr + c * 2, hi);
 #if SPLIT_BLOCK_HALVES == 2
-    *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
+    CV_ST16(yr + (uint64_t(K) + c) * 2, lo);
 #endif
     if (c % 32 == 0) *(float*)(yr + 2 * SPLIT_BLOCK_HALVES * uint64_t(K) + (c / 32) * 4) = 1.0 / s;
 }
@@ -549,9 +549,9 @@ void split_strided(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifor
             [ForceUnroll] for (uint e = 0; e < 8; e++) v[e] = gSsTile[wr][g * 8 + e];
             uint4 lo;
             uint4 hi = split8_scaled(v, s, lo);
-            *(uint4*)(yr + uint64_t(k) * 2) = hi;
+            CV_ST16(yr + uint64_t(k) * 2, hi);
 #if SPLIT_HALVES == 2
-            *(uint4*)(yr + (uint64_t(K) + k) * 2) = lo;
+            CV_ST16(yr + (uint64_t(K) + k) * 2, lo);
 #endif
         }
     }

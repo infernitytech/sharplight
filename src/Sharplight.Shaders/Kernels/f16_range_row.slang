@@ -19,15 +19,15 @@ uint f16_range_row(float* xr, uint64_t yr, uint tid)
         hb[i] = 0;
         if (c < K)
         {
-            ha[i] = ((float4*)(xr + c))[0];
-            hb[i] = ((float4*)(xr + c))[1];
+            ha[i] = CV_F4(xr + c);
+            hb[i] = CV_F4(xr + c + 4);
         }
         float4 a = abs(ha[i]), b = abs(hb[i]);
         m = max(m, max(max(max(a.x, a.y), max(a.z, a.w)), max(max(b.x, b.y), max(b.z, b.w))));
     }
     for (uint c = tid * 8 + RANGE_HELD * 2048; c < K; c += 2048)
     {
-        float4 a = abs(((float4*)(xr + c))[0]), b = abs(((float4*)(xr + c))[1]);
+        float4 a = abs(CV_F4(xr + c)), b = abs(CV_F4(xr + c + 4));
         m = max(m, max(max(max(a.x, a.y), max(a.z, a.w)), max(max(b.x, b.y), max(b.z, b.w))));
     }
     m = WaveActiveMax(m);
@@ -42,15 +42,15 @@ uint f16_range_row(float* xr, uint64_t yr, uint tid)
         if (c < K)
         {
             float4 a = ha[i] * s, b = hb[i] * s;
-            *(uint4*)(yr + uint64_t(c) * 2) = uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
-                                                    f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));
+            CV_ST16(yr + uint64_t(c) * 2, uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
+                                                f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16)));
         }
     }
     for (uint c = tid * 8 + RANGE_HELD * 2048; c < K; c += 2048)
     {
-        float4 a = ((float4*)(xr + c))[0] * s, b = ((float4*)(xr + c))[1] * s;
-        *(uint4*)(yr + uint64_t(c) * 2) = uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
-                                                f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));
+        float4 a = CV_F4(xr + c) * s, b = CV_F4(xr + c + 4) * s;
+        CV_ST16(yr + uint64_t(c) * 2, uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
+                                            f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16)));
     }
     #undef RANGE_HELD
     return s == 1.0 ? 0u : asuint(1.0 / s);
