@@ -21,7 +21,13 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// <paramref name="ZeroPoint"/>, the codes' shift <paramref name="Shift"/> (the MatMulInteger's activation zero point; null: none) and
     /// the weight's int8 codes [<paramref name="N"/>, <paramref name="K"/>].
     /// </summary>
-    private sealed record DynamicInt8Plan(Value X, Value Scale, Value ZeroPoint, Value? Shift, sbyte[] Codes, long N, long K);
+    /// <remarks>
+    /// The Core pass <c>QuantizedProducts</c> (#1716) writes the products as <c>MatMul(Clip(Add(Round(Div(x, s)), z - 128), -128, 127), W₈)
+    /// + (128 - z') · Σₖ W</c>; those plans have <paramref name="ZeroPointOffset"/> 128 (ZeroPoint is z - 128) and the correction <c>Add</c>
+    /// as <paramref name="Correction"/>, which the op absorbs (it adds the same correction itself).
+    /// </remarks>
+    private sealed record DynamicInt8Plan(Value X, Value Scale, Value ZeroPoint, Value? Shift, sbyte[] Codes, long N, long K,
+        float ZeroPointOffset = 0, Node? Correction = null);
 
     /// <summary>
     /// Finds the matmuls <c>MatMul(Clip(Add(Round(Div(x, s)), z), 0, 255) [- z'], W)</c> with one-element s, z (integer-valued), z' and a
@@ -46,6 +52,12 @@ internal sealed unsafe partial class CpuCompiledSegment
             }
 
             var w = n.Inputs[1];
+            if (w.Type == DataType.Q8_0)
+            {
+                PlanRewrittenDynamicInt8(n, inSegment, weights, chains);
+                continue;
+            }
+
             if (!IsStatic(w) || w.Type != DataType.F32 || w.Rank != 2 || !GraphFacts.IsFullyStatic(w.Shape) || w.Shape[1].Fixed % IntDot.BlockSize != 0
                 || n.Inputs[0].Rank < 2 || !n.Inputs[0].Shape[-1].Equals(w.Shape[1]))
             {
@@ -82,12 +94,32 @@ internal sealed unsafe partial class CpuCompiledSegment
             chains.Add((sub, quantization.Chain));
         }
 
-        // A Sub / the quantization chain is skipped where every reader of its output is a planned product (or an absorbed Sub).
+        // A Sub / the quantization chain is skipped where every reader of its output is a planned product (or an absorbed Sub); the
+        // rewritten form's correction Add is part of its product, and the nodes computing the correction go with it when nothing else reads them.
         foreach (var (sub, _) in chains)
         {
             if (sub is not null && ReadOnlyBy(sub.Output, r => _dynamicInt8.ContainsKey(r)))
             {
                 _absorbed.Add(sub);
+            }
+        }
+
+        foreach (var plan in _dynamicInt8.Values)
+        {
+            if (plan.Correction is not { } correction)
+            {
+                continue;
+            }
+
+            _absorbed.Add(correction);
+            var term = correction.Inputs[1];
+            if (term.Producer is { Op.Name: "Mul" } mul && inSegment.Contains(mul) && ReadOnlyBy(mul.Output, r => r == correction))
+            {
+                _absorbed.Add(mul);
+                if (mul.Inputs[0].Producer is { Op.Name: "Sub" } factor && inSegment.Contains(factor) && ReadOnlyBy(factor.Output, r => r == mul))
+                {
+                    _absorbed.Add(factor);
+                }
             }
         }
 
@@ -104,6 +136,105 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
     }
 
+    /// <summary>
+    /// Plans a product of the Core pass's rewritten form (<see cref="DynamicInt8Plan"/>): <c>MatMul(c, W₈)</c> with c =
+    /// <c>Clip(Add(Round(Div(x, s)), z₁₂₈), -128, 127)</c>, W₈ a Q8_0 weight [N, K] with unit block scales, whose sole reader is
+    /// <c>Add(·, (128 - z') · Σₖ W)</c> (a <c>Mul(Sub(128, z'), Σₖ W)</c>) or <c>Add(·, 128 · Σₖ W)</c> (a constant) with exactly the
+    /// weight's sums.
+    /// </summary>
+    private void PlanRewrittenDynamicInt8(Node n, HashSet<Node> inSegment, Dictionary<Value, sbyte[]?> weights, List<(Node? Sub, Node[] Chain)> chains)
+    {
+        var w = n.Inputs[1];
+        if (!IsStatic(w) || w.Rank != 2 || !GraphFacts.IsFullyStatic(w.Shape) || w.Shape[1].Fixed % IntDot.BlockSize != 0
+            || n.Inputs[0].Rank < 2 || !n.Inputs[0].Shape[-1].Equals(w.Shape[1])
+            || DynamicCodes(n.Inputs[0], inSegment, -128f, 127f) is not { } quantization
+            || SoleConsumer(n.Output) is not { Op.Name: "Add", Inputs.Length: 2 } add || add.Inputs[0] != n.Output || !add.Output.Shape.Equals(n.Output.Shape))
+        {
+            return;
+        }
+
+        if (!weights.TryGetValue(w, out var codes))
+        {
+            weights[w] = codes = UnitScaleQ8Codes(w);
+        }
+
+        if (codes is null)
+        {
+            return;
+        }
+
+        long rows = w.Shape[0].Fixed;
+        long k = w.Shape[1].Fixed;
+        var sums = new float[rows];
+        for (long r = 0; r < rows; r++)
+        {
+            long sum = 0;
+            for (long c = 0; c < k; c++)
+            {
+                sum += codes[r * k + c];
+            }
+
+            sums[r] = sum;
+        }
+
+        var term = add.Inputs[1];
+        Value? shift;
+        if (term.Kind == ValueKind.Constant && ConstantFloats(term) is { } constant && constant.Length == rows
+            && constant.AsSpan().SequenceEqual(sums.Select(v => 128f * v).ToArray()))
+        {
+            shift = null;
+        }
+        else if (term.Producer is { Op.Name: "Mul", Inputs.Length: 2 } mul && inSegment.Contains(mul)
+            && ConstantFloats(mul.Inputs[1]) is { } columnSums && columnSums.AsSpan().SequenceEqual(sums)
+            && mul.Inputs[0].Producer is { Op.Name: "Sub", Inputs.Length: 2 } factor && inSegment.Contains(factor)
+            && ConstantFloats(factor.Inputs[0]) is [128f] && IsOneElement(factor.Inputs[1]))
+        {
+            shift = factor.Inputs[1];
+        }
+        else
+        {
+            return;
+        }
+
+        _dynamicInt8[n] = new DynamicInt8Plan(quantization.X, quantization.Scale, quantization.ZeroPoint, shift, codes, rows, k, 128f, add);
+        chains.Add((null, quantization.Chain));
+    }
+
+    /// <summary>The f32 values of a constant, or null.</summary>
+    private static float[]? ConstantFloats(Value v)
+        => v.Kind == ValueKind.Constant && v.Type == DataType.F32 && v.ConstantData is { } data ? MemoryMarshal.Cast<byte, float>(data).ToArray() : null;
+
+    /// <summary>The int8 codes [N, K] of a static Q8_0 weight whose every block scale is 1, else null.</summary>
+    private static sbyte[]? UnitScaleQ8Codes(Value w)
+    {
+        if (w.Kind != ValueKind.Weight || w.Weight is not { InputOrder: null, Codebook: null, ScaleRowBlock: 0 } info || info.Type != DataType.Q8_0)
+        {
+            return null;
+        }
+
+        using var pooled = info.ReadPooled();
+        var bytes = pooled.Span;
+        int blockBytes = (int)DataType.Q8_0.ByteSize(DataType.Q8_0.BlockSize);
+        long blocks = bytes.Length / blockBytes;
+        var codes = new sbyte[blocks * DataType.Q8_0.BlockSize];
+        ushort one = BitConverter.HalfToUInt16Bits((Half)1f);
+        for (int b = 0; b < blocks; b++)
+        {
+            int at = b * blockBytes;
+            if ((ushort)(bytes[at] | (bytes[at + 1] << 8)) != one)
+            {
+                return null;
+            }
+
+            for (int i = 0; i < DataType.Q8_0.BlockSize; i++)
+            {
+                codes[b * DataType.Q8_0.BlockSize + i] = (sbyte)bytes[at + 2 + i];
+            }
+        }
+
+        return codes;
+    }
+
     /// <summary>Whether <paramref name="v"/> is no segment output and every reader in this segment satisfies <paramref name="reader"/>.</summary>
     private bool ReadOnlyBy(Value v, Func<Node, bool> reader)
         => !_segment.Outputs.Contains(v) && _consumers.TryGetValue(v, out var list) && list.All(reader);
@@ -112,10 +243,10 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// For codes = <c>Clip(Add(Round(Div(x, s)), z), 0, 255)</c> (either Add order) in this segment, with one-element s and z, z integer-valued
     /// and each inner node read only by the next: x, s, z and the nodes Div, Round, Add, Clip; else null.
     /// </summary>
-    private (Value X, Value Scale, Value ZeroPoint, Node[] Chain)? DynamicCodes(Value codes, HashSet<Node> inSegment)
+    private (Value X, Value Scale, Value ZeroPoint, Node[] Chain)? DynamicCodes(Value codes, HashSet<Node> inSegment, float lo = 0f, float hi = 255f)
     {
         if (codes.Type != DataType.F32 || codes.Producer is not { Op.Name: "Clip" } clip || !inSegment.Contains(clip) || clip.Inputs.Length != 1
-            || clip.Attributes.Get("min", float.NaN) != 0f || clip.Attributes.Get("max", float.NaN) != 255f
+            || clip.Attributes.Get("min", float.NaN) != lo || clip.Attributes.Get("max", float.NaN) != hi
             || clip.Inputs[0].Producer is not { Op.Name: "Add" } add || add.Inputs.Length != 2)
         {
             return null;
@@ -131,7 +262,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         var x = div.Inputs[0];
         var scale = div.Inputs[1];
         Node[] chain = [div, round, add, clip];
-        if (!IsOneElement(zeroPoint) || !IsIntegerValued(zeroPoint) || !IsOneElement(scale) || x.Type != DataType.F32 || !x.Shape.Equals(codes.Shape)
+        if (!IsOneElement(zeroPoint) || !QuantizedProducts.IsIntegerValued(zeroPoint) || !IsOneElement(scale) || x.Type != DataType.F32 || !x.Shape.Equals(codes.Shape)
             || !round.Output.Shape.Equals(codes.Shape) || !div.Output.Shape.Equals(codes.Shape) || !add.Output.Shape.Equals(codes.Shape)
             || chain.Any(c => !inSegment.Contains(c)) || SoleReader(div.Output) != round || SoleReader(round.Output) != add || SoleReader(add.Output) != clip)
         {
@@ -147,33 +278,6 @@ internal sealed unsafe partial class CpuCompiledSegment
 
     /// <summary>An f32 value of one element with a static shape.</summary>
     private static bool IsOneElement(Value v) => v.Type == DataType.F32 && GraphFacts.IsFullyStatic(v.Shape) && v.Shape.Elements() == 1;
-
-    /// <summary>Whether <paramref name="v"/> holds integers: a <c>Round</c>, a <c>Clip</c> with integer bounds of one, or such a value reshaped.</summary>
-    private static bool IsIntegerValued(Value v)
-    {
-        for (int depth = 0; depth < 8 && v.Producer is { } p; depth++)
-        {
-            switch (p.Op.Name)
-            {
-                case "Round":
-                    return true;
-                case "Reshape" or "Clip" when p.Inputs.Length == 1:
-                    if (p.Op.Name == "Clip" && !(IsInteger(p.Attributes.Get("min", 0f)) && IsInteger(p.Attributes.Get("max", 0f))))
-                    {
-                        return false;
-                    }
-
-                    v = p.Inputs[0];
-                    continue;
-                default:
-                    return false;
-            }
-        }
-
-        return false;
-
-        static bool IsInteger(float f) => float.IsFinite(f) && f == MathF.Round(f);
-    }
 
     /// <summary>The values of a static f32 weight [N, K] as int8 codes when every one is an integer in [-128, 127], else null.</summary>
     private static sbyte[]? Int8Codes(Value w)
@@ -220,11 +324,19 @@ internal sealed unsafe partial class CpuCompiledSegment
         var shift = plan.Shift is null ? null : Ref(plan.Shift);
         var y = NewDense(n.Output);
         _refs[n.Output] = y;
+        // The rewritten form's correction Add (absorbed: the op adds the correction itself) gives the product the readers below see.
+        var product = n.Output;
+        if (plan.Correction is { } correction)
+        {
+            product = correction.Output;
+            _refs[product] = y;
+        }
+
         var scales = new List<DynamicInt8MatMulOp.ColumnSource>();
         var biases = new List<DynamicInt8MatMulOp.ColumnSource>();
         var postScales = new List<DynamicInt8MatMulOp.ColumnSource>();
         OutputEpilogue? epilogue;
-        if (SoleConsumer(n.Output) is { Op.Name: "Mul" } mul && ColumnVector(mul, n.Output, plan.N) is { } columnScale)
+        if (SoleConsumer(product) is { Op.Name: "Mul" } mul && ColumnVector(mul, product, plan.N) is { } columnScale)
         {
             // Scale, then optionally the bias and a second scale (DINOv2's layer scale), then the usual epilogue (residual, activation).
             scales.Add(columnScale);
@@ -248,7 +360,7 @@ internal sealed unsafe partial class CpuCompiledSegment
 
             epilogue = AbsorbEpilogue(current, y, columnBias: biases.Count == 0);
         }
-        else if (SliceScales(n.Output, plan.N) is { } slices)
+        else if (SliceScales(product, plan.N) is { } slices)
         {
             epilogue = null;
             foreach (var slice in slices.Slices)
@@ -273,10 +385,11 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
         else
         {
-            epilogue = AbsorbEpilogue(n.Output, y, columnBias: true);
+            epilogue = AbsorbEpilogue(product, y, columnBias: true);
         }
 
-        var op = new DynamicInt8MatMulOp(x, scale, zeroPoint, shift, plan.Codes, plan.N, plan.K, y, [.. scales], [.. biases], [.. postScales], epilogue);
+        var op = new DynamicInt8MatMulOp(x, scale, zeroPoint, shift, plan.Codes, plan.N, plan.K, y, [.. scales], [.. biases], [.. postScales], epilogue,
+            plan.ZeroPointOffset);
         var touched = new List<TRef?> { x, scale, zeroPoint, shift, y, epilogue?.ColumnBias, epilogue?.Residual };
         touched.AddRange(scales.Select(s => s.Values));
         touched.AddRange(biases.Select(b => b.Values));

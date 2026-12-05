@@ -24,6 +24,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
     private readonly TRef _x;
     private readonly TRef _scale;
     private readonly TRef _zeroPoint;
+    private readonly float _zeroPointOffset;
     private readonly TRef? _shift;
     private readonly byte* _w;
     private readonly float* _columnSums;
@@ -58,7 +59,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
 
     /// <param name="x">f32 activation rows [M, K] (the input of the quantization).</param>
     /// <param name="scale">One-element quantization scale s.</param>
-    /// <param name="zeroPoint">One-element zero point z added before the clip.</param>
+    /// <param name="zeroPoint">One-element zero point z added before the clip (plus <paramref name="zeroPointOffset"/>).</param>
     /// <param name="shift">One-element zero point z' subtracted from the codes, or null for none.</param>
     /// <param name="codes">The weight's int8 codes, row-major [N, K].</param>
     /// <param name="n">Output columns N.</param>
@@ -68,8 +69,10 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
     /// <param name="biases">Column biases added after the scale (none: 0).</param>
     /// <param name="postScales">Column scales applied after the bias (none: 1).</param>
     /// <param name="epilogue">Further elementwise ops of the output, or null.</param>
+    /// <param name="zeroPointOffset">Added to the zero point's value: 128 for the int8 codes of the graph's rewritten form
+    /// (<c>Clip(Add(Round(·), z - 128), -128, 127)</c>, Core <c>QuantizedProducts</c>, #1716), whose zero-point input is z - 128.</param>
     public DynamicInt8MatMulOp(TRef x, TRef scale, TRef zeroPoint, TRef? shift, ReadOnlySpan<sbyte> codes, long n, long k, TRef y,
-        ColumnSource[] scales, ColumnSource[] biases, ColumnSource[] postScales, OutputEpilogue? epilogue)
+        ColumnSource[] scales, ColumnSource[] biases, ColumnSource[] postScales, OutputEpilogue? epilogue, float zeroPointOffset = 0)
     {
         if (k % IntDot.BlockSize != 0 || codes.Length != n * k)
         {
@@ -79,6 +82,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         _x = x;
         _scale = scale;
         _zeroPoint = zeroPoint;
+        _zeroPointOffset = zeroPointOffset;
         _shift = shift;
         _y = y;
         _n = n;
@@ -134,7 +138,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         }
 
         _s = *(float*)_scale.P;
-        _z = *(float*)_zeroPoint.P;
+        _z = *(float*)_zeroPoint.P + _zeroPointOffset;
         float shift = 128f - (_shift is null ? 0f : *(float*)_shift.P);
         for (long j = 0; j < _n; j++)
         {
