@@ -133,8 +133,7 @@ public sealed class GigaAmV3ParityTests
             TestContext.Current.CancellationToken);
         TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}: {result.Text}");
         Assert.Equal(expected.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).ToArray(), result.Segments.SelectMany(s => s.Tokens).ToArray());
-        // The recognizer trims the text (the raw CTC revision starts the LibriSpeech transcript with a space token).
-        Assert.Equal(expected.GetProperty("text").GetString()!.Trim(), result.Text);
+        Assert.Equal(SingleSpaced(expected.GetProperty("text").GetString()!), result.Text);
         if (expected.GetProperty("ids").GetArrayLength() == 0)
         {
             return;
@@ -178,13 +177,20 @@ public sealed class GigaAmV3ParityTests
             var result = await provider.GetRequiredService<ISpeechRecognizer>().TranscribeAsync(
                 WavFile.Read(SpeechEnvironment.Audio(RussianName)), new SpeechRecognitionOptions(), TestContext.Current.CancellationToken);
             Assert.Equal(expected.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).ToArray(), result.Segments.SelectMany(s => s.Tokens).ToArray());
-            Assert.Equal(expected.GetProperty("text").GetString()!.Trim(), result.Text);
+            Assert.Equal(SingleSpaced(expected.GetProperty("text").GetString()!), result.Text);
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    /// <summary>
+    /// The reference text as the recognizer writes it: trimmed (the raw CTC revision starts the LibriSpeech transcript with a space token) and
+    /// runs of spaces as one. GigaAM's CTC decode joins every emitted character, so the raw CTC revision's runs of space tokens (LibriSpeech:
+    /// "е  о  н д") stay doubled there, while frame recognizers collapse them (#1464); the token ids are still compared exactly (#1565).
+    /// </summary>
+    private static string SingleSpaced(string text) => string.Join(' ', text.Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     private static float[] TimeMajor(AudioFeatures features, int frames)
     {
