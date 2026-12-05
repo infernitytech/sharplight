@@ -230,9 +230,9 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] SpeakerEmbedding(ReadOnlySpan<float> samples, CancellationToken cancellationToken = default)
     {
         RequireCloning();
-        var features = _speakerFeatures!.Value.Extract(samples);
+        using var features = _speakerFeatures!.Value.Extract(samples);
         var encoder = _speakerEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.SpeakerEncoderRole, EcapaTdnnGraph.GraphName, null, cancellationToken: cancellationToken);
-        encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == EcapaTdnnGraph.FeaturesInput), S3SpeechEncoders.TimeMajor(features));
+        encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == EcapaTdnnGraph.FeaturesInput), features.ToTimeMajor());
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = features.Frames;
         encoder.Run(run);

@@ -168,13 +168,13 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
             }
         }
 
-        var mel = _features.Extract(samples);
+        using var mel = _features.Extract(samples);
         var cond = new float[mel.Frames * _melBins];
         for (int t = 0; t < mel.Frames; t++)
         {
             for (int m = 0; m < _melBins; m++)
             {
-                cond[(t * _melBins) + m] = mel.Values[((long)m * mel.Frames) + t];
+                cond[(t * _melBins) + m] = mel.Values[(m * mel.Frames) + t];
             }
         }
 

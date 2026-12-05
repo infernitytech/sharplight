@@ -87,8 +87,8 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
     public float[] SpeakerEmbedding(ReadOnlySpan<float> samples16, CancellationToken cancellationToken = default)
     {
         var trimmed = Trim(samples16, _trimDecibels);
-        var features = _voiceFeatures.Extract(trimmed);
-        return SpeakerEmbedding(S3SpeechEncoders.TimeMajor(features), features.Frames, cancellationToken);
+        using var features = _voiceFeatures.Extract(trimmed);
+        return SpeakerEmbedding(features.ToTimeMajor(), features.Frames, cancellationToken);
     }
 
     /// <summary>The voice encoder's speaker embedding of mel energies [frames, 40] (time-major).</summary>

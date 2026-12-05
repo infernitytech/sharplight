@@ -172,6 +172,7 @@ internal sealed partial class FrameSpeechRecognizer
                 ArrayPool<float>.Shared.Return(window);
             }
 
+            using var owned = features;
             int frames = Math.Min(features.Frames, validRows * _owner._settings.RowFrames);
             while (frames > _encoder.MinFrames && _encoder.RowsOf(frames) > validRows)
             {
