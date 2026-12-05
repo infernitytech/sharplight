@@ -298,6 +298,34 @@ static __device__ __forceinline__ void h_mma(float* c, const h_u32* a, h_u32 b0,
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 
+// Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each lane's
+// row, so ptxas has no per-lane branch to sink the accumulators' last mma.sync into (docs/notes/cuda.md, "Never branch on a per-lane
+// condition ..."). st2: two f32 (8-byte aligned), st1: one f32, stw2: two 32-bit words (8-byte aligned), sth: one 16-bit value.
+static __device__ __forceinline__ void h_st2(float* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.f32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((h_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void h_st1(float* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((h_u32)live) : "memory");
+}
+
+#if H_Y16
+static __device__ __forceinline__ void h_stw2(void* a, h_u32 w0, h_u32 w1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
+                 :: "l"(a), "r"(w0), "r"(w1), "r"((h_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void h_sth(unsigned short* a, h_u32 v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.u16.u32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "r"(v), "r"((h_u32)live) : "memory");
+}
+#endif
+
 #if H_Y16
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
 static __device__ __forceinline__ h_u32 h_f2bf(float x)
@@ -961,6 +989,9 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
             for (int h = 0; h < 2; h++)
             {
                 h_u32 t = t0 + wm * H_TM + i * 16 + g + h * 8;
+                // Rows past the batch compute with the last row's tables and store nothing: no per-lane branch around the accumulator
+                // reads (h_st2, #1636).
+                const bool live = t < p.T;
 #if H_Y16
                 if (y16)
                 {
@@ -994,37 +1025,20 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                         const h_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
                         const h_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
                         const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 4;
-                        if (t >= p.T)
-                        {
-                            continue;
-                        }
-
-                        if (n + 3 < m.rows)
-                        {
-                            *(uint2*)(yr16 + n) = make_uint2(lo, hi);
-                        }
-                        else
-                        {
-                            const h_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
+                        // Rows past the batch store nothing (predicated, no branch on the lane's row: h_st2).
+                        h_stw2(yr16 + n, lo, hi, live && n + 3 < m.rows);
+                        const h_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
 #pragma unroll
-                            for (int e = 0; e < 4; e++)
-                            {
-                                if (n + e < m.rows)
-                                {
-                                    yr16[n + e] = (unsigned short)v[e];
-                                }
-                            }
+                        for (int e = 0; e < 4; e++)
+                        {
+                            h_sth(yr16 + n + e, v[e], live && n + 3 >= m.rows && n + e < m.rows);
                         }
                     }
 
                     continue;
                 }
 #endif
-                if (t >= p.T)
-                {
-                    continue;
-                }
-
+                t = live ? t : p.T - 1;
 #if MULTI
                 float* yr = m.y + (h_u64)t * m.rows;
 #else
@@ -1060,14 +1074,8 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     v1 = __fadd_rn(rv[h][j].y, v1);
 #endif
 #endif
-                    if (n + 1 < m.rows)
-                    {
-                        *(float2*)(yr + n) = make_float2(v0, v1);
-                    }
-                    else if (n < m.rows)
-                    {
-                        yr[n] = v0;
-                    }
+                    h_st2(yr + n, v0, v1, live && n + 1 < m.rows);
+                    h_st1(yr + n, v0, live && n + 1 == m.rows);
                 }
             }
         }
