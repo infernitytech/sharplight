@@ -175,7 +175,7 @@ public sealed class SegmentWorker : IDisposable
         long available = slot.MemoryLimit ?? memory.Available;
         long total = slot.MemoryLimit ?? memory.Total;
         var info = slot.Device.Info;
-        return new SegmentWorkerDevice(info.Provider, info.Name, info.Kind, total, available, isFallback);
+        return new SegmentWorkerDevice(info.Provider, info.Name, info.Kind, total, available, isFallback, slot.Device.LargestWeightBuffer);
     }
 
     private async Task AcceptLoop(ISegmentListener listener)

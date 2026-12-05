@@ -67,6 +67,13 @@ public sealed class RemoteComputeDevice : IComputeDevice
     /// <inheritdoc/>
     public long AvailableMemory => GetMemoryInfo().Available;
 
+    /// <summary>
+    /// The smallest largest weight buffer of the worker's devices (its fallback included), as it reported them when the connection opened: the
+    /// worker compiles received segments directly on its devices, so the coordinator's <see cref="CompiledModel"/> splits larger weights for it
+    /// (#1561).
+    /// </summary>
+    public long LargestWeightBuffer => Worker.LargestWeightBuffer;
+
     /// <inheritdoc/>
     public IReadOnlySet<string> EnabledFeatures => DeviceFeatures.Effective(Info.Features);
 

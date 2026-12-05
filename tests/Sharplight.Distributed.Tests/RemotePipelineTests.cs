@@ -268,8 +268,52 @@ public class RemotePipelineTests
         }
     }
 
-    /// <summary>A device whose weight buffers hold at most <paramref name="largest"/> bytes (otherwise the wrapped one).</summary>
-    private sealed class LargestBufferDevice(IComputeDevice inner, long largest) : IComputeDevice
+    [Fact]
+    public void CoordinatorSplitsWeightsForAWorkersLargestBuffer()
+    {
+        // The reverse of #1529 (#1561): the worker's device has a largest weight buffer (a phone's Vulkan without sparse binding), the
+        // coordinator's own device none. The worker reports the limit in its hello and the remote device returns it, so the coordinator's
+        // placement sees it: its graph splits SmolLM2's larger weights into row ranges the worker resolves, and the automatic rows per pass
+        // are bounded by the worker's buffer too (LlmModel). The worker's device refuses any weight that does not fit, as the real one would.
+        string path = TestModels.Require(TestModels.SmolLm);
+        float[][] reference;
+        int[] expected;
+        using (var cpu = TestModels.Cpu())
+        using (var single = TestModels.Load(path, [cpu]))
+        using (var decoder = single.CreateBatchDecoder(1, 256))
+        {
+            (expected, reference) = TestModels.Greedy(decoder, single, Prompt, 8);
+        }
+
+        const long largest = 600_000;
+        using var worker = TestModels.StartWorker(path, o => o.Devices = [new DeviceSlot { Device = new LargestBufferDevice(TestModels.Cpu(), largest, enforce: true), MemoryLimit = TestModels.MemoryLimit }]);
+        using var provider = new RemoteProvider(TestModels.Options(worker));
+        var remote = provider.OpenAll();
+        try
+        {
+            Assert.Equal(largest, Assert.Single(remote).LargestWeightBuffer);
+            using var local = TestModels.Cpu();
+            using var split = TestModels.Load(path, [local, .. remote]);
+            using var decoder = split.CreateBatchDecoder(1, 256);
+            var (tokens, logits) = TestModels.Greedy(decoder, split, Prompt, 8);
+            Assert.Equal(expected, tokens);
+            Assert.True(TestModels.MaxDifference(reference, logits) < 1e-3f, $"logits differ by {TestModels.MaxDifference(reference, logits)}");
+            Assert.All(remote, d => Assert.True(d.Statistics.Executions > 0));
+        }
+        finally
+        {
+            foreach (var device in remote)
+            {
+                device.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// A device whose weight buffers hold at most <paramref name="largest"/> bytes (otherwise the wrapped one); with <paramref name="enforce"/>
+    /// it refuses to compile a segment holding a larger weight.
+    /// </summary>
+    private sealed class LargestBufferDevice(IComputeDevice inner, long largest, bool enforce = false) : IComputeDevice
     {
         public DeviceInfo Info => inner.Info;
 
@@ -279,7 +323,15 @@ public class RemotePipelineTests
 
         public OpSupport Supports(Graph.Node node) => inner.Supports(node);
 
-        public ICompiledSegment Compile(GraphSegment segment, CompileOptions options) => inner.Compile(segment, options);
+        public ICompiledSegment Compile(GraphSegment segment, CompileOptions options)
+        {
+            if (enforce && segment.Weights.Select(v => v.Weight).FirstOrDefault(w => w is not null && w.ByteSize > largest) is { } oversized)
+            {
+                throw new InvalidOperationException($"weight {oversized} ({oversized.ByteSize} B) exceeds the largest buffer ({largest} B)");
+            }
+
+            return inner.Compile(segment, options);
+        }
 
         public void Dispose() => inner.Dispose();
     }

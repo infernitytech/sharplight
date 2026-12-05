@@ -31,6 +31,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   clip whose last chunk is whole frames: transformers reflect-pads a partial chunk inside every conv, the client zero-pads it). Chunking / RMS scales /
   overlap-add live in `AudioCodecClient` (chunks stop at the one reaching the end: all whole but the last) (component config `chunkLength` / `chunkStride` / `normalize` / `channels`), the scales in `CodecCodes.Scales`.
   Artifact `refs/encodec48-refs-issue-864.tar.gz` (into `~/models/audio-models/refs`).
+  Higgs Audio v2 tokenizer (#1559): `higgs-audio-v2-tokenizer` = k2-fsa/OmniVoice's `audio_tokenizer/`; refs `reference_higgs_audio_tokenizer.py` (needs
+  torchaudio: `pip install --no-deps --target <dir> torchaudio==2.11.1` + `PYTHONPATH=<dir>` works with torch 2.15), artifact
+  `refs/higgs-audio-tokenizer-refs-issue-1559.tar.gz` (extract into `~/models/audio-models`). It also writes each code's runner-up entry and relative distance
+  gap (`higgs_codes_alt.i32` / `higgs_codes_gap.f32`): jfk codebook 4 frame 11 is a 1.8e-6 tie (410 vs 520) that the CPU flips, which `HiggsAudioCodecTests`
+  accepts below a gap of 1e-5 (the next-closest tie is 6.4e-5).
   MusicGen melody (#862): `musicgen-melody`, `musicgen-stereo-melody` (canonical `musicgen` + `musicgen.chroma.*`: conditioning rows prefilled into the step
   graphs' KV caches, host chroma `MelodyChroma`); refs artifact `refs/musicgen-melody-refs-issue-862.tar.gz`. The reference script prints the smallest guided
   top-2 margins: pick a prompt whose smallest is ≳ 7e-3 (CUDA flipped a 4e-3 one). torchaudio has no build for torch 2.15, so the script spells out the
