@@ -163,7 +163,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   on half-warps — wrong products only on partial tiles, nondeterministic, hangs with a `printf`, right with `ptxas -O0`, sanitizers clean
   (#1274, §383: `gemm_fp4_native.cu`'s 2 x 4 grouped tile at K = 256). Store through predicated PTX (`f4n_st2` / `f4n_st1`) with a clamped row
   instead, and check `cuobjdump -sass | grep -c MMA` against the expected count. `SHARPLIGHT_DUMP_KERNELS` writes CUDA C++ kernels as `.cu`
-  (headers and macros; buildable with nvcc, `bench/results/s1274/harness.cu`) and `.cu.txt`.
+  (headers and macros; buildable with nvcc, `bench/results/s1274/harness.cu`) and `.cu.txt` (Slang kernels: the PTX).
+  `tools/cuda-mma-sass-audit.py <dump dirs> [--ptx]` builds every dump and flags MMAs inside a forward per-lane branch region that holds a
+  global store and no loop (the #1274 shape; it reports #1274's pre-fix kernel, 85 instead of 64 `OMMA`, and nothing else): run it on the dumps of
+  the affected tests / a BatchBench run after changing a kernel's tile shapes or stores, or after a toolkit update. #1322 audited all MMA kernels
+  (CUDA 13.2, sm_120f; docs/benchmarks/1322.md): none affected, though f16 / fp8 / mmq / kq / moe / attention stores still branch per lane.
   Kernel stores through `float2` / `float4` must check the address (rows of an odd width start at odd floats every other row; `gemm_kq_native.cu`'s
   `kq_aligned8`, #1032). Ada's lowering differs from Blackwell's mainly by `native_gemm_int8_preferred` (K-quant 5-8 rows on the int-dot matvec
   instead of `gemm_kq_native` / `gemm_sk`): `SHARPLIGHT_DISABLE_FEATURES=native_gemm_int8_preferred` runs Blackwell's choices on an RTX 4090.
