@@ -137,3 +137,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   1.21-1.37x (Apple 10), 1.41-1.43x (RTX 4090 CUDA) for dense Q4_K_M LLMs. When a lowering adds scratch, re-run that test. `Estimate`'s
   `ActivationBytes` = arena + graph I/O + 256 MiB granule + resident share / 25; `ResolveBatchTokens` bounds rows by the arena alone against
   `LargestWeightBuffer`, with R = slots logits rows.
+- Native heap retention (#1632): CPU buffers come from glibc `malloc`, which keeps freed blocks below its (dynamic, up to 32 MB) mmap
+  threshold in its per-thread arenas. Without a trim, a test process that loads and disposes models in turn held 23.6 GB anonymous in its
+  24 GB scope (9.3 GB of it free blocks; 7.6 → 2.9 GB after one `malloc_trim(0)` between MusicGen tests), and cgroup-based
+  `AvailableMemory` counted the retained bytes as used ("has no room"). `NativeHeapTrim` (Sharplight.Cpu) trims once per 64 MiB released by
+  disposed segments and before `CpuDevice.AvailableMemory`; `SHARPLIGHT_CPU_HEAP_TRIM=0` turns it off. To check a live process:
+  `grep Anonymous /proc/<pid>/smaps_rollup`, then `gdb -p <pid> -batch -ex 'call (int)malloc_trim(0)'` and compare.
