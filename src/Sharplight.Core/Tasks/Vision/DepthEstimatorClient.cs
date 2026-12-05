@@ -78,6 +78,13 @@ internal sealed class DepthEstimatorClient : IDepthEstimator
         }, cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>Runs one small grey image (#1522): the graph takes a fixed input size, so the first run of the request's graph (weight pages, host code paths, GPU pipelines) happens at load.</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        using var depth = await EstimateAsync(VisionWarmUp.Image(), new DepthEstimationOptions { ResizeToInput = false }, cancellationToken).ConfigureAwait(false);
+    }
+
     public void Dispose()
     {
         _compiled.Dispose();

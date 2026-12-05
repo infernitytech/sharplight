@@ -1,0 +1,6 @@
+tier_0_0.6G_r1: generated: 128 tok, 8.22 tok/s | tier fills 4 | read 69.32 GB, waited 6.48 s | load 15.24
+off_0_0.6G_r1: generated: 128 tok, 8.59 tok/s | tier fills 0 | read 74.69 GB, waited 6.53 s | load 14.05
+tier_0_0.6G_r2: generated: 128 tok, 9.09 tok/s | tier fills 4 | read 69.32 GB, waited 6.46 s | load 17.88
+off_0_0.6G_r2: generated: 128 tok, 8.25 tok/s | tier fills 0 | read 74.69 GB, waited 6.64 s | load 14.04
+tier_0_0.6G_r3: generated: 128 tok, 8.84 tok/s | tier fills 4 | read 69.32 GB, waited 6.47 s | load 13.40
+off_0_0.6G_r3: generated: 128 tok, 8.27 tok/s | tier fills 0 | read 74.68 GB, waited 6.65 s | load 11.05

@@ -361,6 +361,92 @@ public class MiniCpmoTtsTests
     }
 
     /// <summary>
+    /// A streaming spoken answer beside another user's text-only request on one engine (#1495): the other request never holds, so the engine keeps stepping
+    /// while the voice works on its first audio; with <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE</c> (default 0.7) it yields the device for a share of each step.
+    /// The report has the spoken answer's first audio and both texts' times, measured from the submit (both at once) after a short warm-up answer; whisper
+    /// base.en must hear most of the spoken answer.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    public async Task Spoken_answer_beside_a_text_request(bool gpu)
+    {
+        TtsModels.Require(Model, Llm, Path.Combine(Token2Wav, "prompt_cache.gguf"), Whisper);
+        var ct = TestContext.Current.CancellationToken;
+        var slot = TtsModels.Open(gpu);
+        using var llmModel = TtsModels.Load(slot, Llm);
+        using var llm = new LlmModel(llmModel, leaveOpen: true);
+        // Text only and a small KV cache (16 GB Mac, #1207); two slots for the two users.
+        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 2, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
+        using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: true);
+        var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
+        using (var warmup = await speech.BeginAnswerAsync(cancellationToken: ct))
+        {
+            var warm = new ChatRequest
+            {
+                Messages = [new ChatTurn("user", "Repeat exactly this sentence and nothing else: Good morning, how are you today?")],
+                MaxTokens = 16, Sampling = SamplingOptions.Greedy, Speech = warmup,
+            };
+            await service.Submit(warm, ct).CompleteAsync(ct);
+            await foreach (var _ in warmup.ReadAudioAsync(ct))
+            {
+            }
+        }
+
+        using var answer = await speech.BeginAnswerAsync(cancellationToken: ct);
+        var spoken = new ChatRequest
+        {
+            Messages = [new ChatTurn("user", "Repeat exactly this text and nothing else: " + LongAnswer)],
+            MaxTokens = 128, Sampling = SamplingOptions.Greedy, Speech = answer,
+        };
+        var other = new ChatRequest
+        {
+            Messages = [new ChatTurn("user", "Write a short story about a lighthouse keeper and a storm.")],
+            MaxTokens = 160, Sampling = SamplingOptions.Greedy,
+        };
+        var samples = new List<float>();
+        int chunks = 0;
+        int rate = answer.SampleRate;
+        TimeSpan firstAudio = default;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var otherCompletion = service.Submit(other, ct).CompleteAsync(ct);
+        var otherDone = otherCompletion.ContinueWith(_ => clock.Elapsed, ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        var completion = service.Submit(spoken, ct).CompleteAsync(ct);
+        var textDone = completion.ContinueWith(_ => clock.Elapsed, ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        await foreach (var chunk in answer.ReadAudioAsync(ct))
+        {
+            if (chunks++ == 0)
+            {
+                firstAudio = clock.Elapsed;
+            }
+
+            rate = chunk.SampleRate;
+            samples.AddRange(chunk.ToMono().Samples.Span);
+        }
+
+        var allAudio = clock.Elapsed;
+        var result = await completion;
+        var otherResult = await otherCompletion;
+        var textTime = await textDone;
+        var otherTime = await otherDone;
+        string text = result.Choices[0].Text;
+
+        var audio = new AudioBuffer(samples.ToArray(), rate);
+        using var whisper = TtsModels.Load(TtsModels.Open(false), Whisper);
+        using var recognizer = TtsModels.Recognizer(whisper);
+        string heard = (await recognizer.TranscribeAsync(audio, null, ct)).Text;
+        var said = Words(text);
+        var heardWords = Words(heard).ToHashSet();
+        int matched = said.Count(heardWords.Contains);
+        ParityReport.Write($"MiniCPM-o own voice beside a text request {(gpu ? "gpu" : "cpu")} (share {Environment.GetEnvironmentVariable("SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE") ?? "default"}):"
+            + $" first audio after {firstAudio.TotalSeconds:F2} s, spoken text ({result.Choices[0].Usage.CompletionTokens} tokens) in {textTime.TotalSeconds:F2} s,"
+            + $" other text ({otherResult.Choices[0].Usage.CompletionTokens} tokens) in {otherTime.TotalSeconds:F2} s, all audio after {allAudio.TotalSeconds:F2} s"
+            + $" ({chunks} chunks, {samples.Count / (double)rate:F2} s); whisper base.en hears {matched} of {said.Length} words");
+        Assert.NotEmpty(said);
+        Assert.True(chunks >= 1);
+        Assert.True(matched >= 0.7 * said.Length, $"whisper heard {matched} of {said.Length} words");
+    }
+
+    /// <summary>
     /// Where the time to the first audio goes (#1207), without the language model's own generation: the LLM's hidden states for <see cref="LongAnswer"/>
     /// (teacher-forced, as in <see cref="Speaks_a_sentence_end_to_end"/>), then, after a warm-up pass of each part, the streaming TTS's first text chunk
     /// (<see cref="MiniCpmoTts.StreamingTextChunk"/> tokens: condition rows + prefill + the first token, then one step per token) up to the tokens token2wav's

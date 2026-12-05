@@ -65,7 +65,7 @@ internal sealed class GraniteSwitchGgufMapping : GgufDecoderFamilyMapping
         long rows = w.Shape[1].Fixed;
         int heads = query ? g.Int("attention.head_count") : g.Int("attention.head_count_kv");
         var flat = w.As(w.Name, new Shape(slots * rows, w.Shape[2].Fixed));
-        return DecoderGgufMapping.UnpermuteRows(flat, checked((int)(slots * heads))).As(w.Name, w.Shape);
+        return RopePermutation.ToRotateHalf(flat, checked((int)(slots * heads))).As(w.Name, w.Shape);
     }
 
     /// <inheritdoc/>

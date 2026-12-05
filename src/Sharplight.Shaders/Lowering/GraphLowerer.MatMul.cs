@@ -948,10 +948,11 @@ internal sealed partial class GraphLowerer
         bool mmq = !invariant && QuantizedActivationsAllowed(n) && UseMmq(plan.W.Type, plan.N, plan.K);
         bool fp8Gemm = !invariant && !mmq && UseFp8Gemm(plan.W.Buffer.Weight, plan.W.Type, plan.K);
         bool fp4Gemm = !invariant && !mmq && !fp8Gemm && UseNativeFp4Gemm(plan);
-        // #1149: the hand-written f16 or FP8 GEMM that adds the residual rows in its store; without one the matmul runs as before.
+        // #1149: the hand-written f16 or FP8 GEMM (#1554: the FP4 GEMM) that adds the residual rows in its store; without one the matmul runs as before.
         bool residualF16 = residualNorm && epilogue is not null && !invariant && !mmq && !fp8Gemm && !fp4Gemm && UseResidualF16Gemm(plan, epilogue);
         bool residualFp8 = residualNorm && epilogue is not null && fp8Gemm && UseResidualFp8Gemm(plan, epilogue);
-        if (residualNorm && !residualF16 && !residualFp8)
+        bool residualFp4 = residualNorm && epilogue is not null && fp4Gemm && UseResidualFp4Gemm(plan, epilogue);
+        if (residualNorm && !residualF16 && !residualFp8 && !residualFp4)
         {
             epilogue = null;
         }
@@ -1037,7 +1038,11 @@ internal sealed partial class GraphLowerer
             // Emitted under the outer condition only, so that matmuls reading the same rows (q / k / v) share the FP4 activations.
             var beforeFp4 = _launchCondition;
             _launchCondition = outer;
-            EmitNativeFp4Gemm(plan, generic is not null);
+            if (EmitNativeFp4Gemm(plan, generic is not null, residualFp4 ? epilogue : null) is { } fp4Residual)
+            {
+                residualServed = fp4Residual;
+            }
+
             _launchCondition = b => (beforeFp4?.Invoke(b) ?? true) && plan.RowCount(b) < NativeFp4MinRows;
         }
         else if (library)

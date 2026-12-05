@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sharplight.Import.Safetensors;
@@ -196,17 +195,15 @@ internal sealed class CsmHfMapping : IHfArchitectureMapping
             int elementBytes = heads.Type == DataType.F32 ? 4 : 2;
             var raw = new byte[width * vocabulary * elementBytes];
             heads.Source.Read(0, raw);
+            var decoded = new float[width * vocabulary];
+            WeightValues.Decode(heads.Type, raw, decoded);
             var values = new float[width * vocabulary];
             for (long k = 0; k < width; k++)
             {
                 for (long o = 0; o < vocabulary; o++)
                 {
                     long i = (k * vocabulary) + o;
-                    values[(o * width) + k] = heads.Type == DataType.F32
-                        ? BitConverter.ToSingle(raw, (int)(i * 4))
-                        : heads.Type == DataType.BF16
-                            ? BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan((int)(i * 2))) << 16)
-                            : (float)BinaryPrimitives.ReadHalfLittleEndian(raw.AsSpan((int)(i * 2)));
+                    values[(o * width) + k] = decoded[i];
                 }
             }
 

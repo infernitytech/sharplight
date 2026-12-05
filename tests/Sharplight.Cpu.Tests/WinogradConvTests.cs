@@ -10,6 +10,7 @@ namespace Sharplight.Cpu.Tests;
 /// channels-last conv's, and (with SHARPLIGHT_BENCH=1) its throughput against the direct conv. The tests of this class toggle
 /// <see cref="WinogradConvOp.Policy"/> and run one after another.
 /// </summary>
+[Collection(CpuThreadsCollection.Name)]
 public class WinogradConvTests
 {
     public static IEnumerable<object[]> Cases()

@@ -23,6 +23,7 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
     // The machine epsilon of float (torch.finfo(torch.float).eps), Kaldi's floor of the energies.
     private const double FloatEpsilon = 1.1920928955078125e-07;
 
+    private readonly BufferPool _pool;
     private readonly int _frameLength;
     private readonly int _fftSize;
     private readonly double _preemphasis;
@@ -33,9 +34,11 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
 
     /// <summary>Creates the extractor from a feature-extractor component's configuration.</summary>
     /// <param name="component">The component (configuration keys in the remarks).</param>
+    /// <param name="pool">The pool of the feature values (the model's <see cref="BufferPool"/>), or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
     /// <exception cref="InvalidDataException">The configuration is inconsistent.</exception>
-    public KaldiFilterBank(ModelComponent component)
+    public KaldiFilterBank(ModelComponent component, BufferPool? pool = null)
     {
+        _pool = pool ?? BufferPool.Shared;
         ArgumentNullException.ThrowIfNull(component);
         SampleRate = component.ConfigValue("sampleRate", 16000);
         _frameLength = component.ConfigValue("frameLength", 400);
@@ -83,12 +86,13 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
         int frames = samples.Length < _frameLength ? 0 : 1 + ((samples.Length - _frameLength) / HopLength);
-        var values = new float[Channels * frames];
+        var owner = _pool.Rent<float>(Channels * frames);
+        var values = owner.Span;
         float[] signal = ArrayPool<float>.Shared.Rent(samples.Length);
         try
         {
             samples.CopyTo(signal);
-            ComputeFrames(signal, frames, values);
+            ComputeFrames(signal, frames, owner.Memory);
         }
         finally
         {
@@ -99,7 +103,7 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
         {
             for (int m = 0; m < Channels; m++)
             {
-                var channel = values.AsSpan(m * frames, frames);
+                var channel = values.Slice(m * frames, frames);
                 double sum = 0;
                 foreach (float value in channel)
                 {
@@ -114,13 +118,13 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
             }
         }
 
-        return new AudioFeatures(values, Channels, frames);
+        return new AudioFeatures(owner, Channels, frames);
     }
 
     private static double MelScale(double frequency) => 1127.0 * Math.Log(1.0 + (frequency / 700.0));
 
     // The log mel energies of every frame into the channel-major values; each thread works in one rented array (frame, real, imaginary, 2 · fftSize work).
-    private void ComputeFrames(float[] signal, int frames, float[] values)
+    private void ComputeFrames(float[] signal, int frames, Memory<float> values)
     {
         int bins = _fftSize / 2;
         int n = _fftSize;
@@ -148,6 +152,7 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
                 }
 
                 _transform.Forward(input, real, imaginary, scratch.AsSpan(3 * n, 2 * n));
+                var output = values.Span;
                 for (int m = 0; m < Channels; m++)
                 {
                     double energy = 0;
@@ -160,7 +165,7 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
                         }
                     }
 
-                    values[(m * frames) + frame] = (float)Math.Log(Math.Max(energy, FloatEpsilon));
+                    output[(m * frames) + frame] = (float)Math.Log(Math.Max(energy, FloatEpsilon));
                 }
 
                 return scratch;

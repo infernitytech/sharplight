@@ -63,7 +63,7 @@ internal static class KokoroTextGraph
         var places = b.Gather(b.Weight("bert.embeddings.position_embeddings.weight"), positions);
         var types = b.Slice(b.Weight("bert.embeddings.token_type_embeddings.weight"), 0, 0, 1);
         var x = b.Add(b.Add(words, places), types);
-        x = LayerNorm(b, x, "bert.embeddings.LayerNorm", 1e-12f);
+        x = b.LayerNormModule(x, "bert.embeddings.LayerNorm", 1e-12f);
         x = b.Linear(x, "bert.encoder.embedding_hidden_mapping_in.weight", "bert.encoder.embedding_hidden_mapping_in.bias");
         const string layer = "bert.encoder.albert_layer_groups.0.albert_layers.0.";
         long heads = p.BertHeads;
@@ -74,9 +74,9 @@ internal static class KokoroTextGraph
             Value Project(string name) => b.Reshape(b.Linear(x, layer + "attention." + name + ".weight", layer + "attention." + name + ".bias"), 0, heads, headDim);
             var attended = b.Emit1("Attention", [Project("query"), Project("key"), Project("value")], Attributes.From(("scale", 1f / MathF.Sqrt(headDim)), ("causal", false)));
             var o = b.Linear(b.Reshape(attended, 0, p.BertHidden), layer + "attention.dense.weight", layer + "attention.dense.bias");
-            var h = LayerNorm(b, b.Add(x, o), layer + "attention.LayerNorm", 1e-12f);
+            var h = b.LayerNormModule(b.Add(x, o), layer + "attention.LayerNorm", 1e-12f);
             var ff = b.Linear(b.Unary("GeluTanh", b.Linear(h, layer + "ffn.weight", layer + "ffn.bias")), layer + "ffn_output.weight", layer + "ffn_output.bias");
-            x = LayerNorm(b, b.Add(h, ff), layer + "full_layer_layer_norm", 1e-12f);
+            x = b.LayerNormModule(b.Add(h, ff), layer + "full_layer_layer_norm", 1e-12f);
         }
 
         return x;
@@ -104,14 +104,11 @@ internal static class KokoroTextGraph
         for (int il = 0; il < p.Layers; il++)
         {
             using var _ = b.Group($"text_encoder.cnn.{il}");
-            x = KokoroBlocks.Conv(b, x, $"text_encoder.cnn.{il}.0", (p.TextKernel - 1) / 2);
+            x = b.Conv1dModule(x, $"text_encoder.cnn.{il}.0", (p.TextKernel - 1) / 2);
             x = b.Emit1("LayerNorm", [x, b.Weight($"text_encoder.cnn.{il}.1.gamma"), b.Weight($"text_encoder.cnn.{il}.1.beta")], Attributes.From(("eps", 1e-5f)));
             x = KokoroBlocks.LeakyRelu(b, x, 0.2f);
         }
 
         return KokoroBlocks.BiLstm(b, x, "text_encoder.lstm");
     }
-
-    private static Value LayerNorm(GraphBuilder b, Value x, string name, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
 }

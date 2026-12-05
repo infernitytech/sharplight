@@ -107,7 +107,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   Graph-pattern fusions (attention, GELU, LayerNorm, projections, ...) are passes of the shared Core optimizer
   (`src/Sharplight.Core/Graph/Optimization`, #1526), never importer-specific code; backend-specific fusions stay in the backends' lowering.
   Inference BatchNorm (#1527): importers emit it as a per-channel `· scale + shift` after the conv (arithmetic `Sharplight.Models.BatchNormValues`,
-  graph side `Architectures/ConvNormalization`, weights `<conv>.norm.scale` / `.shift`) and `BatchNormFolding` folds it — never fold it into weights in an importer.
+  graph side `Architectures/ConvNormalization`, weights `<conv>.norm.scale` / `.shift`) and `BatchNormFolding` folds it (into Conv / DeformConv / ConvTranspose /
+  time-major Conv1d / SequenceConv2d / MatMul, #1552) — never fold it into weights in an importer. Graph builders over raw PyTorch running
+  statistics (CamPlus, XTTS speaker encoder) wrap their weight lookup with `Architectures/BatchNormWeights.With` (#1568).
 - Where shared import code lives (#1528, docs/import-sharing.md; "we do not want duplicate code"): before writing a helper in an importer,
   reuse or move it. Format-neutral pieces are internal Core types every importer sees through InternalsVisibleTo: decode a weight to
   floats / lazy f32 conversion `Sharplight.Models.WeightValues`, weight transforms `WeightTransforms`, weight_norm folds `WeightNormFolding`,
@@ -125,7 +127,13 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   InternalsVisibleTo entry). Importer plumbing (#1533): `ImporterScope` (dispose-on-failure, `scope.Complete()` into `OwnedResources`),
   `ModelSource.NameFromPath`, `WeightNormFolding.Pairs` / `AddFolded` (both weight_norm spellings), `TorchCheckpointOptions.With(...)`,
   `TorchCheckpointFile.ReadLogical`, DI `services.AddTorchModelImporter(torch => new X(torch))`, `HfTokenizerTranslator.AddWithoutConfig` /
-  `HasTokenizer`, `OnnxProbe.TryProbe`. Open sharing work: #1534, #1536.
+  `HasTokenizer`, `OnnxProbe.TryProbe`. Numeric helpers (#1536): bf16 rounding only through `Sharplight.Tensors.BFloat16` (one NaN rule:
+  sign-preserving quiet NaN), E4M3 / E2M1 through `Fp8Codec`, row / range / scalar decodes through `WeightValues.Decode(type, bytes, span)` /
+  `DecodeAt`, RoPE interleaved ↔ rotate-half rows through `RopePermutation`, lazy transposes through `WeightTransforms.Transpose2D`.
+  Graph builders (`Core/Architectures`, #1534) use the builder members `b.LinearModule` / `b.LayerNormModule` /
+  `b.Conv1dModule` / `b.Conv2dModule` / `b.Constant(name, shape, float[])` (`Graph/GraphBuilderModules.cs`), `SnakeActivation.Apply(b, x, alphaName)` /
+  `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `Window.Hann` / `Hamming` instead of private
+  wrappers.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).

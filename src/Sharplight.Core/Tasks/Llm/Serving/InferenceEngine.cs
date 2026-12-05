@@ -892,16 +892,19 @@ public sealed class InferenceEngine : IDisposable
                     _profiler.AdmitMs += Stopwatch.GetElapsedTime(admitStart).TotalMilliseconds;
                 }
 
-                if (_active.Count > 0 && HoldsAll())
+                var holds = _active.Count > 0 ? Holds() : HoldState.None;
+                if (holds == HoldState.All || (holds == HoldState.Some && Stopwatch.GetTimestamp() < _shareUntil))
                 {
-                    Hold();
+                    Hold(holds);
                     continue;
                 }
 
                 EndHold();
                 if (_active.Count > 0)
                 {
+                    long stepStart = Stopwatch.GetTimestamp();
                     StepOnce();
+                    Share(holds, stepStart);
                 }
 
                 if (_resetFailure is { } failure)
@@ -920,20 +923,47 @@ public sealed class InferenceEngine : IDisposable
         }
     }
 
+    /// <summary>How many running requests hold their generation (<see cref="IHiddenStateSink.HoldsGeneration"/>, #1424, #1495).</summary>
+    private enum HoldState
+    {
+        /// <summary>No running request holds.</summary>
+        None,
+
+        /// <summary>Some running requests hold and others do not: the engine steps, then yields the device for a share of the step (<see cref="Share"/>).</summary>
+        Some,
+
+        /// <summary>Every running request holds: the engine skips its steps.</summary>
+        All,
+    }
+
     /// <summary>How long a held scheduler waits before it asks the requests again (<see cref="IHiddenStateSink.HoldsGeneration"/>).</summary>
     private const int HoldPollMs = 1;
 
     /// <summary>When the current hold began (a stopwatch timestamp; 0 = no hold).</summary>
     private long _holdStart;
 
-    /// <summary>Whether every running request holds its generation (<see cref="IHiddenStateSink.HoldsGeneration"/>, #1424).</summary>
-    private bool HoldsAll()
+    /// <summary>Until when the engine yields the device after its last step to a request that holds beside others (a stopwatch timestamp, #1495).</summary>
+    private long _shareUntil;
+
+    /// <summary>The holding requests' share of the device while others run (<see cref="DiagnosticSwitches.SpokenFirstAudioShare"/>), read once per engine.</summary>
+    private readonly double _holdShare = DiagnosticSwitches.SpokenFirstAudioShare;
+
+    /// <summary>Whether no, some or every running request holds its generation (<see cref="IHiddenStateSink.HoldsGeneration"/>, #1424).</summary>
+    private HoldState Holds()
     {
+        int held = 0;
+        int running = 0;
         foreach (var s in _active)
         {
-            if (s.Finished != 0 || s.Request.HiddenStates is not { } sink)
+            if (s.Finished != 0)
             {
-                return false;
+                continue;
+            }
+
+            running++;
+            if (s.Request.HiddenStates is not { } sink)
+            {
+                continue;
             }
 
             bool holds;
@@ -946,21 +976,42 @@ public sealed class InferenceEngine : IDisposable
                 holds = false;   // observers must not break the scheduler
             }
 
-            if (!holds)
+            if (holds)
             {
-                return false;
+                held++;
             }
         }
 
-        return true;
+        // A finished sequence that is still in the list (reaped at the next round) does not hold: as before #1495, the engine steps.
+        return held == 0 ? HoldState.None : held == running && running == _active.Count ? HoldState.All : HoldState.Some;
     }
 
+    /// <summary>
+    /// After a step while some running requests hold beside others (#1495): the engine yields the device for <c>share / (1 - share)</c> of the step's time
+    /// (<see cref="DiagnosticSwitches.SpokenFirstAudioShare"/>), so a voice working on its first audio gets that share of a single-queue GPU (Metal) instead
+    /// of waiting behind back-to-back steps. The wait ends early once no request holds anymore.
+    /// </summary>
+    private void Share(HoldState before, long stepStart)
+    {
+        if (before == HoldState.None || _holdShare <= 0)
+        {
+            return;
+        }
+
+        long step = Stopwatch.GetTimestamp() - stepStart;
+        _shareUntil = Stopwatch.GetTimestamp() + (long)(step * Math.Min(_holdShare / (1 - _holdShare), MaxShareRatio));
+    }
+
+    /// <summary>The longest pause after a step, in steps (a share of 0.9).</summary>
+    private const double MaxShareRatio = 9;
+
     /// <summary>Skips a step for the held requests: streams the tokens deferred so far and waits a moment (a submit wakes it at once).</summary>
-    private void Hold()
+    private void Hold(HoldState holds)
     {
         if (_holdStart == 0)
         {
             _holdStart = Stopwatch.GetTimestamp();
+            _holdAll = holds == HoldState.All;
             FlushEmits();
         }
 
@@ -973,6 +1024,9 @@ public sealed class InferenceEngine : IDisposable
         }
     }
 
+    /// <summary>Whether the current hold began with every running request holding (traced by <see cref="EndHold"/>).</summary>
+    private bool _holdAll;
+
     /// <summary>Ends a hold (<see cref="Hold"/>), tracing its length.</summary>
     private void EndHold()
     {
@@ -983,7 +1037,9 @@ public sealed class InferenceEngine : IDisposable
 
         if (DiagnosticSwitches.SchedulerTrace)
         {
-            Console.Error.WriteLine($"[sched] held {Stopwatch.GetElapsedTime(_holdStart).TotalMilliseconds:F1} ms for {_active.Count} request(s) (#1424)");
+            Console.Error.WriteLine(_holdAll
+                ? $"[sched] held {Stopwatch.GetElapsedTime(_holdStart).TotalMilliseconds:F1} ms for {_active.Count} request(s) (#1424)"
+                : $"[sched] yielded {Stopwatch.GetElapsedTime(_holdStart).TotalMilliseconds:F1} ms after a step for {_active.Count} request(s) (#1495)");
         }
 
         _holdStart = 0;

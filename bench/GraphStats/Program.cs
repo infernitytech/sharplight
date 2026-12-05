@@ -26,6 +26,9 @@ internal static class Program
         int timedRuns = 0;
         var paths = new List<string>();
         string[]? merge = null;
+        string[]? only = null;
+        bool compare = false;
+        string? dump = null;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -50,6 +53,15 @@ internal static class Program
                     break;
                 case "--time":
                     timedRuns = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+                    break;
+                case "--dump":
+                    dump = args[++i];
+                    break;
+                case "--compare":
+                    compare = true;
+                    break;
+                case "--only":
+                    only = args[++i].Split(',');
                     break;
                 case "--merge":
                     merge = [args[++i], args[++i]];
@@ -76,7 +88,7 @@ internal static class Program
         if (zoo)
         {
             var config = ModelsConfig.Load(Path.Combine(AppContext.BaseDirectory, "models.json"));
-            foreach (var spec in config.Models.Where(m => groups is null || groups.Contains(m.Group)))
+            foreach (var spec in config.Models.Where(m => (groups is null || groups.Contains(m.Group)) && (only is null || only.Contains(m.Name))))
             {
                 specs.Add((spec, config.Resolve(spec)));
             }
@@ -91,14 +103,14 @@ internal static class Program
 
         if (specs.Count == 0)
         {
-            Console.Error.WriteLine("usage: GraphStats --zoo | <model path>... [--out prefix] [--group g,..] [--top n] [--batch n] [--max-compile-gb n] [--time runs] | --merge before.json after.json");
+            Console.Error.WriteLine("usage: GraphStats --zoo | <model path>... [--out prefix] [--group g,..] [--top n] [--batch n] [--max-compile-gb n] [--time runs] [--only name,..] [--compare] [--dump dir] | --merge before.json after.json");
             return 2;
         }
 
         using var services = SharplightDefaults.CreateServiceProvider();
         var provider = new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder());
         using var cpu = provider.OpenDevice(provider.GetDevices()[0]);
-        var measurer = new GraphMeasurer(services.GetRequiredService<ModelLoader>(), cpu, batch, maxGb, timedRuns);
+        var measurer = new GraphMeasurer(services.GetRequiredService<ModelLoader>(), cpu, batch, maxGb, timedRuns, compare, dump);
         var rows = new List<ModelStats>();
         var missing = new List<string>();
         foreach (var (spec, path) in specs)

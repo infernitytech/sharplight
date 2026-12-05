@@ -9,7 +9,7 @@ namespace Sharplight.Cuda.Tests;
 /// <summary>
 /// The residual add of a fused <c>[Add]+RmsNorm</c> in the producing GEMM's store (#1149), lowered for CUDA through NVRTC without a device
 /// (which compiles every kernel, the residual forms of <c>gemm_f16_native.cu</c>, <c>gemm_fp8_native.cu</c> and, for
-/// compute capability 12.0, <c>gemm_fp8_tma.cu</c> and the f16 GEMM's tensor-copy forms): both projections of two chained sublayers run as
+/// compute capability 12.0, <c>gemm_fp8_tma.cu</c>, the f16 GEMM's tensor-copy forms and the FP4 GEMM's <c>F4_RES</c> forms, #1554): both projections of two chained sublayers run as
 /// "+residual" launches, and their norms stay one launch each. Bit-identity with the plain form on a device: <c>ResidualGemmTests</c>.
 /// </summary>
 public sealed class ResidualGemmCodeTests
@@ -19,6 +19,8 @@ public sealed class ResidualGemmCodeTests
     [InlineData(89, "f8e4m3_b128", 1024)]
     [InlineData(120, "bf16", 4096)]
     [InlineData(120, "f8e4m3_b128", 4096)]
+    [InlineData(120, "nvfp4_gs", 1024)]
+    [InlineData(120, "nvfp4", 4096)]
     public void ProjectionsAddTheResidualInTheirStore(int computeCapability, string format, int k)
     {
         Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
@@ -40,7 +42,10 @@ public sealed class ResidualGemmCodeTests
         var program = GraphLowerer.Lower(segment, new SlangCompiler(new NvrtcTranslator(computeCapability)), new LoweringOptions
         {
             Target = ShaderTarget.Ptx,
-            Features = DeviceFeatures.Effective(CudaDeviceProperties.FeaturesFor(computeCapability)),
+            // The block-scaled MMAs depend on the driver (CudaDeviceProperties.Features), not only on the compute capability.
+            Features = DeviceFeatures.Effective(computeCapability / 10 == 12
+                ? new HashSet<string>(CudaDeviceProperties.FeaturesFor(computeCapability)) { DeviceFeatures.BlockScaledFp8, DeviceFeatures.BlockScaledFp4 }
+                : CudaDeviceProperties.FeaturesFor(computeCapability)),
             MaxSharedMemory = 101376,
             ComputeUnits = computeCapability == 89 ? 128 : 188,
             Compile = new CompileOptions { MaxTokens = 2048 },

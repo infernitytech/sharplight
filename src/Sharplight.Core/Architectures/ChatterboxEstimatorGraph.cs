@@ -76,7 +76,7 @@ internal static class ChatterboxEstimatorGraph
         h = Transformers(b, h, P + "up_blocks.0.1.", transformers);
         h = CausalConv(b, h, P + "up_blocks.0.2");
         h = CausalBlock(b, h, P + "final_block.block");
-        var velocity = Conv(b, h, P + "final_proj", 0, VelocityOutput);
+        var velocity = b.Conv1dModule(h, P + "final_proj", 0, name: VelocityOutput);
         b.Output(VelocityOutput, velocity);
         return b.Build();
     }
@@ -92,7 +92,7 @@ internal static class ChatterboxEstimatorGraph
             frequencies[i] = (float)(1000.0 * Math.Exp(-step * i));
         }
 
-        var table = b.Constant("s3gen.time_frequencies", DataType.F32, new Shape(1, half), KokoroBlocks.Bytes(frequencies));
+        var table = b.Constant("s3gen.time_frequencies", new Shape(1, half), frequencies);
         var angles = b.Mul(t, table);
         var embedding = b.Concat(1, b.Unary("Sin", angles), b.Unary("Cos", angles));
         var hidden = b.Silu(b.Linear(embedding, P + "time_mlp.linear_1.weight", P + "time_mlp.linear_1.bias"));
@@ -104,21 +104,18 @@ internal static class ChatterboxEstimatorGraph
         var h = CausalBlock(b, x, p + "block1.block");
         h = b.Add(h, b.Linear(b.Unary("Mish", time), p + "mlp.1.weight", p + "mlp.1.bias"));
         h = CausalBlock(b, h, p + "block2.block");
-        return b.Add(h, Conv(b, x, p + "res_conv", 0));
+        return b.Add(h, b.Conv1dModule(x, p + "res_conv", 0));
     }
 
     // Causal convolution (kernel 3, two zero frames in front), LayerNorm over channels, Mish.
     private static Value CausalBlock(GraphBuilder b, Value x, string p)
     {
-        var h = Conv(b, x, p + ".0", 2);
+        var h = b.Conv1dModule(x, p + ".0", 2, padRight: 0);
         h = b.Emit1("LayerNorm", [h, b.Weight(p + ".2.weight"), b.Weight(p + ".2.bias")], Attributes.From(("eps", 1e-5f)));
         return b.Unary("Mish", h);
     }
 
-    private static Value CausalConv(GraphBuilder b, Value x, string module) => Conv(b, x, module, 2);
-
-    private static Value Conv(GraphBuilder b, Value x, string module, long padLeft, string? name = null)
-        => b.Emit1("Conv1d", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("pad_left", padLeft), ("pad_right", 0L)), name);
+    private static Value CausalConv(GraphBuilder b, Value x, string module) => b.Conv1dModule(x, module, 2, padRight: 0);
 
     private static Value Transformers(GraphBuilder b, Value x, string p, int count)
     {
@@ -127,20 +124,17 @@ internal static class ChatterboxEstimatorGraph
         {
             string l = $"{p}{i}.";
             using var _ = b.Group(l.TrimEnd('.'));
-            var h = Norm(b, x, l + "norm1");
+            var h = b.LayerNormModule(x, l + "norm1", 1e-5f);
             var q = b.Reshape(b.Linear(h, l + "attn1.to_q.weight"), 0, Heads, HeadDim);
             var k = b.Reshape(b.Linear(h, l + "attn1.to_k.weight"), 0, Heads, HeadDim);
             var v = b.Reshape(b.Linear(h, l + "attn1.to_v.weight"), 0, Heads, HeadDim);
             var attention = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(HeadDim)), ("causal", false)), l + "attn");
             x = b.Add(x, b.Linear(b.Reshape(attention, 0, width), l + "attn1.to_out.0.weight", l + "attn1.to_out.0.bias"));
-            h = Norm(b, x, l + "norm3");
+            h = b.LayerNormModule(x, l + "norm3", 1e-5f);
             var ff = b.Linear(b.Unary("Gelu", b.Linear(h, l + "ff.net.0.proj.weight", l + "ff.net.0.proj.bias")), l + "ff.net.2.weight", l + "ff.net.2.bias");
             x = b.Add(x, ff, l + "out");
         }
 
         return x;
     }
-
-    private static Value Norm(GraphBuilder b, Value x, string module)
-        => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", 1e-5f)));
 }

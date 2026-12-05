@@ -19,13 +19,34 @@ internal static partial class BlockDecoder
     {
         long blocks = data.Length / type.BlockBytes;
         var dst = new float[blocks * type.BlockSize];
+        Decode(type, data, dst);
+        return dst;
+    }
+
+    /// <summary>Decodes the first <c>destination.Length</c> elements of <paramref name="data"/> (a whole number of blocks) into <paramref name="destination"/>.</summary>
+    /// <param name="type">Storage type of <paramref name="data"/>.</param>
+    /// <param name="data">The tensor bytes, at least <c>destination.Length / BlockSize</c> blocks.</param>
+    /// <param name="destination">The decoded elements in storage order; its length is a multiple of the type's block size.</param>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is not a whole number of blocks or <paramref name="data"/> is too short.</exception>
+    /// <exception cref="NotSupportedException">The type has no managed decoder.</exception>
+    public static void Decode(DataType type, ReadOnlySpan<byte> data, Span<float> destination)
+    {
+        if (destination.Length % type.BlockSize != 0)
+        {
+            throw new ArgumentException($"{destination.Length} elements are not a whole number of {type} blocks.", nameof(destination));
+        }
+
+        long blocks = destination.Length / type.BlockSize;
+        if (data.Length < blocks * type.BlockBytes)
+        {
+            throw new ArgumentException($"{data.Length} bytes hold fewer than {blocks} {type} blocks.", nameof(data));
+        }
+
         for (long b = 0; b < blocks; b++)
         {
             var block = data.Slice((int)(b * type.BlockBytes), type.BlockBytes);
-            DecodeBlock(type, block, dst.AsSpan((int)(b * type.BlockSize), type.BlockSize));
+            DecodeBlock(type, block, destination.Slice((int)(b * type.BlockSize), type.BlockSize));
         }
-
-        return dst;
     }
 
     private static void DecodeBlock(DataType type, ReadOnlySpan<byte> block, Span<float> y)

@@ -58,6 +58,38 @@ public sealed class FirstAudioHoldTests
     }
 
     [Fact]
+    public async Task Beside_another_request_the_engine_yields_a_share_of_each_step_while_one_holds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var d = new FakeBatchDecoder(2) { HiddenSize = 4, StepDelay = TimeSpan.FromMilliseconds(15) };
+        d.Script("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        var sink = new HoldingSink(holdAfterRows: 3);
+        var held = e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 48, Sampling = SamplingOptions.Greedy, HiddenStates = sink }, ct)
+            .CompleteAsync(ct);
+        await Until(() => sink.Hold);
+
+        // Held beside another request: the engine steps (the other text is never held), then waits 0.7 / 0.3 of the step (#1495).
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var other = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), MaxTokens = 10, Sampling = SamplingOptions.Greedy }, ct)
+            .CompleteAsync(ct).WaitAsync(s_wait, ct);
+        var shared = clock.Elapsed;
+        Assert.Equal("abcdefghij", other.Text);
+        Assert.False(held.IsCompleted);
+
+        // No hold: back to back.
+        sink.Hold = false;
+        clock.Restart();
+        other = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("y"), MaxTokens = 10, Sampling = SamplingOptions.Greedy }, ct)
+            .CompleteAsync(ct).WaitAsync(s_wait, ct);
+        var free = clock.Elapsed;
+        Assert.Equal("abcdefghij", other.Text);
+        Assert.True(shared > 1.8 * free, $"held beside another request {shared.TotalMilliseconds:F0} ms, without a hold {free.TotalMilliseconds:F0} ms");
+
+        await held.WaitAsync(s_wait, ct);
+    }
+
+    [Fact]
     public async Task The_stream_holds_while_its_reader_works_on_a_chunk_or_asked_for_the_hold()
     {
         var stream = new ChatAnswerStream();

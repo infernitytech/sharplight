@@ -4,7 +4,7 @@ using Sharplight.Graph;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// PP-LCNetV4 backbones (the PP-OCRv6 recognizers, #859) over [1, 3, H, W], every batch norm folded at import. The stem is either HGNetV2's
+/// PP-LCNetV4 backbones (the PP-OCRv6 recognizers, #859) over [1, 3, H, W], every batch norm a <c>{conv}.norm.scale</c> / <c>.shift</c> after its convolution (<see cref="ConvNormalization"/>; folded at import before #1552). The stem is either HGNetV2's
 /// (<c>large</c>: <c>{prefix}stem.{stem1,stem2a,stem2b,stem3,stem4}</c>, ReLU, <see cref="HgNetV2Backbone.Stem"/>) or <c>small</c>: <c>{prefix}stem.conv1</c>
 /// (3 x 3, stride 2), GELU, <c>{prefix}stem.conv2</c> (3 x 3, stride 2). Per block s, layer l: the depthwise token convolution <c>{prefix}blocks.{s}.{l}.dw</c>
 /// (no activation), an optional squeeze-and-excitation <c>.se.{0,1}</c> (ReLU, hard-sigmoid), then the channel MLP <c>.pw1</c> (1 x 1, twice the channels), GELU,

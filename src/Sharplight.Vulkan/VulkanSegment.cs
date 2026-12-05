@@ -14,7 +14,7 @@ namespace Sharplight.Vulkan;
 /// decode). Per-step values (n_past) live in a small host-visible runtime buffer, so the decode
 /// command buffer is recorded once and re-submitted for every token.
 /// </summary>
-internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IDeviceInputCopySegment, IProfiledSegment
+internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSegment, IPartialOutputSegment, IDeviceForwardingSegment, IDeviceInputCopySegment, IProfiledSegment
 {
     private readonly VulkanDevice _dev;
     private readonly KernelProgram _program;
@@ -779,36 +779,88 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
             return;
         }
 
-        if (_dev.PendingShared is { } previous && previous._streamedWeights.Count > 0 && previous._options.StreamBuffer == _options.StreamBuffer)
-        {
-            // The last streamed segment of the memory may still read it (its outputs forwarded on the device).
-            previous.WaitForCompletion();
-        }
-
+        WaitForStreamedMemory();
         var timer = Stopwatch.StartNew();
         long bytes = 0;
-        var (_, mostExperts) = StreamedDiskBanks.Fill(_options.DiskExperts!, _streamedDisk, expertIds, selected, (bank, experts) =>
-        {
-            long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
-            lock (_dev.StreamLock)
-            {
-                var uploader = _dev.StreamUploader(1);
-                foreach (int e in experts)
-                {
-                    uploader.UploadHost((byte*)bank.Slots[e], expertBytes, _alloc[bank.Buffer], (ulong)(e * expertBytes));
-                }
-
-                uploader.Complete();
-            }
-
-            bytes += experts.Length * expertBytes;
-        });
+        var (_, mostExperts) = StreamedDiskBanks.Fill(_options.DiskExperts!, _streamedDisk, expertIds, selected, (bank, experts) => bytes += CopyDiskChunk(bank, experts));
 
         if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
         {
             bool imported = _streamedDisk.TrueForAll(b => _options.DiskExperts!.IsPinnedFor(_dev, b.Tensor));
             timingLog($"[stream] segment {Segment.Index}: {bytes / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms, "
                 + $"{mostExperts} experts of {_streamedDisk.Max(b => b.Tensor.Experts)}, {_streamedDisk.Count} banks from the expert cache{(imported ? "" : " (staged)")}");
+        }
+    }
+
+    /// <summary>Waits for the last streamed segment of the streamed-weight memory, which may still read it (its outputs forwarded on the device).</summary>
+    private void WaitForStreamedMemory()
+    {
+        if (_dev.PendingShared is { } previous && previous._streamedWeights.Count > 0 && previous._options.StreamBuffer == _options.StreamBuffer)
+        {
+            previous.WaitForCompletion();
+        }
+    }
+
+    /// <summary>
+    /// Copies <paramref name="experts"/> of a bank on disk from their cache slots (<see cref="StreamedDiskBank{TBuffer}.Slots"/>, held by the
+    /// caller) to their places in the bank and waits for the copies; returns the bytes.
+    /// </summary>
+    private long CopyDiskChunk(StreamedDiskBank<BufferDecl> bank, int[] experts)
+    {
+        long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
+        lock (_dev.StreamLock)
+        {
+            var uploader = _dev.StreamUploader(1);
+            foreach (int e in experts)
+            {
+                uploader.UploadHost((byte*)bank.Slots[e], expertBytes, _alloc[bank.Buffer], (ulong)(e * expertBytes));
+            }
+
+            uploader.Complete();
+        }
+
+        return experts.Length * expertBytes;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The start is the bank's device address (buffer device addresses are unique on the device): the streamed compilations of a graph share
+    /// one arena per weight rank, so two layers' banks of the same rank start at the same address and those of different ranks never overlap.
+    /// </remarks>
+    public IReadOnlyList<(ulong Start, long ExpertBytes)> DiskBankRanges => _streamedDisk.Count > 0 && OnlyDiskBanks
+        ? [.. _streamedDisk.Select(d => (_alloc[d.Buffer].Address, d.Buffer.Bytes / d.Tensor.Experts))]
+        : [];
+
+    /// <inheritdoc />
+    public int DiskBankExperts => _streamedDisk.Count > 0 ? _streamedDisk[0].Tensor.Experts : 0;
+
+    /// <inheritdoc />
+    /// <remarks>Bank by bank, a chunk of the cache at a time (<see cref="ExpertStore.ChunkExperts"/>), each chunk held while it is copied.</remarks>
+    public void FillDiskExperts(ReadOnlySpan<int> experts)
+    {
+        var store = _options.DiskExperts!;
+        int[] all = experts.ToArray();
+        WaitForStreamedMemory();
+        foreach (var bank in _streamedDisk)
+        {
+            int chunk = store.ChunkExperts(bank.Tensor);
+            for (int c = 0; c < all.Length; c += chunk)
+            {
+                int[] part = all[c..Math.Min(all.Length, c + chunk)];
+                fixed (nint* pointers = bank.Slots)
+                {
+                    store.Acquire(bank.Tensor, null, part, (byte**)pointers, null, prefetchLayer: false);
+                }
+
+                try
+                {
+                    CopyDiskChunk(bank, part);
+                }
+                finally
+                {
+                    store.Release(bank.Tensor, null, part);
+                }
+            }
         }
     }
 

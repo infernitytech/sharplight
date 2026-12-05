@@ -339,7 +339,7 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (mu, stop) = Condition(lmHidden, residualHidden, cancellationToken);
-            var noise = forcing?.Noise is { } given && step < given.Count ? Transposed(given[step], _feature, _patch) : SpeechNoise.Gaussian(size, unchecked(seed + step));
+            var noise = forcing?.Noise is { } given && step < given.Count ? WeightTransforms.Transpose(given[step], _feature, _patch) : SpeechNoise.Gaussian(size, unchecked(seed + step));
             var patch = Diffuse(mu, previous, noise, steps, guidance, cancellationToken);
             var used = forcing?.Patches is { } fed && step < fed.Count ? fed[step] : patch;
             var embedding = EncodePatches([used], cancellationToken);
@@ -675,20 +675,6 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         }
 
         return hidden;
-    }
-
-    private static float[] Transposed(float[] values, int rows, int columns)
-    {
-        var result = new float[values.Length];
-        for (int r = 0; r < rows; r++)
-        {
-            for (int c = 0; c < columns; c++)
-            {
-                result[(c * rows) + r] = values[(r * columns) + c];
-            }
-        }
-
-        return result;
     }
 
     private InferenceSession CreateSession(string graph)

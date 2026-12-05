@@ -11,7 +11,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Hugging Face PP-LCNet image classifiers (<c>pp_lcnet</c>, PPLCNetForImageClassification: PaddlePaddle's <c>PP-LCNet_x{1_0,0_25}_textline_ori_safetensors</c>
 /// and the other <c>*_safetensors</c> classifiers; #806) → canonical <c>pp_lcnet_cls</c> (documented on <see cref="PpLcNetClassifierAdapter"/>), weights under
-/// <c>cls.</c>. Batch norms are folded into the convolutions, Paddle's inference-time dropout scale (1 − <c>hidden_dropout_prob</c>) into the head's weight,
+/// <c>cls.</c>. Batch norms become per-channel scales and shifts after the convolutions (folded by the graph optimizer, #1552), Paddle's inference-time dropout scale (1 − <c>hidden_dropout_prob</c>) into the head's weight,
 /// and the stem's input channels are reversed: transformers' processor normalizes RGB and hands the model BGR planes, the graph takes RGB.
 /// </summary>
 internal sealed class PpLcNetHfMapping : IHfArchitectureMapping
@@ -66,7 +66,7 @@ internal sealed class PpLcNetHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var weights = new PpOcrHfWeights(tensors, (float)(c.GetDouble("batch_norm_eps") ?? 1e-5));
-        weights.FoldConv("encoder.convolution.convolution", "encoder.convolution.normalization", "cls.backbone.stem", reverseInputChannels: true);
+        weights.ConvNorm("encoder.convolution.convolution", "encoder.convolution.normalization", "cls.backbone.stem", reverseInputChannels: true);
         foreach (var (name, _) in tensors)
         {
             if (weights.Consumed(name))
@@ -78,7 +78,7 @@ internal sealed class PpLcNetHfMapping : IHfArchitectureMapping
             {
                 string path = name[..^".convolution.weight".Length];
                 string kind = conv.Groups[3].Value == "depthwise" ? "dw" : "pw";
-                weights.FoldConv(path + ".convolution", path + ".normalization", $"cls.backbone.blocks.{conv.Groups[1].Value}.{conv.Groups[2].Value}.{kind}");
+                weights.ConvNorm(path + ".convolution", path + ".normalization", $"cls.backbone.blocks.{conv.Groups[1].Value}.{conv.Groups[2].Value}.{kind}");
             }
             else if (Regex.Match(name, @"^encoder\.blocks\.(\d+)\.layers\.(\d+)\.squeeze_excitation_module\.convolutions\.(\d+)\.(weight|bias)$") is { Success: true } se)
             {

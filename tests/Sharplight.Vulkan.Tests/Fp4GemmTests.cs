@@ -39,6 +39,28 @@ public sealed class Fp4GemmTests
             what: $"T={t}");
     }
 
+    /// <summary>
+    /// <see cref="ExactActivations"/> at row lengths that take each form of <c>quantize_fp4</c> (#1554, <c>Q4N_THREADS</c> /
+    /// <c>Q4N_CACHE</c>): 4,096 (128 threads, two groups each kept in registers), 12,288 (256 threads, three groups: the down projection's
+    /// input of Qwen3-8B), 20,480 (512 threads, the last round of groups partly past the row) and 40,960 (128 threads reading the row twice).
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4", 4096)]
+    [InlineData("nvfp4_gs", 12288)]
+    [InlineData("nvfp4", 20480)]
+    [InlineData("nvfp4_gs", 40960)]
+    public void ExactActivationsWideRows(string fmt, int k)
+    {
+        const int N = 136;
+        const int T = 33;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, N, k)));
+        double grow = Math.Sqrt(k / 1280.0);
+        Diff.Check("Fp4Gemm.wide." + fmt, tg.B.Build(), new Step(T, 0, (x, ExactFp4(T, k, 11))), atol: Atol(fmt) * grow, rtol: Rtol(fmt), maxTokens: 64,
+            what: $"K={k}");
+    }
+
     public static IEnumerable<object[]> PlanarCases()
     {
         foreach (var fmt in new[] { "nvfp4", "nvfp4_gs" })

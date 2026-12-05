@@ -155,7 +155,8 @@ internal sealed unsafe class ConcatOp : CpuOp
             return;
         }
 
-        var dims = (long[])x.Dims.Clone();
+        Span<long> dims = stackalloc long[x.Dims.Length];
+        x.Dims.CopyTo(dims);
         dims[_split] = j1 - j0;
         Mem.CopyStrided(src, x.Strides, dst, _y.Strides, dims, rows, es);
     }

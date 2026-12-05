@@ -9,7 +9,7 @@ namespace Sharplight.Embeddings;
 /// <summary>
 /// The built-in <see cref="IVisualDocumentEmbedder"/> (and MaxSim <see cref="ITextReranker"/> over texts): the model's vision encoder turns a page
 /// image into embedding rows, its <see cref="IMultimodalArchitecture"/> lays them out in the model's image prompt, and the per-token
-/// <see cref="WellKnown.EmbedGraph"/> (with media inputs) embeds every row. The vision encoder is compiled at the first image.
+/// <see cref="WellKnown.EmbedGraph"/> (with media inputs) embeds every row. The vision encoder is compiled at the first image, or at load when the client is prepared (<see cref="PrepareAsync"/>).
 /// </summary>
 internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, ITextReranker
 {
@@ -94,6 +94,28 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
     public ITokenizer Tokenizer => _tokenizer;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Embeds one grey page image and one short query (#1522): the vision encoder is compiled and run at load (otherwise at the first image) and the embed
+    /// graph runs once. The page is the model's fixed image size, or 448 x 448 for models that keep the aspect ratio within pixel bounds (the vision
+    /// encoder is compiled once for the whole image-size range). A page too large for one batch (a small <see cref="TaskLoadOptions.MaxBatchTokens"/>)
+    /// is skipped: requests of that size fail too, the load does not.
+    /// </remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        int side = VisionParameters.Of(_model.Definition)?.ImageSize is > 0 and var size ? size : 448;
+        try
+        {
+            using var page = await EmbedImagesAsync([VisionWarmUp.Image(side, side)], cancellationToken).ConfigureAwait(false);
+        }
+        catch (ArgumentException)
+        {
+            // The page takes more rows than one batch holds (a small MaxBatchTokens): requests of that size fail too; the load does not.
+        }
+
+        using var query = await EmbedAsync(["warm-up"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>The tokens of a text: queries and text documents differ only in what follows them (the model's suffixes).</summary>
     internal int[] Tokenize(string text, bool query, MultiVectorEmbeddingOptions? options = null)

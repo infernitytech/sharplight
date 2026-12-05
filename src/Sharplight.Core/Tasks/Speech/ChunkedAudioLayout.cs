@@ -100,7 +100,7 @@ internal sealed class ChunkedAudioLayout
                 int row = (c * PaddedFrames) + t;
                 for (int m = 0; m < MelBins; m++)
                 {
-                    map[((long)row * MelBins) + m] = values[((long)m * features.Frames) + frame];
+                    map[((long)row * MelBins) + m] = values[(m * features.Frames) + frame];
                 }
             }
         }

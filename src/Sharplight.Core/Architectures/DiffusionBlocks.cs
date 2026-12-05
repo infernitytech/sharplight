@@ -15,10 +15,6 @@ internal static class DiffusionBlocks
     public static Value GroupNorm(GraphBuilder b, Value x, string prefix, int groups, float eps)
         => b.Emit1("GroupNorm", [x, b.Weight(prefix + ".weight"), b.Weight(prefix + ".bias")], Attributes.From(("groups", (long)groups), ("eps", eps)));
 
-    /// <summary>Layer normalization over the last axis with the weights <c>{prefix}.weight</c> / <c>{prefix}.bias</c>.</summary>
-    public static Value LayerNorm(GraphBuilder b, Value x, string prefix, float eps)
-        => b.Emit1("LayerNorm", [x, b.Weight(prefix + ".weight"), b.Weight(prefix + ".bias")], Attributes.From(("eps", eps)));
-
     /// <summary>
     /// 2-D convolution with <c>{prefix}.weight</c> [O, C, K, K] and the optional <c>{prefix}.bias</c>, "same" padding for odd kernels
     /// unless <paramref name="pads"/> (top, left, bottom, right) is given.

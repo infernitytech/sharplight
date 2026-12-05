@@ -5,10 +5,6 @@ namespace Sharplight.Architectures;
 /// <summary>Graph pieces of pre-norm transformer towers: layer norm, activations and the encoder layer stack with optional LayerScale.</summary>
 internal static class TowerBlocks
 {
-    /// <summary>A LayerNorm with the weights <c>name.weight</c> and <c>name.bias</c>.</summary>
-    public static Value LayerNorm(GraphBuilder b, Value v, string name, float eps)
-        => b.Emit1("LayerNorm", [v, b.Weight(name + ".weight"), b.Weight(name + ".bias")], Attributes.From(("eps", eps)));
-
     /// <summary>The named MLP activation: gelu (erf), gelu_tanh, quick_gelu, relu or silu.</summary>
     public static Value Activation(GraphBuilder b, Value t, string act) => act switch
     {
@@ -60,7 +56,7 @@ internal static class TowerBlocks
         {
             using var _ = b.Group($"{t.Prefix}layers.{il}");
             string p = $"{t.Prefix}layers.{il}.";
-            var h = LayerNorm(b, x, p + "input_norm", t.Eps);
+            var h = b.LayerNormModule(x, p + "input_norm", t.Eps);
             var q = b.Reshape(b.Linear(h, p + "attention.q.weight", p + "attention.q.bias"), rows, t.Heads, t.HeadSize);
             var k = b.Reshape(b.Linear(h, p + "attention.k.weight", p + "attention.k.bias"), rows, t.Heads, t.HeadSize);
             var v = b.Reshape(b.Linear(h, p + "attention.v.weight", p + "attention.v.bias"), rows, t.Heads, t.HeadSize);
@@ -75,7 +71,7 @@ internal static class TowerBlocks
                 : b.Emit1("Attention", mask is null ? [q, k, v] : [q, k, v, mask], Attributes.From(("scale", 1f / MathF.Sqrt(t.HeadSize)), ("causal", false)), $"{p}attn");
             var o = b.Linear(b.Reshape(attn, rows, t.Hidden), p + "attention.o.weight", p + "attention.o.bias");
             x = b.Add(x, Scaled(b, o, p + "layer_scale_1.weight"), $"{p}attn_residual");
-            h = LayerNorm(b, x, p + "post_attention_norm", t.Eps);
+            h = b.LayerNormModule(x, p + "post_attention_norm", t.Eps);
             var up = b.Linear(h, p + "mlp.up.weight", p + "mlp.up.bias");
             var hiddenAct = b.HasWeight(p + "mlp.gate.weight")
                 ? b.Mul(Activation(b, b.Linear(h, p + "mlp.gate.weight", p + "mlp.gate.bias"), t.Activation), up)

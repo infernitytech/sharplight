@@ -69,8 +69,8 @@ internal static class ChunkedWhisperAudioTowerGraph
         long width = x.Shape[1].Fixed;
         x = b.Emit1("Reshape", [x], Attributes.From(("shape", new long[] { 0, p.PoolStep, width }), ("outer_symbol", WellKnown.EncoderSymbol)));
         x = b.Emit1("Reduce", [x], Attributes.From(("mode", "mean"), ("axes", new long[] { 1 }), ("keepdims", false)), "audio.pooled");
-        x = TowerBlocks.LayerNorm(b, x, P + "output_norm", p.Eps);
-        x = AudioTowerLayers.Linear(b, x, P + "projector", ChunkedAudioTowerGraph.EmbeddingsOutput);
+        x = b.LayerNormModule(x, P + "output_norm", p.Eps);
+        x = b.LinearModule(x, P + "projector", ChunkedAudioTowerGraph.EmbeddingsOutput);
         b.Output(ChunkedAudioTowerGraph.EmbeddingsOutput, x);
         return b.Build();
     }

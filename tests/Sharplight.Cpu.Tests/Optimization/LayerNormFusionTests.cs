@@ -1,5 +1,6 @@
 using Sharplight.Graph;
 using Sharplight.Graph.Optimization;
+using Sharplight.Models;
 using Sharplight.Tensors;
 using static Sharplight.Cpu.Tests.Optimization.FusionKit;
 using static Sharplight.Cpu.Tests.Optimization.OptimizationKit;
@@ -239,15 +240,174 @@ public class LayerNormFusionTests
         Assert.Same(g, new LayerNormFusion().Run(g));
     }
 
+    /// <summary>
+    /// Channels-first layer normalization of x (mean over <paramref name="axis"/>, keepdims), with the affine vectors
+    /// <paramref name="scale"/> / <paramref name="bias"/> applied when given.
+    /// </summary>
+    private static Value ChannelsFirst(GraphBuilder b, Value x, long axis, Value? scale = null, Value? bias = null, long varianceAxis = long.MinValue)
+    {
+        var d = b.Sub(x, Mean(b, x, axis: axis));
+        var veps = b.Add(Mean(b, b.Binary("Pow", d, Scalar(b, 2)), axis: varianceAxis == long.MinValue ? axis : varianceAxis), Scalar(b, Eps));
+        Value y = b.Binary("Div", d, b.Unary("Sqrt", veps));
+        if (scale is not null)
+        {
+            y = b.Mul(y, scale);
+        }
+
+        if (bias is not null)
+        {
+            y = b.Add(y, bias);
+        }
+
+        return y;
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-3)]
+    public void ChannelsFirstNormalizationBecomesPermutedLayerNorm(long axis)
+    {
+        // NCHW with C = D: ConvNeXt's downsampling LayerNorm / LayerNorm2d, affine vectors [C, 1, 1].
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, D, 3, 5);
+        b.Output("y", ChannelsFirst(b, x, axis, ConstF(b, "gamma", Kit.Rand(D, 5), D, 1, 1), ConstF(b, "beta", Kit.Rand(D, 6), D, 1, 1)));
+        var g = b.Build();
+
+        var fused = new LayerNormFusion().Run(g);
+
+        Assert.Equal(["Permute", "LayerNorm", "Permute"], fused.Nodes.Where(n => n.Op.Name is "Permute" or "LayerNorm").Select(n => n.Op.Name));
+        var permutes = fused.Nodes.Where(n => n.Op.Name == "Permute").ToArray();
+        Assert.Same(x, permutes[0].Inputs[0]);
+        Assert.Equal([0, 2, 3, 1], permutes[0].Attributes.Get<int[]>("perm"));
+        Assert.Equal([0, 3, 1, 2], permutes[1].Attributes.Get<int[]>("perm"));
+        var node = fused.Nodes.Single(n => n.Op.Name == "LayerNorm");
+        Assert.Equal(3, node.Inputs.Length);
+        Assert.All(node.Inputs.Skip(1), v => Assert.Equal(new Shape(D), v.Shape));
+
+        var optimized = Optimize(g);
+        Assert.Equal(["Permute", "LayerNorm", "Permute"], optimized.Nodes.Select(n => n.Op.Name));
+        AssertClose(g, optimized, RandomInputs(g, 2f));
+    }
+
     [Fact]
-    public void MeanOverAnotherAxisOfRank3DoesNotFuse()
+    public void ChannelsFirstNormalizationOfRank3IsFusedWithOnesScale()
     {
         var tg = new TestGraph();
         var b = tg.B;
-        var x = tg.InF("x", 2, 4, D);
-        var d = b.Sub(x, Mean(b, x, axis: 1));
-        var veps = b.Add(Mean(b, b.Mul(d, d), axis: 1), Scalar(b, Eps));
+        var x = tg.InF("x", 2, D, 7);
+        b.Output("y", ChannelsFirst(b, x, axis: 1));
+        var g = b.Build();
+
+        var optimized = Optimize(g);
+
+        Assert.Equal(["Permute", "LayerNorm", "Permute"], optimized.Nodes.Select(n => n.Op.Name));
+        AssertOnesScale(optimized.Nodes[1]);
+        AssertClose(g, optimized, RandomInputs(g, 2f));
+    }
+
+    [Fact]
+    public void ChannelsFirstWeightVectorsBecomeOneDerivedWeightEach()
+    {
+        // Two graphs of one definition reading the same [C, 1, 1] weights share the derived [C] weights (a package stores each name once).
+        var tg = new TestGraph();
+        var gamma = tg.WF("norm.weight", Kit.Rand(D, 5), D, 1, 1);
+        var beta = tg.WF("norm.bias", Kit.Rand(D, 6), D, 1, 1);
+        ComputeGraph Graph(long h)
+        {
+            var b = new GraphBuilder($"g{h}", name => tg.Weights.GetValueOrDefault(name));
+            var x = b.Input("x", InputRole.Other, DataType.F32, new Shape(1, D, h, 4));
+            b.Output("y", ChannelsFirst(b, x, 1, b.Weight("norm.weight"), b.Weight("norm.bias")));
+            return b.Build();
+        }
+
+        var g = Graph(3);
+        var first = Optimize(g);
+        var second = Optimize(Graph(5));
+
+        var a = first.Nodes.Single(n => n.Op.Name == "LayerNorm");
+        var c = second.Nodes.Single(n => n.Op.Name == "LayerNorm");
+        Assert.Equal(ValueKind.Weight, a.Inputs[1].Kind);
+        Assert.Equal(new Shape(D), a.Inputs[1].Shape);
+        Assert.NotEqual(gamma.Weight!.Name, a.Inputs[1].Weight!.Name);
+        Assert.NotEqual(a.Inputs[1].Weight!.Name, a.Inputs[2].Weight!.Name);
+        Assert.Same(a.Inputs[1].Weight, c.Inputs[1].Weight);
+        Assert.Same(a.Inputs[2].Weight, c.Inputs[2].Weight);
+        AssertClose(g, first, RandomInputs(g, 2f));
+    }
+
+    [Fact]
+    public void PermutationsCancelAgainstAnNhwcRoundTrip()
+    {
+        // NHWC → NCHW, channels-first LayerNorm, back to NHWC (then a residual Add, so the result is no graph output, which
+        // IdentityElimination keeps): TransposeSinking cancels the new permutations against the model's own.
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, 3, 5, D);
+        var nchw = b.Permute(x, 0, 3, 1, 2);
+        var y = ChannelsFirst(b, nchw, 1, ConstF(b, "gamma", Kit.Rand(D, 5), D, 1, 1), ConstF(b, "beta", Kit.Rand(D, 6), D, 1, 1));
+        b.Output("y", b.Add(b.Permute(y, 0, 2, 3, 1), x));
+        var g = b.Build();
+
+        var optimized = Optimize(g);
+
+        Assert.Equal(["LayerNorm", "Add"], optimized.Nodes.Select(n => n.Op.Name));
+        Assert.Same(x, optimized.Nodes[0].Inputs[0]);
+        AssertClose(g, optimized, RandomInputs(g, 2f));
+    }
+
+    [Fact]
+    public void AffineVectorAlongAnotherAxisStaysAMultiplication()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, D, 3, 5);
+        b.Output("y", ChannelsFirst(b, x, 1, ConstF(b, "w", Kit.Rand(5, 5), 1, 1, 5)));
+        var g = b.Build();
+
+        var optimized = Optimize(g);
+
+        Assert.Equal(1, Count(optimized, "LayerNorm"));
+        Assert.Equal(1, Count(optimized, "Mul"));
+        AssertOnesScale(optimized.Nodes.Single(n => n.Op.Name == "LayerNorm"));
+        AssertClose(g, optimized, RandomInputs(g, 2f));
+    }
+
+    [Fact]
+    public void MeansOverDifferentAxesDoNotFuse()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, D, 4);
+        b.Output("y", ChannelsFirst(b, x, 1, varianceAxis: 2));
+        var g = b.Build();
+
+        Assert.Same(g, new LayerNormFusion().Run(g));
+    }
+
+    [Fact]
+    public void MeanOverTwoAxesDoesNotFuse()
+    {
+        // GroupNorm / InstanceNorm style: a mean over [2, 3].
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, D, 3, 5);
+        var axes = Attributes.From(("mode", "mean"), ("axes", new long[] { 2, 3 }), ("keepdims", true));
+        var d = b.Sub(x, b.Emit1("Reduce", [x], axes));
+        var veps = b.Add(b.Emit1("Reduce", [b.Mul(d, d)], axes), Scalar(b, Eps));
         b.Output("y", b.Mul(d, b.Unary("Rsqrt", veps)));
+        var g = b.Build();
+
+        Assert.Same(g, new LayerNormFusion().Run(g));
+    }
+
+    [Fact]
+    public void SymbolicNormalizedAxisDoesNotFuse()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", TestGraph.T, D);
+        b.Output("y", ChannelsFirst(b, x, 0));
         var g = b.Build();
 
         Assert.Same(g, new LayerNormFusion().Run(g));

@@ -3,6 +3,7 @@ using System.Diagnostics;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>Dispatch overhead of <see cref="CpuParallel.For(int, Action{int})"/> on the dedicated pool; run with SHARPLIGHT_BENCH=1.</summary>
+[Collection(CpuThreadsCollection.Name)]
 public class ParallelBenchTests
 {
     [Fact]

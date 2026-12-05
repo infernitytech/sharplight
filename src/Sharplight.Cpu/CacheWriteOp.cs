@@ -168,7 +168,7 @@ internal sealed unsafe class CacheWriteOp : CpuOp
             }
             else if (type == DataType.BF16) { ushort* d = (ushort*)_state.P + dstElem; for (long i = 0; i < _rowLen; i++)
                 {
-                    d[i] = Simd.FloatToBFloat(src[i]);
+                    d[i] = BFloat16.FromFloat(src[i]);
                 }
             }
             else

@@ -145,7 +145,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             weights[p + "depthwise.kernel"] = ToF32(depthwise, p + "depthwise.kernel");
             if (!_layerNorm)
             {
-                AddFoldedNorm(src, weights, p + "norm", convEps);
+                AddNormScaleShift(src, weights, p + "norm", convEps);
             }
         }
 
@@ -219,26 +219,26 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         {
             using var _ = b.Group($"encoder.layers.{il}");
             string p = $"encoder.layers.{il}.";
-            x = b.Add(x, b.Scale(FeedForward(b, Norm(b, x, p + "ff1_norm"), p + "ff1."), 0.5f));
-            var h = Norm(b, x, p + "attention_norm");
+            x = b.Add(x, b.Scale(FeedForward(b, b.LayerNormModule(x, p + "ff1_norm", _eps), p + "ff1."), 0.5f));
+            var h = b.LayerNormModule(x, p + "attention_norm", _eps);
             if (_rotary)
             {
                 // GigaAM rotates the normed input per head, then projects it to queries and keys.
                 var rotated = b.Reshape(b.Emit1("Rope", [Heads(b, h), positions], rope), 0, _hidden);
-                var rq = Heads(b, Linear(b, rotated, p + "attention.q"));
-                var rk = Heads(b, Linear(b, rotated, p + "attention.k"));
-                var rv = Heads(b, Linear(b, h, p + "attention.v"));
+                var rq = Heads(b, b.LinearModule(rotated, p + "attention.q"));
+                var rk = Heads(b, b.LinearModule(rotated, p + "attention.k"));
+                var rv = Heads(b, b.LinearModule(h, p + "attention.v"));
                 var plain = b.Emit1("Attention", [rq, rk, rv], Attributes.From(("scale", scale), ("causal", false)), $"{p}attn");
-                x = b.Add(x, Linear(b, b.Reshape(plain, 0, _hidden), p + "attention.o", $"{p}attn_out"));
+                x = b.Add(x, b.LinearModule(b.Reshape(plain, 0, _hidden), p + "attention.o", $"{p}attn_out"));
             }
             else
             {
                 x = b.Add(x, RelativeAttentionBlock(b, h, positions, spans, scale, p));
             }
 
-            x = b.Add(x, ConvolutionModule(b, Norm(b, x, p + "conv_norm"), p + "conv."));
-            x = b.Add(x, b.Scale(FeedForward(b, Norm(b, x, p + "ff2_norm"), p + "ff2."), 0.5f));
-            x = Norm(b, x, p + "output_norm", $"{p}out");
+            x = b.Add(x, ConvolutionModule(b, b.LayerNormModule(x, p + "conv_norm", _eps), p + "conv."));
+            x = b.Add(x, b.Scale(FeedForward(b, b.LayerNormModule(x, p + "ff2_norm", _eps), p + "ff2."), 0.5f));
+            x = b.LayerNormModule(x, p + "output_norm", _eps, $"{p}out");
         }
 
         return x;
@@ -306,16 +306,16 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         {
             using var _ = b.Group($"encoder.layers.{il}");
             string p = $"encoder.layers.{il}.";
-            x = b.Add(x, b.Scale(FeedForward(b, Norm(b, x, p + "ff1_norm"), p + "ff1."), 0.5f));
-            var h = Norm(b, x, p + "attention_norm");
+            x = b.Add(x, b.Scale(FeedForward(b, b.LayerNormModule(x, p + "ff1_norm", _eps), p + "ff1."), 0.5f));
+            var h = b.LayerNormModule(x, p + "attention_norm", _eps);
             attentionRows[il] = b.Reshape(h, 0, 1, _hidden);
             var context = b.Reshape(b.Slice(attentionCache, 0, il, 1), cacheRows, _hidden);
             var attended = RelativeAttentionBlock(b, b.Concat(0, context, h), positions, spans, scale, p, queryRows);
             x = b.Add(x, attended);
             var cached = b.Reshape(b.Slice(convCache, 0, il, 1), convRows, _hidden);
-            x = b.Add(x, ConvolutionModule(b, Norm(b, x, p + "conv_norm"), p + "conv.", cached, glu => convRowsOut[il] = b.Reshape(glu, 0, 1, _hidden)));
-            x = b.Add(x, b.Scale(FeedForward(b, Norm(b, x, p + "ff2_norm"), p + "ff2."), 0.5f));
-            x = Norm(b, x, p + "output_norm", $"{p}out");
+            x = b.Add(x, ConvolutionModule(b, b.LayerNormModule(x, p + "conv_norm", _eps), p + "conv.", cached, glu => convRowsOut[il] = b.Reshape(glu, 0, 1, _hidden)));
+            x = b.Add(x, b.Scale(FeedForward(b, b.LayerNormModule(x, p + "ff2_norm", _eps), p + "ff2."), 0.5f));
+            x = b.LayerNormModule(x, p + "output_norm", _eps, $"{p}out");
         }
 
         using (b.Group("output"))
@@ -329,9 +329,9 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
 
     private Value RelativeAttentionBlock(GraphBuilder b, Value h, Value positions, Value? spans, float scale, string p, Value? queryRows = null)
     {
-        var q = Heads(b, Linear(b, h, p + "attention.q"));
-        var k = Heads(b, Linear(b, h, p + "attention.k"));
-        var v = Heads(b, Linear(b, h, p + "attention.v"));
+        var q = Heads(b, b.LinearModule(h, p + "attention.q"));
+        var k = Heads(b, b.LinearModule(h, p + "attention.k"));
+        var v = Heads(b, b.LinearModule(h, p + "attention.v"));
         var relative = b.Reshape(b.Linear(positions, p + "attention.position.weight"), 0, _heads, _headDim);
         var content = b.Add(q, b.Weight(p + "attention.bias_u"));
         var position = b.Add(q, b.Weight(p + "attention.bias_v"));
@@ -343,7 +343,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             attention = b.Gather(b.Reshape(attention, 0, _hidden), queryRows);
         }
 
-        return Linear(b, b.Reshape(attention, 0, _hidden), p + "attention.o", $"{p}attn_out");
+        return b.LinearModule(b.Reshape(attention, 0, _hidden), p + "attention.o", $"{p}attn_out");
     }
 
     // [F, mels] → [F, 1, mels] → the convolution stack → [rows, C, W'] → [rows, C · W'] → the projection [rows, H]; 1-D: [F, mels, 1] → [rows, H, 1] → [rows, H].
@@ -393,7 +393,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
     // Streaming (cached not null): the depthwise convolution runs over the cached inputs followed by the new ones, without padding; keep gets the new inputs.
     private Value ConvolutionModule(GraphBuilder b, Value h, string p, Value? cached = null, Action<Value>? keep = null)
     {
-        var projected = Linear(b, h, p + "pointwise1");
+        var projected = b.LinearModule(h, p + "pointwise1");
         var glu = b.Mul(b.Slice(projected, 1, 0, _hidden), b.Unary("Sigmoid", b.Slice(projected, 1, _hidden, _hidden)));
         var kernel = b.Weight(p + "depthwise.kernel");
         long pad = (kernel.Shape[2].Fixed - 1) / 2;
@@ -408,11 +408,11 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
 
         Value[] inputs = b.HasWeight(p + "depthwise.bias") ? [glu, kernel, b.Weight(p + "depthwise.bias")] : [glu, kernel];
         var conv = b.Emit1("Conv1d", inputs, Attributes.From(("pad_left", left), ("pad_right", right), ("groups", (long)_hidden)), p + "depthwise");
-        var normed = _layerNorm ? Norm(b, conv, p + "norm") : b.Add(b.Mul(conv, b.Weight(p + "norm.scale")), b.Weight(p + "norm.shift"));
-        return Linear(b, Activation(b, normed), p + "pointwise2");
+        var normed = _layerNorm ? b.LayerNormModule(conv, p + "norm", _eps) : b.Add(b.Mul(conv, b.Weight(p + "norm.scale")), b.Weight(p + "norm.shift"));
+        return b.LinearModule(Activation(b, normed), p + "pointwise2");
     }
 
-    private Value FeedForward(GraphBuilder b, Value h, string p) => Linear(b, Activation(b, Linear(b, h, p + "up")), p + "down");
+    private Value FeedForward(GraphBuilder b, Value h, string p) => b.LinearModule(Activation(b, b.LinearModule(h, p + "up")), p + "down");
 
     private Value Activation(GraphBuilder b, Value x) => _activation switch
     {
@@ -424,58 +424,17 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
 
     private Value Heads(GraphBuilder b, Value v) => b.Reshape(v, 0, _heads, _headDim);
 
-    private static Value Linear(GraphBuilder b, Value v, string module, string? name = null)
-        => b.Linear(v, module + ".weight", b.HasWeight(module + ".bias") ? module + ".bias" : null, name);
-
-    private Value Norm(GraphBuilder b, Value v, string module, string? name = null)
-        => b.Emit1("LayerNorm", b.HasWeight(module + ".bias") ? [v, b.Weight(module + ".weight"), b.Weight(module + ".bias")] : [v, b.Weight(module + ".weight")],
-            Attributes.From(("eps", _eps)), name);
-
     private static WeightInfo ToF32(WeightInfo w, string name, Shape? shape = null)
         => w.Type == DataType.F32 ? w.As(name, shape ?? w.Shape) : WeightValues.ToF32(w, name, shape ?? w.Shape);
 
-    // Batch norm with running statistics as one scale and shift per channel: y = x · w / √(var + eps) + (b − mean · w / √(var + eps)).
-    private static void AddFoldedNorm(ModelSource src, IDictionary<string, WeightInfo> weights, string module, float eps)
+    // Batch norm with running statistics as one scale and shift per channel (BatchNormValues); the graph optimizer folds them into the depthwise
+    // convolution before them (#1552).
+    private static void AddNormScaleShift(ModelSource src, IDictionary<string, WeightInfo> weights, string module, float eps)
     {
         WeightInfo Part(string name) => src.Weight($"{module}.{name}") ?? throw new NotSupportedException($"{src.Architecture}: missing '{module}.{name}'.");
         var weight = Part("weight");
-        var bias = Part("bias");
-        var mean = Part("mean");
-        var variance = Part("variance");
-        var shape = weight.Shape;
-        float[] Scale()
-        {
-            var w = WeightValues.ReadFloats(weight);
-            var v = WeightValues.ReadFloats(variance);
-            var result = new float[w.Length];
-            for (int c = 0; c < w.Length; c++)
-            {
-                result[c] = (float)(w[c] / Math.Sqrt(v[c] + (double)eps));
-            }
-
-            return result;
-        }
-
-        weights[module + ".scale"] = WeightInfo.Derived(module + ".scale", DataType.F32, shape, () => Bytes(Scale()));
-        weights[module + ".shift"] = WeightInfo.Derived(module + ".shift", DataType.F32, shape, () =>
-        {
-            var scale = Scale();
-            var b = WeightValues.ReadFloats(bias);
-            var m = WeightValues.ReadFloats(mean);
-            var result = new float[scale.Length];
-            for (int c = 0; c < scale.Length; c++)
-            {
-                result[c] = b[c] - (m[c] * scale[c]);
-            }
-
-            return Bytes(result);
-        });
-    }
-
-    private static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * sizeof(float)];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
+        var (scale, shift) = BatchNormValues.Weights(weight, Part("bias"), Part("mean"), Part("variance"), eps, module, weight.Shape);
+        weights[scale.Name] = scale;
+        weights[shift.Name] = shift;
     }
 }

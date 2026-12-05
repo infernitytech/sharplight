@@ -96,7 +96,7 @@ internal static class PocketTtsGraph
             b.CacheWrite(kc, b.Input(VoiceKeysInput(il), InputRole.Other, DataType.F32, new Shape(voiceRows, p.Heads, p.HeadDim)), WellKnown.SourcePastScalar);
             b.CacheWrite(vc, b.Input(VoiceValuesInput(il), InputRole.Other, DataType.F32, new Shape(voiceRows, p.Heads, p.HeadDim)), WellKnown.SourcePastScalar);
 
-            var h = TowerBlocks.LayerNorm(b, x, n + "norm1", PocketTtsParameters.Eps);
+            var h = b.LayerNormModule(x, n + "norm1", PocketTtsParameters.Eps);
             Value q, k, v;
             if (weights(n + "self_attn.in_proj.weight") is not null)
             {
@@ -116,11 +116,11 @@ internal static class PocketTtsGraph
             var attention = b.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(p.HeadDim));
             x = b.Add(x, b.Linear(b.Reshape(attention, 0, p.Hidden), n + "self_attn.out_proj.weight"));
 
-            h = TowerBlocks.LayerNorm(b, x, n + "norm2", PocketTtsParameters.Eps);
+            h = b.LayerNormModule(x, n + "norm2", PocketTtsParameters.Eps);
             x = b.Add(x, b.Linear(b.Unary("GeluTanh", b.Linear(h, n + "linear1.weight")), n + "linear2.weight"));
         }
 
-        x = TowerBlocks.LayerNorm(b, x, "flow_lm.out_norm", PocketTtsParameters.Eps);
+        x = b.LayerNormModule(x, "flow_lm.out_norm", PocketTtsParameters.Eps);
         b.Output(HiddenOutput, x);
         b.Output(EosOutput, b.Linear(x, "flow_lm.out_eos.weight", "flow_lm.out_eos.bias"));
         return b.Build();
@@ -146,7 +146,7 @@ internal static class PocketTtsGraph
             using var _ = b.Group($"{a}res_blocks.{i}");
             string n = $"{a}res_blocks.{i}.";
             var modulation = b.Linear(activated, n + "adaLN_modulation.1.weight", n + "adaLN_modulation.1.bias");
-            var h = TowerBlocks.LayerNorm(b, x, n + "in_ln", PocketTtsParameters.FlowEps);
+            var h = b.LayerNormModule(x, n + "in_ln", PocketTtsParameters.FlowEps);
             h = Modulate(b, h, b.Slice(modulation, 1, 0, f), b.Slice(modulation, 1, f, f));
             h = b.Linear(b.Silu(b.Linear(h, n + "mlp.0.weight", n + "mlp.0.bias")), n + "mlp.2.weight", n + "mlp.2.bias");
             x = b.Add(x, b.Mul(b.Slice(modulation, 1, 2 * f, f), h));

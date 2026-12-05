@@ -367,11 +367,14 @@ public static partial class StandardOps
     /// coincide). An empty span yields zeros. Lets one pass attend independently within many concatenated sequences.</item>
     /// </list>
     /// With attribute <c>disentangled_index</c> a last input follows: DeBERTa's disentangled relative position bias (see
-    /// <see cref="DisentangledAttention"/>).
+    /// <see cref="DisentangledAttention"/>), beside spans or an f32 mask.
     /// Batched form (attributes <c>sequence_rows</c> = R &gt; 0 and <c>sequence_keys</c> = L &gt; 0, bidirectional, without spans,
-    /// window or position biases): the T query rows are T / R sequences of R rows and the S key rows the same number of
+    /// window or ALiBi): the T query rows are T / R sequences of R rows and the S key rows the same number of
     /// sequences of L rows; query rows [b·R, (b+1)·R) see only key rows [b·L, (b+1)·L). Batched encoders (B images or
-    /// sentences) run as one op over [B·R, H, D] queries this way.
+    /// sentences) run as one op over [B·R, H, D] queries this way. Its f32 mask is [S] (per key row), [T, S] (per query row, each reading
+    /// its sequence's columns) or [T, L] (per query row, the keys of its own sequence). Distances are row distances within each sequence: query row t
+    /// is at position t mod R, key row j at j mod L, so <c>position_bias</c> adds the entry of (j mod L) − (t mod R). The disentangled bias
+    /// takes the batched form with R = L (self-attention): its rows are [B·R, H, 2W], one per query (= key) row of every sequence.
     /// </summary>
     public static readonly OpSchema Attention = new("Attention", OpCategory.Composite, 3, 5, (i, a) =>
     {

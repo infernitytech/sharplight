@@ -135,7 +135,7 @@ internal static partial class CpuOpSupport
 
         if (DisentangledAttention.Index(node) is not null && !DisentangledBiasOk(node))
         {
-            return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention without the batched form");
+            return OpSupport.No("Attention: the disentangled bias must be f32 [T, H, 2W] of a self-attention");
         }
 
         if (DisentangledAttention.LeadingInputs(node) > 3)
@@ -150,19 +150,18 @@ internal static partial class CpuOpSupport
 
         if (BatchedAttention.SequenceRows(node) > 0 && !BatchedAttention.IsValid(node))
         {
-            return OpSupport.No("Batched Attention needs sequence_keys > 0 and no spans, causal mask, window or position bias");
+            return OpSupport.No("Batched Attention needs sequence_keys > 0 and no spans, causal mask, window or ALiBi (a disentangled bias: as many key as query rows per sequence)");
         }
 
         return OpSupport.Yes;
     }
 
-    /// <summary>Whether the disentangled bias of an Attention node is f32 [T, Hq, 2W] beside a self-attention outside the batched form.</summary>
+    /// <summary>Whether the disentangled bias of an Attention node is f32 [T, Hq, 2W] beside a self-attention (the batched form: see <see cref="BatchedAttention.IsValid"/>).</summary>
     private static bool DisentangledBiasOk(Node node)
     {
         var bias = node.Inputs[^1];
         return DisentangledAttention.LeadingInputs(node) >= 3 && bias.Type == DataType.F32 && bias.Rank == 3 && bias.Shape[1] == node.Inputs[0].Shape[1]
-               && bias.Shape[2] is { IsSymbolic: false } w && w.Fixed % 2 == 0 && node.Inputs[0].Shape[0] == node.Inputs[1].Shape[0]
-               && BatchedAttention.SequenceRows(node) == 0;
+               && bias.Shape[2] is { IsSymbolic: false } w && w.Fixed % 2 == 0 && node.Inputs[0].Shape[0] == node.Inputs[1].Shape[0];
     }
 
     private static OpSupport CheckCausalConv1d(Node node)

@@ -13,6 +13,9 @@ internal sealed partial class FrameSpeechRecognizer
     private SpeechEncoder? _windowEncoder;
     private LiveFrontEnd? _frontEnd;
 
+    /// <summary>Receives the bytes each native live step allocated on its thread (tests, #1547), or <see langword="null"/>.</summary>
+    internal Action<long>? LiveStepAllocated { get; set; }
+
     /// <summary>A live transcription in progress: takes the received samples and turns them into updates.</summary>
     private interface ILiveStream
     {
@@ -117,7 +120,8 @@ internal sealed partial class FrameSpeechRecognizer
                     running = await LiveTranscription.ReceiveAsync(reader, live.Append, () => live.Received, stepped, interval, cancellationToken).ConfigureAwait(false);
                     stepped = live.Received;
                     bool end = !running;
-                    var updates = await Task.Run(() => live.Advance(end, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    var updates = await Task.Run(() => LiveTranscription.Step(() => live.Advance(end, cancellationToken), LiveStepAllocated), cancellationToken)
+                        .ConfigureAwait(false);
                     foreach (var update in updates)
                     {
                         yield return update;
@@ -167,6 +171,9 @@ internal sealed partial class FrameSpeechRecognizer
         private readonly float[]? _prompt;
         private readonly LiveWords _words;
         private readonly List<float> _samples = [];
+
+        // The tokens one Advance decodes (LiveWords.Collect copies them), reused across steps (#1563).
+        private readonly List<AlignedToken> _tokens = [];
         private long _sampleBase;
         private int _skip;
 
@@ -199,7 +206,8 @@ internal sealed partial class FrameSpeechRecognizer
             long reach = Received + front.Lead - front.Span;
             long frames = end ? Math.Max(1, Received / hop) : reach < 0 ? 0 : (reach / hop) + 1;
             int ready = _encoder.ReadyRows(frames, end);
-            var tokens = new List<AlignedToken>();
+            var tokens = _tokens;
+            tokens.Clear();
             while (_encoder.Rows < ready)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -212,7 +220,7 @@ internal sealed partial class FrameSpeechRecognizer
                 try
                 {
                     var rows = _encoder.Encode(window.AsSpan(0, _owner._features.Channels * count), count, last, _prompt);
-                    tokens.AddRange(TransducerDecoding.Continue(_owner._transducer!, _owner._settings, rows, first, ref _skip, cancellationToken));
+                    TransducerDecoding.Continue(_owner._transducer!, _owner._settings, rows, first, ref _skip, tokens, cancellationToken);
                 }
                 finally
                 {
@@ -246,7 +254,7 @@ internal sealed partial class FrameSpeechRecognizer
             }
 
             var samples = CollectionsMarshal.AsSpan(_samples)[(int)(from - _sampleBase)..(int)(to - _sampleBase)];
-            var features = _owner._features.Extract(samples);
+            using var features = _owner._features.Extract(samples);
             var window = ArrayPool<float>.Shared.Rent(features.Channels * count);
             features.CopyWindow((int)(start - (from / hop)), count, window.AsSpan(0, features.Channels * count));
             return window;

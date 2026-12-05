@@ -34,6 +34,9 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <summary>The feature-extractor type this class implements.</summary>
     public const string Type = "log-mel";
 
+    // Frames up to which Extract computes on the calling thread (~1.3 s at a 10 ms hop: live steps; longer stretches run in parallel).
+    private const int SerialFrames = 128;
+
     private readonly int _fftSize;
     private readonly int _bins;
     private readonly bool _center;
@@ -63,9 +66,11 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <param name="component">The component (configuration keys in the remarks).</param>
     /// <param name="filters">The <c>mel-filters</c> attachment bytes.</param>
     /// <param name="window">The <c>window</c> attachment bytes, or empty for the computed window.</param>
+    /// <param name="pool">The pool of the feature values (the model's <see cref="BufferPool"/>), or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
     /// <exception cref="InvalidDataException">The configuration, filter bank or window is inconsistent.</exception>
-    public LogMelSpectrogram(ModelComponent component, ReadOnlySpan<byte> filters, ReadOnlySpan<byte> window = default)
+    public LogMelSpectrogram(ModelComponent component, ReadOnlySpan<byte> filters, ReadOnlySpan<byte> window = default, BufferPool? pool = null)
     {
+        Pool = pool ?? BufferPool.Shared;
         SampleRate = component.ConfigValue("sampleRate", 0);
         _fftSize = component.ConfigValue("fftSize", 0);
         HopLength = component.ConfigValue("hopLength", 0);
@@ -162,8 +167,14 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <inheritdoc/>
     public int Channels { get; }
 
+    /// <summary>The pool the feature values are rented from.</summary>
+    internal BufferPool Pool { get; }
+
     /// <inheritdoc/>
-    /// <remarks>The padded signal, the mel energies and the per-thread frame buffers are rented from <see cref="ArrayPool{T}.Shared"/> and returned before it returns.</remarks>
+    /// <remarks>
+    /// The padded signal, the mel energies and the per-thread frame buffers are rented from <see cref="ArrayPool{T}.Shared"/> and returned
+    /// before it returns; the features are rented from <see cref="Pool"/> (the caller disposes them).
+    /// </remarks>
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
         int length = PaddedLength(samples.Length);
@@ -175,15 +186,12 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             int frames = FrameCount(length);
             int count = Channels * frames;
             double[] energies = mel = ArrayPool<double>.Shared.Rent(count);
-            Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
-            {
-                ComputeFrame(signal, frame, frames, energies, scratch);
-                return scratch;
-            }, static scratch => scratch.Return());
-            var features = Normalize(mel.AsSpan(0, count));
+            ComputeFrames(signal, frames, energies);
+            var features = Pool.Rent<float>(count);
+            Normalize(mel.AsSpan(0, count), features.Span);
             if (_normalizeChannels)
             {
-                NormalizeChannels(features, frames);
+                NormalizeChannels(features.Span, frames);
             }
 
             return new AudioFeatures(features, Channels, frames);
@@ -233,7 +241,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// </summary>
     /// <param name="values">Channel-major [<see cref="Channels"/>, frames] values after the logarithm.</param>
     /// <param name="frames">The frames.</param>
-    internal void Finish(float[] values, int frames)
+    internal void Finish(Span<float> values, int frames)
     {
         double lowest = double.NegativeInfinity;
         if (_dynamicRange > 0)
@@ -345,7 +353,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private float[] Normalize(Span<double> mel)
+    private void Normalize(Span<double> mel, Span<float> features)
     {
         double peak = double.NegativeInfinity;
         for (int i = 0; i < mel.Length; i++)
@@ -360,21 +368,18 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         }
 
         double lowest = _dynamicRange > 0 ? (_logPeak ?? peak) - _dynamicRange : double.NegativeInfinity;
-        var features = new float[mel.Length];
         for (int i = 0; i < mel.Length; i++)
         {
             features[i] = (float)((Math.Max(mel[i], lowest) + _logOffset) * _logScale);
         }
-
-        return features;
     }
 
     // Each channel to zero mean and unit standard deviation over the frames (sample variance, the epsilon added to the deviation).
-    private void NormalizeChannels(float[] features, int frames)
+    private void NormalizeChannels(Span<float> features, int frames)
     {
         for (int channel = 0; channel < Channels; channel++)
         {
-            var row = features.AsSpan(channel * frames, frames);
+            var row = features.Slice(channel * frames, frames);
             double mean = 0;
             foreach (float v in row)
             {
@@ -395,6 +400,35 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
                 row[i] = (float)((row[i] - mean) * scale);
             }
         }
+    }
+
+    // The mel energies of every frame: on this thread for a short stretch (a live step's frames; Parallel.For's per-call delegates, state and
+    // per-worker scratch would cost more than the frames themselves, #1563), else in parallel with one scratch per worker.
+    private void ComputeFrames(double[] signal, int frames, double[] energies)
+    {
+        if (frames <= SerialFrames)
+        {
+            var scratch = new FrameScratch(_fftSize);
+            try
+            {
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    ComputeFrame(signal, frame, frames, energies, scratch);
+                }
+            }
+            finally
+            {
+                scratch.Return();
+            }
+
+            return;
+        }
+
+        Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
+        {
+            ComputeFrame(signal, frame, frames, energies, scratch);
+            return scratch;
+        }, static scratch => scratch.Return());
     }
 
     /// <summary>Per-thread work buffers of one frame, rented from <see cref="ArrayPool{T}.Shared"/> (one array, sliced) until <see cref="Return"/>.</summary>

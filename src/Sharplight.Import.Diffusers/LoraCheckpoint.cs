@@ -1,7 +1,5 @@
 using Sharplight.Import.PyTorch;
-using System.Runtime.InteropServices;
 using Sharplight.Models;
-using Sharplight.Tensors;
 
 namespace Sharplight.Import.Diffusers;
 
@@ -202,24 +200,6 @@ internal static class LoraCheckpoint
     private static float Scalar(WeightInfo weight)
     {
         using var pooled = weight.ReadPooled();
-        ReadOnlySpan<byte> bytes = pooled.Span;
-        if (weight.Type == DataType.F32)
-        {
-            return MemoryMarshal.Read<float>(bytes);
-        }
-
-        if (weight.Type == DataType.F16)
-        {
-            return (float)MemoryMarshal.Read<Half>(bytes);
-        }
-
-        if (weight.Type == DataType.BF16)
-        {
-            return BitConverter.Int32BitsToSingle(MemoryMarshal.Read<ushort>(bytes) << 16);
-        }
-
-        return weight.Type == DataType.F64
-            ? (float)MemoryMarshal.Read<double>(bytes)
-            : throw new NotSupportedException($"{weight.Name}: alpha of type {weight.Type}.");
+        return WeightValues.DecodeAt(weight.Type, pooled.Span, 0);
     }
 }

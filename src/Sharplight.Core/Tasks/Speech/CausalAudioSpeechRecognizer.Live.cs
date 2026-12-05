@@ -22,6 +22,9 @@ internal sealed partial class CausalAudioSpeechRecognizer
     private CompiledModel? _stem;
     private CompiledModel? _stream;
 
+    /// <summary>Receives the bytes each live step allocated on its thread (tests, #1547), or <see langword="null"/>.</summary>
+    internal Action<long>? LiveStepAllocated { get; set; }
+
     /// <summary>
     /// Whether live transcription runs incrementally: the model has the causal tower's stem and stream graphs (packages written before #1043 do not) and a
     /// frame-local front end (centered frames of a fixed log peak, no pre-emphasis, trailing padding or per-channel normalization), whose frames of a piece
@@ -93,7 +96,8 @@ internal sealed partial class CausalAudioSpeechRecognizer
                     running = await LiveTranscription.ReceiveAsync(reader, stream.Append, () => stream.Received, stepped, chunk, cancellationToken).ConfigureAwait(false);
                     stepped = stream.Received;
                     bool end = !running;
-                    var updates = await Task.Run(() => stream.Advance(end, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    var updates = await Task.Run(() => LiveTranscription.Step(() => stream.Advance(end, cancellationToken), LiveStepAllocated), cancellationToken)
+                        .ConfigureAwait(false);
                     foreach (var update in updates)
                     {
                         yield return update;
@@ -140,19 +144,30 @@ internal sealed partial class CausalAudioSpeechRecognizer
     {
         PrepareStreaming(cancellationToken);
         var tower = new TowerStream(this);
-        var rows = new List<float[]>();
+        var rows = new List<float>();
         int step = _framesPerToken * _features.HopLength;
-        tower.Append(new float[_leftPad * step]);
+        tower.AppendSilence(_leftPad * step);
         for (int at = 0; at < samples.Length; at += piece)
         {
             tower.Append(samples.Slice(at, Math.Min(piece, samples.Length - at)));
-            rows.AddRange(tower.Advance(closed: false, cancellationToken));
+            Collect(tower.Advance(closed: false, cancellationToken));
         }
 
         int audio = (samples.Length + step - 1) / step * step;
-        tower.Append(new float[audio - samples.Length + (_rightPad * step)]);
-        rows.AddRange(tower.Advance(closed: true, cancellationToken));
-        return [.. rows.SelectMany(r => r)];
+        tower.AppendSilence(audio - samples.Length + (_rightPad * step));
+        Collect(tower.Advance(closed: true, cancellationToken));
+        return [.. rows];
+
+        void Collect(List<(PooledBuffer<float> Block, int Rows)> blocks)
+        {
+            foreach (var (block, _) in blocks)
+            {
+                using (block)
+                {
+                    rows.AddRange(block.Span);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -169,6 +184,11 @@ internal sealed partial class CausalAudioSpeechRecognizer
         private readonly int _window;
         private readonly List<float> _signal = [];
         private readonly List<float> _frames = [];
+
+        // Per-pass scratch reused across passes (#1563): the run parameters of the stem and stream graphs, the stream's position and span tables.
+        private readonly RunParameters _run = new();
+        private int[] _positions = [];
+        private int[] _spans = [];
         private long _signalBase;
         private long _signalEnd;
         private int _frameBase;
@@ -192,14 +212,23 @@ internal sealed partial class CausalAudioSpeechRecognizer
             _signalEnd += samples.Length;
         }
 
+        /// <summary>Appends <paramref name="count"/> samples of silence (the window's padding) in place.</summary>
+        public void AppendSilence(int count)
+        {
+            int at = _signal.Count;
+            CollectionsMarshal.SetCount(_signal, at + count);
+            CollectionsMarshal.AsSpan(_signal)[at..].Clear();
+            _signalEnd += count;
+        }
+
         /// <summary>
         /// Computes the frames the samples allow (all of them when <paramref name="closed"/>: the window's padded samples are complete), encodes the whole steps
-        /// among them and returns their embedding rows.
+        /// among them and returns their embedding rows: one block per tower pass ([rows, width] row-major, rented from the model's pool; the caller owns them).
         /// </summary>
-        public List<float[]> Advance(bool closed, CancellationToken cancellationToken)
+        public List<(PooledBuffer<float> Block, int Rows)> Advance(bool closed, CancellationToken cancellationToken)
         {
             Frames(closed);
-            var rows = new List<float[]>();
+            var rows = new List<(PooledBuffer<float> Block, int Rows)>();
             int steps = _framesDone / _framesPerStep;
             int stepsDone = _rowsDone * 2 / _framesPerStep;
             int stepsPerPass = StreamRowsPerPass * 2 / _framesPerStep;
@@ -207,7 +236,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int count = Math.Min(stepsPerPass, steps - stepsDone);
-                rows.AddRange(Encode(stepsDone * _framesPerStep, (stepsDone + count) * _framesPerStep));
+                rows.Add(Encode(stepsDone * _framesPerStep, (stepsDone + count) * _framesPerStep));
                 stepsDone += count;
             }
 
@@ -225,7 +254,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
             }
 
             var slice = CollectionsMarshal.AsSpan(_signal)[(int)(first - _signalBase)..];
-            var features = _owner._features.Extract(slice);
+            using var features = _owner._features.Extract(slice);
             int sliceFirst = (int)(first / _hop);
             var values = features.Values;
             for (int t = _framesDone; t < available; t++)
@@ -233,7 +262,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
                 int local = t - sliceFirst;
                 for (int m = 0; m < _mel; m++)
                 {
-                    _frames.Add(values[((long)m * features.Frames) + local]);
+                    _frames.Add(values[(m * features.Frames) + local]);
                 }
             }
 
@@ -247,7 +276,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
         }
 
         // Runs the stem over frames [from, to) (with the left context) and the stream graph over their rows; returns one embedding row per step.
-        private List<float[]> Encode(int from, int to)
+        private (PooledBuffer<float> Block, int Rows) Encode(int from, int to)
         {
             int context = Math.Min(StemContextFrames, from);
             int frames = to - from + context;
@@ -255,7 +284,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
             Value StemInput(string name) => stem.Graph.Inputs.First(v => v.Input!.Name == name);
             stem.SetInput<float>(StemInput(ChunkedAudioTowerGraph.FeaturesInput),
                 (ReadOnlySpan<float>)CollectionsMarshal.AsSpan(_frames).Slice((from - context - _frameBase) * _mel, frames * _mel));
-            var run = new RunParameters();
+            var run = Run();
             run.Symbols[WellKnown.AudioFrameSymbol] = frames;
             stem.Run(run);
             int hidden = (int)stem.Graph.Outputs[CausalAudioTowerGraph.StemOutput].Shape[1].Fixed;
@@ -272,18 +301,31 @@ internal sealed partial class CausalAudioSpeechRecognizer
             }
         }
 
-        // The stream graph over the stem rows of frames [from, to) (after the context's rows); returns one embedding row per step.
-        private List<float[]> EncodeRows(float[] stemRows, int hidden, int from, int to, int context)
+        // The reused run parameters, cleared for the next graph run.
+        private RunParameters Run()
         {
+            _run.Symbols.Clear();
+            _run.Scalars.Clear();
+            return _run;
+        }
 
+        // The stream graph over the stem rows of frames [from, to) (after the context's rows); returns one embedding row per step.
+        private (PooledBuffer<float> Block, int Rows) EncodeRows(float[] stemRows, int hidden, int from, int to, int context)
+        {
             int skip = context / 2;
             int rows = (to - from) / 2;
             int firstRow = from / 2;
             var stream = _owner._stream!;
             Value Input(string name) => stream.Graph.Inputs.First(v => v.Input!.Name == name);
             stream.SetInput<float>(Input(CausalAudioTowerGraph.StreamRowsInput), stemRows.AsSpan(skip * hidden, rows * hidden));
-            var positions = new int[rows];
-            var spans = new int[rows * 2];
+            if (_positions.Length < rows)
+            {
+                _positions = new int[rows];
+                _spans = new int[rows * 2];
+            }
+
+            var positions = _positions.AsSpan(0, rows);
+            var spans = _spans.AsSpan(0, rows * 2);
             for (int i = 0; i < rows; i++)
             {
                 int row = firstRow + i;
@@ -296,14 +338,14 @@ internal sealed partial class CausalAudioSpeechRecognizer
             stream.SetInput<int>(Input(ChunkedAudioTowerGraph.PositionsInput), positions);
             stream.SetInput<int>(Input(ChunkedAudioTowerGraph.SpansInput), spans);
             int outRows = rows / _owner.Downsample;
-            var run = new RunParameters();
+            var run = Run();
             run.Symbols[WellKnown.AudioFrameSymbol] = rows;
             run.Symbols[WellKnown.EncoderSymbol] = outRows;
             run.Scalars[WellKnown.PastScalar] = firstRow;
             stream.Run(run);
             int width = (int)stream.Graph.Outputs[ChunkedAudioTowerGraph.EmbeddingsOutput].Shape[1].Fixed;
-            var embeddings = new float[(long)outRows * width];
-            stream.GetOutput<float>(ChunkedAudioTowerGraph.EmbeddingsOutput, embeddings);
+            var embeddings = _owner._model.BufferPool.Rent<float>(outRows * width);
+            stream.GetOutput<float>(ChunkedAudioTowerGraph.EmbeddingsOutput, embeddings.Span);
             _rowsDone = firstRow + rows;
 
             // The stem's next pass needs only the last frames as context.
@@ -314,13 +356,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
                 _frameBase += drop;
             }
 
-            var result = new List<float[]>(outRows);
-            for (int i = 0; i < outRows; i++)
-            {
-                result.Add(embeddings.AsSpan(i * width, width).ToArray());
-            }
-
-            return result;
+            return (embeddings, outRows);
         }
     }
 
@@ -409,7 +445,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
         private void Open()
         {
             _tower = new TowerStream(_owner);
-            _tower.Append(new float[_owner._leftPad * _step]);
+            _tower.AppendSilence(_owner._leftPad * _step);
             _decoder = new WindowDecoder(_owner, _owner._session!, _options.Sampling);
             _windowAudio = 0;
             _wordStart = 0;
@@ -421,18 +457,23 @@ internal sealed partial class CausalAudioSpeechRecognizer
         private void Close(List<SpeechRecognitionUpdate> updates, CancellationToken cancellationToken)
         {
             int audio = (_windowAudio + _step - 1) / _step * _step;
-            _tower!.Append(new float[audio - _windowAudio + (_owner._rightPad * _step)]);
+            _tower!.AppendSilence(audio - _windowAudio + (_owner._rightPad * _step));
             Step(closed: true, cancellationToken);
             Collect(updates, last: true);
             _windowStart += _windowAudio;
             _tower = null;
+            _decoder!.Dispose();
             _decoder = null;
         }
 
         private void Step(bool closed, CancellationToken cancellationToken)
         {
-            _decoder!.Rows.AddRange(_tower!.Advance(closed, cancellationToken));
-            _decoder.Advance(closed, cancellationToken);
+            foreach (var (block, rows) in _tower!.Advance(closed, cancellationToken))
+            {
+                _decoder!.AddRows(block, rows);
+            }
+
+            _decoder!.Advance(closed, cancellationToken);
         }
 
         // Yields the words completed since the last call (all of them when the window ends) and the word in progress.

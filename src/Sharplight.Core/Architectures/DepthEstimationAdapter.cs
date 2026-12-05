@@ -166,7 +166,7 @@ internal sealed class DepthEstimationAdapter : IModelAdapter
         {
             int i = stemTaps + t;
             using var _ = b.Group($"neck.reassemble.{i}");
-            var normed = tapNorm ? TowerBlocks.LayerNorm(b, tapped[t], "backbone.output_norm", tower.Eps) : tapped[t];
+            var normed = tapNorm ? b.LayerNormModule(tapped[t], "backbone.output_norm", tower.Eps) : tapped[t];
             var patchRows = b.Slice(normed, 0, rows - grid * grid, grid * grid);
             if (readout == "project")
             {
