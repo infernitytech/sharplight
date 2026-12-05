@@ -216,6 +216,55 @@ public sealed class PackedSequenceTests
         Diff.Check("Attention.cross", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 128, what: $"queries={queries}");
     }
 
+    /// <summary>
+    /// #1582: two packed evaluations over a longer K/V buffer (token2wav's flow caches): rows 0..F-1 attend
+    /// [A - F, A + C), rows F..2F-1 [R + A - F, R + A + C), so the first 64-query block holds rows of both spans and its key range (the
+    /// union) covers the K/V rows between them, which are zero (an unwritten state) — tiles with no visible key for half the block's rows.
+    /// </summary>
+    [Theory]
+    [InlineData(50, 302, false)]
+    [InlineData(50, 402, false)]
+    [InlineData(50, 302, true)]
+    [InlineData(50, 402, true)]
+    public void AttentionSpansOverZeroKeysBetweenSpans(int F, int C, bool f16Products)
+    {
+        int H = 8;
+        int D = 64;
+        int R = 514;
+        int A = 100;
+        int rows = 2 * F, keys = 2 * R;
+        var tg = new TG();
+        var Qm = Dim.Sym("R");
+        var q = tg.InF("q", Qm, H, D);
+        var k = tg.InF("k", TG.T, H, D);
+        var v = tg.InF("v", TG.T, H, D);
+        var s = tg.In("spans", DataType.I32, Qm, 2);
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, s],
+            Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", false), (StandardOps.F16ProductsAttribute, f16Products))));
+        var spans = new int[rows * 2];
+        for (int t = 0; t < rows; t++)
+        {
+            spans[t * 2] = (t < F ? 0 : R) + A - F;
+            spans[t * 2 + 1] = F + C;
+        }
+
+        // Keys / values only where a span reads them; the rest stays zero.
+        float[] kd = Rnd.F(keys * H * D, 2), vd = Rnd.F(keys * H * D, 3);
+        for (int j = 0; j < keys; j++)
+        {
+            bool read = (j >= A - F && j < A + C) || (j >= R + A - F && j < R + A + C);
+            if (!read)
+            {
+                Array.Clear(kd, j * H * D, H * D);
+                Array.Clear(vd, j * H * D, H * D);
+            }
+        }
+
+        var step = new Step(keys, 0, (q, Rnd.F(rows * H * D, 1)), (k, kd), (v, vd), (s, spans)) { R = rows };
+        Diff.Check("Attention.spans.gap", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: keys,
+            what: $"F={F} C={C} f16={f16Products}");
+    }
+
     [Theory]
     [InlineData("mean"), InlineData("sum"), InlineData("max"), InlineData("first"), InlineData("last")]
     public void SequencePool(string mode)

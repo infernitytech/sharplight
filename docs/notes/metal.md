@@ -158,6 +158,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   output accumulators carried (capacity BQ * roundup(N, 64) / 128 for 4 SIMD-groups, measured as capacity.swift); its V tile is staged
   FA_KVD wide because the product spans KS - 8 columns. Prelude sizes from 1-D array types (`array<T, 32 * KS>`). Without the `faO` staging
   `CanUseFlashAttention` counts 128 bytes of row factors, which lets the split-f16 form (strict f32) fit at head size 64 only.
+  The split form folds the V tile's power-of-two scale into the carried accumulators, so its scale comes from the block's largest V so far,
+  capped at 2^100 (#1582: an all-zero V tile's own scale 2^126 · FA_P_SCALE overflowed them to inf / NaN — packed spans over unwritten rows).
   `fm` on tensor operations (#854, docs/macos.md "Causal flash attention on tensor operations", benchmarks §315): `FM_TM` (8 SIMD-groups,
   16-key tiles, scores / softmax in threadgroup memory, above head size 256 f32 queries from device memory, `FM_TQD`); `SHARPLIGHT_ATTN_FM_TM=0`,
   `_CFG=bq,bk[,qdev]`. Prelude templates deduce sizes from Slang's emitted array types (`array<array<T, B>, A>`; Slang spells a `T[A][B]`
