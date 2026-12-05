@@ -83,16 +83,6 @@ internal sealed class GgufNvfp4ScaledSource : IWeightSource
     {
         var bytes = new byte[_scale.Source.ByteLength];
         _scale.Source.Read(0, bytes);
-        int width = _scale.Type == DataType.F32 ? 4 : 2;
-        var values = new float[bytes.Length / width];
-        for (int i = 0; i < values.Length; i++)
-        {
-            var at = bytes.AsSpan(i * width);
-            values[i] = _scale.Type == DataType.F32 ? BinaryPrimitives.ReadSingleLittleEndian(at)
-                : _scale.Type == DataType.F16 ? (float)BinaryPrimitives.ReadHalfLittleEndian(at)
-                : BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(at) << 16);
-        }
-
-        return values;
+        return WeightValues.Decode(_scale.Type, bytes, _scale.Name);
     }
 }

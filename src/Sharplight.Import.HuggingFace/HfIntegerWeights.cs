@@ -167,7 +167,7 @@ internal static class HfIntegerWeights
                     {
                         int g = groupIndex is null ? (int)(k / layout.GroupSize) : groupIndex[k];
                         float scale = layout.ScalesFitHalf ? (float)(Half)scales[g] : scales[g];
-                        BinaryPrimitives.WriteUInt16LittleEndian(destination[(k * 2)..], Fp8Codec.ToBFloat16((codes[k] - zeros[g]) * scale * (layout.ColumnScales?[k] ?? 1f)));
+                        BinaryPrimitives.WriteUInt16LittleEndian(destination[(k * 2)..], BFloat16.FromFloat((codes[k] - zeros[g]) * scale * (layout.ColumnScales?[k] ?? 1f)));
                     }
 
                     return;

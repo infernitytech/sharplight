@@ -89,7 +89,7 @@ internal sealed unsafe class NarrowOp : CpuOp
             case NumericFormat.BF16:
                 for (long i = 0; i < _cols; i++)
                 {
-                    y[i] = Simd.BFloatToFloat(Simd.FloatToBFloat(x[i]));
+                    y[i] = BFloat16.Round(x[i]);
                 }
 
                 break;
