@@ -105,3 +105,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   indexes its pointers as `p.inN[...]` / `p.outN[...]` and does not use `dtid` / barriers / subgroup ops; `SHARPLIGHT_NO_LAUNCH_BATCH=1` off.
   MultiHeadAttention's rotary key is now computed in its present-key slice (`TryPlanPermutedSlice`, #437's patch), so a decode step's rotary q /
   k and present K / V copies are one launch (phi-3.5 q4f16 GPU time -1.9 % CUDA, -1.2 % NVIDIA Vulkan (§253.4), bit-identical).
+- ORT CoreML EP as a reference on the Mac (#1493, `bench/s1491/ort_cell.py ... coreml`, benchmarks/1493.md): it compiles static shapes only,
+  and HF exports name *every* input dimension (`batch_size`, `num_channels`, `height`, `width`). Fixing only the batch leaves every later shape
+  dynamic and the EP takes 6 of 615 ViT-B nodes (the rest runs on the CPU EP); fix all of them with `add_free_dimension_override_by_name`.
+  Session creation includes CoreML's compile (1-2 min ViT-B, 5-13 min DINOv2-L, no cache) and the result moves between compiles: the same
+  fp16 file ran 362 or 210 img/s at batch 8 (GPU vs Neural Engine placement), so compare its best pass. `--coreml-units CPUAndGPU`
+  measures without the Neural Engine.

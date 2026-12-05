@@ -133,5 +133,57 @@ class Report(unittest.TestCase):
             self.assertIn(f"| {label} |", table)
 
 
+class MacRows(unittest.TestCase):
+    """#1493: the Mac mini's folder (Metal / CoreML / arm64 CPU) merged with the first host's."""
+
+    def cells(self):
+        linux, mac = tempfile.mkdtemp(dir=TMP), tempfile.mkdtemp(dir=TMP)
+        status(linux, [["vit-b16", "fp32", e, b, "ok", ips, 1000 * b / ips, 1000 * b / ips, ""] for e, ips in
+                       (("sharplight-cuda", 2000), ("ort-cuda", 1500), ("sharplight-cpu", 60), ("ort-cpu", 40)) for b in common.BATCHES]
+               + [["vit-b16", "fp32", "ort-vulkan", b, "n/a", "", "", "", "ONNX Runtime has no Vulkan EP"] for b in common.BATCHES])
+        status(mac, [["vit-b16", "fp32", e, b, "ok", ips, 1000 * b / ips, 1000 * b / ips, ""] for e, ips in
+                     (("sharplight-metal", 200), ("ort-coreml", 300), ("sharplight-cpu-arm64", 30), ("ort-cpu-arm64", 29))
+                     for b in common.BATCHES]
+               + [["vit-b16", "fp32", "tensorrt-mac", b, "n/a", "", "", "", "TensorRT is NVIDIA-only"] for b in common.BATCHES])
+        with open(os.path.join(mac, "cells", "ort-coreml_vit-b16-fp32_b8.json"), "w") as f:
+            json.dump({"loadS": 4.2, "coremlNodes": 900, "graphNodes": 1000, "coremlPartitions": 3}, f)
+        return report.load_all([linux, mac])
+
+    def test_tally_has_a_comparison_per_device_class_and_metal_gaps(self):
+        won, total, gaps = report.tally(self.cells())
+        self.assertEqual((9, 12), (won, total))  # CUDA, CPU, Mac CPU won; Metal 200 vs CoreML 300 lost
+        self.assertEqual(3, len(gaps))
+        self.assertEqual({"mac-gpu"}, {g["class"] for g in gaps})
+        self.assertEqual("ORT CoreML EP", gaps[0]["best"])
+
+    def test_chart_puts_the_mac_panels_below_with_dotted_metal_lines(self):
+        panels = report.chart(self.cells(), "vit-b16", "fp32")
+        self.assertEqual([report.CLASSES[c] for c in ("gpu", "cpu", "mac-gpu", "mac-cpu")], [p["title"] for p in panels])
+        svg = report.sr.svg_line_chart("t", "s", panels, list(common.BATCHES), "batch size", "images/s", report.LEGEND)
+        self.assertIn('stroke-dasharray="2 3"', svg)  # Metal dotted
+        self.assertIn(">Metal</text>", svg)  # dash legend
+        one_row = report.sr.svg_line_chart("t", "s", panels[:2], list(common.BATCHES), "batch size", "images/s", report.LEGEND)
+        h = lambda x: int(x.split('height="')[1].split('"')[0])  # noqa: E731
+        w = lambda x: int(x.split('width="')[1].split('"')[0])  # noqa: E731
+        self.assertEqual(w(one_row), w(svg))  # two panels per row
+        self.assertGreater(h(svg), h(one_row))
+
+    def test_table_has_the_coreml_coverage_and_the_tensorrt_na_row(self):
+        table = report.md_table(self.cells(), "vit-b16", "fp32")
+        self.assertIn("| Sharplight Metal |", table)
+        self.assertIn("CoreML: 900 of 1000 nodes, 3 partitions", table)
+        self.assertIn("| TensorRT (Mac) | *n/a: TensorRT is NVIDIA-only* |", table)
+        self.assertIn("| ORT Vulkan |", table)
+        self.assertIn("Sharplight Metal load", report.build_times(self.cells()))
+
+    def test_coreml_capability_line_is_parsed(self):
+        import ort_cell
+        log = ("I: CoreMLExecutionProvider::GetCapability, number of partitions supported by CoreML: 1 number of nodes in the graph: "
+               "40 number of nodes supported by CoreML: 40\nI: CoreMLExecutionProvider::GetCapability, number of partitions supported "
+               "by CoreML: 2 number of nodes in the graph: 1200 number of nodes supported by CoreML: 1150\n")
+        self.assertEqual({"coremlPartitions": 2, "graphNodes": 1200, "coremlNodes": 1150}, ort_cell.coreml_coverage(log))
+        self.assertEqual({}, ort_cell.coreml_coverage("nothing"))
+
+
 if __name__ == "__main__":
     unittest.main()

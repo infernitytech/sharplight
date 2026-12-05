@@ -4,6 +4,10 @@ usage: matrix.py [--out DIR] [--engines LIST] [--models LIST] [--precisions LIST
                  [--cpu-budget-s 60] [--limit 6] [--max-load 16] [--tries 3] [--dry-run]
 Engines (ENGINES below): Sharplight CUDA / Vulkan / CPU (bench/onnx/OnnxBench), ONNX Runtime CUDA EP / TensorRT EP / CPU EP
 (ort_cell.py) and native TensorRT (trt_cell.py). Cells that can't run by construction are written as n/a with the reason (NA below).
+On macOS (#1493, Mac mini M6) the engines are MAC_ENGINES: Sharplight Metal / CPU (arm64) and ORT CoreML EP / CPU EP (arm64); the
+CPU engines get their own ids (`-arm64`) so the report can put both hosts' folders side by side. There is no nvidia-smi: the GPU
+quiet gate and the per-second samples read the GPU's "Device Utilization %" (ioreg, AGX accelerator), which can't tell our process
+from others, so Mac GPU cells are gated before they start (<= --limit % over 5 s) and never retried as disturbed.
 
 Per cell: wait until the GPU is quiet (GPU cells: other processes' SM use <= --limit % over 5 s, nvidia-smi pmon) and the host's
 1-minute load average is <= --max-load (CPU cells; at most --quiet-wait-s, then the cell runs anyway and keeps the load it saw), run the
@@ -31,6 +35,10 @@ sys.path.insert(0, HERE)
 import common  # noqa: E402
 
 ENGINES = ["sharplight-cuda", "sharplight-vulkan", "sharplight-cpu", "ort-cuda", "ort-trt", "ort-cpu", "tensorrt"]
+MAC_ENGINES = ["sharplight-metal", "sharplight-cpu-arm64", "ort-coreml", "ort-cpu-arm64"]
+ALL_ENGINES = ENGINES + MAC_ENGINES
+MAC = sys.platform == "darwin"
+NO_TENSORRT_MAC = "TensorRT is NVIDIA-only (no TensorRT EP / native TensorRT on macOS)"
 # (engine, precision or None = all): reason the cell can't run.
 NA = {
     ("tensorrt", "int8-dyn"): "TensorRT does not parse DynamicQuantizeLinear / MatMulInteger / ConvInteger",
@@ -45,6 +53,28 @@ def host():
     return socket.gethostname().split(".")[0]
 
 
+def is_cpu(engine):
+    return "cpu" in engine.split("-")
+
+
+def backend(engine):
+    """OnnxBench provider / ort_cell.py provider of an engine id (sharplight-cpu-arm64 -> cpu, ort-coreml -> coreml)."""
+    return engine.split("-")[1]
+
+
+def mac_gpu_util():
+    """The Apple GPU's "Device Utilization %" (ioreg, AGX accelerator; every process together), or None."""
+    try:
+        out = subprocess.run(["ioreg", "-r", "-d", "1", "-c", "IOAccelerator", "-w", "0"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    i = out.find('"Device Utilization %"=')
+    if i < 0:
+        return None
+    digits = out[i + 23:i + 27].split(",")[0].split("}")[0]
+    return float(digits) if digits.strip().isdigit() else None
+
+
 def gpu_index():
     return os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0] or "0"
 
@@ -57,6 +87,18 @@ class Monitor:
         self.procs = []
 
     def __enter__(self):
+        self.load_before = os.getloadavg()[0]
+        if MAC:
+            self.samples, self.stop = [], threading.Event()
+
+            def sample():
+                while not self.stop.wait(1):
+                    u = mac_gpu_util()
+                    if u is not None:
+                        self.samples.append(u)
+            self.thread = threading.Thread(target=sample, daemon=True)
+            self.thread.start()
+            return self
         g = gpu_index()
         self.pmon = open(self.path + ".pmon.txt", "w")
         self.smi = open(self.path + ".smi.txt", "w")
@@ -68,6 +110,11 @@ class Monitor:
         return self
 
     def __exit__(self, *exc):
+        if MAC:
+            self.stop.set()
+            self.thread.join()
+            self.load_after = os.getloadavg()[0]
+            return
         for p in self.procs:
             p.terminate()
             p.wait()
@@ -77,7 +124,11 @@ class Monitor:
 
     def summary(self, own_pids):
         """{foreignSm (mean % over the seconds the cell's process used the GPU, or all seconds), foreignSmMax, smClockMHz (median),
-        powerW (median), load}."""
+        powerW (median), load}. Mac: gpuUtil (median Device Utilization % while the cell ran, ours included) instead of the SM figures."""
+        if MAC:
+            u = sorted(self.samples)
+            return {"foreignSm": 0, "gpuUtil": u[len(u) // 2] if u else None, "loadBefore": round(self.load_before, 1),
+                    "loadAfter": round(self.load_after, 1)}
         secs, cur, seen = [], {}, set()
         with open(self.path + ".pmon.txt") as f:
             for line in f:
@@ -113,6 +164,12 @@ def foreign_now(seconds=5):
     """Mean GPU utilization % over a few seconds while nothing of ours runs (nvidia-smi --query-gpu; `pmon -c` can hang)."""
     vals = []
     for _ in range(seconds):
+        if MAC:
+            u = mac_gpu_util()
+            if u is not None:
+                vals.append(u)
+            time.sleep(1)
+            continue
         try:
             out = subprocess.run(["nvidia-smi", "-i", gpu_index(), "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
                                  capture_output=True, text=True, timeout=20).stdout.strip()
@@ -137,16 +194,17 @@ def wait_quiet(gpu, a):
 
 
 def command(engine, model, precision, batch, a, out_file):
-    runs = ["--runs", str(a.runs), "--budget-s", str(a.cpu_budget_s if engine.endswith("cpu") else a.budget_s), "--min-runs",
-            str(a.cpu_min_runs if engine.endswith("cpu") else a.min_runs), "--warmup-s", str(a.warmup_s)]
+    runs = ["--runs", str(a.runs), "--budget-s", str(a.cpu_budget_s if is_cpu(engine) else a.budget_s), "--min-runs",
+            str(a.cpu_min_runs if is_cpu(engine) else a.min_runs), "--warmup-s", str(a.warmup_s)]
     if engine.startswith("sharplight-"):
         # GPU: ORT's CUDA EP and TensorRT run every f32 GEMM (all of fp32, the f32 parts of the fp16 / int8 files) on TF32 by default,
         # so Sharplight runs its TF32-class MatrixPrecision.Fast there (--sharplight-strict keeps the default Strict: split-f16 GEMMs
         # at ~fp32 accuracy, 1.3-2x slower on these files).
-        fast = ["--fast-precision"] if engine != "sharplight-cpu" and not a.sharplight_strict else []
-        return [ONNXBENCH, common.bench_manifest_path(model, precision), engine.split("-", 1)[1], "--batch", str(batch)] + fast + runs
+        # Metal (#1493): the same Fast class; ORT's CoreML EP runs MLProgram in fp16 on the GPU / ANE where CoreML wants.
+        fast = ["--fast-precision"] if not is_cpu(engine) and not a.sharplight_strict else []
+        return [ONNXBENCH, common.bench_manifest_path(model, precision), backend(engine), "--batch", str(batch)] + fast + runs
     if engine.startswith("ort-"):
-        return [ORT_PY, os.path.join(HERE, "ort_cell.py"), model, precision, engine.split("-", 1)[1], str(batch), "--out", out_file] + runs
+        return [ORT_PY, os.path.join(HERE, "ort_cell.py"), model, precision, backend(engine), str(batch), "--out", out_file] + runs
     return [ORT_PY, os.path.join(HERE, "trt_cell.py"), model, precision, str(batch), "--out", out_file] + runs
 
 
@@ -156,7 +214,7 @@ def run_cell(engine, model, precision, batch, a, cells):
     dump = tempfile.mkdtemp(prefix="s1491-out-")
     out_file = os.path.join(dump, "out0.f32")
     env = dict(os.environ, SHARPLIGHT_ONNX_MODELS=common.ROOT, ONNXBENCH_DUMP_OUTPUTS=dump)
-    gpu = not engine.endswith("cpu")
+    gpu = not is_cpu(engine)
     res = {}
     for attempt in range(1, a.tries + 1):
         quiet = wait_quiet(gpu, a)
@@ -190,10 +248,15 @@ def run_cell(engine, model, precision, batch, a, cells):
                     "wallS": round(time.time() - t0, 1), "quietNote": quiet})
         if engine.startswith("sharplight-"):
             normalize_sharplight(res, model, precision, batch, out_file)
-        if res.get("error") or res.get("foreignSm", 0) <= a.limit or not gpu:
+        if res.get("error") or res.get("foreignSm", 0) <= a.limit or not gpu or MAC:
             break
     shutil.rmtree(dump, ignore_errors=True)
-    if res.get("error"):
+    if MAC and p.returncode == -9 and not line:
+        # macOS kills a process that exhausts memory + swap (jetsam, SIGKILL): the cell doesn't fit the 16 GB Mac mini (#1493)
+        res["status"] = "n/a"
+        res["note"] = "does not fit: killed by macOS under memory pressure (16 GB unified memory, SIGKILL)"
+        res.pop("error", None)
+    elif res.get("error"):
         res["status"] = "fail"
     elif not res.get("gateOk"):
         res["status"] = "failed"
@@ -233,7 +296,7 @@ def record_status(out, res):
         note = f"foreign SM {res.get('foreignSm')} % while it ran"
     rows.append(list(key) + [res["status"], str(res.get("imagesPerS", "")), str(res.get("medMs", "")), str(res.get("p90Ms", "")),
                              note.replace("\t", " ").replace("\n", " ")[:300]])
-    order = {e: i for i, e in enumerate(ENGINES)}
+    order = {e: i for i, e in enumerate(ALL_ENGINES)}
     rows.sort(key=lambda r: (r[0], common.PRECISIONS.index(r[1]) if r[1] in common.PRECISIONS else 9, order.get(r[2], 99), int(r[3])))
     with open(path, "w") as f:
         f.write("model\tprecision\tengine\tbatch\tstatus\timages_per_s\tmedian_ms\tp90_ms\tnote\n")
@@ -246,6 +309,20 @@ def write_env(out):
             return subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return "?"
+    if MAC:
+        lines = [f"host {host()} {platform.platform()}",
+                 "gpu " + run(["sh", "-c", "system_profiler SPDisplaysDataType | grep -E 'Chipset Model|Total Number of Cores|Metal' | "
+                               "sed 's/^ *//' | paste -sd ';' -"]),
+                 "cpu " + run(["sysctl", "-n", "machdep.cpu.brand_string"]) + ", " + run(["sysctl", "-n", "hw.perflevel0.physicalcpu"])
+                 + " P + " + run(["sysctl", "-n", "hw.perflevel1.physicalcpu"]) + " E cores, "
+                 + str(round(int(run(["sysctl", "-n", "hw.memsize"]) or 0) / 2**30)) + " GB",
+                 "sharplight " + run(["git", "-C", HERE, "rev-parse", "--short=9", "HEAD"]),
+                 "onnxruntime " + run([ORT_PY, "-c", "import onnxruntime; print(onnxruntime.__version__, onnxruntime.get_available_providers())"]),
+                 "dotnet " + run(["dotnet", "--version"]),
+                 "date " + time.strftime("%Y-%m-%d %H:%M %Z")]
+        with open(os.path.join(out, "env.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        return
     lines = [f"host {host()} {platform.platform()}",
              "gpu " + run(["nvidia-smi", "-i", gpu_index(), "--query-gpu=name,driver_version,memory.total,power.limit,clocks.max.sm",
                            "--format=csv,noheader"]),
@@ -261,7 +338,7 @@ def write_env(out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(BENCH, "results", "s1491", host()))
-    ap.add_argument("--engines", default=",".join(ENGINES))
+    ap.add_argument("--engines", default=",".join(MAC_ENGINES if MAC else ENGINES))
     ap.add_argument("--models", default=",".join(common.models()))
     ap.add_argument("--precisions", default=",".join(common.PRECISIONS))
     ap.add_argument("--batches", default=",".join(map(str, common.BATCHES)))
@@ -272,7 +349,7 @@ def main():
     ap.add_argument("--cpu-budget-s", type=float, default=60)
     ap.add_argument("--warmup-s", type=float, default=2)
     ap.add_argument("--limit", type=float, default=6, help="foreign SM %% a GPU cell tolerates (s234_gate.sh)")
-    ap.add_argument("--max-load", type=float, default=16, help="1-minute load average a CPU cell waits for")
+    ap.add_argument("--max-load", type=float, default=4 if MAC else 16, help="1-minute load average a CPU cell waits for (Mac mini: 4)")
     ap.add_argument("--quiet-wait-s", type=float, default=180)
     ap.add_argument("--tries", type=int, default=3)
     ap.add_argument("--timeout-s", type=float, default=1800)
@@ -286,7 +363,7 @@ def main():
     engines = a.engines.split(",")
     # GPU cells first, CPU cells last (they wait for a quiet host, and other agents' builds come and go).
     plan = [(m, p, e, b) for cpu in (False, True) for m in a.models.split(",") for p in a.precisions.split(",") for e in engines
-            if e.endswith("cpu") == cpu for b in map(int, a.batches.split(","))]
+            if is_cpu(e) == cpu for b in map(int, a.batches.split(","))]
     for model, precision, engine, batch in plan:
         reason = NA.get((engine, precision))
         if reason:
@@ -305,6 +382,10 @@ def main():
         for model in a.models.split(","):
             for precision in a.precisions.split(","):
                 for batch in map(int, a.batches.split(",")):
+                    if MAC:
+                        record_status(a.out, {"model": model, "precision": precision, "engine": "tensorrt-mac", "batch": batch,
+                                              "status": "n/a", "note": NO_TENSORRT_MAC})
+                        continue
                     record_status(a.out, {"model": model, "precision": precision, "engine": "ort-vulkan", "batch": batch,
                                           "status": "n/a", "note": NO_VULKAN})
 
