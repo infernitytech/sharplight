@@ -139,7 +139,8 @@ public sealed class ConvQkPlanesTests
             var names = program.Launches.Where(l => l.Select(b) is not null).Select(l => $"{l.Name}:{l.Select(b)!.Kernel.EntryPoint}").ToList();
             Assert.DoesNotContain(names, n => n.EndsWith("delta_chunk_qk", StringComparison.Ordinal));
             Assert.Contains(names, n => n.EndsWith("conv1d_tokens", StringComparison.Ordinal));
-            Assert.Contains(names, n => n.EndsWith("delta_chunk_state", StringComparison.Ordinal));
+            // Either chunked state form: #1543's key-split row form (delta_chunk_rows) takes this small graph (2 heads x 128 x 128) on 128 units.
+            Assert.Contains(names, n => n.EndsWith("delta_chunk_state", StringComparison.Ordinal) || n.EndsWith("delta_chunk_rows", StringComparison.Ordinal));
         }
     }
 

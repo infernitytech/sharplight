@@ -1,0 +1,16 @@
+o base n=34782 energy 143.4 mJ/launch avg 575 W clk 2235 MHz sustained 249.5 us 
+o ns n=34782 energy 119.5 mJ/launch avg 571 W clk 2355 MHz sustained 209.4 us 
+o ts n=34782 energy 142.7 mJ/launch avg 572 W clk 2237 MHz sustained 249.4 us 
+o rel1 n=34782 energy 144.5 mJ/launch avg 575 W clk 2205 MHz sustained 251.1 us 
+dn base n=12121 energy 401.7 mJ/launch avg 576 W clk 2190 MHz sustained 697.3 us 
+dn ns n=12121 energy 354.6 mJ/launch avg 561 W clk 2325 MHz sustained 631.7 us 
+dn ts n=12121 energy 399.9 mJ/launch avg 575 W clk 2182 MHz sustained 695.1 us 
+dn rel1 n=12121 energy 396.4 mJ/launch avg 570 W clk 2175 MHz sustained 695.2 us 
+qkv base n=23529 energy 219.0 mJ/launch avg 574 W clk 2085 MHz sustained 381.8 us 
+qkv ns n=23529 energy 173.9 mJ/launch avg 572 W clk 2310 MHz sustained 304.2 us 
+qkv ts n=23529 energy 217.6 mJ/launch avg 576 W clk 2077 MHz sustained 377.8 us 
+qkv rel1 n=23529 energy 219.3 mJ/launch avg 575 W clk 2077 MHz sustained 381.0 us 
+gu base n=6153 energy 809.2 mJ/launch avg 575 W clk 2099 MHz sustained 1406.7 us 
+gu ns n=6153 energy 667.4 mJ/launch avg 577 W clk 2235 MHz sustained 1155.7 us 
+gu ts n=6153 energy 826.7 mJ/launch avg 575 W clk 2100 MHz sustained 1438.9 us 
+gu rel1 n=6153 energy 812.7 mJ/launch avg 572 W clk 2133 MHz sustained 1421.0 us 

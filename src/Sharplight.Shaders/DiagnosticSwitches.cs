@@ -1414,10 +1414,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Whether a gated delta rule whose output only a fused row norm reads, and whose norm output the fp8 GEMMs read as E4M3 rows, stores its
-    /// output as bf16 at prefill sizes (#1229: the gated DeltaNet layer's gated output norm; the norm then loads 2 bytes per value instead of 4).
-    /// <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> keeps the f32 output.
+    /// output as bf16 at prefill sizes (#1229: the gated DeltaNet layer's gated output norm; the norm then loads 2 bytes per value instead of 4);
+    /// <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> keeps the f32 output. <c>=1</c> also stores it when the norm output is the f16 copy of f16 GEMMs (bf16
+    /// models) where <see cref="NormGateBf16"/>'s rule allows (under <c>MatrixPrecision.Reduced</c> by default): opt-in, since it saved no time
+    /// on the RTX 4090, CUDA or Vulkan, Qwen3.5-0.8B, and raises the KL to Full (#1558, docs/benchmarks/1558.md).
     /// </summary>
-    public static bool DeltaOutputBf16 { get; } = IsNotZero("SHARPLIGHT_DELTA_OUT_BF16");
+    public static bool? DeltaOutputBf16 { get; } = ReadBool("SHARPLIGHT_DELTA_OUT_BF16");
 
     /// <summary>
     /// Whether a weight matmul whose output only the elementwise group of a fused row norm reads (through a reshape), and whose group output
@@ -1429,10 +1431,10 @@ internal static class DiagnosticSwitches
     public static bool GemmOutputBf16 { get; } = IsNotZero("SHARPLIGHT_GEMM_OUT_BF16");
 
     /// <summary>
-    /// Whether an FP8 weight matmul whose output only an attention layer's fused q / k norm + rope + cache write (<c>rope_qkv</c>) and plain
-    /// fused elementwise groups read (the gated attention's output gate) stores that output as bf16 at prefill sizes, and those readers load
-    /// it so (#1373: Qwen3.5 / 3.8's q / k / v projections, CUDA; the q / k / v GEMM then writes 2 bytes per output instead of 4, as vLLM's
-    /// bf16 GEMMs do). Unset: under <c>MatrixPrecision.Reduced</c> only; <c>SHARPLIGHT_QKV_OUT_BF16=1</c> under every precision, <c>=0</c> never.
+    /// Whether an FP8 or bf16 weight matmul (CUDA's hand-written FP8 / f16 GEMMs, #1558: with a bias epilogue too) whose output only an attention
+    /// layer's fused q / k norm + rope + cache write (<c>rope_qkv</c>) and plain fused elementwise groups read (the gated attention's output gate)
+    /// stores that output as bf16 at prefill sizes, and those readers load it so (#1373: Qwen3.5 / 3.8's q / k / v projections; #1558: every
+    /// bf16 LLM's; the q / k / v GEMM then writes 2 bytes per output instead of 4, as vLLM's bf16 GEMMs do). Unset: under <c>MatrixPrecision.Reduced</c> only; <c>SHARPLIGHT_QKV_OUT_BF16=1</c> under every precision, <c>=0</c> never.
     /// Needs <see cref="GemmOutputBf16"/> too.
     /// </summary>
     public static bool? QkvOutputBf16 { get; } = ReadBool("SHARPLIGHT_QKV_OUT_BF16");
@@ -1449,7 +1451,8 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// Whether, under <c>MatrixPrecision.Reduced</c>, a weight matmul whose output only a causal conv1d reads (as its input x) stores that
     /// output as bf16 at prefill sizes, and every conv kernel loads it so (#1305: the gated DeltaNet layer's q / k / v in-projection; on the
-    /// CUDA FP8 GEMMs as <see cref="GemmOutputBf16"/>, <c>Y16_MIN</c>; the conv reads 2 bytes per input instead of 4). Needs
+    /// CUDA FP8 GEMMs as <see cref="GemmOutputBf16"/> and, #1558, the hand-written f16 GEMM of bf16 models, <c>Y16_MIN</c>; the conv reads
+    /// 2 bytes per input instead of 4). Needs
     /// <see cref="GemmOutputBf16"/> too. <c>SHARPLIGHT_CONV_IN_BF16=0</c> keeps the f32 input.
     /// </summary>
     public static bool ConvInputBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_IN_BF16");

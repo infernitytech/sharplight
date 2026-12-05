@@ -140,11 +140,13 @@ internal sealed partial class GraphLowerer
             var row = Ref(add.Inputs[add.Inputs[0] == p.Node.Output ? 1 : 0]);
             var y = Produce(bias.Output);
             long? rangeScales = _rangeScales.TryGetValue(x, out long xrs) ? xrs : null;
+            // #1558: the bias epilogue stores bf16 too (H_BIAS + Y16_MIN) where the Add's readers take it (an attention layer's q / k / v).
+            long biasY16Min = p.N % 4 == 0 ? GemmOutputBf16MinRows(p, NativeBiasGemmMinRows, bias, y) : 0;
             var notMulti = NoteMultiGemmTallPart(p.Node, new MultiGemmTallPart(x, p.W, y, row, rangeScales, p.RowCount, NativeBiasGemmMinRows, p.X.Shape[0],
-                TallCondition(NativeBiasGemmMinRows, p.RowCount), TokenArg(p.X)));
+                TallCondition(NativeBiasGemmMinRows, p.RowCount), TokenArg(p.X), Y16Min: biasY16Min));
             EmitNativeF16($"{label} native fused[Add]", [p.Node, add],
                 sk => Unless(NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), NativeBiasGemmMinRows, bias: true, rangeScales: rangeScales,
-                    streamK: sk), notMulti),
+                    streamK: sk, y16Min: biasY16Min > 0 ? [biasY16Min] : null), notMulti),
                 [Pointer(x), Pointer(p.W), Pointer(y), Pointer(row), TokenArg(p.X)],
                 [x, p.W, row], [y]);
             return;
@@ -153,9 +155,10 @@ internal sealed partial class GraphLowerer
         // The provider's hand-written f16 GEMM where it has one, else the vendor library (same operands and output).
         // A member of a q / k / v group leaves the rows its multi-output form serves to it (the hand-written GEMM only).
         Func<Bindings, bool> notMultiTall = _ => true;
-        // #1301: the hand-written GEMM's prompt tiles (every form: tile by tile, stream-K, tensor copies, the multi-output form) store the
-        // gated norm's z gate as bf16 where the norm group may take it (the library cannot; it is not used next to the hand-written GEMM).
-        long y16Min = NativeGemmF16 && p.N % 4 == 0 ? GemmOutputBf16MinRows(p, LibraryGemmMinRows, normGroupOnly: true) : 0;
+        // #1301 / #1558: the hand-written GEMM's prompt tiles (every form: tile by tile, stream-K, tensor copies, the multi-output form) store
+        // the output as bf16 where its readers take it (the gated norm's z gate, under Reduced a causal conv's input or an attention layer's
+        // q / k / v; the library cannot, and it is not used next to the hand-written GEMM).
+        long y16Min = NativeGemmF16 && p.N % 4 == 0 ? GemmOutputBf16MinRows(p, LibraryGemmMinRows) : 0;
         if (NativeGemmF16 && p.Y.IsDense && p.Macros.GetValueOrDefault("Y_STRIDE") == p.N.ToString(CultureInfo.InvariantCulture))
         {
             long? xrs = _rangeScales.TryGetValue(x, out long rs) ? rs : null;

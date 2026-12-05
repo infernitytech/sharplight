@@ -1244,7 +1244,9 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 // copy thread's next tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four
                 // stages) read stale steps now and then (benchmarks.md section 348). The fence compiles to MEMBAR.ALL.CTA, which waits for
                 // the warp's outstanding memory operations, so it follows the stage's products instead of preceding them: 256 x 128 tile at
-                // 8,192 rows on the RTX 5090, dual [4096 -> 12288] x 2 1,188 -> 1,167 µs, [4096 -> 4096] -1.5 % sustained (#1553).
+                // 8,192 rows on the RTX 5090, dual [4096 -> 12288] x 2 1,188 -> 1,167 µs, [4096 -> 4096] -1.5 % sustained (#1553). Measured
+                // and not kept (#1564, docs/benchmarks/1564.md): releasing after the last fragment loads, CUTLASS's named barrier over the
+                // computing warps with one arrive (1-3 % slower), loading the next stage's fragments before the last products (2-3 % slower).
                 __syncwarp();
                 if (lane == 0)
                 {

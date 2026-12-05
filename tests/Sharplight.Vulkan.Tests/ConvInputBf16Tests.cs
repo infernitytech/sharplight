@@ -12,7 +12,9 @@ namespace Sharplight.Vulkan.Tests;
 /// from the rows where the hand-written FP8 GEMM's tiles serve (65, above its decode form), the GEMM stores the conv input as bf16 and every
 /// conv kernel loads it so (<c>SHARPLIGHT_CONV_IN_BF16</c>). Checked against the CPU (single sequence on both sides of the threshold, with
 /// and without a second matmul of the same activations forming a multi-output group; multi-sequence steps) and in child runs with the
-/// switch on and off: the steps before the first one of 65 rows or more stay bit-identical, that one changes.
+/// switch on and off: the steps before the first one of 65 rows or more stay bit-identical, that one changes. The BF16 cases (#1558): bf16
+/// weights on the hand-written f16 GEMM (CUDA), which stores the conv input as bf16 from its 65 rows on too (also as a member of the
+/// [qkv | z] multi-output form).
 /// </summary>
 public sealed class ConvInputBf16Tests
 {
@@ -33,8 +35,9 @@ public sealed class ConvInputBf16Tests
     /// <summary>Index of the first step of the native tiles' rows.</summary>
     private const int FirstPrefill = 5;
 
-    private static (TG Tg, Value[] Inputs) Build(int hv, bool qkv)
+    private static (TG Tg, Value[] Inputs) Build(int hv, bool qkv, DataType? weights = null)
     {
+        var wt = weights ?? DataType.F8E4M3_B128;
         var tg = new TG();
         var b = tg.B;
         var t = TG.T;
@@ -42,7 +45,7 @@ public sealed class ConvInputBf16Tests
         var hi = tg.InF("h", t, Hidden);
         var g = tg.InF("g", t, hv);
         var beta = tg.InF("beta", t, hv);
-        var wqkv = tg.W("wqkv", DataType.F8E4M3_B128, new Shape(channels, Hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)channels * Hidden, 71, 0.05f));
+        var wqkv = tg.W("wqkv", wt, new Shape(channels, Hidden), Rnd.WeightBytes(wt, (long)channels * Hidden, 71, 0.05f));
         var cs = tg.State("cs", DataType.F32, StateKind.Recurrent, Taps - 1, channels);
         var st = tg.State("st", DataType.F32, StateKind.Recurrent, hv, Dv, Dk);
         var mixed = b.Emit("CausalConv1d", [b.MatMul(hi, wqkv), tg.RandW("cw", DataType.F32, 1f, channels, Taps), cs], Attributes.From(("activation", "silu")),
@@ -54,7 +57,7 @@ public sealed class ConvInputBf16Tests
         if (qkv)
         {
             // Another projection of h (the z gate): the two form a multi-output group.
-            var wz = tg.W("wz", DataType.F8E4M3_B128, new Shape(N, Hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)N * Hidden, 81, 0.05f));
+            var wz = tg.W("wz", wt, new Shape(N, Hidden), Rnd.WeightBytes(wt, (long)N * Hidden, 81, 0.05f));
             b.Output("z", b.MatMul(hi, wz));
         }
 
@@ -116,6 +119,27 @@ public sealed class ConvInputBf16Tests
         }
     }
 
+    /// <summary>BF16 weights (#1558): single sequence against the CPU under Reduced; a child run also writes the outputs to a file.</summary>
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(4, true)]
+    public void Bf16WeightsSingleSequenceMatchesCpu(int hv, bool qkv)
+    {
+        Gpu.Require();
+        var (tg, inputs) = Build(hv, qkv, DataType.BF16);
+        var steps = s_steps.Select((rows, i) => new Step(rows, 0, Inputs(inputs, rows, 100 * i, hv))).ToList();
+        var graph = tg.B.Build();
+        var got = Diff.RunVulkan(graph, steps, maxTokens: 512, allowReducedPrecision: true);
+        AssertClose(got, Diff.RunCpu(graph, steps, maxTokens: 512), "bf16 single");
+        if (Environment.GetEnvironmentVariable(OutVariable) is { } path)
+        {
+            for (int s = 0; s < got.Count; s++)
+            {
+                File.WriteAllBytes($"{path}.{hv}.{qkv}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
+            }
+        }
+    }
+
     /// <summary>Multi-sequence steps (prefill-sized and decode-sized) against the CPU.</summary>
     [Theory]
     [InlineData(4, false)]
@@ -123,7 +147,20 @@ public sealed class ConvInputBf16Tests
     public void MultiSequenceMatchesCpu(int hv, bool qkv)
     {
         RequireFp8();
-        var (tg, inputs) = Build(hv, qkv);
+        AssertMultiSequenceMatchesCpu(hv, qkv, null);
+    }
+
+    /// <summary>BF16 weights (#1558) under Reduced: multi-sequence steps against the CPU.</summary>
+    [Fact]
+    public void Bf16WeightsMultiSequenceMatchesCpu()
+    {
+        Gpu.Require();
+        AssertMultiSequenceMatchesCpu(4, true, DataType.BF16);
+    }
+
+    private static void AssertMultiSequenceMatchesCpu(int hv, bool qkv, DataType? weights)
+    {
+        var (tg, inputs) = Build(hv, qkv, weights);
         var g = MultiSequence.Transform(tg.B.Build(), Slots).Graph;
         Value In(string name) => g.Inputs.Single(v => v.Name == name);
         var script = new List<(int Slot, int Tokens)[]>
@@ -179,14 +216,32 @@ public sealed class ConvInputBf16Tests
         RequireFp8();
         Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
         Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.NativeGemmFp8), "The device has no hand-written FP8 GEMM.");
+        AssertOnlyPrefillStepsChange(nameof(SingleSequenceMatchesCpu), ["2.False", "4.False", "4.True"]);
+    }
+
+    /// <summary>
+    /// BF16 weights (#1558), switch on and off under Reduced: the steps before the first one of 65 rows or more are bit-identical, that one
+    /// differs (the hand-written f16 GEMM stores the conv input as bf16 from its 65 rows on).
+    /// </summary>
+    [Fact]
+    public void Bf16WeightsOnlyPrefillStepsChange()
+    {
+        Gpu.Require();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.NativeGemmF16), "The device has no hand-written f16 GEMM.");
+        AssertOnlyPrefillStepsChange(nameof(Bf16WeightsSingleSequenceMatchesCpu), ["2.False", "4.True"]);
+    }
+
+    private static void AssertOnlyPrefillStepsChange(string method, string[] configs)
+    {
         string dir = Path.Combine(Path.GetTempPath(), $"sl-conv-in-bf16-{Environment.ProcessId}");
         Directory.CreateDirectory(dir);
         try
         {
-            RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_CONV_IN_BF16"] = "1" });
-            RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_CONV_IN_BF16"] = "0" });
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_CONV_IN_BF16"] = "1" }, method, configs.Length);
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_CONV_IN_BF16"] = "0" }, method, configs.Length);
             byte[] Read(string name, string config, int step) => File.ReadAllBytes(Path.Combine(dir, $"{name}.{config}.{step}"));
-            foreach (string config in new[] { "2.False", "4.False", "4.True" })
+            foreach (string config in configs)
             {
                 for (int s = 0; s <= FirstPrefill; s++)
                 {
@@ -207,7 +262,7 @@ public sealed class ConvInputBf16Tests
         }
     }
 
-    private static void RunChild(Dictionary<string, string> environment)
+    private static void RunChild(Dictionary<string, string> environment, string method, int cases)
     {
         string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
         var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
@@ -217,7 +272,7 @@ public sealed class ConvInputBf16Tests
         }
 
         info.ArgumentList.Add("-method");
-        info.ArgumentList.Add($"{typeof(ConvInputBf16Tests).FullName}.{nameof(SingleSequenceMatchesCpu)}");
+        info.ArgumentList.Add($"{typeof(ConvInputBf16Tests).FullName}.{method}");
         foreach (var (name, value) in environment)
         {
             info.Environment[name] = value;
@@ -228,7 +283,7 @@ public sealed class ConvInputBf16Tests
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains("Total: 3,", output);
+        Assert.Contains($"Total: {cases},", output);
         Assert.Contains("Failed: 0,", output);
     }
 }
