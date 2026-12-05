@@ -106,6 +106,9 @@ public sealed class InferenceEngine : IDisposable
     private bool _latencyBound;
     /// <summary>The predicted milliseconds of the step <see cref="LatencyBound"/> cut (for the trace).</summary>
     private double _latencyPredictedMs;
+    /// <summary>The target and the floor (rows) of the step <see cref="LatencyBound"/> cut (for the trace).</summary>
+    private double _latencyTargetMs;
+    private int _latencyFloor;
     /// <summary>Prompt rows a step bounded by <see cref="EngineOptions.MaxInterTokenLatency"/> may always carry beside its decode rows.</summary>
     private const int LatencyFloorPromptRows = 16;
     /// <summary>
@@ -2422,14 +2425,17 @@ public sealed class InferenceEngine : IDisposable
     /// whose step the measured prices predict within the target (<see cref="PredictedStepMs"/>), rounded down to whole token tiles, but
     /// never fewer than the decode rows plus <see cref="LatencyFloorPromptRows"/> prompt rows (prompts must progress even where the decode
     /// rows alone take the target), and never fewer than let the waiting prompt rows enter within 1 / <see cref="LatencyPromptPaceDivisor"/>
-    /// of a generation. Where the target leaves less, the steps exceed it rather than let prompts fall behind (#1555: the closed loop's
+    /// of a generation (#1685: the target is <see cref="EngineOptions.MaxStepStretch"/> times the decode-only step where no
+    /// <see cref="EngineOptions.MaxInterTokenLatency"/> is set). Where the target leaves less, the steps exceed it rather than let prompts fall behind (#1555: the closed loop's
     /// throughput and TTFT collapsed while the ITL kept the target). Steps without a decoding sequence (a wave of prompts on an idle engine) are not bounded: no stream waits
     /// for them. Without measured prices (the first steps of an engine) nothing is bounded either.
     /// </summary>
     private int LatencyBound(int tokens)
     {
         _latencyBound = false;
-        if (_opt.MaxInterTokenLatency is not { } target || target <= TimeSpan.Zero || !_cost.Warm)
+        double stretch = StepStretch;
+        bool absolute = _opt.MaxInterTokenLatency is { } t && t > TimeSpan.Zero;
+        if ((!absolute && stretch <= 0) || !_cost.Warm)
         {
             return tokens;
         }
@@ -2450,8 +2456,27 @@ public sealed class InferenceEngine : IDisposable
             }
         }
 
-        double ms = target.TotalMilliseconds;
-        if (decodeRows == 0 || PredictedStepMs(decodeRows, tokens) <= ms)
+        if (decodeRows == 0)
+        {
+            return tokens;
+        }
+
+        // The target: MaxInterTokenLatency where set, else MaxStepStretch times the decode-only step of these decode rows (#1685).
+        double ms;
+        if (absolute)
+        {
+            ms = _opt.MaxInterTokenLatency!.Value.TotalMilliseconds;
+        }
+        else if (_rowCost.DecodeOnlyMs(decodeRows) is { } decodeMs)
+        {
+            ms = stretch * decodeMs;
+        }
+        else
+        {
+            return tokens;
+        }
+
+        if (PredictedStepMs(decodeRows, tokens) <= ms)
         {
             return tokens;
         }
@@ -2461,7 +2486,7 @@ public sealed class InferenceEngine : IDisposable
         // finished the waiting requests' token limits), else prefilling streams sit idle while others decode (a target at or below the
         // decode-only step starved Qwen3.8-27B's prompts to 16 rows per step: 0.2-0.37x the default throughput, TTFT up to 83 s).
         double generation = _paceRequests > 0 ? _paceGenerated / _paceRequests : prefilling > 0 ? (double)maxTokens / prefilling : 0;
-        int pace = generation > 0 ? (int)Math.Min(int.MaxValue / 2, Math.Ceiling(waiting / Math.Max(1, generation / LatencyPromptPaceDivisor))) : 0;
+        int pace = generation > 0 ? (int)Math.Min(int.MaxValue / 2, Math.Ceiling(waiting / Math.Max(1, generation / PaceDivisor))) : 0;
         int granule = Math.Max(1, _opt.BatchTokensGranule);
         int minimum = Math.Max(LatencyFloorPromptRows, 2 * _minPromptRun);
         int floor = decodeRows + Math.Max(minimum, pace);
@@ -2494,6 +2519,8 @@ public sealed class InferenceEngine : IDisposable
 
         _latencyBound = lo < tokens;
         _latencyPredictedMs = PredictedStepMs(decodeRows, lo);
+        _latencyTargetMs = ms;
+        _latencyFloor = floor;
         return lo;
     }
 
@@ -2507,6 +2534,15 @@ public sealed class InferenceEngine : IDisposable
     {
         return _rowCost.StepMs(decodeRows, Math.Max(0, rows - decodeRows)) ?? _cost.StepMs(rows);
     }
+
+    /// <summary>The relative step bound in effect (<see cref="EngineOptions.MaxStepStretch"/> or its process override; 0: off).</summary>
+    private double StepStretch => DiagnosticSwitches.StepStretch ?? _opt.MaxStepStretch;
+
+    /// <summary>The prompt-pace divisor in effect (<see cref="LatencyPromptPaceDivisor"/> or its process override).</summary>
+    private static int PaceDivisor => DiagnosticSwitches.StepPaceDivisor ?? LatencyPromptPaceDivisor;
+
+    /// <summary>Whether <see cref="LatencyBound"/> may cut steps (an absolute or a relative target), so the step prices are learnt.</summary>
+    private bool LatencyBounded => (_opt.MaxInterTokenLatency is { } t && t > TimeSpan.Zero) || StepStretch > 0;
 
     /// <summary>The adaptive token budget of the next step, before <see cref="LatencyBound"/>.</summary>
     private int AdaptiveStepTokens()
@@ -2650,7 +2686,7 @@ public sealed class InferenceEngine : IDisposable
             }
         }
 
-        if (_opt.MaxInterTokenLatency is not null)
+        if (LatencyBounded)
         {
             // The first run of a bucketed step shape (its recording) is no price of its rows; without buckets most prompt steps are new
             // shapes, so their time counts as it is.
@@ -2763,7 +2799,7 @@ public sealed class InferenceEngine : IDisposable
 
         if (_latencyBound)
         {
-            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" itl-bound (predicted {_latencyPredictedMs:F2} ms)");
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" itl-bound (predicted {_latencyPredictedMs:F2} ms, target {_latencyTargetMs:F2} ms, floor {_latencyFloor})");
         }
 
         Console.Error.WriteLine($"[sched] {elapsed.TotalMilliseconds,7:F2} ms rows {rows,5} decode {decode,3} active {_active.Count,3}{sb}");
@@ -3036,7 +3072,9 @@ public sealed class InferenceEngine : IDisposable
             int chunk = Math.Min(Math.Min(Math.Min(_prefillChunk, rest), budget.Tokens), room);
             bool budgetCut = chunk == budget.Tokens && chunk < rest && rest <= Math.Min(_prefillChunk, room);
             chunk = ClipPrefillChunk(s, chunk);
-            if (held == 0 && budgetCut && chunk < rest && TakesWholeRest(i, chunk, rest))
+            // A latency-bounded step (#1685) also takes a short rest (at most half the chunk): its own prompt step would cost the running
+            // streams another prompt-bearing gap and the prompt another step without decoding, for little prompt work.
+            if (held == 0 && budgetCut && chunk < rest && (TakesWholeRest(i, chunk, rest) || (_latencyBound && rest - chunk <= chunk / 2)))
             {
                 chunk = rest;
                 s.TraceClip += " whole";

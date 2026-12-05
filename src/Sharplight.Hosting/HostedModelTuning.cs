@@ -152,6 +152,13 @@ public class HostedModelTuning
     public TimeSpan? MaxInterTokenLatency { get; set; }
 
     /// <summary>
+    /// Relative step bound (<see cref="Llm.Serving.EngineOptions.MaxStepStretch"/>): while some sequence decodes, a step that carries prompt rows
+    /// runs at most this multiple of the decode-only step (measured), so arriving prompts enter in chunks beside the running streams instead of
+    /// stalling them; unset or 0 = off (the engine's default). <c>maxInterTokenLatency</c> replaces it where set.
+    /// </summary>
+    public double? MaxStepStretch { get; set; }
+
+    /// <summary>
     /// Paged KV cache: how requests are admitted when the pool runs short (<see cref="Llm.Serving.EngineOptions.KvAdmission"/>: <c>queue</c> waits for
     /// room, <c>preempt</c> admits and preempts the newest running sequences); unset = the engine's default (<c>queue</c>).
     /// </summary>

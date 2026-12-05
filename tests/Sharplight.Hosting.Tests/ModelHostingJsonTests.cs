@@ -144,6 +144,20 @@ public sealed class ModelHostingJsonTests
     }
 
     [Fact]
+    public void MaxStepStretchRoundTripsAndReachesTheEngine()
+    {
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
+        Assert.Null(unset.MaxStepStretch);
+        Assert.Equal(new Sharplight.Llm.Serving.EngineOptions().MaxStepStretch, EngineOf(unset).MaxStepStretch);
+
+        var options = ModelHostingJson.Parse("""{ "defaults": { "maxStepStretch": 3 }, "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "maxStepStretch": 0 } ] }""");
+        Assert.Equal(3, options.Defaults.MaxStepStretch);
+        Assert.Equal(3, EngineOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults)).MaxStepStretch);
+        Assert.Equal(0, EngineOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults)).MaxStepStretch);
+        Assert.Equal(3, ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.MaxStepStretch);
+    }
+
+    [Fact]
     public void KvAdmissionRoundTripsAndReachesTheEngine()
     {
         var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
