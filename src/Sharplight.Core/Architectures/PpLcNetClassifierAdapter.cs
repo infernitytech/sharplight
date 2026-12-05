@@ -18,7 +18,7 @@ namespace Sharplight.Architectures;
 /// <remarks>
 /// Hyper-parameters (<c>pp_lcnet_cls.*</c>): <c>backbone.layers</c> (<see cref="PpLcNetV3Backbone.Parse"/>), <c>height</c> / <c>width</c> (the graph's input),
 /// <c>labels</c> (string array) and <c>image_processor</c> (JSON, <see cref="ImageProcessorConfig"/>). Weights: <c>cls.backbone.*</c>, <c>cls.last_conv.weight</c>
-/// and <c>cls.head.{weight, bias}</c>; the importer folds the batch norms into the convolutions and Paddle's inference-time dropout scale
+/// and <c>cls.head.{weight, bias}</c>; batch norms follow the convolutions as <c>{conv}.norm.scale</c> / <c>.shift</c> (<see cref="ConvNormalization"/>; folded at import before #1552), the importer folds Paddle's inference-time dropout scale
 /// (1 − <c>hidden_dropout_prob</c>) into the head's weight. The input planes are in the checkpoint's channel order (the importer reverses the stem's input
 /// channels where the model was trained on BGR).
 /// </remarks>

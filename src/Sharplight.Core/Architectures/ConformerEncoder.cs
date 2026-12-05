@@ -145,7 +145,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             weights[p + "depthwise.kernel"] = ToF32(depthwise, p + "depthwise.kernel");
             if (!_layerNorm)
             {
-                AddFoldedNorm(src, weights, p + "norm", convEps);
+                AddNormScaleShift(src, weights, p + "norm", convEps);
             }
         }
 
@@ -427,41 +427,14 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
     private static WeightInfo ToF32(WeightInfo w, string name, Shape? shape = null)
         => w.Type == DataType.F32 ? w.As(name, shape ?? w.Shape) : WeightValues.ToF32(w, name, shape ?? w.Shape);
 
-    // Batch norm with running statistics as one scale and shift per channel: y = x · w / √(var + eps) + (b − mean · w / √(var + eps)).
-    private static void AddFoldedNorm(ModelSource src, IDictionary<string, WeightInfo> weights, string module, float eps)
+    // Batch norm with running statistics as one scale and shift per channel (BatchNormValues); the graph optimizer folds them into the depthwise
+    // convolution before them (#1552).
+    private static void AddNormScaleShift(ModelSource src, IDictionary<string, WeightInfo> weights, string module, float eps)
     {
         WeightInfo Part(string name) => src.Weight($"{module}.{name}") ?? throw new NotSupportedException($"{src.Architecture}: missing '{module}.{name}'.");
         var weight = Part("weight");
-        var bias = Part("bias");
-        var mean = Part("mean");
-        var variance = Part("variance");
-        var shape = weight.Shape;
-        float[] Scale()
-        {
-            var w = WeightValues.ReadFloats(weight);
-            var v = WeightValues.ReadFloats(variance);
-            var result = new float[w.Length];
-            for (int c = 0; c < w.Length; c++)
-            {
-                result[c] = (float)(w[c] / Math.Sqrt(v[c] + (double)eps));
-            }
-
-            return result;
-        }
-
-        weights[module + ".scale"] = WeightInfo.Derived(module + ".scale", DataType.F32, shape, () => WeightValues.ToBytes(Scale()));
-        weights[module + ".shift"] = WeightInfo.Derived(module + ".shift", DataType.F32, shape, () =>
-        {
-            var scale = Scale();
-            var b = WeightValues.ReadFloats(bias);
-            var m = WeightValues.ReadFloats(mean);
-            var result = new float[scale.Length];
-            for (int c = 0; c < scale.Length; c++)
-            {
-                result[c] = b[c] - (m[c] * scale[c]);
-            }
-
-            return WeightValues.ToBytes(result);
-        });
+        var (scale, shift) = BatchNormValues.Weights(weight, Part("bias"), Part("mean"), Part("variance"), eps, module, weight.Shape);
+        weights[scale.Name] = scale;
+        weights[shift.Name] = shift;
     }
 }

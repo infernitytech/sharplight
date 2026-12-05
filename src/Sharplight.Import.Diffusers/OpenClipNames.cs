@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using Sharplight.Models;
-using Sharplight.Tensors;
 
 namespace Sharplight.Import.Diffusers;
 
@@ -48,7 +47,7 @@ internal static partial class OpenClipNames
                 case "text_projection":
                     if (projection)
                     {
-                        yield return ("text_projection.weight", Transposed(weight, "text_projection.weight"));
+                        yield return ("text_projection.weight", WeightTransforms.Transpose2D(weight, "text_projection.weight"));
                     }
 
                     continue;
@@ -77,7 +76,7 @@ internal static partial class OpenClipNames
                 if (weight.Shape.Rank == 1 && weight.Type.IsQuantized)
                 {
                     // A block-quantized bias (stable-diffusion.cpp's Q4_K files) cannot be cut at the q/k/v boundaries block-wise.
-                    weight = Decoded(weight);
+                    weight = WeightValues.ToF32(weight, weight.Name);
                 }
 
                 yield return (target + "self_attn.q_proj." + suffix, weight.RowSlice(target + "self_attn.q_proj." + suffix, 0, width));
@@ -98,58 +97,6 @@ internal static partial class OpenClipNames
             };
             yield return (target + module + rest[dot..], weight);
         }
-    }
-
-    /// <summary>
-    /// The transpose of a 2-D weight, produced on first read. Element-wise storage types keep their type; a block-quantized matrix
-    /// (stable-diffusion.cpp stores the projection as Q4_K in some files) is decoded and transposed as f32, since its blocks run along the rows.
-    /// </summary>
-    internal static WeightInfo Transposed(WeightInfo weight, string name)
-    {
-        long rows = weight.Shape[0].Fixed;
-        long columns = weight.Shape[1].Fixed;
-        var type = weight.Type.IsQuantized ? DataType.F32 : weight.Type;
-        int element = (int)type.ByteSize(1);
-        return WeightInfo.Derived(name, type, new Shape(columns, rows), () =>
-        {
-            if (weight.Type.IsQuantized)
-            {
-                using var quantized = weight.ReadPooled();
-                return TransposeElements(ToBytes(BlockDecoder.Decode(weight.Type, quantized.Span)), rows, columns, element);
-            }
-
-            using var pooled = weight.ReadPooled();
-            return TransposeElements(pooled.Span, rows, columns, element);
-        });
-    }
-
-    private static byte[] TransposeElements(ReadOnlySpan<byte> source, long rows, long columns, int element)
-    {
-        var result = new byte[source.Length];
-        for (long r = 0; r < rows; r++)
-        {
-            for (long c = 0; c < columns; c++)
-            {
-                source.Slice((int)((r * columns + c) * element), element).CopyTo(result.AsSpan((int)((c * rows + r) * element), element));
-            }
-        }
-
-        return result;
-    }
-
-    /// <summary>A block-quantized weight decoded to f32 on first read.</summary>
-    private static WeightInfo Decoded(WeightInfo weight)
-        => WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () =>
-        {
-            using var pooled = weight.ReadPooled();
-            return ToBytes(BlockDecoder.Decode(weight.Type, pooled.Span));
-        });
-
-    private static byte[] ToBytes(float[] values)
-    {
-        var bytes = new byte[values.Length * sizeof(float)];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 
     [GeneratedRegex(@"^transformer\.resblocks\.(\d+)\.(.+)$")]

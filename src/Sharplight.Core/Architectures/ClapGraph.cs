@@ -176,12 +176,13 @@ internal static class ClapGraph
         return b.Reshape(x, grid * grid, channels);
     }
 
-    // The attentional feature fusion (AFF, 1 × 1 convolutions with their batch norms folded): w = sigmoid(local_att(g + l) + global_att(mean of g + l)),
+    // The attentional feature fusion (AFF, 1 × 1 convolutions with their batch norms, .norm.scale / .shift since #1552, folded by the optimizer): w = sigmoid(local_att(g + l) + global_att(mean of g + l)),
     // out = 2 g w + 2 l (1 - w) = 2 (l + w (g - l)).
     private static Value Fuse(GraphBuilder b, Value global, Value local, long tokens)
     {
         var sum = b.Add(global, local);
-        Value Branch(Value x, string n) => b.Linear(b.Unary("Relu", b.Linear(x, n + ".1.weight", n + ".1.bias")), n + ".2.weight", n + ".2.bias");
+        Value Layer(Value x, string n) => ConvNormalization.Normalize(b, b.Linear(x, n + ".weight", n + ".bias"), n);
+        Value Branch(Value x, string n) => Layer(b.Unary("Relu", Layer(x, n + ".1")), n + ".2");
         var ones = new float[tokens];
         Array.Fill(ones, 1f);
         var mean = b.Emit1("BatchMatMul", [Constant(b, "audio.fusion.pool", ones, 1, (int)tokens), sum], Attributes.From(("alpha", 1f / tokens)));

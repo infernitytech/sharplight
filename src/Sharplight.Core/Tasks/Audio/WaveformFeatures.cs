@@ -14,12 +14,15 @@ internal sealed class WaveformFeatures : IAudioFeatureExtractor
     public const string Type = "waveform";
 
     private readonly bool _normalize;
+    private readonly BufferPool _pool;
 
     /// <summary>Creates the extractor from a feature-extractor component's configuration.</summary>
     /// <param name="component">The component (configuration keys in the remarks).</param>
+    /// <param name="pool">The pool of the feature values (the model's <see cref="BufferPool"/>), or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
     /// <exception cref="InvalidDataException">The sample rate is missing.</exception>
-    public WaveformFeatures(ModelComponent component)
+    public WaveformFeatures(ModelComponent component, BufferPool? pool = null)
     {
+        _pool = pool ?? BufferPool.Shared;
         SampleRate = component.ConfigValue("sampleRate", 0);
         if (SampleRate <= 0)
         {
@@ -41,7 +44,8 @@ internal sealed class WaveformFeatures : IAudioFeatureExtractor
     /// <inheritdoc/>
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
-        var values = samples.ToArray();
+        var owner = _pool.RentCopy(samples);
+        var values = owner.Span;
         if (_normalize && values.Length > 0)
         {
             double mean = 0;
@@ -64,6 +68,6 @@ internal sealed class WaveformFeatures : IAudioFeatureExtractor
             }
         }
 
-        return new AudioFeatures(values, 1, values.Length);
+        return new AudioFeatures(owner, 1, values.Length);
     }
 }

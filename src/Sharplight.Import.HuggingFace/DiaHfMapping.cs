@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
-using Sharplight.Tensors;
 using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
@@ -241,7 +240,7 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
             }
             else if (name == "decoder.logits_dense.weight")
             {
-                collector.Add(Transposed(w, "decoder.lm_head.weight", w.Shape[0].Fixed, w.Shape[1].Fixed * w.Shape[2].Fixed, 0, w.Shape[1].Fixed * w.Shape[2].Fixed));
+                collector.Add(WeightTransforms.TransposeColumnsF32(w, "decoder.lm_head.weight", w.Shape[0].Fixed, w.Shape[1].Fixed * w.Shape[2].Fixed, 0, w.Shape[1].Fixed * w.Shape[2].Fixed));
             }
             else if (parts is ["decoder", "embeddings", var channel, "weight"])
             {
@@ -284,13 +283,13 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
             case "mlp.wi_fused.weight":
             {
                 long input = w.Shape[0].Fixed;
-                collector.Add(Transposed(w, prefix + "mlp.gate.weight", input, 2 * hidden, 0, hidden));
-                collector.Add(Transposed(w, prefix + "mlp.up.weight", input, 2 * hidden, hidden, hidden));
+                collector.Add(WeightTransforms.TransposeColumnsF32(w, prefix + "mlp.gate.weight", input, 2 * hidden, 0, hidden));
+                collector.Add(WeightTransforms.TransposeColumnsF32(w, prefix + "mlp.up.weight", input, 2 * hidden, hidden, hidden));
                 break;
             }
 
             case "mlp.wo.weight":
-                collector.Add(Transposed(w, prefix + "mlp.down.weight", w.Shape[0].Fixed, w.Shape[1].Fixed, 0, w.Shape[1].Fixed));
+                collector.Add(WeightTransforms.TransposeColumnsF32(w, prefix + "mlp.down.weight", w.Shape[0].Fixed, w.Shape[1].Fixed, 0, w.Shape[1].Fixed));
                 break;
             default:
             {
@@ -301,13 +300,13 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
                     if (projection[0] == 'o')
                     {
                         // [heads, head dim, out] -> [out, heads * head dim]
-                        collector.Add(Transposed(w, prefix + target, w.Shape[0].Fixed * w.Shape[1].Fixed, w.Shape[2].Fixed, 0, w.Shape[2].Fixed));
+                        collector.Add(WeightTransforms.TransposeColumnsF32(w, prefix + target, w.Shape[0].Fixed * w.Shape[1].Fixed, w.Shape[2].Fixed, 0, w.Shape[2].Fixed));
                     }
                     else
                     {
                         // [in, heads, head dim] -> [heads * head dim, in]
                         long outputs = w.Shape[1].Fixed * w.Shape[2].Fixed;
-                        collector.Add(Transposed(w, prefix + target, w.Shape[0].Fixed, outputs, 0, outputs));
+                        collector.Add(WeightTransforms.TransposeColumnsF32(w, prefix + target, w.Shape[0].Fixed, outputs, 0, outputs));
                     }
                 }
                 else
@@ -319,23 +318,6 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
             }
         }
     }
-
-    // Columns [firstColumn, firstColumn + columns) of the tensor viewed as [rows, totalColumns], transposed, as f32.
-    private static WeightInfo Transposed(WeightInfo source, string name, long rows, long totalColumns, long firstColumn, long columns)
-        => WeightInfo.Derived(name, DataType.F32, new Shape(columns, rows), () =>
-        {
-            var values = WeightValues.ReadFloats(source);
-            var result = new float[columns * rows];
-            for (long r = 0; r < rows; r++)
-            {
-                for (long k = 0; k < columns; k++)
-                {
-                    result[(k * rows) + r] = values[(r * totalColumns) + firstColumn + k];
-                }
-            }
-
-            return WeightValues.ToBytes(result);
-        });
 
     private static long[] Longs(JsonElement array) => [.. array.EnumerateArray().Select(v => v.GetInt64())];
 }

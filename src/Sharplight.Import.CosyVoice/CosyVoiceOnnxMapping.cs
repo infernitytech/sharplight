@@ -1,7 +1,5 @@
-using System.Runtime.InteropServices;
 using Sharplight.Import.Onnx;
 using Sharplight.Models;
-using Sharplight.Tensors;
 
 namespace Sharplight.Import.CosyVoice;
 
@@ -98,33 +96,6 @@ internal static class CosyVoiceOnnxMapping
             return;
         }
 
-        result[name] = transpose && weight.Shape.Rank == 2 ? Transposed(weight, name) : weight.As(name);
-    }
-
-    // A [rows, columns] f32 matrix as [columns, rows].
-    private static WeightInfo Transposed(WeightInfo weight, string name)
-    {
-        if (weight.Type != DataType.F32)
-        {
-            throw new InvalidDataException($"{weight.Name}: only f32 matrices are transposed ({weight.Type}).");
-        }
-
-        int rows = (int)weight.Shape[0].Fixed;
-        int columns = (int)weight.Shape[1].Fixed;
-        return WeightInfo.Derived(name, DataType.F32, new Shape(columns, rows), () =>
-        {
-            using var pooled = weight.ReadPooled();
-            var source = MemoryMarshal.Cast<byte, float>(pooled.Span);
-            var result = new float[source.Length];
-            for (int r = 0; r < rows; r++)
-            {
-                for (int c = 0; c < columns; c++)
-                {
-                    result[(c * rows) + r] = source[(r * columns) + c];
-                }
-            }
-
-            return MemoryMarshal.AsBytes(result.AsSpan()).ToArray();
-        });
+        result[name] = transpose && weight.Shape.Rank == 2 ? WeightTransforms.Transpose2D(weight, name) : weight.As(name);
     }
 }

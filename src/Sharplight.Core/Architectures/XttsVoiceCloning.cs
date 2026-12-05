@@ -81,8 +81,8 @@ internal sealed class XttsVoiceCloning : IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var features = _styleFeatures.Extract(chunk);
-            var latents = StyleLatents(TimeMajor(features), features.Frames, cancellationToken);
+            using var features = _styleFeatures.Extract(chunk);
+            var latents = StyleLatents(features.ToTimeMajor(), features.Frames, cancellationToken);
             sum ??= new float[latents.Length];
             for (int i = 0; i < latents.Length; i++)
             {
@@ -127,8 +127,8 @@ internal sealed class XttsVoiceCloning : IDisposable
     /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
     public float[] SpeakerEmbedding(ReadOnlySpan<float> samples16, CancellationToken cancellationToken = default)
     {
-        var features = _speakerFeatures.Extract(samples16);
-        return SpeakerEmbedding(TimeMajor(features), features.Frames, cancellationToken);
+        using var features = _speakerFeatures.Extract(samples16);
+        return SpeakerEmbedding(features.ToTimeMajor(), features.Frames, cancellationToken);
     }
 
     /// <summary>The L2-normalized speaker embedding of log-mel frames [frames, 64] (time-major).</summary>
@@ -158,20 +158,6 @@ internal sealed class XttsVoiceCloning : IDisposable
     {
         _style?.Dispose();
         _speaker?.Dispose();
-    }
-
-    private static float[] TimeMajor(AudioFeatures features)
-    {
-        var result = new float[features.Values.Length];
-        for (int c = 0; c < features.Channels; c++)
-        {
-            for (int f = 0; f < features.Frames; f++)
-            {
-                result[(f * features.Channels) + c] = features.Values[(c * features.Frames) + f];
-            }
-        }
-
-        return result;
     }
 
     private static Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(v => v.Input!.Name == name);

@@ -183,7 +183,7 @@ internal static partial class SingleFileCheckpoint
                 bool fromDiffusers = names.Any(n => n.StartsWith(UNetPrefix + "output_blocks.", StringComparison.Ordinal) && n.EndsWith(".1.conv.weight", StringComparison.Ordinal)
                     && names.Contains(n[..^"conv.weight".Length] + "proj_in.weight"));
                 var second = ClipTensors(tensors, names, SdCppXlOpenClipPrefix).Select(pair => pair.Name != SdCppTextProjection ? pair
-                    : ("text_projection.weight", fromDiffusers ? pair.Weight : OpenClipNames.Transposed(pair.Weight, "text_projection.weight")));
+                    : ("text_projection.weight", fromDiffusers ? pair.Weight : WeightTransforms.Transpose2D(pair.Weight, "text_projection.weight")));
                 return OpenXl(path, format, tensors, weights, ClipTensors(tensors, names, OpenAiClipPrefix), second);
             }
 

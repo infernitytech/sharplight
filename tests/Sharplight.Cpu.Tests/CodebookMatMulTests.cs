@@ -129,7 +129,7 @@ public unsafe class CodebookMatMulTests
                 {
                     // Every 37th value is an f16 subnormal.
                     float v = (float)(random.NextDouble() * 2 - 1) * (i % 37 == 36 ? 3e-5f : 1);
-                    ((ushort*)t.P)[i] = bf16 ? Simd.FloatToBFloat(v) : Simd.FloatToHalf(v);
+                    ((ushort*)t.P)[i] = bf16 ? BFloat16.FromFloat(v) : Simd.FloatToHalf(v);
                 }
             }
 
@@ -199,7 +199,7 @@ public unsafe class CodebookMatMulTests
         private static float Value(TRef t, long index)
         {
             ushort bits = ((ushort*)t.P)[index];
-            return t.Type == DataType.BF16 ? Simd.BFloatToFloat(bits) : Simd.HalfToFloat(bits);
+            return t.Type == DataType.BF16 ? BFloat16.ToFloat(bits) : Simd.HalfToFloat(bits);
         }
 
         private TRef Tensor(DataType type, params long[] dims)

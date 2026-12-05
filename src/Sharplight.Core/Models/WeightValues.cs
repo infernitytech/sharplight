@@ -115,24 +115,67 @@ internal static class WeightValues
         return WeightInfo.Derived(name, DataType.F32, s, () => ToBytes(ReadFloats(weight, map)));
     }
 
+    /// <summary>
+    /// Decodes the first <c>destination.Length</c> elements of the raw bytes of a tensor of <paramref name="type"/> into <paramref name="destination"/>
+    /// (the types <see cref="ReadFloats(WeightInfo, Func{float, float}?)"/> reads; for block types a whole number of blocks). The one span decoder for
+    /// rows, ranges and scalars of stored tensors (#1536).
+    /// </summary>
+    /// <param name="type">The storage type.</param>
+    /// <param name="bytes">The tensor bytes, starting at the first element to decode.</param>
+    /// <param name="destination">The decoded values.</param>
+    /// <exception cref="ArgumentException"><paramref name="bytes"/> holds fewer elements than <paramref name="destination"/>.</exception>
+    /// <exception cref="NotSupportedException"><paramref name="type"/> has no host decoder.</exception>
+    public static void Decode(DataType type, ReadOnlySpan<byte> bytes, Span<float> destination) => Decode("tensor", type, bytes, destination);
+
+    /// <summary>The value of element <paramref name="index"/> of the raw bytes of a tensor of element type <paramref name="type"/> (no block types).</summary>
+    /// <param name="type">The storage type (block size 1).</param>
+    /// <param name="bytes">The tensor bytes.</param>
+    /// <param name="index">The element index.</param>
+    /// <exception cref="NotSupportedException"><paramref name="type"/> is a block type or has no host decoder.</exception>
+    public static float DecodeAt(DataType type, ReadOnlySpan<byte> bytes, long index)
+    {
+        if (type.BlockSize != 1)
+        {
+            throw new NotSupportedException($"{type} elements cannot be read one at a time.");
+        }
+
+        Span<float> one = stackalloc float[1];
+        Decode(type, bytes[checked((int)(index * type.BlockBytes))..], one);
+        return one[0];
+    }
+
     private static float[] Decode(string name, DataType t, ReadOnlySpan<byte> bytes, long n)
     {
+        var f = new float[n];
+        Decode(name, t, bytes, f);
+        return f;
+    }
+
+    private static void Decode(string name, DataType t, ReadOnlySpan<byte> bytes, Span<float> f)
+    {
+        if (t.BlockSize == 1 && bytes.Length < (long)f.Length * t.BlockBytes)
+        {
+            throw new ArgumentException($"{name}: {bytes.Length} bytes hold fewer than {f.Length} {t} elements.", nameof(bytes));
+        }
+
         if (t == DataType.F32)
         {
-            return MemoryMarshal.Cast<byte, float>(bytes).ToArray();
+            MemoryMarshal.Cast<byte, float>(bytes)[..f.Length].CopyTo(f);
+            return;
         }
 
         if (Fp8Codec.IsFp8(t))
         {
-            return Fp8Codec.Decode(t, bytes);
+            Fp8Codec.Decode(t, bytes, f);
+            return;
         }
 
         if (t.BlockSize > 1)
         {
-            return BlockDecoder.Decode(t, bytes);
+            BlockDecoder.Decode(t, bytes, f);
+            return;
         }
 
-        var f = new float[n];
         if (t == DataType.BF16)
         {
             for (int i = 0; i < f.Length; i++)
@@ -200,7 +243,5 @@ internal static class WeightValues
         {
             throw new NotSupportedException($"{name}: cannot convert {t} to f32.");
         }
-
-        return f;
     }
 }

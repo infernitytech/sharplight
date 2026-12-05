@@ -226,11 +226,16 @@ internal sealed class PpOcrAdapter : IModelAdapter
         => factor == 1 ? x : b.Emit1("Resize", [x], Attributes.From(("size", new long[] { x.Shape[2].Fixed * factor, x.Shape[3].Fixed * factor }),
             ("mode", mode), ("coord", "asymmetric"), ("nearest_mode", "floor")));
 
-    private static Value Transposed(GraphBuilder b, Value x, string name)
+    /// <summary>
+    /// The stride-k transposed convolution <c>{name}</c> (kernel k x k) with its optional bias and batch normalization
+    /// (<see cref="ConvNormalization.Normalize"/>).
+    /// </summary>
+    internal static Value Transposed(GraphBuilder b, Value x, string name)
     {
         var weight = b.Weight(name + ".weight");
         long k = weight.Shape[2].Fixed;
-        return b.Emit1("ConvTranspose", [x, weight, b.Weight(name + ".bias")], Attributes.From(("strides", new long[] { k, k })));
+        Value[] inputs = b.TryWeight(name + ".bias") is { } bias ? [x, weight, bias] : [x, weight];
+        return ConvNormalization.Normalize(b, b.Emit1("ConvTranspose", inputs, Attributes.From(("strides", new long[] { k, k }))), name);
     }
 
     private sealed class DetectorBuilder(ModelSource src, int height, int width)
@@ -459,7 +464,7 @@ internal sealed class PpOcrAdapter : IModelAdapter
             return _b.Contiguous(_b.Permute(_b.Reshape(x, x.Shape[1].Fixed, x.Shape[3].Fixed), 1, 0));
         }
 
-        // The PP-OCRv6 tiny head (#859): depthwise 1 x 5 and 1 x 1 convolutions (batch norms folded) each with hard-swish, then fc1 and fc2 to the CTC logits
+        // The PP-OCRv6 tiny head (#859): depthwise 1 x 5 and 1 x 1 convolutions (with their batch norms) each with hard-swish, then fc1 and fc2 to the CTC logits
         // (transformers' final softmax is left to the client).
         private Value ConvHead(Value x)
         {

@@ -1,0 +1,7 @@
+o cur n=34782 energy 143.5 mJ/launch avg 573 W clk 2212 MHz sustained 250.6 us 
+o bf42 n=34782 energy 134.5 mJ/launch avg 571 W clk 2302 MHz sustained 235.5 us 
+dn cur n=12121 energy 396.5 mJ/launch avg 570 W clk 2190 MHz sustained 695.5 us 
+dn bf42 n=12121 energy 389.6 mJ/launch avg 573 W clk 2220 MHz sustained 680.5 us 
+qkv cur n=23529 energy 218.7 mJ/launch avg 574 W clk 2085 MHz sustained 381.1 us 
+qkv bf42 n=23529 energy 201.3 mJ/launch avg 574 W clk 2212 MHz sustained 350.7 us 
+gu cur n=6153 energy 801.6 mJ/launch avg 572 W clk 2113 MHz sustained 1400.4 us 

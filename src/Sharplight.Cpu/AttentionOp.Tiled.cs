@@ -7,7 +7,7 @@ namespace Sharplight.Cpu;
 // once per task and every multiply-add works on a full vector of rows. Short queries (decode) split the keys over several
 // tasks whose partial results are merged afterwards. Packed sequences (i32 spans, no window) give every lane its own key range
 // (a task's tokens may straddle sequences: it streams the union and masks per lane); DeBERTa's disentangled bias is added to the
-// scores of each key block (#275).
+// scores of each key block (#275), T5's position bias by distance likewise (#1550).
 internal sealed unsafe partial class AttentionOp
 {
     private const int KeyBlock = 32;
@@ -61,7 +61,7 @@ internal sealed unsafe partial class AttentionOp
     private void InitTiled()
     {
         bool symmetricWindow = (_window > 0 && _offsetScalar is null && !_causal) || _rowWindow;
-        bool plain = _selection is null && _compressed is null && _rows is null && (_spans is null || (_window == 0 && !DiagnosticSwitches.NoTiledSpans)) && (_disentangled is null || !DiagnosticSwitches.NoTiledSpans) && _pages is null && _alibiSlopes is null && _positionBias is null && _relativeBias is null && _kQuant is null && !symmetricWindow
+        bool plain = _selection is null && _compressed is null && _rows is null && (_spans is null || (_window == 0 && !DiagnosticSwitches.NoTiledSpans)) && (_disentangled is null || !DiagnosticSwitches.NoTiledSpans) && _pages is null && _alibiSlopes is null && _relativeBias is null && _kQuant is null && !symmetricWindow
             && (_sinks is null || _sinks.Dims.Length == 1)
             && _vQuant is null && _chunk == 0 && _softcap == 0f && _dv % ValueColumns == 0
             && _k.Strides[2] == 1 && _v.Strides[2] == 1;
@@ -131,7 +131,7 @@ internal sealed unsafe partial class AttentionOp
         }
 
         _splits = 1;
-        _byPosition = rowPath && _sequenceRows <= 0 && _spans is null && _disentangled is null && _hkv > 1 && !DiagnosticSwitches.AttentionByHead
+        _byPosition = rowPath && _sequenceRows <= 0 && _spans is null && _disentangled is null && _positionBias is null && _hkv > 1 && !DiagnosticSwitches.AttentionByHead
             && _k.Strides[1] == _d && _k.Strides[0] == _hkv * _k.Strides[1] && _v.Strides[1] == _dv && _v.Strides[0] == _hkv * _v.Strides[1];
         if (_byPosition)
         {
@@ -292,6 +292,16 @@ internal sealed unsafe partial class AttentionOp
                     sc[(long)r * n + j] += DisentangledBias(t, h0 + r, f + j);
                 }
             }
+
+            if (_positionBias is not null)
+            {
+                int width = 2 * _positionBiasRange + 1;
+                long distance = Math.Clamp(f + j - QueryPosition(t), -_positionBiasRange, _positionBiasRange) + _positionBiasRange;
+                for (int r = 0; r < group; r++)
+                {
+                    sc[(long)r * n + j] += _positionBias[(h0 + r) * width + distance];
+                }
+            }
         }
 
         for (int r = 0; r < group; r++)
@@ -441,7 +451,7 @@ internal sealed unsafe partial class AttentionOp
 
         LoadQueries(qt, lanes, t0, tokens, h0, heads);
         new Span<float>(ot, dv * lanes).Clear();
-        bool kernelMax = !laneFma && _mask is null && _disentangled is null;
+        bool kernelMax = !laneFma && _mask is null && _disentangled is null && _positionBias is null;
         long ks0 = _k.Strides[0];
         long kOffset = hk * _k.Strides[1];
         long vs0 = _v.Strides[0];
@@ -500,6 +510,11 @@ internal sealed unsafe partial class AttentionOp
             if (_disentangled is not null)
             {
                 AddDisentangled(sc, lanes, t0, tokens, h0, heads, jb, nk);
+            }
+
+            if (_positionBias is not null)
+            {
+                AddPositionBias(sc, lanes, t0, tokens, h0, heads, jb, nk);
             }
 
             // Blocks whose keys every used lane sees (most of a causal pass) skip the range masks; unused lanes (zero queries,
@@ -669,6 +684,39 @@ internal sealed unsafe partial class AttentionOp
             }
         }
     }
+
+    /// <summary>
+    /// Adds the learned position bias (<c>position_bias</c>, by the key − query distance clamped to ±R) to the scores sc[j][lanes] of keys
+    /// [jb, jb + nk): lane r holds token r / heads per task and head r % heads per task.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void AddPositionBias(float* sc, int lanes, long t0, int tokens, int h0, int heads, long jb, int nk)
+    {
+        int range = _positionBiasRange;
+        int width = 2 * range + 1;
+        fixed (float* table = _positionBias)
+        {
+            for (int r = 0; r < lanes; r++)
+            {
+                int ti = r / _headsPerTask;
+                int hi = r % _headsPerTask;
+                if (ti >= tokens || hi >= heads)
+                {
+                    continue;
+                }
+
+                float* bias = table + (h0 + hi) * width + range;
+                long first = jb - QueryPosition(t0 + ti);
+                for (int j = 0; j < nk; j++)
+                {
+                    sc[(long)j * lanes + r] += bias[Math.Clamp(first + j, -range, range)];
+                }
+            }
+        }
+    }
+
+    /// <summary>Query row <paramref name="t"/>'s position on the key axis, the origin of its position bias distances (as in the general path).</summary>
+    private long QueryPosition(long t) => _sequenceRows > 0 || _spans is not null ? t : _offsetScalar is not null ? _past + t : t + _s - _t;
 
     /// <summary>The disentangled bias of query row <paramref name="t"/>, head <paramref name="h"/> and key row <paramref name="j"/>.</summary>
     private float DisentangledBias(long t, int h, long j)
