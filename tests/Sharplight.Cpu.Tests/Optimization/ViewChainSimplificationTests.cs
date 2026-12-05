@@ -80,4 +80,45 @@ public class ViewChainSimplificationTests
         Assert.Equal(7L, y.Attributes.Get<long>("start"));
         AssertSameResults(g, optimized, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(48, 4)) });
     }
+
+    /// <summary>
+    /// Permute → Reshape → value-wise ops → Reshape → Permute (a patch product back to channels-first, its output's quantize / dequantize,
+    /// then the flatten and transpose to tokens, #1703): the ops move below the first reshape, the reshapes collapse and the permutations
+    /// cancel.
+    /// </summary>
+    [Fact]
+    public void ValueWiseOpsBetweenReshapesLetThePermutationsCancel()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", TestGraph.T, 6, 5);
+        var channelsFirst = b.Reshape(b.Permute(x, 0, 2, 1), 0, 5, 2, 3);
+        var s = OptimizationKit.ConstF(b, "s", [0.25f], 1);
+        var codes = b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", channelsFirst, s)])], Attributes.From(("min", -128f), ("max", 127f)));
+        var tokens = b.Permute(b.Reshape(b.Mul(codes, s), 0, 5, 6), 0, 2, 1);
+        b.Output("y", b.Unary("Neg", tokens));
+        var g = b.Build();
+
+        var optimized = GraphOptimizer.Default.Optimize(g).Graph;
+
+        Assert.Equal(0, Count(optimized, "Permute"));
+        Assert.Equal(0, Count(optimized, "Reshape"));
+        AssertSameResults(g, optimized, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(60, 4, 40)) }, Kit.P(2));
+    }
+
+    [Fact]
+    public void ReshapesAroundValueWiseOpsStayWithoutPermutations()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", TestGraph.T, 6, 5);
+        var y = b.Reshape(b.Unary("Neg", b.Reshape(x, 0, 30)), 0, 5, 6);
+        b.Output("y", b.Unary("Abs", y));
+        var g = b.Build();
+
+        var optimized = GraphOptimizer.Default.Optimize(g).Graph;
+
+        Assert.Equal(2, Count(optimized, "Reshape"));
+    }
 }
+
