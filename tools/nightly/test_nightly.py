@@ -383,7 +383,7 @@ class MemoryCapTests(unittest.TestCase):
 class RunMainTests(unittest.TestCase):
     """main() with the build, the suites and git stubbed: suites without results are reported and drafted once (#1380)."""
 
-    def night(self, work, outcomes, cap=([], "WARNING: systemd-run --user --scope does not work here (bus): uncapped")):
+    def night(self, work, outcomes, cap=([], "WARNING: systemd-run --user --scope does not work here (bus): uncapped"), bisect=None):
         seen = []
 
         def run_suite(worktree, suite, env, xml, log, timeout, filters=(), cap=()):
@@ -398,13 +398,15 @@ class RunMainTests(unittest.TestCase):
 
         patches = {"checkout": lambda *a: None, "build": lambda *a: [], "run_suite": run_suite,
                    "git": lambda cwd, *args: "0123456789abcdef", "memory_cap": lambda: cap}
+        if bisect:
+            patches["bisect"] = bisect
         saved = {k: getattr(run, k) for k in patches}
         saved_run, saved_argv = run.subprocess.run, sys.argv
         try:
             for k, v in patches.items():
                 setattr(run, k, v)
             run.subprocess.run = lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr="")
-            sys.argv = ["run.py", "--class", "cuda", "--workdir", str(work), "--no-bisect",
+            sys.argv = ["run.py", "--class", "cuda", "--workdir", str(work), *([] if bisect else ["--no-bisect"]),
                         "--suites", ",".join(outcomes)]
             with redirect_stdout(io.StringIO()):
                 code = run.main()
@@ -454,6 +456,29 @@ class RunMainTests(unittest.TestCase):
             state = json.loads((work / "state.json").read_text())
             self.assertNotIn("broken_since", state["suites"]["Sharplight.Families.Tests"])
 
+    def test_failures_that_pass_alone_at_head_are_one_draft(self):
+        # #1637: an OOM night failed 54 tests that all passed when probed; they were filed one by one "since <newest merge>".
+        def bisect(worktree, suite, env, tests, *rest):
+            return {t: None for t in tests}
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            self.night(work, {"Sharplight.TextToSpeech.Tests": ["Pass"] * 4})  # the baseline
+            for d in (work / "runs").iterdir():
+                for f in d.iterdir():
+                    f.unlink()
+                d.rmdir()
+            code, _, report, drafts = self.night(work, {"Sharplight.TextToSpeech.Tests": ["Fail", "Fail", "Pass", "Fail"]},
+                                                 bisect=bisect)
+            self.assertEqual(code, 1)
+            self.assertEqual(len(drafts), 1)
+            self.assertIn("3 tests of Sharplight.TextToSpeech.Tests failed only in the full run", drafts[0]["title"])
+            self.assertEqual(drafts[0]["priority"], "medium")
+            self.assertIn("Failed only in the full run (pass in isolation at 012345678, not bisected): 3 tests", report)
+            self.assertIn("New failures: 0", report)
+            state = json.loads((work / "state.json").read_text())
+            self.assertFalse(any(e["status"] == "fail" for e in state["tests"].values()))
+
     def test_cap_wraps_only_the_big_suites(self):
         commands = []
         saved = run.sh
@@ -475,12 +500,85 @@ class RunMainTests(unittest.TestCase):
         try:
             run.sh = lambda command, cwd, env=None, log=None, timeout=None: commands.append(command) or 0
             run.run_suite(Path("/w"), "Sharplight.AudioModels.Tests", {}, Path("/w/x.xml"), None, 90, ["-method", "T.M"], cap=run.MEMORY_CAP)
-            run.run_suite(Path("/w"), "Sharplight.Vision.Tests", {}, Path("/w/x.xml"), None, 90, cap=run.MEMORY_CAP)
+            run.run_suite(Path("/w"), "Sharplight.Families.Tests", {}, Path("/w/x.xml"), None, 90, cap=run.MEMORY_CAP)
         finally:
             run.sh = saved
         self.assertIn("systemd-run", commands[0])
         self.assertEqual(commands[0][-4:], ["-method", "T.M", "-maxThreads", "1"])
         self.assertNotIn("-maxThreads", commands[1])
+
+    def test_speech_suite_runs_serially_in_the_memory_cap(self):
+        # #1633: the parallel Speech classes passed the 24 GB scope (exit 137, no result XML).
+        self.assertIn("Sharplight.Speech.Tests", run.SERIAL_SUITES)
+        self.assertIn("Sharplight.Speech.Tests", run.BIG_SUITES)
+
+    def test_vision_suite_runs_serially_in_the_memory_cap(self):
+        # #1634: the parallel Vision classes passed the 24 GB scope (exit 137 after 11:43, no result XML).
+        self.assertIn("Sharplight.Vision.Tests", run.SERIAL_SUITES)
+        self.assertIn("Sharplight.Vision.Tests", run.BIG_SUITES)
+
+
+def outcome(failed):
+    return "Fail" if failed else "Pass"
+
+
+class BisectTests(unittest.TestCase):
+    """bisect() probes bad first (#1637): a test that passes alone there is no regression, and an all-pass history blames no commit."""
+
+    def bisect(self, failing_at, tests=("T.a",), commits=("c1", "c2", "c3", "c4")):
+        probed = []
+
+        def run_suite(worktree, suite, env, xml, log, timeout, filters=(), cap=()):
+            commit = current[0]
+            probed.append(commit)
+            bad = failing_at(commit)
+            cases = "".join(f'<test type="T" method="{t[2:]}" name="{t}" result="{outcome(t in bad)}"/>'
+                            for t in tests)
+            Path(xml).write_text(f"<assemblies><assembly>{cases}</assembly></assemblies>")
+            return 0, 1.0
+
+        current = [None]
+        patches = {"checkout": lambda worktree, commit: current.__setitem__(0, commit), "build": lambda *a: [],
+                   "run_suite": run_suite, "first_parent_commits": lambda *a: list(commits)}
+        saved = {k: getattr(run, k) for k in patches}
+        try:
+            for k, v in patches.items():
+                setattr(run, k, v)
+            with tempfile.TemporaryDirectory() as folder:
+                found = run.bisect(Path(folder), "S", {}, list(tests), "c0", commits[-1], Path(folder), None, 8, 90)
+        finally:
+            for k, v in saved.items():
+                setattr(run, k, v)
+        return found, probed
+
+    def test_all_pass_probes_yield_no_first_bad_commit(self):
+        found, probed = self.bisect(lambda commit: set())
+        self.assertEqual(found, {"T.a": None})
+        self.assertEqual(probed, ["c4"])  # one probe at bad, no bisect
+
+    def test_a_reproduced_failure_is_bisected(self):
+        found, _ = self.bisect(lambda commit: {"T.a"} if commit in ("c3", "c4") else set())
+        self.assertEqual(found, {"T.a": ("c3", "c2", True)})
+
+    def test_only_the_reproduced_tests_are_bisected(self):
+        found, probed = self.bisect(lambda commit: {"T.a"} if commit == "c4" else set(), tests=("T.a", "T.b"))
+        self.assertEqual(found, {"T.a": ("c4", "c3", True), "T.b": None})
+        self.assertEqual(probed.count("c4"), 1)  # bad's probe is cached
+
+    def test_full_run_only_draft_is_one_medium_issue_per_suite(self):
+        failures = {f"T.m{i}": (f"T.m{i}", f"System.InsufficientMemoryException : Model does not fit: needs {i}.5 GiB, has no room")
+                    for i in range(3)}
+        results = {"S": {"exit": 1, "total": 56, "failed": 3}, "Sharplight.Vision.Tests": {"exit": 137, "seconds": 700, "failed": None}}
+        draft = run.full_run_only_draft("cpu", "S", failures, "f87183507abc", results, None)
+        self.assertIn("3 tests of S failed only in the full run", draft["title"])
+        self.assertIn("pass in isolation at f87183507", draft["title"])
+        self.assertEqual(draft["priority"], "medium")
+        self.assertIsNone(draft["first_bad"])
+        self.assertIn("Memory pressure on the host", draft["body"])
+        self.assertIn("| 3 |", draft["body"])  # one message row for the three sizes
+        self.assertIn("Sharplight.Vision.Tests: exit 137", draft["body"])
+        self.assertNotIn("since", draft["title"])
+        self.assertEqual(file_pending.search_query(draft), "S failed only in the full run")
 
 
 if __name__ == "__main__":

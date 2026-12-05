@@ -53,7 +53,15 @@ Steps: worktree of its own at `$SHARPLIGHT_SCRATCH/nightly/<class>/src` on `orig
 suite through `tools/xunit-run.py` with a result XML → compare with `state.json` (the last commit each suite ran on, each test's status). A
 test that fails now and passed before (or is new) is a new failure. For each one, the script binary-searches the first-parent merges
 between that suite's last run and now, building the suite and running only the new failures (`-method`) per probe, at most
-`--max-probes` 8. The result lands in `runs/<date>-<commit>/`: `report.md` (per-suite counts and minutes, new / still failing),
+`--max-probes` 8. The first probe runs the new failures alone at the night's own commit (#1637): a test that passes there failed only in
+the full run (memory pressure on the host, an interaction between tests) and is not bisected — before #1637 the bad end was assumed
+to fail, so a bisect whose probes all passed blamed the newest merge (the OOM night of 2026-12-05 on fedora-ws filed ~25
+"fails on main since f87183507" issues for a merge that touched only CUDA kernels). Those tests become **one** draft per suite and
+night, priority medium: "N tests of <suite> failed only in the full run on <host> (pass in isolation at <commit>)", with the distinct
+messages and their counts, the suites of the run without results, and "memory pressure" when the messages are out-of-memory errors
+(`InsufficientMemoryException`, "has no room") or a suite was killed (exit 137). They are not recorded as failing in `state.json`, so a
+failure the next night is probed again. A probe without a result XML counts as unknown (like an unbuildable commit), not as a pass.
+The result lands in `runs/<date>-<commit>/`: `report.md` (per-suite counts and minutes, new / still failing),
 `new-failures.json` (one issue draft per new failure: title, body with the message, the first bad merge and its issue number, a
 reproduce command) and the result XMLs. A test that already failed on the suite's first run has no baseline. It goes into the report
 and is not filed.
@@ -291,6 +299,11 @@ Where it runs:
   - Memory: these suites now load multi-GB models. Peak RSS per test class on fedora-ws: MusicGenTests 20.8 GB, MoshiTests 22.5,
     Qwen3TtsGgufTests 18.0, MiniCpmoTtsTests 12.2. With the default parallelism a whole run passed 24 GB and the kernel OOM-killed
     it. So run.py has AudioModels and TextToSpeech in `BIG_SUITES` (24 GB scope) and in `SERIAL_SUITES` (`-maxThreads 1`).
+    Speech joined `SERIAL_SUITES` after the 2026-12-05 night (#1633): with the default parallelism its classes peaked at 24.2 GB RSS
+    on 2026-12-04 (passed in 3 min) and were OOM-killed in the scope the next night (exit 137 after 1:09, no result XML, the GigaAM
+    loads failing with "has no room" at 24.0 GB first).
+    Vision joined after the same night (#1634): 24.05 GB RSS on 2026-12-04 (passed, 29:45, about the summed test time: its CPU cases each
+    use every core, so the parallel classes saved nothing), then OOM-killed after 11:43 at 24.02 GB on 2026-12-05 during MiniCpmVVisionTests.
 
 - **Mac-mini (M6, 16 GB), `metal`** (a board issue for the first run, #1241; the `com.sharplight.nightly.metal` launchd agent since
   #1366, installed 2026-12-04, first timer night 2026-12-05). Clone `~/sharplight-nightly/repo`, work folder `~/scratch/nightly/metal`

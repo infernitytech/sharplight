@@ -67,7 +67,11 @@ BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharpligh
 # Suites whose test classes each load multi-GB models and keep them for the class: one class at a time, or the parallel classes
 # together pass the 24 GB cap (#1130, fedora-ws peak RSS per class: MusicGenTests 20.8 GB with musicgen-small / stereo-small / melody;
 # MoshiTests 22.5, Qwen3TtsGgufTests 18.0, MiniCpmoTtsTests 12.2, ChatterboxCloningTests 10.4).
-SERIAL_SUITES = {"Sharplight.AudioModels.Tests", "Sharplight.TextToSpeech.Tests"}
+# Speech (#1633): its parallel classes peaked at 24.2 GB RSS on 2026-12-04 (passed, 3:05) and were OOM-killed in the scope on 2026-12-05
+# (exit 137 after 1:09, 28.7 GB RSS, GigaAM loads "has no room" at 24.0 GB) once #1539 added more speech checkpoints to ~/models.
+# Vision (#1634): its parallel classes peaked at 24.05 GB RSS on 2026-12-04 (passed, 29:45 wall for 29:42 of summed test time, so the
+# parallelism bought nothing) and were OOM-killed in the scope on 2026-12-05 (exit 137 after 11:43, 24.02 GB, during MiniCpmVVisionTests).
+SERIAL_SUITES = {"Sharplight.AudioModels.Tests", "Sharplight.Speech.Tests", "Sharplight.TextToSpeech.Tests", "Sharplight.Vision.Tests"}
 MEMORY_CAP = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=24G", "-p", "MemorySwapMax=0"]
 
 
@@ -294,32 +298,41 @@ def first_parent_commits(worktree, good, bad):
 
 
 def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeout_minutes, cap=()):
-    """{test: (first bad commit, last good commit, probes)} for tests failing at bad and passing at good."""
+    """{test: (first bad commit, last good commit, exact)} for tests failing at bad and passing at good, None for a test that passes
+    when probed alone at bad (#1637): it failed only in the full run (memory pressure, an interaction between tests), so no commit is
+    to blame. bad is probed first; before #1637 it was assumed to fail, and a bisect whose probes all passed blamed the newest commit."""
     commits = first_parent_commits(worktree, good, bad)
+    if not commits or commits[-1] != bad:
+        commits.append(bad)
     cache = {}
 
     def probe(commit):
+        """The failed tests at commit, or None when unknown (unbuildable, or the run left no result XML)."""
         if commit not in cache:
             checkout(worktree, commit)
             if build(worktree, [suite], log):
-                cache[commit] = None  # unbuildable: treated as unknown
+                cache[commit] = None
             else:
                 xml = work / f"probe-{commit[:12]}-{suite}.xml"
                 filters = [arg for test in tests for arg in ("-method", test)]
                 run_suite(worktree, suite, env, xml, log, timeout_minutes, filters, cap)
                 failed, _ = results(xml)
-                cache[commit] = set(failed or {})
+                cache[commit] = None if failed is None else set(failed)
         return cache[commit]
 
+    at_bad = probe(bad)  # None (no result): the failure is not disproved, bisect as before
     found = {}
     for test in tests:
+        if at_bad is not None and test not in at_bad:
+            found[test] = None
+            continue
         lo, hi = -1, len(commits) - 1  # commits[hi] fails; lo = last known good index (-1 = good)
         probes = 0
         while hi - lo > 1 and probes < max_probes:
             mid = (lo + hi) // 2
             state = probe(commits[mid])
             probes += 1
-            if state is None:  # skip unbuildable commits towards the bad end
+            if state is None:  # skip unknown commits towards the bad end
                 lo_try = mid + 1
                 if lo_try >= hi:
                     break
@@ -330,9 +343,52 @@ def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeou
             else:
                 lo = mid
         exact = hi - lo <= 1
-        found[test] = (commits[hi] if commits else bad, commits[lo] if lo >= 0 else good, exact)
+        found[test] = (commits[hi], commits[lo] if lo >= 0 else good, exact)
     checkout(worktree, bad)
     return found
+
+
+MEMORY_MARKERS = ("InsufficientMemoryException", "has no room", "OutOfMemoryException", "out of memory")
+
+
+def full_run_only_draft(machine_class, suite, failures, head, suite_results, log):
+    """One draft for the tests of a suite that failed in the full run but passed when probed alone at head (#1637): an OOM night is one
+    issue, not one per test. failures: {test: (display name, message)}."""
+    messages = {}
+    for _, message in failures.values():
+        first = (message.splitlines() or ["(no message)"])[0].strip()
+        first = re.sub(r"\d+(\.\d+)?", "N", first)[:200]  # sizes and counts differ per test: group by the shape of the message
+        messages[first] = messages.get(first, 0) + 1
+    killed = {s: r for s, r in suite_results.items() if r.get("exit") == 137 or no_results(r)}
+    memory = any(m in message for _, message in failures.values() for m in MEMORY_MARKERS) or \
+        any(r.get("exit") == 137 for r in suite_results.values())
+    host = platform.node().split(".")[0]
+    n = len(failures)
+    lines = [
+        f"The nightly `{machine_class}` run ({platform.node()}, main {head[:9]}) had {n} failing tests in `{suite}` that pass when run "
+        f"on their own at {head[:9]} (one probe with all of them as `-method` filters), so they are not a regression of a commit and "
+        "were not bisected.", "",
+    ]
+    if memory:
+        lines += ["**Memory pressure on the host** is the likely cause: " + (
+            "the failures are out-of-memory errors" if any(m in message for _, message in failures.values() for m in MEMORY_MARKERS)
+            else "a suite of the same run was killed (exit 137)") + ".", ""]
+    lines += ["Failure messages (first line, numbers replaced by N):", "", "| count | message |", "|---|---|"]
+    lines += [f"| {count} | `{message.replace('|', '/')}` |" for message, count in sorted(messages.items(), key=lambda kv: -kv[1])]
+    lines += ["", "Tests:", ""] + [f"- `{name}`" for name, _ in sorted(failures.values())[:60]]
+    if n > 60:
+        lines.append(f"- ... and {n - 60} more")
+    if killed:
+        lines += ["", "Suites of the same run without results:", ""] + [
+            f"- {s}: " + (r.get("status") or f"exit {r.get('exit')} after {r.get('seconds', 0) / 60:.1f} min") for s, r in killed.items()]
+    lines += ["", "Look at what else ran (memory cap, test parallelism, leaks across classes) rather than at the merges; the run folder "
+              f"has run.log and the probe result `probe-{head[:12]}-{suite}.xml`.", "",
+              "Filed by tools/nightly/run.py (#1637) once per suite and night."]
+    return {"test": suite, "search": f"{suite} failed only in the full run", "suite": suite,
+            "title": f"Nightly {machine_class}: {n} tests of {suite} failed only in the full run on {host} "
+                     f"(pass in isolation at {head[:9]})" + (", memory pressure" if memory else ""),
+            "body": "\n".join(lines), "first_bad": None, "issues": [], "priority": "medium", "labels": ["nightly"],
+            "requires": CLASS_REQUIRES[machine_class]}
 
 
 def merge_issues(worktree, commit):
@@ -454,8 +510,15 @@ def main():
             culprits.update(bisect(worktree, suite, env, tests, good, head, run_dir, log, options.max_probes, options.suite_timeout,
                                    cap))
 
+    # Tests that passed when probed alone at head (#1637): one draft per suite, not bisected, not recorded as failing.
+    isolated = {t for t in new if t in culprits and culprits[t] is None}
     drafts = []
+    for suite in sorted({new[t][2] for t in isolated}):
+        failures = {t: new[t][:2] for t in sorted(isolated) if new[t][2] == suite}
+        drafts.append(full_run_only_draft(options.machine_class, suite, failures, head, suite_results, log))
     for test, (name, message, suite) in sorted(new.items()):
+        if test in isolated:
+            continue
         bad, good, exact = culprits.get(test, (None, state["suites"][suite]["last_commit"], False))
         subject, issues = merge_issues(worktree, bad) if bad else ("", [])
         issue = issues[0] if len(issues) == 1 else None
@@ -494,6 +557,8 @@ def main():
         entry = state["suites"].setdefault(suite, {})
         entry["broken_since"] = entry.get("broken_since") or head
     for test, (_, _, suite) in current.items():
+        if test in isolated:
+            continue  # keeps its previous status: a later failure is new again and probed again
         known[test] = {"status": "fail", "suite": suite, "since": known.get(test, {}).get("since", head)}
     for test, entry in known.items():
         if entry["status"] == "fail" and test not in current and entry.get("suite") in ran:
@@ -515,11 +580,15 @@ def main():
             status = f"**no results** ({status})"
         lines.append(f"| {suite} | {result.get('total', '')} | {'' if failed is None else failed} | "
                      f"{result.get('seconds', 0) / 60:.1f} | {status} |")
-    test_drafts = [d for d in drafts if d["suite"] not in broken or d["test"] != d["suite"]]
+    test_drafts = [d for d in drafts if d["test"] != d["suite"]]
+    isolated_drafts = [d for d in drafts if d["test"] == d["suite"] and d["suite"] not in broken]
     lines += ["", f"New failures: {len(test_drafts)}" + (" (of the suites with results only)" if broken else "")] + \
         [f"- {d['title']}" for d in test_drafts]
+    if isolated_drafts:
+        lines += ["", f"Failed only in the full run (pass in isolation at {head[:9]}, not bisected): {len(isolated)} tests"] + \
+            [f"- {d['title']}" for d in isolated_drafts]
     if broken:
-        suite_drafts = [d for d in drafts if d not in test_drafts]
+        suite_drafts = [d for d in drafts if d not in test_drafts and d not in isolated_drafts]
         lines += ["", f"Suites without results: {len(broken)} ({len(suite_drafts)} newly broken, filed; the rest filed before)"] + \
             [f"- {suite}: {result.get('status') or 'exit ' + str(result.get('exit'))}" for suite, result in broken.items()]
     if first_run:

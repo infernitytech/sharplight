@@ -97,7 +97,7 @@
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.
 //
 // Specialization macros: K, N, Y_STRIDE, F4_BM, F4_BN, F4_WM, F4_WN, F4_STAGES, F4_GS, F4_WP, DUAL, F4N_EPI2 (DUAL), F4_MINB, F4_MOE (with
-// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16, F4_RES. Grid: x = token tiles,
+// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16, F4_RES, F4_KADD. Grid: x = token tiles,
 // y = weight tiles; F4_MOE: x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the
 // tiles); F4_TMA: (F4_WM x F4_WN + 1) warps.
 #define SL_FAMILY_ARCH 1
@@ -433,6 +433,28 @@ static __device__ __forceinline__ void f4n_mma(float* c, const f4n_u32* a, f4n_u
                  "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, %10, {0, 0}, %11, {0, 0};\n"
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(sa), "r"(sb));
+}
+
+#ifndef F4_KADD
+#define F4_KADD 0
+#endif
+
+// F4_KADD (#1361, measurement switch SHARPLIGHT_NATIVE_FP4_MMA_ADD=1): every MMA multiplies into zeroed registers and its 64-value
+// sums are added to the accumulators by f32 adds (round to nearest) instead of keeping the whole K in the tensor-core accumulator
+// (benchmarks/1361.md: against exact sums the error stops growing with K, at +17-42 % of the GEMM's time on the RTX 5090). Off by default.
+static __device__ __forceinline__ void f4n_mma_acc(float* c, const f4n_u32* a, f4n_u32 b0, f4n_u32 b1, f4n_u32 sa, f4n_u32 sb)
+{
+#if F4_KADD
+    float part[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f4n_mma(part, a, b0, b1, sa, sb);
+#pragma unroll
+    for (int e = 0; e < 4; e++)
+    {
+        c[e] += part[e];
+    }
+#else
+    f4n_mma(c, a, b0, b1, sa, sb);
+#endif
 }
 
 // Byte offset of 16-byte code chunk c of activation row r in a stage (chunk c ^ (r % 8): conflict-free ldmatrix; a sector's two
@@ -1212,7 +1234,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
                 for (int j = 0; j < F4_FN; j++)
                 {
-                    f4n_mma(acc[i][j], a[i], b[j][0], b[j][1], scaleA[i], b[j][2]);
+                    f4n_mma_acc(acc[i][j], a[i], b[j][0], b[j][1], scaleA[i], b[j][2]);
                 }
             }
 #if F4_TMA

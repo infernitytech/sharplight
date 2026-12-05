@@ -687,6 +687,54 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
+    /// K-quant (GGUF Q4_K / Q5_K) and Q4Z_G32 experts at prompt sizes on the expert-grouped int8 MMA GEMM (#1580): they have no
+    /// hand-written grouped f16 GEMM, so the int8 launches take over batches of gemm_cm2 (its 128-row routing tiles) from the first
+    /// count above the per-item matvec and the skinny GEMM (20 tokens: 10 items per expert). Q6_K (#1641) on its own raw ring, alone and
+    /// as the down projection after Q4_K gate / up ("Q4_K+Q6_K", as in GGUF Q4_K_M checkpoints). Shapes and tolerance as
+    /// <see cref="NativeQ4zMoeInt8GemmMatchesTheCpu"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("Q4_K", 20, false)]
+    [InlineData("Q4_K", 64, false)]
+    [InlineData("Q4_K", 1000, false)]
+    [InlineData("Q4_K", 300, true)]
+    [InlineData("Q5_K", 300, false)]
+    [InlineData("Q5_K", 1000, true)]
+    [InlineData("Q4Z_G32", 300, true)]
+    [InlineData("Q6_K", 300, false)]
+    [InlineData("Q4_K+Q6_K", 64, true)]
+    [InlineData("Q4_K+Q6_K", 1000, true)]
+    [InlineData("Q4_K+Q6_K", 300, false)]
+    public void NativeKQuantMoeInt8GemmMatchesTheCpu(string format, int tokens, bool separate)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred), "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        // "Q4_K+Q6_K": gate / up Q4_K, down Q6_K, as GGUF Q4_K_M MoE checkpoints keep half their down projections (#1641).
+        string[] formats = format.Split('+');
+        static DataType Parse(string f) => f switch { "Q4_K" => DataType.Q4_K, "Q5_K" => DataType.Q5_K, "Q6_K" => DataType.Q6_K, _ => DataType.Q4Z_G32 };
+        var type = Parse(formats[0]);
+        var downType = Parse(formats[^1]);
+        var cpuProvider = new Cpu.CpuProvider();
+
+        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, type, separate, 768, 512, downType: downType);
+        var launches = new List<string>();
+        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, type, separate, 768, 512, launches, downType);
+        // The down projection's own format on the int8 GEMM (Q6_K: not gemm_cm2).
+        Assert.True(launches.Any(l => l.Contains($"[8x512→768] {downType.Name} ", StringComparison.Ordinal) && l.Contains("native mmq", StringComparison.Ordinal)),
+            string.Join(" | ", launches));
+        Assert.True(launches.Count(l => l.Contains("native mmq", StringComparison.Ordinal)) >= 2,
+            $"the expert products did not run the int8 MMA GEMM: {string.Join(", ", launches)}");
+        Assert.True(launches.Any(l => l.Contains("native mmq +q8", StringComparison.Ordinal)), string.Join(" | ", launches));
+        double scale = expected.Max(MathF.Abs);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-2 * scale, $"y[{i}]: {actual[i]} vs {expected[i]}");
+        }
+    }
+
+    /// <summary>
     /// <see cref="NativeMoeGemmMatchesTheCpu"/> on Q4Z_G128 experts (GPTQ / AWQ int4 with zero points, #1447): the fused gate / up halves
     /// with bias rows and the biased down product (K = 640 and 384: five and three 128-value groups, so the K steps alternate between
     /// the two slots of the d / z ring), and the separate gate / up matrices of Qwen3-MoE checkpoints without biases. 16 tokens: 8 items
@@ -1451,9 +1499,10 @@ public sealed class CudaCodeTests
     /// <paramref name="separate"/>: silu(gate) · up of two expert matrices and the down product without biases (Qwen3-MoE).
     /// </summary>
     private static float[] RunExpertBlock(IComputeDevice device, int tokens, DataType? type = null, bool separate = false, int hidden = 0, int expertSize = 0,
-        List<string>? launches = null)
+        List<string>? launches = null, DataType? downType = null)
     {
         var wt = type ?? DataType.MXFP4;
+        var dt = downType ?? wt;
         const int E = 8, S = 4;
         int K = hidden > 0 ? hidden : wt == DataType.MXFP4 ? 576 : 640, H = expertSize > 0 ? expertSize : wt == DataType.MXFP4 ? 192 : 384;
         using (device)
@@ -1468,13 +1517,13 @@ public sealed class CudaCodeTests
             {
                 var gate = tg.B.Emit1("MatMulId", [x, tg.RandW("gate", wt, 0.1f, E, H, K), ids]);
                 var up = tg.B.Emit1("MatMulId", [x, tg.RandW("up", wt, 0.1f, E, H, K), ids]);
-                down = tg.B.Emit1("MatMulId", [tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("down", wt, 0.1f, E, K, H), ids]);
+                down = tg.B.Emit1("MatMulId", [tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("down", dt, 0.1f, E, K, H), ids]);
             }
             else
             {
                 var gateUp = tg.B.Add(tg.B.Emit1("MatMulId", [x, tg.RandW("gate_up", wt, 0.1f, E, 2 * H, K), ids]), Bias("gate_up_b", 2 * H));
                 var act = tg.B.Mul(tg.B.Silu(tg.B.Slice(gateUp, 2, 0, H)), tg.B.Slice(gateUp, 2, H, H));
-                down = tg.B.Add(tg.B.Emit1("MatMulId", [act, tg.RandW("down", wt, 0.1f, E, K, H), ids]), Bias("down_b", K));
+                down = tg.B.Add(tg.B.Emit1("MatMulId", [act, tg.RandW("down", dt, 0.1f, E, K, H), ids]), Bias("down_b", K));
             }
 
             tg.B.Output("y", tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]));

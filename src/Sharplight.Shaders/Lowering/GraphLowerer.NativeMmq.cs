@@ -226,17 +226,59 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the expert product <paramref name="n"/> of <paramref name="type"/> weights (K = <paramref name="k"/>) can run on the expert-grouped
-    /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts, which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
+    /// int8 MMA GEMM at prompt sizes (#1455): Q4Z_G128 experts (inside the hand-written grouped GEMM's batches), Q4_K / Q5_K / Q4Z_G32 experts
+    /// (#1580) and Q6_K experts (#1641; inside gemm_cm2's), which the int8 GEMM serves at this K (raw ring), x quantized to q8_1 rows per
     /// token or per (token, slot) item (<paramref name="rowsPerLead"/> 1 or <paramref name="slots"/>), where reduced-precision activations
     /// are allowed; by default where the int8 GEMM is preferred (GeForce Ada: f16 MMAs with f32 accumulation at half rate),
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8</c> overrides.
     /// </summary>
     private bool UseNativeMmqMoe(Node n, DataType type, long k, long rowsPerLead, long slots)
-        => type == DataType.Q4Z_G128 && (DiagnosticSwitches.NativeMoeInt8 ?? NativeMmqPreferred) && UseNativeMmq(type, k) && NativeMmqRaw(type)
+        => (type == DataType.Q4Z_G128 || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32) && (DiagnosticSwitches.NativeMoeInt8 ?? NativeMmqPreferred) && UseNativeMmq(type, k) && NativeMmqRaw(type)
            && QuantizedActivationsAllowed(n) && (rowsPerLead == 1 || rowsPerLead == slots);
 
-    /// <summary>Routed items from which the expert-grouped int8 MMA GEMM serves a step of <paramref name="experts"/> experts (<see cref="NativeMmqMoeMinItemsPerExpert"/>).</summary>
-    private static long NativeMmqMoeMinItems(long experts) => (DiagnosticSwitches.NativeMoeInt8MinRows ?? NativeMmqMoeMinItemsPerExpert) * experts;
+    /// <summary>
+    /// Average routed rows per expert from which the expert-grouped int8 MMA GEMM serves expert products without a hand-written grouped
+    /// GEMM (Q4_K / Q5_K / Q4Z_G32, #1580; Q6_K, #1641), where it replaces gemm_cm2 (f16 MMAs after dequantizing): 0, so every batch above the
+    /// per-item matvec and the skinny GEMM. RTX 4090, Qwen3.6-35B-A3B UD-Q4_K_M (256 experts, 8 slots), prefill ms against gemm_cm2 at
+    /// 40 / 48 / 64 / 128 / 256 tokens (1.25-8 items per expert): 15.1 / 17.5 / 16.3 / 21.5 / 25.9 vs 24.6 / 23.4 / 24.7 / 31.8 / 38.7.
+    /// </summary>
+    private const long NativeMmqMoeCm2MinItemsPerExpert = 0;
+
+    /// <summary>
+    /// Routed items from which the expert-grouped int8 MMA GEMM serves a step of <paramref name="experts"/> experts: <see cref="NativeMmqMoeMinItemsPerExpert"/>
+    /// against the hand-written grouped GEMM (<paramref name="native"/>), else <see cref="NativeMmqMoeCm2MinItemsPerExpert"/>.
+    /// </summary>
+    private static long NativeMmqMoeMinItems(long experts, bool native)
+        => (DiagnosticSwitches.NativeMoeInt8MinRows ?? (native ? NativeMmqMoeMinItemsPerExpert : NativeMmqMoeCm2MinItemsPerExpert)) * experts;
+
+    /// <summary>
+    /// The first routed item count from which the expert product <paramref name="n"/> of <paramref name="w"/> ([E, N, K] experts,
+    /// <paramref name="slots"/> slots, x as <paramref name="rowsPerLead"/> rows per token) runs on the expert-grouped int8 MMA GEMM, or null
+    /// when it never does (format, target, grouped GEMM forms; the launches may still leave it when the epilogue has no CUDA form). Q4Z_G128
+    /// experts take it inside the hand-written grouped GEMM's batches (#1455), Q4_K / Q5_K / Q6_K / Q4Z_G32 experts inside gemm_cm2's, above the
+    /// per-item matvec and the skinny GEMM (#1580). Not with the wide skinny tiles or a forced tile height (<c>SHARPLIGHT_MOE_TILE</c>).
+    /// </summary>
+    private long? NativeMmqMoeFirstItems(Node n, TensorRef w, long rowsPerLead, long slots)
+    {
+        long experts = w.Shape[0], outputs = w.Shape[1], k = w.Shape[2];
+        bool gemm2 = MoeTensorCoreGemm(w, k) && DiagnosticSwitches.MoeGemm2 && !SmallFragments;
+        bool native = gemm2 && UseNativeMoeGemm(w, k, outputs);
+        if (!(native || (gemm2 && !Q4zMoe(w.Type))) || DiagnosticSwitches.MoeTile != 0
+            || w.ByteOffset % (w.Type == DataType.Q6_K ? 2 : 16) != 0 || !UseNativeMmqMoe(n, w.Type, k, rowsPerLead, slots))
+        {
+            return null;
+        }
+
+        long nativeMinItems = NativeMoeMinItems(experts, Q4zMoe(w.Type));
+        long skinnyItems = native ? Math.Min(MoeSkinnyItems(w, k), nativeMinItems - 1) : MoeSkinnyItems(w, k);
+        if (skinnyItems > 0 && MoeWideTiles(w, k) is not null)
+        {
+            return null;
+        }
+
+        long mv = MoeMatvecMaxItems(n, w, slots);
+        return Math.Max(Math.Max(NativeMmqMoeMinItems(experts, native), mv + 1), native ? nativeMinItems : skinnyItems + 1);
+    }
 
     /// <summary>
     /// The q8_1 rows of x (<paramref name="rowsPerLead"/> rows per token: 1, or one per (token, slot) item) that the expert-grouped int8 MMA
@@ -301,7 +343,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The first routed item count from which an expert product of the segment reads <paramref name="value"/> (rows of <paramref name="k"/>
-    /// values per item) on the expert-grouped int8 MMA GEMM (a MatMulId with Q4Z_G128 experts of that K, <see cref="NativeMmqMoeMinItems"/>),
+    /// values per item) on the expert-grouped int8 MMA GEMM (a MatMulId with experts of that K, <see cref="NativeMmqMoeFirstItems"/>),
     /// or null when none does: the dual gate / up form then writes the down projection's q8_1 rows.
     /// </summary>
     private long? NativeMmqMoeReaderMinItems(Value value, long k)
@@ -315,11 +357,11 @@ internal sealed partial class GraphLowerer
             }
 
             var w = node.Inputs[1];
-            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            var weights = _refs.TryGetValue(w, out var stored) ? stored : w.Kind == ValueKind.Weight ? Ref(w) : (TensorRef?)null;
             long slots = node.Inputs[2].Shape[1].Fixed;
-            if (UseNativeMmqMoe(node, type, k, node.Inputs[0].Shape.Rank == 3 ? slots : 1, slots))
+            if (weights is not null && NativeMmqMoeFirstItems(node, weights, node.Inputs[0].Shape.Rank == 3 ? slots : 1, slots) is { } first)
             {
-                return NativeMmqMoeMinItems(w.Shape[0].Fixed);
+                return first;
             }
         }
 

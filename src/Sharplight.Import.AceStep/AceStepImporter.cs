@@ -32,8 +32,8 @@ internal sealed class AceStepImporter : IModelImporter
         _torch = torch;
     }
 
-    /// <summary>The canonical architecture id.</summary>
-    public const string Architecture = "ace-step";
+    /// <summary>The canonical architecture id (<c>acestep</c>, the adapter's; the format id is <c>ace-step</c>).</summary>
+    public const string Architecture = Sharplight.Architectures.AceStepParameters.Architecture;
 
     private const string VaeFile = "diffusion_pytorch_model.safetensors";
 

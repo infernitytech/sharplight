@@ -711,6 +711,10 @@ internal sealed partial class GraphLowerer
         {
             macros["F8N_BLOCK_SCALED"] = "1";
             macros["SL_FAMILY_ARCH"] = "1";
+            if (DiagnosticSwitches.Fp8MmaAdd)
+            {
+                macros["F8N_KADD"] = "1";
+            }
         }
 
         bool warpgroup = NativeFp8CopyWarpgroup;

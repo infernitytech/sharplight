@@ -1674,7 +1674,7 @@ internal static class DiagnosticSwitches
     public static bool NativeMoeQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_MOE_Q4Z");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_MOE_INT8=0|1</c>: Q4Z_G128 expert products at prompt sizes on the expert-grouped int8 MMA GEMM
+    /// <c>SHARPLIGHT_NATIVE_MOE_INT8=0|1</c>: Q4Z_G128 / Q4_K / Q5_K / Q4Z_G32 expert products (#1580) at prompt sizes on the expert-grouped int8 MMA GEMM
     /// (<c>gemm_mmq_native.cu</c> <c>MQN_MOE</c>, #1455) off, or on also where the int8 GEMM is not preferred (Blackwell); null for the
     /// default (on where <c>DeviceFeatures.NativeGemmInt8Preferred</c>: GeForce Ada).
     /// </summary>
@@ -1682,7 +1682,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MOE_INT8_MIN_ROWS=n</c>: average routed rows per expert from which the expert-grouped int8 MMA GEMM serves
-    /// Q4Z_G128 expert products (#1455), or null for the default.
+    /// Q4Z_G128 / Q4_K / Q5_K / Q4Z_G32 expert products (#1455, #1580), or null for the default.
     /// </summary>
     public static long? NativeMoeInt8MinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_MOE_INT8_MIN_ROWS");
 
@@ -1751,6 +1751,18 @@ internal static class DiagnosticSwitches
     /// (round to nearest) instead of accumulating the whole K in the tensor cores (#1358: 15-45x less error against exact sums, 3-9 % slower).
     /// </summary>
     public static bool NativeF16MmaAdd { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_MMA_ADD") is true;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MMA_ADD=1</c> (measurement): the FP4 GEMM (<c>gemm_fp4_native.cu</c> <c>F4_KADD</c>) adds each block-scaled
+    /// MMA's sums to its f32 accumulators (round to nearest) instead of accumulating the whole K in the tensor cores (#1361).
+    /// </summary>
+    public static bool NativeFp4MmaAdd { get; } = ReadBool("SHARPLIGHT_NATIVE_FP4_MMA_ADD") is true;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_MMA_ADD=1</c> (measurement): the block-scaled FP8 GEMM (<c>gemm_fp8_tma.cu</c> with <c>F8N_BLOCK_SCALED</c>,
+    /// <c>F8N_KADD</c>) adds each MMA's sums to its f32 accumulators instead of accumulating the whole K in the tensor cores (#1361).
+    /// </summary>
+    public static bool Fp8MmaAdd { get; } = ReadBool("SHARPLIGHT_FP8_MMA_ADD") is true;
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS=n</c>: fewest rows the hand-written K-quant decode GEMM serves, or null for the default (the first batch past

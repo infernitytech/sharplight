@@ -325,6 +325,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             return;
         }
 
+        long released = DeviceMemoryBytes;
         foreach (var (op, _) in _steps)
         {
             op.Dispose();
@@ -347,5 +348,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
         _leases.Clear();
         _bufs.Clear();
         _steps.Clear();
+        // glibc keeps the freed blocks in its arenas; hand them back once enough was released (#1632).
+        NativeHeapTrim.Released(released);
     }
 }

@@ -19,7 +19,8 @@ namespace Sharplight.Graph.Optimization;
 /// <c>y · s + t</c> with <c>s = γ / √(σ² + ε)</c>, <c>t = β − μ · s</c>), so this one pass replaces the per-importer folds. The product's weight
 /// must be an f32 / f16 / bf16 weight or constant (quantized weights stay as they are); the folded weight is an f32 weight computed on first
 /// read (<see cref="WeightInfo.Derived"/>), the folded bias a constant when every source is one. The result matches the separate operations
-/// within f32 rounding; the replaced nodes are left to <see cref="DeadNodeElimination"/>.
+/// within f32 rounding; the replaced nodes are left to <see cref="DeadNodeElimination"/>. A multiplication or addition whose result is rounded
+/// (read by <c>Round</c>: a requantization) stays separate, so integer products keep their exact accumulation.
 /// </summary>
 internal sealed class BatchNormFolding : IGraphPass
 {
@@ -42,7 +43,7 @@ internal sealed class BatchNormFolding : IGraphPass
         foreach (var n in graph.Nodes)
         {
             if (n.Op.Name is not ("Mul" or "Add") || n.Inputs.Length != 2 || n.Outputs.Length != 1 || n.Writes.Length > 0
-                || n.Output.Type != DataType.F32 || n.Inputs[0] == n.Inputs[1])
+                || n.Output.Type != DataType.F32 || n.Inputs[0] == n.Inputs[1] || IsRounded(n.Output, uses))
             {
                 continue;
             }
@@ -57,6 +58,25 @@ internal sealed class BatchNormFolding : IGraphPass
         }
 
         return rewriter.Build();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="v"/> is rounded to integers (read by a <c>Round</c>): a requantization (ONNX QLinearConv / QLinearMatMul:
+    /// <c>round(Conv(x − x_zp, W − w_zp) · m)</c>) needs the product's exact integer accumulation followed by one f32 multiplication. Folded
+    /// into the weight, the multiplier changes the product by f32 roundings, which moves values across rounding ties (#1646: ssd-12-int8's
+    /// first QLinearConv was 1 LSB off the ONNX spec in 69 of 23 M outputs, the detections 0.97 off).
+    /// </summary>
+    private static bool IsRounded(Value v, ValueUses uses)
+    {
+        foreach (var reader in uses.Readers(v))
+        {
+            if (reader.Op.Name == "Round")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Folds the operand <c>1 − <paramref name="side"/></c> of <paramref name="n"/> into the producer of operand <paramref name="side"/>.</summary>
