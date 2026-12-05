@@ -241,7 +241,7 @@ internal sealed partial class QuantizedProducts
         var ones = new float[rows];
         Array.Fill(ones, 1f);
         string name = (w.Weight?.Name ?? w.Name) + ".q8";
-        var codes = WeightInfo.Derived(name, DataType.Q8_0, new Shape(rows, k), () => Encode(Codes(read(), ones, k), rows, k, k));
+        var codes = WeightInfo.DerivedUnitScaleCodes(name, new Shape(rows, k), () => Encode(Codes(read(), ones, k), rows, k, k));
         return (codes, sums);
     }
 }

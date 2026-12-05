@@ -817,7 +817,7 @@ internal sealed partial class GraphLowerer
             // #1691: f16 / bf16 weights too (an f16 ONNX encoder's bias + GELU / bias + residual): the split-K reduction or the hand-written
             // f16 GEMM's store applies the group, the group's own launch the other row counts (LowerMatMul).
             bool halfWeights = (w.Type == DataType.F16 || w.Type == DataType.BF16) && DiagnosticSwitches.HalfWeightEpilogues;
-            if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || (w.Type != DataType.F32 && !intDotWeights && !halfWeights && !NativeMmqEpilogueWeights(matmul))
+            if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || (w.Type != DataType.F32 && !intDotWeights && !halfWeights && !NativeMmqEpilogueWeights(matmul) && !MmqEpilogueWeights(matmul))
                 || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic
                 || group.Any(n => !n.Output.Shape.Equals(shape) || n.Output.Type != DataType.F32 || n.Inputs.Any(i => i.Type != DataType.F32))
                 || external.Any(v => v != matmul.Output && MatMulEpilogueArgKind(v, shape, w.Shape[0]) < 0))
@@ -857,6 +857,24 @@ internal sealed partial class GraphLowerer
         long n = w.Shape[0].Fixed;
         long k = w.Shape[1].Fixed;
         return QuantizedActivationsAllowed(matmul) && UseNativeMmq(ShaderTypes.Q8_0R, k) && UseMmq(ShaderTypes.Q8_0R, n, k);
+    }
+
+    /// <summary>
+    /// True when the prompt-sized batches of <paramref name="matmul"/> run on the Slang int8 GEMM in its integer form, whose store applies an
+    /// epilogue (<see cref="MmqEpilogueSource"/>, #1704): Q8_0 weights with unit block scales times integer codes on SPIR-V compiles. The other
+    /// launches of such a matmul leave the group to its own launch.
+    /// </summary>
+    private bool MmqEpilogueWeights(Node matmul)
+    {
+        var w = matmul.Inputs[1];
+        if (!DiagnosticSwitches.MmqEpilogue || !DiagnosticSwitches.MmqInteger || _compiler.CompilesCuda(_opt.Target) || w.Type != DataType.Q8_0
+            || w.Weight is not { UnitBlockScales: true } || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic || w.Shape[1].IsSymbolic)
+        {
+            return false;
+        }
+
+        long k = w.Shape[1].Fixed;
+        return k < (1L << 17) && QuantizedActivationsAllowed(matmul) && IntegerProductMmq(matmul, ShaderTypes.Q8_0R, k);
     }
 
     /// <summary>Most extra tensors (besides the product) a matmul store epilogue reads (one-element constants are literals).</summary>

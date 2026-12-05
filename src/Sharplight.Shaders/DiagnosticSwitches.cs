@@ -2201,6 +2201,21 @@ internal static class DiagnosticSwitches
     /// <summary>Whether the int8 GEMM picks 64- or 128-row tiles above 64 rows by its cost model (<c>SHARPLIGHT_MMQ_TILE_COST=0</c> off, #1739).</summary>
     public static bool MmqTileCost { get; } = IsNotZero("SHARPLIGHT_MMQ_TILE_COST");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_INTEGER=0</c>: the Slang int8 GEMM scales every 32-value block also for integer products (weights with unit block
+    /// scales times integer codes), instead of summing int32 over all of K (#1704).
+    /// </summary>
+    public static bool MmqInteger { get; } = IsNotZero("SHARPLIGHT_MMQ_INTEGER");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_EPILOGUE=0</c>: the Slang int8 GEMM (Vulkan) stores the products of integer products and the elementwise group after
+    /// them (scale vector, output quantize / dequantize, bias, activation, residual) runs as its own launch (#1704).
+    /// </summary>
+    public static bool MmqEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_EPILOGUE");
+
+    /// <summary><c>SHARPLIGHT_MMQ_PAIRS=0</c>: the Slang int8 GEMM stores its accumulators one element at a time, not as 8-byte column pairs (#1704).</summary>
+    public static bool MmqStorePairs { get; } = IsNotZero("SHARPLIGHT_MMQ_PAIRS");
+
     /// <summary>Disables the tensor-core expert matmul.</summary>
     public static bool MoeNoCoop { get; } = IsSet("SHARPLIGHT_MOE_NO_COOP");
 

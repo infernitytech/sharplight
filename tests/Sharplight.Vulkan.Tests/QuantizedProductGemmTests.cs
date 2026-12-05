@@ -16,6 +16,7 @@ namespace Sharplight.Vulkan.Tests;
 /// GELU, residual). Every case matches the CPU oracle. #1702: the kernel making the codes (with a LayerNorm before them, in its row
 /// kernel) writes their q8_1 rows in the integer form for the int8 GEMM steps, so those launch no quantization of their own. #1715: an
 /// encoder attention's output codes come from <c>fe</c>'s epilogue (<c>O_Q8</c>), so no Div·Round·Clip launch runs at those steps.
+/// #1704: on Vulkan the Slang int8 GEMM sums such products in int32 over all of K and applies the group in its store too.
 /// </summary>
 public sealed class QuantizedProductGemmTests
 {
@@ -125,6 +126,11 @@ public sealed class QuantizedProductGemmTests
         if (Gpu.Device.Info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred))
         {
             Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? layerScale ? "Add,Mul,Add]" : "Add,Add]" : "Gelu]", StringComparison.Ordinal));
+        }
+        else if (Gpu.Device.Info.Features.Contains(DeviceFeatures.MatrixInt8) && t >= 33 && !layerScale)
+        {
+            // #1704: the Slang int8 GEMM's integer form applies the group (up to three tensors) in its store.
+            Assert.Contains(labels, l => l.Contains("mmq fused[", StringComparison.Ordinal) && l.Contains(residual ? "Add,Add]" : "Gelu]", StringComparison.Ordinal));
         }
     }
 

@@ -131,6 +131,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the RTX 4090); fp8 and longer K keep 64 rows only up to 64. The split probe in `EmitQuantizedGemm` still covers every (height, split):
   both heights' tile counts, so the pick, are constant within each 64-row interval. Benchmark the 4090 with `--runs 3000`: OnnxBench's
   default 30 runs of a ~1 ms model never leave idle clocks (P8) and read ~4x slow.
+- Int8 GEMM integer form (#1704, benchmarks/1704.md): `gemm_mmq` with `MQ_INTEGER` chains int32 MMAs over all of K for Q8_0 weights with
+  `WeightInfo.UnitBlockScales` (QuantizedProducts' derived codes; the fact is not stored in packages) times integer codes
+  (`GraphLowerer.MmqIntegerProduct`), on 64-column tiles (`MmqLayout(tileRows, integer)`), and applies the elementwise group after the product
+  in its store (`MmqEpilogueSource`, `MM_EPI` with `MM_EPI_SCALARS` push constants instead of literals; SPIR-V only, unsplit launches, up to
+  three tensors). All `gemm_mmq` launches store column pairs as 8-byte stores (`MQ_Y_PAIRS`) on NVIDIA's 2x4 accumulator layout: the scalar
+  stores were a third of the integer GEMM's time.
 - Int8 implicit-GEMM conv on Vulkan (#1723, docs/benchmarks/1723.md, `conv_int8.slang`): the CUDA int8 conv's planning (`GraphLowerer.ConvInt8.cs`,
   docs/notes/cuda.md "Int8 implicit-GEMM conv") on SPIR-V devices with `MatrixInt8`, `SubgroupOps` and 32-lane subgroups (`ConvInt8Vulkan`:
   the int8-input producers `TryLowerElementwiseInt8` join 4 lanes by shuffles), O a multiple of 4. Same tensors, macros, kernel parameters and
