@@ -190,10 +190,23 @@ internal sealed partial class GraphLowerer
     /// Emits the hand-written int8 MMA GEMM of a planned matmul for the batches of <paramref name="minRows"/> to <paramref name="rowsMax"/>
     /// rows, reading the q8_1 activations <paramref name="quantized"/> (see <see cref="EmitQuantizedGemm"/>).
     /// </summary>
-    private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax)
+    /// <remarks>
+    /// With <paramref name="epilogue"/> (<see cref="NativeMmqEpilogueSource"/>, never for a q / k / v group member) the store writes the
+    /// fused group's output instead of the product.
+    /// </remarks>
+    private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax, NativeMmqEpilogueCode? epilogue = null)
     {
-        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, "", dual: false, q8Only: null, y8From: long.MaxValue,
-            NativeMmqSplitOf(p.Node, p.N, p.K));
+        var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, epilogue?.Source ?? "", dual: false, q8Only: null,
+            y8From: long.MaxValue, NativeMmqSplitOf(p.Node, p.N, p.K));
+        if (epilogue is not null)
+        {
+            Emit($"{MatMulLabel(p)}{epilogue.Label} native mmq", [p.Node, .. epilogue.Group], variants,
+                [Pointer(quantized), Pointer(p.W), Pointer(epilogue.Output), Pointer(scratch), Pointer(arrivals), .. epilogue.Args.Select(a => Pointer(a)),
+                    TokenArg(p.X, p.RowsPerLead)],
+                [quantized, p.W, .. epilogue.Args], [epilogue.Output, scratch, arrivals]);
+            return;
+        }
+
         // A member of a q / k / v group leaves the batches the group's multi-output form serves to it (emitted after the last member).
         if (DiagnosticSwitches.NativeMmqMulti is not ("0" or "own") && p.RowsPerLead == 1 && DenseRowsOf(p.Y, p.N)
             && _multiGemmOf.TryGetValue(p.Node, out var group) && NativeMmqGroupWidths(p.Node) is not null)

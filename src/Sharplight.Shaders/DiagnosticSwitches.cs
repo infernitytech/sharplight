@@ -584,6 +584,12 @@ internal static class DiagnosticSwitches
     public static string? NativeMmqMulti { get; } = Read("SHARPLIGHT_NATIVE_MMQ_MULTI");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_EPILOGUE=0</c>: the dense int8 MMA GEMM stores its products and the elementwise group after it (scales of
+    /// static int8 products, output quantize / dequantize, bias, activation, residual) runs as its own launch (#1692).
+    /// </summary>
+    public static bool NativeMmqEpilogue { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_EPILOGUE");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0</c>: the int8 MMA GEMM's dual gate / up form stores only the f32 products, and the next matmul
     /// quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual store writes).
     /// </summary>
