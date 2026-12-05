@@ -55,8 +55,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   compile to branches and cost ~50 %, so keep the mask arithmetic, and time it single-core (`DOTNET_PROCESSOR_COUNT=1 taskset -c N`).
 
 - Dynamic int8 files (#1696, benchmarks/1696.md): DynamicQuantizeLinear is emitted as Reduce / Round(Div) / Clip (bit-equal to ORT's codes)
-  and MatMulInteger / ConvInteger as f32 GEMMs / convs of the zero-point-shifted integers (exact products, f32 sums; never the CPU's u8 × s8 VNNI tiles, so no
-  int16 saturation). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
+  and MatMulInteger / ConvInteger as f32 GEMMs / convs of the zero-point-shifted integers (exact products, f32 sums). The CPU lowering (#1714,
+  benchmarks/1714.md, `CpuCompiledSegment.DynamicInt8.cs`) runs `MatMul(Clip(Add(Round(Div(x, s)), z), 0, 255) - z', W)` with integer weights in [-128, 127]
+  as one `DynamicInt8MatMulOp`: codes u - 128 quantized while packing (`IntGemm.PackDynamic`, bit-equal to the graph's), the int8 tile, the
+  zero points as (128 - z') · Σw per column, then the file's scale Mul / bias Add / layer-scale Mul (per Slice of a merged q / k / v product too)
+  and the usual epilogue; only on tiles with exact int32 products (`IntGemm.ExactProducts`: VNNI, Arm64 `sdot`; not `pmaddubsw`, whose int16 pairs
+  saturate on -128 · -128, nor the x86 `sdot` emulation). Same values as the decomposed graph; `SHARPLIGHT_CPU_DYNAMIC_INT8=0` off. Whole-tensor
+  Reduce max / min run as one parallel `MinMaxOp`. GPUs still run the decomposed graph (Vulkan follow-up #1716). Files of models with activation outliers (DINOv2-L) are chaotic: one f32-rounding flip of a uint8 code moves later
   per-tensor scales, so one batch's worst-image cosine to fp32 varies by ±0.03 between runtimes, ORT's own optimization levels and 1e-4
   input noise. Compare engines with `bench/onnx/int8_spread.py` (distribution over perturbed inputs), not one draw.
 
