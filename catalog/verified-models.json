@@ -53199,6 +53199,154 @@
       ]
     },
     {
+      "id": "minivla-vq-libero90",
+      "name": "MiniVLA VQ LIBERO-90",
+      "kind": "robot-action",
+      "family": "OpenVLA",
+      "architecture": "openvla",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "MiniVLA (Stanford ILIAD)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/Stanford-ILIAD/openvla-mini"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-prismatic",
+          "label": "F32 Prismatic training checkpoint",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 6797490528,
+          "companions": [
+            "qwen25-tokenizer",
+            "vq-vae"
+          ],
+          "requires": [
+            "tokenizer",
+            "files"
+          ],
+          "repository": "Stanford-ILIAD/minivla-vq-libero90-prismatic",
+          "revision": "b08980cdc05dcaea09673e0d97e2c3bc6aef2494",
+          "include": [
+            "config.json",
+            "dataset_statistics.json",
+            "checkpoints/step-150000-epoch-67-loss=0.0934.pt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1543,
+              "gitOid": "7893f0ff7fe424a8dad24a72c12d2ea543253e11"
+            },
+            {
+              "path": "dataset_statistics.json",
+              "size": 2060,
+              "gitOid": "1053d52ab04afedea3327cddc1c3cfb84172b468"
+            },
+            {
+              "path": "checkpoints/step-150000-epoch-67-loss=0.0934.pt",
+              "size": 5554882540,
+              "sha256": "e99cfd157acca023e10b6b2d0305a2e4d480ff55a371646012404e9b32c3700b"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "qwen25-tokenizer",
+          "role": "tokenizer",
+          "additionalRoles": [],
+          "intoVariantFolder": true,
+          "besideVariantFolder": false,
+          "label": "Qwen2.5 tokenizer",
+          "repository": "Qwen/Qwen2.5-0.5B",
+          "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json",
+            "merges.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "tokenizer.json",
+              "size": 7031645,
+              "gitOid": "443909a61d429dff23010e5bddd28ff530edda00"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 7228,
+              "gitOid": "ba7e4c5637b9732dadcd66286ce48334e8b31e9e"
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833,
+              "gitOid": "4783fe10ac3adce15ac8f358ef5462739852c569"
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671839,
+              "gitOid": "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0"
+            }
+          ]
+        },
+        {
+          "id": "vq-vae",
+          "role": "files",
+          "additionalRoles": [],
+          "intoVariantFolder": true,
+          "besideVariantFolder": false,
+          "label": "MiniVLA VQ-VAE action decoder",
+          "repository": "Stanford-ILIAD/pretrain_vq",
+          "revision": "30ef2227f97dde1abb6d522ea80af85384235008",
+          "include": [
+            "pretrain_vq\u002Bmx-libero_90\u002Bfach-7\u002Bng-7\u002Bnemb-128\u002Bnlatent-512/config.json",
+            "pretrain_vq\u002Bmx-libero_90\u002Bfach-7\u002Bng-7\u002Bnemb-128\u002Bnlatent-512/checkpoints/model.pt"
+          ],
+          "primary": "pretrain_vq\u002Bmx-libero_90\u002Bfach-7\u002Bng-7\u002Bnemb-128\u002Bnlatent-512",
+          "files": [
+            {
+              "path": "pretrain_vq\u002Bmx-libero_90\u002Bfach-7\u002Bng-7\u002Bnemb-128\u002Bnlatent-512/config.json",
+              "size": 242,
+              "gitOid": "85bc122deb233247cf32837286beae6f41943481"
+            },
+            {
+              "path": "pretrain_vq\u002Bmx-libero_90\u002Bfach-7\u002Bng-7\u002Bnemb-128\u002Bnlatent-512/checkpoints/model.pt",
+              "size": 5845586,
+              "sha256": "1d29de1f38ccbdb82b8b662daa3529c6ef2b0984a3c60e4ddf47b22b0b984500"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "openvla-mini\u0027s load_vla \u002B OpenVLA.predict_action on the Prismatic training checkpoint (greedy), float32 on the CPU and bfloat16 on CUDA",
+        "summary": "the 7 VQ action tokens identical to the float32 reference (and its bfloat16 CUDA run) on the CPU, Vulkan and CUDA, the decoded 8 x 7 action chunk within 1.2e-7; projector rows within 5.4e-6 rel RMS",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "a 224 px third-person image \u002B instruction \u2192 an 8-step chunk of 7-D end-effector delta actions, Qwen2.5-0.5B with DINOv2 \u002B SigLIP (1B parameters), 7 residual-VQ codes decoded by openvla-mini\u0027s VQ-VAE (Stanford-ILIAD/pretrain_vq, libero_90), q01 / q99 statistics of LIBERO-90 (dataset libero_90); a Prismatic training checkpoint, the tokenizer comes from Qwen/Qwen2.5-0.5B",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "Stanford-ILIAD/minivla-vq-libero90-prismatic \u002B Stanford-ILIAD/pretrain_vq",
+            "formats": "Prismatic .pt; .slm"
+          }
+        }
+      ]
+    },
+    {
       "id": "pi0-libero",
       "name": "pi0 LIBERO (LeRobot)",
       "kind": "robot-action",

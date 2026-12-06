@@ -93,6 +93,14 @@ pi0 policies load PaliGemma's tokenizer from `google/paligemma-3b-pt-224` at run
 `tokenizer_config.json` and `special_tokens_map.json` of that repository as a companion. It is no auxiliary source, so the companion must
 be `intoVariantFolder` (or `besideVariantFolder`), and its variants list `"requires": ["tokenizer"]` (hosts before #1907 reject the role).
 
+The catalog-only role `files` (#1930, `CatalogCompanion.FilesRole`) is for any other files the importer reads from the variant's folder
+that a checkpoint's repository does not hold: MiniVLA's VQ runs decode their action codes with openvla-mini's VQ-VAE, published apart from
+the runs in `Stanford-ILIAD/pretrain_vq`, so `minivla-vq-libero90` takes `pretrain_vq+mx-libero_90+…/config.json` and
+`…/checkpoints/model.pt` of that repository as a second companion. Its files keep their repository-relative paths, so with
+`intoVariantFolder` they land in `<run>/pretrain_vq+…/`, where `PrismaticVlaHfMapping` looks. Like `tokenizer` it is no auxiliary source
+(the companion needs `intoVariantFolder` or `besideVariantFolder`), and its variants list `"requires": ["files"]` (hosts before #1930 reject
+the role). Use it only for files no auxiliary role describes.
+
 ### Split files
 
 Some releases publish one large file as consecutive byte ranges (arcinstitute/evo2_40b: `evo2_40b.pt.part0` + `.part1`, 41 GB each).
@@ -105,7 +113,7 @@ variant lists `"requires": ["join"]` (also when only a companion joins), so host
 
 ### Host features
 
-A variant's `requires` (#1902) names catalog features a host must implement to install it (`CatalogHostFeatures`: `join` so far).
+A variant's `requires` (#1902) names catalog features a host must implement to install it (`CatalogHostFeatures`: `join`, `tokenizer` (#1907), `files` (#1930)).
 Hosts that know `requires` but not one of its features keep the variant listed and refuse to install it: Studio shows it as *Needs a
 newer version of Studio* (an entry whose variants all need one carries an *Update Studio* badge), `ModelPuller` throws, and
 `CatalogInstallPlan.MissingFeatures` names the features. Unknown feature names are therefore not a validation error — a catalog naming a
