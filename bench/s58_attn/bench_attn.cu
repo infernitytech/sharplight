@@ -5,6 +5,8 @@
 // PAST=<n> in the environment overrides NPAST at run time (one build for a sweep of depths).
 // Tail split of the hand-written kernel: add -DFN_TAIL=1 -DFN_SLOTS=<SM count> (one block per SM at head size 128).
 // f16-accumulated P · V (#1548): -DFN_PV16=<16-key steps per chunk>.
+// f8e4m3 caches (#1962): -DFN_KVF8=2 -DFN_F8REG=1 -DFN_STAGES=3 (the lowering's form; random E4M3 codes below 4 in magnitude, the
+// reference reads their exact values).
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -82,6 +84,14 @@ __global__ void reference(const float* q, const __half* kc, const __half* vc, co
     for (int d = 0; d < DV; d++) o[((size_t)t * HQ + h) * DV + d] = acc[d] / l;
 }
 
+// E4M3 code -> value (bias 7, no infinities; the generator avoids the NaN codes).
+[[maybe_unused]] static float e4m3(unsigned char b)
+{
+    int e = (b >> 3) & 15, m = b & 7;
+    float v = e == 0 ? m / 8.0f * ldexpf(1.0f, -6) : (1.0f + m / 8.0f) * ldexpf(1.0f, e - 7);
+    return (b & 0x80) ? -v : v;
+}
+
 int main()
 {
     const unsigned T = TQ, nPast = getenv("PAST") ? (unsigned)atoi(getenv("PAST")) : NPAST, ctx = nPast + T;
@@ -93,6 +103,13 @@ int main()
     for (auto& x : hk) x = __float2half(rnd() * 3.0f);
     for (auto& x : hv) x = __float2half(rnd());
     for (auto& x : hs) x = rnd() * 4.0f;
+#if FN_KVF8 == 2
+    // Codes with exponent fields 0..8 (|v| < 4); the f16 copies hold their exact values for the reference.
+    std::vector<unsigned char> bk(hk.size()), bv(hv.size());
+    auto code = [] { return (unsigned char)((rand() & 0x80) | ((rand() % 9) << 3) | (rand() & 7)); };
+    for (size_t i = 0; i < bk.size(); i++) { bk[i] = code(); hk[i] = __float2half(e4m3(bk[i])); }
+    for (size_t i = 0; i < bv.size(); i++) { bv[i] = code(); hv[i] = __float2half(e4m3(bv[i])); }
+#endif
     float *q, *o, *oref, *sinks;
     __half *kc, *vc;
     unsigned* rt;
@@ -104,6 +121,16 @@ int main()
     CK(cudaMalloc(&vc, hv.size() * 2));
     CK(cudaMalloc(&rt, 16));
     CK(cudaMemcpy(q, hq.data(), hq.size() * 4, cudaMemcpyHostToDevice));
+#if FN_Q16
+    // FN_Q16: the kernel reads Q · SCALE as f16 words (rope_qkv's Q_F16); the reference keeps the f32 rows.
+    float* q16;
+    {
+        std::vector<__half> h16(hq.size());
+        for (size_t i = 0; i < hq.size(); i++) h16[i] = __float2half(hq[i] * SCALE);
+        CK(cudaMalloc(&q16, h16.size() * 2));
+        CK(cudaMemcpy(q16, h16.data(), h16.size() * 2, cudaMemcpyHostToDevice));
+    }
+#endif
     CK(cudaMemcpy(sinks, hs.data(), HQ * 4, cudaMemcpyHostToDevice));
     CK(cudaMemcpy(kc, hk.data(), hk.size() * 2, cudaMemcpyHostToDevice));
     CK(cudaMemcpy(vc, hv.data(), hv.size() * 2, cudaMemcpyHostToDevice));
@@ -111,9 +138,32 @@ int main()
     CK(cudaMemset(o, 0, (size_t)T * HQ * DV * 4));
 
     FnParams p{};
-    p.q = q; p.kc = (const unsigned short*)kc; p.vc = (const unsigned short*)vc; p.o = o; p.part = o; p.sinks = sinks; p.rt = rt;
+#if FN_KVF8 == 2
+    unsigned char *kc8, *vc8;
+    CK(cudaMalloc(&kc8, bk.size()));
+    CK(cudaMalloc(&vc8, bv.size()));
+    CK(cudaMemcpy(kc8, bk.data(), bk.size(), cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(vc8, bv.data(), bv.size(), cudaMemcpyHostToDevice));
+    p.q = q; p.kc = (const unsigned short*)kc8; p.vc = (const unsigned short*)vc8;
+#else
+    p.q = q; p.kc = (const unsigned short*)kc; p.vc = (const unsigned short*)vc;
+#endif
+    p.o = o; p.part = o; p.sinks = sinks; p.rt = rt;
     p.arrivals = (fn_u32*)o; p.T = T; p.row0 = 0;
+#if FN_Q16
+    p.q = q16;
+#endif
+#if FN_F4OUT
+    // FN_F4OUT (timing only, NOREF=1): the FP4 rows into o's bytes, their group scales into ys.
+    CK(cudaMalloc(&p.ys, (size_t)T * HQ * DV / 16 * 4));
+#endif
+#if FN_F8REG
+    int shared = FN_TILE0 + 2 * FN_VT * 2 + (FN_DS == 2 ? FN_XCH * 4 : 0);
+#elif FN_RAW
+    int shared = FN_TILE0 + FN_STAGE * 2 + (FN_DS == 2 ? FN_XCH * 4 : 0);
+#else
     int shared = FN_STAGES * FN_STAGE * 2 + (FN_DS == 2 ? FN_XCH * 4 : 0);
+#endif
     CK(cudaFuncSetAttribute(attn_prefill_native, cudaFuncAttributeMaxDynamicSharedMemorySize, shared));
     dim3 grid(HQ, (T + FN_BR - 1) / FN_BR, 1);
 #if MS

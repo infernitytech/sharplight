@@ -28,7 +28,9 @@
 // per-tensor scale of the checkpoints that declare one): a row is D bytes, so lane c's values are the contiguous bytes [c D / 4, + D / 4)
 // (two 16-byte loads at D = 128, one at 64), and its chunk q is dimensions c D / 4 + 8 q .. + 8 (ND_DIM; the head dimensions are permuted
 // between Q and K, and the outputs stored, by that map instead of the f16 one). The codes convert to the f16 words directly
-// (cvt.rn.f16x2.e4m3x2, exact). 128 instead of 144 bytes per 128-value row: RTX PRO 6000, Qwen3-8B-NVFP4, 64 rows x 1,792 keys 203 → 175 µs
+// (cvt.rn.f16x2.e4m3x2, exact). With a static per-tensor scale (#1975: the codes are of the values divided by p.kvks / p.kvvs) the key
+// scale is folded into Q · SCALE and the value scale into the warps' outputs, so the loop is that of unit scales. 128 instead of 144
+// bytes per 128-value row: RTX PRO 6000, Qwen3-8B-NVFP4, 64 rows x 1,792 keys 203 → 175 µs
 // per layer.
 //
 // Macros: HQ, HKV, D (= DV, 64 or 128), VRS, QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP, HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED,
@@ -130,6 +132,10 @@ struct NdParams
     nd_u32 row0;
 #ifdef DEC_MIX_PARTS
     nd_u32 U;   // DEC_MIX_PARTS (the decode half of a mixed step): runs of the step, the basis of its split count
+#endif
+#if ND_KVF8 == 2
+    float kvks;   // f8e4m3 (#1975): the key cache's static per-tensor scale (codes of k / kvks), folded into Q · SCALE
+    float kvvs;   // the value cache's, folded into the warps' outputs before the merge
 #endif
 };
 
@@ -389,6 +395,12 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
     const nd_u32 split = blockIdx.z;
 
     // Query fragments (rows: the block's heads; K step kk: the dimensions of words 2kk and 2kk + 1 of lane c's chunks), Q · SCALE in f16.
+    // f8e4m3 keys hold k / k_scale (#1975): Q · SCALE · k_scale, so the scores are those of k and the inner loop stays scale-free.
+#if ND_KVF8 == 2
+    const float qScale = ND_SCALE * p.kvks;
+#else
+    const float qScale = ND_SCALE;
+#endif
     nd_u32 qa[ND_KS][2];
     {
         const bool live = g < HPW;
@@ -402,7 +414,7 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
                 nd_u32 idx = 2 * kk + w;
                 nd_u32 dim = ND_DIM(idx / 4, c4, idx % 4);
                 float2 v = live ? *(const float2*)(qr + dim) : make_float2(0.0f, 0.0f);
-                qa[kk][w] = nd_pack(v.x * ND_SCALE, v.y * ND_SCALE);
+                qa[kk][w] = nd_pack(v.x * qScale, v.y * qScale);
             }
         }
     }
@@ -716,7 +728,12 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
         for (int f = 0; f < ND_NW; f++)
         {
             nd_u32 dim = ND_DIM(f / 4, c4, f % 4);
+#if ND_KVF8 == 2
+            // f8e4m3 values hold v / v_scale (#1975): the products times v_scale (P · V is linear in V; m and l are unchanged).
+            *(float2*)(od + dim) = make_float2(o[f][0] * p.kvvs, o[f][1] * p.kvvs);
+#else
             *(float2*)(od + dim) = make_float2(o[f][0], o[f][1]);
+#endif
         }
     }
     __syncthreads();

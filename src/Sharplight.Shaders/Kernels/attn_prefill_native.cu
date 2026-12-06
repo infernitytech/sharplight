@@ -37,8 +37,9 @@
 // and a second barrier publishes it before the products. The next iteration's first barrier keeps the conversion from overwriting a
 // tile a warp still reads.
 //
-// FN_KVF8 == 2 (#1956): f8e4m3 caches (one E4M3 code per value, no scale; vLLM's FP8 KV cache): the f8e4m3_b32 forms with 32-byte
-// blocks and a unit scale (FN_QSB = 0).
+// FN_KVF8 == 2 (#1956): f8e4m3 caches (one E4M3 code per value, no stored scale; vLLM's FP8 KV cache): the f8e4m3_b32 forms with 32-byte
+// blocks and a unit scale (FN_QSB = 0). The caches' static per-tensor scales (#1975, p.kvks / p.kvvs: the codes are of the values divided
+// by them) are folded into Q · SCALE (with FN_Q16 rope_qkv's stored queries carry it) and into O after the key loop.
 //
 // FN_F8REG (#1076; FN_KVF8, FN_STAGES >= 3): no second barrier. Each warp builds its key fragments of S = Q · Kᵀ in registers from the
 // raw stage (four E4M3 codes per 32-bit load as two f16x2, the exact code values; the query fragments take the codes' order within each
@@ -48,6 +49,7 @@
 // warps multiply tile j0, the block converts the values of tile j0 + FN_BC (whose raw rows completed before the iteration's barrier), and
 // the next iteration's barrier publishes them. A stage's raw key rows are FN_KRS bytes apart (16 bytes of padding at head sizes 256 and
 // 512, where rows of 288 / 576 bytes would put the 8 keys of a fragment on 2 / 4 banks, and for f8e4m3 rows of D bytes, a multiple of 128).
+// FN_F8V (#1962; f8e4m3 rows, 128 key dimensions per warp): each lane reads its key codes as two 16-byte loads per key row, see its definition.
 //
 // Macros: HQ, HKV, D, DV (multiples of 64 up to 256), VRS (value row stride), QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP,
 // HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED, PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, FN_WARPS (4 or 8), FN_MR (16-row fragments per
@@ -263,6 +265,10 @@ struct FnParams
 #endif
     fn_u32 T;
     fn_u32 row0;
+#if FN_KVF8 == 2
+    float kvks;   // f8e4m3 (#1975): the key cache's static per-tensor scale (codes of k / kvks), folded into Q · SCALE (FN_Q16: rope_qkv did)
+    float kvvs;   // the value cache's, applied to O after the key loop
+#endif
 };
 
 // Predicated global stores (live: store, else nothing; #1274, #1636): the epilogue writes through these instead of branching on each
@@ -605,6 +611,13 @@ __device__ __forceinline__ fn_u32 fn_e4m3x2(fn_u32 x)
     const fn_u32 y = __byte_perm(x, 0u, I == 0 ? 0x1404u : 0x3424u);
     return (y & 0x80008000u) | ((y >> 1) & 0x3F803F80u);
 }
+#endif
+// FN_F8V (#1962; f8e4m3 caches with FN_F8CVT, 128 key dimensions per warp): lane c4 takes the contiguous key dimensions 32 c4 .. 32 c4 + 31
+// for all 8 K steps of S = Q · Kᵀ (dimensions 32 c4 + 4 kc .. + 3 in step kc; the query fragments take the same order), so a key row's
+// codes come in two 16-byte loads per lane instead of eight 32-bit ones (rows FN_KRS = 144 bytes apart: the 8 lanes of a load phase
+// hit disjoint banks). -DFN_F8V=0 keeps the per-step order.
+#ifndef FN_F8V
+#define FN_F8V (FN_KVF8 == 2 && FN_F8CVT && D / FN_DS == 128)
 #endif
 #endif
 
@@ -1042,7 +1055,13 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     fn_u32 vbuf = 0;
 #endif
 
-    // This warp's rows: tw0 + 16 mr + g (a) and + 8 (b); Q · SCALE as A fragments.
+    // This warp's rows: tw0 + 16 mr + g (a) and + 8 (b); Q · SCALE as A fragments (f8e4m3 keys hold k / k_scale, #1975: Q · SCALE · k_scale,
+    // so the scores are those of k).
+#if FN_KVF8 == 2 && !FN_Q16
+    const float qScale = FN_SCALE * p.kvks;
+#elif !FN_Q16
+    const float qScale = FN_SCALE;
+#endif
     const fn_u32 tw0 = t0 + (FN_HG ? 0 : rowGroup * FN_WR);
     fn_u32 qa[FN_MR][FN_ND][4];
 #pragma unroll
@@ -1064,7 +1083,11 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #if FN_F8REG
             // FN_F8REG reads four key codes per lane (values 4 c4 .. 4 c4 + 3 of the K step): the step's k index 2 c4 + e is value
             // 4 c4 + e, k index 2 c4 + 8 + e value 4 c4 + 2 + e, for queries and keys alike (the block scale is common to all 32).
+#if FN_F8V
+            fn_u32 d = part * (D / FN_DS) + 32 * c4 + 4 * kc;   // FN_F8V: the lane's contiguous key dimensions
+#else
             fn_u32 d = part * (D / FN_DS) + kc * 16 + 4 * c4;
+#endif
             const fn_u32 hi = 2;
 #else
             fn_u32 d = part * (D / FN_DS) + kc * 16 + 2 * c4;
@@ -1079,10 +1102,10 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #else
             float2 a0 = *(const float2*)(qra + d), a1 = *(const float2*)(qrb + d);
             float2 a2 = *(const float2*)(qra + d + hi), a3 = *(const float2*)(qrb + d + hi);
-            qa[mr][kc][0] = fn_pack(a0.x * FN_SCALE, a0.y * FN_SCALE);
-            qa[mr][kc][1] = fn_pack(a1.x * FN_SCALE, a1.y * FN_SCALE);
-            qa[mr][kc][2] = fn_pack(a2.x * FN_SCALE, a2.y * FN_SCALE);
-            qa[mr][kc][3] = fn_pack(a3.x * FN_SCALE, a3.y * FN_SCALE);
+            qa[mr][kc][0] = fn_pack(a0.x * qScale, a0.y * qScale);
+            qa[mr][kc][1] = fn_pack(a1.x * qScale, a1.y * qScale);
+            qa[mr][kc][2] = fn_pack(a2.x * qScale, a2.y * qScale);
+            qa[mr][kc][3] = fn_pack(a3.x * qScale, a3.y * qScale);
 #endif
         }
     }
@@ -1216,6 +1239,25 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #pragma unroll
             for (fn_u32 nb = 0; nb < FN_NB; nb++)
             {
+#if FN_F8V
+                {
+                    // FN_F8V: the lane's 32 codes of key nb * 8 + g in two 16-byte loads; word kc holds step kc's four.
+                    const uint4* kv = (const uint4*)(kraw + (nb * 8 + g) * FN_KRS + part * (D / FN_DS) + 32 * c4);
+                    const uint4 w0 = kv[0], w1 = kv[1];
+                    const fn_u32 x[8] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w};
+#pragma unroll
+                    for (fn_u32 kc = 0; kc < 8; kc++)
+                    {
+                        const fn_u32 b0 = fn_e4m3x2<0>(x[kc]), b1 = fn_e4m3x2<1>(x[kc]);
+#pragma unroll
+                        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                        {
+                            fn_mma(s[mr][nb], qa[mr][kc], b0, b1);
+                        }
+                    }
+                    continue;
+                }
+#endif
                 const unsigned char* krow = kraw + (nb * 8 + g) * FN_KRS + FN_QSB + 4 * c4;
                 const unsigned char* srow = kraw + (nb * 8 + 2 * c4) * FN_KRS;
 #pragma unroll
@@ -1507,6 +1549,22 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #endif
     }
     asm volatile("cp.async.wait_group 0;\n" ::);
+#if FN_KVF8 == 2
+    // f8e4m3 values hold v / v_scale (#1975): O times v_scale before any epilogue or partial (m and l are unchanged).
+#pragma unroll
+    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+    {
+#pragma unroll
+        for (fn_u32 i = 0; i < FN_NO; i++)
+        {
+#pragma unroll
+            for (fn_u32 e = 0; e < 4; e++)
+            {
+                o[mr][i][e] *= p.kvvs;
+            }
+        }
+    }
+#endif
 
 #if FN_TAIL
     if (pieces > 1)

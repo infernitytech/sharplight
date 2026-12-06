@@ -453,7 +453,8 @@ public sealed class FusionTests
     /// output of the merged graph is bit for bit that of the same graph with the key rope's rows also read elsewhere, which keeps the
     /// rope, <c>cache_write_q</c> for keys and values and the query rope as separate launches (so both caches hold the same bytes), and
     /// matches the CPU reference. Partial and GPT-J ropes, with and without the q / k norms, chunks of 1-70 rows; f8e4m3 caches (#1956,
-    /// <c>CACHE_F8 = 2</c>: the values' codes without a scale) the same way.
+    /// <c>CACHE_F8 = 2</c>: the values' codes without a scale) the same way, also with static per-tensor scales (#1975, <c>f8e4m3*</c>: the
+    /// codes of k / k_scale and v / v_scale, the query rows of the prompt's f16 form carrying k_scale).
     /// </summary>
     [Theory]
     [InlineData(128, 128, "neox", true, "f8e4m3_b32")]
@@ -463,9 +464,12 @@ public sealed class FusionTests
     [InlineData(64, 32, "gptj", true, "f8e4m3_b32")]
     [InlineData(128, 128, "neox", true, "f8e4m3")]
     [InlineData(64, 32, "gptj", false, "f8e4m3")]
+    [InlineData(128, 128, "neox", true, "f8e4m3*")]   // static per-tensor scales (#1975): k_scale 0.0371, v_scale 2.75
+    [InlineData(64, 32, "gptj", false, "f8e4m3*")]
     public void Fp8CacheFromRopeQkvMatchesCacheWriteQ(int D, int rot, string style, bool norm, string cacheType)
     {
-        var fp8 = DataType.Get(cacheType);
+        bool scaled = cacheType.EndsWith('*');
+        var fp8 = DataType.Get(cacheType.TrimEnd('*'));
         Gpu.RequireCuda();
         int Hq = 8;
         int Hkv = 2;
@@ -483,6 +487,12 @@ public sealed class FusionTests
             var k = tg.B.Emit1("Rope", [norm ? tg.B.RmsNorm(ki, tg.RandW("kn", DataType.F32, 1f, D), 1e-6f) : ki, pos], rope);
             var kc = tg.State("kc", fp8, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
             var vc = tg.State("vc", fp8, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+            if (scaled)
+            {
+                kc.State!.KvScale = 0.0371f;
+                vc.State!.KvScale = 2.75f;
+            }
+
             tg.B.CacheWrite(kc, k);
             tg.B.CacheWrite(vc, vi);
             tg.B.Output("o", tg.B.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(D)));

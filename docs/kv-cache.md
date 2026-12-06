@@ -80,11 +80,16 @@ Checkpoints that declare an FP8 KV cache (#1023, benchmarks.md §334): NVIDIA Mo
 of `num_bits` 8 / `type` float. The Hugging Face importer records the declaration as `general.kv_cache_quantization` (`fp8`; other
 declarations, e.g. ModelOpt `NVFP4` or an int8 scheme, keep their own token and are only logged), and `ArchitectureCatalog` builds such
 a checkpoint's caches as `f8e4m3` when its static `k_scale` / `v_scale` tensors are all 1 or absent (`general.kv_cache_unit_scales`, #1956:
-then vLLM's FP8 cache holds the values' own E4M3 codes, and so does `f8e4m3`), else as `f8e4m3_b32`, when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
-unset, no `--kv-type`, Studio's *Auto (model's default)* KV cache choice, the default of its settings since #1056), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. Static
-scales other than 1 are not applied (`f8e4m3` has no scale; such checkpoints get `f8e4m3_b32`, whose blocks carry their own dynamic
-scale per 32 values, so no calibration is needed). On nvidia/Qwen3-8B-FP4 the two FP8 caches are equally close to f16 (KL 0.077 /
-0.078, benchmarks/1956.md) and `f8e4m3` takes 15-17 % less decode attention time. A package converted from such a checkpoint stores FP8 caches (its build
+then vLLM's FP8 cache holds the values' own E4M3 codes, and so does `f8e4m3`) or one value each (#1975: the importer records them per layer
+as `general.kv_cache_k_scales` / `general.kv_cache_v_scales`, and the caches hold E4M3 codes of x / scale, as vLLM's), else (per-head
+scales, or a package converted before #1975 that did not record them) as `f8e4m3_b32`, when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
+unset, no `--kv-type`, Studio's *Auto (model's default)* KV cache choice, the default of its settings since #1056), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. Every load
+sets the recorded scales on the `f8e4m3` caches named `layers.{i}.k_cache` / `v_cache` (`StateDefinition.KvScale`, `KvCacheScales.Apply`,
+packages included: the scales come from the stored metadata, not the stored graphs); other caches (drafters, MTP layers) and other cache
+types keep 1, and `f8e4m3_b32` ignores them (its blocks carry their own dynamic scale per 32 values). On nvidia/Qwen3-8B-FP4 the two FP8
+caches are equally close to f16 (KL 0.077 / 0.078, benchmarks/1956.md) and `f8e4m3` takes 15-17 % less decode attention time; on Gemma 4
+E4B NVFP4 (calibrated k_scale ≈ 0.002, v_scale ≈ 0.02) the scaled `f8e4m3` is slightly behind `f8e4m3_b32` (prompt KL 0.0095 vs 0.0089,
+benchmarks/1975.md). A package converted from such a checkpoint stores FP8 caches (its build
 record says so), and keeps them under `PackageGraphs.Auto` unless another type is requested.
 
 Kernels:
@@ -113,6 +118,12 @@ Kernels:
   Q and K by `ND_DIM`) and converts the codes with `cvt.rn.f16x2.e4m3x2` alone; `attn_prefill_native.cu` (`FN_KVF8 = 2`) runs the
   f8e4m3_b32 forms with 32-byte blocks and a unit scale, its raw key rows padded by 16 bytes in the stages (`FN_KRS`: rows of 128 bytes
   would put a fragment's keys on the same banks).
+  Static scales (#1975, `StateDefinition.KvScale`, 1 for unit scales): writes store the codes of x · (1 / scale) (`cache_write_q`'s
+  `inv`, `rope_qkv`'s `kinv` / `vinv`, CPU `CacheWriteOp`); the generated attention kernels take the key and value scales as the last two
+  `Params` (`kvks` / `kvvs`, bound to `g_kv_ks` / `g_kv_vs` at each entry point) and use them as the blocks' d (`kv_pt`); the native CUDA
+  kernels fold the key scale into Q · SCALE (`rope_qkv`'s f16 queries carry it, `qks`) and the value scale into O after the key loop, so
+  their inner loops are those of unit scales; CPU `AttentionOp` multiplies the dot products and the value weights. Runtime arguments, not
+  macros, so per-layer scales compile no extra kernels.
 - Not done: int8 dot products for K (the f16 tile path is used), separate K and V types, the fallback when a backend
   lacks the quantised kernels (both backends have them; an unsupported shape falls back to F16 at definition time).
 

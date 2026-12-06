@@ -314,6 +314,7 @@ public static class SegmentCodec
         MetadataCodec.WriteShape(w, s.Shape);
         w.Write((int)s.Kind);
         w.Write(s.Compression);
+        w.Write(s.KvScale);
         MetadataCodec.WriteString(w, s.Group);
     }
 
@@ -324,6 +325,7 @@ public static class SegmentCodec
         Shape = MetadataCodec.ReadShape(r),
         Kind = (StateKind)r.ReadInt32(),
         Compression = r.ReadInt32(),
+        KvScale = r.ReadSingle(),
         Group = MetadataCodec.ReadString(r),
     };
 

@@ -423,7 +423,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   f32-accumulate MMA peak (258 of 514 TFLOPS f16-accumulate on the RTX 5090), −12-16 %, mean error at the level of an f16 output rounding.
   Q · Kᵀ stays f32-accumulated (scores feed exp). Compare with FlashInfer by `bench/results/s1548/harness/fi_attn.py` and vLLM's own
   per-kernel step profile (`bench/s54_vllm_decode_profile.py --prefill N`), not by inferring from step totals: at 8,192 rows our kernel
-  was already faster than FlashInfer's FP8-KV paged prefill (2.83 vs 3.08 ms per layer in the step).
+  was already faster than FlashInfer's FP8-KV paged prefill (2.83 vs 3.08 ms per layer in the step). Not by BatchBench's `--profile` sums (sharplight-server since #1947)
+  either (#1962, docs/benchmarks/1962.md): profiling stretches an 8,192-row step 250 → 277 ms and its attention launches to a mean 20 %
+  above their minimum, so §1944.3's "16 % behind FlashInfer" was the profile. The FP8-KV form kernel against kernel:
+  `bench/results/s1962/harness/run.sh` (bench_attn.cu with `FN_KVF8 = 2`, `FN_Q16`, `FN_F4OUT` against FlashInfer's paged prefill as vLLM
+  runs it): 6 % ahead at 8,192 x 8,192, 10-17 % at 2,048-row passes over 2K-30K keys. `FN_F8V` (#1962; f8e4m3 rows, 128 key dimensions
+  per warp): lane c4 takes the contiguous key dimensions 32 c4 .. + 31 for all K steps (the query fragments the same order), two
+  16-byte shared loads per key row instead of eight 32-bit ones, −1-1.5 %.
 
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale

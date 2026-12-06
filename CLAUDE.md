@@ -71,6 +71,10 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   (`dotnet build bench/<Tool> -c Release`) or they run stale engine DLLs. The batching engine's tools and tests (BatchBench, SpecBench,
   the serving loadgen and matrix, the engine / scheduler / prefix-cache / speculation suites) moved to the sharplight-server repository
   with the engine (#1947); this repository's engine tests cover the sequential engine (`SequentialEngineTests`, `CreateEngineTests`).
+  `bench/PplBench` (perplexity, KL dumps, `--compare`) and `bench/SplitHeadBench` are back here (#1972): they score every prompt row through the
+  open single-sequence decoder (`LlmModel.CreateBatchDecoder(..., maxLogitsRows: N)`, a session compiled with `R` up to N). Until #1972 PplBench
+  ran Sharplight Server's multi-sequence decoder (contiguous cache), so compare its PPLs across that change with care. Server bench tools build
+  against public engine API only (no Core InternalsVisibleTo for them).
   A bench tool that calls `SharplightDefaults.CreateServiceProvider` (returns `ServiceProvider`) references
   `Microsoft.Extensions.DependencyInjection` itself (#1255).
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).

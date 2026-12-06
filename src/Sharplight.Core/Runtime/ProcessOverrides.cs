@@ -22,6 +22,12 @@ internal static class ProcessOverrides
     /// <summary><c>SHARPLIGHT_BATCH_INVARIANT=0|1</c>: whether multi-sequence steps compute every sequence as a step of it alone would (#1453).</summary>
     public static bool? BatchInvariant => FeatureToggles.ReadBool("SHARPLIGHT_BATCH_INVARIANT");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c>: the longest a spoken answer's voice holds the generation for its first audio (#1424; 0 = never), over
+    /// <c>ChatSpokenAnswer.FirstAudioHold</c> / <c>ModelServiceOptions.SpokenFirstAudioHold</c>. Negative values count as 0.
+    /// </summary>
+    public static TimeSpan? SpokenFirstAudioHold => FeatureToggles.ReadInt("SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS") is { } ms ? TimeSpan.FromMilliseconds(Math.Max(0, ms)) : null;
+
     /// <summary><c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>: bytes kept free per extra device segment.</summary>
     public static long? SegmentReserveBytes => Mebibytes("SHARPLIGHT_SEGMENT_RESERVE_MIB");
 

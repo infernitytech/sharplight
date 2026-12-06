@@ -1,0 +1,18 @@
+sustained: 2.266 ms per launch over 30 launches
+HQ 32 HKV 8 D 128 T 8192 nPast 0 window 0 warps 8 mr 1 stages 3 tail 0 pv16 0: max err 0 mean 0 | 2.244 ms 245.1 TFLOPS
+sustained: 0.167 ms per launch over 30 launches
+HQ 32 HKV 8 D 128 T 2048 nPast 0 window 0 warps 8 mr 1 stages 3 tail 0 pv16 0: max err 0 mean 0 | 0.174 ms 197.4 TFLOPS
+sustained: 0.480 ms per launch over 30 launches
+HQ 32 HKV 8 D 128 T 2048 nPast 2048 window 0 warps 8 mr 1 stages 3 tail 0 pv16 0: max err 0 mean 0 | 0.458 ms 224.9 TFLOPS
+sustained: 1.308 ms per launch over 30 launches
+HQ 32 HKV 8 D 128 T 2048 nPast 8192 window 0 warps 8 mr 1 stages 3 tail 0 pv16 0: max err 0 mean 0 | 1.319 ms 234.5 TFLOPS
+sustained: 2.477 ms per launch over 30 launches
+HQ 32 HKV 8 D 128 T 2048 nPast 16384 window 0 warps 8 mr 1 stages 3 tail 0 pv16 0: max err 0 mean 0 | 2.448 ms 238.6 TFLOPS
+sustained: 4.779 ms per launch over 30 launches
+HQ 32 HKV 8 D 128 T 2048 nPast 30720 window 0 warps 8 mr 1 stages 3 tail 0 pv16 0: max err 0 mean 0 | 4.440 ms 239.9 TFLOPS
+flashinfer paged bf16/e4m3 T 8192 past 0: min 2.398 ms (229.3 TFLOPS), sustained 2.415 ms
+flashinfer paged bf16/e4m3 T 2048 past 0: min 0.213 ms (161.4 TFLOPS), sustained 0.200 ms
+flashinfer paged bf16/e4m3 T 2048 past 2048: min 0.557 ms (185.1 TFLOPS), sustained 0.545 ms
+flashinfer paged bf16/e4m3 T 2048 past 8192: min 1.573 ms (196.6 TFLOPS), sustained 1.581 ms
+flashinfer paged bf16/e4m3 T 2048 past 16384: min 2.918 ms (200.2 TFLOPS), sustained 2.898 ms
+flashinfer paged bf16/e4m3 T 2048 past 30720: min 5.273 ms (202.0 TFLOPS), sustained 5.297 ms
