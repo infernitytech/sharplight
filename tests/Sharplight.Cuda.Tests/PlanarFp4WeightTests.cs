@@ -1,5 +1,7 @@
+using Sharplight.Runtime;
 using Sharplight.Shaders.Lowering;
 using Sharplight.Tensors;
+using Sharplight.Vulkan.Tests;
 
 namespace Sharplight.Cuda.Tests;
 
@@ -25,6 +27,45 @@ public sealed class PlanarFp4WeightTests
         Assert.InRange(1 - (double)device / source, 0.09, 0.10);
         Assert.Equal(source, WeightRepacker.RepackedBytes(WeightRepack.None, K, source));
         Assert.Throws<ArgumentException>(() => WeightRepacker.RepackedBytes(WeightRepack.Nvfp4GsPlanar, K, source + 40));
+    }
+
+    /// <summary>
+    /// The placement's resident size (#1576, <see cref="IComputeDevice.ResidentWeightBytes"/>): the planar size for an NVFP4_GS [N, K] weight only
+    /// MatMuls read on a device with the block-scaled FP4 MMA, the stored size where the lowering keeps the blocks (another reader, no such MMA,
+    /// streamed weights, a K the FP4 GEMM does not take).
+    /// </summary>
+    [Fact]
+    public void ResidentBytesFollowTheLoweringsRepack()
+    {
+        const long K = 512;
+        const long N = 256;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var w = tg.RandW("w", DataType.NVFP4_GS, 0.1f, N, K);
+        var shared = tg.RandW("shared", DataType.NVFP4_GS, 0.1f, N, K);
+        var odd = tg.RandW("odd", DataType.NVFP4_GS, 0.1f, N, 320);
+        var y = tg.B.MatMul(x, w);
+        y = tg.B.Add(y, tg.B.MatMul(x, shared));
+        tg.B.Output("y", y);
+        tg.B.Output("rows", tg.B.Gather(shared, tg.In("ids", DataType.I32, TG.T)));
+        tg.B.Output("z", tg.B.MatMul(tg.InF("x2", TG.T, 320), odd));
+        var graph = tg.B.Build();
+        IReadOnlySet<string> fp4 = new HashSet<string> { DeviceFeatures.BlockScaledFp4 };
+        var compile = new CompileOptions { MaxTokens = 4, ContextLength = 4 };
+        long Resident(string name, IReadOnlySet<string> features, CompileOptions options)
+        {
+            var weight = tg.Weights[name];
+            var readers = graph.Nodes.Where(n => n.Inputs.Any(v => v.Weight == weight)).ToList();
+            return GraphLowerer.ResidentWeightBytes(weight, readers, features, 100 * 1024, compilesCuda: true, options);
+        }
+
+        long stored = N * DataType.NVFP4_GS.ByteSize(K);
+        Assert.Equal(stored, tg.Weights["w"].ByteSize);
+        Assert.Equal(N / 128 * WeightRepacker.PlanarFp4GsGroupBytes(K), Resident("w", fp4, compile));
+        Assert.Equal(stored, Resident("shared", fp4, compile));
+        Assert.Equal(tg.Weights["odd"].ByteSize, Resident("odd", fp4, compile));
+        Assert.Equal(stored, Resident("w", new HashSet<string>(), compile));
+        Assert.Equal(stored, Resident("w", fp4, new CompileOptions { MaxTokens = 4, ContextLength = 4, StreamWeights = true }));
     }
 
     [Fact]

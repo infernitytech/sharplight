@@ -354,7 +354,10 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   `LoadProgressRealTests.CancelDuringKernelCompile_EndsTheLoadPromptly` (#694; RTX 4090, Qwen3-0.6B Q8_0, `SHARPLIGHT_COMPILATION_CACHE=off`,
   driver caches off, 3 runs each): cancelled at the first kernel compile, the load ends 48-103 ms later on NVIDIA Vulkan and 45-55 ms on CUDA;
   cancelled half-way through the pipeline / module creation (52 of 104 Vulkan, 49 of 97 CUDA), 28-37 ms on Vulkan and 39-41 ms on CUDA.
-  Metal: `SHARPLIGHT_TEST_PROVIDER=metal` runs the same test on the Apple GPU (not yet measured, #1323).
+  Metal (#1323; Apple M6 Mac mini, macOS 27.2, no Metal toolchain so every kernel compiles from MSL, `SHARPLIGHT_TEST_PROVIDER=metal`,
+  `SHARPLIGHT_COMPILATION_CACHE=off`, 3 runs each with a per-process unique declaration in front of every MSL so Metal's system
+  library cache misses, as in docs/macos.md #669): cancelled at the first kernel compile (1 of 80), the load ends 59-85 ms later;
+  cancelled half-way through the library / pipeline compiles (40 of 80), 40-88 ms. With Metal's warm system cache: 88-141 ms and 10 ms.
 - `TaskModel.LoadAsync` loads on a background thread; the synchronous `TaskModel.Load` and `CreateTokenizer`/`CompileComponent` block
   and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.Submit`, which builds and tokenizes the
   prompt) likewise.
@@ -818,6 +821,24 @@ model `greedy` (leftmost-longest match over the vocabulary, whitespace dropped).
 
 The text embedder (`ITextEmbedder`) also serves these models (mean over all rows, specials included). Hosts detect the kind from the graph
 (`TaskKindClients.DetectTaskKind`).
+
+HTTP (#1832; Sharplight.AspNetCore `BioSequenceApi`, no OpenAI convention exists) for the host's `bio-sequence` models
+(`SharplightServerOptions.ServeHostModels`; `sharplight serve --model esm=PATH,task=bio-sequence` turns it on; aliases as for every host task model endpoint):
+
+- `POST /v1/bio/embeddings` `{ "model", "sequences": [...] (or one string), "residues": false }` →
+  `{ "object": "list", "model", "data": [{ "object": "bio.embedding", "index", "embedding": [...], "residues": [[...], ...] }], "usage": { "tokens" } }`
+  (`residues` only when asked for; tokens = residue tokens, special tokens left out).
+- `POST /v1/bio/predict` `{ "model", "sequence", "top_k": 5, "all_positions": false }` → `{ "object": "bio.prediction", "model", "sequence": the
+  filled sequence (`MostLikelySequence`), "positions": [{ "position" (1-based), "residue" (the input token, `<mask>` where masked), "masked",
+  "top": [{ "residue", "probability", "logprob" }] }], "usage": { "tokens" } }`. Only the masked positions are listed unless the sequence has no mask
+  token or `all_positions` is true; the candidates are the residue letters (single-letter vocabulary entries).
+- `POST /v1/bio/variants` `{ "model", "sequence", "variants": ["K2R", "A4G:Y5F"], "method": "masked_marginal" | "wild_type_marginal" }` →
+  `{ "object": "bio.variants", "model", "method", "scores": [{ "index", "variant", "score" }], "usage": { "tokens", "variants" } }`.
+
+Malformed variants, wild-type letters that differ from the sequence and too long sequences are 400 errors. Limits (sequences per request, variants,
+`top_k`, body size) are `BioSequenceApiOptions` (register an instance); `SharplightEndpointOptions.Bio` switches the endpoints off. Usage records name
+them `bio.embeddings`, `bio.predict` and `bio.variants`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
+`Embedding` ones (host the checkpoint as an `embedding` model to get `ITextEmbedder`'s mean over all rows there).
 
 ```csharp
 services.AddBioSequenceModel(o => { o.ModelPath = "facebook/esm2_t33_650M_UR50D"; o.Devices = [slot]; });

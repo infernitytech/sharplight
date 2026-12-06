@@ -91,6 +91,13 @@ jobs:
       - name: Build
         run: dotnet build Sharplight.slnx -c Release --no-restore
 
+      # Package validation (#1834): `dotnet pack` compares every baseline package with the last nuget.org version (api/ApiCompat.props)
+      # and fails on a break api/suppressions does not list. Board branches merge without a pull request, so packages.yml's pull_request
+      # pack never sees them; without this step an unlisted break (#1561's SegmentWorkerDevice) first failed prerelease.yml's nuget.org
+      # pack, after the CI run was already green. The packages themselves are thrown away (prerelease.yml packs the published ones).
+      - name: Package validation
+        run: dotnet pack Sharplight.slnx -c Release --no-build -o "$RUNNER_TEMP/package-validation"
+
       # The NativeAOT checks load a small chat model on the CPU (SmolLM2-135M-Instruct Q8_0, 145 MB), cached across runs.
       - name: Cache the NativeAOT check model
         id: aot-model-cache

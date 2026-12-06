@@ -91,6 +91,17 @@ public interface IComputeDevice : IDisposable
     /// </summary>
     public long LargestWeightBuffer => long.MaxValue;
 
+    /// <summary>
+    /// Device memory a compilation with <paramref name="options"/> allocates for <paramref name="weight"/>, read by <paramref name="readers"/>
+    /// (every node of the graph that reads it as an input): its layout on the device may differ in size from the stored bytes (CUDA's planar
+    /// NVFP4_GS repack drops the repeated per-block global scale, ~9 % less, #1269). <see cref="PlacementPlanner"/> fills the device with
+    /// these bytes (#1576). Never more than the device allocates; when unsure, the stored size. Default: <see cref="Models.WeightInfo.ByteSize"/>.
+    /// </summary>
+    /// <param name="weight">The weight.</param>
+    /// <param name="readers">The nodes reading it.</param>
+    /// <param name="options">The compile options of the placement.</param>
+    public long ResidentWeightBytes(Models.WeightInfo weight, IReadOnlyList<Node> readers, CompileOptions options) => weight.ByteSize;
+
     /// <summary>Whether the device can execute the node; unsupported nodes go to the placement fallback.</summary>
     public OpSupport Supports(Node node);
     /// <summary>

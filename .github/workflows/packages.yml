@@ -5,7 +5,7 @@ name: Packages
 # A push to a release/* branch (cut with `nbgv prepare-release`, see docs/releasing.md) also publishes them to nuget.org: job
 # publish hands them to prerelease.yml (artifact nuget-org-push), the one workflow nuget.org's trusted publishing policy accepts
 # (#1386). Nothing is published to nuget.org for main or a pull request, not even by a manual run.
-# main is not packed here (#891): prerelease.yml packs and publishes the commit of every green ci.yml main run to the GitHub
+# main is not packed here (#891; ci.yml only validates the packages, #1834): prerelease.yml packs and publishes the commit of every green ci.yml main run to the GitHub
 # Packages feed and, once a day, the newest one to nuget.org as 0.X.0-alpha.<height> (#1061); ci.yml checks the documentation
 # of API breaks on every push.
 

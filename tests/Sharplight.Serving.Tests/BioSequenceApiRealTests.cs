@@ -1,0 +1,149 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Sharplight.AspNetCore;
+using Sharplight.Hosting;
+using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Models;
+
+namespace Sharplight.Serving.Tests;
+
+/// <summary>
+/// <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c> and <c>/v1/bio/variants</c> over ESM-2 8M (<c>~/models/hf/esm2_t6_8M_UR50D</c>, skipped without its weights)
+/// hosted as a task model the way <c>sharplight serve --model esm=PATH,task=bio-sequence</c> does: Sharplight.Hosting on the CPU, the server serving the
+/// host's models. Compared with transformers' EsmForMaskedLM (Fixtures/esm2_t6_8M_UR50D.json, the reference of Embeddings.Tests' BioSequenceReferenceTests).
+/// </summary>
+[Collection("RealModel")]
+public sealed class BioSequenceApiRealTests
+{
+    private static readonly string s_model = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "hf", "esm2_t6_8M_UR50D");
+
+    [Fact]
+    public async Task ServesEmbeddingsPredictionsAndVariantScoresOfEsm2()
+    {
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(s_model), $"{s_model} (weights) not found");
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "esm2_t6_8M_UR50D.json"), ct));
+        var reference = fixture.RootElement;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSharplight();
+        builder.Services.AddSharplightHosting(options =>
+        {
+            options.ReserveBytes = 0;
+            options.Defaults.Device = DeviceSpecifications.Cpu;
+            options.Models.Add(new HostedModelOptions { Name = "esm", Path = s_model, Kind = HostedModelKind.TaskModel, Task = ModelKinds.BioSequence });
+        });
+        builder.Services.AddSharplightServer(options => options.ServeHostModels = true);
+        await using var app = builder.Build();
+        app.UseSharplightServer();
+        app.MapSharplightServer();
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        async Task<(HttpStatusCode Status, JsonDocument Body)> Post(string path, object request)
+        {
+            using var response = await client.PostAsync(path, new StringContent(JsonSerializer.Serialize(request), Encoding.UTF8, "application/json"), ct);
+            return (response.StatusCode, JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)));
+        }
+
+        // Embeddings: the mean over the residues matches transformers; per-residue rows on request.
+        var sequences = reference.GetProperty("sequences").EnumerateArray().Select(s => s.GetString()!).ToArray();
+        var (status, body) = await Post("/v1/bio/embeddings", new { model = "esm", sequences, residues = true });
+        using (body)
+        {
+            Assert.True(status == HttpStatusCode.OK, body.RootElement.ToString());
+            var data = body.RootElement.GetProperty("data");
+            Assert.Equal(sequences.Length, data.GetArrayLength());
+            for (int i = 0; i < sequences.Length; i++)
+            {
+                var expected = reference.GetProperty("embeddings")[i].EnumerateArray().Select(v => v.GetDouble()).ToArray();
+                var actual = data[i].GetProperty("embedding").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+                Assert.True(Cosine(actual, expected) > 0.9999, $"sequence {i}: cosine {Cosine(actual, expected):F6}");
+                var residues = data[i].GetProperty("residues");
+                Assert.Equal(sequences[i].Length, residues.GetArrayLength());
+                Assert.Equal(actual.Length, residues[0].GetArrayLength());
+            }
+
+            Assert.Equal(sequences.Sum(s => s.Length), body.RootElement.GetProperty("usage").GetProperty("tokens").GetInt64());
+        }
+
+        // Predictions: the masked positions, their top residues ordered with the reference's log-probability for the best one.
+        string masked = reference.GetProperty("masked").GetString()!;
+        (status, body) = await Post("/v1/bio/predict", new { model = "esm", sequence = masked, top_k = 3 });
+        using (body)
+        {
+            Assert.True(status == HttpStatusCode.OK, body.RootElement.ToString());
+            var vocabulary = reference.GetProperty("vocabulary").EnumerateArray().Select(v => v.GetString()!).ToList();
+            var logProbs = reference.GetProperty("masked_log_probs");
+            var positions = body.RootElement.GetProperty("positions");
+            Assert.Equal(2, positions.GetArrayLength());
+            foreach (var position in positions.EnumerateArray())
+            {
+                Assert.True(position.GetProperty("masked").GetBoolean());
+                Assert.Equal("<mask>", position.GetProperty("residue").GetString());
+                var top = position.GetProperty("top");
+                Assert.Equal(3, top.GetArrayLength());
+                Assert.True(top[0].GetProperty("probability").GetDouble() >= top[1].GetProperty("probability").GetDouble());
+                int p = position.GetProperty("position").GetInt32() - 1;
+                double expected = logProbs[p][vocabulary.IndexOf(top[0].GetProperty("residue").GetString()!)].GetDouble();
+                Assert.True(Math.Abs(top[0].GetProperty("logprob").GetDouble() - expected) < 5e-3, $"position {p + 1}: {top[0]} vs {expected}");
+            }
+
+            string filled = body.RootElement.GetProperty("sequence").GetString()!;
+            Assert.Equal(reference.GetProperty("unmasked").GetString()!.Length, filled.Length);
+        }
+
+        // Variant scores of both methods match transformers.
+        string wildType = reference.GetProperty("unmasked").GetString()!;
+        var variants = reference.GetProperty("variants").EnumerateArray().Select(v => v.GetString()!).ToArray();
+        foreach (string method in new[] { "masked_marginal", "wild_type_marginal" })
+        {
+            (status, body) = await Post("/v1/bio/variants", new { model = "esm", sequence = wildType, variants, method });
+            using (body)
+            {
+                Assert.True(status == HttpStatusCode.OK, body.RootElement.ToString());
+                Assert.Equal(method, body.RootElement.GetProperty("method").GetString());
+                var scores = body.RootElement.GetProperty("scores");
+                for (int i = 0; i < variants.Length; i++)
+                {
+                    Assert.Equal(variants[i], scores[i].GetProperty("variant").GetString());
+                    double expected = reference.GetProperty(method)[i].GetDouble();
+                    Assert.True(Math.Abs(scores[i].GetProperty("score").GetDouble() - expected) < 1e-2, $"{method} {variants[i]}: {scores[i]} vs {expected}");
+                }
+            }
+        }
+
+        // Errors: a wild-type letter that differs, a malformed variant, an unknown model.
+        (status, body) = await Post("/v1/bio/variants", new { model = "esm", sequence = "MKTAYIAK", variants = new[] { "A2R" } });
+        body.Dispose();
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        (status, body) = await Post("/v1/bio/variants", new { model = "esm", sequence = "MKTAYIAK", variants = new[] { "2R" } });
+        body.Dispose();
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        (status, body) = await Post("/v1/bio/embeddings", new { model = "nope", sequences = "MKTAYIAK" });
+        body.Dispose();
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        await app.StopAsync(ct);
+    }
+
+    private static double Cosine(double[] a, double[] b)
+    {
+        double dot = 0;
+        double na = 0;
+        double nb = 0;
+        for (int i = 0; i < a.Length; i++)
+        {
+            dot += a[i] * b[i];
+            na += a[i] * a[i];
+            nb += b[i] * b[i];
+        }
+
+        return dot / Math.Sqrt(na * nb);
+    }
+}
