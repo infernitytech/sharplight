@@ -1,4 +1,5 @@
 using System.Globalization;
+using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -39,6 +40,79 @@ internal sealed partial class GraphLowerer
         /// <c>FA_KSPLIT</c> &gt; 1, #1741): <c>fe</c>'s launch stays as it is and <see cref="EmitFlashCombine"/> emits them.
         /// </summary>
         public bool InCombine { get; init; }
+    }
+
+    /// <summary>
+    /// Plans the o projection's plain f16 rows of <paramref name="plan"/>'s attention from <c>fe</c>'s epilogue (<c>O_H16</c> in attention.slang,
+    /// #1748): before, <c>fe</c> stored f32 rows and the o projection (an f16 tensor-core GEMM) converted them with <c>to_f16_ranged</c>. As
+    /// <see cref="PlanAttentionSplitOutput"/> (the same launch shapes: the few-row <c>main</c> forms, <paramref name="flash"/> and the scalar
+    /// kernel; bidirectional <c>fe</c> on the register softmax without key ranges), for single f16 products (no <c>FA_SPLIT</c>) over f32 or
+    /// f16 V, a static row count at which <c>fe</c> runs, and an output whose every reader is an f16 tensor-core GEMM at every row count
+    /// (<see cref="PrefillCopyCode(Value, long, bool)"/>, through the reshape to rows of HQ · DV values). The copy is plain f16 (no range
+    /// scales, flags or fixup): each output value is a convex combination of V values that <c>fe</c> holds as f16, so it lies in f16's range.
+    /// Returns the f32 launch's variants (none selected at the store's steps) and the store (<see cref="AttentionSplitStore.Copy"/> of type
+    /// F16), or the variants unchanged and null. <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> disables it.
+    /// </summary>
+    private (List<KernelVariant> Variants, AttentionSplitStore? Store) PlanAttentionHalfOutput(AttentionPlan plan, List<KernelVariant> variants,
+        KernelVariant? flash, int keySplits)
+    {
+        var value = plan.Node.Output;
+        var o = plan.Output;
+        var q = plan.Q;
+        long k = plan.HQ * plan.DV;
+        if (!DiagnosticSwitches.AttentionOutputHalfCopy || flash is null || keySplits != 1 || plan.Runs is not null || plan.Sinks is not null
+            || _launchCondition is not null || _opt.MatMulInputStatistics is not null || _opt.SubgroupSize != 32 || !EncoderFlash(plan) || CausalFlash(plan)
+            || !RegisterSoftmax(plan) || SplitFlash(plan) || plan.Cross || plan.DV % 2 != 0 || (plan.V.Type != DataType.F32 && plan.V.Type != DataType.F16)
+            || !(_compiler.CompilesCuda(_opt.Target) || _opt.Has(DeviceFeatures.MatrixMmaLayout))
+            || value.Type != DataType.F32 || o.Type != DataType.F32 || !o.IsDense || o.Buffer != _arena || o.Rank != 3 || o.Shape[1] * o.Shape[2] != k
+            || o.Symbol is not null || q.Symbol is not null || RootOf(value) != value
+            || PrefillCopyCode(value, k, throughReshapes: true) is not { Code: ActivationCode.F16, MaxRows: long.MaxValue, ReaderK: var readerK } || readerK != k)
+        {
+            return (variants, null);
+        }
+
+        // The launch must select fe exactly at FlashWhen's steps: only the few-row main forms (fewer rows) and the scalar kernel beside it.
+        int index = variants.IndexOf(flash);
+        long rows = q.Shape[0];
+        if (index < 0 || index != variants.Count - 2 || variants.Take(index).Any(v => v.Kernel.EntryPoint != "main")
+            || rows <= MatvecMaxRows || !FlashRowsWhen(plan)(rows))
+        {
+            return (variants, null);
+        }
+
+        long[] rowShape = [o.Shape[0], k];
+        var y = new TensorRef(o.Buffer, o.ByteOffset, DataType.F32, rowShape, TensorRef.DenseStrides(rowShape), o.Symbol);
+        if (ProducerHalfCopy(value, y, r => r == rows, bounded: true) is not { } copy)
+        {
+            return (variants, null);
+        }
+
+        // Decided after lowering: whether a reader takes the copy at all (else the f32 launch keeps the step), and whether every reader
+        // does (the f32 rows are then skipped).
+        bool used = false;
+        bool only = false;
+        _deferredCopyChecks.Add(() =>
+        {
+            used = _copyReaders.ContainsKey(value);
+            only = ReadersUseCopyFrom(value, rows, rows) == rows;
+        });
+        bool Stores(Bindings b) => used && Rows(b, q) == rows;
+        KernelVariant Form(AttentionPlan forPlan, int mode, Func<Bindings, bool> when)
+            => FlashVariant(forPlan, keySplits, new Dictionary<string, string> { ["O_H16"] = mode.ToString(CultureInfo.InvariantCulture) }) with { When = when };
+        List<KernelVariant> Forms(AttentionPlan forPlan) =>
+        [
+            Form(forPlan, 1, b => Stores(b) && !only),
+            Form(forPlan, 2, b => Stores(b) && only),
+        ];
+
+        var store = new AttentionSplitStore
+        {
+            Copy = copy,
+            Stores = Stores,
+            Variants = Forms(plan),
+            FormsFor = Forms,
+        };
+        return ([.. variants.Select(v => v with { When = b => v.When(b) && !Stores(b) })], store);
     }
 
     /// <summary>

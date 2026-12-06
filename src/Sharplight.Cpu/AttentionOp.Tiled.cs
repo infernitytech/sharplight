@@ -75,6 +75,7 @@ internal sealed unsafe partial class AttentionOp
         _positionTask = PositionTask;
         _mergeTask = bt => MergeSplit(bt, _hq / _hkv);
         _convertTask = ConvertTask;
+        InitAccelerate();
     }
 
     /// <summary>Visible keys [first, end) of query row <paramref name="t"/>.</summary>
@@ -109,6 +110,12 @@ internal sealed unsafe partial class AttentionOp
     {
         int group = _hq / _hkv;
         bool rowPath = _t <= RowPathMaxTokens;
+        _accelerated = false;
+        if (!rowPath && TryRunAccelerate())
+        {
+            return;
+        }
+
         int threads = CpuParallel.Threads;
         int lanes = rowPath ? group : _tiledLanes;
         if (!rowPath && _tiledLanes == FloatLanes512.Count && TwoLaneGroups(group, threads))

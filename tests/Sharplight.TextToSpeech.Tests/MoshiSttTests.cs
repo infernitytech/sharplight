@@ -221,7 +221,8 @@ public class MoshiSttTests
 
     /// <summary>
     /// Live transcription (audio arriving in 250 ms buffers at four times real time) steps the frames as they come and gives the whole recording's words and times; the first words are final
-    /// while the audio still runs.
+    /// while the audio still runs. The source never runs more than two buffers ahead of the frames the recognizer stepped (paced by its passes, not by wall-clock time alone, as
+    /// <c>LiveTranscriptionRealTests</c>): kyutai/stt-2.6b-en on a loaded CPU steps slower than real time, and a source that delivered everything first leaves no final before the end (#931).
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -230,16 +231,26 @@ public class MoshiSttTests
     {
         RequireFiles();
         using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.MoshiStt);
-        using var recognizer = TtsModels.Recognizer(model);
+        using var recognizer = (MoshiSpeechRecognizer)TtsModels.Recognizer(model);
         var samples = Floats("input.f32");
         var whole = await recognizer.TranscribeAsync(new AudioBuffer(samples, 24000), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word },
             TestContext.Current.CancellationToken);
         var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromMilliseconds(240) } };
         var updates = new List<SpeechRecognitionUpdate>();
+        long steppedFrames = 0;
+        recognizer.ObserveLiveStep = (count, _) => Interlocked.Add(ref steppedFrames, count);
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        await foreach (var update in recognizer.TranscribeLiveAsync(Chunks(samples, 6000), options, TestContext.Current.CancellationToken))
+        try
         {
-            updates.Add(update);
+            await foreach (var update in recognizer.TranscribeLiveAsync(Chunks(samples, 6000, () => Interlocked.Read(ref steppedFrames) * 1920),
+                options, TestContext.Current.CancellationToken))
+            {
+                updates.Add(update);
+            }
+        }
+        finally
+        {
+            recognizer.ObserveLiveStep = null;
         }
 
         var finals = updates.Where(u => u.Kind == SpeechRecognitionUpdateKind.Final).ToList();
@@ -262,12 +273,17 @@ public class MoshiSttTests
         Assert.Equal(SpeechRecognitionUpdateKind.Partial, updates[^1].Kind);
         Assert.Equal("", updates[^1].Text);
 
-        static async IAsyncEnumerable<AudioBuffer> Chunks(float[] samples, int chunk)
+        static async IAsyncEnumerable<AudioBuffer> Chunks(float[] samples, int chunk, Func<long> stepped)
         {
-            // At four times real time, like a source that runs ahead of the model now and then.
+            // At four times real time, like a source that runs ahead of the model now and then, but at most two buffers ahead of the stepped frames.
             for (int at = 0; at < samples.Length; at += chunk)
             {
                 await Task.Delay(chunk * 1000 / 24000 / 4);
+                while (stepped() < at - (2L * chunk))
+                {
+                    await Task.Delay(5);
+                }
+
                 yield return new AudioBuffer(samples.AsMemory(at, Math.Min(chunk, samples.Length - at)), 24000);
             }
         }

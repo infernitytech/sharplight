@@ -48,6 +48,11 @@ internal sealed partial class GraphLowerer
             FoldSoftmaxWeightedSums(units, consumers);
         }
 
+        if (!DiagnosticSwitches.NoMinMaxReduce)
+        {
+            FoldMinMaxReduces(units, consumers);
+        }
+
         if (!DiagnosticSwitches.NoGatherFold)
         {
             FoldRowGathers(units, consumers);
@@ -804,7 +809,7 @@ internal sealed partial class GraphLowerer
             var inGroup = group.ToHashSet();
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             var matmul = external.Select(v => v.Producer).OfType<Node>().FirstOrDefault(p => p.Op.Name == "MatMul" && position.ContainsKey(p));
-            if (matmul is null || external.Count(v => EpilogueLiteral(v) is null) > (NativeMmqEpilogueWeights(matmul) ? MaxNativeMmqEpilogueArgs : MaxMatMulEpilogueArgs) + 1
+            if (matmul is null || external.Count(v => EpilogueLiteral(v) is null) > (NativeMmqEpilogueWeights(matmul) || MmqEpilogueWeights(matmul) ? MaxNativeMmqEpilogueArgs : MaxMatMulEpilogueArgs) + 1
                 || _segmentOutputs.Contains(matmul.Output)
                 || matmul.Output.Type != DataType.F32 || consumers[matmul.Output].Any(c => !inGroup.Contains(c)))
             {
@@ -902,7 +907,8 @@ internal sealed partial class GraphLowerer
     private const int MaxMatMulEpilogueArgs = 3;
 
     /// <summary>
-    /// Most extra tensors the int8 MMA GEMM's store epilogue reads (<see cref="NativeMmqEpilogueSource"/>, #1710): a group with more than
+    /// Most extra tensors the int8 MMA GEMM's store epilogue reads (<see cref="NativeMmqEpilogueSource"/>, #1710; the Slang int8 GEMM's
+    /// <see cref="MmqEpilogueSource"/> and its split-K reduction since #1746, Params e0 .. e5): a group with more than
     /// <see cref="MaxMatMulEpilogueArgs"/> (DINOv2's o / down projection: scales, bias, layer-scale gamma, residual) folds only for
     /// the matmuls it serves, and only that GEMM applies it (the other launches run the group on its own).
     /// </summary>

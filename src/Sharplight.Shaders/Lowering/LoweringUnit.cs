@@ -44,6 +44,13 @@ internal sealed class LoweringUnit
     public Value? ConvCodes;
 
     /// <summary>
+    /// A max pool whose output only this group reads, where the group stores the int8 channels-last codes of int8 convolutions
+    /// (#1735: ResNet's QDQ after the stem's max pool): the group's kernel takes each element's window maximum itself, so the pool's
+    /// f32 output is never stored (<see cref="GraphLowerer"/> PlanPoolHeads).
+    /// </summary>
+    public Node? PoolHead;
+
+    /// <summary>
     /// A weight matmul whose output only feeds this group: the split-f16 GEMM applies the group in its store (bias, activation,
     /// per-column scale, residual), other kernels run the matmul and the group as separate launches.
     /// </summary>
@@ -97,7 +104,7 @@ internal sealed class LoweringUnit
             }
 
             Node[] dual = Dual is { } pair ? [pair.A, pair.B] : ConvHead is not null ? [ConvHead] : MatMulHead is not null ? [MatMulHead] : [];
-            Node[] head = NormHead is null ? [] : [NormHead];
+            Node[] head = NormHead is null ? PoolHead is null ? [] : [PoolHead] : [NormHead];
             Node[] tail = NormTail is null ? [] : [NormTail];
             if (ExpertSum is { } sum)
             {

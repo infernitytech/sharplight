@@ -149,9 +149,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Int8 GEMM integer form (#1704, benchmarks/1704.md): `gemm_mmq` with `MQ_INTEGER` chains int32 MMAs over all of K for Q8_0 weights with
   `WeightInfo.UnitBlockScales` (QuantizedProducts' derived codes; the fact is not stored in packages) times integer codes
   (`GraphLowerer.MmqIntegerProduct`), on 64-column tiles (`MmqLayout(tileRows, integer)`), and applies the elementwise group after the product
-  in its store (`MmqEpilogueSource`, `MM_EPI` with `MM_EPI_SCALARS` push constants instead of literals; SPIR-V only, unsplit launches, up to
-  three tensors). All `gemm_mmq` launches store column pairs as 8-byte stores (`MQ_Y_PAIRS`) on NVIDIA's 2x4 accumulator layout: the scalar
+  in its store (`MmqEpilogueSource`, `MM_EPI` with `MM_EPI_SCALARS` push constants instead of literals; SPIR-V only). Since #1746
+  (benchmarks/1746.md) also: up to six tensors (`MaxNativeMmqEpilogueArgs`, Params e0..e5; DINOv2's layer scale), K-split launches (the
+  `splitk_reduce` of the same generated source, `MmqReduceEpilogueKernel`), and products sliced into q / k / v members
+  (`FindSlicedProductEpilogues` on SPIR-V, `MmqSlicedEpilogueSource`, `MM_EPI_YSPLIT`: per-member functions `mm_epi{i}` and the generated
+  `MM_EPI_SPLIT_FUNCTION` dispatcher expanded after Params in mm_epi.slang; members start at multiples of the 64-column tile). The generated
+  source no longer ends with the kernel include: `MmqEpilogueKernel` appends `mmq.slang`, the reduction `matmul.slang`. All `gemm_mmq` launches store column pairs as 8-byte stores (`MQ_Y_PAIRS`) on NVIDIA's 2x4 accumulator layout: the scalar
   stores were a third of the integer GEMM's time.
+- Int8 GEMM split-row store (#1747, benchmarks/1747.md): when an f32-weights split-f16 GEMM reads the store epilogue's output (a QDQ file's
+  unquantized MLP down projection after the GELU), `gemm_mmq` also writes it as block-split / block-scaled rows (`Y_SPLIT` 1 = with the f32
+  rows, 2 = without, `Y_SPLIT_PARTS`; `MQ_YS` puts the `ys` pointer in Params for every variant of the launch) in gemm_cm2's `Y_SPLIT` mapping
+  and rounding, so the reader takes `X_BLOCKS` and no `split_rows` runs (`GraphLowerer.MmqSplitStore.cs`, registered in `_splitCopies` like
+  attention's `O_SPLIT`). Needs `MatrixMmaLayout` (the quad of lanes holding a block row) and even `MQ_FN`. `SHARPLIGHT_MMQ_SPLIT_STORE=0` off.
 - Int8 implicit-GEMM conv on Vulkan (#1723, docs/benchmarks/1723.md, `conv_int8.slang`): the CUDA int8 conv's planning (`GraphLowerer.ConvInt8.cs`,
   docs/notes/cuda.md "Int8 implicit-GEMM conv") on SPIR-V devices with `MatrixInt8`, `SubgroupOps` and 32-lane subgroups (`ConvInt8Vulkan`:
   the int8-input producers `TryLowerElementwiseInt8` join 4 lanes by shuffles), O a multiple of 4. Same tensors, macros, kernel parameters and

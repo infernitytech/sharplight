@@ -16,9 +16,12 @@ internal sealed partial class GraphLowerer
     /// left out where only int8 convolutions read them outside the group. False (nothing emitted) when no output qualifies.
     /// <paramref name="codes"/>: a group value that is not among <paramref name="outputs"/> (no f32 store) and its expression, whose int8
     /// form goes to its registered tensor (the int8 convolution's codes epilogue for the other batches, <see cref="LowerConvInt8WithCodes"/>).
+    /// <paramref name="inlineLoads"/>: statements defining <c>a{i}</c> for inputs not read at the element's own offset (a folded max pool's
+    /// window maximum, <see cref="PoolWindowMax"/>, #1735); <paramref name="poolHead"/> is that pool, implemented by this launch too.
     /// </summary>
     private bool TryLowerElementwiseInt8(string name, List<Node> group, long[] shape, string? symbol, List<TensorRef> inputs,
-        List<Value> outputValues, List<(TensorRef Ref, string Expr)> outputs, List<string> statements, (Value Value, string Expr)? codes = null)
+        List<Value> outputValues, List<(TensorRef Ref, string Expr)> outputs, List<string> statements, (Value Value, string Expr)? codes = null,
+        IReadOnlyDictionary<int, string>? inlineLoads = null, Node? poolHead = null)
     {
         if (!DiagnosticSwitches.ConvInt8Producers || (!DiagnosticSwitches.ConvInt8Elementwise && codes is null) || _int8ConvInputs.Count == 0
             || shape.Length != 4 || shape.Any(d => d == 0) || inputs.Any(r => IsIntLocal(r.Type)))
@@ -62,7 +65,8 @@ internal sealed partial class GraphLowerer
         sb.AppendLine("struct Params {");
         for (int i = 0; i < inputs.Count; i++)
         {
-            sb.AppendLine($"  {ElementwiseCodegen.PointerType(inputs[i].Type)}* in{i};");
+            // An int8 input (a folded pool's codes, #1735) is read as 32-bit words.
+            sb.AppendLine($"  {(inputs[i].Type == DataType.I8 ? "uint" : ElementwiseCodegen.PointerType(inputs[i].Type))}* in{i};");
         }
 
         for (int i = 0; i < stored.Count; i++)
@@ -77,18 +81,35 @@ internal sealed partial class GraphLowerer
         sb.AppendLine("void main(uint3 dtid : SV_DispatchThreadID, uniform Params p) {");
         sb.AppendLine("  uint idx = dtid.x;");
         sb.AppendLine("  uint j = idx & 3u;");
-        sb.AppendLine("  uint t = idx >> 2;");
-        sb.AppendLine($"  uint hw = t % {hw}u;");
-        sb.AppendLine($"  uint cq = (t / {hw}u) % {quads}u;");
-        sb.AppendLine($"  uint d0 = t / {hw * quads}u;");
+        // A pool over int8 channels-last codes (#1735): the warps of a workgroup take the next channel quads of the same 8 pixels, so the
+        // 32-byte runs of a pixel's codes are loaded once per workgroup (L1) instead of once per quad.
+        bool pixelGroups = inputs.Any(r => r.Type == DataType.I8);
+        long groups = (hw + 7) / 8;
+        if (pixelGroups)
+        {
+            sb.AppendLine($"  uint g = (idx >> 5) / {quads}u;");
+            sb.AppendLine($"  uint cq = (idx >> 5) % {quads}u;");
+            sb.AppendLine($"  uint hw = (g % {groups}u) * 8u + ((idx >> 2) & 7u);");
+            sb.AppendLine($"  uint d0 = g / {groups}u;");
+            sb.AppendLine($"  bool inside = idx < p.n && hw < {hw}u;");
+        }
+        else
+        {
+            sb.AppendLine("  uint t = idx >> 2;");
+            sb.AppendLine($"  uint hw = t % {hw}u;");
+            sb.AppendLine($"  uint cq = (t / {hw}u) % {quads}u;");
+            sb.AppendLine($"  uint d0 = t / {hw * quads}u;");
+            sb.AppendLine("  bool inside = idx < p.n;");
+        }
+
         sb.AppendLine($"  uint d2 = hw / {w}u;");
         sb.AppendLine($"  uint d3 = hw % {w}u;");
         sb.AppendLine("  uint d1 = cq * 4u + j;");
         sb.AppendLine("  uint code = 0u;");
-        sb.AppendLine($"  if (idx < p.n && d1 < {c}u) {{");
+        sb.AppendLine($"  if (inside && d1 < {c}u) {{");
         for (int i = 0; i < inputs.Count; i++)
         {
-            sb.AppendLine($"    float a{i} = {ElementwiseCodegen.Load(inputs[i], i, shape)};");
+            sb.AppendLine(inlineLoads?.GetValueOrDefault(i) is { } inline ? "    " + inline : $"    float a{i} = {ElementwiseCodegen.Load(inputs[i], i, shape)};");
         }
 
         foreach (var statement in statements)
@@ -106,16 +127,16 @@ internal sealed partial class GraphLowerer
         sb.AppendLine("  uint lane = idx & 31u;");
         sb.AppendLine("  code |= WaveReadLaneAt(code, lane ^ 1u);");
         sb.AppendLine("  code |= WaveReadLaneAt(code, lane ^ 2u);");
-        sb.AppendLine("  if (idx < p.n && j == 0u) {");
+        sb.AppendLine("  if (inside && j == 0u) {");
         sb.AppendLine($"    p.y8[(d0 * {hw}u + hw) * {quads}u + cq] = code;");
         sb.AppendLine("  }");
         sb.AppendLine("}");
 
         var kernel = _compiler.Compile("elementwise.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
-        long perBatch = hw * quads * 4;
+        long perBatch = pixelGroups ? groups * quads * 32 : hw * quads * 4;
         KernelArg count = symbol is null ? new UIntArg((uint)(shape[0] * perBatch)) : new SymbolArg(symbol, perBatch);
         TensorRef[] writes = [.. stored.Select(o => o.Ref), y8];
-        Emit($"{name} {(only ? "int8 out only" : "+int8 out")}", group,
+        Emit($"{name} {(only ? "int8 out only" : "+int8 out")}", poolHead is null ? group : [poolHead, .. group],
             [Always(kernel, b => new Grid(Grid.Div((symbol is not null ? b[symbol] : shape[0]) * perBatch, 256)))],
             [.. inputs.Select(r => (KernelArg)Pointer(r)), .. writes.Select(o => (KernelArg)Pointer(o)), count],
             inputs, writes);

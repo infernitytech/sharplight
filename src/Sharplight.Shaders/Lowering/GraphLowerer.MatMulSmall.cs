@@ -20,11 +20,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The <c>gemm_sg</c> tiles, preferred first: on simdgroup matrices 128 x 32 (4 SIMD-groups over the tokens: a K step dequantizes 32
     /// weight rows for 128 tokens) and 64 x 64 for row counts the taller tile would pad more (#788, see <see cref="SmallMatrixTileFor"/>);
-    /// one 64 x 128 tile with tensor operations (<c>GEMM_TM</c>). <c>SG_TBM</c> / <c>SG_TBN</c> in <c>SHARPLIGHT_GEMM_SG_MACROS</c> fix
-    /// one tile (experiments).
+    /// one tile with tensor operations (<c>GEMM_TM</c>: form 2 128 x 64, form 1 64 x 128). <c>SG_TBM</c> / <c>SG_TBN</c> (form 2:
+    /// <c>SG_TM2_BN</c>) in <c>SHARPLIGHT_GEMM_SG_MACROS</c> fix one tile (experiments).
     /// </summary>
     private SmallMatrixTile[] SmallMatrixTiles => TensorOpsGemm
-        ? [DiagnosticSwitches.TensorOpsGemmForm == 2 ? new(128, 64) : new(64, 128)]
+        ? [DiagnosticSwitches.TensorOpsGemmForm == 2 ? new(128, SmallMatrixTileMacro("SG_TM2_BN", 64)) : new(64, 128)]
         : DiagnosticSwitches.SmallMatrixGemmExtraMacros.ContainsKey("SG_TBM") || DiagnosticSwitches.SmallMatrixGemmExtraMacros.ContainsKey("SG_TBN")
             ? [new(SmallMatrixTileMacro("SG_TBM", 128), SmallMatrixTileMacro("SG_TBN", 32))]
             : [new(128, 32), new(64, 64)];
@@ -207,7 +207,9 @@ internal sealed partial class GraphLowerer
             return (p.X, p, null);
         }
 
-        var half = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, MatvecMaxRows + 1, rowsMax,
+        // The GEMM's rows start above the matvecs and above the two-tile matvec_mma (#907), which reads the f32 rows: a producer skipping
+        // its f32 rows (MM_EPI_F16 2, a norm's copy) must see this reader take the copy only from there (#1893, as the split-f16 form, #1384).
+        var half = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, WideFewRowMmaRows(p) + 1, rowsMax,
             ActivationCode.F16);
         var halfPlan = new MatMulPlan
         {
@@ -275,8 +277,17 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private Func<Bindings, bool> EmitSmallMatrixEpilogueGemm(MatMulPlan p, MatMulPlan halfPlan, TensorRef half, MatMulEpilogueCode epilogue, SmallMatrixTile tile)
     {
+        bool narrow = SmallMatrixNarrowEpilogueTile(p);
+        if (narrow)
+        {
+            tile = tile with { Columns = 32 };
+        }
+
         var condition = _launchCondition;
-        bool Unsplit(long rows) => rows > MatvecMaxRows && p.SplitRows(rows) == 1;
+        // Rows 9-16 of a K % 64 == 0 matmul run the two-tile matvec_mma (#907) and the group's own launch, not this store: the f16 copy is
+        // written from the rows above (#1893).
+        long firstRow = WideFewRowMmaRows(p) + 1;
+        bool Unsplit(long rows) => rows >= firstRow && p.SplitRows(rows) == 1;
         Func<Bindings, bool> rows = b => Unsplit(p.RowCount(b));
         var kv = _smallMatrixKvCopies.GetValueOrDefault(p.Node);
         var storedHalf = !_opt.Has(Runtime.DeviceFeatures.SubgroupOps) || kv is not null ? null : EpilogueHalfCopy(epilogue.OutputValue, epilogue.Output, Unsplit);
@@ -284,6 +295,11 @@ internal sealed partial class GraphLowerer
         CompiledKernel Kernel(int copyMode, int kvMode = 0)
         {
             var macros = new Dictionary<string, string>(halfPlan.Macros) { ["GEMM_SPLITK"] = "1", ["GEMM_TM"] = "2", ["SG_TM2_K"] = SmallMatrixTm2Step(p.K).ToString(CultureInfo.InvariantCulture) };
+            if (narrow)
+            {
+                macros["SG_TM2_BN"] = "32";
+            }
+
             foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
             {
                 macros[name] = value;
@@ -493,6 +509,21 @@ internal sealed partial class GraphLowerer
 
         return Serves;
     }
+
+    /// <summary>
+    /// True when the store-epilogue <c>gemm_sg</c> (<see cref="EmitSmallMatrixEpilogueGemm"/>) runs 128 x 32 tiles instead of 128 x 64
+    /// (#1814): products of at most <see cref="SmallMatrixNarrowEpilogueMax"/> outputs and K, whose short K loops leave the store after
+    /// the last step a large share of each tile and whose few column tiles leave the GPU short of tiles to overlap it with. Encoder o
+    /// projections with bias + residual on the M6: ViT-B/16 [768→768] 149 → 144 µs at batch 8 (602 → 600 at 32), DINOv2-L [1024→1024]
+    /// 297 → 288 at batch 8; the down projections [3072→768] / [4096→1024] lost 9-17 % on the narrow tile (docs/benchmarks/1814.md).
+    /// <c>SG_TM2_BN</c> in <c>SHARPLIGHT_GEMM_SG_MACROS</c> fixes the tile.
+    /// </summary>
+    private static bool SmallMatrixNarrowEpilogueTile(MatMulPlan p)
+        => p.N <= SmallMatrixNarrowEpilogueMax && p.K <= SmallMatrixNarrowEpilogueMax
+           && !DiagnosticSwitches.SmallMatrixGemmExtraMacros.ContainsKey("SG_TM2_BN");
+
+    /// <summary>Largest N and K of <see cref="SmallMatrixNarrowEpilogueTile"/>.</summary>
+    private const long SmallMatrixNarrowEpilogueMax = 1024;
 
     /// <summary>The tile of the dual <c>gemm_sg</c>: 128 tokens x 32 rows of each weight matrix (<c>SG_TM2_BN</c>).</summary>
     private static readonly SmallMatrixTile DualSmallMatrixTile = new(128, 32);

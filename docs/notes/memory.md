@@ -122,7 +122,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `Y_STRIDE` = the concatenation's width; split-K partials stay dense rows of N (only reductions store with `Y_STRIDE`); paths not audited
   for it (int8 / fp8 / fp4 / library / split-f16 / gemm_sg / fused split-K) compute densely and copy (`→columns` launch); off with
   `SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`. Only concatenations with strided slices (`StridedProductColumns`: more than one row) take their
-  products out of the multi-output groups; a single row (last-row logits) keeps one `matvec_sk_multi` (#1001). `SplitProductColumnsTests` (Vulkan: lowering
+  products out of the multi-output groups; a single row (last-row logits) keeps one `matvec_sk_multi` (#1001). Strided products join a
+  matvec-only group instead (#1885, `_multiMatvecOf`, `FindSplitProductMatvecGroups`): only `matvec_sk_multi` / `mmvq_multi` (per-member row
+  stride `MVM_YS` / `MQM_YS`) serve their 1-2-row steps, never the dense GEMM forms; a member that falls back to a dense product + `→columns`
+  copy disables the group (the copy precedes the group launch); off with `SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC=0`. `SplitProductColumnsTests` (Vulkan: lowering
   without a device + in-place vs copy form bit for bit, incl. gemm_cm2 split-K at long K); `bench/SplitHeadBench` (split LM head, phone-like profile, logits SHA).
   The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
   disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
@@ -154,3 +157,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `AvailableMemory` counted the retained bytes as used ("has no room"). `NativeHeapTrim` (Sharplight.Cpu) trims once per 64 MiB released by
   disposed segments and before `CpuDevice.AvailableMemory`; `SHARPLIGHT_CPU_HEAP_TRIM=0` turns it off. To check a live process:
   `grep Anonymous /proc/<pid>/smaps_rollup`, then `gdb -p <pid> -batch -ex 'call (int)malloc_trim(0)'` and compare.
+- Lazily derived weights (`WeightInfo.Derived`, `DerivedWeightSource`: reordered / gathered rows, conversions, repacked quantized formats) cache their
+  bytes until `IWeightSource.Release()`. Every consumer that copies a weight into memory of its own releases it afterwards: package writers, the CPU
+  segment (#1886) and the GPU segments' upload (`WeightMaterialization`, #1895: after the last buffer of the segment that reads the source; the
+  background materializer never produces a released source again). A wrapper source that reads another one must forward `Release()`. A later read
+  produces the weight again (correct, costs time). Qwen3-30B-A3B-GPTQ-Int4 on CUDA: anon RSS peak 3.4 → 0.66 GB (docs/benchmarks/1895.md).

@@ -33,11 +33,12 @@ internal static unsafe partial class IntGemm
     /// every tile multiplies exactly, and <c>lowCounts[i]</c> receives how many of row i's codes were -128 (the caller adds
     /// -1 · w for each of them; <see cref="IsLowCode"/> finds them again).
     /// With <paramref name="codesF32"/> the packed codes of row i are also written as floats to <c>codesF32 + i · ldCodes</c> (the
-    /// activation operand of an f32 GEMM of the same codes, #1812).
+    /// activation operand of an f32 GEMM of the same codes, #1812). With <paramref name="smeA"/> row i's codes also go into the packed A
+    /// layout of the SME kernel as row <paramref name="row0"/> + i (<see cref="SmeInt8.PackRow"/>, #1803).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void PackDynamic(float** x, int rows, long k, int group, float scale, float zeroPoint, byte* dst, byte* scratch, int* lowCounts = null,
-        float* codesF32 = null, long ldCodes = 0)
+        float* codesF32 = null, long ldCodes = 0, sbyte* smeA = null, long row0 = 0)
     {
         float lowest = lowCounts == null ? 0f : 1f;
         long rowBytes = (k + 63) & ~63L;
@@ -84,6 +85,11 @@ internal static unsafe partial class IntGemm
             if (codesF32 != null)
             {
                 CodesToSingle(codes, k, codesF32 + i * ldCodes);
+            }
+
+            if (smeA != null)
+            {
+                SmeInt8.PackRow(codes, row0 + i, k, smeA);
             }
         }
 

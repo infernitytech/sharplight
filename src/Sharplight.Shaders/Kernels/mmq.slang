@@ -23,7 +23,15 @@
 // MM_EPI (mm_epi.slang, SPLITK 1 only): the store applies the generated elementwise group (the scale vector, the output's QDQ, bias, GELU,
 // residual) and y is the group's output, dense rows of N; MM_EPI_SCALARS declares the group's one-element constants as float
 // parameters after T (c0, c1, ...; MM_EPI_SCALARS_READ passes them), so layers differing only in their scales share one kernel.
+// Y_SPLIT (SPLITK 1, MQ_YS; #1747): the store also writes the stored values (after MM_EPI) as block-split rows into ys (common.slang,
+// SPLIT_BLOCK_ROW_BYTES; Y_SPLIT_PARTS 1: block-scaled rows, SCALED_BLOCK_ROW_BYTES), the x of an f32-weights split-f16 GEMM reading them
+// with X_BLOCKS (gemm_cm2), as matmul.slang's Y_SPLIT store does: 1 = the f32 rows too, 2 = the block-split rows only. Needs even MQ_FN
+// and N % 32 == 0 (a subgroup's fragment pair is one 32-column block) and the mma accumulator layout (DeviceFeatures.MatrixMmaLayout: the
+// quad lane ^ 1 / ^ 2 holds the rest of a block row). MQ_YS: Params has the ys pointer (every variant of a launch that may write it).
 //
+// MM_EPI_ARGS up to 6 (#1746: DINOv2's o / down projections read scales, bias, layer-scale gamma and residual). MM_EPI_YSPLIT (#1746): the
+// product's column members (a QDQ encoder's merged q / k / v) are stored each through its own group into its own output (y, y1, y2;
+// mm_epi.slang); a tile's MQ_BN columns lie in one member (member starts are multiples of MQ_BN).
 // Specialization macros: WFMT (q8_0r, q4_k, q5_k, q6_k, iq4_nl, iq4_xs, q4z_g32, q4z_g128), K, N, Y_STRIDE, ROW_BYTES, MQ_WM, MQ_WN, MQ_FM,
 // MQ_FN, MQ_BK, SPLITK, MQ_GENERIC_LAYOUT (1: always use the per-element scale loads; tests).
 // Requires K % MQ_BK == 0, 32-lane subgroups.
@@ -69,9 +77,30 @@ using namespace linalg;
 #if MQ_INTEGER && WFMT != FMT_Q8_0R
 #error "gemm_mmq: MQ_INTEGER needs q8_0r weights"
 #endif
+#ifndef MM_EPI_YSPLIT
+#define MM_EPI_YSPLIT 0
+#endif
 #if MM_EPI && SPLITK > 1
 #error "gemm_mmq: the store epilogue needs SPLITK 1"
 #endif
+#ifndef MQ_YS
+#define MQ_YS 0
+#endif
+#ifndef Y_SPLIT
+#define Y_SPLIT 0
+#endif
+#ifndef Y_SPLIT_PARTS
+#define Y_SPLIT_PARTS 3
+#endif
+#if Y_SPLIT && (!MQ_YS || SPLITK > 1 || MM_EPI_YSPLIT || MQ_FN % 2 != 0 || N % 32 != 0 || MQ_GENERIC_LAYOUT || (Y_SPLIT == 1 && !MQ_Y_PAIRS))
+#error "gemm_mmq: Y_SPLIT needs MQ_YS, SPLITK 1, an even MQ_FN, N % 32 == 0, the pair layout and (Y_SPLIT 1) MQ_Y_PAIRS"
+#endif
+#if Y_SPLIT_PARTS == 1
+#define Y_SPLIT_HALVES 1
+#else
+#define Y_SPLIT_HALVES 2
+#endif
+#define Y_SPLIT_ROW_BYTES(n) (2 * Y_SPLIT_HALVES * uint64_t(n) + SPLIT_BLOCK_SCALE_BYTES(n))
 
 #define MQ_THREADS (MQ_WM * MQ_WN * 32)
 #define MQ_BM (MQ_WM * MQ_FM * 16)
@@ -84,6 +113,9 @@ using namespace linalg;
 #define MQ_AS_ITEMS ((MQ_BM * MQ_BLOCKS + MQ_THREADS - 1) / MQ_THREADS)
 #define MQ_B_ITEMS ((MQ_BN * (MQ_BLOCKS / MQ_UB) + MQ_THREADS - 1) / MQ_THREADS)
 #define MQ_A_SIZE (MQ_BM * MQ_RS)
+#if MM_EPI && MM_EPI_YSPLIT && (MM_EPI_YSPLIT_O1 % MQ_BN != 0 || (MM_EPI_YSPLIT > 2 && MM_EPI_YSPLIT_O2 % MQ_BN != 0))
+#error "gemm_mmq: the column members of MM_EPI_YSPLIT must start at multiples of the tile width"
+#endif
 #define MQ_B_SIZE (MQ_BN * MQ_RS)
 
 #if (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K) && MQ_BK >= 64
@@ -108,6 +140,12 @@ struct Params
     uint8_t* x;
     uint8_t* w;
     float* y;
+#if MM_EPI && MM_EPI_YSPLIT > 1
+    float* y1;   // MM_EPI_YSPLIT: the outputs of the second and third column members
+#endif
+#if MM_EPI && MM_EPI_YSPLIT > 2
+    float* y2;
+#endif
 #if MM_EPI && MM_EPI_ARGS > 0
     float* e0;   // the epilogue's tensors (MM_EPI_ARGS of them)
 #endif
@@ -116,6 +154,18 @@ struct Params
 #endif
 #if MM_EPI && MM_EPI_ARGS > 2
     float* e2;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 3
+    float* e3;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 4
+    float* e4;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 5
+    float* e5;
+#endif
+#if MQ_YS
+    uint8_t* ys;   // Y_SPLIT: the block-split (or block-scaled) rows of y, Y_SPLIT_ROW_BYTES(N) per row
 #endif
     uint T;
     MM_EPI_SCALARS
@@ -503,6 +553,99 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
     #undef COMPUTE
 
 
+#if MM_EPI && MM_EPI_YSPLIT
+    // The tile's column member (uniform over the workgroup): its output, first column and row width (#1746).
+    uint member = mm_member(n0);
+    uint cstart = mm_member_start(member);
+    uint64_t ystride = mm_member_width(member);
+    float* ym = member == 0 ? p.y : p.y1;
+#if MM_EPI_YSPLIT > 2
+    if (member == 2)
+    {
+        ym = p.y2;
+    }
+#endif
+#define MQ_STORE(v, t, n) mm_epis(member, v, p, t, (n) - cstart)
+#define MQ_Y(t, n) (ym + (uint64_t(t) * ystride + ((n) - cstart)))
+#else
+#define MQ_STORE(v, t, n) MM_STORE(v, t, n)
+#define MQ_Y(t, n) (yb + (uint64_t(t) * Y_STRIDE + (n)))
+#endif
+
+#if Y_SPLIT
+    if (PAIR)
+    {
+        // As matmul.slang's Y_SPLIT store: lane 4 g + c holds, of fragment (i, j), rows g and g + 8 (h) at columns 2 c, 2 c + 1 of each
+        // 8-column half; fragments j, j + 1 (j even, wn a multiple of 32) are one 32-column block, whose row the 4 lanes of a quad
+        // hold: its largest magnitude by two exchanges, the hi (and lo) words of adjacent pairs (split_h2), lane pairs swapping words
+        // so each lane stores 4 adjacent columns as 8 bytes, the f32 pairs too with Y_SPLIT 1, and lane c = 0 the inverse block scale.
+        uint lane = tid % 32;
+        bool odd = (lane & 1) != 0;
+        [ForceUnroll]
+        for (int i = 0; i < MQ_FM; i++)
+        {
+            [ForceUnroll]
+            for (uint h = 0; h < 2; h++)
+            {
+                uint t = t0 + wm + i * 16 + r0 + 8 * h;
+                [ForceUnroll]
+                for (int j = 0; j < MQ_FN; j += 2)
+                {
+                    uint nb = n0 + wn + j * 16;
+                    bool live = t < p.T && nb < N;
+                    float v[8];
+                    [ForceUnroll]
+                    for (uint q = 0; q < 8; q++)
+                    {
+                        uint n = nb + 16 * (q >> 2) + 8 * ((q >> 1) & 1) + c0 + (q & 1);
+#if MQ_INTEGER
+                        float raw = float(iacc[i][j + (q >> 2)][4 * h + (q & 3)]);
+#else
+                        float raw = acc[i][j + (q >> 2)][4 * h + (q & 3)];
+#endif
+                        v[q] = live ? MQ_STORE(raw, t, n) : 0.0;
+                    }
+                    float m = 0;
+                    [ForceUnroll] for (uint q = 0; q < 8; q++) m = max(m, abs(v[q]));
+                    m = max(m, WaveReadLaneAt(m, lane ^ 1));
+                    m = max(m, WaveReadLaneAt(m, lane ^ 2));
+                    float sc = split_scale(m);
+                    uint hw[4], lw[4];
+                    [ForceUnroll] for (uint q = 0; q < 8; q += 2) hw[q / 2] = split_h2(v[q] * sc, v[q + 1] * sc, lw[q / 2]);
+                    uint gh[2], gl[2];
+                    [ForceUnroll]
+                    for (uint f = 0; f < 2; f++)
+                    {
+                        gh[f] = WaveReadLaneAt(odd ? hw[2 * f] : hw[2 * f + 1], lane ^ 1);
+                        gl[f] = WaveReadLaneAt(odd ? lw[2 * f] : lw[2 * f + 1], lane ^ 1);
+                    }
+                    if (!live) continue;
+                    uint64_t row = uint64_t(p.ys) + uint64_t(t) * Y_SPLIT_ROW_BYTES(N);
+                    [ForceUnroll]
+                    for (uint f = 0; f < 2; f++)
+                    {
+                        uint n = nb + 16 * f + c0 + (odd ? 6 : 0);
+                        *(uint2*)(row + uint64_t(n) * 2) = odd ? uint2(gh[f], hw[2 * f + 1]) : uint2(hw[2 * f], gh[f]);
+#if Y_SPLIT_HALVES == 2
+                        *(uint2*)(row + (uint64_t(N) + n) * 2) = odd ? uint2(gl[f], lw[2 * f + 1]) : uint2(lw[2 * f], gl[f]);
+#endif
+                    }
+#if Y_SPLIT == 1
+                    [ForceUnroll]
+                    for (uint q = 0; q < 8; q += 2)
+                    {
+                        uint n = nb + 16 * (q >> 2) + 8 * ((q >> 1) & 1) + c0;
+                        *(float2*)MQ_Y(t, n) = float2(v[q], v[q + 1]);
+                    }
+#endif
+                    if (lane % 4 == 0) *(float*)(row + 2 * Y_SPLIT_HALVES * uint64_t(N) + (nb / 32) * 4) = 1.0 / sc;
+                }
+            }
+        }
+        return;
+    }
+#endif
+
     [ForceUnroll]
     for (int i = 0; i < MQ_FM; i++)
     {
@@ -526,11 +669,11 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
                     uint n = n0 + wn + j * 16 + (uint(index[2 * u]) & 15);
                     if (t < p.T && n + 1 < N)
                     {
-                        *(float2*)(yb + (uint64_t(t) * Y_STRIDE + n)) = float2(MM_STORE(v[2 * u], t, n), MM_STORE(v[2 * u + 1], t, n + 1));
+                        *(float2*)MQ_Y(t, n) = float2(MQ_STORE(v[2 * u], t, n), MQ_STORE(v[2 * u + 1], t, n + 1));
                     }
                     else if (t < p.T && n < N)
                     {
-                        yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(v[2 * u], t, n);
+                        *MQ_Y(t, n) = MQ_STORE(v[2 * u], t, n);
                     }
                 }
                 continue;
@@ -541,10 +684,12 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
             {
                 uint t = t0 + wm + i * 16 + (uint(index[e]) >> 4);
                 uint n = n0 + wn + j * 16 + (uint(index[e]) & 15);
-                if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(v[e], t, n);
+                if (t < p.T && n < N) *MQ_Y(t, n) = MQ_STORE(v[e], t, n);
             }
         }
     }
+#undef MQ_STORE
+#undef MQ_Y
 }
 
 [shader("compute")]
@@ -566,7 +711,8 @@ void gemm_mmq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     for (uint e = 0; e < 8; e++)
         pairLane = pairLane && uint(index[e]) == (r0 + 8 * (e >> 2)) * 16 + c0 + (e & 1) + 8 * ((e >> 1) & 1);
     // Uniform over the workgroup: every subgroup sees the same layout.
-    if (!MQ_GENERIC_LAYOUT && (!MQ_INTEGER || MQ_Y_PAIRS) && WaveActiveAllTrue(pairLane))
+    // Y_SPLIT: lowered only for the mma layout (DeviceFeatures.MatrixMmaLayout), which is the pair layout.
+    if (Y_SPLIT || (!MQ_GENERIC_LAYOUT && (!MQ_INTEGER || MQ_Y_PAIRS) && WaveActiveAllTrue(pairLane)))
         mmq_tile<true>(gid, tid, p, index);
     else
         mmq_tile<false>(gid, tid, p, index);

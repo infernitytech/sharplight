@@ -537,6 +537,11 @@ internal sealed partial class GraphLowerer
                         combineCodes = splitOut;
                         splitOut = null;
                     }
+                    else if (splitOut is null)
+                    {
+                        // #1748: or the plain f16 rows of an f16 tensor-core o projection.
+                        (variants, splitOut) = PlanAttentionHalfOutput(plan, variants, flashVariant, keySplits);
+                    }
                 }
             }
 
@@ -2412,7 +2417,7 @@ internal sealed partial class GraphLowerer
         TensorRef[] outputs = [written, .. split ? (TensorRef[])[part] : [], .. fp4 is null ? [] : (TensorRef[])[fp4.Scales], .. splitRows is null ? [] : (TensorRef[])[splitRows],
             .. halfOut is { } h ? (TensorRef[])[h.Half, h.Flags] : []];
         string form = halfOut is not null ? " →ranged f16" : gate is { } gf ? gf.Written.Type == DataType.U8 ? " ·gate →fp8" : " ·gate"
-            : splitRows is null ? "" : codeScale is null ? " →block-split" : " →int8 q8";
+            : splitRows is null ? "" : codeScale is not null ? " →int8 q8" : splitRows.Type == DataType.F16 ? " →f16" : " →block-split";
         string query = plan.Macros.ContainsKey("Q_F16") ? " f16 q" : "";
         Emit($"attention {plan.Node.Output.Name}{(fp4 is null ? "" : " fp4")}{query}{form}", [plan.Node],
             variants,

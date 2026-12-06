@@ -324,7 +324,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             segment.ResetProfile();
         }
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < ProfileRuns; i++)
         {
             compiled.Run(run);
         }
@@ -337,6 +337,9 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         => plan.Segments.Where(s => s.DeviceSlot != 0).SelectMany(s => s.Nodes).Where(n => n.Op.Category != OpCategory.View)
             .GroupBy(n => n.Op.Name)
             .ToDictionary(g => g.Key, g => $"{g.Count()}x: {Truncate(device.Supports(g.First()).Reason, 160)}");
+
+    /// <summary>Profiled runs (env ONNXBENCH_PROFILE_RUNS, default 3); more give steadier per-kernel minimums on a shared GPU.</summary>
+    private static int ProfileRuns => int.TryParse(Environment.GetEnvironmentVariable("ONNXBENCH_PROFILE_RUNS"), out var n) && n > 0 ? n : 3;
 
     /// <summary>Rows of the per-kernel profile (env ONNXBENCH_PROFILE_TOP, default 40).</summary>
     private static int ProfileTop => int.TryParse(Environment.GetEnvironmentVariable("ONNXBENCH_PROFILE_TOP"), out var n) && n > 0 ? n : 40;

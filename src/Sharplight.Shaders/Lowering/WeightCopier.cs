@@ -13,27 +13,6 @@ internal static unsafe class WeightCopier
     private const long RepackRowsPerTask = 256;
 
     /// <summary>
-    /// Produces the weights that are computed on first read (layout conversions, folded constants) on several threads while the
-    /// copy loop uploads the ones before them; mapped weights need no preparation.
-    /// </summary>
-    internal static Task MaterializeInBackground(List<BufferDecl> weights, CancellationToken ct)
-    {
-        const int Parallelism = 4;
-        var lazy = weights.Select(b => b.Weight?.Source).OfType<IWeightSource>().Where(source => source.TryGetPointer() == 0).ToList();
-        return LoadThreads.ForEachAsync(lazy, Parallelism, source =>
-        {
-            try
-            {
-                source.Materialize();
-            }
-            catch (Exception)
-            {
-                // The producer's exception is cached and rethrown by the copy loop's read of this weight.
-            }
-        }, ct);
-    }
-
-    /// <summary>
     /// The offset in the device buffer of <paramref name="b"/> of the bytes at <paramref name="sourceOffset"/> of its source (whole repacked
     /// units), or the length in the device buffer of that many source bytes: <see cref="WeightRepacker.RepackedBytes"/> (the same for every
     /// layout but <see cref="WeightRepack.Nvfp4GsPlanar"/>, #1269).

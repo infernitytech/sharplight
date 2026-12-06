@@ -1245,8 +1245,8 @@ against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPM
 `models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases (#778, 1e-2 of the peak): CUDA (RTX PRO 4500 Blackwell) lowers the
 whole tower (symbolic frame axis, `Conv1d` row mask, `Gather` positions, block-causal `Attention` row spans, `Reshape [0, 5, 4096]` + `Reduce mean`
 pooling) at 8.8e-3 of 7 and 2.2e-2 of 15 (rms 5.7e-4 / 4.9e-4); Metal (Apple M6, #887) lowers it too, at 9.4e-3 of 7 and 1.7e-2 of 15.2 (rms 5.6e-4 /
-4.5e-4); Vulkan (#886) not measured yet. Chat with audio: #777 (below); MiniCPM-o 2.6's tower
-from the safetensors: #780 (below).
+4.5e-4); Vulkan (RTX 4090, #886) lowers it as well, at 1.1e-2 of 7 and 2.4e-2 of 15.2 (rms 7.4e-4 / 4.6e-4). Chat with audio: #777 (below);
+MiniCPM-o 2.6's tower from the safetensors: #780 (below).
 
 **MiniCPM-o 2.6 audio tower from the safetensors (#780).** openbmb ships no audio GGUF for 2.6; its tower is in `openbmb/MiniCPM-o-2_6`'s
 safetensors: `apm.*` (`MiniCPMWhisperEncoder` = HF `WhisperEncoder` names, Whisper-medium, bf16) and `audio_projection_layer.linear{1,2}`.
@@ -1260,7 +1260,7 @@ weights), which `minicpmo_audio_remote_check.py` checks against 2.6's own remote
 concatenation): the engine is 2.9e-5 of 10.5, 5.5e-4 of 30 and 2.6e-4 of 29.5 (the 29-s `indian-accent` clip) from it. Assets: artifact
 `models/minicpmo26-audio-tower-issue-780.tar.gz` (into `~/models/hf/`: config.json and a model.safetensors holding only the audio tensors, fetched
 by byte ranges of shard 4, plus the wavs and references). GPU on CUDA (#778): 7.8e-3 of 10.5 and 5.5e-2 of 30 (rms 4.8e-4 / 9.5e-4); on Metal (Apple M6, #887): 3.5e-3 of 10.5 and
-4.1e-2 of 30.1 (rms 4.1e-4 / 9.8e-4).
+4.1e-2 of 30.1 (rms 4.1e-4 / 9.8e-4); on Vulkan (RTX 4090, #886): 2.6e-3 of 10.5 and 4.4e-2 of 30.1 (rms 3.9e-4 / 9.3e-4).
 
 **MiniCPM-o audio chat (#777, 2026-12-02).** The audio GGUF loads as the `audio` auxiliary source (`AuxiliaryRoles.Audio`; hosted `auxiliary: {audio: …}`,
 `LlmLoadOptions.Auxiliary`), and `GgufImporter.FindCompanions` finds it beside a text GGUF on its own: the first `whisper` GGUF with `audio_pool_step` in
@@ -3561,7 +3561,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ...; real SD 1.5 Canny + depth pair on CUDA / Vulkan #1012) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
-| FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
+| FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; InstantX Union and XLabs Canny v3 on FLUX.1-dev checked on CUDA, #785) | [below](#flux-controlnet-kinds) |
 | SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; real InstantX Canny, alimama Inpainting, SD3.5 Large Canny / Depth on CUDA #840) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
@@ -4333,7 +4333,31 @@ control latents), CPU on the Mac mini: union ControlNet (num_mode 4, 1 + 1 block
 **84.8 dB**; XLabs ControlNet (2 dual / 0 single blocks, random hint block) on a 3-dual-block tiny transformer (`dev3/`, where i mod 2 and
 ⌊i / 2⌋ differ) at 0.7 **86.0 dB**, first half **87.8 dB**, identical from XLabs' original names; plain + union ControlNets (0.7 / 0.5, mode 1)
 **81.8 dB** (also from a `.slm`), one union ControlNet for two images (modes 0 / 3 at 0.6 / 0.8) **81.2 dB**; the uncontrolled images are
-12-22 dB away. GPU runs and real checkpoints: follow-up issues.
+12-22 dB away. On the AMD EPYC CPU / RTX 5090 (CUDA) (#785): union mode 2 **81.8 / 81.2 dB**, first half **87.8 / 83.0 dB**; XLabs **86.0 /
+86.0 dB**, first half **84.8 / 82.3 dB** (diffusers and original names identical); plain + union **83.0 / 79.6 dB**, one union ControlNet for two
+images **82.3 / 81.2 dB**; `TinyFluxControlNetTests` 81.8 dB (full) / 81.8 dB (first half) on CUDA. The UNet ControlNets (`ControlNetTests`,
+#721 changed their control binding too) on the same machine: graph 6.5e-7 (SD 1.5) / 2.0e-6 (SDXL) relative RMS on CUDA, images **83.0 dB**
+(SD 1.5 Canny) / **67.0 dB** (SDXL Canny) on CUDA. Vulkan unchecked (no Vulkan driver on that machine).
+
+Real checkpoints (2026-12-06, #785; catalog entries `flux.1-dev-controlnet-union`, `flux.1-dev-xlabs-controlnet-canny`): on city96's FLUX.1-dev
+Q8_0 GGUF with its companions, against diffusers' `FluxControlNetPipeline` on the very same files as for the [Canny ControlNet](#flux-controlnet)
+(tools/make-flux-controlnet-real-references.py, now with `--mode` and XLabs' pixel hint; the same cathedral Canny map, 768×768, 20 steps,
+guidance 3.5; `FluxDevControlNetTests` cases `union` / `xlabs`), CUDA (RTX 5090):
+
+- InstantX/FLUX.1-dev-Controlnet-Union (5 dual / 10 single-stream blocks, 10 modes) in its canny mode 0 at the model card's scale 0.5: one
+  ControlNet + transformer evaluation at 512×512 **2.8e-4** relative RMS (the transformer alone 0.138 away), the image **47.9 dB** (the
+  uncontrolled one 11.4 dB away).
+- XLabs-AI/flux-controlnet-canny-v3 from XLabs' original `flux-canny-controlnet-v3.safetensors` at scale 0.7 (the diffusers model card's):
+  **3.4e-4** (0.233 without the ControlNet), the image **45.6 dB** (uncontrolled 11.3 dB away). diffusers has no loader for the original
+  names; the reference ran XLabs-AI/flux-controlnet-canny-diffusers, which holds exactly the same tensors (the fused `qkv` split into
+  q / k / v, every other tensor bit-identical).
+- Shakker-Labs/FLUX.1-dev-ControlNet-Union-Pro-2.0: its config has `num_mode: null`, 6 dual / 0 single-stream blocks, so it is a plain
+  InstantX-layout ControlNet (no mode, no single-stream residuals); not compared with diffusers.
+
+Reference notes: the f32 union ControlNet (12 GB) and the f32 T5 (19 GB) do not fit a 32 GB GPU together, so `--offload` puts the ControlNet
+into diffusers' offload chain (~12 s per step on the RTX 5090). BFL's FLUX.1-dev repository is gated; any FLUX.1-dev diffusers folder without
+transformer weights serves as FOLDER. References: artifacts `models/flux-controlnet-union-xlabs-refs-issue-785.tar.gz` (FLUX) and
+`models/sd-controlnet-refs-issue-785.tar.gz` (`ControlNetTests`), both into `~/models`.
 
 <a id="sd3-controlnet"></a>
 SD3 / SD3.5 ControlNets (2026-12-02, #784): diffusers' `SD3ControlNetModel` (folder or file) loads through the role `controlnet` (further ones by
@@ -4793,7 +4817,7 @@ column says what is missing), **community only**, **not run** (selected, not rea
 | 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | **verified** (CPU, Vulkan, CUDA) in section 41 (#279): all four revisions (e2e / raw, RNN-T / CTC) |
 | 14 | nvidia/parakeet-ctc-1.1b | NVIDIA | 2023-12-28 | 47k / 67 | HF `parakeet_ctc`, NVIDIA's own `q8_0.gguf` | not run (maps like the verified parakeet-ctc-0.6b) |
 | 15 | moonshine-ai/moonshine-streaming-medium | Moonshine AI | 2026-01-06 | 44k / 35 | HF `moonshine_streaming` | needs arch: sliding-window streaming encoder |
-| 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | **supported** (section 45.1, #875): `MoshiImporter` + `MoshiSpeechRecognizer`; verified on kyutai/stt-1b-en_fr (CPU), the 2.6b itself is #931 |
+| 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | **supported** (section 45.1, #875): `MoshiImporter` + `MoshiSpeechRecognizer`; verified on kyutai/stt-1b-en_fr and stt-2.6b-en (CPU, CUDA; #931) |
 | 17 | facebook/omniASR-LLM-7B | Meta | 2025-11-27 | 0 / 49 | fairseq2 checkpoint | needs arch: wav2vec2 encoder + LLM decoder in fairseq2 layout |
 | 18 | nvidia/canary-qwen-2.5b | NVIDIA | 2025-06-26 | 25k / 474 | `.nemo` | needs a `.nemo` (tar of NeMo checkpoint) reader plus the FastConformer + Qwen3 SALM wrapper |
 | 19 | openai/whisper-small | OpenAI | 2022-09 | 4.5M / 657 | HF, whisper.cpp | verified |
@@ -7406,15 +7430,36 @@ References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_stt_reference.
 `~/models/s2s/stt-1b-en_fr` with `stt-1b-en_fr-ref`, torch from `~/venvs/diffusers`. `MoshiSttTests` (Sharplight.TextToSpeech.Tests; `SHARPLIGHT_MOSHI_STT` /
 `SHARPLIGHT_MOSHI_STT_REF` for another model):
 
-| check (stt-1b-en_fr, jfk.wav, 145 frames) | CPU (Apple M6) |
-|---|---|
-| Mimi codes of the padded recording (32 codebooks) vs the package's whole encode / streaming encode | 0 / 3 frames differ (the package's own two encodes differ in the same 3, deep acoustic codebooks) |
-| teacher forced: input tokens, text argmax disagreements | identical, 0 |
-| worst top text logit error, temporal output relative RMS | 1.8e-3, 3.8e-4 |
-| `TranscribeAsync` (greedy, word timestamps) | the reference's text and all 22 word times |
-| speed (first run, compiles included) | 135 ms per 80 ms frame |
+| check (stt-1b-en_fr, jfk.wav, 145 frames) | CPU (Apple M6) | CPU (EPYC 7543, #931) | CUDA (RTX 5090, #931) |
+|---|---|---|---|
+| Mimi codes of the padded recording (32 codebooks) vs the package's whole encode / streaming encode | 0 / 3 frames differ (the package's own two encodes differ in the same 3, deep acoustic codebooks) | 0 / 3 | 0 / 3 |
+| teacher forced: input tokens, text argmax disagreements | identical, 0 | identical, 0 | identical, 0 |
+| worst top text logit error, temporal output relative RMS | 1.8e-3, 3.8e-4 | 1.8e-3, 4.0e-4 | 1.4e-3, 4.7e-4 |
+| `TranscribeAsync` (greedy, word timestamps) | the reference's text and all 22 word times | the same | the same |
+| speed (first run, compiles included) | 135 ms per 80 ms frame | 101 ms per 80 ms frame | 498 ms per 80 ms frame (CUDA compiles) |
+| live (250 ms buffers, 240 ms steps): updates, first final, wall time per frame | — | 21 final (19 before the end) / 30 partial, 1.50 s, 67.1 ms | 21 final (19 before the end) / 31 partial, 1.50 s, 21.1 ms |
+| live codec + temporal step per frame: windowed / streaming encode | — | 96.7 / 70.1 ms | 7.3 / 2.3 ms |
 
-The reference's smallest top-2 text margin is 0.012. `kyutai/stt-2.6b-en` and the GPU rows are #931.
+The reference's smallest top-2 text margin is 0.012. Metal rows: docs/model-support/962.md.
+
+**kyutai/stt-2.6b-en** (@ a07aec56, #931): the same code (head dim 64, 48 layers, sliding window 375, 1 s silence prefix = 13 frames, 2.5 s delay = 32
+frames; English only, a 4000-entry text vocabulary). Reference `make_moshi_stt_reference.py` on 9031898e6dc8 (moshi 0.2.13 in `~/venvs/moshi`, CPU f32, ~11 GB);
+the package's own whole and streaming Mimi encodes differ in 16 of the 183 frames (deep acoustic codebooks), its smallest top-2 text margin is 0.198.
+`MoshiSttTests` with `SHARPLIGHT_MOSHI_STT=~/models/s2s/stt-2.6b-en SHARPLIGHT_MOSHI_STT_REF=~/models/s2s/stt-2.6b-en-ref`, CPU and `SHARPLIGHT_TEST_PROVIDER=cuda`:
+
+| check (stt-2.6b-en, jfk.wav, 183 frames) | CPU (EPYC 7543) | CUDA (RTX 5090) |
+|---|---|---|
+| Mimi codes vs the package's whole / streaming encode | 0 / 16 frames differ | 0 / 16 |
+| teacher forced: input tokens, text argmax disagreements | identical, 0 | identical, 0 |
+| worst top text logit error, temporal output relative RMS | 5.7e-3, 2.1e-3 | 1.0e-2, 3.4e-3 |
+| `TranscribeAsync` (greedy, word timestamps) | the reference's text ("and so, my fellow americans ask not ...") and all 22 word times | the same |
+| speed (first run, compiles included) | 159 ms per 80 ms frame | 17.7 ms per 80 ms frame |
+| live (250 ms buffers, 240 ms steps): updates, first final, wall time per frame | 8 final (6 before the end) / 10 partial, 3.75 s, 175 ms | 15 final (13 before the end) / 22 partial, 3.25 s, 22.9 ms |
+| live codec + temporal step per frame: windowed / streaming encode | 154 / 169 ms (6 updates: slower than real time) | 7.9 / 4.6 ms |
+
+The 2.6b runs ~2x slower than real time on the EPYC's CPU (in the parallel suite), so the live test's source is paced by the recognizer's steps (at most two
+buffers ahead) instead of wall-clock time alone; with the wall-clock source every buffer arrived before the first step and no update was final before the end.
+CPU timings are with the class's other tests running in parallel. References: artifact `refs/moshi-stt-refs-issue-931.tar.gz` (both models, into `~/models/s2s`).
 
 ### 45.2 Qwen2.5-Omni token2wav (2026-12-02, issue #870)
 
@@ -7434,24 +7479,24 @@ gives the `audio-codec` model `qwen25_omni_token2wav` (`Qwen25OmniToken2WavAdapt
   three AMP blocks each (anti-aliased SnakeBeta: Kaiser-windowed sinc ×2 up / down with replicate padding, as `TorchActivation1d`), clamp ±1. Mels longer than
   3000 frames are vocoded in windows with 64 frames of context on each side (equal to the single pass within 1e-5).
 
-Checked (`Qwen25OmniToken2WavTests`, Sharplight.TextToSpeech.Tests, CPU on the Mac mini; CUDA rows on the RTX 5090, #1030, in brackets) against
+Checked (`Qwen25OmniToken2WavTests`, Sharplight.TextToSpeech.Tests, CPU on the Mac mini; CUDA rows on the RTX 5090, #1030, in brackets; Metal rows on the Mac mini's M6, #1867, in braces) against
 `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py ref` (transformers 5.25 `Qwen2_5OmniToken2WavModel`, f32, the reference's
 noise; it loads only the `token2wav.*` tensors), relative RMS:
 
 | check | tiny random (30 codes) | Qwen2.5-Omni-3B (100 codes, Chelsie) |
 |---|---|---|
 | time points, Kaiser filter | exact (1e-7) | — |
-| speaker conditions (ECAPA of the reference mel, both guidance rows) | 3.3e-7 [2.9e-7] | 1.1e-6 [4.7e-7] |
-| first DiT evaluation (t = 0), conditioned / unconditioned | 4.5e-7 / 2.8e-7 [4.7e-7 / 3.0e-7] | 7.2e-7 / 8.2e-7 [8.0e-7 / 8.7e-7] |
-| flow mel (9 RK4 steps) | 3.5e-7 [3.6e-7] | 4.7e-7 [8.0e-7] |
-| BigVGAN waveform from the reference mel | 4.9e-7 [4.5e-7] | 9.5e-5 [9.6e-5] |
+| speaker conditions (ECAPA of the reference mel, both guidance rows) | 3.3e-7 [2.9e-7] {2.8e-7} | 1.1e-6 [4.7e-7] {5.0e-7} |
+| first DiT evaluation (t = 0), conditioned / unconditioned | 4.5e-7 / 2.8e-7 [4.7e-7 / 3.0e-7] {4.7e-7 / 3.0e-7} | 7.2e-7 / 8.2e-7 [8.0e-7 / 8.7e-7] {8.1e-7 / 9.4e-7} |
+| flow mel (9 RK4 steps) | 3.5e-7 [3.6e-7] {3.5e-7} | 4.7e-7 [8.0e-7] {5.3e-7} |
+| BigVGAN waveform from the reference mel | 4.9e-7 [4.5e-7] {4.5e-7} | 9.5e-5 [9.6e-5] {3.2e-5} |
 | codes → audio end to end, `.slm` round trip | pass, identical | pass, identical |
-| decode time, cold (compiles included) / warm: CPU M6; [CUDA RTX 5090]; CPU EPYC 7543 | 0.43 s for 0.6 s of audio; [1.95 / 0.02 s]; 0.66 / 0.21 s | 37.4 s for 2.0 s of audio; [4.9 / 0.28 s]; 16-31 / 15-30 s (suite load) |
+| decode time, cold (compiles included) / warm: CPU M6; [CUDA RTX 5090]; {Metal M6}; CPU EPYC 7543 | 0.43 s for 0.6 s of audio (#1867: 0.10-0.28 / 0.07-0.10 s); [1.95 / 0.02 s]; {0.8-5.5 / 0.03-0.05 s, 5.5 s with an empty pipeline cache}; 0.66 / 0.21 s | 37.4 s for 2.0 s of audio (#1867: 6.2-8.7 / 5.8 s, 27 s once under memory pressure); [4.9 / 0.28 s]; {7.3-21.3 / 2.9-3.1 s, 21.3 s with an empty pipeline cache}; 16-31 / 15-30 s (suite load) |
 
 The tiny folder `~/models/hf/tiny-random-qwen2_5-omni-speech` (the #869 tiny thinker plus a random talker and token2wav, `make_..._reference.py make-tiny`) is artifact
 `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` (into `~/models/hf`), the 3B references `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`
 (into `~/models/hf/Qwen2.5-Omni-3B`). The talker is section 45.4 (#1028). Not done: the conversation (thinker → talker → token2wav as `ISpeechConversation`, chat audio
-output, streaming; #1029; catalog entry there), Metal and Vulkan rows (#1867, #1868; CUDA errors are float32-level, so CUDA has the CPU bounds).
+output, streaming; #1029; catalog entry there), Vulkan rows (#1868; CUDA and Metal errors are float32-level, so they have the CPU bounds).
 
 ### 45.3 Kyutai delayed-streams TTS (2026-12-02, issue #930)
 

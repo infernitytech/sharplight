@@ -40,8 +40,12 @@ internal sealed partial class GraphLowerer
     /// A value of the group that only int8 convolutions read besides the group, stored only in their int8 channels-last form (#1722,
     /// <see cref="LowerConvInt8WithCodes"/>: an int8 convolution's codes epilogue for the batches where the convolution splits K).
     /// </param>
+    /// <param name="poolHead">
+    /// A max pool whose output only the group reads (<see cref="LoweringUnit.PoolHead"/>, #1735): the int8 store's kernel takes the window
+    /// maxima from the pool's input itself; where that kernel does not apply, the pool runs first as its own launch.
+    /// </param>
     private void LowerElementwise(List<Node> group, List<Value> outputs, Node? normTail = null, Node? normHead = null, Func<Bindings, bool>? storedBy = null,
-        Value? int8Codes = null)
+        Value? int8Codes = null, Node? poolHead = null)
     {
         var shapeValue = group[0].Output.Shape;
         var inputs = new List<TensorRef>();
@@ -53,6 +57,16 @@ internal sealed partial class GraphLowerer
         var intLocals = new HashSet<string>(StringComparer.Ordinal);
         SlotSumSource? slotSum = null;
         string? slotSumStatement = null, plainStatement = null, bf16SlotSumStatement = null;
+        // A folded pool reads the codes' int8 channels-last form (#1735; staged when their producer did not store it), else its f32 input.
+        var poolX = poolHead is null ? null
+            : _int8Pools.Contains(poolHead) ? ConvInt8Input(poolHead, poolHead.Inputs[0].Shape[1].Fixed) : Ref(poolHead.Inputs[0]);
+        if (poolX is not null && poolX.Type != DataType.F32 && !_int8Pools.Contains(poolHead!))
+        {
+            LowerPool(poolHead!);
+            poolHead = null;
+        }
+
+        var inlineLoads = new Dictionary<int, string>();
 
         int Input(Value v)
         {
@@ -71,6 +85,15 @@ internal sealed partial class GraphLowerer
             if (names.TryGetValue(v, out var existing))
             {
                 return existing;
+            }
+
+            if (poolHead is not null && v == poolHead.Output)
+            {
+                // The pool's window maximum, taken from its input in the int8 store's kernel (#1735).
+                int pooled = inputs.Count;
+                inputs.Add(poolX!);
+                inlineLoads[pooled] = PoolWindowMax(poolHead, poolX!, pooled);
+                return names[v] = "a" + pooled;
             }
 
             if (_foldedGathers.TryGetValue(v, out var gather))
@@ -211,9 +234,22 @@ internal sealed partial class GraphLowerer
 
         // #1722: the codes int8 convolutions read, also stored in their int8 channels-last form.
         if (loads.Count == 0 && bf16Loads.Count == 0 && intLocals.Count == 0
-            && TryLowerElementwiseInt8($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, outputs, outs, statements,
-                int8Codes is null ? null : (int8Codes, Stored(int8Codes))))
+            && TryLowerElementwiseInt8(poolHead is null ? $"fused[{label}]" : $"Pool+fused[{label}]", group, shape, shapeValue.Symbol, inputs, outputs, outs,
+                statements, int8Codes is null ? null : (int8Codes, Stored(int8Codes)), inlineLoads, poolHead))
         {
+            return;
+        }
+
+        if (poolHead is not null && _int8Pools.Contains(poolHead))
+        {
+            throw new InvalidOperationException($"Pool+fused[{label}]: the pool of int8 codes has no int8 store.");
+        }
+
+        if (poolHead is not null)
+        {
+            // The int8 store does not apply: the pool runs first and the group reads its output.
+            LowerPool(poolHead);
+            LowerElementwise(group, outputs, normTail, normHead, storedBy, int8Codes);
             return;
         }
 

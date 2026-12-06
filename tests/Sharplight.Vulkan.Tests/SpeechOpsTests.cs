@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -12,12 +13,16 @@ public sealed class SpeechOpsTests
     [InlineData(8, 8, 3, 2, 1, 1, 8, true)]
     [InlineData(4, 6, 20, 10, 5, 0, 1, false)]
     [InlineData(4, 4, 12, 6, 3, 0, 1, true)]
-    public void ConvTranspose1d_MatchesTheCpu(int channels, int outputs, int taps, int stride, int cropLeft, int outputPadding, int groups, bool bias)
+    // The GEMM + overlap-add form (#1869): matvec (2 rows), Metal's two-tile matvec_mma (9) and GEMM (33) row counts; Mimi's causal crop (0) and a centred one.
+    [InlineData(128, 64, 8, 4, 0, 0, 1, true)]
+    [InlineData(64, 32, 10, 5, 2, 0, 1, false)]
+    [InlineData(256, 96, 12, 6, 3, 1, 1, true, true)]
+    public void ConvTranspose1d_MatchesTheCpu(int channels, int outputs, int taps, int stride, int cropLeft, int outputPadding, int groups, bool bias, bool halfWeight = false)
     {
         Gpu.Require();
         var tg = new TG();
         var x = tg.InF("x", TG.T, channels);
-        var inputs = new List<Value> { x, tg.RandW("w", DataType.F32, 0.4f, channels, outputs / groups, taps) };
+        var inputs = new List<Value> { x, tg.RandW("w", halfWeight ? DataType.F16 : DataType.F32, 0.4f, channels, outputs / groups, taps) };
         if (bias)
         {
             inputs.Add(tg.RandW("b", DataType.F32, 1f, outputs));
@@ -26,7 +31,9 @@ public sealed class SpeechOpsTests
         var attributes = Attributes.From(("stride", (long)stride), ("crop_left", (long)cropLeft), ("crop_right", (long)cropLeft), ("output_padding", (long)outputPadding), ("groups", (long)groups));
         tg.B.Output("y", tg.B.Emit1("ConvTranspose1d", inputs, attributes));
         var steps = new[] { 2, 9, 33 }.Select((t, i) => new Step(t, 0, (x, Rnd.F((long)t * channels, 30 + i)))).ToList();
-        Diff.Check("ConvTranspose1d", tg.B.Build(), steps, 2e-4, 1e-4, maxTokens: 64, what: $"{channels}->{outputs} k{taps} s{stride}");
+        // f16 kernels run on the f16-weight matmuls, whose few-row kernels round the activations to f16 (~1e-3 relative).
+        double tolerance = halfWeight ? 3e-3 : 2e-4;
+        Diff.Check("ConvTranspose1d", tg.B.Build(), steps, tolerance, halfWeight ? tolerance : 1e-4, maxTokens: 64, what: $"{channels}->{outputs} k{taps} s{stride}");
     }
 
     [Theory]
@@ -81,6 +88,69 @@ public sealed class SpeechOpsTests
             };
         }).ToList();
         Diff.Check("Lstm", tg.B.Build(), steps, 5e-4, 1e-4, maxTokens: 64, what: $"spans h{hidden} reverse={reverse}");
+    }
+
+    /// <summary>
+    /// The recurrent weight forms of the Lstm lowering (#1858; the kernel reads them transposed): a constant and a computed value (transposed by
+    /// a copy kernel) against the CPU, and f16 / bf16 weights (transposed on the host; f16 is read as f16) against the CPU running the same
+    /// values in f32; under <see cref="MatrixPrecision.Reduced"/> f32 weights become f16 (f16 tolerance).
+    /// </summary>
+    [Theory]
+    [InlineData("reduced", 256)]
+    [InlineData("constant", 37)]
+    [InlineData("computed", 300)]
+    [InlineData("f16", 64)]
+    [InlineData("bf16", 300)]
+    public void Lstm_RecurrentWeightForms_MatchTheCpu(string form, int hidden)
+    {
+        Gpu.Require();
+        long n = 4L * hidden * hidden;
+        var type = form switch { "f16" => DataType.F16, "bf16" => DataType.BF16, _ => DataType.F32 };
+        byte[] bytes = Rnd.WeightBytes(type, n, 77, 0.3f);
+        float[] values = type == DataType.F16
+            ? [.. MemoryMarshal.Cast<byte, Half>(bytes).ToArray().Select(v => (float)v)]
+            : type == DataType.BF16
+                ? [.. MemoryMarshal.Cast<byte, ushort>(bytes).ToArray().Select(v => BitConverter.UInt32BitsToSingle((uint)v << 16))]
+                : MemoryMarshal.Cast<byte, float>(bytes).ToArray();
+        (ComputeGraph Graph, Value Gates) Build(bool device)
+        {
+            var tg = new TG();
+            var gates = tg.InF("g", TG.T, 4 * hidden);
+            var w = form switch
+            {
+                "constant" => tg.Const("w", values, 4 * hidden, hidden),
+                "computed" => tg.B.Emit1("Mul", [tg.WF("w", [.. values.Select(v => v * 0.5f)], 4 * hidden, hidden), tg.Const("two", [2f], 1)], null),
+                _ => device ? tg.W("w", type, new Shape(4 * hidden, hidden), bytes) : tg.WF("w", values, 4 * hidden, hidden),
+            };
+            tg.B.Output("y", tg.B.Emit1("Lstm", [gates, w], Attributes.From(("reverse", form == "computed"))));
+            return (tg.B.Build(), gates);
+        }
+
+        var (graph, gates) = Build(true);
+        var steps = new[] { 1, 13 }.Select((t, i) => new Step(t, 0, (gates, Rnd.F((long)t * 4 * hidden, 50 + i)))).ToList();
+        if (form == "reduced")
+        {
+            Diff.Check("Lstm", graph, steps, 3e-3, 3e-3, maxTokens: 64, what: $"{form} h{hidden}", precision: MatrixPrecision.Reduced);
+            return;
+        }
+
+        if (type == DataType.F32)
+        {
+            Diff.Check("Lstm", graph, steps, 5e-4, 1e-4, maxTokens: 64, what: $"{form} h{hidden}");
+            return;
+        }
+
+        var (cpuGraph, cpuGates) = Build(false);
+        var device = Diff.RunVulkan(graph, steps);
+        var cpu = Diff.RunCpu(cpuGraph, [.. steps.Select(s => s with { Inputs = [(cpuGates, s.Inputs[0].Data)] })]);
+        for (int i = 0; i < steps.Count; i++)
+        {
+            Assert.Equal(cpu[i].Length, device[i].Length);
+            for (int k = 0; k < cpu[i].Length; k++)
+            {
+                Assert.True(Math.Abs(cpu[i][k] - device[i][k]) <= 5e-4 + 1e-4 * Math.Abs(cpu[i][k]), $"{form} h{hidden} step {i} [{k}]: {device[i][k]} vs {cpu[i][k]}");
+            }
+        }
     }
 
     /// <summary>
@@ -174,12 +244,14 @@ public sealed class SpeechOpsTests
     /// <summary>
     /// SequenceConv2d (#1420): pointwise kernels (1×1, stride 1, one group) run as transposes around the matmul kernels — feature axes wider
     /// than the matvec rows (gemm only) and narrower (4 positions, 1-row steps on the matvecs), f16 kernels with f16 activations as matmuls on
-    /// f16 weights; a 3×3 stride-2 and a depthwise kernel check the direct kernel next to them.
+    /// f16 weights (#1897: the f16 4-position case's 12-row step runs on Metal's two-tile matvec_mma, as a matmul's 9-16 rows); a 3×3
+    /// stride-2 and a depthwise kernel check the direct kernel next to them.
     /// </summary>
     [Theory]
     [InlineData(256, 256, 32, 1, 1, 1, 1, "f32", true, 2e-4)]
     [InlineData(256, 256, 16, 1, 1, 1, 1, "f16", true, 3e-3)]
     [InlineData(64, 96, 4, 1, 1, 1, 1, "f32", false, 2e-4)]
+    [InlineData(256, 288, 4, 1, 1, 1, 1, "f16", true, 3e-3)]
     [InlineData(96, 64, 9, 1, 1, 1, 1, "f32", true, 2e-4)]
     [InlineData(8, 16, 17, 3, 3, 2, 1, "f32", true, 2e-4)]
     [InlineData(16, 16, 9, 3, 3, 2, 16, "f32", true, 2e-4)]

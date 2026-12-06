@@ -1,3 +1,4 @@
+using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -135,6 +136,8 @@ public sealed class EncoderEpilogueGemmTests
     [InlineData(8, 197, false)]
     [InlineData(8, 197, true)]
     [InlineData(1, 50, true)]
+    [InlineData(1, 197, false)]
+    [InlineData(1, 197, true)]
     public void PreNormLayerMatchesCpu(int batch, int tokens, bool large)
     {
         Gpu.Require();
@@ -180,6 +183,11 @@ public sealed class EncoderEpilogueGemmTests
             Assert.False(names.Any(n => n.Contains($"[{Hidden}→{3 * Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
             Assert.False(names.Any(n => n.Contains($"[{Hidden}→{Inner}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
             Assert.True(names.Count(n => n.StartsWith("layernorm", StringComparison.Ordinal)) >= 1, all);
+            // The up projection's store, or at one image of 197 rows its split-K reduction (#1748), writes the down projection's f16 input.
+            if (rows >= 197)
+            {
+                Assert.False(names.Any(n => n.Contains($"[{Inner}→{Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
+            }
         }
     }
 
@@ -293,6 +301,58 @@ public sealed class EncoderEpilogueGemmTests
             // fa in one key range (or the combine of key ranges) writes the copy, so the o projection converts nothing.
             Assert.True(names.Any(n => n.StartsWith("attention", StringComparison.Ordinal)
                 && (n.Contains("→ranged f16", StringComparison.Ordinal) || n.Contains("combine f16 copy", StringComparison.Ordinal))), all);
+            Assert.False(names.Any(n => n.Contains($"[{Hidden}→{Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
+        }
+    }
+
+    /// <summary>
+    /// #1748: the attention block of <see cref="FastPrecisionAttentionBlockMatchesCpu"/> with a fixed batch (static rows, as OnnxBench's
+    /// <c>"fixbatch"</c> encoders): on CUDA and NVIDIA Vulkan <c>fe</c>'s epilogue writes the o projection's plain f16 input (<c>O_H16</c>; no
+    /// <c>x→ranged f16</c> launch). With <paramref name="ranged"/> the V bias is 4·10^4: every output value lies between 2^15 and f16's
+    /// largest value, which the plain copy holds unscaled. Checked per row against the CPU.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 197, false)]
+    [InlineData(4, 197, true)]
+    [InlineData(2, 100, false)]
+    public void FixedBatchAttentionBlockMatchesCpu(int batch, int tokens, bool ranged)
+    {
+        Gpu.Require();
+        const int Heads = 12;
+        const int HeadSize = 64;
+        const int Hidden = Heads * HeadSize;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", batch * tokens, Hidden);
+        var qkvBias = Rnd.F(3 * Hidden, 31, 0.5f);
+        for (int i = 2 * Hidden; ranged && i < 3 * Hidden; i++)
+        {
+            qkvBias[i] += 4e4f;
+        }
+
+        var qkv = b.Add(b.MatMul(x, tg.RandW("wqkv", DataType.F16, 0.05f, 3 * Hidden, Hidden)), tg.Const("bqkv", qkvBias, 3 * Hidden));
+        Value Part(int i) => b.Reshape(b.Slice(qkv, -1, i * Hidden, Hidden), 0, Heads, HeadSize);
+        var attention = b.Emit1("Attention", [Part(0), Part(1), Part(2)], Attributes.From(("scale", 1f / MathF.Sqrt(HeadSize)),
+            (BatchedAttention.RowsAttribute, (long)tokens), (BatchedAttention.KeysAttribute, (long)tokens)));
+        var o = b.Add(b.MatMul(b.Reshape(attention, 0, Hidden), tg.RandW("wo", DataType.F16, 0.03f, Hidden, Hidden)), tg.Const("bo", Rnd.F(Hidden, 32, 0.5f), Hidden));
+        b.Output("y", b.Add(o, x));
+        var graph = b.Build();
+        var steps = new List<Step> { new(1, 0, (x, Rnd.F((long)batch * tokens * Hidden, 40))) };
+        ICompiledSegment? segment = null;
+        var got = Diff.RunVulkan(graph, steps, precision: MatrixPrecision.Fast, inspect: m =>
+        {
+            segment = m.Segments[0];
+            ConvChannelsLastTests.SetProfile(segment);
+        })[0];
+        var want = Diff.RunCpu(graph, steps)[0];
+        AssertRowsClose(got, want, Hidden, "");
+
+        // Where fe runs the register softmax: CUDA, and Vulkan devices whose fragment layout is known.
+        bool registerSoftmax = segment is CudaSegment || Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixMmaLayout);
+        if (registerSoftmax && segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } names)
+        {
+            string all = string.Join("; ", names);
+            Assert.True(names.Any(n => n.StartsWith("attention", StringComparison.Ordinal) && n.Contains("→f16", StringComparison.Ordinal)), all);
             Assert.False(names.Any(n => n.Contains($"[{Hidden}→{Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
         }
     }

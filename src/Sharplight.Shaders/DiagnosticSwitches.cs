@@ -247,6 +247,12 @@ internal static class DiagnosticSwitches
     public static bool NoSplitReduce { get; } = ReadBool("SHARPLIGHT_SPLIT_REDUCE") is false;
 
     /// <summary>
+    /// True (<c>SHARPLIGHT_MINMAX_REDUCE=0</c>) when a Reduce max and a Reduce min of the same tensor over the same axes (DynamicQuantizeLinear's
+    /// pair) stay two split reductions instead of one pass computing both (#1726).
+    /// </summary>
+    public static bool NoMinMaxReduce { get; } = ReadBool("SHARPLIGHT_MINMAX_REDUCE") is false;
+
+    /// <summary>
     /// Metal code keeps Slang's named locals (#827): Slang's MSL emitter folds a local that is used once into its use, also past a
     /// <c>GroupMemoryBarrierWithGroupSync</c> (stores stop the folding, barriers do not; its CUDA emitter keeps the order). A reduction that
     /// reads its result from groupshared memory before the barrier that lets other threads overwrite it
@@ -255,6 +261,12 @@ internal static class DiagnosticSwitches
     /// where the kernel assigns it; Metal's compiler optimizes the code as before. <c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c> turns it off.
     /// </summary>
     public static bool MetalKeepsLocals { get; } = ReadBool("SHARPLIGHT_MTL_SLANG_KEEP_LOCALS") is not false;
+
+    /// <summary>
+    /// The K split of <c>lstm.slang</c> (<c>SHARPLIGHT_LSTM_KS</c>: 1, 2 or 4): each step's recurrent product runs on 256 x KS threads, every
+    /// 256 of them over one KS-th of the hidden state (#1858); unset = the lowering's choice.
+    /// </summary>
+    public static int? LstmKSplit { get; } = ReadInt("SHARPLIGHT_LSTM_KS") is 1 or 2 or 4 ? ReadInt("SHARPLIGHT_LSTM_KS") : null;
 
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = ReadInt("SHARPLIGHT_COMPILE_IDLE_MS") ?? 5000;
@@ -373,6 +385,13 @@ internal static class DiagnosticSwitches
     /// concatenation, row stride the full width (#759; off with <c>SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1</c>: the concatenation copies them).
     /// </summary>
     public static bool SplitProductsInPlace { get; } = ConcatInPlace && !IsSet("SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE");
+
+    /// <summary>
+    /// Strided products of a split <c>MatMul</c> weight (#1885: the pieces of an LM head compiled for several logits rows) keep one multi-output
+    /// matvec (<c>matvec_sk_multi</c> / <c>mmvq_multi</c>) for their single-row and row-invariant steps, each piece storing its rows with the
+    /// concatenation's row stride; off with <c>SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC=0</c> (one matvec per piece).
+    /// </summary>
+    public static bool SplitProductsMultiMatvec { get; } = ReadBool("SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC") is not false;
 
     /// <summary>
     /// The activation arena avoids bytes freed within this many dependency levels where other free memory fits (<c>ActivationAllocator</c>,
@@ -644,6 +663,18 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8Elementwise { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_ELEMENTWISE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL=0</c>: a max pool whose output only a fused elementwise group storing int8 convolution codes reads
+    /// (ResNet's QDQ after the stem's pool) runs as its own launch writing f32, instead of inside the group's kernel (#1735).
+    /// </summary>
+    public static bool ConvInt8Pool { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL_CODES=0</c>: such a pool over int8 codes an int8 convolution produces reads their f32 values instead of
+    /// the int8 channels-last form the convolution would then store in their place (#1735).
+    /// </summary>
+    public static bool ConvInt8PoolCodes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CODES");
+
+    /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_CODES=0</c>: an elementwise group that materializes both codes read by int8 convolutions and another value
     /// (a ResNet stage's first residual block: the quantized output and its dequantized value) stays its own launch instead of an int8
     /// convolution's store epilogue that writes the codes' int8 channels-last form (#1722).
@@ -895,6 +926,13 @@ internal static class DiagnosticSwitches
     /// it, leave out its f32 rows; <c>SHARPLIGHT_EPILOGUE_HALF_COPY=0</c> disables it.
     /// </summary>
     public static bool EpilogueHalfCopy { get; } = IsNotZero("SHARPLIGHT_EPILOGUE_HALF_COPY");
+
+    /// <summary>
+    /// Let the split-K reduction that applies a matmul's elementwise group (<c>splitk_reduce</c>) write the f16 copy of the group's output that
+    /// the next f16 tensor-core GEMM reads, as the unsplit store does (#1748: an encoder's up projection with bias + GELU at batch 1, where its K
+    /// splits); <c>SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0</c> disables it.
+    /// </summary>
+    public static bool SplitReduceHalfCopy { get; } = IsNotZero("SHARPLIGHT_SPLIT_REDUCE_HALF_COPY");
 
     /// <summary>
     /// Let the fused row norms (RmsNorm / L2 norm groups) write the split activation rows of a pass-2 value that a split-f16 GEMM reads as x,
@@ -1405,8 +1443,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// True (default) when bidirectional attention's key-range combine (#1797), or <c>fa</c> itself in one key range (#1813), writes the
-    /// row-ranged f16 copy of its output that the o projection reads, on devices with 8x8 fragments only (Metal);
-    /// <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
+    /// row-ranged f16 copy of its output that the o projection reads, on devices with 8x8 fragments only (Metal), and <c>fe</c>'s epilogue
+    /// writes the plain f16 copy (<c>O_H16</c>, #1748: CUDA / NVIDIA Vulkan fixed-batch encoders); <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the
+    /// conversion to the projection.
     /// </summary>
     public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
 
@@ -1683,6 +1722,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool SequenceConv2dGemm { get; } = IsNotZero("SHARPLIGHT_SEQCONV2D_GEMM");
 
+    /// <summary>
+    /// Whether a dense ConvTranspose1d of a constant kernel runs as the matmul kernels and an overlap-add instead of the direct per-output
+    /// kernel (#1869; <c>SHARPLIGHT_CONVT1D_GEMM=0</c> keeps the direct kernel).
+    /// </summary>
+    public static bool ConvTranspose1dGemm { get; } = IsNotZero("SHARPLIGHT_CONVT1D_GEMM");
+
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = ReadInt("SHARPLIGHT_CONV1D_TOKENS") ?? 8;
 
@@ -1800,6 +1845,13 @@ internal static class DiagnosticSwitches
     /// the batches whose gemm_cm2 on the f16 activation copy does not split K, instead of applying it in that GEMM's store (#1707).
     /// </summary>
     public static bool UnsplitGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT=0</c>) stages each accumulator of gemm_cm2's unsplit store epilogue (#1707) through
+    /// shared memory on every device instead of applying the group on the accumulator registers where their layout is known (CUDA, Vulkan
+    /// with the mma layout; #1745).
+    /// </summary>
+    public static bool UnsplitGemmEpilogueDirect { get; } = IsNotZero("SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>) keeps a 16-bit-weight matmul's static leading axes ([B, T, K] of a fixed-batch encoder)
@@ -2327,8 +2379,40 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool MmqEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_EPILOGUE");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_SLICED_EPILOGUE=0</c>: on Vulkan, a product whose columns are sliced into the members of a QDQ encoder's merged
+    /// q / k / v projection stores its own group's output and each member's group (output quantize / dequantize, bias) runs as its own
+    /// launch, instead of the Slang int8 GEMM (and its split-K reduction) storing every member's group output (<c>MM_EPI_YSPLIT</c>, #1746).
+    /// </summary>
+    public static bool MmqSlicedEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_SLICED_EPILOGUE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_REDUCE_EPILOGUE=0</c>: the split-K launches of the Slang int8 GEMM's integer products reduce into the product and
+    /// the elementwise group after it runs as its own launch, instead of the reduction (<c>splitk_reduce</c>) applying it (#1746).
+    /// </summary>
+    public static bool MmqReduceEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_REDUCE_EPILOGUE");
+
     /// <summary><c>SHARPLIGHT_MMQ_PAIRS=0</c>: the Slang int8 GEMM stores its accumulators one element at a time, not as 8-byte column pairs (#1704).</summary>
     public static bool MmqStorePairs { get; } = IsNotZero("SHARPLIGHT_MMQ_PAIRS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_SPLIT_STORE=0</c>: the Slang int8 GEMM's store epilogue (Vulkan) writes only f32 rows, and an f32-weights split-f16
+    /// GEMM reading them (a QDQ file's unquantized MLP down projection) converts them in a <c>split_rows</c> launch of its own, instead of
+    /// the store also writing them as block-scaled f16 rows (<c>Y_SPLIT</c>, #1747).
+    /// </summary>
+    public static bool MmqSplitStore { get; } = IsNotZero("SHARPLIGHT_MMQ_SPLIT_STORE");
+
+    /// <summary><c>SHARPLIGHT_SPLIT_TILE64_MAX_ROWS=n</c>: largest batch the split-f16 GEMM runs with 64-token tiles (GraphLowerer.SplitHalfTile64MaxRows).</summary>
+    public static long? SplitHalfTile64MaxRows { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_ROWS");
+
+    /// <summary><c>SHARPLIGHT_SPLIT_TILE64_MAX_WORKGROUPS=n</c>: 128-token split-f16 grids of at least n workgroups keep 128-token tiles (GraphLowerer.SplitHalfTile64MaxWorkgroups).</summary>
+    public static long? SplitHalfTile64MaxWorkgroups { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_WORKGROUPS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS=n</c>: largest weights (N · K values) the split-f16 GEMM runs on 64-token tiles at every row count
+    /// (GraphLowerer.SplitHalfTile64MaxWeights, #1747; 0 keeps the row / workgroup rule only).
+    /// </summary>
+    public static long? SplitHalfTile64MaxWeights { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS");
 
     /// <summary>Disables the tensor-core expert matmul.</summary>
     public static bool MoeNoCoop { get; } = IsSet("SHARPLIGHT_MOE_NO_COOP");

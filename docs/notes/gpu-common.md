@@ -36,12 +36,21 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Matmuls marked `f32_activations` on 16-bit weights (#420, §222) take the same split form (`F32AccurateHalfWeights(n, type)`); CUDA's
   library / native f16 GEMM still serves them from its row threshold by intent (row-ranged f16 copy), `SplitHalfGemmTests.MarkedHalfWeights`;
   Vulkan has no such fallback: the split form at prompt-sized rows, f32 kernels for matvec rows / `SmallCoopGrid` / K not in 32-blocks (Z-Image F16 passes -28..-34 %, §222.1).
+  MoE models (#1445, benchmarks/1445.md): `Strict`'s f16-rounded inputs on 16-bit weights are harmless for dense models (KL ~5e-6 vs float32)
+  but change ~5 % of the top-k expert choices of a BF16 MoE model, whichever product's input is rounded (router, experts or dense
+  projections alike), so KL ends at ~1e-3; the f16 KV cache alone gives ~4e-4 (Full's residual). Float32-grade MoE runs need Full + an f32
+  KV cache (3.3x prefill: Full's expert products take `moe_gemm`'s f32 SIMT form). Bisect such gaps with `bench/results/s1445/sim_rounding.py`
+  (transformers in exact f32 on one GPU, f16 rounding per product group) before suspecting a kernel.
 
 - conv_cl inputs (#575, benchmarks §313): a value read by conv_cl gets its channels-last 16-bit form (plain `YS_PLAIN`, or the scaled
   form's `YS` + exponents) from its producer's store (conv_cl / conv_cm / conv_dw / pool / Resize, `ScaledOutputFor`), and concatenation parts
   are written into their channel ranges. A staging launch (`conv_cl_stage`) per conv cost reduced precision ~20 % on NVIDIA Vulkan. A new
   producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /
   `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` stage per conv for A/B.
+- Time-major sequence convs on the matmul kernels: dense Conv1d as im2col + GEMM (#939 / #985 / #1045 / #1860 row bounds,
+  `Conv1dGemmRows`), pointwise SequenceConv2d as transposes around a GEMM (#1420), dense ConvTranspose1d of a constant kernel as a GEMM
+  into Z [T, O·K] through the host-transposed [O·K, C] kernel + the `convt1d-add` overlap-add (#1869, benchmarks/1869.md,
+  `ConvTranspose1dGemm`; `SHARPLIGHT_CONVT1D_GEMM=0`). The generated direct kernels stay for grouped / small ones only.
 - conv_cl tiles (#906, benchmarks/906.md): the plain form shrinks its tile while the grid stays under `TargetWorkgroups` (64 → 32
   pixels, then 2 → 1 subgroup rows) and takes 32-value K steps below a quarter of it, so K splits (the 64-value steps need K >= 512
   to split at all). The scaled form keeps its own rule (FragN / WarpsM whole). `SHARPLIGHT_CONV_CL_TILE` overrides both for sweeps
@@ -215,7 +224,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
   (`GraphLowerer.NativeEpilogue.cs`, from the same rows), unsplit gemm_cm2's store on the f16 copy (#1707, `EmitHalfActivationMatMul`: MM_EPI
   without GEMM_SPLIT undoes the row-ranged copy's `X_RS` row scale before the group, so no `f16_range_unscale` launch is emitted then;
-  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off), Metal's gemm_sg store / its splitk_reduce (#1757, docs/notes/metal.md) or their own launch
+  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off; on CUDA and MatrixMmaLayout Vulkan devices `MM_EPI_DIRECT` (#1745) applies scale + group on the
+  accumulator elements and keeps the cooperative-matrix stores, `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT=0` stages through shared memory instead), Metal's gemm_sg store / its splitk_reduce (#1757, docs/notes/metal.md) or their own launch
   (gemm_nv2, the matvec rows). A gemm_cm2 store that applies a nonlinear group must see unscaled rows. No fold where no launch at prompt sizes
   would apply the group (`SmallMatrixWithoutEpilogue`, #1757): the group's own launch then writes f32 rows where the unfolded group writes
   only the next GEMM's f16 copy, 4-10 % slower end to end.
@@ -226,6 +236,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SHARPLIGHT_EPILOGUE_HALF_COPY=0` off). `QuantizedActivations` shares a producer's copy also with `PlanMatMul`'s flattened [B·T, K] view
   (`FlattenedRowsOf`), which is a new TensorRef, not `Ref(source)`. Kernel variants of one launch that must agree bit for bit (layernorm_wg's
   LN_SPLIT 0 / 1 / 2) need explicit `fma`: NVIDIA Vulkan contracted `r * w + b` differently with the extra copy stores.
+  #1748 adds the two remaining encoder conversions: `fe`'s register-softmax epilogue writes the o projection's **plain** f16 input (`O_H16`,
+  `PlanAttentionHalfOutput`, through `AttentionSplitStore` like #1712's split rows; static row counts, single f16 products): every output value
+  is a convex combination of the V values fe holds as f16, so it lies in f16's range — `ProducerHalfCopy(..., bounded: true)` registers it
+  without range scales, flags or fixup. And `splitk_reduce` applying the group writes the copy at the split row counts (`MM_EPI_F16`, one
+  2-byte store per value + flags; `ReduceHalfStore`, `SplitReduceWritesHalfCopy`: the plain reduction only, not the fused split-K / slice sums /
+  decode GEMMs), followed by its own fixup. Switches: `SHARPLIGHT_ATTN_O_F16_COPY=0`, `SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0`.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:
@@ -252,6 +268,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   form's precision and nearly its speed. The per-block accumulation (`XB_ACC_ADD`: each block summed from zero, one multiply-add per accumulator
   element and block) stays for the three-product reader and as `SHARPLIGHT_XBLOCKS_ROW_REF=0`. Loading the scales once per 4 blocks and
   shuffling them across the row's lanes was 10-20 % slower (conditional loads in FETCH).
+  Split-f16 token tiles (#1747, benchmarks/1747.md): gemm_cm2's split-f16 form takes 64-token tiles at every row count for weights of up to
+  16M values (`SplitHalfTile64MaxWeights`; encoders), except the three-product `X_BLOCKS` reader (`MatMulPlan.WideSplitTiles`, decided in
+  `PlanMatMul` from `_splitCopies`, so the plan's splits and its launches agree), which keeps the earlier rule (64 up to 256 rows on grids of
+  < 160 128-token workgroups). The 128-token split tile runs one 8-warp workgroup per SM. `SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS` /
+  `_MAX_ROWS` / `_MAX_WORKGROUPS` override the thresholds (A/B).
   Reduced precision (f16 activations) takes the same single-product form for constant f32 weights on `MatrixF16` devices (#905,
   benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
   weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul
@@ -484,4 +505,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - `Reduce` (spatial.slang `reduce`) puts one workgroup (or one subgroup) on each output. Max / min of at most 16 outputs over at least
   64 Ki values split over 4-256 workgroups per output plus a second `reduce` over the partials (#1716, `ReduceSplit`; exact in any order,
   `SHARPLIGHT_SPLIT_REDUCE=0` off); sum-like modes keep one workgroup (their summation order would change). A whole-tensor max of 1.2 M
-  values took ~270 µs on one workgroup.
+  values took ~270 µs on one workgroup. A max and a min of the same value over the same axes (DynamicQuantizeLinear's pair) are one
+  lowering unit (#1726, `FoldMinMaxReduces`: the earlier unit absorbs the later one): when they split, `reduce_minmax` reads x once into
+  both partial rows and a second `reduce_minmax` (MM_PAIR) writes both outputs (`SHARPLIGHT_MINMAX_REDUCE=0` off).
