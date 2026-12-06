@@ -179,13 +179,18 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Token rows of the hand-written int8 MMA GEMM's tile for <paramref name="rows"/> rows of a grid of <paramref name="columns"/> column
     /// tiles over <paramref name="steps"/> 128-value K steps: 64 up to 64 rows, else 128, but for short reductions (at most
-    /// <see cref="NativeMmqShortTileMaxSteps"/> steps) the height of the lower <see cref="NativeMmqTileCost"/> (128 on a tie, #1718).
+    /// <see cref="NativeMmqShortTileMaxSteps"/> steps) the height of the lower <see cref="NativeMmqTileCost"/> (128 on a tie, #1718), and so
+    /// at any K for an integer product (<paramref name="integer"/>, <see cref="IntegerProductMmq(Node, MatMulPlan)"/>) whose 128-row grid is
+    /// under one wave (fewer column x token tiles than SMs, #1728): the long-K down projections of int8 encoders at batch 1 run 12-24
+    /// blocks there. RTX 4090, dynamic int8 ONNX files, µs on 128 vs 64-row tiles (each with its K split): ViT-B/16 [3072 → 768] at 197
+    /// rows 37.6 vs 22.2, DINOv2-L [4096 → 1024] at 257 rows 43.7 vs 25.3; at 1,576 rows (the model's 128) 56.0 vs 58.8, at 2,056 rows
+    /// (136 tiles, a full wave, where the model alone would pick 64) 92.6 vs 109 (docs/benchmarks/1728.md). The Q8_0 LLM GEMMs keep the K bound.
     /// <c>SHARPLIGHT_NATIVE_MMQ_BM=64|128</c> forces one. The last token tile of a batch skips the copies and MMAs of its rows past the
     /// batch (<c>MQN_SKIP</c>, #612), so a part-filled 128-row tile costs less than a full one: 129-192 rows no longer take three 64-row
     /// tiles (#461's rule; benchmarks §298, RTX PRO 4500, Qwen3-8B / Mistral-7B Q4_K_M prefill against that rule +4 / +4 %, +5 / +6 %,
     /// +7 / +8 %, +9 / +9 % at 144 / 160 / 176 / 192 tokens; against main before #612 +15 % at 144, +4-5 % at 224, +23-33 % at 66-80).
     /// </summary>
-    private int NativeMmqTileRows(long rows, long columns, long steps)
+    private int NativeMmqTileRows(long rows, long columns, long steps, bool integer = false)
     {
         if (DiagnosticSwitches.NativeMmqTileRows is { } forced)
         {
@@ -197,13 +202,14 @@ internal sealed partial class GraphLowerer
             return 64;
         }
 
-        return steps <= NativeMmqShortTileMaxSteps && NativeMmqTileCost(64, rows, columns, steps) < NativeMmqTileCost(128, rows, columns, steps) ? 64 : 128;
+        bool weigh = steps <= NativeMmqShortTileMaxSteps || (integer && columns * Grid.Div(rows, 128) < Math.Max(1, _opt.ComputeUnits));
+        return weigh && NativeMmqTileCost(64, rows, columns, steps) < NativeMmqTileCost(128, rows, columns, steps) ? 64 : 128;
     }
 
     /// <summary>
-    /// Most K steps (K = 1024) for which <see cref="NativeMmqTileRows(long, long, long)"/> weighs 64-row tiles above 64 rows: the encoder
+    /// Most K steps (K = 1024) for which <see cref="NativeMmqTileRows(long, long, long, bool)"/> weighs 64-row tiles above 64 rows: the encoder
     /// shapes <see cref="NativeMmqTileCost"/> is fitted to. Longer reductions (LLM prompt GEMMs, which split K to fill the SMs) keep
-    /// 128-row tiles, unmeasured against 64.
+    /// 128-row tiles, unmeasured against 64, except integer products under one wave (#1728).
     /// </summary>
     private const long NativeMmqShortTileMaxSteps = 8;
 
@@ -229,13 +235,13 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// <see cref="NativeMmqTileRows(long, long, long)"/> by row count for a grid of <paramref name="columns"/> column tiles over
-    /// [*, <paramref name="k"/>] weights.
+    /// <see cref="NativeMmqTileRows(long, long, long, bool)"/> by row count for a grid of <paramref name="columns"/> column tiles over
+    /// [*, <paramref name="k"/>] weights (<paramref name="integer"/>: an integer product).
     /// </summary>
-    private Func<long, int> NativeMmqTileRowsOf(long columns, long k)
+    private Func<long, int> NativeMmqTileRowsOf(long columns, long k, bool integer = false)
     {
         long steps = Grid.Div(k, 128);
-        return rows => NativeMmqTileRows(rows, columns, steps);
+        return rows => NativeMmqTileRows(rows, columns, steps, integer);
     }
 
     /// <summary>
@@ -280,7 +286,7 @@ internal sealed partial class GraphLowerer
     /// </remarks>
     private void EmitNativeMmq(MatMulPlan p, TensorRef quantized, long minRows, long rowsMax, NativeMmqEpilogueCode? epilogue = null)
     {
-        var tileRows = NativeMmqTileRowsOf(NativeMmqGridColumns(p.Node, p.N), p.K);
+        var tileRows = NativeMmqTileRowsOf(NativeMmqGridColumns(p.Node, p.N), p.K, IntegerProductMmq(p.Node, p));
         var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, epilogue?.Source ?? "", dual: false, q8Only: null,
             y8From: long.MaxValue, NativeMmqIntegerZero(p.W), tileRows, NativeMmqSplitOf(p.Node, p.N, p.K, tileRows), ReachableRowCounts(p, minRows, rowsMax));
         if (epilogue is not null)
