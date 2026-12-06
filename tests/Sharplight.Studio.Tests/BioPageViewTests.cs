@@ -81,6 +81,16 @@ public sealed class BioPageViewTests
             await HeadlessApp.WaitForAsync(window, () => bio.HasVariantRows);
             await AssertLayoutAsync(window, "bio variants");
 
+            bio.ModeIndex = (int)BioMode.Contacts;
+            bio.SequenceText = string.Concat(Enumerable.Repeat("MKTAYIAKQR", 40));
+            bio.RunCommand.Execute(null);
+            await bio.Queue.Items[^1].Completion;
+            await HeadlessApp.WaitForAsync(window, () => bio.HasContacts);
+            await AssertLayoutAsync(window, "bio contacts");
+            Assert.True(map.IsEffectivelyVisible);
+            Assert.Equal(400 * HeatMap.CellOf(bio.HeatMap!), map.Bounds.Height, 0.5 + 30);
+            Assert.True(map.Bounds.Width <= HeatMap.SquareSide + 60, $"{map.Bounds}");
+
             bio.ModeIndex = (int)BioMode.Embed;
             bio.RunCommand.Execute(null);
             await bio.Queue.Items[^1].Completion;

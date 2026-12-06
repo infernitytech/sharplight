@@ -44,7 +44,7 @@ public sealed class BioPageRealTests
     }
 
     [Fact]
-    public async Task Esm2_EmbedsPredictsAndScans()
+    public async Task Esm2_EmbedsPredictsScansAndPredictsContacts()
     {
         var (session, page) = await OpenAsync();
         using var _ = session;
@@ -101,5 +101,28 @@ public sealed class BioPageRealTests
         page.VariantsText = "Q2E";
         await RunAsync(page);
         Assert.Equal(listed, page.VariantRows.Single().Value, 4);
+
+        // Contacts: a symmetric L × L map of probabilities (ESM-2 8M's agreement with transformers is BioSequenceReferenceTests' and BioSequenceApiRealTests').
+        Assert.EndsWith("· contacts", page.ModelInfo, StringComparison.Ordinal);
+        page.SequenceText = Ubiquitin;
+        page.ModeIndex = (int)BioMode.Contacts;
+        await RunAsync(page);
+        var map = page.HeatMap!;
+        Assert.True(map.Square);
+        Assert.Equal((Ubiquitin.Length, Ubiquitin.Length), (map.Rows, map.Columns));
+        for (int i = 0; i < Ubiquitin.Length; i++)
+        {
+            for (int j = 0; j < Ubiquitin.Length; j++)
+            {
+                Assert.InRange(map.At(i, j), 0f, 1f);
+                Assert.Equal(map.At(i, j), map.At(j, i), 5);
+            }
+        }
+
+        // The listed pairs are the map's most likely ones at least 6 apart.
+        var lines = page.TopContactsText.Split('\n');
+        Assert.Equal(BioPageViewModel.TopContactCount, lines.Length);
+        float best = Enumerable.Range(0, Ubiquitin.Length).SelectMany(i => Enumerable.Range(i + 6, Math.Max(0, Ubiquitin.Length - i - 6)).Select(j => map.At(i, j))).Max();
+        Assert.EndsWith(best.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture), lines[0], StringComparison.Ordinal);
     }
 }
