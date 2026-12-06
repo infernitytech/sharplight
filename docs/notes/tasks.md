@@ -164,6 +164,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   keep compiling. Its Hyena long convolution is the `ModalScan` op (CPU only until #1864). References: `Fixtures/make_evo_reference.py` (own
   venv: torch CPU + safetensors + einops, no transformers / flash-attn; it streams the 7B block by block in f32 with ~16 GB free); the remote code
   comes from `~/models/hf/evo-1-131k-base` (the 8k repo has none). Tiny model: artifact `models/tiny-random-evo-issue-1849.tar.gz`.
+  #1850 (docs/model-support/1850.md): Evo 2 imports from vortex `.pt` checkpoints (`Evo2Importer`, Import.PyTorch; config from the evo2 YAML
+  beside it or `Evo2Config`'s copy of the published ones) onto the same `striped_hyena` (+ kind `hyena_fir`). Reference: `Fixtures/make_evo2_reference.py`
+  (vortex clone + own venv: torch CPU, einops, pyyaml, rich, tqdm; stubs vortex.ops, FP8 projections in f32). vortex rotates with the stored bf16
+  `inv_freq`: keep `attention.rope_factors`.
   #1851 (docs/model-support/1851.md): ESMFold (`facebook/esmfold_v1`, kind `protein-structure`, `IProteinStructurePredictor`). The ESM-2 3B trunk is the
   graph `predict_structure` (`ProteinFoldingHead`: softmax(`esm_s_combine`) mix of `_tapValues` + final norm, then `esm_s_mlp`). Everything after it
   (folding trunk, structure module, heads; weights `esmfold.*`, ~693M f32 params) is host code in `Tasks/Bio/Folding`, because [L, L, C] pair

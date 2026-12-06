@@ -49108,6 +49108,75 @@
       ]
     },
     {
+      "id": "evo2-1b-base",
+      "name": "Evo 2 1B base (StripedHyena 2)",
+      "kind": "bio-sequence",
+      "family": "Evo",
+      "architecture": "striped_hyena",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Arc Institute",
+        "countryOfOrigin": "US",
+        "url": "https://arcinstitute.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-pytorch",
+          "label": "BF16 PyTorch",
+          "format": "pytorch",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 3505729329,
+          "companions": [],
+          "repository": "arcinstitute/evo2_1b_base",
+          "revision": "2279e1df422c991037470302360edd40d0d2ea1e",
+          "include": [
+            "config.json",
+            "evo2_1b_base.pt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 97,
+              "gitOid": "a6e10d2dc05a8edeec10070ba2bd60a34dd5bd69"
+            },
+            {
+              "path": "evo2_1b_base.pt",
+              "size": 2698327083,
+              "sha256": "8ffba7d0e6445a8f2c92d9ff1c4e772c7f73ca9179f5e0c699b8b0ca1b966f64"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "vortex (github.com/Zymrael/vortex), the evo2 package\u0027s reference implementation (float32, CPU; Transformer Engine FP8 input projections in float32, flash-attn / triton kernels replaced by torch, Hyena convolutions by FFT)",
+        "summary": "3 DNA sequences (21-110 bases): sequence log-likelihoods within 2.5e-5 nats per base, 6 log-likelihood-ratio variant scores within 0.003 nats, prompt logits within 1.8e-5 of the logit scale, token-by-token decoding (FIR / modal recurrences) within 3.2e-4, the greedy continuation identical at the 15 of 16 steps whose top two logits differ by more than 0.05 (CPU, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "EvoReferenceTests.ScoresLikeTheRemoteCode",
+          "EvoReferenceTests.GeneratesLikeTheRemoteCode"
+        ]
+      },
+      "notes": "Causal DNA language model: StripedHyena 2 (25 blocks: 7 short-FIR HCS, 7 medium-FIR HCM with 128-tap filters, 7 modal long-convolution HCL, 4 rotary attention blocks); byte tokens, one per base; a language model (sequence generation) and an IBioSequenceModel (alphabet dna, causal): sequence log-likelihoods, log-likelihood-ratio variant scores, embeddings; context 8,192 bases; the architecture comes from the evo2 package\u0027s published config (the repository ships only the torch checkpoint); CPU only until the GPU ModalScan kernel (#1864)",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "arcinstitute/evo2_1b_base",
+            "formats": "PyTorch"
+          }
+        }
+      ]
+    },
+    {
       "id": "esmc-300m",
       "name": "ESM C 300M",
       "kind": "bio-sequence",

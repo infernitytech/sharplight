@@ -9,7 +9,11 @@ namespace Sharplight.Embeddings.Tests;
 /// long convolution by FFT): as a causal <see cref="IBioSequenceModel"/> (sequence log-likelihoods, log-likelihood-ratio variant scores) and as a
 /// language model (the prompt's last logits from one prefill, every next-token log-probability from token-by-token decoding — the modal recurrence
 /// against the remote code's FFT convolution — and the greedy continuation). tiny-random-evo is a random 4-block StripedHyena (3 Hyena blocks, one
-/// attention block with linear rope scaling, artifact <c>models/tiny-random-evo-issue-1849.tar.gz</c>). Skipped when a model is missing.
+/// attention block with linear rope scaling, artifact <c>models/tiny-random-evo-issue-1849.tar.gz</c>). Evo 2 / StripedHyena 2 (#1850) against
+/// vortex (Fixtures/make_evo2_reference.py, float32 on the CPU, the FP8 input projections in float32): tiny-random-evo2 is a random 6-block model
+/// with every block kind (HCS, HCM with a 128-tap filter, HCL, attention with linear rope scaling and bf16 rotary frequencies; vortex's .pt layout
+/// with Transformer Engine extra state, artifact <c>models/tiny-random-evo2-issue-1850.tar.gz</c>), evo2_1b_base the published 1B
+/// (arcinstitute/evo2_1b_base). Skipped when a model is missing.
 /// </summary>
 public class EvoReferenceTests
 {
@@ -17,11 +21,13 @@ public class EvoReferenceTests
     {
         { "tiny-random-evo", "hf", "cpu" }, { "tiny-random-evo", "hf", "vulkan" }, { "tiny-random-evo", "slm", "cpu" },
         { "evo-1-131k-base", "hf", "cpu" },
+        { "tiny-random-evo2", "hf", "cpu" }, { "tiny-random-evo2", "slm", "cpu" }, { "evo2_1b_base", "hf", "cpu" },
     };
 
     public static TheoryData<string, string> LanguageModels => new()
     {
         { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" },
+        { "tiny-random-evo2", "cpu" }, { "evo2_1b_base", "cpu" },
     };
 
     private static IBioSequenceModel Load(string model, string format, string device)
