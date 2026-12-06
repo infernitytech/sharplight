@@ -58,4 +58,13 @@ public sealed record ImageGenerationCapabilities
     /// offers the image and mask inputs for it instead of a control image.
     /// </summary>
     public bool SupportsInpaintingControl { get; init; }
+
+    /// <summary>
+    /// Whether the loaded ControlNet takes VAE latents of its control image and is not an inpainting ControlNet (SD3 / SD3.5 and FLUX.1 latent
+    /// ControlNets), so <see cref="ControlCondition.Encoding"/> applies; false without a ControlNet and for ControlNets that take pixels (UNet,
+    /// XLabs). The engine can't tell which encoding a ControlNet was trained with (stabilityai/stable-diffusion-3.5-large-controlnet-canny wants
+    /// <see cref="ControlImageEncoding.HalfByteRange"/>, its depth and blur siblings have the same config and want the default): a front end
+    /// offers the choice and may pick a default from the ControlNet's name or catalog entry.
+    /// </summary>
+    public bool SupportsControlImageEncoding { get; init; }
 }

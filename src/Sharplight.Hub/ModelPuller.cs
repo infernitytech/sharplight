@@ -139,7 +139,7 @@ public sealed class ModelPuller
     /// <param name="options">Precompile device, logging, progress (the revision is the catalog's); or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels downloads (they resume on the next install) and the steps between them.</param>
     /// <returns>The stored model and timings.</returns>
-    /// <exception cref="HubException">A repository is gated without a token, a download failed or did not match its checksum, the disk is too full, or the model cannot be converted.</exception>
+    /// <exception cref="HubException">The variant needs a host feature this version lacks, a repository is gated without a token, a download failed or did not match its checksum, the disk is too full, or the model cannot be converted.</exception>
     public async Task<PullResult> PullAsync(CatalogInstallPlan plan, PullOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(plan);
@@ -158,9 +158,18 @@ public sealed class ModelPuller
             return new PullResult(existing, true, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
         }
 
+        if (plan.MissingFeatures is { Count: > 0 } missing)
+        {
+            throw new HubException($"{plan.Entry.Name} ({variant.Label}) needs a newer version of Sharplight (catalog features: {string.Join(", ", missing)}).");
+        }
+
         if (plan.Entry.Gated && _hub.Options.Token is null)
         {
-            throw new HubException($"{plan.Entry.Name} needs a gated repository. Accept its terms on {new Uri(_hub.Options.Endpoint, variant.Repository)}, "
+            // Catalogs resolved before #1907 mark only the entry: then the variant's repository is the one to accept.
+            var gated = new CatalogFileSet[] { variant }.Concat(plan.Companions).Where(set => set.Gated == true).Select(set => set.Repository)
+                .Distinct(StringComparer.OrdinalIgnoreCase).DefaultIfEmpty(variant.Repository)
+                .Select(repository => new Uri(_hub.Options.Endpoint, repository).ToString()).ToList();
+            throw new HubException($"{plan.Entry.Name} needs {(gated.Count == 1 ? "a gated repository" : "gated repositories")}. Accept the terms on {string.Join(" and ", gated)}, "
                 + $"create an access token and set {HubClientOptions.TokenVariable}.");
         }
 

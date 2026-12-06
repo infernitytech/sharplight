@@ -107,6 +107,8 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<ChatterboxSynthesizerFactory>()
                 .AddModelAdapter<OpenVlaAdapter>()
                 .AddTaskClientFactory<OpenVlaActionPredictorFactory>()
+                .AddModelAdapter<Pi0Adapter>()
+                .AddTaskClientFactory<Pi0ActionPredictorFactory>()
                 .AddCompositeModelAdapter<F5Adapter>()
                 .AddAuxiliaryArchitecture("vocos", AuxiliaryRoles.Vocoder)
                 .AddTaskClientFactory<F5SynthesizerFactory>()

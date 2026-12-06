@@ -109,6 +109,37 @@ public sealed class VerifiedCatalogTests
     }
 
     [Fact]
+    public async Task VariantsThatNeedANewerStudio_AreListedButNotInstallable()
+    {
+        using var services = new TestServices();
+        var future = Variant("q4", "owner/Future-GGUF", 500, 1L << 30, recommended: true) with { Requires = ["future-feature"] };
+        services.Hub.Catalog = new VerifiedCatalog
+        {
+            Updated = "2026-11-16",
+            Entries =
+            [
+                Entry("mixed", "text-generation", future, Variant("q8-0", "owner/Future-GGUF", 900, 2L << 30)),
+                Entry("future-only", "text-generation", future),
+            ],
+        };
+        var verified = Discover(services).Verified;
+        await verified.LoadAsync();
+
+        verified.SelectedEntry = verified.Entries.Single(entry => entry.Name == "mixed");
+        Assert.False(verified.SelectedEntry.NeedsNewerVersion);
+        Assert.Equal("q8-0", verified.SelectedVariant!.Variant.Id);
+        Assert.True(verified.InstallCommand.CanExecute(null));
+        Assert.True(verified.SelectedEntry.Variants[0].NeedsNewerVersion);
+        Assert.Contains("future-feature", verified.SelectedEntry.Variants[0].NeedsNewerVersionText, StringComparison.Ordinal);
+
+        verified.SelectedEntry = verified.Entries.Single(entry => entry.Name == "future-only");
+        Assert.True(verified.SelectedEntry.NeedsNewerVersion);
+        Assert.Equal("q4", verified.SelectedVariant!.Variant.Id);
+        Assert.False(verified.InstallCommand.CanExecute(null));
+        Assert.StartsWith("Needs a newer version", verified.InstallText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Install_QueuesTheVariantWithItsCompanions_AndMarksItInstalled()
     {
         using var services = new TestServices();

@@ -48,6 +48,12 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         new(Samplers.Ddim, "DDIM"), new(Samplers.Pndm, "PNDM"), new(Samplers.DpmPlusPlus2M, "DPM++ 2M"), new(Samplers.DpmPlusPlus2MKarras, "DPM++ 2M (Karras)"),
     ];
 
+    private static readonly ParameterChoice[] s_controlEncodings =
+    [
+        new(ControlEncodingDefaults.ValueOf(ControlImageEncoding.Signed), "Signed (2x − 1, most ControlNets)"),
+        new(ControlEncodingDefaults.ValueOf(ControlImageEncoding.HalfByteRange), "Half byte range (SD3.5 Large Canny)"),
+    ];
+
     private const int GenericSteps = 20;
     private const double GenericGuidance = 7.5;
 
@@ -58,6 +64,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
 
     /// <summary>The chosen model whose defaults were read, or null.</summary>
     private ILoadedModel? _defaultsReadFrom;
+
+    /// <summary>The model and ControlNet whose control encoding default the panel was set to (<see cref="UpdateControlEncodingDefault"/>), or null.</summary>
+    private string? _controlEncodingDefaultFor;
 
     private const string MaskHint = "Optional: with an input image, bright areas are regenerated, the rest stays (inpainting).";
 
@@ -237,6 +246,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 _library = entries;
                 Loras.RefreshAvailable();
                 ControlNet.RefreshAvailable();
+                UpdateControlEncodingDefault();
             });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -443,12 +453,54 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>The control image input is shown (the model has a ControlNet that takes one, not an inpainting ControlNet).</summary>
     public bool ShowControlImage => SupportsControlNet && !InpaintingControlNet;
 
+    /// <summary>
+    /// The chosen model's ControlNet takes VAE latents of the control image and is no inpainting ControlNet
+    /// (<see cref="ImageGenerationCapabilities.SupportsControlImageEncoding"/>), so the <c>controlEncoding</c> choice
+    /// (<see cref="ControlCondition.Encoding"/>) is offered with a control image.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool SupportsControlEncoding { get; set; }
+
     /// <summary>The Canny edge map of the control image is being computed.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CannyCommand))]
     public partial bool IsDetectingEdges { get; set; }
 
     partial void OnSupportsControlNetChanged(bool value) => OnSourceChanged();
+
+    partial void OnSupportsControlEncodingChanged(bool value) => OnSourceChanged();
+
+    /// <summary>
+    /// Sets the <c>controlEncoding</c> default to what the chosen model's ControlNet was trained with (<see cref="ControlEncodingDefaults"/>: by
+    /// the ControlNet's name or the catalog install's manifest) and resets the choice to it when the model or ControlNet changed, so a choice
+    /// made for one ControlNet does not carry over to another.
+    /// </summary>
+    private void UpdateControlEncodingDefault()
+    {
+        if (SelectedModel is not { } model || !SupportsControlEncoding)
+        {
+            return;
+        }
+
+        string? controlNet = ControlNetRoles.Of(model.Auxiliary);
+        var modelEntry = _library.FirstOrDefault(entry => string.Equals(entry.Path, model.Path, StringComparison.Ordinal));
+        var controlNetEntry = controlNet is null ? null : _library.FirstOrDefault(entry => string.Equals(entry.Path, controlNet, StringComparison.Ordinal));
+        var encoding = ControlEncodingDefaults.For(controlNet, modelEntry?.Manifest, controlNetEntry?.Manifest);
+        var parameter = Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(candidate => candidate.Key == "controlEncoding");
+        string value = ControlEncodingDefaults.ValueOf(encoding);
+        string key = $"{model.Id}\n{controlNet}";
+        if (key != _controlEncodingDefaultFor)
+        {
+            _controlEncodingDefaultFor = key;
+            parameter.SetDefault(value);
+            parameter.Reset();
+        }
+        else if (parameter.DefaultValue != value)
+        {
+            // The library was read after the defaults: a catalog install's manifest names the ControlNet.
+            parameter.SetDefault(value);
+        }
+    }
 
     partial void OnInpaintingControlNetChanged(bool value)
     {
@@ -594,6 +646,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             SupportsImageGuidance = false;
             SupportsControlNet = false;
             InpaintingControlNet = false;
+            SupportsControlEncoding = false;
         }
 
         OnPropertyChanged(nameof(RunHint));
@@ -669,6 +722,8 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             SupportsImageGuidance = capabilities.SupportsImageGuidance;
             SupportsControlNet = capabilities.SupportsControl;
             InpaintingControlNet = capabilities.SupportsControl && capabilities.SupportsInpaintingControl;
+            SupportsControlEncoding = capabilities.SupportsControlImageEncoding;
+            UpdateControlEncodingDefault();
             Panel.SetVisible("imageGuidance", SupportsImageGuidance);
             if (SupportsImageGuidance)
             {
@@ -758,6 +813,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         Panel.SetVisible("controlScale", controlled);
         Panel.SetVisible("controlStart", controlled);
         Panel.SetVisible("controlEnd", controlled);
+        Panel.SetVisible("controlEncoding", UsesControlImage && SupportsControlEncoding);
         CannyCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(UsesControlImage));
         OnPropertyChanged(nameof(UsesInpaintingControlNet));
@@ -794,8 +850,14 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Scale = (float)Panel.GetNumber("controlScale"),
                 Start = (float)Panel.GetNumber("controlStart"),
                 End = (float)Panel.GetNumber("controlEnd"),
+                Encoding = UsesControlImage && SupportsControlEncoding ? ControlEncodingDefaults.Parse(Panel.GetChoice("controlEncoding")) : null,
             }
             : null;
+        if (control?.Encoding is null)
+        {
+            values.Remove("controlEncoding");
+        }
+
         if (control is null)
         {
             values.Remove("controlScale");
@@ -973,7 +1035,8 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             string range = (usedControl.Start ?? 0f) > 0f || (usedControl.End ?? 1f) < 1f
                 ? $" from {(usedControl.Start ?? 0f).ToString("0.##", CultureInfo.InvariantCulture)} to {(usedControl.End ?? 1f).ToString("0.##", CultureInfo.InvariantCulture)}"
                 : "";
-            metadata["controlnet"] = $"{plan.ControlNetName} @ {scale}{range}";
+            string encoding = usedControl.Encoding is ControlImageEncoding.HalfByteRange ? " (half byte range)" : "";
+            metadata["controlnet"] = $"{plan.ControlNetName} @ {scale}{range}{encoding}";
         }
 
         if (plan.Refiner is { } usedRefiner)
@@ -1206,6 +1269,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             new NumberParameterViewModel("controlScale", "Control scale", "With a ControlNet: how strongly the control image steers the picture (1 as trained, 0 not at all).", 0, 2, 0.05, 1),
             new NumberParameterViewModel("controlStart", "Control start", "With a ControlNet: the share of the steps after which the control image starts to apply (0: from the first step).", 0, 0.95, 0.05, 0),
             new NumberParameterViewModel("controlEnd", "Control end", "With a ControlNet: the share of the steps after which the control image stops applying (1: to the last step; lower values leave the details free).", 0.05, 1, 0.05, 1),
+            new ChoiceParameterViewModel("controlEncoding", "Control encoding",
+                "With a ControlNet on VAE latents (SD3.5, FLUX.1): how the control image goes into the VAE, as the ControlNet was trained. SD3.5 Large Canny needs half byte range, the rest signed.",
+                s_controlEncodings),
             new TextParameterViewModel("seed", "Seed", "Empty picks a random seed; a number repeats the picture.", "Random"),
             new NumberParameterViewModel("count", "Images", "How many pictures to make (seeds follow each other).", 1, 8, 1, 1),
             new BoolParameterViewModel("preview", "Live preview", "Show the picture taking shape while it is generated.", defaultValue: true),

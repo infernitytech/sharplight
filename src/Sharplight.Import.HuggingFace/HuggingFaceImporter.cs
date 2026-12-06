@@ -475,13 +475,20 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
     /// <summary>
     /// The folder with the tokenizer: the model folder, the weights folder, or for the text encoder of a diffusers pipeline
-    /// (<c>text_encoder{suffix}</c>) the sibling <c>tokenizer{suffix}</c> folder (Z-Image's Qwen3), or <c>tokenizer-compat/</c> (Qwen4).
+    /// (<c>text_encoder{suffix}</c>) the sibling <c>tokenizer{suffix}</c> folder (Z-Image's Qwen3), <c>tokenizer/</c> (LeRobot policies) or <c>tokenizer-compat/</c> (Qwen4).
     /// </summary>
     private static string TokenizerFolder(string dir, string weightsDir)
     {
         if (File.Exists(Path.Combine(dir, "tokenizer.json")) || File.Exists(Path.Combine(weightsDir, "tokenizer.json")))
         {
             return File.Exists(Path.Combine(dir, "tokenizer.json")) ? dir : weightsDir;
+        }
+
+        // LeRobot policies save a local tokenizer with their processors in tokenizer/.
+        string lerobot = Path.Combine(dir, "tokenizer");
+        if (File.Exists(Path.Combine(lerobot, "tokenizer.json")))
+        {
+            return lerobot;
         }
 
         // Qwen4 keeps a remote-code tiktoken tokenizer in the model folder (tiktoken.model, which is not Kimi's) and the conventional

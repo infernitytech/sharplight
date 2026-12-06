@@ -152,9 +152,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   that fits. *Download and install* queues the variant in *Downloads* with its companions (text encoders, VAE, vocoder, vision projector,
   listed under *Installed together with*): they are downloaded in the same install and built into the same package, so the Image, Video and
   Speak pages load the model without choosing companion files. The catalog is built into Studio and replaced by a newer published copy
-  (`https://download.sharplight.dev/catalog/verified-models.json`, checked once a day, kept as `verified-models.json` next to
+  (`https://download.sharplight.dev/catalog/v2/verified-models.json`, checked once a day, kept as `verified-models-v2.json` next to
   `studio.db`) when that is valid; offline the built-in or kept copy is used. `SHARPLIGHT_STUDIO_CATALOG_URL` changes the address (empty
-  turns the download off).
+  turns the download off). A variant that requires a catalog feature this Studio lacks (docs/verified-catalog.md "Host features") is listed with
+  *Needs a newer version of Studio* and cannot be installed.
 
   ![Verified models](images/studio/studio-discover-verified.png)
   ![Verified image model with companions](images/studio/studio-discover-verified-companions.png)
@@ -858,6 +859,14 @@ An inpainting ControlNet (`ImageGenerationCapabilities.SupportsInpaintingControl
 no control image: the page hides that input, says so in a caption and changes the *Mask* hint; choosing an *Input image* and a *Mask*
 runs the ControlNet on them (the run starts from noise, so *Strength* is hidden, and *Control scale* / *start* / *end* show). Its
 gallery sidecar records the ControlNet without a control image, and *Reuse settings* clears the control image without a notice.
+A ControlNet on VAE latents (SD3 / SD3.5 and FLUX.1 latent ControlNets, not inpainting ones:
+`ImageGenerationCapabilities.SupportsControlImageEncoding`; #1901) adds *Control encoding* (`ControlCondition.Encoding`) with a control image:
+*Signed* (2x − 1, what diffusers' pipelines feed the VAE) or *Half byte range* (x · 255 · 0.5 + 0.5, what
+stabilityai/stable-diffusion-3.5-large-controlnet-canny was trained with; docs/model-support/1744.md). The page picks *Half byte range* when
+the ControlNet's file or folder name (also a Hugging Face cache folder or Stability AI's `sd3.5_large_controlnet_canny` file name) or the
+catalog install's manifest (the verified `sd3.5-large-controlnet-canny` entry) names that ControlNet, otherwise *Signed*; switching the model
+or ControlNet resets the choice to the new default. The engine can't tell, since the canny, depth and blur ControlNets have the same config.
+A *Half byte range* run says so in the result summary.
 
 *Viewer.* The result is shown in a zoom and pan viewer (`ImageViewer`, shared control `ZoomPanView`): the mouse wheel and a pinch
 zoom around the pointer, dragging pans, a double click toggles fit and 100 %, the buttons give zoom out, zoom in, Fit and 100 %,
@@ -1349,7 +1358,7 @@ platform is in [storage.md](storage.md)). `<config>`, `<data>` and `<cache>` are
 | What | Where |
 |---|---|
 | Settings (`settings.json`), including the download queue, and the optional `starter-models.json` | `<config>/studio` |
-| Conversations and statistics (`studio.db`), last-used times of models (`model-usage.json`), Discover's highlights (`discover-highlights.json`) and verified catalog (`verified-models.json`) | `<data>/studio` |
+| Conversations and statistics (`studio.db`), last-used times of models (`model-usage.json`), Discover's highlights (`discover-highlights.json`) and verified catalog (`verified-models-v2.json`) | `<data>/studio` |
 | Inference pages: parameter presets, run history and output files (`pages/<page>/`) | `<data>/studio/pages` |
 | Models | The model store: `<data>/models` by default, else the folder chosen on the *Models* card; converted local models go to `converted/` in it by default |
 | Compiled kernels, extracted shader sources | `<cache>/artifacts`, `<cache>/shaders`, shared by every tool |

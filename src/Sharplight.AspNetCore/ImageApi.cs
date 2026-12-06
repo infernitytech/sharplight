@@ -96,6 +96,7 @@ internal static class ImageApi
             ["controlnets"] = c.ControlNets,
             ["control_modes"] = new JsonArray([.. c.ControlModes.Select(m => (JsonNode)m)]),
             ["inpainting_controlnet"] = c.SupportsInpaintingControl,
+            ["control_encoding"] = c.SupportsControlImageEncoding,
             ["tiny_autoencoder"] = c.SupportsTinyAutoencoder,
         };
     }

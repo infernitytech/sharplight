@@ -62,6 +62,9 @@
                     <Border Classes="badge danger" IsVisible="{Binding Gated}" ToolTip.Tip="Gated: accept the terms on Hugging Face and set a token in Settings">
                       <TextBlock Text="Gated" />
                     </Border>
+                    <Border Classes="badge warn" IsVisible="{Binding NeedsNewerVersion}" ToolTip.Tip="This model needs a newer version of Sharplight Studio to install">
+                      <TextBlock Text="Update Studio" />
+                    </Border>
                   </StackPanel>
                 </DockPanel>
                 <TextBlock Classes="caption" Text="{Binding Verification}" TextTrimming="CharacterEllipsis" />
@@ -167,6 +170,7 @@
                       <TextBlock Classes="caption" Text="{Binding Details}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </DockPanel>
                     <TextBlock Classes="caption" Text="{Binding Notes}" TextWrapping="Wrap" IsVisible="{Binding HasNotes}" />
+                    <TextBlock Classes="caption" Text="{Binding NeedsNewerVersionText}" TextWrapping="Wrap" IsVisible="{Binding NeedsNewerVersion}" />
                   </StackPanel>
                 </DockPanel>
               </DataTemplate>
