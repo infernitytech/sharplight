@@ -1766,7 +1766,7 @@ internal static class DiagnosticSwitches
     /// Whether an FP8 or bf16 weight matmul (CUDA's hand-written FP8 / f16 GEMMs, #1558: with a bias epilogue too) whose output only an attention
     /// layer's fused q / k norm + rope + cache write (<c>rope_qkv</c>) and plain fused elementwise groups read (the gated attention's output gate)
     /// stores that output as bf16 at prefill sizes, and those readers load it so (#1373: Qwen3.5 / 3.8's q / k / v projections; #1558: every
-    /// bf16 LLM's; the q / k / v GEMM then writes 2 bytes per output instead of 4, as vLLM's bf16 GEMMs do). Unset: under <c>MatrixPrecision.Reduced</c> only; <c>SHARPLIGHT_QKV_OUT_BF16=1</c> under every precision, <c>=0</c> never.
+    /// bf16 LLM's; the q / k / v GEMM then writes 2 bytes per output instead of 4, as vLLM's bf16 GEMMs do). Unset: under <c>MatrixPrecision.Reduced</c> only (FP8 writers: every precision but Full, <see cref="Fp8OutputBf16"/>); <c>SHARPLIGHT_QKV_OUT_BF16=1</c> under every precision, <c>=0</c> never.
     /// Needs <see cref="GemmOutputBf16"/> too.
     /// </summary>
     public static bool? QkvOutputBf16 { get; } = ReadBool("SHARPLIGHT_QKV_OUT_BF16");
@@ -1788,6 +1788,18 @@ internal static class DiagnosticSwitches
     /// <see cref="GemmOutputBf16"/> too. <c>SHARPLIGHT_CONV_IN_BF16=0</c> keeps the f32 input.
     /// </summary>
     public static bool ConvInputBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_IN_BF16");
+
+    /// <summary>
+    /// Whether CUDA's hand-written FP8 GEMMs (gemm_fp8_native.cu, gemm_fp8_tma.cu) store the outputs that <see cref="QkvOutputBf16"/> (an
+    /// attention layer's q / k / v, read by <c>rope_qkv</c> and plain elementwise groups) and <see cref="ConvInputBf16"/> (a causal conv1d's input x,
+    /// the gated DeltaNet in-projection) describe as bf16 at prefill sizes under every matrix precision except <c>MatrixPrecision.Full</c>, not only
+    /// under <c>MatrixPrecision.Reduced</c> (#1914): their products already read E4M3 activations and weights (3 mantissa bits each), so the bf16
+    /// rounding (8 significant bits) of the output is small against the product's own error, as in vLLM, whose FP8 GEMMs write bf16. q / k / v
+    /// 652.6 → 630.4 µs and the in-projection 766.6 → 755.4 µs per 2,048-row launch on Qwen3.8-27B (docs/benchmarks/1899.md). Default on;
+    /// <c>SHARPLIGHT_FP8_OUT_BF16=0</c> keeps those outputs f32 outside Reduced. <c>SHARPLIGHT_QKV_OUT_BF16</c> / <c>SHARPLIGHT_CONV_IN_BF16=0</c>
+    /// still switch each reader off, and both need <see cref="GemmOutputBf16"/>.
+    /// </summary>
+    public static bool Fp8OutputBf16 { get; } = IsNotZero("SHARPLIGHT_FP8_OUT_BF16");
 
     /// <summary>
     /// Whether a row norm read by fp8 GEMMs and f16 tensor-core GEMMs at once writes the E4M3 rows of the former and the f16 copy of the

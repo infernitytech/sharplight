@@ -154,6 +154,8 @@ internal sealed partial class GraphLowerer
     /// Also (#1373, CUDA, under <see cref="MatrixPrecision.Reduced"/> by default) when an attention layer's merged q / k norm + rope + cache
     /// write and plain elementwise groups are its only readers (a gated attention layer's q / k / v projections), from
     /// <paramref name="storeMin"/> rows on (<see cref="AttentionInputBf16Readers"/>).
+    /// The conv input and the attention inputs also outside Reduced (except under <see cref="MatrixPrecision.Full"/>) when the writer is the
+    /// hand-written FP8 GEMM (<paramref name="fp8"/>, #1914, <see cref="Fp8OutputBf16Allowed"/>).
     /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables all three, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input, <c>SHARPLIGHT_QKV_OUT_BF16=0</c> the
     /// attention inputs.
     /// The hand-written f16 GEMM of bf16 models plans all three too (#1301: the z gate, whose norm group may then also feed f16 GEMMs under
@@ -161,7 +163,7 @@ internal sealed partial class GraphLowerer
     /// Reduced-only by their own rules), including its bias epilogue (<paramref name="bias"/>: the launch writes the Add's output
     /// <paramref name="biasOutput"/>, the q / k / v biases of Qwen2 / gpt-oss).
     /// </summary>
-    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin, MatMulEpilogue? bias = null, TensorRef? biasOutput = null)
+    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin, MatMulEpilogue? bias = null, TensorRef? biasOutput = null, bool fp8 = false)
     {
         // #1558: with a bias epilogue the launch writes the Add's output (biasOutput, dense rows of the matmul's width).
         var y = bias?.Output ?? p.Node.Output;
@@ -178,7 +180,7 @@ internal sealed partial class GraphLowerer
         }
 
         // The conv input of a causal conv1d (#1305): from the rows the caller's kernels store bf16 on, read by every conv kernel.
-        if (ConvInputReader(y) is { } conv)
+        if (ConvInputReader(y, fp8) is { } conv)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
@@ -192,7 +194,7 @@ internal sealed partial class GraphLowerer
 
         // An attention layer's q / k / v (#1373): from the rows the caller's kernels store bf16 on, read by its rope_qkv launch and plain
         // elementwise groups (the output gate).
-        if (AttentionInputBf16Readers(y) is { } attentionReaders)
+        if (AttentionInputBf16Readers(y, fp8) is { } attentionReaders)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
@@ -258,6 +260,15 @@ internal sealed partial class GraphLowerer
         _bf16Planes[y] = new Bf16Plane { Ref = yRef, MinRows = minRows, Writer = p.Node, Rows = p.RowCount };
         return minRows;
     }
+
+    /// <summary>
+    /// True when the outputs of a hand-written FP8 GEMM (<paramref name="fp8"/>) that only an attention layer's q / k / v readers or a causal
+    /// conv1d read may be bf16 planes under the compile's precision although it is not <see cref="MatrixPrecision.Reduced"/> (#1914,
+    /// <see cref="DiagnosticSwitches.Fp8OutputBf16"/>): its products read E4M3 activations and weights, so the output's bf16 rounding is
+    /// small against their own error (vLLM's FP8 GEMMs write bf16). Not under <see cref="MatrixPrecision.Full"/>, the reference setting.
+    /// </summary>
+    private bool Fp8OutputBf16Allowed(bool fp8)
+        => fp8 && DiagnosticSwitches.Fp8OutputBf16 && _opt.Compile.MatrixPrecision != MatrixPrecision.Full;
 
     /// <summary>
     /// <paramref name="variants"/> of a launch of <paramref name="nodes"/> writing <paramref name="writes"/>: where it writes a plane whose

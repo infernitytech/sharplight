@@ -148,7 +148,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   runtime branch cost ~4 us on the state pass. `DeltaValueBf16MinRows` throws when the rule reads another view than the conv wrote.
   `SHARPLIGHT_CONV_V_BF16=0` off; `ConvQkPlanesTests` (reduced cases, `ReducedPrecisionStoresValueAsBf16`),
   `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced`.
-  The conv input (#1305; `MatrixPrecision.Reduced` only): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
+  The conv input (#1305; `MatrixPrecision.Reduced`, and since #1914 every precision but Full when the writer is the CUDA FP8 GEMM): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
   value itself, no view; `ConvInputReader`, a branch of `GemmOutputBf16MinRows`) stores bf16 where its GEMM can (same writer rules as
   the z gate: the CUDA FP8 GEMMs from 65 rows), dense word layout as the z gate (element (t, c) = word
   t C + c). Every conv kernel loads x through `x_load` in recurrent.slang (`X16_MIN`; walk with its rollback records, `conv1d_tokens`,
@@ -156,7 +156,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `ConvInputBf16` throws when the conv reads another view than the GEMM wrote (e.g. a `DenseTemp`). `SHARPLIGHT_CONV_IN_BF16=0` off;
   `ConvInputBf16Tests`, `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced(projected: true)`, benchmarks §374. Blackwell's in-projection is the
   merged [qkv | z] multi-output `gemm_fp8_tma` launch, whose per-member thresholds store each planned member as bf16 (#1300).
-  Attention inputs (#1373, docs/benchmarks/1373.md; CUDA; `MatrixPrecision.Reduced` unless `SHARPLIGHT_QKV_OUT_BF16=1` / `=0`): an FP8
+  FP8 writers outside Reduced (#1914, docs/benchmarks/1914.md): `GemmOutputBf16MinRows(..., fp8: true)` (the two calls in
+  GraphLowerer.Fp8Gemm.cs) lets the conv-input and attention-input branches plan their planes under Strict / Fast too
+  (`Fp8OutputBf16Allowed`: not under Full, the reference setting): E4M3 activations x E4M3 weights already round more than bf16 does, and
+  vLLM's FP8 GEMMs write bf16. `SHARPLIGHT_FP8_OUT_BF16=0` restores the Reduced-only rule; `*Fp8OutsideReduced*` cases of
+  `AttentionInputBf16Tests` / `ConvInputBf16Tests`. Hybrid DeltaNet models move per-window NLL by ~1 % with any rounding change (KL
+  ~2e-2 against f32 for this as for #1247's z gate), so judge such changes by paired PPL over many windows (bench/s1329/paired.py).
+  Attention inputs (#1373, docs/benchmarks/1373.md; CUDA; `MatrixPrecision.Reduced` (FP8 writers: see #1914 above) unless `SHARPLIGHT_QKV_OUT_BF16=1` / `=0`): an FP8
   matmul whose non-view readers are only `rope_qkv` launches (`_ropeQkv`: the absorbed q / k norm or rope, or the value cache write,
   reading a [T, heads, D] view as their x) and plain fused elementwise units (`_fusedUnitOf`, no norm / matmul / conv head; the gated
   attention's Sigmoid · Mul of the gate) stores bf16 from 65 rows (`AttentionInputBf16Readers`, a branch of `GemmOutputBf16MinRows`):

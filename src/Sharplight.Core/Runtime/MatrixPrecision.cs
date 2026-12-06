@@ -18,6 +18,8 @@ public enum MatrixPrecision
     /// <see cref="Full"/> keeps them f32-accurate), as do the attention products on an f16 KV cache.
     /// The chunked gated delta rule of hybrid models whose projections have bf16 / f16 / FP8 / quantized weights takes one f16 product per
     /// step: those weights already round what its inputs carry (docs/benchmarks.md section 356).
+    /// On CUDA the FP8 products whose only readers are an attention layer's q / k / v loads or a causal conv1d store their outputs as bf16 at
+    /// prefill sizes (their E4M3 inputs already round more; as vLLM's FP8 GEMMs; docs/benchmarks/1914.md); <see cref="Full"/> keeps them f32.
     /// </summary>
     /// <remarks>
     /// Dense BF16 models stay at float32 accuracy with this rounding (KL ~5e-6 against transformers float32), mixture-of-experts models do

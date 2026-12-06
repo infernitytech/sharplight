@@ -1,0 +1,10 @@
+gemm0: PPL 4.9835
+1023 rows: KL mean 2.384E-002 median 9.090E-003 99% 2.650E-001 max 6.838E-001, top-1 agreement 949/1023 (92.77 %), max |logit diff| 15.8979
+qkvonly: PPL 5.0026
+1023 rows: KL mean 2.071E-002 median 8.367E-003 99% 1.940E-001 max 5.448E-001, top-1 agreement 956/1023 (93.45 %), max |logit diff| 11.1084
+convonly: PPL 4.9937
+1023 rows: KL mean 2.274E-002 median 8.334E-003 99% 2.134E-001 max 1.784E+000, top-1 agreement 959/1023 (93.74 %), max |logit diff| 16.6354
+f32again: PPL 4.9845
+1023 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 1023/1023 (100.00 %), max |logit diff| 0.0000
+
+[exited with code 0]
