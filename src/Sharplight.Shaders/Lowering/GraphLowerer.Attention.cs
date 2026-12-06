@@ -434,6 +434,8 @@ internal sealed partial class GraphLowerer
             var nativeVariants = new Dictionary<KernelVariant, Func<KernelVariant>>(ReferenceEqualityComparer.Instance);
             // The FN_F4OUT forms of the native variants and of their FN_Q16 twins, by kernel (#1276, PlanAttentionFp4).
             var fp4Forms = new Dictionary<CompiledKernel, Func<KernelVariant>>(ReferenceEqualityComparer.Instance);
+            // #1480: their forms with an epilogue's macros (the output gate, PlanAttentionGate), by kernel.
+            var gateForms = new Dictionary<CompiledKernel, Func<IReadOnlyDictionary<string, string>, KernelVariant>>(ReferenceEqualityComparer.Instance);
             if (slice == 0 && flash)
             {
                 bool native = keySplits == 1 && NativeFlashAttention(plan);
@@ -441,10 +443,12 @@ internal sealed partial class GraphLowerer
                 {
                     var tail = NativeTailVariant(plan, FlashWhen(plan), tailTiles);
                     fp4Forms[tail.Kernel] = () => NativeTailVariant(plan, FlashWhen(plan), tailTiles, fp4Out: true);
+                    gateForms[tail.Kernel] = m => NativeTailVariant(plan, FlashWhen(plan), tailTiles, epilogue: m);
                     nativeVariants[tail] = () =>
                     {
                         var twin = NativeTailVariant(plan, FlashWhen(plan), tailTiles, queryHalf: true);
                         fp4Forms[twin.Kernel] = () => NativeTailVariant(plan, FlashWhen(plan), tailTiles, queryHalf: true, fp4Out: true);
+                        gateForms[twin.Kernel] = m => NativeTailVariant(plan, FlashWhen(plan), tailTiles, queryHalf: true, epilogue: m);
                         return twin;
                     };
                     variants.Add(tail);
@@ -454,10 +458,12 @@ internal sealed partial class GraphLowerer
                 {
                     var plain = NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups);
                     fp4Forms[plain.Kernel] = () => NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups, fp4Out: true);
+                    gateForms[plain.Kernel] = m => NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups, epilogue: m);
                     nativeVariants[plain] = () =>
                     {
                         var twin = NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups, queryHalf: true);
                         fp4Forms[twin.Kernel] = () => NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups, queryHalf: true, fp4Out: true);
+                        gateForms[twin.Kernel] = m => NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups, queryHalf: true, epilogue: m);
                         return twin;
                     };
                     variants.Add(plain);
@@ -491,19 +497,25 @@ internal sealed partial class GraphLowerer
             }
 
             AttentionFp4Store? fp4 = null;
+            AttentionGateStore? gate = null;
             if (slices == 1)
             {
                 // #1571: the f16 query rows rope_qkv stores at the steps this launch runs attn_prefill_native.cu (not with the mixed step's decode launch).
                 variants = AddQueryHalfVariants(plan, variants, [.. nativeVariants.Keys], v => nativeVariants[v](), mixed?.Decode.When);
                 // #1276: the o projection's FP4 rows from the native variants' FN_F4OUT forms, in a launch of their own.
                 (variants, fp4) = PlanAttentionFp4(plan, variants, fp4Forms, mixed?.Decode.When);
+                if (fp4 is null)
+                {
+                    // #1480: the output gate's product (f32 or E4M3 rows) from the native variants' FN_GATE forms, in launches of their own.
+                    (variants, gate) = PlanAttentionGate(plan, variants, gateForms, mixed?.Decode.When);
+                }
             }
 
             // #1720: fe reads the queries from the fused projection's f16 copy (a launch of its own: the query pointer differs), when the
             // launch selects fe exactly at FlashWhen's steps (only the few-row main forms and the scalar kernel beside it).
             AttentionPlan? queryHalf = null;
             Func<Bindings, bool>? queryWhen = null;
-            if (slices == 1 && fp4 is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch && flashVariant is { Kernel.EntryPoint: "fe" } fe
+            if (slices == 1 && fp4 is null && gate is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch && flashVariant is { Kernel.EntryPoint: "fe" } fe
                 && variants.Count >= 2 && variants[^2] == fe && variants.Take(variants.Count - 2).All(v => v.Kernel.EntryPoint == "main"))
             {
                 queryHalf = QueryHalfPlan(plan);
@@ -512,7 +524,7 @@ internal sealed partial class GraphLowerer
 
             // #1712: fe writes the o projection's split rows (a launch of its own: the rows' pointer is one more parameter).
             AttentionSplitStore? splitOut = null;
-            if (slices == 1 && fp4 is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch)
+            if (slices == 1 && fp4 is null && gate is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch)
             {
                 (variants, splitOut) = PlanAttentionSplitOutput(plan, variants, flashVariant, keySplits);
                 if (splitOut is null)
@@ -530,7 +542,7 @@ internal sealed partial class GraphLowerer
 
             // #1813: fa in one key range writes the o projection's row-ranged f16 input itself (a launch of its own: two more pointers).
             (List<KernelVariant> Variants, (TensorRef Half, TensorRef Rows, TensorRef Flags, Func<long, bool> Written) Copy)? halfOut = null;
-            if (slices == 1 && fp4 is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch && splitOut is null && combineCodes is null
+            if (slices == 1 && fp4 is null && gate is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch && splitOut is null && combineCodes is null
                 && queryHalf is null)
             {
                 (variants, halfOut) = PlanFlashHalfCopy(plan, variants, flashVariant, keySplits);
@@ -567,6 +579,11 @@ internal sealed partial class GraphLowerer
             if (fp4 is not null)
             {
                 EmitAttentionFp4(plan, fp4, part, splitLaunch, slice == 0 ? tailArrivals ?? arrivals : null);
+            }
+
+            if (gate is not null)
+            {
+                EmitAttentionGate(plan, gate, part, splitLaunch, slice == 0 ? tailArrivals ?? arrivals : null);
             }
         }
 
@@ -2380,20 +2397,22 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void EmitAttentionLaunch(AttentionPlan plan, List<KernelVariant> variants, TensorRef part, long firstRow, bool split, TensorRef? arrivals = null,
         TensorRef? lookahead = null, bool readsPart = false, AttentionFp4Store? fp4 = null, TensorRef? splitRows = null, float? codeScale = null,
-        (TensorRef Half, TensorRef Flags)? halfOut = null)
+        (TensorRef Half, TensorRef Flags)? halfOut = null, (TensorRef Gate, TensorRef Written)? gate = null)
     {
         var o = plan.Output;
         var sinks = plan.Sinks;
         var seq = plan.Seq;
         var spans = plan.Spans;
         // The FN_F4OUT launch (#1276) writes the FP4 rows where the f32 launch writes o, and the groups' scales (a last pointer).
-        var written = fp4?.Copy ?? o;
+        // The FN_GATE launch (#1480) writes the gated product's f32 or E4M3 rows there and reads the gate (a last pointer).
+        var written = fp4?.Copy ?? gate?.Written ?? o;
         // The O_SPLIT launch (#1712) also writes the o projection's split rows (its last pointer), the O_Q8 launch (#1715) the codes'
         // integer q8_1 rows (its last pointer) with the quantization scale (its last scalar).
         // The O_F16 launch (#1813) the o projection's row-ranged f16 rows and their flags (its last two pointers).
         TensorRef[] outputs = [written, .. split ? (TensorRef[])[part] : [], .. fp4 is null ? [] : (TensorRef[])[fp4.Scales], .. splitRows is null ? [] : (TensorRef[])[splitRows],
             .. halfOut is { } h ? (TensorRef[])[h.Half, h.Flags] : []];
-        string form = halfOut is not null ? " →ranged f16" : splitRows is null ? "" : codeScale is null ? " →block-split" : " →int8 q8";
+        string form = halfOut is not null ? " →ranged f16" : gate is { } gf ? gf.Written.Type == DataType.U8 ? " ·gate →fp8" : " ·gate"
+            : splitRows is null ? "" : codeScale is null ? " →block-split" : " →int8 q8";
         string query = plan.Macros.ContainsKey("Q_F16") ? " f16 q" : "";
         Emit($"attention {plan.Node.Output.Name}{(fp4 is null ? "" : " fp4")}{query}{form}", [plan.Node],
             variants,
@@ -2401,8 +2420,9 @@ internal sealed partial class GraphLowerer
              .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],
              Pointer(arrivals ?? o), .. fp4 is null ? [] : (KernelArg[])[Pointer(fp4.Scales)], .. splitRows is null ? [] : (KernelArg[])[Pointer(splitRows)],
              .. halfOut is { } hp ? (KernelArg[])[Pointer(hp.Half), Pointer(hp.Flags)] : [],
+             .. gate is { } gp ? (KernelArg[])[Pointer(gp.Gate)] : [],
              .. codeScale is { } scale ? (KernelArg[])[new FloatArg(scale)] : []],
-            [plan.Q, plan.K, plan.V, .. readsPart ? (TensorRef[])[part] : [], .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
+            [plan.Q, plan.K, plan.V, .. gate is { } gr ? (TensorRef[])[gr.Gate] : [], .. readsPart ? (TensorRef[])[part] : [], .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
             arrivals is null ? outputs : [.. outputs, arrivals]);
     }
 

@@ -19,9 +19,10 @@ namespace Sharplight.Studio.ViewModels.Bio;
 
 /// <summary>
 /// The Bio page (kind <c>bio-sequence</c>, ESM-2): a protein or nucleotide sequence (pasted or a FASTA file's first record) goes to the model's
-/// <see cref="IBioSequenceModel"/> in one of three modes — embed (the mean vector, copied or exported, and the per-residue matrix as CSV or
-/// <c>.npy</c>), predict (the most likely residue at every position, masked ones filled in, and a positions × letters probability heat map) and
-/// variant scan (a list of variants, or every single substitution as a positions × letters score heat map; CSV export). Built from the shared
+/// <see cref="IBioSequenceModel"/> in one of four modes — embed (the mean vector, copied or exported, and the per-residue matrix as CSV or
+/// <c>.npy</c>), predict (the most likely residue at every position, masked ones filled in, and a positions × letters probability heat map),
+/// variant scan (a list of variants, or every single substitution as a positions × letters score heat map; CSV export) and contacts (models with a
+/// contact head: the residue × residue contact probabilities as a square heat map with the most likely long-range pairs; CSV / <c>.npy</c> export). Built from the shared
 /// inference blocks (picker, parameters, queue, history, outputs).
 /// </summary>
 internal sealed partial class BioPageViewModel : InferencePageViewModel
@@ -34,6 +35,13 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     private const string ResultName = "bio.json";
     private const string ResiduesName = "residues.npy";
+    private const string ContactsName = "contacts.npy";
+
+    /// <summary>Contact pairs listed under the map (the most likely ones at least <see cref="ContactSeparation"/> apart).</summary>
+    internal const int TopContactCount = 10;
+
+    /// <summary>The smallest sequence separation of a listed contact pair (the usual contact-precision convention).</summary>
+    internal const int ContactSeparation = 6;
     private const string MaskedMarginal = "masked";
     private const string WildTypeMarginal = "wild-type";
     private static readonly FileFilter s_sequenceFiles = new("Sequences", ["*.fasta", "*.fa", "*.faa", "*.fna", "*.txt"]);
@@ -43,6 +51,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     private float[]? _residueRows;
     private string _maskToken = "<mask>";
     private int _maxLength;
+    private bool? _predictsContacts;
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
@@ -76,12 +85,12 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     [ObservableProperty]
     public partial string SequenceSummary { get; set; } = "";
 
-    /// <summary>The mode: 0 embed, 1 predict, 2 variant scan.</summary>
+    /// <summary>The mode: 0 embed, 1 predict, 2 variant scan, 3 contacts.</summary>
     [ObservableProperty]
     public partial int ModeIndex { get; set; }
 
     /// <summary>The mode.</summary>
-    public BioMode Mode => (BioMode)Math.Clamp(ModeIndex, 0, 2);
+    public BioMode Mode => (BioMode)Math.Clamp(ModeIndex, 0, 3);
 
     /// <summary>The mode is embed.</summary>
     public bool IsEmbedMode => Mode == BioMode.Embed;
@@ -91,6 +100,9 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     /// <summary>The mode is variant scan.</summary>
     public bool IsScanMode => Mode == BioMode.Scan;
+
+    /// <summary>The mode is contacts.</summary>
+    public bool IsContactsMode => Mode == BioMode.Contacts;
 
     /// <summary>The scan scores every single substitution instead of the listed variants.</summary>
     [ObservableProperty]
@@ -105,6 +117,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     {
         BioMode.Embed => "Embed",
         BioMode.Predict => "Predict",
+        BioMode.Contacts => "Predict contacts",
         _ => "Score",
     };
 
@@ -133,6 +146,13 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     /// <summary>The shown result is a variant scan.</summary>
     public bool HasScan => _result?.Mode == BioMode.Scan;
+
+    /// <summary>The shown result is a contact map.</summary>
+    public bool HasContacts => _result?.Mode == BioMode.Contacts;
+
+    /// <summary>The most likely contact pairs of the shown map, one per line (<c>K12 – L45  0.873</c>).</summary>
+    [ObservableProperty]
+    public partial string TopContactsText { get; set; } = "";
 
     /// <summary>The shown result has a per-residue embedding matrix to export.</summary>
     public bool HasResidueRows => _residueRows is not null;
@@ -206,6 +226,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     {
         ModelInfo = "";
         _maxLength = 0;
+        _predictsContacts = null;
         ModelProbe = model is { State: ResidentState.Ready } ? ProbeAsync(model) : Task.CompletedTask;
         OnInputChanged();
     }
@@ -252,6 +273,25 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             }
         }
 
+        string contacts = Archive.PathOf(record, ContactsName);
+        if (file.Mode == BioMode.Contacts)
+        {
+            try
+            {
+                file.Contacts = File.Exists(contacts) ? NpyMatrix.Read(File.ReadAllBytes(contacts)).Values : null;
+            }
+            catch (InvalidDataException)
+            {
+                file.Contacts = null;
+            }
+
+            if (file.Contacts?.Length != file.Residues.Count * file.Residues.Count)
+            {
+                Notice = "The stored contact map is gone.";
+                return;
+            }
+        }
+
         ModeIndex = (int)file.Mode;
         SequenceText = file.Name.Length > 0 ? $">{file.Name}\n{file.Sequence}" : file.Sequence;
         if (file.Mode == BioMode.Scan && file.Grid is null)
@@ -286,6 +326,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(IsEmbedMode));
         OnPropertyChanged(nameof(IsPredictMode));
         OnPropertyChanged(nameof(IsScanMode));
+        OnPropertyChanged(nameof(IsContactsMode));
         OnPropertyChanged(nameof(RunText));
         OnInputChanged();
     }
@@ -317,6 +358,11 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             return $"The sequence has {residues.Count} residues; the model takes at most {_maxLength - 2}.";
         }
 
+        if (Mode == BioMode.Contacts && _predictsContacts == false)
+        {
+            return "This model has no contact head (ESM-2 and ESM-1b checkpoints have one).";
+        }
+
         if (Mode == BioMode.Scan && residues.Any(residue => residue.Length > 1))
         {
             return "Variant scans need the plain sequence, without mask tokens.";
@@ -337,6 +383,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             int dimensions = lease.Client.EmbeddingLength;
             int max = lease.Client.MaxSequenceLength;
             string mask = lease.Client.MaskToken;
+            bool contacts = lease.Client.PredictsContacts;
             Services.Dispatcher.Post(() =>
             {
                 if (!ReferenceEquals(model, SelectedModel))
@@ -346,7 +393,8 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
                 _maxLength = max;
                 _maskToken = mask;
-                ModelInfo = $"{alphabet} · {dimensions} dimensions · up to {Math.Max(0, max - 2)} residues";
+                _predictsContacts = contacts;
+                ModelInfo = $"{alphabet} · {dimensions} dimensions · up to {Math.Max(0, max - 2)} residues" + (contacts ? " · contacts" : "");
                 OnInputChanged();
             });
         }
@@ -428,6 +476,9 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                     context.Report(null, "Predicting");
                     await PredictAsync(client, file, context.CancellationToken).ConfigureAwait(false);
                     break;
+                case BioMode.Contacts:
+                    await ContactsAsync(client, file, context).ConfigureAwait(false);
+                    break;
                 default:
                     await ScanAsync(client, file, variants, options, context).ConfigureAwait(false);
                     break;
@@ -468,6 +519,9 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                     break;
                 case BioMode.Predict:
                     files["prediction.csv"] = utf8.GetBytes(file.PredictionCsv());
+                    break;
+                case BioMode.Contacts:
+                    files[ContactsName] = NpyMatrix.Write(file.Contacts!, file.Residues.Count, file.Residues.Count);
                     break;
                 default:
                     metadata["method"] = file.Method ?? "";
@@ -539,6 +593,34 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
             file.Probabilities.Add(probabilities);
         }
+    }
+
+    /// <summary>
+    /// Predicts the contact map. The engine's call is not interruptible once it runs (the first one compiles the contact graph, then the host
+    /// computes layers · heads · L² · D multiply-adds), so a cancel returns at once and the abandoned map is disposed when it arrives.
+    /// </summary>
+    private static async Task ContactsAsync(IBioSequenceModel client, BioResultFile file, RunContext context)
+    {
+        context.Report(null, $"Predicting contacts of {Plural(file.Residues.Count, "residue")} (the first run compiles the contact graph)");
+        var pending = client.PredictContactsAsync(file.Sequence, context.CancellationToken);
+        try
+        {
+            await pending.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!pending.IsCompleted)
+        {
+            _ = pending.ContinueWith(task => task.Result.Dispose(), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            throw;
+        }
+
+        using var map = await pending.ConfigureAwait(false);
+        if (map.Length != file.Residues.Count)
+        {
+            throw new InvalidOperationException($"The model's contact map has {map.Length} rows for {Plural(file.Residues.Count, "residue")}.");
+        }
+
+        file.Contacts = map.Probabilities.ToArray();
+        context.Report(1, "Predicted contacts");
     }
 
     private static int IndexOf(IReadOnlyList<string> vocabulary, string token)
@@ -624,6 +706,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     {
         BioMode.Embed => $"{file.EmbeddingLength}-float embedding of {Plural(file.Residues.Count, "residue")}",
         BioMode.Predict => $"{file.MostLikely}",
+        BioMode.Contacts => $"contact map of {Plural(file.Residues.Count, "residue")}",
         _ => file.Grid is not null ? $"every substitution of {Plural(file.Residues.Count, "residue")}" : Plural(file.Variants?.Count ?? 0, "variant") + " scored",
     };
 
@@ -635,6 +718,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         VariantRows.Clear();
         HeatMap = null;
         HeatMapCaption = "";
+        TopContactsText = "";
         EmbeddingPreview = "";
         MostLikelySequence = "";
         string name = file.Name.Length > 0 ? file.Name + " · " : "";
@@ -651,6 +735,10 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                 ShowPrediction(file);
                 ResultSummary = $"{name}{Plural(count, "residue")}" + (MaskRows.Count > 0 ? $" · {MaskRows.Count} masked" : "");
                 break;
+            case BioMode.Contacts:
+                ShowContacts(file);
+                ResultSummary = $"{name}{Plural(count, "residue")} · contact map {count} × {count}";
+                break;
             default:
                 ShowScan(file);
                 ResultSummary = $"{name}{Plural(count, "residue")} · "
@@ -663,6 +751,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(HasEmbedding));
         OnPropertyChanged(nameof(HasPrediction));
         OnPropertyChanged(nameof(HasScan));
+        OnPropertyChanged(nameof(HasContacts));
         OnPropertyChanged(nameof(HasResidueRows));
         OnPropertyChanged(nameof(HasMaskRows));
         OnPropertyChanged(nameof(HasVariantRows));
@@ -734,6 +823,18 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         HeatMapCaption = $"Score of every substitution (log p(mutant) − log p(wild type)): red, the model prefers the wild type; blue, the mutant. Outlined: the wild type. Range ±{limit.ToString("0.00", CultureInfo.InvariantCulture)}.";
     }
 
+    private void ShowContacts(BioResultFile file)
+    {
+        var labels = file.Residues.Select(residue => residue.Length == 1 ? residue : "·").ToList();
+        var marks = new int[labels.Count];
+        Array.Fill(marks, -1);
+        HeatMap = new HeatMapData(labels, labels, file.Contacts ?? [], marks, 1, Diverging: false, Square: true);
+        HeatMapCaption = "Probability that two residues are in contact (Cβ atoms within 8 Å), residue × residue; the map is symmetric.";
+        var top = file.TopContacts(TopContactCount, ContactSeparation);
+        TopContactsText = string.Join("\n", top.Select(pair =>
+            $"{labels[pair.I]}{pair.I + 1} – {labels[pair.J]}{pair.J + 1}".PadRight(16) + pair.Probability.ToString("0.000", CultureInfo.InvariantCulture)));
+    }
+
     private string Stem()
     {
         var file = _result!;
@@ -782,7 +883,17 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         }
     }
 
-    /// <summary>Saves the prediction or the scores as CSV.</summary>
+    /// <summary>Saves the contact map as a NumPy <c>.npy</c> matrix (residues × residues, float32).</summary>
+    [RelayCommand]
+    private async Task ExportContactsNpyAsync()
+    {
+        if (_result is { Contacts: { } map } file)
+        {
+            await Exporter.SaveAsync(Services.Platform, "Export contact map", $"{Stem()}-contacts.npy", NpyMatrix.Write(map, file.Residues.Count, file.Residues.Count));
+        }
+    }
+
+    /// <summary>Saves the prediction, the scores or the contacts as CSV.</summary>
     [RelayCommand]
     private async Task ExportCsvAsync()
     {
@@ -794,6 +905,10 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         if (file.Mode == BioMode.Predict)
         {
             await Exporter.SaveTextAsync(Services.Platform, "Export prediction", $"{Stem()}-prediction.csv", file.PredictionCsv());
+        }
+        else if (file.Mode == BioMode.Contacts)
+        {
+            await Exporter.SaveTextAsync(Services.Platform, "Export contacts", $"{Stem()}-contacts.csv", file.ContactsCsv());
         }
         else if (file.Mode == BioMode.Scan)
         {

@@ -296,6 +296,10 @@ internal sealed record VisionParameters
     public const string HorizontalResizePassOrder = "horizontal";
     /// <summary>Pillow 11+'s pass order (vertical first when the height shrinks by more than twice the width's pixels), see <see cref="ResizePassOrder"/>.</summary>
     public const string PillowResizePassOrder = "pillow";
+    /// <summary>Pillow's 8-bit fixed point (22 fraction bits), the default <see cref="ResizeArithmetic"/>.</summary>
+    public const string PillowResizeArithmetic = "pillow";
+    /// <summary>torchvision / PyTorch's uint8 fixed point (int16 taps, per-axis fraction bits; horizontal pass first), see <see cref="ResizeArithmetic"/>, the default <see cref="VideoResizeArithmetic"/>.</summary>
+    public const string TorchvisionResizeArithmetic = "torchvision";
     /// <summary>The InternVL dynamic tiling (tiles, then the thumbnail) and its framed prompt, see <see cref="TileLayout"/>.</summary>
     public const string InternVlTileLayout = "internvl";
     /// <summary>MiniCPM-V's llava-uhd slicing (the overview, then the slices) and its prompt, see <see cref="TileLayout"/>.</summary>
@@ -410,6 +414,23 @@ internal sealed record VisionParameters
     public ImageResampleFilter ResizeFilter { get; init; } = ImageResampleFilter.Bicubic;
     /// <summary>Pass order of the separable resize: <see cref="HorizontalResizePassOrder"/> or <see cref="PillowResizePassOrder"/>.</summary>
     public string ResizePassOrder { get; init; } = HorizontalResizePassOrder;
+    /// <summary>
+    /// Fixed-point arithmetic of the image resize: <see cref="PillowResizeArithmetic"/> (Hugging Face's slow processors, PIL) or
+    /// <see cref="TorchvisionResizeArithmetic"/> (fast processors, which resize uint8 tensors with torchvision; takes the horizontal pass order).
+    /// </summary>
+    public string ResizeArithmetic { get; init; } = PillowResizeArithmetic;
+    /// <summary>
+    /// Fixed-point arithmetic of the video frame resize: <see cref="TorchvisionResizeArithmetic"/> (Hugging Face's video processors and qwen-vl-utils
+    /// resize uint8 frames with torchvision) or <see cref="PillowResizeArithmetic"/> (with <see cref="ResizePassOrder"/>; image processors that took
+    /// videos as PIL frames).
+    /// </summary>
+    public string VideoResizeArithmetic { get; init; } = TorchvisionResizeArithmetic;
+
+    /// <summary>The image resize's semantics (<see cref="ResizeArithmetic"/> and <see cref="ResizePassOrder"/>).</summary>
+    internal ImageResizeReference ImageResizeReference => Reference(ResizeArithmetic);
+
+    /// <summary>The video frame resize's semantics (<see cref="VideoResizeArithmetic"/> and <see cref="ResizePassOrder"/>).</summary>
+    internal ImageResizeReference VideoResizeReference => Reference(VideoResizeArithmetic);
     /// <summary>Side of the square tiles a tiled tower (Idefics3) cuts the image into, in pixels; 0 = no tiling.</summary>
     public int TileSize { get; init; }
     /// <summary>With <see cref="TileSize"/>: the longer side of the image before it is fitted to whole tiles; with <see cref="LongestEdgeResize"/>: the longest side of a resized image.</summary>
@@ -702,6 +723,8 @@ internal sealed record VisionParameters
             PoolScale = Get("merger.pool.scale", SqrtHiddenPoolScale),
             ResizeFilter = Enum.Parse<ImageResampleFilter>(Get("resize.filter", "bicubic"), ignoreCase: true),
             ResizePassOrder = Get("resize.pass_order", HorizontalResizePassOrder),
+            ResizeArithmetic = Get("resize.arithmetic", PillowResizeArithmetic),
+            VideoResizeArithmetic = Get("video.resize.arithmetic", TorchvisionResizeArithmetic),
             TileSize = Get("tile_size", 0),
             LongestEdge = Get("resize.longest_edge", 0),
             TileLayout = Get("tile.layout", ""),
@@ -893,6 +916,16 @@ internal sealed record VisionParameters
         if (ResizePassOrder != HorizontalResizePassOrder)
         {
             Set("resize.pass_order", ResizePassOrder);
+        }
+
+        if (ResizeArithmetic != PillowResizeArithmetic)
+        {
+            Set("resize.arithmetic", ResizeArithmetic);
+        }
+
+        if (VideoResizeArithmetic != TorchvisionResizeArithmetic)
+        {
+            Set("video.resize.arithmetic", VideoResizeArithmetic);
         }
 
         if (TileSize <= 0 && ResizeMode == LongestEdgeResize)
@@ -1171,6 +1204,19 @@ internal sealed record VisionParameters
             throw new InvalidDataException($"vision: resize.pass_order '{ResizePassOrder}' is not supported ({HorizontalResizePassOrder}, {PillowResizePassOrder}).");
         }
 
+        foreach (var (key, arithmetic) in new[] { ("resize.arithmetic", ResizeArithmetic), ("video.resize.arithmetic", VideoResizeArithmetic) })
+        {
+            if (arithmetic is not (PillowResizeArithmetic or TorchvisionResizeArithmetic))
+            {
+                throw new InvalidDataException($"vision: {key} '{arithmetic}' is not supported ({PillowResizeArithmetic}, {TorchvisionResizeArithmetic}).");
+            }
+        }
+
+        if (ResizeArithmetic == TorchvisionResizeArithmetic && ResizePassOrder != HorizontalResizePassOrder)
+        {
+            throw new InvalidDataException($"vision: resize.arithmetic {TorchvisionResizeArithmetic} takes the {HorizontalResizePassOrder} resize.pass_order (torchvision has no other).");
+        }
+
         if (PoolScale is not (SqrtHiddenPoolScale or MeanPoolScale) || ResizeFilter is not (ImageResampleFilter.Bilinear or ImageResampleFilter.Bicubic or ImageResampleFilter.Lanczos))
         {
             throw new InvalidDataException($"vision: merger.pool.scale '{PoolScale}' ({SqrtHiddenPoolScale}, {MeanPoolScale}) or resize.filter {ResizeFilter} (bilinear, bicubic, lanczos) is not supported.");
@@ -1191,6 +1237,9 @@ internal sealed record VisionParameters
             throw new InvalidDataException("vision: position_embedding_count must be a square.");
         }
     }
+
+    private ImageResizeReference Reference(string arithmetic) => arithmetic == TorchvisionResizeArithmetic ? ImageResizeReference.Torchvision
+        : ResizePassOrder == PillowResizePassOrder ? ImageResizeReference.Pillow : ImageResizeReference.PillowHorizontalFirst;
 
     internal static T Convert<T>(object v)
     {

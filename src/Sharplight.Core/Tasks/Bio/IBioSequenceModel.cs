@@ -10,7 +10,9 @@ namespace Sharplight.Bio;
 /// zero-shot variant effect scores (log-likelihood ratios of mutant against wild-type residues, <see cref="BioVariantScoring"/>; ESM-1v's five
 /// checkpoints are an ensemble: score with each and average the scores) and, with a contact head, residue contact maps. Sequences are
 /// tokenized the way the checkpoint's tokenizer does it (ESM: one token per residue letter, whitespace ignored, the classifier token in front and the
-/// end token at the end; Caduceus: one token per base, upper-cased, [SEP] at the end). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>); requests are serialized.
+/// end token at the end; Caduceus: one token per base, upper-cased, [SEP] at the end; other DNA models: 6-mers (Nucleotide Transformer), BPE pieces
+/// (DNABERT-2) or overlapping k-mers (DNABERT, written from a plain sequence by the client) — their positions are tokens, not nucleotides, and they
+/// have no variant scores). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>); requests are serialized.
 /// </summary>
 /// <example>
 /// <code>
@@ -25,7 +27,10 @@ public interface IBioSequenceModel : ITaskClient
     /// <summary>The residue alphabet the model was trained on: "protein", "dna" or "rna".</summary>
     public string Alphabet { get; }
 
-    /// <summary>The vocabulary entries in the order of the masked-LM log-probabilities (ESM-2: <c>&lt;cls&gt;</c>, <c>&lt;pad&gt;</c>, ..., L, A, G, ...).</summary>
+    /// <summary>
+    /// The vocabulary entries in the order of the masked-LM log-probabilities (ESM-2: <c>&lt;cls&gt;</c>, <c>&lt;pad&gt;</c>, ..., L, A, G, ...): the tokenizer's
+    /// tokens. A head padded past them (ESM C: 64 rows for 33 tokens) still normalizes over every row, so the log-probabilities match the model's.
+    /// </summary>
     public IReadOnlyList<string> Vocabulary { get; }
 
     /// <summary>The mask token's text (ESM: <c>&lt;mask&gt;</c>), to write where a residue should be predicted.</summary>

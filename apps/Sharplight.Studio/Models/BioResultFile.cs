@@ -6,7 +6,8 @@ namespace Sharplight.Studio.Models;
 /// <summary>
 /// A result of the Bio page as it stores and exports it (<c>bio.json</c> of a run): the sequence, the mode and that mode's output — the mean embedding,
 /// the per-position probabilities over <see cref="Letters"/> or the variant scores (with the positions × letters grid of a full single-substitution
-/// scan) — with the CSV renderings. The per-residue embedding matrix is stored beside it as <c>residues.npy</c>.
+/// scan) or the residue × residue contact map — with the CSV renderings. The per-residue embedding matrix is stored beside it as <c>residues.npy</c>,
+/// the contact map as <c>contacts.npy</c> (<see cref="Contacts"/> is not part of the JSON).
 /// </summary>
 internal sealed class BioResultFile
 {
@@ -48,6 +49,62 @@ internal sealed class BioResultFile
 
     /// <summary>Scan of every single substitution: per position the scores of <see cref="Letters"/> (0 at the wild type), null where the wild type is not one of them.</summary>
     public List<float?[]?>? Grid { get; set; }
+
+    /// <summary>Contacts: the L × L contact probabilities, row-major (L = <see cref="Residues"/>.Count); stored as <c>contacts.npy</c>, not in the JSON.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public float[]? Contacts { get; set; }
+
+    /// <summary>
+    /// Contacts: the <paramref name="count"/> most likely pairs i &lt; j at least <paramref name="separation"/> apart (0-based), most likely first,
+    /// ties in position order (6 is the usual contact-precision separation).
+    /// </summary>
+    /// <param name="count">The pairs to list.</param>
+    /// <param name="separation">The smallest j − i.</param>
+    public IReadOnlyList<(int I, int J, float Probability)> TopContacts(int count, int separation)
+    {
+        if (Contacts is not { } map)
+        {
+            return [];
+        }
+
+        int length = Residues.Count;
+        var pairs = new List<(int I, int J, float Probability)>();
+        for (int i = 0; i < length; i++)
+        {
+            for (int j = i + separation; j < length; j++)
+            {
+                if (float.IsFinite(map[(i * length) + j]))
+                {
+                    pairs.Add((i, j, map[(i * length) + j]));
+                }
+            }
+        }
+
+        return [.. pairs.OrderByDescending(pair => pair.Probability).ThenBy(pair => pair.I).ThenBy(pair => pair.J).Take(count)];
+    }
+
+    /// <summary>The contact map as CSV: <c>i,residue_i,j,residue_j,probability</c>, one row per pair i &lt; j (1-based), in row order.</summary>
+    public string ContactsCsv()
+    {
+        var text = new StringBuilder("i,residue_i,j,residue_j,probability\n");
+        if (Contacts is not { } map)
+        {
+            return text.ToString();
+        }
+
+        int length = Residues.Count;
+        for (int i = 0; i < length; i++)
+        {
+            for (int j = i + 1; j < length; j++)
+            {
+                text.Append((i + 1).ToString(CultureInfo.InvariantCulture)).Append(',').Append(Escape(Residues[i])).Append(',')
+                    .Append((j + 1).ToString(CultureInfo.InvariantCulture)).Append(',').Append(Escape(Residues[j])).Append(',')
+                    .Append(Number(map[(i * length) + j])).Append('\n');
+            }
+        }
+
+        return text.ToString();
+    }
 
     /// <summary>The 0-based positions of the mask tokens in <see cref="Residues"/>.</summary>
     public IReadOnlyList<int> MaskedPositions(string maskToken)

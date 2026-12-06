@@ -7,8 +7,8 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Embeddings.Tests;
 
 /// <summary>
-/// ESM-2, ESM-1b and ESM-1v protein language models through <see cref="IBioSequenceModel"/> against transformers' EsmForMaskedLM (Fixtures/esm*.json
-/// from Fixtures/make_bio_reference.py, float32 on the CPU): identical token ids, mean residue embeddings (cosine), masked-LM log-probabilities of a
+/// ESM-2, ESM-1b and ESM-1v protein language models through <see cref="IBioSequenceModel"/> against transformers' EsmForMaskedLM, and ESM C against the
+/// esm package's EsmcForMaskedLM (Fixtures/esm*.json / ESMC-*.json from Fixtures/make_bio_reference.py, float32 on the CPU): identical token ids, mean residue embeddings (cosine), masked-LM log-probabilities of a
 /// sequence with mask tokens (ESM's token dropout rescales its embeddings) and without, masked / wild-type marginal variant scores and, where the
 /// fixture has them, EsmModel.predict_contacts' contact maps. Some models also run from a converted <c>.slm</c> package. ESM-2 classifier
 /// fine-tunes (EsmForSequenceClassification / EsmForTokenClassification) run through <see cref="ITextClassifier"/> / <see cref="ITokenClassifier"/>.
@@ -25,6 +25,8 @@ public class BioSequenceReferenceTests
         { "esm2_t33_650M_UR50D", "hf", "cpu" }, { "esm2_t33_650M_UR50D", "hf", "vulkan" },
         { "esm1b_t33_650M_UR50S", "hf", "cpu" }, { "esm1b_t33_650M_UR50S", "hf", "vulkan" }, { "esm1b_t33_650M_UR50S", "slm", "cpu" },
         { "esm1v_t33_650M_UR90S_1", "hf", "cpu" }, { "esm1v_t33_650M_UR90S_1", "hf", "vulkan" },
+        { "ESMC-300M", "hf", "cpu" }, { "ESMC-300M", "hf", "vulkan" }, { "ESMC-300M", "slm", "cpu" },
+        { "ESMC-600M", "hf", "cpu" }, { "ESMC-600M", "hf", "vulkan" },
         { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "hf", "cpu" }, { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "hf", "vulkan" },
         { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "slm", "cpu" },
         { "caduceus-ph_seqlen-131k_d_model-256_n_layer-16", "hf", "cpu" }, { "caduceus-ph_seqlen-131k_d_model-256_n_layer-16", "hf", "vulkan" },
@@ -59,7 +61,7 @@ public class BioSequenceReferenceTests
         var reference = Env.Reference(model);
         var esm = Load(model, format, device);
         var ct = TestContext.Current.CancellationToken;
-        Assert.Equal(reference.GetProperty("vocabulary").EnumerateArray().Select(v => v.GetString()!), esm.Vocabulary);
+        Assert.Equal(TokenizerVocabulary(reference), esm.Vocabulary);
 
         // Embeddings: the residue tokens and their mean hidden state.
         var sequences = reference.GetProperty("sequences").EnumerateArray().Select(s => s.GetString()!).ToList();
@@ -247,6 +249,19 @@ public class BioSequenceReferenceTests
     }
 
     // The residue tokens of a fixture's token ids: ESM frames them with <cls> ... <eos>, Caduceus only appends [SEP].
+    // The reference's vocabulary without the "<i>" placeholders some fixtures (Caduceus) list for head rows past the tokenizer's tokens:
+    // Vocabulary holds only the tokenizer's tokens (the padded rows still count in the log-softmax).
+    private static List<string> TokenizerVocabulary(System.Text.Json.JsonElement reference)
+    {
+        var vocabulary = reference.GetProperty("vocabulary").EnumerateArray().Select(v => v.GetString()!).ToList();
+        while (vocabulary.Count > 0 && vocabulary[^1] == $"<{vocabulary.Count - 1}>")
+        {
+            vocabulary.RemoveAt(vocabulary.Count - 1);
+        }
+
+        return vocabulary;
+    }
+
     private static int[] Residues(System.Text.Json.JsonElement reference, int[] tokens)
     {
         int before = reference.TryGetProperty("special_tokens_before", out var b) ? b.GetInt32() : 1;

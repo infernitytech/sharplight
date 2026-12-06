@@ -172,20 +172,82 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when some batch of <paramref name="minRows"/> to <paramref name="maxRows"/> rows runs the 128-row tiles of a single (or multi-output)
-    /// FP8 GEMM stream-K (<see cref="NativeFp8StreamK"/>; token tiles change every 128 rows, so a probe every 64 rows finds each), so
-    /// that launches never taking it compile no stream-K variants.
+    /// FP8 GEMM stream-K (<see cref="NativeFp8StreamK"/>; probed at <see cref="NativeFp8ProbeRows"/>), so that launches never taking it
+    /// compile no stream-K variants.
     /// </summary>
     private bool NativeFp8StreamKUsed(long n, long k, long minRows, long maxRows)
+        => NativeFp8ProbeRows(minRows, maxRows).Any(r => NativeFp8TileRows(r, n, k, false) == NativeFp8Tile && NativeFp8StreamK(r, n, k));
+
+    /// <summary>
+    /// The row counts of <paramref name="minRows"/> to <paramref name="maxRows"/> at which the FP8 GEMM's tile choices
+    /// (<see cref="NativeFp8TileRows"/>, <see cref="NativeFp8StreamK"/>) are probed to decide which variants to compile: both ends of every
+    /// 64-row range (64 j + 1 and 64 j + 64) within the bounds, and the bounds. The estimates read the rows only as whole 64- and 128-row
+    /// token tiles, so one row per range would do today; both ends keep every choice compiled if an estimate ever tells a part tile from
+    /// whole ones (#1321: the f16 GEMM's did, and the stream-K configuration 128 rows select had no launch; #1848).
+    /// </summary>
+    private static IEnumerable<long> NativeFp8ProbeRows(long minRows, long maxRows)
     {
-        for (long r = minRows; r <= maxRows; r = r == maxRows ? maxRows + 1 : Math.Min(maxRows, r + 64))
+        if (maxRows < minRows)
         {
-            if (NativeFp8TileRows(r, n, k, false) == NativeFp8Tile && NativeFp8StreamK(r, n, k))
+            yield break;
+        }
+
+        yield return minRows;
+        for (long r = minRows / 64 * 64 + 1; r <= maxRows; r += 64)
+        {
+            if (r > minRows)
             {
-                return true;
+                yield return r;
+            }
+
+            if (r + 63 > minRows && r + 63 < maxRows)
+            {
+                yield return r + 63;
             }
         }
 
-        return false;
+        if (maxRows > minRows)
+        {
+            yield return maxRows;
+        }
+    }
+
+    /// <summary>
+    /// The token tile heights (<see cref="NativeFp8TileRows"/>) the batches of <paramref name="minRows"/> to <paramref name="maxRows"/> rows
+    /// select outside the decode form's rows (<paramref name="decode"/>), probed at <see cref="NativeFp8ProbeRows"/>.
+    /// </summary>
+    private SortedSet<int> NativeFp8UsedTiles(long n, long k, long minRows, long maxRows, bool dual, bool tensorCopies, Func<long, bool> decode)
+        => [.. NativeFp8ProbeRows(minRows, maxRows).Where(r => !decode(r)).Select(r => NativeFp8TileRows(r, n, k, dual, tensorCopies))];
+
+    /// <summary>
+    /// Test hook (#1848): the row counts of <paramref name="minRows"/> to <paramref name="maxRows"/> whose FP8 GEMM tile choice (above the
+    /// decode form's rows when <paramref name="decodeForm"/>) or stream-K walk no compiled variant serves, given the probes of
+    /// <see cref="NativeFp8Variants"/> and <see cref="NativeFp8StreamKUsed"/>; empty when every batch has its launch.
+    /// </summary>
+    internal static List<long> UnservedFp8Rows(GraphSegment segment, SlangCompiler compiler, LoweringOptions options, long n, long k, long minRows, long maxRows, bool dual,
+        bool decodeForm)
+    {
+        var lowerer = new GraphLowerer(segment, compiler, options, DiagnosticSwitches.ArenaRule, []);
+        bool Decode(long r) => decodeForm && r <= NativeFp8DecodeFormMaxRows;
+        bool tensorCopies = lowerer.NativeFp8TensorCopies;
+        var used = lowerer.NativeFp8UsedTiles(n, k, minRows, maxRows, dual, tensorCopies, Decode);
+        bool streamKUsed = !dual && lowerer.NativeFp8StreamKUsed(n, k, minRows, maxRows);
+        var unserved = new List<long>();
+        for (long r = minRows; r <= maxRows; r++)
+        {
+            if (Decode(r))
+            {
+                continue;
+            }
+
+            int tile = lowerer.NativeFp8TileRows(r, n, k, dual, tensorCopies);
+            if (!used.Contains(tile) || (!dual && tensorCopies && tile == NativeFp8Tile && lowerer.NativeFp8StreamK(r, n, k) && !streamKUsed))
+            {
+                unserved.Add(r);
+            }
+        }
+
+        return unserved;
     }
 
     /// <summary>
@@ -230,20 +292,7 @@ internal sealed partial class GraphLowerer
         int decodeColumns = NativeFp8DecodeColumns;
         bool decodeForm = decodeColumns != NativeFp8Tile && minRows <= NativeFp8DecodeFormMaxRows;
         bool Decode(long r) => decodeForm && r <= NativeFp8DecodeFormMaxRows;
-        var used = new SortedSet<int>();
-        for (long r = minRows; r <= maxRows; r += 64)
-        {
-            if (!Decode(r))
-            {
-                used.Add(NativeFp8TileRows(r, n, k, dual, tensorCopies));
-            }
-        }
-
-        if (!Decode(maxRows))
-        {
-            used.Add(NativeFp8TileRows(maxRows, n, k, dual, tensorCopies));
-        }
-
+        var used = NativeFp8UsedTiles(n, k, minRows, maxRows, dual, tensorCopies, Decode);
         var variants = used.SelectMany(tileRows =>
         {
             bool Serves(Bindings b) => rows(b) >= minRows && !Decode(rows(b)) && NativeFp8TileRows(rows(b), n, k, dual, tensorCopies) == tileRows;

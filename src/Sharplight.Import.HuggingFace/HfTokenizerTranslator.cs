@@ -91,6 +91,13 @@ internal static partial class HfTokenizerTranslator
             return;
         }
 
+        if (!File.Exists(tokenizerPath) && IsSlowWordPiece(dir, config))
+        {
+            AddFromJson(md, ConvertSlowWordPiece(dir), dir, config);
+            AddSlowWordPieceIds(md, dir);
+            return;
+        }
+
         if (!File.Exists(tokenizerPath) && IsDebertaSpm(dir, config))
         {
             AddFromJson(md, ConvertDebertaSpm(dir), dir, config);
@@ -151,6 +158,12 @@ internal static partial class HfTokenizerTranslator
         if (modelType != "BPE")
         {
             throw new NotSupportedException($"tokenizer.json model type '{modelType}' is not supported (BPE, WordPiece, Unigram).");
+        }
+
+        if (IsCharacterVocabularyBpe(tok, model))
+        {
+            AddCharacterVocabulary(md, dir, config, tok, model);
+            return;
         }
 
         if (IsWhitespaceBpe(tok, model))

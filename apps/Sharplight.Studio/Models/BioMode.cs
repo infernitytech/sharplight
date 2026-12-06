@@ -11,4 +11,7 @@ internal enum BioMode
 
     /// <summary>Zero-shot variant effect scores: a list of variants or every single substitution.</summary>
     Scan,
+
+    /// <summary>The residue-residue contact map (models with a contact head, <see cref="Sharplight.Bio.IBioSequenceModel.PredictsContacts"/>).</summary>
+    Contacts,
 }

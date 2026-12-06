@@ -15,10 +15,19 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>distilbert</c> is BERT without token types and with other module names (<c>transformer.layer.N.attention.q_lin</c>, <c>sa_layer_norm</c>,
 /// <c>ffn.lin1</c>, ...). Sparse (SPLADE) checkpoints keep their masked-LM head as <c>mlm_head.*</c>: BERT's <c>cls.predictions.*</c>,
 /// RoBERTa's <c>lm_head.*</c> (GELU) and DistilBERT's <c>vocab_transform</c> / <c>vocab_layer_norm</c> / <c>vocab_projector</c>.
+/// <para>BERT checkpoints with a nucleotide vocabulary (<see cref="HfBioAlphabet"/>: DNABERT's k-mers, DNABERT-2's BPE pieces) are DNA language models:
+/// <see cref="CanonicalKeys.BioSequenceAlphabet"/> (and <see cref="CanonicalKeys.BioSequenceKmer"/> for overlapping k-mers) is set and the masked-LM head
+/// kept, which gives them the <see cref="WellKnown.PredictMaskedGraph"/>. MosaicBERT (DNABERT-2's remote <c>bert_layers.py</c>; its config has
+/// <c>alibi_starting_size</c>) is post-norm BERT with symmetric ALiBi instead of a position table (slopes of max bias 8), a fused
+/// <c>attention.self.Wqkv</c> and a GeGLU MLP: <c>mlp.gated_layers</c> [2·ffn, H] (exact GELU of the first half times the second half, no bias),
+/// <c>mlp.wo</c> and <c>mlp.layernorm</c>.</para>
 /// </summary>
 internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
 {
     private const int DefaultPaddingIndex = 1;
+
+    /// <summary>MosaicBERT's ALiBi slopes: those of BLOOM / MPT (geometric from 2^(-8/heads), interleaved beyond a power of two).</summary>
+    private const float MosaicAlibiMaxBias = 8f;
 
     /// <summary>Prefixes the base model is saved under in task-specific checkpoints; dropped so names are uniform.</summary>
     private static readonly string[] s_modelPrefixes = ["bert.", "roberta.", "distilbert.", "model."];
@@ -36,6 +45,12 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
     private static bool IsJinaV3(HfConfig c) => c.ModelType == "jina_embeddings_v3";
 
     private static bool IsDistilBert(HfConfig c) => c.ModelType == "distilbert";
+
+    /// <summary>MosaicBERT (DNABERT-2): ALiBi, fused qkv, GeGLU; only its config has <c>alibi_starting_size</c>.</summary>
+    private static bool IsMosaic(HfConfig c) => c.ModelType == "bert" && c.Get("alibi_starting_size") is not null;
+
+    /// <summary>A BERT DNA language model (nucleotide vocabulary): keeps its masked-LM head for the predict_masked graph.</summary>
+    private static bool IsNucleotide(HfConfig c) => c.ModelType == "bert" && HfBioAlphabet.FromDirectory(c.Directory).Alphabet is not null;
 
     private static string Activation(HfConfig c, string? name) => (name ?? "gelu") switch
     {
@@ -55,6 +70,10 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         {
             // BERT's transform uses hidden_act, RoBERTa's lm_head always GELU, DistilBERT's vocab_transform its activation.
             md[CanonicalKeys.SparseHeadActivation] = IsRoberta(c) ? "gelu" : (string)md[Architecture + ".mlp.activation"];
+        }
+        else if (c.ModelType == "bert")
+        {
+            HfBioAlphabet.AddNucleotide(md, c.Directory);
         }
 
         return md;
@@ -103,6 +122,12 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
             md[a + "rope.style"] = "neox";
             md[a + "context_length"] = maxPositions;
             return md;
+        }
+
+        if (IsMosaic(c))
+        {
+            md[a + "attention.alibi_max_bias"] = MosaicAlibiMaxBias;
+            md[a + "mlp.gated"] = true;
         }
 
         if ((c.GetString("position_embedding_type") ?? "absolute") != "absolute")
@@ -154,6 +179,8 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         ["intermediate.dense"] = "mlp.up",
         ["output.dense"] = "mlp.down",
         ["output.LayerNorm"] = "mlp_norm",
+        ["mlp.wo"] = "mlp.down",               // MosaicBERT
+        ["mlp.layernorm"] = "mlp_norm",
     };
 
     /// <summary>DistilBERT per-layer modules, HF module path to canonical module.</summary>
@@ -236,13 +263,15 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         bool isSequenceClassifier = c.Architectures.Any(x => x.Contains("SequenceClassification"));
         bool isTokenClassifier = HfClassifierLabels.IsTokenClassifier(c);
         bool splade = HfSentenceTransformers.IsSplade(c.Directory);
+        bool keepMlmHead = splade || IsNucleotide(c);
+        int ffn = c.GetInt("n_inner", "intermediate_size", "hidden_dim") ?? 0;
 
         foreach (var (rawName, tensor) in tensors)
         {
             string name = NormalizeName(rawName);
             var info = tensor.ToWeightInfo();
 
-            if (splade && name is "cls.predictions.bias" or "lm_head.bias")
+            if (keepMlmHead && name is "cls.predictions.bias" or "lm_head.bias")
             {
                 // Tied to {cls.predictions,lm_head}.decoder.bias when both are saved.
                 string head = name[..name.LastIndexOf('.')];
@@ -254,7 +283,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            if (splade && s_mlmHead.TryGetValue(name, out var mlmName))
+            if (keepMlmHead && s_mlmHead.TryGetValue(name, out var mlmName))
             {
                 collector.Add(info.As(mlmName));
                 continue;
@@ -294,7 +323,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            MapLayerTensor(c, rawName, name, info, hidden, collector);
+            MapLayerTensor(c, rawName, name, info, hidden, ffn, collector);
         }
 
         return collector.Weights;
@@ -333,7 +362,7 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         || name.StartsWith("cls.", StringComparison.Ordinal)
         || name.StartsWith("pooler.", StringComparison.Ordinal) && !isSequenceClassifier;
 
-    private static void MapLayerTensor(HfConfig c, string rawName, string name, WeightInfo info, int hidden, HfWeightCollector collector)
+    private static void MapLayerTensor(HfConfig c, string rawName, string name, WeightInfo info, int hidden, int ffn, HfWeightCollector collector)
     {
         var m = LayerName().Match(name);
         if (!m.Success)
@@ -343,13 +372,21 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
 
         string prefix = $"layers.{m.Groups[1].Value}.";
         string rest = m.Groups[2].Value;
-        if (rest is "attn.Wqkv.weight" or "attn.Wqkv.bias" or "mixer.Wqkv.weight" or "mixer.Wqkv.bias")
+        if (rest is "attn.Wqkv.weight" or "attn.Wqkv.bias" or "mixer.Wqkv.weight" or "mixer.Wqkv.bias" or "attention.self.Wqkv.weight" or "attention.self.Wqkv.bias")
         {
-            // nomic-bert's / jina-embeddings-v3's fused qkv: q rows first, then k, then v.
+            // nomic-bert's / jina-embeddings-v3's / MosaicBERT's fused qkv: q rows first, then k, then v.
             string parameter = rest[(rest.LastIndexOf('.') + 1)..];
             collector.Add(info.RowSlice(prefix + "attention.q." + parameter, 0, hidden));
             collector.Add(info.RowSlice(prefix + "attention.k." + parameter, hidden, hidden));
             collector.Add(info.RowSlice(prefix + "attention.v." + parameter, 2 * hidden, hidden));
+            return;
+        }
+
+        if (rest == "mlp.gated_layers.weight")
+        {
+            // MosaicBERT's GeGLU: act(first half) · second half.
+            collector.Add(info.RowSlice(prefix + "mlp.gate.weight", 0, ffn));
+            collector.Add(info.RowSlice(prefix + "mlp.up.weight", ffn, ffn));
             return;
         }
 

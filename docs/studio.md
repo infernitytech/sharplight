@@ -993,7 +993,7 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 **Protein / DNA** (`bio-sequence`, `Sharplight.Bio.IBioSequenceModel`; ESM-2 `facebook/esm2_t6_8M_UR50D` ... `esm2_t33_650M_UR50D`, #28; under *Data*).
 The library recognizes an ESM-2 folder by its `config.json` (`model_type` `esm`; not ESMFold or fine-tuned classifiers). The input is a sequence:
 residue letters or FASTA, typed, pasted, chosen (*Choose file*) or dropped on the input card — the first FASTA record is taken (its header is the
-name), whitespace and a trailing `*` are dropped and letters upper-cased. Three modes:
+name), whitespace and a trailing `*` are dropped and letters upper-cased. Four modes:
 *Embed* shows the embedding length and the first values of the mean over the residues; *Copy vector* puts the mean on the clipboard, *Export
 vector* saves it as CSV (`e0,e1,...`), *Residues CSV* / *Residues .npy* save the per-residue matrix (CSV `position,residue,e0,...`, or a NumPy
 float32 matrix residues × dimensions). *Predict masked*: *Insert mask* writes the model's mask token (`<mask>`) at the cursor; the result is the
@@ -1004,7 +1004,12 @@ positions × 20 heat map (red: the model prefers the wild type, blue: the mutant
 log p(mutant) − log p(wild type) summed over the substitutions; the *Scoring* parameter picks masked marginals (one masked copy of the sequence per
 scored position, the most accurate) or wild-type marginals (one pass). A masked-marginal scan of every substitution sends its positions in groups of
 about 8,192 tokens per call (`BioPageViewModel.ScanTokensPerCall`) and the run's progress counts the positions. *Export CSV* writes `variant,score`, or
-for a full scan `variant,position,wild_type,mutant,score`. Every run keeps `bio.json` and its CSV (embeddings also `residues.npy`) in its outputs;
+for a full scan `variant,position,wild_type,mutant,score`. *Contacts* (#1847; models with a contact head, `PredictsContacts`: ESM-2, ESM-1b — the
+hint says so for others) draws the residue × residue contact probabilities as a square heat map (cells shrink to fit ~560 px, down to one pixel per
+residue; drawn as one bitmap; the tool tip names the pair) and lists the ten most likely pairs at least 6 residues apart; *Export CSV* writes
+`i,residue_i,j,residue_j,probability` for every pair i < j, *Contacts .npy* the float32 L × L matrix. The first run compiles the contact graph and a
+long sequence takes seconds on the CPU; the engine call cannot be interrupted once it runs, so *Cancel* returns at once and the late map is disposed.
+Every run keeps `bio.json` and its CSV (embeddings also `residues.npy`, contacts `contacts.npy`) in its outputs;
 the history restores the result, the sequence and the mode. The page shows the model's alphabet, embedding size and longest sequence, and refuses a
 longer one before the run. DNA / RNA models (none verified yet) get the columns A C G T / A C G U.
 
