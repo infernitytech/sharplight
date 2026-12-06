@@ -1303,6 +1303,7 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool>? unsplitEpilogue = null;
         BlockSplitStore? blockStore = null;
         KvHalfCopy? kvStore = null;
+        ReduceHalfStore? reduceHalf = null;
         if (plan.Coop && !plan.SplitHalf && DiagnosticSwitches.Gemm2 && DiagnosticSwitches.GemmHalfActivations)
         {
             // Tensor-core GEMMs (more than 8 rows) read an f16 copy of x made by a small conversion kernel: half the
@@ -1315,7 +1316,7 @@ internal sealed partial class GraphLowerer
                 return null;
             }
 
-            (var halfActivations, var halfMacros, unsplitEpilogue) = EmitHalfActivationMatMul(plan, half, epilogue);
+            (var halfActivations, var halfMacros, unsplitEpilogue, reduceHalf) = EmitHalfActivationMatMul(plan, half, epilogue);
             activations = halfActivations;
             NoteMultiGemmDensePart(plan, halfActivations, halfMacros, epilogue, multiBias);
             plan = new MatMulPlan
@@ -1352,7 +1353,7 @@ internal sealed partial class GraphLowerer
             EmitDirectMatMul(plan);
         }
 
-        var reduced = EmitSplitKMatMul(plan, activations, epilogue, multiBias, blockStore, kvStore);
+        var reduced = EmitSplitKMatMul(plan, activations, epilogue, multiBias, blockStore, kvStore, reduceHalf);
         if (unsplitEpilogue is null)
         {
             return reduced;
@@ -1913,10 +1914,11 @@ internal sealed partial class GraphLowerer
     /// Emits the matvec launch, the f32→f16 activation conversion and the GEMM launch reading the f16 copy.
     /// Returns the f16 activations, the macros the GEMM variants were built from and the bindings whose unsplit gemm_cm2 applied
     /// <paramref name="epilogue"/> in its store (#1707; null when none does): it writes the group's output there, the row-ranged copy's
-    /// row scales undone before the group, so the copy's <c>f16_range_unscale</c> launch does not run for them.
+    /// row scales undone before the group, so the copy's <c>f16_range_unscale</c> launch does not run for them. With the f16 copy of the
+    /// group's output that the next f16 GEMM reads (#1708), also the copy the split-K reduction writes at the split row counts (#1748), or null.
     /// </summary>
-    private (TensorRef Activations, Dictionary<string, string> Macros, Func<Bindings, bool>? EpilogueServed) EmitHalfActivationMatMul(MatMulPlan p,
-        TensorRef? shared, MatMulEpilogueCode? epilogue)
+    private (TensorRef Activations, Dictionary<string, string> Macros, Func<Bindings, bool>? EpilogueServed, ReduceHalfStore? ReduceHalf)
+        EmitHalfActivationMatMul(MatMulPlan p, TensorRef? shared, MatMulEpilogueCode? epilogue)
     {
         var x = p.X;
         long K = p.K;
@@ -1959,6 +1961,7 @@ internal sealed partial class GraphLowerer
         List<KernelVariant> gemmVariants;
         TensorRef? storedHalf = null;
         TensorRef? storedFlags = null;
+        ReduceHalfStore? reduceHalf = null;
         // The group in gemm_cm2's store where its output is dense rows of N (as the store epilogue writes them); not gemm_nv2.
         var stored = epilogue is not null && !p.WorkgroupMatrix && DiagnosticSwitches.UnsplitGemmEpilogue
                      && p.Macros["Y_STRIDE"] == p.N.ToString(CultureInfo.InvariantCulture) && DenseRowsOf(epilogue.Output, p.N)
@@ -1983,14 +1986,21 @@ internal sealed partial class GraphLowerer
             // #1708: the unsplit store also writes the f16 copy of the group's output that the next f16 GEMM reads (MM_EPI_F16), from the
             // row count from which every reader takes it without the f32 values the range fixup does not read (MM_EPI_F16 2). Not for members
             // of a multi-output group, whose dense GEMM (no copy) may serve some bindings instead.
+            // #1748: and where the split-K reduction applies the group (splitk_reduce), it writes the copy there.
+            bool reduceCopy = stored is not null && SplitReduceWritesHalfCopy(p, stored);
             storedHalf = stored is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _multiGemmOf.ContainsKey(p.Node) ? null
-                : EpilogueHalfCopy(stored.OutputValue, stored.Output, rows => rows >= p.GemmMinRows && p.SplitRows(rows) == 1);
+                : EpilogueHalfCopy(stored.OutputValue, stored.Output, rows => rows >= p.GemmMinRows && (p.SplitRows(rows) == 1 || reduceCopy));
             if (storedHalf is not null)
             {
                 storedFlags = _rangeScales.ContainsKey(storedHalf) ? RangeFlags(p.X.Shape[0] * rowsPerLead) : null;
                 var copyOf = stored!.OutputValue;
                 long skipFrom = long.MaxValue;
                 _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(copyOf, p.GemmMinRows));
+                if (reduceCopy)
+                {
+                    reduceHalf = new ReduceHalfStore(storedHalf, storedFlags, stored.Output, () => skipFrom);
+                }
+
                 List<KernelVariant> Forms(int mode) => [.. Unless([.. Gemm2Variants(p, halfMacros, gemmRows, macros =>
                     {
                         var m = new Dictionary<string, string>(StoreMacros(macros)) { ["MM_EPI_F16"] = mode.ToString(CultureInfo.InvariantCulture) };
@@ -2040,7 +2050,7 @@ internal sealed partial class GraphLowerer
                 [half, p.Y], [p.Y]);
         }
 
-        return (half, halfMacros, served);
+        return (half, halfMacros, served, reduceHalf);
     }
 
     /// <summary>
@@ -2048,7 +2058,7 @@ internal sealed partial class GraphLowerer
     /// scratch buffer, then a reduction. Both launches only run when the chosen split is greater than one.
     /// </summary>
     private Func<Bindings, bool>? EmitSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue = null,
-        MatMulEpilogueCode? multiBias = null, BlockSplitStore? blockStore = null, KvHalfCopy? kvStore = null)
+        MatMulEpilogueCode? multiBias = null, BlockSplitStore? blockStore = null, KvHalfCopy? kvStore = null, ReduceHalfStore? reduceHalf = null)
     {
         if (!p.Coop)
         {
@@ -2200,6 +2210,16 @@ internal sealed partial class GraphLowerer
                         Reduce(kv.With(splitMacros(split), 2, queries: true)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256)))]
                     : [],
             ])
+            : reduceHalf is { } rh
+            ? splits.SelectMany(split => (KernelVariant[])
+            [
+                // The reduction also writes the f16 copy of the group's output the next f16 GEMM reads (#1748; MM_EPI_F16 2 from the row
+                // count on which every reader takes it: the f32 rows only where the f16 values reach 2^15).
+                new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && splitBatch(b) && p.RowCount(b) < rh.SkipFrom(),
+                    Reduce(rh.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+                new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && splitBatch(b) && p.RowCount(b) >= rh.SkipFrom(),
+                    Reduce(rh.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+            ])
             : splits.Select(split => new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && splitBatch(b),
                 Reduce(splitMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));
         var y = epilogue?.Output ?? p.Y;
@@ -2207,18 +2227,29 @@ internal sealed partial class GraphLowerer
         // the lookup grid of an IQ weight still leads the arguments (the kernel is built for the weight's format).
         bool ranged = p.Macros.ContainsKey("X_RS");
         KernelArg weightArg = Pointer(p.WeightParts ?? p.W);
-        KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : kvStore is { } kvCopy ? [Pointer(kvCopy.Copy)] : [];
+        KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : kvStore is { } kvCopy ? [Pointer(kvCopy.Copy)]
+            : reduceHalf is { } halfStore ? [.. halfStore.Writes.Select(w => Pointer(w))] : [];
         KernelArg[] reduceArgs = [new PointerArg(scratch, 0), ranged ? Pointer(activations) : weightArg, Pointer(y), .. MatMulEpilogueArgs(epilogue), .. storeArgs, TokenArg(p.X, rowsPerLead)];
         if (ranged && UsesGrid((p.WeightParts ?? p.W).Type))
         {
             reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];
         }
 
-        TensorRef[] reduceWrites = blockStore is { } copyWrite ? [y, copyWrite.Copy] : kvStore is { } kvWrite ? [y, kvWrite.Copy] : [y];
-        Emit($"matmul {p.Node.Output.Name} split-k reduce{epilogue?.Label}{(blockStore is null ? "" : " →block-split")}{(kvStore is null ? "" : " →f16 k/v")}", [p.Node, .. epilogue?.Group ?? []],
+        TensorRef[] reduceWrites = blockStore is { } copyWrite ? [y, copyWrite.Copy] : kvStore is { } kvWrite ? [y, kvWrite.Copy]
+            : reduceHalf is { } halfWrite ? [y, .. halfWrite.Writes] : [y];
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{epilogue?.Label}{(blockStore is null ? "" : " →block-split")}{(kvStore is null ? "" : " →f16 k/v")}{(reduceHalf is null ? "" : " f16 copy")}",
+            [p.Node, .. epilogue?.Group ?? []],
             [.. reduceVariants], reduceArgs,
             ranged ? [partial, activations, .. epilogue?.Args ?? []] : [partial, .. epilogue?.Args ?? []], reduceWrites);
         var condition = _launchCondition;
+        if (reduceHalf is { Flags: { } reduceFlags } && epilogue is not null)
+        {
+            // The copy's flagged rows (values reaching 2^15) after the reduction.
+            EmitRangeFixup($"matmul {p.Node.Output.Name} split-k reduce{epilogue.Label}", [p.Node, .. epilogue.Group], reduceHalf.Output, reduceHalf.Copy, reduceFlags, N,
+                b => p.RowCount(b), TokenArg(p.X, rowsPerLead),
+                b => (condition?.Invoke(b) ?? true) && p.RowCount(b) >= p.GemmMinRows && p.Split(b) > 1 && notMulti(b) && splitBatch(b), fromHalf: true);
+        }
+
         return b => (condition?.Invoke(b) ?? true) && p.RowCount(b) >= p.GemmMinRows && p.Split(b) > 1;
     }
 

@@ -232,6 +232,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SHARPLIGHT_EPILOGUE_HALF_COPY=0` off). `QuantizedActivations` shares a producer's copy also with `PlanMatMul`'s flattened [B·T, K] view
   (`FlattenedRowsOf`), which is a new TensorRef, not `Ref(source)`. Kernel variants of one launch that must agree bit for bit (layernorm_wg's
   LN_SPLIT 0 / 1 / 2) need explicit `fma`: NVIDIA Vulkan contracted `r * w + b` differently with the extra copy stores.
+  #1748 adds the two remaining encoder conversions: `fe`'s register-softmax epilogue writes the o projection's **plain** f16 input (`O_H16`,
+  `PlanAttentionHalfOutput`, through `AttentionSplitStore` like #1712's split rows; static row counts, single f16 products): every output value
+  is a convex combination of the V values fe holds as f16, so it lies in f16's range — `ProducerHalfCopy(..., bounded: true)` registers it
+  without range scales, flags or fixup. And `splitk_reduce` applying the group writes the copy at the split row counts (`MM_EPI_F16`, one
+  2-byte store per value + flags; `ReduceHalfStore`, `SplitReduceWritesHalfCopy`: the plain reduction only, not the fused split-K / slice sums /
+  decode GEMMs), followed by its own fixup. Switches: `SHARPLIGHT_ATTN_O_F16_COPY=0`, `SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0`.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:
