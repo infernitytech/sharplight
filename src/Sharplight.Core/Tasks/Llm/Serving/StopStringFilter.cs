@@ -6,10 +6,11 @@ namespace Sharplight.Llm.Serving;
 /// Cuts a text stream at the first stop string. Text that could still turn out to be the start of a stop string is held back
 /// until it is disambiguated, so a stop sequence split over several tokens is never partially emitted.
 /// </summary>
-internal sealed class StopStringFilter(IReadOnlyList<string> stops)
+public sealed class StopStringFilter(IReadOnlyList<string> stops)
 {
     private readonly StringBuilder _pending = new();
     private readonly string[] _stops = [.. stops.Where(s => s.Length > 0)];
+    /// <summary>Whether a stop string ended the stream.</summary>
     public bool Stopped { get; private set; }
     /// <summary>Whether any stop string can end the stream (otherwise <see cref="Push"/> passes the text through).</summary>
     public bool CanStop => _stops.Length > 0;

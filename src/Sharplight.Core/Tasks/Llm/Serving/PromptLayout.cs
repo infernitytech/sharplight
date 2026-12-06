@@ -9,9 +9,9 @@ namespace Sharplight.Llm.Serving;
 /// and media weight flags. The engine builds one per image or audio request and turns every input of the sequence (prompt chunks,
 /// recomputation after preemption, decode and verification rows) into the decoder's form with <see cref="Apply"/> (also the prompt's explicit
 /// lookahead, <see cref="GenerationRequest.PromptLookahead"/>); a draft head that
-/// mirrors the target's rows (<see cref="Speculative.ISpeculator.SetLayout"/>) does the same for its own inputs.
+/// mirrors the target's rows (Sharplight Server's speculators) does the same for its own inputs.
 /// </summary>
-internal sealed class PromptLayout
+public sealed class PromptLayout
 {
     private readonly int[]? _positions;
     private readonly bool[]? _mediaWeights;
@@ -25,7 +25,7 @@ internal sealed class PromptLayout
     /// <param name="request">The request (its prompt, media, positions and media weights).</param>
     /// <param name="axes">The decoder's <see cref="IBatchDecoder.PositionAxes"/>.</param>
     /// <param name="textAxes">Leading position axes that carry a text row's position (the rest are 0).</param>
-    internal PromptLayout(GenerationRequest request, int axes, int textAxes)
+    public PromptLayout(GenerationRequest request, int axes, int textAxes)
     {
         PromptLength = request.PromptTokens.Length;
         _positions = request.PromptPositions.IsEmpty ? null : request.PromptPositions.AsArray();
@@ -53,22 +53,22 @@ internal sealed class PromptLayout
     /// The prompt's spans [Start, End) whose rows attend to each other on a decoder with bidirectional media rows: the blocks of the explicit
     /// <see cref="GenerationRequest.PromptLookahead"/> (maximal runs of rows that see each other), else the media spans; by start.
     /// </summary>
-    internal IReadOnlyList<(int Start, int End)> BidirectionalSpans { get; }
+    public IReadOnlyList<(int Start, int End)> BidirectionalSpans { get; }
 
     /// <summary>The prefix-cache keys of the prompt's non-text content: <see cref="GenerationRequest.PromptContent"/> plus one per media content.</summary>
-    internal IReadOnlyList<PromptContentKey> Content { get; }
+    public IReadOnlyList<PromptContentKey> Content { get; }
 
     /// <summary>The encoded rows of media <paramref name="index"/>, or null while not encoded.</summary>
-    internal float[]? Rows(int index) => _rows[index];
+    public float[]? Rows(int index) => _rows[index];
 
     /// <summary>Sets the encoded rows of media <paramref name="index"/>.</summary>
-    internal void SetRows(int index, float[] rows) => _rows[index] = rows;
+    public void SetRows(int index, float[] rows) => _rows[index] = rows;
 
     /// <summary>
     /// The first media overlapping context rows [<paramref name="start"/>, <paramref name="start"/> + <paramref name="count"/>) whose rows are not
     /// encoded yet, as an index into <see cref="Media"/>, or -1.
     /// </summary>
-    internal int FirstMissing(int start, int count)
+    public int FirstMissing(int start, int count)
     {
         for (int i = 0; i < _media.Length; i++)
         {

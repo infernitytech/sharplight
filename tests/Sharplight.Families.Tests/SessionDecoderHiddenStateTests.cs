@@ -9,12 +9,13 @@ namespace Sharplight.Families.Tests;
 /// <summary>
 /// The open engine's one-slot session decoder (<see cref="SessionBatchDecoder"/>) exposes the final hidden states as the multi-sequence decoder does
 /// (#1974): a spoken answer in the model's own voice (MiniCPM-o, Qwen2.5-Omni) reads them through the request's hidden-state sink. The prompt chunk's and
-/// each decode row's hidden states of both decoders agree. Skips when the model file is absent.
+/// each decode row's hidden states match a second session decoder fed the whole sequence as one chunk (the comparison with the multi-sequence decoder
+/// lives in Sharplight Server's engine model tests since #1947). Skips when the model file is absent.
 /// </summary>
 public class SessionDecoderHiddenStateTests
 {
     [Fact]
-    public void SessionDecoder_HiddenStates_MatchTheMultiSequenceDecoder()
+    public void SessionDecoder_HiddenStates_MatchOneChunkOverTheWholeSequence()
     {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf", "Qwen3-0.6B", "Qwen3-0.6B-Q8_0.gguf");
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
@@ -31,19 +32,22 @@ public class SessionDecoderHiddenStateTests
         Assert.IsType<SessionBatchDecoder>(session);
         Assert.True(session.HiddenSize > 0);
         Assert.False(session.CaptureHiddenStates);
-        using var multi = model.CreateBatchDecoder(1, 64, null, null, null, 0, null, false, singleSlotSession: false);
-        Assert.Equal(multi.HiddenSize, session.HiddenSize);
         int width = session.HiddenSize;
         session.CaptureHiddenStates = true;
-        multi.CaptureHiddenStates = true;
+        float[] whole;
+        using (var reference = model.CreateBatchDecoder(1, 64))
+        {
+            reference.CaptureHiddenStates = true;
+            reference.Step([new SequenceInput(0, tokens)]);
+            whole = reference.HiddenStates(0, tokens.Length).ToArray();
+        }
 
         // The prompt as one chunk (every row), then one row per step.
         for (int start = 0, n = Prompt; start < tokens.Length; start += n, n = 1)
         {
             var input = new SequenceInput(0, tokens.AsMemory(start, n));
             session.Step([input]);
-            multi.Step([input]);
-            var expected = multi.HiddenStates(0, n).ToArray();
+            var expected = whole.AsSpan(start * width, n * width).ToArray();
             var actual = session.HiddenStates(0, n).ToArray();
             Assert.Equal(n * width, actual.Length);
             double scale = expected.Max(v => Math.Abs(v));

@@ -10,8 +10,8 @@ using Sharplight.Tensors;
 namespace Sharplight.Studio.Services.Runtime;
 
 /// <summary>
-/// Estimates load footprints with <see cref="LlmModel.EstimateFootprint"/> the way <see cref="Llm.Serving.Hosting.LlmChatModelLoader"/>
-/// sizes a load (slots, context, MTP draft head and verification rows). Reading a model builds its graph without touching a device;
+/// Estimates load footprints with <see cref="Llm.Serving.Hosting.LlmChatModelLoader.EstimateFootprint"/> the way <see cref="Llm.Serving.Hosting.LlmChatModelLoader"/>
+/// sizes a load (slots and context). Reading a model builds its graph without touching a device;
 /// the last few models read are kept so that changing the context or slots re-estimates at once.
 /// </summary>
 /// <param name="loader">Reads the models.</param>
@@ -204,7 +204,7 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
     private static ModelFootprint Footprint(LlmModel model, LoadSettings settings)
     {
         // The loader's own estimate (one slot is a one-slot multi-sequence decoder there, #714), without the image input.
-        var chat = new ChatModelOptions { MaxConcurrentRequests = Math.Max(1, settings.Slots), MtpDraftTokens = settings.MtpDraftTokens, RgbImage = false };
+        var chat = new ChatModelOptions { MaxConcurrentRequests = Math.Max(1, settings.Slots), RgbImage = false };
         return LlmChatModelLoader.EstimateFootprint(model, chat, Math.Max(256, settings.ContextLength));
     }
 

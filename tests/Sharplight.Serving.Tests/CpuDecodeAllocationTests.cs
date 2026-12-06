@@ -18,18 +18,16 @@ public class CpuDecodeAllocationTests
         "models/gguf/SmolLM2-135M/SmolLM2-135M.Q8_0.gguf");
     private static readonly int[] s_prompt = [504, 3575, 282, 4649, 314];
 
-    [Theory]
-    [InlineData(1, true)]
-    [InlineData(1, false)]
-    [InlineData(4, false)]
-    public void Warm_decode_steps_allocate_almost_nothing(int slots, bool singleSlotSession)
+    [Fact]
+    public void Warm_decode_steps_allocate_almost_nothing()
     {
+        const int slots = 1;
         Assert.SkipUnless(File.Exists(ModelPath), "model not found: " + ModelPath);
         var cpu = TestHost.Providers.Discover().First(x => x.Provider.Name == "cpu").Provider;
         using var device = cpu.OpenDevice(TestHost.DefaultDevice(cpu)!);
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader,
             new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 }, TestContext.Current.CancellationToken));
-        using var decoder = model.CreateBatchDecoder(slots, 256, null, null, null, 0, null, false, singleSlotSession: singleSlotSession);
+        using var decoder = model.CreateBatchDecoder();
         var inputs = new SequenceInput[slots];
         var next = new int[slots][];
         for (int s = 0; s < slots; s++)
@@ -71,7 +69,7 @@ public class CpuDecodeAllocationTests
         }
 
         long perStep = (GC.GetAllocatedBytesForCurrentThread() - before) / Steps;
-        TestContext.Current.TestOutputHelper?.WriteLine($"{slots} slot(s), single-slot session {singleSlotSession}: {perStep:N0} B per warm decode step");
+        TestContext.Current.TestOutputHelper?.WriteLine($"{perStep:N0} B per warm decode step");
         Assert.True(perStep < 4096, $"a warm CPU decode step allocated {perStep:N0} B (417-555 KB before #1525)");
     }
 }

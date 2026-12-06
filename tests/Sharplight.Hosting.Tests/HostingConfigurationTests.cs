@@ -183,7 +183,6 @@ public sealed class HostingConfigurationTests
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
             Performance = new HostedPerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true },
             PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
-            NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f,
         };
         foreach (var property in typeof(HostedModelTuning).GetProperties())
         {

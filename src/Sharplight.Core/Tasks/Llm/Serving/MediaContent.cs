@@ -5,7 +5,7 @@ namespace Sharplight.Llm.Serving;
 /// encoder that computes the rows. Its <see cref="Hash"/> names the content in the prefix cache (the KV blocks it overlaps) and in the engine's
 /// cache of encoder outputs, so a repeated image is neither encoded nor prefilled again.
 /// </summary>
-internal abstract class MediaContent
+public abstract class MediaContent
 {
     /// <summary>Creates the content.</summary>
     /// <param name="hash">Collision-resistant hash of everything the rows depend on (e.g. 128 bits of SHA-256 of the preprocessed pixels).</param>

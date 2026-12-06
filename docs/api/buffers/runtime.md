@@ -11,6 +11,7 @@ The `PooledBuffer<T>` / `PooledBufferWriter<T>` rows are the owner types' own vi
 | `ArtifactSet.Entries` | `IReadOnlyDictionary<string, ReadOnlyMemory<byte>>` | keep | compiled kernels, immutable, cold path |
 | `CodeSet.Entries` | `IReadOnlyDictionary<string, ReadOnlyMemory<byte>>` | keep | compiled kernels, immutable, cold path |
 | `CompiledModel.OutputShape(string, RunParameters)` | `long[]` | keep | shape (rank-sized) |
+| `DflashDraftHead.TargetLayers(ModelSource)` | `int[]` | keep | a few layer indices |
 | `DisentangledAttention.Index(Node)` | `long[]?` | keep | graph construction, a handful of shape values |
 | `ImportanceMatrixFile.Load(string)` | `IReadOnlyDictionary<string, float[]>` | keep | quantization tooling, cold |
 | `ImportanceMatrixMapping.Canonical` | `IReadOnlyDictionary<string, float[]>` | keep | quantization tooling, cold |

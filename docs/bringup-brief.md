@@ -17,7 +17,7 @@ docs/api-overview.md.
   existing ops first; add a fused op only when it matters for performance.
 - Device features: anything that depends on an optional GPU capability is detected, has a neutral feature name, can
   be disabled (`--disable-features`, SHARPLIGHT_DISABLE_FEATURES) and has a fallback path.
-- Serving: decoder graphs must keep working with continuous batching (`MultiSequence.Transform`, see
+- Serving: decoder graphs must keep working in the multi-sequence form that a batching engine (Sharplight Server) compiles (`MultiSequence.Transform`, see
   tests/Sharplight.Vision.Tests/MultiSequenceTests.cs). New recurrent state kinds need the multi-sequence form (runs
   table, per-slot state, fresh run = zero state), or the model must fall back to the session decoder cleanly.
 

@@ -1668,6 +1668,8 @@ whichever is smaller (#758); `CompiledModel` splits larger weights into row piec
 
 ### Speculative decoding: row-invariant and plain forms (#1034)
 
+> Speculative decoding itself (n-gram and draft-head speculators) is a Sharplight Server feature since #1947; the open engine does not speculate. This section records the measurements made on the earlier open engine. The row-invariant lowering it describes stays in the open compiler.
+
 #794 compiles a speculative target decoder (`CompileOptions.RowInvariantRows`) twice and merges the row-invariant and the plain lowering
 into one program. Verification steps (`WellKnown.RowInvariantStepSymbol` 1) run the row-invariant launches; everything else (0) runs the
 plain ones. Metal uses the same lowering. Checked on the Mac mini (Apple M6), with no code changes needed:

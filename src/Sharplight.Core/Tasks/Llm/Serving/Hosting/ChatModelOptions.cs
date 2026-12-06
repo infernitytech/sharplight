@@ -6,7 +6,7 @@ namespace Sharplight.Llm.Serving.Hosting;
 /// <summary>
 /// How a chat model is served: the engine that runs its requests (<see cref="Engine"/>), how many run at once and wait, speculation, media
 /// input, and chat-service settings. Engine-specific tuning (continuous batching's slots, step budgets, prefix cache, ...) belongs to the engine
-/// factory's own options (<see cref="BatchingEngineOptions"/>), not here.
+/// factory's own options (<c>BatchingEngineOptions</c>), not here.
 /// </summary>
 public sealed class ChatModelOptions
 {
@@ -59,12 +59,6 @@ public sealed class ChatModelOptions
     /// </summary>
     public bool OwnVoice { get; set; } = true;
 
-    /// <summary>Provider name of segment-worker devices (<c>Sharplight.Distributed.RemoteProvider.ProviderName</c>).</summary>
-    internal const string RemoteProviderName = "remote";
-
-    /// <summary>Provider name of the native CPU provider.</summary>
-    internal const string CpuProviderName = "cpu";
-
     /// <summary>Name reported by the API is the registration name; the other settings (chat template override, tool formats, default max tokens) apply.</summary>
     public ModelServiceOptions Service { get; set; } = new();
 
@@ -74,21 +68,4 @@ public sealed class ChatModelOptions
     /// Hosting sets the application's library (<c>StorageLayout</c>'s <c>voices</c> folder, shared with Studio).
     /// </summary>
     public Speech.VoiceLibrary? VoiceLibrary { get; set; }
-    /// <summary>
-    /// N-gram (prompt lookup) speculation: draft tokens per step copied from the sequence's own context where its last tokens occurred before,
-    /// verified by the model in one pass; 0 (default) for none. Used for models without a draft head, or when <see cref="MtpDraftTokens"/> is 0.
-    /// The decoder is then sized for the verification rows (drafts + 1 per speculating sequence), and models with recurrent state get their
-    /// recurrent ops compiled for rollback of rejected drafts.
-    /// </summary>
-    public int NgramDraftTokens { get; set; }
-    /// <summary>
-    /// Multi-token-prediction speculation: drafts per step from the model's own MTP or block-draft head, 0 (default) for none. Takes
-    /// precedence over <see cref="NgramDraftTokens"/> for models that have a draft head (<see cref="LlmModel.HasDraftHead"/>); others fall back to it.
-    /// </summary>
-    public int MtpDraftTokens { get; set; }
-    /// <summary>
-    /// With <see cref="MtpDraftTokens"/>: the smallest confidence a draft of a block drafter with a confidence head (DSpark) needs; a proposal
-    /// ends before the first draft below it (llama.cpp <c>--spec-draft-p-min</c>). 0: off.
-    /// </summary>
-    public float DraftMinConfidence { get; set; }
 }

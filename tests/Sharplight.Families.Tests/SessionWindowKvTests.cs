@@ -114,5 +114,5 @@ public class SessionWindowKvTests
         return new LlmModel(TaskModel.Load(TestHost.Loader, options));
     }
 
-    private static IComputeDevice OpenDevice(bool gpu) => WindowKvParityTests.OpenDevice(gpu);
+    private static IComputeDevice OpenDevice(bool gpu) => TestDevices.OpenDevice(gpu);
 }

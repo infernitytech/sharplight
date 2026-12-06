@@ -85,14 +85,14 @@ public sealed class PhoneAllocationLimitTests
                     {
                         // As the hosts serve (and precompile): a multi-sequence decoder also for one slot; null = the paged pool of every slot's
                         // full context, 0 = contiguous rows per slot.
-                        using var decoder = model.CreateBatchDecoder(slots, context, null, null, paged ? null : 0, 0, null, false, singleSlotSession: false);
+                        using var decoder = MultiSequenceCompilation.Compile(model.PlanBatchDecoder(slots, context, kvCacheTokens: paged ? null : 0, singleSlotSession: false)!);
                         var buffers = Buffers(decoder);
                         var states = buffers.Where(b => b.Kind == BufferKind.State).ToList();
                         long arena = buffers.Where(b => b.Kind == BufferKind.Activations).Select(b => b.Bytes).DefaultIfEmpty().Max();
                         var largest = states.MaxBy(b => b.Bytes);
                         int over = states.Count(b => b.Bytes > limit);
                         long allStates = states.Sum(b => b.Bytes);
-                        bool isPaged = decoder is MultiSequenceDecoder { KvBlockSize: > 0 };
+                        bool isPaged = decoder.KvBlockSize > 0;
                         bool fits = over == 0 && arena <= limit && buffers.All(b => b.Bytes <= limit || b.Kind == BufferKind.Weight);
                         report.AppendLine(CultureInfo.InvariantCulture,
                             $"| {context / 1024}K | {model.BatchTokens}{(batchTokens == 0 ? " (auto)" : "")} | {slots} | {(isPaged ? "paged" : "contiguous")} | "
@@ -152,7 +152,7 @@ public sealed class PhoneAllocationLimitTests
                 MaxBatchTokens = 8192,
                 DeviceReserveBytes = 0,
             }, cancellationToken: TestContext.Current.CancellationToken));
-            using var decoder = model.CreateBatchDecoder(1, 32768, null, null, null, 0, null, false, singleSlotSession: false);
+            using var decoder = MultiSequenceCompilation.Compile(model.PlanBatchDecoder(1, 32768, singleSlotSession: false)!);
             long arena = Buffers(decoder).Where(b => b.Kind == BufferKind.Activations).Max(b => b.Bytes);
             Assert.True(arena <= limit, $"arena {Mib(arena)} compiled above the limit");
         }
@@ -186,12 +186,9 @@ public sealed class PhoneAllocationLimitTests
         Assert.DoesNotContain("rows", ActivationArenaLimit.Details(1152L << 20, gib, 8192, dependsOnRows: false), StringComparison.Ordinal);
     }
 
-    /// <summary>The buffers of every compiled segment of the decoder (main and context pass); the arena is shared by name, the largest counts.</summary>
-    private static List<CompiledBufferSize> Buffers(IBatchDecoder decoder)
-    {
-        var compiled = Assert.IsType<MultiSequenceDecoder>(decoder).Compiled;
-        return [.. compiled.Segments.OfType<CompileOnlySegment>().SelectMany(s => s.Buffers)];
-    }
+    /// <summary>The buffers of every compiled segment of the decoder; the arena is shared by name, the largest counts.</summary>
+    private static List<CompiledBufferSize> Buffers(MultiSequenceCompilation decoder)
+        => [.. decoder.Compiled.Segments.OfType<CompileOnlySegment>().SelectMany(s => s.Buffers)];
 
     private static string Mib(long bytes) => bytes >= 1L << 30
         ? (bytes / (double)(1L << 30)).ToString("F2", CultureInfo.InvariantCulture) + " GiB"

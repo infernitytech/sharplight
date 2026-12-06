@@ -7,7 +7,7 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>
-/// Audio prompts for the <see cref="InferenceEngine"/> (chat audio input, <see cref="LlmModel.CreateAudioPrompts"/>): expands each recording's marker in a
+/// Audio prompts for the <c>InferenceEngine</c> (chat audio input, <see cref="LlmModel.CreateAudioPrompts"/>): expands each recording's marker in a
 /// tokenized prompt into the model's placeholder layout, a group of begin token + row placeholder × rows + end token, with the rows as
 /// <see cref="GenerationRequest.PromptMedia"/> that the engine encodes with this object's audio tower right before the prompt chunk that needs them.
 /// MiniCPM-o (openbmb's layout): marker <c>&lt;|audio_start|&gt;&lt;|audio_end|&gt;</c> (<see cref="Placeholder"/>), groups

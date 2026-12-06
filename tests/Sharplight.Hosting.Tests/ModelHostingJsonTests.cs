@@ -136,9 +136,12 @@ public sealed class ModelHostingJsonTests
     [InlineData("maxWaveHold")]
     [InlineData("kvAdmission")]
     [InlineData("speculationMaxBatch")]
+    [InlineData("ngramDraftTokens")]
+    [InlineData("mtpDraftTokens")]
+    [InlineData("draftMinConfidence")]
     public void BatchingKeysMovedToSharplightServerAreRejected(string key)
     {
-        // Open-core split (#1946): the batching engine's tuning is Sharplight Server's, so the open host's JSON no longer knows these keys.
+        // Open-core split (#1946): the batching engine's tuning and speculative decoding are Sharplight Server's (#1947), so the open host's JSON no longer knows these keys.
         Assert.Throws<FormatException>(() => ModelHostingJson.Parse($$"""{ "defaults": { "{{key}}": 1 }, "models": [ { "name": "a", "path": "/a.slm" } ] }"""));
         Assert.Throws<FormatException>(() => ModelHostingJson.Parse($$"""{ "models": [ { "name": "a", "path": "/a.slm", "{{key}}": 1 } ] }"""));
     }

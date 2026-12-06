@@ -5,12 +5,13 @@
 # ROWS: decode rows (= sequences) of the profiled decode step; ONLY=sl|vllm: one engine only.
 # vLLM runs without FlashInfer's sampler (as bench/s16_serve.sh; it is JIT-compiled and needs nvcc).
 # Sharplight: BatchBench --profile (per-launch event timing, serialized launches); vLLM: bench/s54_vllm_decode_profile.py (torch profiler).
-# BB: BatchBench binary (default the Release build of this checkout, e.g. another worktree's for a before / after); OUT: output folder.
+# BB: BatchBench binary (required; BatchBench lives in the sharplight-server repository since the open-core split, #1947: bench/BatchBench there, built with
+# -p:SharplightSource=local against this checkout; bench/s1452/gap.sh there sets it); OUT: output folder.
 # The body is one { ... } block that bash parses before running it: bash reads a script as it goes, so editing this file (or a git
 # checkout changing it) during a queued run used to make it execute from a shifted offset (#1146: "line 16: 6x8: command not found").
 {
 N=$1; M=$2; shift 2; R=${ROWS:-64}; O=${OUT:-bench/results/s1021/prof}; mkdir -p $O
-BB=${BB:-bench/BatchBench/bin/Release/net11.0/BatchBench}
+BB=${BB:?set BB to the BatchBench binary (sharplight-server/bench/BatchBench, see its bench/README.md)}
 PY=${VLLM_VENV:-$HOME/.venvs/vllm}/bin/python; export VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_USE_DEEP_GEMM=0
 [ "$ONLY" != vllm ] && $BB "$M" --provider cuda --slots 64 --ctx 512 --depth 256 --sizes $R --modes greedy --reps 20 --text \
   --profile $R --profile-mode greedy --profile-top 60 > $O/sl_${N}_decode$R.txt 2>&1

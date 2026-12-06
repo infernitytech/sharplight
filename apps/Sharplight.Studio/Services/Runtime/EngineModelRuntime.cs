@@ -556,8 +556,6 @@ internal sealed class EngineModelRuntime : IModelRuntime
         {
             MaxConcurrentRequests = Math.Max(1, settings.Slots),
             RequestFinished = finished => OnRequestFinished(id, device, finished),
-            NgramDraftTokens = settings.NgramDraftTokens,
-            MtpDraftTokens = settings.MtpDraftTokens,
             Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage, VideoDecoder = VideoDecoderFor(_engine.Services) },
             // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.
             AudioInput = true,

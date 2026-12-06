@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
 using Sharplight.Video;
@@ -33,7 +34,7 @@ public class Qwen25OmniVideoFileTests
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = TinyDir, Devices = [Env.Cpu()], ContextLength = 2048 }, ct));
         using var audio = model.CreateAudioPrompts();
         using var images = new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen2.5-omni", VideoDecoder = decoder.Decode }, images, audio);
         Assert.True(service.SupportsAudioInVideo);
 

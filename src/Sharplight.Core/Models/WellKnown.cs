@@ -141,7 +141,7 @@ public static class WellKnown
 
     /// <summary>
     /// Symbol of whether a multi-sequence step's runs table may hold empty runs (runs of 0 rows, #1057): 1 for a step padded to a shape
-    /// bucket (<see cref="Sharplight.Llm.Serving.EngineOptions.StepShapeBuckets"/>: the run table filled up to the slot count), 0 for a step whose
+    /// bucket (<c>EngineOptions.StepShapeBuckets</c>: the run table filled up to the slot count), 0 for a step whose
     /// every run has rows, so that the longest run has at most rows - runs + 1 rows. Kernel choices that rely on that bound (the mixed
     /// attention step skipping its flash half when no run can be long) apply only at 0. Unbound, it counts as 1 (bound 1).
     /// </summary>
@@ -315,7 +315,7 @@ public static class WellKnown
     public const string DraftSampleFromAnchor = "draft_sample_from_anchor";
     /// <summary>
     /// A DSpark block drafter with a confidence head (bool property; absent: false): its logits rows carry a second column, the predicted
-    /// probability that the row's draft is accepted, which <see cref="Llm.Serving.Speculative.BlockDraftSpeculator.MinConfidence"/> cuts drafts at.
+    /// probability that the row's draft is accepted, which the block drafter's minimum confidence (Sharplight Server) cuts drafts at.
     /// </summary>
     public const string DraftConfidence = "draft_confidence";
     /// <summary>
