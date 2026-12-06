@@ -93,6 +93,128 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Moves the later members of every multi-output group (<see cref="_multiGemmOf"/>, <see cref="_multiMatvecOf"/>) right behind the group's
+    /// first member in the final unit order. A group's launches are emitted after its last member, and each member's own launches skip the
+    /// steps they serve, so no reader of a member's product may come before the last member. Sorting by level keeps the members together
+    /// (one input, one level), graph order does not (#1935: <see cref="PrefersGraphOrder"/> kept graph order for MusicGen stereo-medium's
+    /// conditioned decoder step, and the first group of the cross-attention keys and values over the conditioning rows was layer 0's k / v
+    /// and layer 1's k; layer 0's attention read k / v before the group's launch had written them, every step from the first). The members
+    /// read the same activations, so moving them up is legal unless a unit in between produces or writes something else they read; such
+    /// a group is dissolved instead (its members are lowered on their own).
+    /// </summary>
+    private List<LoweringUnit> GatherMultiGemmMembers(List<LoweringUnit> units)
+    {
+        var groups = _multiGemmOf.Values.Concat(_multiMatvecOf.Values).Distinct().ToList();
+        if (groups.Count == 0)
+        {
+            return units;
+        }
+
+        var unitOf = new Dictionary<Node, int>();
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (units[i].Node is { } node)
+            {
+                unitOf[node] = i;
+            }
+        }
+
+        // Units moved behind unit i (by index), in their order.
+        var behind = new Dictionary<int, List<int>>();
+        var moved = new HashSet<int>();
+        foreach (var group in groups)
+        {
+            var indices = group.Members.Select(m => unitOf.TryGetValue(m, out int i) ? i : -1).Order().ToList();
+            if (indices[0] < 0 || indices.Distinct().Count() != indices.Count || indices.Any(moved.Contains) || indices.Any(behind.ContainsKey))
+            {
+                Dissolve(group);
+                continue;
+            }
+
+            int first = indices[0];
+            bool contiguous = indices.Select((u, j) => u == first + j).All(x => x);
+            if (contiguous)
+            {
+                continue;
+            }
+
+            if (!indices.Skip(1).All(u => CanMoveUp(units, u, first)))
+            {
+                Dissolve(group);
+                continue;
+            }
+
+            behind[first] = [.. indices.Skip(1)];
+            moved.UnionWith(indices.Skip(1));
+        }
+
+        if (moved.Count == 0)
+        {
+            return units;
+        }
+
+        var order = new List<LoweringUnit>(units.Count);
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (moved.Contains(i))
+            {
+                continue;
+            }
+
+            order.Add(units[i]);
+            if (behind.TryGetValue(i, out var later))
+            {
+                order.AddRange(later.Select(u => units[u]));
+            }
+        }
+
+        return order;
+
+        void Dissolve(MultiGemmGroup group)
+        {
+            foreach (var member in group.Members)
+            {
+                if (_multiGemmOf.TryGetValue(member, out var g) && g == group)
+                {
+                    _multiGemmOf.Remove(member);
+                }
+
+                if (_multiMatvecOf.TryGetValue(member, out g) && g == group)
+                {
+                    _multiMatvecOf.Remove(member);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when unit <paramref name="index"/> (a group member: a matmul whose product only later units read) may run right after unit
+    /// <paramref name="after"/>: no unit between them produces or writes a value it reads or writes.
+    /// </summary>
+    private static bool CanMoveUp(List<LoweringUnit> units, int index, int after)
+    {
+        var touched = new HashSet<Value>();
+        foreach (var n in units[index].Nodes)
+        {
+            touched.UnionWith(n.Inputs);
+            touched.UnionWith(n.Writes);
+        }
+
+        for (int i = after + 1; i < index; i++)
+        {
+            foreach (var n in units[i].Nodes)
+            {
+                if (n.Outputs.Any(touched.Contains) || n.Writes.Any(touched.Contains))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Records a member's fused split-K launch for its multi-output group (none: no group) and returns the condition its own
     /// launch adds: the bindings the multi-output GEMM does not serve.
     /// </summary>
