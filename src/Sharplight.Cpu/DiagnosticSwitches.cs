@@ -12,6 +12,8 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_HEAP_TRIM=0</c>: do not hand freed native memory back to the OS with glibc's <c>malloc_trim</c> after segments are disposed (<see cref="NativeHeapTrim"/>, #1632).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_FUSION=1</c>: disable elementwise fusion into producing ops.</item>
 /// <item><c>SHARPLIGHT_CPU_DYNAMIC_INT8=0</c>: dynamically quantized products (ONNX DynamicQuantizeLinear → MatMulInteger, #1714) run as the decomposed f32 graph instead of <see cref="DynamicInt8MatMulOp"/>.</item>
+/// <item><c>SHARPLIGHT_CPU_STATIC_INT8=0</c>: static int8 QDQ products (<c>MatMul(Clip(Round(x / s)), W.q8)</c> after Core <c>QuantizedProducts</c>, #1794) keep the separate Div / Round / Clip passes, the f32 codes' block requantization in <see cref="MatMulOp"/> and the separate output requantization, instead of <see cref="DynamicInt8MatMulOp"/>.</item>
+/// <item><c>SHARPLIGHT_CPU_FAKE_QUANT=0</c>: a fake-quantization chain <c>[Mul(]Clip(Round(Div(x, s)))[, s)]</c> no product absorbs runs as its separate elementwise ops instead of one <see cref="FakeQuantOp"/> pass (#1794).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>: no L2 row blocking of GEMMs on prepacked f32 weights (one panel over all rows per task).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1</c>: GEMMs on prepacked f32 weights whose packed operands exceed the L3 budget run all of K in one pass (no K chunks).</item>

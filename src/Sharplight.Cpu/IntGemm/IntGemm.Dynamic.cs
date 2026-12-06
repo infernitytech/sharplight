@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 
@@ -25,10 +26,14 @@ internal static unsafe partial class IntGemm
     /// to signed bytes, with activation scale 1 and the exact group sums. <paramref name="zeroPoint"/> must be an integer in [0, 255];
     /// <paramref name="group"/> must be <see cref="IntDot.BlockSize"/> and <paramref name="k"/> a multiple of it.
     /// <paramref name="scratch"/> holds <see cref="PackDynamicScratchBytes"/>(k) bytes.
+    /// With <paramref name="lowCounts"/> (tiers without <see cref="ExactProducts"/>, #1794) the lowest code -128 is packed as -127, which
+    /// every tile multiplies exactly, and <c>lowCounts[i]</c> receives how many of row i's codes were -128 (the caller adds
+    /// -1 · w for each of them; <see cref="IsLowCode"/> finds them again).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static void PackDynamic(float** x, int rows, long k, int group, float scale, float zeroPoint, byte* dst, byte* scratch)
+    public static void PackDynamic(float** x, int rows, long k, int group, float scale, float zeroPoint, byte* dst, byte* scratch, int* lowCounts = null)
     {
+        float lowest = lowCounts == null ? 0f : 1f;
         long rowBytes = (k + 63) & ~63L;
         long groups = k / group;
         float* dx = (float*)(dst + k * MR);
@@ -48,27 +53,56 @@ internal static unsafe partial class IntGemm
                 continue;
             }
 
+            int low = 0;
             for (long g = 0; g < groups; g++)
             {
                 dx[g * MR + i] = 1f;
-                gs[g * MR + i] = QuantizeGroup(x[i] + g * group, scale, zeroPoint, codes + g * group);
+                gs[g * MR + i] = QuantizeGroup(x[i] + g * group, scale, zeroPoint, lowest, codes + g * group, ref low);
+            }
+
+            if (lowCounts != null)
+            {
+                lowCounts[i] = low;
             }
         }
 
         Interleave4((int*)scratch, (int*)(scratch + rowBytes), (int*)(scratch + 2 * rowBytes), (int*)(scratch + 3 * rowBytes), (int)(k / 4), (int*)dst, MR);
     }
 
-    /// <summary>The codes of 32 values (<see cref="PackDynamic"/>) into <paramref name="dst"/>; returns their sum.</summary>
+    /// <summary>
+    /// Whether <paramref name="x"/> gets the lowest code (u = 0, i.e. -128) under <paramref name="scale"/> and <paramref name="zeroPoint"/>:
+    /// the same arithmetic as the packing (true division, round half to even), for finding the codes <see cref="PackDynamic"/> raised.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsLowCode(float x, float scale, float zeroPoint) => MathF.Round(x / scale, MidpointRounding.ToEven) + zeroPoint < 1f;
+
+    /// <summary>
+    /// The codes of 32 values (<see cref="PackDynamic"/>, clamped to [<paramref name="lowest"/>, 255] before the shift) into
+    /// <paramref name="dst"/>; returns their sum and adds the number of values below <paramref name="lowest"/> to <paramref name="low"/>
+    /// when <paramref name="lowest"/> is above 0.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static int QuantizeGroup(float* x, float scale, float zeroPoint, sbyte* dst)
+    private static int QuantizeGroup(float* x, float scale, float zeroPoint, float lowest, sbyte* dst, ref int low)
     {
         if (Vector256.IsHardwareAccelerated)
         {
             var s = Vector256.Create(scale);
-            var c0 = Codes256(Vector256.Load(x), s, zeroPoint);
-            var c1 = Codes256(Vector256.Load(x + 8), s, zeroPoint);
-            var c2 = Codes256(Vector256.Load(x + 16), s, zeroPoint);
-            var c3 = Codes256(Vector256.Load(x + 24), s, zeroPoint);
+            var z = Vector256.Create(zeroPoint);
+            var q0 = Vector256.Round(Vector256.Load(x) / s) + z;
+            var q1 = Vector256.Round(Vector256.Load(x + 8) / s) + z;
+            var q2 = Vector256.Round(Vector256.Load(x + 16) / s) + z;
+            var q3 = Vector256.Round(Vector256.Load(x + 24) / s) + z;
+            if (lowest > 0f)
+            {
+                var l = Vector256.Create(lowest);
+                low += BitOperations.PopCount(Vector256.LessThan(q0, l).ExtractMostSignificantBits()) + BitOperations.PopCount(Vector256.LessThan(q1, l).ExtractMostSignificantBits())
+                    + BitOperations.PopCount(Vector256.LessThan(q2, l).ExtractMostSignificantBits()) + BitOperations.PopCount(Vector256.LessThan(q3, l).ExtractMostSignificantBits());
+            }
+
+            var c0 = Codes256(q0, lowest);
+            var c1 = Codes256(q1, lowest);
+            var c2 = Codes256(q2, lowest);
+            var c3 = Codes256(q3, lowest);
             var bytes = Vector256.Narrow(Vector256.Narrow(c0, c1), Vector256.Narrow(c2, c3));
             bytes.Store(dst);
             return Vector256.Sum(c0 + c1 + c2 + c3);
@@ -77,13 +111,25 @@ internal static unsafe partial class IntGemm
         if (Vector128.IsHardwareAccelerated)
         {
             var s = Vector128.Create(scale);
+            var z = Vector128.Create(zeroPoint);
+            var l = Vector128.Create(lowest);
             int sum = 0;
             for (int h = 0; h < 32; h += 16)
             {
-                var c0 = Codes128(Vector128.Load(x + h), s, zeroPoint);
-                var c1 = Codes128(Vector128.Load(x + h + 4), s, zeroPoint);
-                var c2 = Codes128(Vector128.Load(x + h + 8), s, zeroPoint);
-                var c3 = Codes128(Vector128.Load(x + h + 12), s, zeroPoint);
+                var q0 = Vector128.Round(Vector128.Load(x + h) / s) + z;
+                var q1 = Vector128.Round(Vector128.Load(x + h + 4) / s) + z;
+                var q2 = Vector128.Round(Vector128.Load(x + h + 8) / s) + z;
+                var q3 = Vector128.Round(Vector128.Load(x + h + 12) / s) + z;
+                if (lowest > 0f)
+                {
+                    low += BitOperations.PopCount(Vector128.LessThan(q0, l).ExtractMostSignificantBits()) + BitOperations.PopCount(Vector128.LessThan(q1, l).ExtractMostSignificantBits())
+                        + BitOperations.PopCount(Vector128.LessThan(q2, l).ExtractMostSignificantBits()) + BitOperations.PopCount(Vector128.LessThan(q3, l).ExtractMostSignificantBits());
+                }
+
+                var c0 = Codes128(q0, lowest);
+                var c1 = Codes128(q1, lowest);
+                var c2 = Codes128(q2, lowest);
+                var c3 = Codes128(q3, lowest);
                 Vector128.Narrow(Vector128.Narrow(c0, c1), Vector128.Narrow(c2, c3)).Store(dst + h);
                 sum += Vector128.Sum(c0 + c1 + c2 + c3);
             }
@@ -94,7 +140,13 @@ internal static unsafe partial class IntGemm
         int total = 0;
         for (int i = 0; i < 32; i++)
         {
-            int c = (int)(Math.Clamp(MathF.Round(x[i] / scale, MidpointRounding.ToEven) + zeroPoint, 0f, 255f) - 128f);
+            float q = MathF.Round(x[i] / scale, MidpointRounding.ToEven) + zeroPoint;
+            if (q < lowest)
+            {
+                low++;
+            }
+
+            int c = (int)(Math.Clamp(q, lowest, 255f) - 128f);
             dst[i] = (sbyte)c;
             total += c;
         }
@@ -103,18 +155,16 @@ internal static unsafe partial class IntGemm
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<int> Codes256(Vector256<float> x, Vector256<float> scale, float zeroPoint)
+    private static Vector256<int> Codes256(Vector256<float> q, float lowest)
     {
-        var q = Vector256.Round(x / scale) + Vector256.Create(zeroPoint);
-        q = Vector256.Min(Vector256.Max(q, Vector256<float>.Zero), Vector256.Create(255f));
+        q = Vector256.Min(Vector256.Max(q, Vector256.Create(lowest)), Vector256.Create(255f));
         return Vector256.ConvertToInt32(q - Vector256.Create(128f));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<int> Codes128(Vector128<float> x, Vector128<float> scale, float zeroPoint)
+    private static Vector128<int> Codes128(Vector128<float> q, float lowest)
     {
-        var q = Vector128.Round(x / scale) + Vector128.Create(zeroPoint);
-        q = Vector128.Min(Vector128.Max(q, Vector128<float>.Zero), Vector128.Create(255f));
+        q = Vector128.Min(Vector128.Max(q, Vector128.Create(lowest)), Vector128.Create(255f));
         return Vector128.ConvertToInt32(q - Vector128.Create(128f));
     }
 }

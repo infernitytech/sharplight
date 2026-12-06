@@ -5,6 +5,9 @@ namespace Sharplight.Cpu;
 // Elementwise, row-wise and select ops.
 internal sealed unsafe partial class CpuCompiledSegment
 {
+    /// <summary><c>SHARPLIGHT_CPU_FAKE_QUANT=0</c> keeps fake-quantization chains as separate elementwise ops (A/B, #1794).</summary>
+    private static readonly bool s_fakeQuant = Runtime.FeatureToggles.ReadBool("SHARPLIGHT_CPU_FAKE_QUANT") is not false;
+
     private void LowerUnary(Node n, UnaryKind kind)
     {
         if (CpuOpSupport.IsIntegerElementwise(n))
@@ -62,6 +65,11 @@ internal sealed unsafe partial class CpuCompiledSegment
             return;
         }
 
+        if (kind == BinaryKind.Div && TryLowerFakeQuant(n))
+        {
+            return;
+        }
+
         var x = RefF32(n.Inputs[0]);
         var z = RefF32(n.Inputs[1]);
         if (TryChannelsLastElementwise(n, [x, z], out var cl, out var flatIn, out var flatOut))
@@ -74,6 +82,56 @@ internal sealed unsafe partial class CpuCompiledSegment
         var y = NewDense(n.Output);
         AddStep(new BinaryOp(kind, x, z, y, n.Attributes.Get("fmod", false)), x, z, y);
         _refs[n.Output] = y;
+    }
+
+    /// <summary>
+    /// Lowers <c>Clip(Round(Div(x, s)), lo, hi)</c>, optionally read only by a <c>Mul</c> with a one-element factor, as one
+    /// <see cref="FakeQuantOp"/> (#1794): the QuantizeLinear (→ DequantizeLinear) of a static QDQ file where no product absorbs it.
+    /// Each node must be the sole reader of the previous one; s one f32 value.
+    /// </summary>
+    private bool TryLowerFakeQuant(Node div)
+    {
+        if (!s_fakeQuant || DiagnosticSwitches.NoFusion || div.Inputs.Length != 2 || div.Inputs[0].Type != Tensors.DataType.F32 || !IsOneElement(div.Inputs[1])
+            || !div.Output.Shape.Equals(div.Inputs[0].Shape)
+            || SoleConsumer(div.Output) is not { Op.Name: "Round", Inputs.Length: 1 } round || _absorbed.Contains(round)
+            || SoleConsumer(round.Output) is not { Op.Name: "Clip", Inputs.Length: 1 } clip || _absorbed.Contains(clip) || !clip.Output.Shape.Equals(div.Output.Shape))
+        {
+            return false;
+        }
+
+        float lo = clip.Attributes.Get("min", float.NegativeInfinity);
+        float hi = clip.Attributes.Get("max", float.PositiveInfinity);
+        if (!(lo <= hi))
+        {
+            return false;
+        }
+
+        Node? mul = null;
+        if (SoleConsumer(clip.Output) is { Op.Name: "Mul", Inputs.Length: 2 } m && !_absorbed.Contains(m) && m.Output.Shape.Equals(clip.Output.Shape))
+        {
+            var factor = m.Inputs[0] == clip.Output ? m.Inputs[1] : m.Inputs[0];
+            if (factor != clip.Output && IsOneElement(factor))
+            {
+                mul = m;
+            }
+        }
+
+        var x = RowContig(RefF32(div.Inputs[0]));
+        var scale = Ref(div.Inputs[1]);
+        TRef? dequant = mul is null ? null : Ref(mul.Inputs[0] == clip.Output ? mul.Inputs[1] : mul.Inputs[0]);
+        var last = mul ?? clip;
+        var y = NewDense(last.Output);
+        AddStep(new FakeQuantOp(x, scale, dequant, y, lo, hi), Touched(x, scale, dequant, y));
+        foreach (var node in (Node[])(mul is null ? [div, round, clip] : [div, round, clip, mul]))
+        {
+            _refs[node.Output] = y;
+            if (node != div)
+            {
+                _absorbed.Add(node);
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Row-wise ops (norms, softmax, row reductions) with optional weight and bias inputs.</summary>
