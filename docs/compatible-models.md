@@ -758,13 +758,16 @@ Detailed numbers and the full per-repository sweep table: [model-support.md](mod
 
 ## 11. Robot actions
 
-Kind `robot-action` (`IRobotActionPredictor`, api-overview.md): vision-language-action policies; a camera image and an instruction in, the robot's next action out,
-un-normalized with the statistics of the dataset (robot) named in `RobotActionOptions.Dataset`. Reference: the checkpoint's own remote code
-(`OpenVLAForActionPrediction.predict_action`, greedy, transformers 4.40.1) on the same image (tools/vla-reference/reference_openvla.py); details in
-model-support/29.md. Supported: `.slm`; no Studio page yet (#1806). pi0 is planned (#1805).
+Kind `robot-action` (`IRobotActionPredictor`, api-overview.md): vision-language-action policies; camera images, an instruction and (pi0) the robot's state in,
+the robot's next action or chunk of actions out, un-normalized with the statistics of the dataset (robot) named in `RobotActionOptions.Dataset`. References:
+OpenVLA's own remote code (`OpenVLAForActionPrediction.predict_action`, greedy, transformers 4.40.1; tools/vla-reference/reference_openvla.py, details in
+model-support/29.md) and LeRobot's `PI0Policy.predict_action_chunk` with its processors from the same initial noise (`RobotActionOptions.InitialNoise`;
+tools/vla-reference/reference_pi0.py, details in model-support/1805.md). Supported: `.slm`; no Studio page yet (#1806). LeRobot pi0 folders need PaliGemma's
+tokenizer files (gated `google/paligemma-3b-pt-224`) copied in.
 
 <!-- verified-catalog:table 11 (generated from catalog/verified-models.json; edit the catalog, then run tools/catalog docs) -->
 | Model | Hub repository | Formats | Providers | Verification | Notes | Verified |
 |---|---|---|---|---|---|---|
 | OpenVLA 7B | openvla/openvla-7b | safetensors; .slm | Vulkan, CUDA | the 7 action tokens and actions identical (bridge_orig and fractal20220817_data); projector rows within 1.1e-3 relative RMS of the float32 vision reference | one 224 px camera image + instruction → one 7-D end-effector delta action (x, y, z, roll, pitch, yaw, gripper), un-normalized with one of 25 datasets' statistics (RobotActionOptions.Dataset) | 2026-12-06 |
+| pi0 LIBERO (LeRobot) | lerobot/pi0_libero_finetuned_v044 | safetensors; .slm | Vulkan, CUDA | 50 x 7 actions within 9.1e-5 (Vulkan) / 6.6e-5 (CUDA) max abs of the reference; prompt tokens identical, preprocessed planes within 3.5e-6 | two 256 px cameras (agent view, wrist) + an 8-value state + instruction → a chunk of 50 7-D actions by flow matching (10 Euler steps, seedable noise), MEAN_STD statistics of HuggingFaceVLA/libero; needs PaliGemma's tokenizer files (gated google/paligemma-3b-pt-224) copied into the folder | 2026-12-06 |
 <!-- verified-catalog:end -->

@@ -31,6 +31,7 @@ The `PooledBuffer<T>` / `PooledBufferWriter<T>` rows are the owner types' own vi
 | `PooledBufferWriter.GetSpan(int)` | `Span<T>` | borrowed | `IBufferWriter<T>` contract |
 | `PooledBufferWriter.WrittenMemory` | `ReadOnlyMemory<T>` | borrowed | valid until the next write / `DetachBuffer` / `Dispose` |
 | `PooledBufferWriter.WrittenSpan` | `ReadOnlySpan<T>` | borrowed | valid until the next write / `DetachBuffer` / `Dispose` |
+| `RobotActionOptions.InitialNoise` | `ReadOnlyMemory<float>` | input | flow-matching start noise, read during the call |
 | `RobotActionResult.Action(int)` | `ReadOnlySpan<float>` | borrowed | a view of the result's `Actions` |
 | `RobotActionResult.Actions` | `float[]` | keep | one action or chunk (7 to a few hundred values) |
 | `RobotActionResult.NormalizedActions` | `float[]` | keep | same size as `Actions` |

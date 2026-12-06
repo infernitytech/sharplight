@@ -52706,6 +52706,103 @@
           }
         }
       ]
+    },
+    {
+      "id": "pi0-libero",
+      "name": "pi0 LIBERO (LeRobot)",
+      "kind": "robot-action",
+      "family": "pi0",
+      "architecture": "pi0",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Physical Intelligence; LeRobot port and LIBERO fine-tune by Hugging Face",
+        "countryOfOrigin": "US",
+        "url": "https://www.physicalintelligence.company/blog/pi0"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 8465951756,
+          "companions": [],
+          "repository": "lerobot/pi0_libero_finetuned_v044",
+          "revision": "45dcc8fc0e02601c8ccf0554fbd1d26a55070c1f",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "policy_preprocessor.json",
+            "policy_postprocessor.json",
+            "policy_preprocessor_step_5_normalizer_processor.safetensors",
+            "policy_postprocessor_step_0_unnormalizer_processor.safetensors",
+            "train_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2191,
+              "gitOid": "1e98aa6aed8ad06583d5c1cec3f31cf6d01c6845"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 7011548640,
+              "sha256": "31633cfa2131c058ac1a00fddec9f5731ca17842af46d802cc75fea0f725a386"
+            },
+            {
+              "path": "policy_preprocessor.json",
+              "size": 1881,
+              "gitOid": "84bc897d7a2c6775b21fdd77ecfa951524e53eb7"
+            },
+            {
+              "path": "policy_postprocessor.json",
+              "size": 660,
+              "gitOid": "0ec8146a07f9b92bc5a3c02e2d6b7d49ba6d26e8"
+            },
+            {
+              "path": "policy_preprocessor_step_5_normalizer_processor.safetensors",
+              "size": 7668,
+              "sha256": "a002c0df7f79c5b169c5a899ad151d4ea1bed246c7d82bd93ed1556558d517a9"
+            },
+            {
+              "path": "policy_postprocessor_step_0_unnormalizer_processor.safetensors",
+              "size": 7668,
+              "sha256": "a002c0df7f79c5b169c5a899ad151d4ea1bed246c7d82bd93ed1556558d517a9"
+            },
+            {
+              "path": "train_config.json",
+              "size": 5629,
+              "gitOid": "51f369a6e2cac5c2a92c7694bd35d69b57441074"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "LeRobot 0.7 PI0Policy.predict_action_chunk with its processors (float32 on CUDA, transformers 5.22), the same initial noise",
+        "summary": "50 x 7 actions within 9.1e-5 (Vulkan) / 6.6e-5 (CUDA) max abs of the reference; prompt tokens identical, preprocessed planes within 3.5e-6",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "two 256 px cameras (agent view, wrist) \u002B an 8-value state \u002B instruction \u2192 a chunk of 50 7-D actions by flow matching (10 Euler steps, seedable noise), MEAN_STD statistics of HuggingFaceVLA/libero; needs PaliGemma\u0027s tokenizer files (gated google/paligemma-3b-pt-224) copied into the folder",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "lerobot/pi0_libero_finetuned_v044",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
     }
   ]
 }
