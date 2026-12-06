@@ -21,7 +21,8 @@ public class EvoReferenceTests
     public static TheoryData<string, string, string, int> Models => new()
     {
         { "tiny-random-evo", "hf", "cpu", 0 }, { "tiny-random-evo", "hf", "vulkan", 0 }, { "tiny-random-evo", "slm", "cpu", 0 },
-        { "evo-1-131k-base", "hf", "cpu", 0 }, { "tiny-random-evo", "hf", "cpu", Chunk }, { "tiny-random-evo", "hf", "vulkan", Chunk },
+        { "evo-1-131k-base", "hf", "cpu", 0 }, { "evo-1-131k-base", "hf", "vulkan", 0 }, { "tiny-random-evo", "hf", "cpu", Chunk },
+        { "tiny-random-evo", "hf", "vulkan", Chunk },
         { "tiny-random-evo2", "hf", "cpu", 0 }, { "tiny-random-evo2", "slm", "cpu", 0 }, { "tiny-random-evo2", "hf", "cpu", Chunk },
         { "evo2_1b_base", "hf", "cpu", 0 }, { "evo2_7b", "hf", "cpu", 0 },
     };
@@ -31,7 +32,7 @@ public class EvoReferenceTests
 
     public static TheoryData<string, string> LanguageModels => new()
     {
-        { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" },
+        { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" }, { "evo-1-131k-base", "vulkan" },
         { "tiny-random-evo2", "cpu" }, { "evo2_1b_base", "cpu" }, { "evo2_7b", "cpu" },
     };
 

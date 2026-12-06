@@ -165,6 +165,7 @@ namespace Sharplight.Shaders;
 /// row prefix (absorbed multi-head latent attention, <c>fa_mqa</c>); prefill and decode then use the generic kernels.</item>
 /// <item><c>SHARPLIGHT_DELTA_LPR</c>, <c>SHARPLIGHT_DELTA_DVB</c>, <c>SHARPLIGHT_SSM_LPR</c>: lanes per row and value-row
 /// block of the delta-rule and selective-scan kernels.</item>
+/// <item><c>SHARPLIGHT_MODAL_TB=n</c>: x rows the modal scan (<c>modal.slang</c>) loads ahead per block (default 16).</item>
 /// <item><c>SHARPLIGHT_DELTA_CHUNK=0</c>: run the gated delta rule token by token for every batch (no chunked tensor-core form,
 /// <c>chunked.slang</c>). <c>SHARPLIGHT_DELTA_CHUNK_MIN=n</c>: rows of a sequence from which the chunked form serves it (default
 /// 64). <c>SHARPLIGHT_DELTA_CHUNK_BV=16|32|64</c>: state columns per workgroup of its sequential pass,
@@ -1687,6 +1688,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>Preferred lanes per row of the selective scan.</summary>
     public static int SsmLanesPerRow { get; } = ReadInt("SHARPLIGHT_SSM_LPR") ?? 8;
+
+    /// <summary>Tokens whose x the modal scan (<c>modal.slang</c>, ModalScan) loads ahead per block (<c>SHARPLIGHT_MODAL_TB</c>, default 16).</summary>
+    public static int ModalTokenBlock { get; } = ReadInt("SHARPLIGHT_MODAL_TB") ?? 16;
 
     /// <summary>Preferred lanes per state row of the RWKV recurrences.</summary>
     public static int WkvLanesPerRow { get; } = ReadInt("SHARPLIGHT_WKV_LPR") ?? 8;

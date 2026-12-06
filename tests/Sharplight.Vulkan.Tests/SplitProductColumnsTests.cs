@@ -83,6 +83,36 @@ public sealed class SplitProductColumnsTests
     }
 
     /// <summary>
+    /// Pieces narrower than <c>NarrowProductMerging.MaxRows</c> (#1889: f32 [1024, 4096] split at 1 MiB gives 64-row pieces) are not merged back
+    /// into one product by the optimizer pass compilation runs before splitting, so they keep their in-place column stores: no Slice copies and
+    /// no concatenation copy.
+    /// </summary>
+    [Fact]
+    public void NarrowPiecesAreNotMergedBack()
+    {
+        Assert.SkipWhen(!Sharplight.Shaders.DiagnosticSwitches.SplitProductsInPlace, "SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1");
+        var (split, x) = SplitGraph("F32", 1024, 4096);
+        Assert.All(split.Nodes.Where(m => m.Op.Name == "MatMul"), m => Assert.True(m.Inputs[1].Shape[0].Fixed < NarrowProductMerging.MaxRows));
+        var graph = NarrowProductMerging.Merge(split);
+        Assert.Same(split, graph);
+        Assert.DoesNotContain(graph.Nodes, m => m.Op.Name == "Slice");
+        var y = graph.Outputs["y"];
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [y], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+        {
+            Features = new HashSet<string> { DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot },
+            MaxSharedMemory = 32768,
+            ComputeUnits = 8,
+            Compile = new CompileOptions { MaxTokens = 512 },
+        });
+
+        var names = program.Launches.Select(l => l.Name).ToList();
+        Assert.DoesNotContain(names, l => l.StartsWith("concat ", StringComparison.Ordinal) || l.StartsWith("slice", StringComparison.OrdinalIgnoreCase));
+        var output = Assert.Single(program.Launches.SelectMany(l => l.Writes).Where(r => r.Buffer.Kind == BufferKind.Output).Select(r => r.Buffer).Distinct());
+        Assert.True(program.Launches.Count(l => l.Writes.Any(r => r.Buffer == output)) >= graph.Nodes.Count(m => m.Op.Name == "MatMul"), string.Join(", ", names));
+    }
+
+    /// <summary>
     /// One row (an LM head's last-row logits, #1001): the products' column slices are contiguous, so the concatenation is planned like any
     /// other and the pieces stay in multi-output groups (one launch for up to three pieces), with no column copy and no concatenation copy.
     /// </summary>
@@ -133,8 +163,8 @@ public sealed class SplitProductColumnsTests
 
     /// <summary>
     /// Long K and prompt-sized batches (#1001): narrow pieces (128 rows of f32 [·, 2048] / f16 [·, 4096], 228 / 237 rows of q8_0) over
-    /// 16-256 rows give few output tiles, so the GEMMs split K. Pieces narrower than 128 rows would be merged back into one product by
-    /// <c>NarrowProductMerging</c> (and split again at placement), so none is. On a tensor-core device that is gemm_cm2 / gemm_nv2 with split-K, whose partials stay dense rows of a piece's width
+    /// 16-256 rows give few output tiles, so the GEMMs split K. (Pieces narrower than 128 rows are no longer merged back by
+    /// <c>NarrowProductMerging</c>, #1889: <see cref="NarrowPiecesAreNotMergedBack"/>.) On a tensor-core device that is gemm_cm2 / gemm_nv2 with split-K, whose partials stay dense rows of a piece's width
     /// (<c>Y_STRIDE</c> N) while the reduction stores into the columns. Records the kernels that ran.
     /// </summary>
     [Theory]
