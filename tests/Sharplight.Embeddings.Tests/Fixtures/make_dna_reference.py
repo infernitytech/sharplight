@@ -3,7 +3,8 @@
 Usage: python -I make_dna_reference.py ~/models/hf/nucleotide-transformer-v2-50m-multi-species ~/models/hf/DNABERT-2-117M ~/models/hf/DNA_bert_6
 Writes Fixtures/<folder name>.json next to this script in the format of make_bio_reference.py (masked-LM rows as their 32 most likely entries, no variant scores: the tokens of these
 models are k-mers or BPE pieces, not single nucleotides). The models are the checkpoints' own remote code (modeling_esm.py of the
-Nucleotide Transformer, bert_layers.py of DNABERT-2; DNABERT is transformers' BertForMaskedLM). Their remote code predates transformers 5,
+Nucleotide Transformer v2, bert_layers.py of DNABERT-2); DNABERT is transformers' BertForMaskedLM and the Nucleotide Transformer v1
+(plain esm checkpoints without auto_map, #1856) transformers' EsmForMaskedLM. Their remote code predates transformers 5,
 so the classes are built directly (no from_pretrained) with a few shims for helpers transformers 5 removed, and DNABERT-2's Triton
 attention is switched off (its PyTorch path is the reference). DNABERT (6-mer) reads overlapping k-mers separated by spaces; the raw
 sequences are written that way here, as Sharplight's client does.
@@ -21,7 +22,7 @@ if not hasattr(pytorch_utils, "find_pruneable_heads_and_indices"):
     pytorch_utils.find_pruneable_heads_and_indices = lambda *args, **kwargs: None
 
 from safetensors.torch import load_file
-from transformers import AutoConfig, AutoTokenizer, BertForMaskedLM
+from transformers import AutoConfig, AutoTokenizer, BertForMaskedLM, EsmForMaskedLM
 from transformers.dynamic_module_utils import get_class_from_dynamic_module
 
 TOP = 32
@@ -90,7 +91,12 @@ def main():
         config = json.load(open(os.path.join(folder, "config.json")))
         kmer = 6 if name.startswith("DNA_bert_") else 0
         tokenizer = AutoTokenizer.from_pretrained(folder, trust_remote_code=True)
-        model = BertForMaskedLM.from_pretrained(folder).eval() if "auto_map" not in config or kmer else load_remote(folder)
+        if "auto_map" in config and not kmer:
+            model = load_remote(folder)
+        elif config.get("model_type") == "esm":
+            model = EsmForMaskedLM.from_pretrained(folder, dtype=torch.float32).eval()  # Nucleotide Transformer v1: plain HF esm
+        else:
+            model = BertForMaskedLM.from_pretrained(folder).eval()
         mask = tokenizer.mask_token
 
         def text(sequence):

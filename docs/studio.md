@@ -36,7 +36,7 @@ entries; where a page is ambiguous it goes with its output:
 | **Images** | Generate (Image: generation and editing); Vision | image generation; classification, image embedding, detection, segmentation, depth, OCR, upscaling |
 | **Video** | Generate (Video); Enhance | video generation; video enhancement (SeedVR2, also enlarges images) |
 | **Audio** | Transcribe; Speak; Converse; Music & tools (Audio) | speech recognition; speech synthesis; speech to speech (Moshi); music and audio generation, source separation, audio tagging, codecs, voice activity |
-| **Data** | Time series; Protein / DNA (Bio) | time series forecasting (Chronos, Chronos-Bolt, TimesFM, Moirai); protein / DNA sequence models (ESM-2) |
+| **Data** | Time series; Protein / DNA (Bio) | time series forecasting (Chronos, Chronos-Bolt, TimesFM, Moirai); protein / DNA sequence models (ESM-2); protein structure (ESMFold) |
 | **Models** | Library, Discover, Downloads, Loaded, Storage (the tabs of the Models page); Tasks | |
 
 Server, Statistics and Settings are pinned to the bottom, below the running downloads. OCR stays with Vision: the Vision page reads
@@ -990,10 +990,12 @@ Models with covariate support (Chronos-2) list the other numeric columns as *Cov
 column. A covariate marked *Known in future* takes its values in the rows after the target's last observed value (leave those target cells empty) as its future; the horizon is then that
 number of rows unless set, a longer horizon pads the future with unknown values and a shorter one truncates it. Other covariates are past-only. The run records the covariates in its metadata.
 
-**Protein / DNA** (`bio-sequence`, `Sharplight.Bio.IBioSequenceModel`; ESM-2 `facebook/esm2_t6_8M_UR50D` ... `esm2_t33_650M_UR50D`, #28; under *Data*).
-The library recognizes an ESM-2 folder by its `config.json` (`model_type` `esm`; not ESMFold or fine-tuned classifiers). The input is a sequence:
+**Protein / DNA** (`bio-sequence`, `Sharplight.Bio.IBioSequenceModel`; ESM-2 `facebook/esm2_t6_8M_UR50D` ... `esm2_t33_650M_UR50D`, #28; and
+`protein-structure`, `Sharplight.Bio.IProteinStructurePredictor`; ESMFold `facebook/esmfold_v1`, #1871; under *Data*).
+The library recognizes an ESM-2 folder by its `config.json` (`model_type` `esm`; not fine-tuned classifiers), an ESMFold folder by
+`is_folding_model` / `EsmForProteinFolding`. The input is a sequence:
 residue letters or FASTA, typed, pasted, chosen (*Choose file*) or dropped on the input card — the first FASTA record is taken (its header is the
-name), whitespace and a trailing `*` are dropped and letters upper-cased. Four modes:
+name), whitespace and a trailing `*` are dropped and letters upper-cased. Five modes (the first four for ESM-2, *Structure* for ESMFold):
 *Embed* shows the embedding length and the first values of the mean over the residues; *Copy vector* puts the mean on the clipboard, *Export
 vector* saves it as CSV (`e0,e1,...`), *Residues CSV* / *Residues .npy* save the per-residue matrix (CSV `position,residue,e0,...`, or a NumPy
 float32 matrix residues × dimensions). *Predict masked*: *Insert mask* writes the model's mask token (`<mask>`) at the cursor; the result is the
@@ -1009,7 +1011,15 @@ hint says so for others) draws the residue × residue contact probabilities as a
 residue; drawn as one bitmap; the tool tip names the pair) and lists the ten most likely pairs at least 6 residues apart; *Export CSV* writes
 `i,residue_i,j,residue_j,probability` for every pair i < j, *Contacts .npy* the float32 L × L matrix. The first run compiles the contact graph and a
 long sequence takes seconds on the CPU; the engine call cannot be interrupted once it runs, so *Cancel* returns at once and the late map is disposed.
-Every run keeps `bio.json` and its CSV (embeddings also `residues.npy`, contacts `contacts.npy`) in its outputs;
+*Structure* (#1871) is the only mode of a protein structure model (the other tabs are disabled; with an ESM-2 model the mode shows a hint that it needs
+ESMFold). *Recycles* (0-12, the model's default, 3 for ESMFold) sets the trunk passes after the first; the status shows "Folding N residues (R
+recycles)…" with the elapsed time (the engine reports no progress; time grows with the cube of the length), and *Cancel* returns at once (a structure
+that still arrives is disposed). The result is a turnable Cα trace (drag to turn, wheel to zoom, double-click to reset; the tool tip names the
+residue and its pLDDT) coloured by per-residue pLDDT in AlphaFold's scheme (> 90 very high #0053D6, 70-90 confident #65CBF3, 50-70 low #FFDB13,
+< 50 very low #FF7D45; legend under the view), the predicted aligned error as a square heat map (dark: 0 Å, pale: 30 Å or more) and the
+mean pLDDT, pTM and recycles in the summary. *Export PDB* saves `{name}.pdb` (every heavy atom, pLDDT as B-factor), *PAE .npy* the float32 L × L
+matrix in Å, *pLDDT CSV* `position,residue,plddt`. Every run keeps `bio.json` and its CSV (embeddings also `residues.npy`, contacts `contacts.npy`,
+structures `structure.pdb` and `pae.npy`, the Cα trace is read back from the PDB) in its outputs;
 the history restores the result, the sequence and the mode. The page shows the model's alphabet, embedding size and longest sequence, and refuses a
 longer one before the run. DNA / RNA models (none verified yet) get the columns A C G T / A C G U.
 

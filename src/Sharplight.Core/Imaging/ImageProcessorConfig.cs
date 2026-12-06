@@ -31,8 +31,8 @@ public sealed record ImageProcessorConfig
 
     /// <summary>
     /// Whose 8-bit resize the antialiased filters reproduce bit for bit: <see cref="ImageResizeReference.Pillow"/> (Pillow 11+, the default:
-    /// Hugging Face's slow image processors, timm and torchvision transforms on PIL images), <see cref="ImageResizeReference.Torchvision"/> (fast
-    /// image processors, which resize uint8 tensors) or <see cref="ImageResizeReference.PillowHorizontalFirst"/> (Pillow before 11).
+    /// transformers 4.x slow image processors, PIL-only and remote-code processors, timm and torchvision transforms on PIL images),
+    /// <see cref="ImageResizeReference.Torchvision"/> (transformers 5.x image processors, which resize uint8 tensors on their torchvision backend) or <see cref="ImageResizeReference.PillowHorizontalFirst"/> (Pillow before 11).
     /// </summary>
     public ImageResizeReference ResizeReference { get; init; } = ImageResizeReference.Pillow;
 

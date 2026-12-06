@@ -18,11 +18,13 @@ using Sharplight.Studio.ViewModels.Inference.Parameters;
 namespace Sharplight.Studio.ViewModels.Bio;
 
 /// <summary>
-/// The Bio page (kind <c>bio-sequence</c>, ESM-2): a protein or nucleotide sequence (pasted or a FASTA file's first record) goes to the model's
-/// <see cref="IBioSequenceModel"/> in one of four modes — embed (the mean vector, copied or exported, and the per-residue matrix as CSV or
+/// The Bio page (kinds <c>bio-sequence</c>, ESM-2, and <c>protein-structure</c>, ESMFold): a protein or nucleotide sequence (pasted or a FASTA file's
+/// first record) goes to the model's <see cref="IBioSequenceModel"/> in one of four modes — embed (the mean vector, copied or exported, and the per-residue matrix as CSV or
 /// <c>.npy</c>), predict (the most likely residue at every position, masked ones filled in, and a positions × letters probability heat map),
 /// variant scan (a list of variants, or every single substitution as a positions × letters score heat map; CSV export) and contacts (models with a
-/// contact head: the residue × residue contact probabilities as a square heat map with the most likely long-range pairs; CSV / <c>.npy</c> export). Built from the shared
+/// contact head: the residue × residue contact probabilities as a square heat map with the most likely long-range pairs; CSV / <c>.npy</c> export), or to
+/// a structure model's <see cref="IProteinStructurePredictor"/> in the fifth, structure (the only mode of such a model: a turnable Cα trace coloured by
+/// pLDDT, the predicted aligned error as a square heat map, mean pLDDT and pTM; PDB, PAE <c>.npy</c> and pLDDT CSV export). Built from the shared
 /// inference blocks (picker, parameters, queue, history, outputs).
 /// </summary>
 internal sealed partial class BioPageViewModel : InferencePageViewModel
@@ -36,6 +38,16 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     private const string ResultName = "bio.json";
     private const string ResiduesName = "residues.npy";
     private const string ContactsName = "contacts.npy";
+    private const string StructureName = "structure.pdb";
+    private const string AlignedErrorName = "pae.npy";
+
+    /// <summary>The predicted aligned error (Å) at which the PAE heat map is palest (larger errors look the same; AlphaFold's plots end at about 30 Å).</summary>
+    internal const float AlignedErrorLimit = 30;
+
+    /// <summary>The most trunk recycles the page offers.</summary>
+    internal const int MaxRecycles = 12;
+
+    private static readonly string[] s_kinds = [ModelKinds.BioSequence, ModelKinds.ProteinStructure];
 
     /// <summary>Contact pairs listed under the map (the most likely ones at least <see cref="ContactSeparation"/> apart).</summary>
     internal const int TopContactCount = 10;
@@ -50,13 +62,14 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     private BioResultFile? _result;
     private float[]? _residueRows;
     private string _maskToken = "<mask>";
-    private int _maxLength;
+    /// <summary>The longest sequence of the chosen model in residues, or 0 while unknown.</summary>
+    private int _maxResidues;
     private bool? _predictsContacts;
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
     public BioPageViewModel(StudioServices services, INavigator navigator)
-        : base(services, navigator, ModelKinds.BioSequence, "bio", CreateParameters(services))
+        : base(services, navigator, s_kinds, "bio", CreateParameters(services))
     {
         UpdateMode();
     }
@@ -85,12 +98,25 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     [ObservableProperty]
     public partial string SequenceSummary { get; set; } = "";
 
-    /// <summary>The mode: 0 embed, 1 predict, 2 variant scan, 3 contacts.</summary>
+    /// <summary>The mode: 0 embed, 1 predict, 2 variant scan, 3 contacts, 4 structure.</summary>
     [ObservableProperty]
     public partial int ModeIndex { get; set; }
 
     /// <summary>The mode.</summary>
-    public BioMode Mode => (BioMode)Math.Clamp(ModeIndex, 0, 3);
+    public BioMode Mode => (BioMode)Math.Clamp(ModeIndex, 0, (int)BioMode.Structure);
+
+    /// <summary>The chosen model predicts structures (kind <c>protein-structure</c>): Structure is its only mode.</summary>
+    public bool IsStructureModel => string.Equals(SelectedModel?.Kind, ModelKinds.ProteinStructure, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The chosen model is a protein language model (the modes other than Structure are available).</summary>
+    public bool IsSequenceModel => !IsStructureModel;
+
+    /// <summary>The mode is structure.</summary>
+    public bool IsStructureMode => Mode == BioMode.Structure;
+
+    /// <summary>Trunk recycles of a structure prediction (0 to <see cref="MaxRecycles"/>; the model's default once a structure model is chosen).</summary>
+    [ObservableProperty]
+    public partial double Recycles { get; set; } = 3;
 
     /// <summary>The mode is embed.</summary>
     public bool IsEmbedMode => Mode == BioMode.Embed;
@@ -118,6 +144,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         BioMode.Embed => "Embed",
         BioMode.Predict => "Predict",
         BioMode.Contacts => "Predict contacts",
+        BioMode.Structure => "Predict structure",
         _ => "Score",
     };
 
@@ -149,6 +176,13 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     /// <summary>The shown result is a contact map.</summary>
     public bool HasContacts => _result?.Mode == BioMode.Contacts;
+
+    /// <summary>The shown result is a predicted structure.</summary>
+    public bool HasStructure => _result?.Mode == BioMode.Structure;
+
+    /// <summary>The Cα trace of the shown structure, coloured by pLDDT.</summary>
+    [ObservableProperty]
+    public partial StructureTrace? Structure { get; set; }
 
     /// <summary>The most likely contact pairs of the shown map, one per line (<c>K12 – L45  0.873</c>).</summary>
     [ObservableProperty]
@@ -225,8 +259,15 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     protected override void OnModelChanged(ILoadedModel? model)
     {
         ModelInfo = "";
-        _maxLength = 0;
+        _maxResidues = 0;
         _predictsContacts = null;
+        OnPropertyChanged(nameof(IsStructureModel));
+        OnPropertyChanged(nameof(IsSequenceModel));
+        if (IsStructureModel)
+        {
+            ModeIndex = (int)BioMode.Structure;
+        }
+
         ModelProbe = model is { State: ResidentState.Ready } ? ProbeAsync(model) : Task.CompletedTask;
         OnInputChanged();
     }
@@ -292,7 +333,18 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             }
         }
 
+        if (file.Mode == BioMode.Structure && !ReadStructure(record, file))
+        {
+            Notice = "The stored structure is gone.";
+            return;
+        }
+
         ModeIndex = (int)file.Mode;
+        if (file.Recycles is { } recycles)
+        {
+            Recycles = recycles;
+        }
+
         SequenceText = file.Name.Length > 0 ? $">{file.Name}\n{file.Sequence}" : file.Sequence;
         if (file.Mode == BioMode.Scan && file.Grid is null)
         {
@@ -301,6 +353,31 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
         ScanAll = file.Grid is not null;
         Show(file, rows);
+    }
+
+    /// <summary>Reads the PDB file (the Cα trace) and the aligned error of a stored structure; false when they are gone or do not fit the residues.</summary>
+    private bool ReadStructure(RunRecord record, BioResultFile file)
+    {
+        string pdb = Archive.PathOf(record, StructureName);
+        string alignedError = Archive.PathOf(record, AlignedErrorName);
+        try
+        {
+            if (!File.Exists(pdb) || !File.Exists(alignedError))
+            {
+                return false;
+            }
+
+            file.Pdb = File.ReadAllText(pdb);
+            file.Trace = PdbAlphaCarbons.Read(file.Pdb);
+            file.AlignedError = NpyMatrix.Read(File.ReadAllBytes(alignedError)).Values;
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException)
+        {
+            return false;
+        }
+
+        int count = file.Residues.Count;
+        return file.Trace.Length == 3 * count && file.AlignedError.Length == count * count && file.Plddt?.Length == count;
     }
 
     partial void OnSequenceTextChanged(string value)
@@ -317,6 +394,8 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     partial void OnScanAllChanged(bool value) => OnInputChanged();
 
+    partial void OnRecyclesChanged(double value) => OnInputChanged();
+
     partial void OnVariantsTextChanged(string value) => OnInputChanged();
 
     private void UpdateMode()
@@ -327,6 +406,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(IsPredictMode));
         OnPropertyChanged(nameof(IsScanMode));
         OnPropertyChanged(nameof(IsContactsMode));
+        OnPropertyChanged(nameof(IsStructureMode));
         OnPropertyChanged(nameof(RunText));
         OnInputChanged();
     }
@@ -346,6 +426,16 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             return "Load a protein / DNA model first.";
         }
 
+        if (IsStructureModel && Mode != BioMode.Structure)
+        {
+            return "This model predicts protein structures only: choose Structure.";
+        }
+
+        if (!IsStructureModel && Mode == BioMode.Structure)
+        {
+            return "Structure prediction needs a protein structure model (ESMFold, kind protein-structure); this one is a protein language model.";
+        }
+
         var (_, sequence) = BioSequenceInput.Parse(SequenceText);
         var residues = BioSequenceInput.Residues(sequence);
         if (residues.Count == 0)
@@ -353,9 +443,19 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             return "Paste a sequence or choose a FASTA file first.";
         }
 
-        if (_maxLength > 0 && residues.Count + 2 > _maxLength)
+        if (_maxResidues > 0 && residues.Count > _maxResidues)
         {
-            return $"The sequence has {residues.Count} residues; the model takes at most {_maxLength - 2}.";
+            return $"The sequence has {residues.Count} residues; the model takes at most {_maxResidues}.";
+        }
+
+        if (Mode == BioMode.Structure && residues.Any(residue => residue.Length > 1))
+        {
+            return "Structure prediction needs the plain sequence, without mask tokens.";
+        }
+
+        if (Mode == BioMode.Structure && (Recycles < 0 || Recycles > MaxRecycles))
+        {
+            return $"Recycles go from 0 to {MaxRecycles}.";
         }
 
         if (Mode == BioMode.Contacts && _predictsContacts == false)
@@ -376,6 +476,12 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     /// <summary>Reads the alphabet, embedding size, mask token and length limit of the model.</summary>
     private async Task ProbeAsync(ILoadedModel model)
     {
+        if (string.Equals(model.Kind, ModelKinds.ProteinStructure, StringComparison.OrdinalIgnoreCase))
+        {
+            await ProbeStructureAsync(model).ConfigureAwait(false);
+            return;
+        }
+
         try
         {
             using var lease = await model.AcquireClientAsync<IBioSequenceModel>(CancellationToken.None).ConfigureAwait(false);
@@ -391,10 +497,37 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                     return;
                 }
 
-                _maxLength = max;
+                _maxResidues = Math.Max(0, max - 2);
                 _maskToken = mask;
                 _predictsContacts = contacts;
                 ModelInfo = $"{alphabet} · {dimensions} dimensions · up to {Math.Max(0, max - 2)} residues" + (contacts ? " · contacts" : "");
+                OnInputChanged();
+            });
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Services.Dispatcher.Post(() => ModelInfo = "");
+        }
+    }
+
+    /// <summary>Reads the length limit and the default recycles of a structure model (the recycles box takes the default).</summary>
+    private async Task ProbeStructureAsync(ILoadedModel model)
+    {
+        try
+        {
+            using var lease = await model.AcquireClientAsync<IProteinStructurePredictor>(CancellationToken.None).ConfigureAwait(false);
+            int max = lease.Client.MaxSequenceLength;
+            int recycles = lease.Client.DefaultRecycles;
+            Services.Dispatcher.Post(() =>
+            {
+                if (!ReferenceEquals(model, SelectedModel))
+                {
+                    return;
+                }
+
+                _maxResidues = max;
+                Recycles = Math.Clamp(recycles, 0, MaxRecycles);
+                ModelInfo = $"protein structure · up to {max.ToString("N0", CultureInfo.InvariantCulture)} residues · {Plural(recycles, "recycle")} by default";
                 OnInputChanged();
             });
         }
@@ -435,17 +568,18 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         var variants = mode == BioMode.Scan && !ScanAll ? BioSequenceInput.Variants(VariantsText) : null;
         var options = Panel.Options;
         var values = Panel.Snapshot();
+        int recycles = (int)Math.Round(Recycles);
         string label = name.Length > 0 ? name : sequence.Length > 24 ? sequence[..24] + "…" : sequence;
         string title = $"{RunText} · {label}";
         Panel.Persist();
         Notice = "";
-        Queue.Enqueue(title, model.Id, context => RunAsync(model, mode, name, sequence, variants, options, values, title, context));
+        Queue.Enqueue(title, model.Id, context => RunAsync(model, mode, name, sequence, variants, options, recycles, values, title, context));
         OnPropertyChanged(nameof(IsRunning));
         RunCommand.NotifyCanExecuteChanged();
     }
 
     private async Task RunAsync(ILoadedModel model, BioMode mode, string name, string sequence, IReadOnlyList<string>? variants, BioVariantScoringOptions options,
-        Dictionary<string, string> values, string title, RunContext context)
+        int recycles, Dictionary<string, string> values, string title, RunContext context)
     {
         var watch = Stopwatch.StartNew();
         BioResultFile? file = null;
@@ -455,33 +589,14 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         try
         {
             context.Report(null, "Loading the model");
-            using var lease = await model.AcquireClientAsync<IBioSequenceModel>(context.CancellationToken).ConfigureAwait(false);
-            var client = lease.Client;
-            file = new BioResultFile
+            if (mode == BioMode.Structure)
             {
-                Mode = mode,
-                Name = name,
-                Sequence = sequence,
-                Residues = BioSequenceInput.Residues(sequence),
-                Alphabet = client.Alphabet,
-                Letters = BioSequenceInput.Letters(client.Alphabet, client.Vocabulary.ToHashSet(StringComparer.Ordinal)),
-            };
-            switch (mode)
+                file = new BioResultFile { Mode = mode, Name = name, Sequence = sequence, Residues = BioSequenceInput.Residues(sequence), Recycles = recycles };
+                await StructureAsync(model, file, context).ConfigureAwait(false);
+            }
+            else
             {
-                case BioMode.Embed:
-                    context.Report(null, "Embedding");
-                    rows = await EmbedAsync(client, file, context.CancellationToken).ConfigureAwait(false);
-                    break;
-                case BioMode.Predict:
-                    context.Report(null, "Predicting");
-                    await PredictAsync(client, file, context.CancellationToken).ConfigureAwait(false);
-                    break;
-                case BioMode.Contacts:
-                    await ContactsAsync(client, file, context).ConfigureAwait(false);
-                    break;
-                default:
-                    await ScanAsync(client, file, variants, options, context).ConfigureAwait(false);
-                    break;
+                (file, rows) = await RunSequenceModelAsync(model, mode, name, sequence, variants, options, context).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -523,6 +638,13 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                 case BioMode.Contacts:
                     files[ContactsName] = NpyMatrix.Write(file.Contacts!, file.Residues.Count, file.Residues.Count);
                     break;
+                case BioMode.Structure:
+                    metadata["recycles"] = (file.Recycles ?? 0).ToString(CultureInfo.InvariantCulture);
+                    metadata["plddt"] = (file.MeanPlddt ?? 0).ToString("0.0", CultureInfo.InvariantCulture);
+                    metadata["ptm"] = (file.Ptm ?? 0).ToString("0.000", CultureInfo.InvariantCulture);
+                    files[StructureName] = utf8.GetBytes(file.Pdb!);
+                    files[AlignedErrorName] = NpyMatrix.Write(file.AlignedError!, file.Residues.Count, file.Residues.Count);
+                    break;
                 default:
                     metadata["method"] = file.Method ?? "";
                     files["scores.csv"] = utf8.GetBytes(file.ScoresCsv());
@@ -563,6 +685,92 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             Services.Dispatcher.Post(() => Notice = error);
             throw new InvalidOperationException(error);
         }
+    }
+
+    /// <summary>Runs an embed, predict, scan or contacts mode on a protein language model: the result and, for embed, the per-residue matrix.</summary>
+    private static async Task<(BioResultFile File, float[]? Rows)> RunSequenceModelAsync(ILoadedModel model, BioMode mode, string name, string sequence,
+        IReadOnlyList<string>? variants, BioVariantScoringOptions options, RunContext context)
+    {
+        using var lease = await model.AcquireClientAsync<IBioSequenceModel>(context.CancellationToken).ConfigureAwait(false);
+        var client = lease.Client;
+        var file = new BioResultFile
+        {
+            Mode = mode,
+            Name = name,
+            Sequence = sequence,
+            Residues = BioSequenceInput.Residues(sequence),
+            Alphabet = client.Alphabet,
+            Letters = BioSequenceInput.Letters(client.Alphabet, client.Vocabulary.ToHashSet(StringComparer.Ordinal)),
+        };
+        float[]? rows = null;
+        switch (mode)
+        {
+            case BioMode.Embed:
+                context.Report(null, "Embedding");
+                rows = await EmbedAsync(client, file, context.CancellationToken).ConfigureAwait(false);
+                break;
+            case BioMode.Predict:
+                context.Report(null, "Predicting");
+                await PredictAsync(client, file, context.CancellationToken).ConfigureAwait(false);
+                break;
+            case BioMode.Contacts:
+                await ContactsAsync(client, file, context).ConfigureAwait(false);
+                break;
+            default:
+                await ScanAsync(client, file, variants, options, context).ConfigureAwait(false);
+                break;
+        }
+
+        return (file, rows);
+    }
+
+    /// <summary>
+    /// Predicts the structure. The engine reports no progress (it honors the token between trunk blocks), so the status shows the elapsed time; a
+    /// cancel returns at once and a structure that still arrives is disposed.
+    /// </summary>
+    private static async Task StructureAsync(ILoadedModel model, BioResultFile file, RunContext context)
+    {
+        using var lease = await model.AcquireClientAsync<IProteinStructurePredictor>(context.CancellationToken).ConfigureAwait(false);
+        int count = file.Residues.Count;
+        int recycles = file.Recycles ?? lease.Client.DefaultRecycles;
+        string folding = $"Folding {Plural(count, "residue")} ({Plural(recycles, "recycle")})";
+        var watch = Stopwatch.StartNew();
+        var pending = lease.Client.PredictStructureAsync(file.Sequence, new ProteinStructureOptions { Recycles = recycles }, context.CancellationToken);
+        try
+        {
+            while (!pending.IsCompleted)
+            {
+                context.Report(null, $"{folding}… {watch.Elapsed.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s");
+                await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(1), context.CancellationToken)).ConfigureAwait(false);
+                context.CancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Also when the structure arrived just as the cancel did: the run is cancelled either way, so its buffers go back now or on arrival.
+            _ = pending.ContinueWith(task => task.Result.Dispose(), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            throw;
+        }
+
+        using var structure = await pending.ConfigureAwait(false);
+        if (structure.Length != count)
+        {
+            throw new InvalidOperationException($"The model's structure has {Plural(structure.Length, "residue")} for {Plural(count, "residue")}.");
+        }
+
+        var plddt = new float[count];
+        for (int i = 0; i < count; i++)
+        {
+            plddt[i] = structure.ResiduePlddt(i);
+        }
+
+        file.Plddt = plddt;
+        file.Ptm = structure.Ptm;
+        file.MeanPlddt = structure.MeanPlddt;
+        file.AlignedError = structure.PredictedAlignedError.ToArray();
+        file.Pdb = structure.ToPdb();
+        file.Trace = PdbAlphaCarbons.Read(file.Pdb);
+        context.Report(1, $"Folded in {watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s");
     }
 
     /// <summary>Embeds the sequence: the mean goes into <paramref name="file"/>, the per-residue matrix (row-major) is returned.</summary>
@@ -707,6 +915,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         BioMode.Embed => $"{file.EmbeddingLength}-float embedding of {Plural(file.Residues.Count, "residue")}",
         BioMode.Predict => $"{file.MostLikely}",
         BioMode.Contacts => $"contact map of {Plural(file.Residues.Count, "residue")}",
+        BioMode.Structure => $"structure of {Plural(file.Residues.Count, "residue")} · mean pLDDT {(file.MeanPlddt ?? 0).ToString("0.0", CultureInfo.InvariantCulture)}",
         _ => file.Grid is not null ? $"every substitution of {Plural(file.Residues.Count, "residue")}" : Plural(file.Variants?.Count ?? 0, "variant") + " scored",
     };
 
@@ -719,6 +928,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         HeatMap = null;
         HeatMapCaption = "";
         TopContactsText = "";
+        Structure = null;
         EmbeddingPreview = "";
         MostLikelySequence = "";
         string name = file.Name.Length > 0 ? file.Name + " · " : "";
@@ -739,6 +949,11 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                 ShowContacts(file);
                 ResultSummary = $"{name}{Plural(count, "residue")} · contact map {count} × {count}";
                 break;
+            case BioMode.Structure:
+                ShowStructure(file);
+                ResultSummary = $"{name}{Plural(count, "residue")} · mean pLDDT {(file.MeanPlddt ?? 0).ToString("0.0", CultureInfo.InvariantCulture)}"
+                    + $" · pTM {(file.Ptm ?? 0).ToString("0.000", CultureInfo.InvariantCulture)} · {Plural(file.Recycles ?? 0, "recycle")}";
+                break;
             default:
                 ShowScan(file);
                 ResultSummary = $"{name}{Plural(count, "residue")} · "
@@ -752,6 +967,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(HasPrediction));
         OnPropertyChanged(nameof(HasScan));
         OnPropertyChanged(nameof(HasContacts));
+        OnPropertyChanged(nameof(HasStructure));
         OnPropertyChanged(nameof(HasResidueRows));
         OnPropertyChanged(nameof(HasMaskRows));
         OnPropertyChanged(nameof(HasVariantRows));
@@ -835,6 +1051,19 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             $"{labels[pair.I]}{pair.I + 1} – {labels[pair.J]}{pair.J + 1}".PadRight(16) + pair.Probability.ToString("0.000", CultureInfo.InvariantCulture)));
     }
 
+    private void ShowStructure(BioResultFile file)
+    {
+        var labels = file.Residues.Select(residue => residue.Length == 1 ? residue : "·").ToList();
+        Structure = new StructureTrace(file.Trace ?? [], file.Plddt ?? [], labels);
+        var marks = new int[labels.Count];
+        Array.Fill(marks, -1);
+        var alignedError = file.AlignedError ?? [];
+        float largest = alignedError.Length == 0 ? 0 : alignedError.Max();
+        HeatMap = new HeatMapData(labels, labels, alignedError, marks, AlignedErrorLimit, Diverging: false, Square: true, Reversed: true);
+        HeatMapCaption = "Predicted aligned error (Å) of residue j (column) when the structure is aligned on residue i (row): dark, confident relative position (0 Å); "
+            + $"pale, {AlignedErrorLimit.ToString("0", CultureInfo.InvariantCulture)} Å or more. Largest {largest.ToString("0.0", CultureInfo.InvariantCulture)} Å.";
+    }
+
     private string Stem()
     {
         var file = _result!;
@@ -893,7 +1122,27 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         }
     }
 
-    /// <summary>Saves the prediction, the scores or the contacts as CSV.</summary>
+    /// <summary>Saves the predicted structure as a PDB file (pLDDT in the B-factor column).</summary>
+    [RelayCommand]
+    private async Task ExportPdbAsync()
+    {
+        if (_result is { Pdb: { } pdb })
+        {
+            await Exporter.SaveTextAsync(Services.Platform, "Export structure", $"{Stem()}.pdb", pdb);
+        }
+    }
+
+    /// <summary>Saves the predicted aligned error as a NumPy <c>.npy</c> matrix (residues × residues, float32, Å).</summary>
+    [RelayCommand]
+    private async Task ExportAlignedErrorNpyAsync()
+    {
+        if (_result is { AlignedError: { } alignedError } file)
+        {
+            await Exporter.SaveAsync(Services.Platform, "Export predicted aligned error", $"{Stem()}-pae.npy", NpyMatrix.Write(alignedError, file.Residues.Count, file.Residues.Count));
+        }
+    }
+
+    /// <summary>Saves the prediction, the scores, the contacts or the per-residue pLDDT as CSV.</summary>
     [RelayCommand]
     private async Task ExportCsvAsync()
     {
@@ -909,6 +1158,10 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         else if (file.Mode == BioMode.Contacts)
         {
             await Exporter.SaveTextAsync(Services.Platform, "Export contacts", $"{Stem()}-contacts.csv", file.ContactsCsv());
+        }
+        else if (file.Mode == BioMode.Structure)
+        {
+            await Exporter.SaveTextAsync(Services.Platform, "Export pLDDT", $"{Stem()}-plddt.csv", file.PlddtCsv());
         }
         else if (file.Mode == BioMode.Scan)
         {

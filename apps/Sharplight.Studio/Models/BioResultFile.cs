@@ -7,7 +7,8 @@ namespace Sharplight.Studio.Models;
 /// A result of the Bio page as it stores and exports it (<c>bio.json</c> of a run): the sequence, the mode and that mode's output — the mean embedding,
 /// the per-position probabilities over <see cref="Letters"/> or the variant scores (with the positions × letters grid of a full single-substitution
 /// scan) or the residue × residue contact map — with the CSV renderings. The per-residue embedding matrix is stored beside it as <c>residues.npy</c>,
-/// the contact map as <c>contacts.npy</c> (<see cref="Contacts"/> is not part of the JSON).
+/// the contact map as <c>contacts.npy</c> (<see cref="Contacts"/> is not part of the JSON). A predicted structure keeps its per-residue pLDDT, pTM and
+/// mean pLDDT in the JSON; the PDB file is stored as <c>structure.pdb</c> (the Cα trace is read back from it) and the predicted aligned error as <c>pae.npy</c>.
 /// </summary>
 internal sealed class BioResultFile
 {
@@ -53,6 +54,44 @@ internal sealed class BioResultFile
     /// <summary>Contacts: the L × L contact probabilities, row-major (L = <see cref="Residues"/>.Count); stored as <c>contacts.npy</c>, not in the JSON.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public float[]? Contacts { get; set; }
+
+    /// <summary>Structure: the trunk recycles of the prediction.</summary>
+    public int? Recycles { get; set; }
+
+    /// <summary>Structure: the predicted TM score (0-1).</summary>
+    public float? Ptm { get; set; }
+
+    /// <summary>Structure: the mean pLDDT (0-100) over every atom.</summary>
+    public float? MeanPlddt { get; set; }
+
+    /// <summary>Structure: the pLDDT (0-100) of each residue (its Cα atom).</summary>
+    public float[]? Plddt { get; set; }
+
+    /// <summary>Structure: the PDB file; stored as <c>structure.pdb</c>, not in the JSON.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Pdb { get; set; }
+
+    /// <summary>Structure: the Cα coordinates in Å, x y z per residue (read from <see cref="Pdb"/>); not in the JSON.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public float[]? Trace { get; set; }
+
+    /// <summary>Structure: the L × L predicted aligned error in Å, row-major; stored as <c>pae.npy</c>, not in the JSON.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public float[]? AlignedError { get; set; }
+
+    /// <summary>The per-residue pLDDT as CSV: <c>position,residue,plddt</c>, one row per residue (1-based).</summary>
+    public string PlddtCsv()
+    {
+        var text = new StringBuilder("position,residue,plddt\n");
+        var plddt = Plddt ?? [];
+        for (int p = 0; p < plddt.Length; p++)
+        {
+            text.Append((p + 1).ToString(CultureInfo.InvariantCulture)).Append(',').Append(Escape(p < Residues.Count ? Residues[p] : ""))
+                .Append(',').Append(Number(plddt[p])).Append('\n');
+        }
+
+        return text.ToString();
+    }
 
     /// <summary>
     /// Contacts: the <paramref name="count"/> most likely pairs i &lt; j at least <paramref name="separation"/> apart (0-based), most likely first,

@@ -75,6 +75,8 @@ both `text-classification` and `zero-shot-classification`); `entity-extraction` 
 same defaults too; a `task` model without a `task` whose graphs show a span scoring head is detected as one; the server serves them on `/v1/score/spans` and `/v1/systemone`.
 Biological sequence models (`bio-sequence`, `IBioSequenceModel`: ESM-2) are `TaskModel` models too, detected from their `predict_masked` graph; the server
 serves them on `/v1/bio/embeddings`, `/v1/bio/predict`, `/v1/bio/variants` and `/v1/bio/contacts` (#1832, #1847, docs/api-overview.md "Biological sequences").
+Protein structure predictors (`protein-structure`, `IProteinStructurePredictor`: ESMFold) are `TaskModel` models detected from their `predict_structure` graph,
+served on `/v1/bio/structure` (#1871).
 A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
 the `extract_entities` graph, `token-classification` for one with `classify_tokens`, with the encoder defaults; any other model fails its load
 and has to name its kind (text and zero-shot classifiers share the `classify` graph with rerankers and language models).
