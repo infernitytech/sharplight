@@ -2489,8 +2489,10 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// <c>SHARPLIGHT_RESIDUAL_BF16=1</c>: a bf16 residual stream at prompt sizes (#1483, <c>GraphLowerer.ResidualBf16MinRows</c>) — the residual
     /// GEMM stores of #1149 (and the FP4 GEMM's <c>F4_RES</c>, #1944) read and write the residual as bf16 and the row norms load it so; a precision
-    /// change (an 8-bit mantissa for the hidden state between layers). Unset: on except under <c>MatrixPrecision.Full</c> (#1944: wikitext-2 PPL
-    /// within noise on Qwen3-8B-FP4 / -FP8); <c>=0</c> f32 under every precision, <c>=1</c> bf16 under every precision.
+    /// change (an 8-bit mantissa for the hidden state between layers). Unset (#1944): the FP8 / NVFP4 residual stores under Strict / Fast / Reduced
+    /// (wikitext-2 PPL within noise on Qwen3-8B-FP4 / -FP8), the f16 / bf16-weight store only under Fast / Reduced (under Strict dense BF16 models
+    /// keep the f32 stream: #1483 measured 10-19x the KL to Full), none under <c>MatrixPrecision.Full</c> or for batch-invariant loads;
+    /// <c>=0</c> f32 for every store under every precision, <c>=1</c> bf16 for every store under every precision.
     /// </summary>
     public static bool? ResidualBf16 { get; } = ReadBool("SHARPLIGHT_RESIDUAL_BF16");
 

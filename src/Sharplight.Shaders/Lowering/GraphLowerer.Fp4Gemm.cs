@@ -257,7 +257,7 @@ internal sealed partial class GraphLowerer
         var store = new Dictionary<string, string> { ["F4_RES"] = "1" };
         // #1483 / #1944: the bf16 residual stream — the residual read and the sum stored as bf16 planes from their rows on.
         long readRows = ResidualBf16ReadRows(add, p.Node, res);
-        new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, residualMin)).AddMacros(store);
+        new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, residualMin, quantizedWeights: true)).AddMacros(store);
         Emit($"{label} fp4 +residual", [p.Node, add], NativeFp4Variants(p.W.Type, p.N, p.K, yStride, null, residualMin, rowsMax, p.RowCount, [p.N], store),
             [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W, res], [y]);

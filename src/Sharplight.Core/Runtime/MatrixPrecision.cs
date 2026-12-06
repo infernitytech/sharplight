@@ -20,6 +20,8 @@ public enum MatrixPrecision
     /// step: those weights already round what its inputs carry (docs/benchmarks.md section 356).
     /// On CUDA the FP8 products whose only readers are an attention layer's q / k / v loads or a causal conv1d store their outputs as bf16 at
     /// prefill sizes (their E4M3 inputs already round more; as vLLM's FP8 GEMMs; docs/benchmarks/1914.md); <see cref="Full"/> keeps them f32.
+    /// On CUDA the residual Add in an FP8 / NVFP4 GEMM's store keeps the hidden state as bf16 at prompt sizes (PPL within noise on Qwen3-8B-FP4 /
+    /// -FP8, docs/benchmarks/1944.md); on f16 / bf16 weights it stays f32 here (bf16 only under <see cref="Fast"/> / <see cref="Reduced"/>).
     /// </summary>
     /// <remarks>
     /// Dense BF16 models stay at float32 accuracy with this rounding (KL ~5e-6 against transformers float32), mixture-of-experts models do

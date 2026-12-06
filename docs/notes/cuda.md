@@ -498,8 +498,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
   In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
   cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.
-- bf16 residual stream (#1483, docs/benchmarks/1483.md, `GraphLowerer.ResidualBf16.cs`; default since #1944 except under `MatrixPrecision.Full`
-  and batch-invariant loads, `SHARPLIGHT_RESIDUAL_BF16=0` / `=1` forces it): the residual
+- bf16 residual stream (#1483, docs/benchmarks/1483.md, `GraphLowerer.ResidualBf16.cs`; default since #1944 per store: FP8 / NVFP4 stores
+  under Strict / Fast / Reduced, the f16 / bf16-weight store only under Fast / Reduced (Strict keeps dense BF16 models f32), never under
+  `MatrixPrecision.Full` or batch-invariant loads (`ResidualBf16Stream(quantizedWeights)`), `SHARPLIGHT_RESIDUAL_BF16=0` / `=1` forces it): the residual
   stores of #1149 read / write the residual as a bf16 plane (`RES16_IN` / `RES16_OUT` row thresholds in `gemm_f16_native.cu`, `gemm_fp8_native.cu`,
   `gemm_fp8_tma.cu` and, since #1944, the FP4 GEMM's `F4_RES` from its 768 rows; element e = 16-bit word e) from their prompt rows on; the plane's readers (its own norm's stored form, the next residual
   group's store or norm) are a `Bf16Plane.Readers` set that must be empty after lowering. Never let a store read and write overlapping residual planes of different widths (other
