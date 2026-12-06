@@ -62,7 +62,7 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Value, Value> _root = [];
 
     /// <summary>Root → index of the last unit using it.</summary>
-    private readonly Dictionary<Value, int> _lastUse = [];
+    private readonly LastUseMap _lastUse = new();
 
     /// <summary>Root → indices of the units producing or reading it (ascending; for <see cref="ActivationAllocator.Settled"/>).</summary>
     private readonly Dictionary<Value, List<int>> _accessors = [];
@@ -280,12 +280,9 @@ internal sealed partial class GraphLowerer
                 NoteMatMulLowered(lowered);
             }
 
-            foreach (var (root, lastUse) in _lastUse)
+            foreach (var root in _lastUse.EndingAt(index))
             {
-                if (lastUse == index)
-                {
-                    deferred.Add((root, unit.Level));
-                }
+                deferred.Add((root, unit.Level));
             }
         }
 
@@ -853,7 +850,8 @@ internal sealed partial class GraphLowerer
 
     private Dictionary<string, string> Macros(params (string, object)[] items)
     {
-        var d = new Dictionary<string, string>(StringComparer.Ordinal) { ["SG"] = _opt.SubgroupSize.ToString(CultureInfo.InvariantCulture) };
+        // Sized for the items: the callers' macro sets have dozens of entries, and growing them was a measurable part of lowering (#1952).
+        var d = new Dictionary<string, string>(items.Length + 2, StringComparer.Ordinal) { ["SG"] = _opt.SubgroupSize.ToString(CultureInfo.InvariantCulture) };
         if (Fp8BlockScaled)
         {
             // Power-of-two scales of every E4M3 activation row (e4m3.slang), which the block-scaled FP8 GEMM needs.
