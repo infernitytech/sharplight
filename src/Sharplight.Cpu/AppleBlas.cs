@@ -10,9 +10,10 @@ namespace Sharplight.Cpu;
 /// is called through <see cref="LibraryImportAttribute"/>, so NativeAOT builds take it too.
 /// <para>
 /// On by default where <c>hw.optional.arm.FEAT_SME</c> is 1 (measured there). <c>SHARPLIGHT_CPU_ACCELERATE=0</c> turns it off,
-/// <c>=1</c> turns it on for any macOS (M1-M3 run it on their AMX units; unmeasured). Results are not bit-identical to the NEON
-/// GEMM (another summation order); a row's result did not depend on the row count of the product on the M6
-/// (<c>AppleBlasTests.Rows_do_not_depend_on_the_row_count</c>).
+/// <c>=1</c> turns it on for any macOS (M1-M3 run it on their AMX units; unmeasured). Results were bit-identical to the NEON
+/// GEMM on the M6 (both sum each output as one in-order chain of fused multiply-adds over K;
+/// <c>AppleBlasTests.Gemm_is_bit_identical_to_the_neon_gemm</c>), and a row's result did not depend on the row count of the
+/// product (<c>AppleBlasTests.Rows_do_not_depend_on_the_row_count</c>).
 /// </para>
 /// </summary>
 internal static unsafe partial class AppleBlas
