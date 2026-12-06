@@ -1112,9 +1112,20 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        for (long r = minRows; r <= Math.Max(minRows, maxRows); r += 64)
+        // The estimate is the same for the rows of (64 j, 64 j + 64) but differs at 64 j + 64 (whole tiles instead of a part tile), so
+        // both ends of each 64-row range are probed (#1321: 65 and 129 alone missed the stream-K configuration 128 rows select).
+        Probe(minRows);
+        for (long r = minRows / 64 * 64 + 1; r <= maxRows; r += 64)
         {
-            Probe(r);
+            if (r > minRows)
+            {
+                Probe(r);
+            }
+
+            if (r + 63 >= minRows && r + 63 <= maxRows)
+            {
+                Probe(r + 63);
+            }
         }
 
         Probe(Math.Max(minRows, maxRows));
@@ -1166,7 +1177,8 @@ internal sealed partial class GraphLowerer
 
             long columns = dual ? s_nativeF16TileColumns[c] / 2 : s_nativeF16TileColumns[c];
             string? maps = null;
-            if (NativeF16TensorCopies)
+            // #1321: the codebook tile decode (H_CB) stages its weight tiles with the threads' own stores, not tensor copies.
+            if (NativeF16TensorCopies && !macros.ContainsKey("H_CB"))
             {
                 macros["H_TMA"] = "1";
                 maps = NativeF16TensorMaps(k, maxRows, s_nativeF16TileRows[c], columns, dual, weightRows ?? [n], bias);

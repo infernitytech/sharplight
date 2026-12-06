@@ -49346,11 +49346,13 @@
       ],
       "verification": {
         "reference": "gliner",
-        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 1.8e-7 and span logits within 1.8e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 1.8e-7 and span logits within 1.8e-6 of the largest on the CPU, 1.4e-4 / 9.9e-4 on CUDA and 1.3e-4 / 2.0e-3 on Vulkan (RTX 4090); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU) / 1e-2 (GPUs)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": [
           "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
           "GlinerTests.Entities_match_predict_entities",
@@ -49470,11 +49472,13 @@
       ],
       "verification": {
         "reference": "gliner",
-        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 7.8e-7 and span logits within 1.7e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 7.8e-7 and span logits within 1.7e-6 of the largest on the CPU, 2.0e-4 / 4.0e-4 on CUDA and 2.3e-4 / 4.4e-4 on Vulkan (RTX 4090); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU) / 1e-2 (GPUs)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": [
           "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
           "GlinerTests.Entities_match_predict_entities",
@@ -49594,11 +49598,13 @@
       ],
       "verification": {
         "reference": "gliner",
-        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 2.4e-7 and span logits within 1.3e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 2.4e-7 and span logits within 1.3e-6 of the largest on the CPU, 2.3e-4 / 1.0e-3 on CUDA and 1.7e-4 / 6.1e-4 on Vulkan (RTX 4090); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU) / 1e-2 (GPUs)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": [
           "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
           "GlinerTests.Entities_match_predict_entities",
@@ -49719,11 +49725,13 @@
       ],
       "verification": {
         "reference": "gliner",
-        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 3.7e-7 and span logits within 4.9e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 3.7e-7 and span logits within 4.9e-6 of the largest on the CPU, 1.6e-4 / 1.5e-3 on CUDA and 2.1e-4 / 2.0e-3 on Vulkan (RTX 4090); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU) / 1e-2 (GPUs)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": [
           "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
           "GlinerTests.Entities_match_predict_entities",
