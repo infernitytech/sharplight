@@ -21,6 +21,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   final order — `GatherMultiGemmMembers` moves a group's later members behind its first (#1935: in graph order MusicGen stereo-medium's
   first cross-attention k / v group spanned layers 0 and 1, and layer 0 read them before the merged launch wrote them).
 
+- Lowering cost (#1952, benchmarks/1952.md): a `GraphLowerer` question about "every node reading this value" must not scan `_seg.Nodes`
+  per value — on graphs of thousands of nodes (ESMFold's 48-block trunk: 8,016) that made lowering quadratic (seconds per compile). Use
+  `ReadersOfRoot(root)` (`GraphLowerer.ReaderIndex.cs`: node inputs by root in segment order, rebuilt when `_root` changes — bump
+  `_rootVersion` where `_root` is written) and keep per-unit lookups indexed (`LastUseMap.EndingAt`). Some older scans over `_seg.Nodes`
+  remain where they are not hot (attention / conv / bf16-plane planners). `FoldingTrunkLoweringBench` (Embeddings.Tests, explicit) times
+  the trunk's lowering on a compile-only CUDA profile without a GPU.
+
 - Reachable row counts (#1742, benchmarks/1742.md): a matmul's batches only have the row counts `GraphLowerer.ReachableRows.cs` lists
   (`RowCountsIn` / `RowsReach` / `EnumerableRowCounts`): a fixed extent one, a lone symbol (1 up to its bound) the multiples of
   `RowsPerLead` (a ViT's 197 tokens per image). Variants are compiled when `Lib` / `Compile` is called, not when selected, so a new
