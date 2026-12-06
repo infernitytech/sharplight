@@ -36,8 +36,13 @@ internal static class HalfPrecisionMatrices
         };
     }
 
-    // F32 matrices, except the short-conv kernels of recurrent layers (decision models on hybrid trunks), which backends take in f32.
-    private static bool IsHalved(WeightInfo w) => w.Type == DataType.F32 && w.Shape.Rank >= 2 && !w.Name.EndsWith(".conv1d.weight", StringComparison.Ordinal);
+    // F32 matrices, except the short-conv kernels of recurrent layers (decision models on hybrid trunks) and the per-state decays of Mamba-1
+    // mixers (ssm.a / ssm_rev.a [inner, N]: Caduceus, Jamba, Falcon-Mamba), which backends take in f32.
+    private static bool IsHalved(WeightInfo w) => w.Type == DataType.F32 && w.Shape.Rank >= 2 && !w.Name.EndsWith(".conv1d.weight", StringComparison.Ordinal)
+        && !IsScanDecay(w.Name);
+
+    private static bool IsScanDecay(string name) => name.EndsWith(".a", StringComparison.Ordinal)
+        && name[..^2].Split('.')[^1] is var mixer && (mixer == "ssm" || mixer.StartsWith("ssm_", StringComparison.Ordinal));
 
     /// <summary>Lazily converted copy (read when the weight is uploaded).</summary>
     private static WeightInfo ToHalf(WeightInfo w) => WeightInfo.Derived(w.Name, DataType.F16, w.Shape, () =>

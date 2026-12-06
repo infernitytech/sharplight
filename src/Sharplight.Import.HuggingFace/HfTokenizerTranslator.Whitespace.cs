@@ -63,5 +63,11 @@ internal static partial class HfTokenizerTranslator
         md[CanonicalKeys.TokenizerTokenTypes] = types;
         md[CanonicalKeys.TokenizerMerges] = (string[])[.. characterMerges, .. merges];
         HfSpecialVocab.AddTo(md, dir, config, tok, tokenizerConfig, addedTokens);
+        if (model.TryGetProperty("unk_token", out var unk) && unk.ValueKind == JsonValueKind.String && vocab.TryGetValue(unk.GetString()!, out int unkId))
+        {
+            // tokenizers writes the unknown token for a character the vocabulary lacks (DNABERT-2's N), one per run with fuse_unk.
+            md[CanonicalKeys.TokenizerBpeUnknown] = model.IsTrue("fuse_unk") ? "fused_unk" : "unk";
+            md.TryAdd(CanonicalKeys.TokenizerUnkId, (uint)unkId);
+        }
     }
 }

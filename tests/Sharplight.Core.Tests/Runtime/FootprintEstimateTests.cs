@@ -7,7 +7,7 @@ using Xunit;
 namespace Sharplight.Core.Tests.Runtime;
 
 /// <summary>
-/// <see cref="PlacementPlanner.Estimate"/>: the activation bound of a decoder does not grow with the shared KV cache, whose few large
+/// <see cref="PlacementPlanner.Estimate(ComputeGraph, CompileOptions, int, long, long)"/>: the activation bound of a decoder does not grow with the shared KV cache, whose few large
 /// buffers need no scratch of their own (a share of a 92 GB default pool made the host shrink the pool too far, benchmarks.md §105);
 /// the arena part is the peak of the values alive at once, views keeping their sources alive (#1153).
 /// </summary>

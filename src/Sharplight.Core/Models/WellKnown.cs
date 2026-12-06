@@ -189,6 +189,14 @@ public static class WellKnown
     public const string PredictMaskedGraph = "predict_masked";
     /// <summary>Name of the output of <see cref="PredictMaskedGraph"/>.</summary>
     public const string TokenFeaturesOutput = "token_features";
+    /// <summary>
+    /// Packed-sequence graph of a biological sequence model with a contact-prediction head (ESM's <c>contact_head</c>) with the inputs of
+    /// <see cref="EmbedGraph"/>: output <see cref="AttentionQueriesKeysOutput"/> [T, channels · 2·D], every attention layer's rotated queries
+    /// (multiplied by the attention scale) and keys, from which the client computes the attention maps and the contact map on the host.
+    /// </summary>
+    public const string PredictContactsGraph = "predict_contacts";
+    /// <summary>Name of the output of <see cref="PredictContactsGraph"/>: per row and channel (layer-major, then head) D query values, then D key values.</summary>
+    public const string AttentionQueriesKeysOutput = "attention_qk";
     /// <summary>Name of the output of <see cref="SparseEmbedGraph"/>.</summary>
     public const string SparseEmbeddingsOutput = "sparse_embeddings";
     /// <summary>

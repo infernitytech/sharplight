@@ -37105,7 +37105,7 @@ Accuracy is unchanged:
 Measured with a throw-away test that loads the model on the CPU and times `CompileComponent(VisionEncoder, SemanticSegmentGraph).Run` (the
 "before" arm swaps main's `DinatBackbone.cs` into the same build).
 
-GPU runs: Metal (Apple M6) in [benchmarks/1281.md](benchmarks/1281.md) — 2,655 → 312 → 290 ms per semantic graph run (gathers → per-query → #1152 tiled); CUDA in [benchmarks/1152.md](benchmarks/1152.md).
+GPU runs: Metal (Apple M6) in [benchmarks/1281.md](benchmarks/1281.md) — 2,655 → 312 → 290 ms per semantic graph run (gathers → per-query → #1152 tiled); CUDA in [benchmarks/1152.md](benchmarks/1152.md) (RTX 5090) and [benchmarks/1282.md](benchmarks/1282.md) (RTX 4090, CUDA 404 → 70.6 → 41.0 ms, Vulkan 436 → 66.7 → 42.4 ms).
 
 ## 364. Context matrix, round 1 (#1251): Qwen3.8-27B at 4 and 8 bits from 512 to 32K tokens, Sharplight CUDA against llama.cpp CUDA (same GGUF) and vLLM (same NVFP4 checkpoint), one fixed protocol for every engine. Sharplight leads every cell on the standard quants (prefill 1.19-3.2x llama.cpp, decode 1.03-1.07x; NVFP4 prefill 1.04-1.06x and decode 1.01-1.05x vLLM from 4K up), with PPL equal to llama.cpp's. unsloth's UD-Q4_K_M decodes at 4.5 tok/s, slow IQ4_XS kernels (#1277) (RTX 5090, CUDA) (2026-12-03)
 

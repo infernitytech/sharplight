@@ -960,17 +960,46 @@ internal sealed partial class GraphLowerer
             return;
         }
 
-        KernelVariant[] Variants(bool sk) => Unless(NativeF16Variants(n, k, first.MaxRows, null, rowsOf, first.MinRows, bias, first.RangeScales, Allowed, multi, sk, widths,
-            y16Min: y16), serves);
-        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        // #1321: codebook products' decoded panels: up to the tile decode's rows the GEMM decodes every member's codes in its weight tile
+        // loads (as their own launches do), above it reads the panels.
+        var tiles = parts.Select(pt => CodebookTileOf(pt.Weight)).ToList();
+        var cb = tiles[0];
+        if (tiles.Any(t => (t is null) != (cb is null) || (t is not null && (!t.Macros.SequenceEqual(cb!.Macros) || t.MaxRows != cb.MaxRows))))
+        {
+            return;
+        }
+
+        KernelVariant[] Variants(bool sk, IReadOnlyDictionary<string, string> macros, Func<long, bool>? servedRows)
+            => Unless(NativeF16Variants(n, k, first.MaxRows, null, rowsOf, first.MinRows, bias, first.RangeScales, Allowed, macros, sk, widths,
+                y16Min: y16, servedRows: servedRows), serves);
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         KernelArg[] firstBias = bias ? [Pointer(first.Bias!)] : [];
         KernelArg[] biases = bias ? [.. parts.Skip(1).Select(pt => Pointer(pt.Bias!))] : [];
+        TensorRef[] biasReads = bias ? [.. parts.Select(pt => pt.Bias!)] : [];
+        string label = $"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} native{(bias ? " fused[Add]" : "")}";
         var outer = _launchCondition;
         _launchCondition = null;
-        EmitNativeF16($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} native{(bias ? " fused[Add]" : "")}", group.Members, Variants,
+        Func<long, bool>? panelRows = null;
+        if (cb is not null)
+        {
+            var cbMacros = new Dictionary<string, string>(multi);
+            foreach (var (key, value) in cb.Macros)
+            {
+                cbMacros[key] = value;
+            }
+
+            long most = cb.MaxRows;
+            EmitNativeF16Rows(label + " tile-decode", group.Members, sk => Variants(sk, cbMacros, r => r <= most),
+                [Pointer(first.Activations), Pointer(cb.Codes), Pointer(first.Output), .. firstBias, .. tiles.Skip(1).Select(t => Pointer(t!.Codes)), .. outputs,
+                    .. biases, .. tiles.SelectMany(t => new[] { Pointer(t!.Books), Pointer(t.Scales) }), first.Tokens],
+                [first.Activations, .. tiles.SelectMany(t => new[] { t!.Codes, t.Books, t.Scales }), .. biasReads], [.. parts.Select(pt => pt.Output)]);
+            panelRows = r => r > most;
+        }
+
+        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        EmitNativeF16Rows(label, group.Members, sk => Variants(sk, multi, panelRows),
             [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), .. firstBias, .. weights, .. outputs, .. biases, first.Tokens],
-            [first.Activations, .. parts.Select(pt => pt.Weight), .. bias ? parts.Select(pt => pt.Bias!) : []], [.. parts.Select(pt => pt.Output)]);
+            [first.Activations, .. parts.Select(pt => pt.Weight), .. biasReads], [.. parts.Select(pt => pt.Output)]);
         _launchCondition = outer;
         group.TallServes = serves;
     }

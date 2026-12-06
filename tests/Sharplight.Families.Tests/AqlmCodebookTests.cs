@@ -153,7 +153,9 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
     /// The fused forms of the decoded panels (#635) on TinyLlama's first layer: a row norm read by the q / k / v projections and by the
     /// gate / up pair of the SwiGLU FFN. From 9 rows the codebook products run on the panels as the dense weights run (the norm's f16
     /// copy, q / k / v as one multi-output GEMM, gate / up as one dual GEMM with SiLU · mul in its store); the panels hold the dense
-    /// weights' f16 values, so every output equals the dense graph's up to the choice of GEMM. On CUDA, the fused launches ran.
+    /// weights' f16 values, so every output equals the dense graph's up to the choice of GEMM. On CUDA, the fused launches ran, and at
+    /// 65-128 rows the GEMMs decoded the codes in their weight tile loads instead of reading the panels (#1321), with the panels' values:
+    /// every output equals the dense graph's bit for bit there (the same GEMM launches on the same f16 values).
     /// </summary>
     [Fact]
     public void FusedPanelFormsMatchTheDensePath()
@@ -179,7 +181,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
 
             try
             {
-                foreach (int rows in new[] { 9, 40, 130, 260 })
+                foreach (int rows in new[] { 9, 40, 100, 130, 260 })
                 {
                     var values = Activations(weights[0], rows);
                     var codebook = Block(weights, values, gpu, codebook: true, out var launches);
@@ -190,9 +192,22 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
                         int equal = codebook[i].Zip(dense[i], (a, b) => a == b).Count(e => e);
                         output.WriteLine($"T={rows} output {i}: {error:E2} from the dense graph, {equal} of {codebook[i].Length} values equal");
                         Assert.True(error < 1e-5, $"T={rows} output {i}: {error:E2} from the dense graph");
+                        if (Provider() is CudaProvider && rows == 100)
+                        {
+                            Assert.Equal(codebook[i].Length, equal);
+                        }
                     }
 
                     output.WriteLine($"T={rows}: {string.Join(" | ", launches.Where(l => l.Contains("multi", StringComparison.Ordinal) || l.Contains("matmul2", StringComparison.Ordinal)))}");
+                    if (Provider() is CudaProvider && rows == 100)
+                    {
+                        // #1321: q / k / v, gate / up decode in the GEMMs' tile loads; no panel is decoded.
+                        Assert.Contains(launches, l => l.StartsWith("matmul2", StringComparison.Ordinal) && l.Contains("tile-decode", StringComparison.Ordinal));
+                        Assert.Contains(launches, l => l.StartsWith("matmul [", StringComparison.Ordinal) && l.Contains('+', StringComparison.Ordinal)
+                            && l.Contains("tile-decode", StringComparison.Ordinal));
+                        Assert.DoesNotContain(launches, l => l.StartsWith("codebook-decode", StringComparison.Ordinal));
+                    }
+
                     if (Provider() is CudaProvider && rows >= 130)
                     {
                         Assert.Contains(launches, l => l.StartsWith("matmul2", StringComparison.Ordinal) && l.Contains("codebook panel", StringComparison.Ordinal));

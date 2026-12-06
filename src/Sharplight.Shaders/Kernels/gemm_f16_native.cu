@@ -21,7 +21,10 @@
 //
 // H_BIAS (single matrix): the store adds bias[n] (a projection's bias row). H_RES (single matrix, #1149): the store adds res[t, n]
 // (rows of Y_STRIDE, the residual stream a following row norm reads): y = res + product, one round-to-nearest f32 add (no
-// contraction), the Add the row norm's group computed before; y may be res (in place). H_XRS: x is a row-ranged f16 copy whose scale words
+// contraction), the Add the row norm's group computed before; y may be res (in place). RES16_IN / RES16_OUT (with H_RES, #1483: a bf16
+// residual stream): at steps of that many rows or more (1: every step, no runtime test; 0: never) res is read / y is written as bf16 words
+// (element (t, n) as 16-bit word t Y_STRIDE + n of the buffer, rounded to nearest even after the add), the planes the row norm and the
+// next residual store read so (RowNormKernelSource.Bf16Inputs). y and res never overlap with different widths. H_XRS: x is a row-ranged f16 copy whose scale words
 // start at byte H_XRS of x (common.slang, f16_range_scale); the store multiplies each row's products by the inverse of its scale
 // (before the bias; exact: a power of two), as the unscale launch (and the Add) would.
 //
@@ -80,8 +83,16 @@
 // mw_1, mw_2) over each weight matrix with boxes of H_BOUT rows (DUAL: the B tile holds H_BN / 2 rows of w, then those of w2); rows
 // past a matrix's end are filled with zeros, and their outputs are never stored.
 //
+// H_CB (prompt tiles without H_TMA, #1321): the weights are additive codebook (AQLM 1x16) products decoded while the weight tile is
+// staged: w (w2, w_1, w_2) point to each matrix's 2-byte codes ([rows, K / 8], one per 8 weights), cb_books (cb_books2, ...) to its
+// codebook ([CB_S, 8] f16, or bf16 with CB_BF16) and cb_scales to its per-row scales (CB_SCALE 0 f32, 1 f16, 2 bf16). Each thread
+// owns one weight row of the tile (H_BN == H_THREADS): during K step kb it loads the codes of step kb + H_STAGES and the codebook
+// rows of step kb + H_STAGES - 1 (whose codes arrived a step ago), and after the step's products it writes the decoded f16 values
+// into that step's stage. The values are codebook.slang's codebook_decode's (0 + entry, times the scale rounded to the codebook type,
+// bf16 products rounded to bf16, then to f16 to nearest even), so the products are those of the GEMM on the decoded panel bit for bit.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_RES, H_EPI1, H_EPI_ARGS, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// MULTI_O2, H_BIAS, H_RES, H_EPI1, H_EPI_ARGS, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2), H_CB (CB_S, CB_BF16, CB_SCALE). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -94,6 +105,15 @@
 #endif
 #ifndef H_RES
 #define H_RES 0
+#endif
+#ifndef RES16_IN
+#define RES16_IN 0
+#endif
+#ifndef RES16_OUT
+#define RES16_OUT 0
+#endif
+#if (RES16_IN || RES16_OUT) && !H_RES
+#error "gemm_f16_native: RES16_IN / RES16_OUT without H_RES"
 #endif
 #ifndef H_EPI_ARGS
 #define H_EPI_ARGS 0
@@ -143,6 +163,12 @@
 #endif
 #if H_SK && H_CFG == 2
 #error "gemm_f16_native: H_SK with the decode form"
+#endif
+#ifndef H_CB
+#define H_CB 0
+#endif
+#if H_CB && (H_TMA || H_CFG == 2)
+#error "gemm_f16_native: H_CB with tensor copies or the decode form"
 #endif
 #if H_BIAS && DUAL
 #error "the bias epilogue is for single matrices"
@@ -263,6 +289,22 @@ struct HParams
 #endif
 #endif
 #endif
+#if H_CB
+    const unsigned short* cb_books;
+    const unsigned char* cb_scales;
+#if DUAL
+    const unsigned short* cb_books2;
+    const unsigned char* cb_scales2;
+#endif
+#if MULTI
+    const unsigned short* cb_books_1;
+    const unsigned char* cb_scales_1;
+#if MULTI > 2
+    const unsigned short* cb_books_2;
+    const unsigned char* cb_scales_2;
+#endif
+#endif
+#endif
 #if H_SK
     float* part;
     h_u32* flags;
@@ -295,6 +337,11 @@ struct HMember
 #if H_Y16
     // The member's Y16_MIN (0: f32 store).
     h_u32 y16;
+#endif
+#if H_CB
+    // The member's codebook and scales (H_CB; w holds its codes).
+    const unsigned short* books;
+    const unsigned char* scales;
 #endif
 };
 
@@ -350,7 +397,14 @@ static __device__ __forceinline__ void h_st1(float* a, float v, bool live)
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((h_u32)live) : "memory");
 }
 
-#if H_Y16 || H_EPI_F16
+#if RES16_OUT
+static __device__ __forceinline__ void h_stw1(void* a, h_u32 w, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.b32 [%0], %1;\n}\n" :: "l"(a), "r"(w), "r"((h_u32)live) : "memory");
+}
+#endif
+
+#if H_Y16 || H_EPI_F16 || RES16_OUT
 static __device__ __forceinline__ void h_stw2(void* a, h_u32 w0, h_u32 w1, bool live)
 {
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
@@ -364,7 +418,7 @@ static __device__ __forceinline__ void h_sth(unsigned short* a, h_u32 v, bool li
 }
 #endif
 
-#if H_Y16
+#if H_Y16 || RES16_OUT
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
 static __device__ __forceinline__ h_u32 h_f2bf(float x)
 {
@@ -409,6 +463,78 @@ static __device__ __forceinline__ const unsigned char* h_wrow(const HParams& p, 
     return w + (h_u64)n * H_RS;
 }
 
+#if H_CB
+#if H_BN != H_THREADS
+#error "gemm_f16_native: H_CB needs one weight row per thread"
+#endif
+#ifndef CB_S
+#define CB_S 65536
+#endif
+#ifndef CB_BF16
+#define CB_BF16 0
+#endif
+#ifndef CB_SCALE
+#define CB_SCALE 0
+#endif
+
+// Codebook value h as f32 (codebook.slang's cb_book).
+static __device__ __forceinline__ float h_cb_book(h_u32 h)
+{
+#if CB_BF16
+    return __uint_as_float(h << 16);
+#else
+    float f;
+    asm("{ .reg .b16 t; cvt.u16.u32 t, %1; cvt.f32.f16 %0, t; }" : "=f"(f) : "r"(h));
+    return f;
+#endif
+}
+
+// v rounded to the codebook type, ties to even, by its bits (codebook.slang's cb_round).
+static __device__ __forceinline__ float h_cb_round(float v)
+{
+    const h_u32 bits = __float_as_uint(v);
+#if CB_BF16
+    return __uint_as_float((bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u);
+#else
+    return fabsf(v) < 6.103515625e-5f ? rintf(v * 16777216.0f) / 16777216.0f : __uint_as_float((bits + 0x0FFFu + ((bits >> 13) & 1u)) & 0xFFFFE000u);
+#endif
+}
+
+// f32 -> f16 bits, rounded to nearest even.
+static __device__ __forceinline__ h_u32 h_cb_half(float x)
+{
+    unsigned short r;
+    asm("{ .reg .b16 t; cvt.rn.f16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
+    return r;
+}
+
+// One decoded weight as codebook_decode stores it: (0 + entry) times the rounded scale (bf16 codebooks: rounded to bf16), as f16.
+static __device__ __forceinline__ h_u32 h_cb_value(h_u32 h, float scale)
+{
+    float sum = 0.0f;
+    sum += h_cb_book(h);
+#if CB_BF16
+    return h_cb_half(h_cb_round(__fmul_rn(sum, scale)));
+#else
+    return h_cb_half(__fmul_rn(sum, scale));
+#endif
+}
+
+// The rounded scale of weight row n (codebook.slang's cb_scale).
+static __device__ __forceinline__ float h_cb_scale(const unsigned char* scales, h_u32 n)
+{
+#if CB_SCALE == 0
+    const float s = ((const float*)scales)[n];
+#elif CB_SCALE == 1
+    float s;
+    asm("{ .reg .b16 t; ld.global.nc.b16 t, [%1]; cvt.f32.f16 %0, t; }" : "=f"(s) : "l"(scales + 2ull * n));
+#else
+    const float s = __uint_as_float((h_u32)((const unsigned short*)scales)[n] << 16);
+#endif
+    return h_cb_round(s);
+}
+#endif
+
 // The member of weight row n0 (a tile's first), and n0 made relative to it.
 static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 {
@@ -419,6 +545,10 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 #endif
 #if H_Y16
     m.y16 = Y16_MIN;
+#endif
+#if H_CB
+    m.books = p.cb_books;
+    m.scales = p.cb_scales;
 #endif
 #if MULTI
     m.rows = MULTI_O1;
@@ -433,6 +563,10 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 #endif
         m.rows = third ? N - MULTI_O2 : MULTI_O2 - MULTI_O1;
         n0 -= third ? MULTI_O2 : MULTI_O1;
+#if H_CB
+        m.books = third ? p.cb_books_2 : p.cb_books_1;
+        m.scales = third ? p.cb_scales_2 : p.cb_scales_1;
+#endif
 #if H_Y16
         m.y16 = third ? Y16_MIN_2 : Y16_MIN_1;
 #endif
@@ -444,6 +578,10 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 #endif
         m.rows = N - MULTI_O1;
         n0 -= MULTI_O1;
+#if H_CB
+        m.books = p.cb_books_1;
+        m.scales = p.cb_scales_1;
+#endif
 #if H_Y16
         m.y16 = Y16_MIN_1;
 #endif
@@ -709,11 +847,58 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     h_cp16(base + h_swz(r, c), p.x + (h_u64)min(t0 + r, p.T - 1) * H_RS + k0 + c * 16);
                 }
             }
+#if !H_CB
 #pragma unroll
             for (h_u32 i = 0; i < H_BN * 8 / H_THREADS; i++)
             {
                 h_u32 idx = tid + i * H_THREADS, r = idx >> 3, c = idx & 7;
                 h_cp16(base + H_BM * 128 + h_swz(r, c), h_wrow(p, m, n0, r) + k0 + c * 16);
+            }
+#endif
+        };
+#endif
+#if H_CB
+        // This thread's weight row of the tile (H_BN == H_THREADS): its codes (16 bytes per K step), codebook and rounded scale.
+#if DUAL
+        const unsigned short* cbBooks = ((tid >> 3) & 1) ? p.cb_books2 : p.cb_books;
+        const unsigned char* cbScales = ((tid >> 3) & 1) ? p.cb_scales2 : p.cb_scales;
+        const h_u32 cbRow = min(n0 + (tid >> 4) * 8 + (tid & 7), m.rows - 1);
+#else
+        const unsigned short* cbBooks = m.books;
+        const unsigned char* cbScales = m.scales;
+        const h_u32 cbRow = min(n0 + tid, m.rows - 1);
+#endif
+#if DUAL
+        const unsigned char* cbBase = ((tid >> 3) & 1) ? p.w2 : p.w;
+#else
+        const unsigned char* cbBase = m.w;
+#endif
+        const uint4* cbCodes = (const uint4*)(cbBase + (h_u64)cbRow * (K / 4));
+        const float cbScale = h_cb_scale(cbScales, cbRow);
+        // The codebook rows of K step kb's eight groups (code g of the step's 16 bytes).
+        auto cbFetch = [&](const uint4& codes, uint4* e) {
+            const h_u32 words[4] = { codes.x, codes.y, codes.z, codes.w };
+#pragma unroll
+            for (int g = 0; g < 8; g++)
+            {
+                const h_u32 code = (words[g >> 1] >> ((g & 1) * 16)) & (h_u32)(CB_S - 1);
+                e[g] = __ldg((const uint4*)(cbBooks + (h_u64)code * 8));
+            }
+        };
+        // The decoded values of e into the B tile of stage s.
+        auto cbStore = [&](h_u32 s, const uint4* e) {
+            const h_u32 base = (h_u32)__cvta_generic_to_shared(smem + s * H_STAGE_BYTES) + H_BM * 128;
+#pragma unroll
+            for (int g = 0; g < 8; g++)
+            {
+                const h_u32 v[4] = { e[g].x, e[g].y, e[g].z, e[g].w };
+                h_u32 o[4];
+#pragma unroll
+                for (int q = 0; q < 4; q++)
+                {
+                    o[q] = h_cb_value(v[q] & 0xFFFFu, cbScale) | (h_cb_value(v[q] >> 16, cbScale) << 16);
+                }
+                asm volatile("st.shared.v4.b32 [%0], {%1, %2, %3, %4};\n" :: "r"(base + h_swz(tid, g)), "r"(o[0]), "r"(o[1]), "r"(o[2]), "r"(o[3]) : "memory");
             }
         };
 #endif
@@ -817,9 +1002,22 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                 if (s < (int)(H_KB1 - H_KB0))
                 {
                     load(s, H_KB0 + s, partial);
+#if H_CB
+                    uint4 e[8];
+                    cbFetch(__ldg(cbCodes + H_KB0 + s), e);
+                    cbStore(s, e);
+#endif
                 }
                 asm volatile("cp.async.commit_group;\n" ::);
             }
+#if H_CB
+            // The codes of the first K step the loop decodes.
+            uint4 cbNext = make_uint4(0, 0, 0, 0);
+            if (H_KB0 + H_STAGES - 1 < H_KB1)
+            {
+                cbNext = __ldg(cbCodes + H_KB0 + H_STAGES - 1);
+            }
+#endif
 #endif
 
             for (h_u32 kb = H_KB0; kb < H_KB1; kb++)
@@ -846,10 +1044,29 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     load((next - H_KB0) % H_STAGES, next, partial);
                 }
                 asm volatile("cp.async.commit_group;\n" ::);
+#if H_CB
+                // K step next's codebook rows load under this step's products; its codes were loaded a step ago.
+                const bool cbDecode = next < H_KB1;
+                uint4 cbRows[8];
+                if (cbDecode)
+                {
+                    cbFetch(cbNext, cbRows);
+                    if (next + 1 < H_KB1)
+                    {
+                        cbNext = __ldg(cbCodes + next + 1);
+                    }
+                }
+#endif
                 if constexpr (Partial)
                 {
                     if (fragments == 0)
                     {
+#if H_CB
+                        if (cbDecode)
+                        {
+                            cbStore((next - H_KB0) % H_STAGES, cbRows);
+                        }
+#endif
                         continue;
                     }
                 }
@@ -909,6 +1126,12 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                         }
                     }
                 }
+#if H_CB
+                if (cbDecode)
+                {
+                    cbStore((next - H_KB0) % H_STAGES, cbRows);
+                }
+#endif
 #if H_KCHUNK
                 if ((kb + 1) % H_KCHUNK == 0)
                 {
@@ -1016,6 +1239,13 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #endif
 
         const h_u32 g = lane >> 2, c4 = lane & 3;
+#if RES16_IN
+        // Block-uniform (1: every step, no test).
+        const bool res16 = RES16_IN == 1 || p.T >= RES16_IN;
+#endif
+#if RES16_OUT
+        const bool out16 = RES16_OUT == 1 || p.T >= RES16_OUT;
+#endif
 #if H_Y16
         // Block-uniform: the member's threshold (1: every step, no test).
         const bool y16 = m.y16 == 1u || (m.y16 != 0u && p.T >= m.y16);
@@ -1030,11 +1260,24 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                const float* rr = p.res + (h_u64)min(t0 + wm * H_TM + i * 16 + g + h * 8, p.T - 1) * Y_STRIDE;
+                const h_u64 rrow = (h_u64)min(t0 + wm * H_TM + i * 16 + g + h * 8, p.T - 1) * Y_STRIDE;
+                const float* rr = p.res + rrow;
+#if RES16_IN
+                const unsigned short* rr16 = (const unsigned short*)p.res + rrow;
+#endif
 #pragma unroll
                 for (int j = 0; j < H_FN; j++)
                 {
                     const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 2;
+#if RES16_IN
+                    if (res16)
+                    {
+                        // Two bf16 words (4-byte aligned: n and Y_STRIDE are even).
+                        const h_u32 w = n + 1 < m.rows ? *(const h_u32*)(rr16 + n) : (h_u32)rr16[min(n, m.rows - 1)];
+                        rv[h][j] = make_float2(__uint_as_float(w << 16), __uint_as_float(w & 0xffff0000u));
+                        continue;
+                    }
+#endif
                     rv[h][j] = n + 1 < m.rows ? *(const float2*)(rr + n) : make_float2(rr[min(n, m.rows - 1)], 0.0f);
                 }
             }
@@ -1184,6 +1427,16 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     v0 = H_EPI1(v0, t, n);
                     v1 = H_EPI1(v1, t, n + 1);
 #endif
+#endif
+#if RES16_OUT
+                    if (out16)
+                    {
+                        // The sum as bf16 words (the row's element t Y_STRIDE + n as 16-bit word t Y_STRIDE + n).
+                        unsigned short* yr16 = (unsigned short*)m.y + (h_u64)t * Y_STRIDE;
+                        h_stw1(yr16 + n, h_f2bf(v0) | (h_f2bf(v1) << 16), live && n + 1 < m.rows);
+                        h_sth(yr16 + n, h_f2bf(v0), live && n + 1 == m.rows);
+                        continue;
+                    }
 #endif
                     h_st2(yr + n, v0, v1, live && n + 1 < m.rows);
                     h_st1(yr + n, v0, live && n + 1 == m.rows);

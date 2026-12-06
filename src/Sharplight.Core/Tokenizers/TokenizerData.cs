@@ -38,6 +38,9 @@ public sealed record TokenizerData
     /// <summary>Byte-level BPE: prepend a space to every text fragment that does not start with one (<see cref="CanonicalKeys.TokenizerByteLevelPrefixSpace"/>).</summary>
     public bool? ByteLevelPrefixSpace { get; init; }
 
+    /// <summary>BPE: what a character without a vocabulary entry becomes (<see cref="CanonicalKeys.TokenizerBpeUnknown"/>: null = dropped, "unk", "fused_unk").</summary>
+    public string? BpeUnknown { get; init; }
+
     /// <summary>SentencePiece-style: where the space prefix goes (<see cref="CanonicalKeys.TokenizerSpacePrefixScheme"/>); null = llama.cpp's placement.</summary>
     public string? SpacePrefixScheme { get; init; }
 
@@ -46,6 +49,15 @@ public sealed record TokenizerData
 
     /// <summary>WordPiece: lowercase the text (default true).</summary>
     public bool? Lowercase { get; init; }
+
+    /// <summary>Greedy match: upper-case the text before matching (<see cref="CanonicalKeys.TokenizerUppercase"/>; default false).</summary>
+    public bool? Uppercase { get; init; }
+
+    /// <summary>
+    /// Greedy match: one unknown token per unmatched character instead of one per unmatched run (<see cref="CanonicalKeys.TokenizerUnknownPerCharacter"/>;
+    /// default false).
+    /// </summary>
+    public bool? UnknownPerCharacter { get; init; }
 
     /// <summary>Unigram: characters removed from the text before tokenizing (SigLIP's canonicalization drops ASCII punctuation), or <see langword="null"/> for none.</summary>
     public string? StripChars { get; init; }
@@ -166,9 +178,12 @@ public sealed record TokenizerData
             Scores = TokenizerMetadataReader.GetFloatArray(md, CanonicalKeys.TokenizerScores),
             AddSpacePrefix = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerAddSpacePrefix),
             ByteLevelPrefixSpace = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerByteLevelPrefixSpace),
+            BpeUnknown = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerBpeUnknown),
             SpacePrefixScheme = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerSpacePrefixScheme),
             SplitAtSpaceMarker = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerSplitAtSpaceMarker),
             Lowercase = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerLowercase),
+            Uppercase = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerUppercase),
+            UnknownPerCharacter = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerUnknownPerCharacter),
             StripChars = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerStripChars),
             StripWhitespace = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerStripWhitespace),
             UnicodeNormalization = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerUnicodeNormalization),

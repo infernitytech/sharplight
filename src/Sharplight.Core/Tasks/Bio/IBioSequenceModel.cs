@@ -3,13 +3,16 @@ using Sharplight.Tasks;
 namespace Sharplight.Bio;
 
 /// <summary>
-/// Biological sequence language models (kind <see cref="Models.ModelKinds.BioSequence"/>): masked language models over protein (ESM-2) or nucleotide
-/// sequences, run as bidirectional encoders (the model's <see cref="Models.WellKnown.PredictMaskedGraph"/>). Three uses: sequence embeddings (the
+/// Biological sequence language models (kind <see cref="Models.ModelKinds.BioSequence"/>): masked language models over protein (ESM-2, ESM-1b,
+/// ESM-1v) or nucleotide sequences (Caduceus), run as bidirectional encoders (the model's <see cref="Models.WellKnown.PredictMaskedGraph"/>). Four uses: sequence embeddings (the
 /// final hidden states, averaged over the residues — the special tokens left out — and optionally per residue), masked-LM predictions (the
 /// log-probabilities of every vocabulary entry at every position; write the mask token, e.g. <c>&lt;mask&gt;</c>, where a residue is unknown) and
-/// zero-shot variant effect scores (log-likelihood ratios of mutant against wild-type residues, <see cref="BioVariantScoring"/>). Sequences are
+/// zero-shot variant effect scores (log-likelihood ratios of mutant against wild-type residues, <see cref="BioVariantScoring"/>; ESM-1v's five
+/// checkpoints are an ensemble: score with each and average the scores) and, with a contact head, residue contact maps. Sequences are
 /// tokenized the way the checkpoint's tokenizer does it (ESM: one token per residue letter, whitespace ignored, the classifier token in front and the
-/// end token at the end). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>); requests are serialized.
+/// end token at the end; Caduceus: one token per base, upper-cased, [SEP] at the end; other DNA models: 6-mers (Nucleotide Transformer), BPE pieces
+/// (DNABERT-2) or overlapping k-mers (DNABERT, written from a plain sequence by the client) — their positions are tokens, not nucleotides, and they
+/// have no variant scores). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>); requests are serialized.
 /// </summary>
 /// <example>
 /// <code>
@@ -67,4 +70,22 @@ public interface IBioSequenceModel : ITaskClient
     /// <exception cref="ArgumentException">A variant's position is outside the sequence, its wild-type letter differs from the sequence, or a letter is not in the vocabulary.</exception>
     public Task<IReadOnlyList<BioVariantScore>> ScoreVariantsAsync(string sequence, IReadOnlyList<string> variants, BioVariantScoringOptions? options = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether the model predicts residue contacts (<see cref="PredictContactsAsync"/>): ESM checkpoints with their contact head
+    /// (<c>contact_head.regression</c>; ESM-2, ESM-1b).
+    /// </summary>
+    public bool PredictsContacts { get; }
+
+    /// <summary>
+    /// The residue-residue contact map of <paramref name="sequence"/> from the model's attention (ESM's contact head: every layer's and head's
+    /// attention map, symmetrized and APC-corrected, combined by a logistic regression). The first call compiles the contact graph, which holds
+    /// heads · L² attention probabilities per layer (L = the sequence's tokens), so sequences are limited to <see cref="MaxSequenceLength"/>.
+    /// </summary>
+    /// <param name="sequence">The sequence (one token per residue letter).</param>
+    /// <param name="cancellationToken">Cancels the request before it runs.</param>
+    /// <returns>The L × L map over the residues; dispose it to return its buffer.</returns>
+    /// <exception cref="NotSupportedException">The model has no contact head (<see cref="PredictsContacts"/> is false).</exception>
+    /// <exception cref="ArgumentException">The sequence is longer than <see cref="MaxSequenceLength"/>.</exception>
+    public Task<BioContactMap> PredictContactsAsync(string sequence, CancellationToken cancellationToken = default);
 }
