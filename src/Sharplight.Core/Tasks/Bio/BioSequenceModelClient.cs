@@ -23,6 +23,8 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     private readonly int _hidden;
     private readonly int _maskId;
     private readonly int _kmer;
+    private PackedBatchRunner? _contacts;   // compiled at the first contact prediction
+    private float[]? _contactWeights;
 
     /// <summary>Compiles the masked-LM graph of <paramref name="model"/> onto its devices.</summary>
     /// <exception cref="NotSupportedException">The model has no <see cref="WellKnown.PredictMaskedGraph"/> or no mask token.</exception>
@@ -60,6 +62,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         Alphabet = def.SourceMetadata.TryGetValue(CanonicalKeys.BioSequenceAlphabet, out var alphabet) && alphabet is string a ? a : "protein";
         _kmer = def.SourceMetadata.TryGetValue(CanonicalKeys.BioSequenceKmer, out var kmer) ? Convert.ToInt32(kmer, CultureInfo.InvariantCulture) : 0;
         MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
+        PredictsContacts = def.Graphs.ContainsKey(WellKnown.PredictContactsGraph);
         Metadata = new TaskClientMetadata(ModelKinds.BioSequence, def.Name, def.Architecture);
     }
 
@@ -74,6 +77,8 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     public int EmbeddingLength => _hidden;
 
     public int MaxSequenceLength { get; }
+
+    public bool PredictsContacts { get; }
 
     private int Width => _vocabulary.Length + _hidden;
 
@@ -116,6 +121,19 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         var parsed = variants.Select(v => (Text: v, Substitutions: Resolve(BioVariants.Parse(v), residues, v))).ToList();
         var method = options?.Method ?? BioVariantScoring.MaskedMarginal;
         return BackgroundCompute.RunAsync<IReadOnlyList<BioVariantScore>>(_gate, () => Score(encoded, parsed, method), cancellationToken);
+    }
+
+    public Task<BioContactMap> PredictContactsAsync(string sequence, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sequence);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!PredictsContacts)
+        {
+            throw new NotSupportedException($"Model '{_model.Definition.Name}' has no contact-prediction head ('{WellKnown.PredictContactsGraph}' graph).");
+        }
+
+        var encoded = Encode(sequence);
+        return BackgroundCompute.RunAsync(_gate, () => PredictContacts(encoded), cancellationToken);
     }
 
     // The tokens of a sequence with its special tokens, and the span of its residue tokens.
@@ -223,7 +241,28 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
                 LogSoftmax(rows.Span.Slice((e.First + r) * Width, v), buffer.Span.Slice(r * v, v));
             }
 
-            return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray());
+            return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray(), _kmer);
+        }
+        catch
+        {
+            buffer.Dispose();
+            throw;
+        }
+    }
+
+    private BioContactMap PredictContacts(Encoded e)
+    {
+        // The queries and keys of every attention layer, one row per token; the maps and the regression run on the host (BioContactHead).
+        _contacts ??= TextEmbedderClient.Compile(_model, WellKnown.PredictContactsGraph, WellKnown.AttentionQueriesKeysOutput, MaxSequenceLength);
+        var def = _model.Definition;
+        _contactWeights ??= WeightValues.ReadFloats(def.Weights[Architectures.ContactPredictionHead.RegressionWeight]);
+        float bias = def.Weights.TryGetValue(Architectures.ContactPredictionHead.RegressionBias, out var b) ? WeightValues.ReadFloats(b)[0] : 0f;
+        using var rows = _contacts.Run([new PackedSequence(e.Tokens)], _model.BufferPool);
+        var buffer = _model.BufferPool.Rent<float>(e.Count * e.Count);
+        try
+        {
+            BioContactHead.Compute(rows.Memory, e.Tokens.Length, _contactWeights, bias, e.First, e.Count, buffer.Memory);
+            return new BioContactMap(buffer, e.Tokens.AsSpan(e.First, e.Count).ToArray());
         }
         catch
         {
@@ -287,7 +326,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
             string? piece = _tokenizer.TokenString(e.Tokens[e.First + r]);
             if (piece is not { Length: 1 } || _tokenizer.IsSpecial(e.Tokens[e.First + r]))
             {
-                throw new ArgumentException($"Variant scoring needs one token per residue letter; token {r} of the sequence is '{piece}'.", "sequence");
+                throw new ArgumentException($"Variant scoring needs one token per residue letter; token {r} of the sequence is '{piece}' (models over k-mer or BPE tokens have no per-letter scores).", "sequence");
             }
 
             letters[r] = piece[0];
@@ -346,6 +385,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     public void Dispose()
     {
         _runner.Dispose();
+        _contacts?.Dispose();
         _gate.Dispose();
     }
 

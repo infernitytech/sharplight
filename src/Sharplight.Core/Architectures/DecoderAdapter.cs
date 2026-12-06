@@ -67,15 +67,17 @@ namespace Sharplight.Architectures;
 /// <see cref="WellKnown.EncodeEntityTypesGraph"/> (its label encoder built by <see cref="EncoderAdapter"/>). A bidirectional model that declares
 /// <c>diffusion.shift_logits</c> is a masked-diffusion language model (Dream: true, LLaDA: false) and also gets <see cref="WellKnown.DenoiseGraph"/>.
 /// A biological sequence model (<see cref="CanonicalKeys.BioSequenceAlphabet"/> set, with <c>mlm_head.*</c>; ESM-2) also gets
-/// <see cref="WellKnown.PredictMaskedGraph"/> (<see cref="MaskedLmHead"/>). <c>token_dropout.mask_id</c> / <c>token_dropout.ratio</c> apply ESM's token
-/// dropout to the packed graphs' token embeddings (<see cref="MaskedTokenDropout"/>).</item>
+/// <see cref="WellKnown.PredictMaskedGraph"/> (<see cref="MaskedLmHead"/>), and with <c>contact_head.regression.weight</c> (ESM's contact head)
+/// <see cref="WellKnown.PredictContactsGraph"/> (<see cref="ContactPredictionHead"/>). <c>token_dropout.mask_id</c> / <c>token_dropout.ratio</c> apply
+/// ESM's token dropout to the packed graphs' token embeddings (<see cref="MaskedTokenDropout"/>).</item>
 /// <item>Attention temperature (Llama 4, Mistral 3): <c>attention.temperature_scale</c> (β, 0 = off), <c>attention.temperature_length</c> (L),
 /// <c>attention.temperature_offset</c> (o, default 0) and optional <c>attention.temperature_layers</c> (int[layer_count], default all): queries of
 /// those layers are multiplied by log(floor((pos + o) / L) + 1)·β + 1, or with <c>attention.temperature_power</c> (Beam) by (1 + (pos + o) / L)^β. <c>attention.qk_norm_layers</c> (int[layer_count]) limits the
 /// unweighted q/k norm to the flagged layers. Chunked attention <c>attention.chunk_size</c> with <c>attention.chunk_layers</c> (Llama 4)
 /// limits each query to the keys of its own chunk. <c>rope.local_freq_factors</c> (bool): sliding layers use <c>rope.freq_factors</c> too (gpt-oss).</item>
 /// <item><c>embedding_scale</c> (token embeddings are multiplied by it, default 1; Gemma sqrt(hidden_size)),
-/// <c>embedding_norm</c> (bool: a weight-less RMS norm is applied to the (scaled) token embeddings), <c>embedding_norm.media</c> (bool: <c>embedding_norm.weight</c> normalizes media rows too, ModernVBERT),
+/// <c>embedding_norm</c> (bool: a weight-less RMS norm is applied to the (scaled) token embeddings), <c>embedding_norm.after_positions</c> (bool:
+/// <c>embedding_norm.weight</c> normalizes the token embeddings after the token dropout and the added position embeddings, ESM-1b), <c>embedding_norm.media</c> (bool: <c>embedding_norm.weight</c> normalizes media rows too, ModernVBERT),
 /// <c>logit_scale</c> (logits are multiplied by it, default 1, before the soft cap),
 /// <c>final_logit_softcap</c> (logits = cap·tanh(logits/cap), 0 = off).</item>
 /// <item>Per-layer variations (all optional int[] with <c>layer_count</c> entries, defaults from the scalar keys):

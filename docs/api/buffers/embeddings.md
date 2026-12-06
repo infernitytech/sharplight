@@ -26,6 +26,8 @@ Converted in #1515:
 <!-- inventory:begin -->
 | Member | Type | Class | Note |
 | --- | --- | --- | --- |
+| `BioContactMap.Probabilities` | `ReadOnlyMemory<float>` | borrowed | view of the map's pooled buffer (`BioContactMap` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
+| `BioContactMap.Row(int)` | `ReadOnlySpan<float>` | borrowed | view of `Probabilities`, valid until `Dispose` |
 | `BioSequenceEmbedding.Residues` | `ReadOnlyMemory<float>` | borrowed | view of the embedding's pooled buffer (`BioSequenceEmbedding` is the `IDisposable` owner, disposed with its `BioSequenceEmbeddingResult`); valid until `Dispose`, throws afterwards |
 | `BioSequenceEmbedding.Vector` | `ReadOnlyMemory<float>` | borrowed | view of the embedding's pooled buffer; valid until `Dispose`, throws afterwards |
 | `BioSequencePrediction.LogProbabilities` | `ReadOnlyMemory<float>` | borrowed | view of the prediction's pooled buffer (`BioSequencePrediction` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
