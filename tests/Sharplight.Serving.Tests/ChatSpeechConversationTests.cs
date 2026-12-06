@@ -161,7 +161,8 @@ public sealed class ChatSpeechConversationTests : IAsyncLifetime
             if (updates.Count == 0)
             {
                 Assert.False(gate.IsSet);
-                Assert.Equal(1, Volatile.Read(ref held));   // the text is not complete yet
+                // The text is not complete yet: the decoder stops after "hel" until the gate opens (the first chunk can arrive before it gets there).
+                Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref held) == 1, TimeSpan.FromSeconds(30)));
                 Assert.Equal(TimeSpan.FromSeconds(0.25), update.Time);
                 Assert.NotEmpty(update.Audio.Samples.ToArray());
                 Assert.All(update.Words, word => Assert.Equal(TimeSpan.FromSeconds(0.25), word.Time));
