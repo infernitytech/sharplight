@@ -7483,24 +7483,24 @@ gives the `audio-codec` model `qwen25_omni_token2wav` (`Qwen25OmniToken2WavAdapt
   three AMP blocks each (anti-aliased SnakeBeta: Kaiser-windowed sinc ×2 up / down with replicate padding, as `TorchActivation1d`), clamp ±1. Mels longer than
   3000 frames are vocoded in windows with 64 frames of context on each side (equal to the single pass within 1e-5).
 
-Checked (`Qwen25OmniToken2WavTests`, Sharplight.TextToSpeech.Tests, CPU on the Mac mini; CUDA rows on the RTX 5090, #1030, in brackets; Metal rows on the Mac mini's M6, #1867, in braces) against
+Checked (`Qwen25OmniToken2WavTests`, Sharplight.TextToSpeech.Tests, CPU on the Mac mini; CUDA rows on the RTX 5090, #1030, in brackets; Metal rows on the Mac mini's M6, #1867, in braces; Vulkan rows on an RTX 4090, #1868, in guillemets) against
 `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py ref` (transformers 5.25 `Qwen2_5OmniToken2WavModel`, f32, the reference's
 noise; it loads only the `token2wav.*` tensors), relative RMS:
 
 | check | tiny random (30 codes) | Qwen2.5-Omni-3B (100 codes, Chelsie) |
 |---|---|---|
 | time points, Kaiser filter | exact (1e-7) | — |
-| speaker conditions (ECAPA of the reference mel, both guidance rows) | 3.3e-7 [2.9e-7] {2.8e-7} | 1.1e-6 [4.7e-7] {5.0e-7} |
-| first DiT evaluation (t = 0), conditioned / unconditioned | 4.5e-7 / 2.8e-7 [4.7e-7 / 3.0e-7] {4.7e-7 / 3.0e-7} | 7.2e-7 / 8.2e-7 [8.0e-7 / 8.7e-7] {8.1e-7 / 9.4e-7} |
-| flow mel (9 RK4 steps) | 3.5e-7 [3.6e-7] {3.5e-7} | 4.7e-7 [8.0e-7] {5.3e-7} |
-| BigVGAN waveform from the reference mel | 4.9e-7 [4.5e-7] {4.5e-7} | 9.5e-5 [9.6e-5] {3.2e-5} |
+| speaker conditions (ECAPA of the reference mel, both guidance rows) | 3.3e-7 [2.9e-7] {2.8e-7} «2.6e-7» | 1.1e-6 [4.7e-7] {5.0e-7} «5.1e-7» |
+| first DiT evaluation (t = 0), conditioned / unconditioned | 4.5e-7 / 2.8e-7 [4.7e-7 / 3.0e-7] {4.7e-7 / 3.0e-7} «4.7e-7 / 3.6e-7» | 7.2e-7 / 8.2e-7 [8.0e-7 / 8.7e-7] {8.1e-7 / 9.4e-7} «8.1e-7 / 8.5e-7» |
+| flow mel (9 RK4 steps) | 3.5e-7 [3.6e-7] {3.5e-7} «4.6e-7» | 4.7e-7 [8.0e-7] {5.3e-7} «9.4e-7» |
+| BigVGAN waveform from the reference mel | 4.9e-7 [4.5e-7] {4.5e-7} «7.8e-7» | 9.5e-5 [9.6e-5] {3.2e-5} «9.3e-5» |
 | codes → audio end to end, `.slm` round trip | pass, identical | pass, identical |
-| decode time, cold (compiles included) / warm: CPU M6; [CUDA RTX 5090]; {Metal M6}; CPU EPYC 7543 | 0.43 s for 0.6 s of audio (#1867: 0.10-0.28 / 0.07-0.10 s); [1.95 / 0.02 s]; {0.8-5.5 / 0.03-0.05 s, 5.5 s with an empty pipeline cache}; 0.66 / 0.21 s | 37.4 s for 2.0 s of audio (#1867: 6.2-8.7 / 5.8 s, 27 s once under memory pressure); [4.9 / 0.28 s]; {7.3-21.3 / 2.9-3.1 s, 21.3 s with an empty pipeline cache}; 16-31 / 15-30 s (suite load) |
+| decode time, cold (compiles included) / warm: CPU M6; [CUDA RTX 5090]; {Metal M6}; CPU EPYC 7543; «Vulkan RTX 4090» (CUDA RTX 4090) | 0.43 s for 0.6 s of audio (#1867: 0.10-0.28 / 0.07-0.10 s); [1.95 / 0.02 s]; {0.8-5.5 / 0.03-0.05 s, 5.5 s with an empty pipeline cache}; 0.66 / 0.21 s; «0.20-0.26 / 0.04 s» (0.81 / 0.02 s) | 37.4 s for 2.0 s of audio (#1867: 6.2-8.7 / 5.8 s, 27 s once under memory pressure); [4.9 / 0.28 s]; {7.3-21.3 / 2.9-3.1 s, 21.3 s with an empty pipeline cache}; 16-31 / 15-30 s (suite load); «1.46-1.69 / 0.29-0.31 s» (1.61 / 0.31 s) |
 
 The tiny folder `~/models/hf/tiny-random-qwen2_5-omni-speech` (the #869 tiny thinker plus a random talker and token2wav, `make_..._reference.py make-tiny`) is artifact
 `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` (into `~/models/hf`), the 3B references `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`
 (into `~/models/hf/Qwen2.5-Omni-3B`). The talker is section 45.4 (#1028). Not done: the conversation (thinker → talker → token2wav as `ISpeechConversation`, chat audio
-output, streaming; #1029; catalog entry there), Vulkan rows (#1868; CUDA and Metal errors are float32-level, so they have the CPU bounds).
+output, streaming; #1029; catalog entry there). CUDA, Metal and Vulkan errors are float32-level, so every provider has the CPU bounds (#1868).
 
 ### 45.3 Kyutai delayed-streams TTS (2026-12-02, issue #930)
 
