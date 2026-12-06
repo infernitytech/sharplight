@@ -380,6 +380,11 @@ internal static class ModelInspector
             return ModelKinds.BioSequence;   // ESM-2 protein language models (EsmForMaskedLM); not ESMFold or fine-tuned classifiers
         }
 
+        if (modelType == "openvla")
+        {
+            return ModelKinds.RobotAction;   // OpenVLA (OpenVLAForActionPrediction: Prismatic vision towers + Llama 2 decoding action tokens)
+        }
+
         if (modelType is not null && s_speechRecognitionModelTypes.Contains(modelType))
         {
             return ModelKinds.SpeechRecognition;
