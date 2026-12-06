@@ -186,6 +186,7 @@ internal static class HfArchitectureMappings
         yield return new DreamHfMapping();
         yield return new LladaHfMapping();
         yield return new ModernBertHfMapping();
+        yield return new EsmHfMapping();
         yield return new HrmTextHfMapping();
         yield return new SenseNovaU1HfMapping();
         yield return new LimiteHfMapping();

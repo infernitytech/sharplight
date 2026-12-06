@@ -379,7 +379,7 @@ public sealed class DiscoverFiltersTests
         }
 
         Assert.True(ModelKindCatalog.For(ModelKinds.TextGeneration).Runnable);
-        Assert.False(ModelKindCatalog.For("bio").Runnable);
+        Assert.False(ModelKindCatalog.For("robotics").Runnable);
         Assert.True(ModelKindCatalog.For(ModelKinds.VideoGeneration).Runnable);
         // A kind nobody listed gets a readable generic entry.
         var unknown = ModelKindCatalog.For("point-cloud-segmentation");

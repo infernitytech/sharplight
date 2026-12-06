@@ -16,3 +16,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Third-party credits (#1243, `Models/ThirdPartyCredits.cs`, *Settings > Data and about*): a new NuGet package Studio ships (directly or through an engine
   project) needs an entry with its package id, or `StudioCreditsTests.EveryPackageStudioShips_IsCredited` fails; native libraries (third_party/, FFmpeg,
   Slang, NVIDIA redistributables) are listed by hand, keep them in step with the THIRD-PARTY-NOTICES.md files.
+
+- Protein / DNA page (#1827, `ViewModels/Bio`): `BioPageTests` / `BioPageViewTests` run over `Fakes/FakeBioSequenceModel` (ESM-2 vocabulary, checkable
+  outputs); `BioPageRealTests` loads `~/models/hf/esm2_t6_8M_UR50D` (facebook/esm2_t6_8M_UR50D, 30 MB: config.json, model.safetensors, vocab.txt,
+  tokenizer / special-token maps) on the CPU in about a second, skipped without it. The kind tests use `robotics` as the example of a kind Studio cannot
+  run (it was `bio` before the page).
