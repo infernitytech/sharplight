@@ -161,7 +161,6 @@ internal sealed partial class GraphLowerer
             outputs.Add(y);
         }
 
-
         var args = new List<TensorRef>();
         var argIndex = new Dictionary<Value, int>();
         var scalars = new EpilogueScalars();
