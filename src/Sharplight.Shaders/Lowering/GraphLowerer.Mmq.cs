@@ -17,12 +17,18 @@ internal sealed partial class GraphLowerer
     /// </summary>
     /// <remarks>
     /// Where the hand-written int8 MMA GEMM serves the format (<see cref="UseNativeMmq"/>, GeForce Ada) and <c>SHARPLIGHT_MMQ</c> is unset,
-    /// the format takes the int8 GEMMs at every size.
+    /// the format takes the int8 GEMMs at every size. On CUDA LM heads (<see cref="NativeQ8DecodeHeadColumns"/> columns, K of at least
+    /// <see cref="MmqHeadMinK"/>) take them too, whatever their K: their grid is never small (#1943, RTX 5090, Gemma 4 E4B's tied q8_0 head
+    /// [2560 → 262144] at 64 rows 607 µs on split-K gemm_cm2 → 483 on gemm_mmq, step 9.11 → 9.00 ms; benchmarks/1943.md).
     /// </remarks>
     private bool UseMmq(DataType type, long n, long k)
         => _opt.Has(DeviceFeatures.MatrixInt8) && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32
            && k % 32 == 0 && (MmqFormats.Contains(type) || NativeMmqByDefault(type, n, k)) && (type == ShaderTypes.Q8_0R || type == DataType.IQ4_NL || k % 256 == 0)
-           && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, n, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension));
+           && (!MmqLargeOnlyFormats.Contains(type) || NativeMmqByDefault(type, n, k) || (n >= MmqLargeDimension && k >= MmqLargeDimension)
+               || (_opt.Target == ShaderTarget.Ptx && n >= NativeQ8DecodeHeadColumns && k >= MmqHeadMinK));
+
+    /// <summary>Smallest K of an LM head that takes the int8 GEMM on CUDA although its format is large-only (<see cref="UseMmq"/>).</summary>
+    private const long MmqHeadMinK = 2048;
 
     /// <summary>
     /// True when matmul <paramref name="n"/> multiplies int8 codes (<see cref="Graph.Optimization.QuantizedProducts.IsInt8"/>: x is

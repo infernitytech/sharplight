@@ -19,7 +19,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Largest batch the hand-written K-quant decode GEMM serves for [<paramref name="n"/>, <paramref name="k"/>] weights of
     /// <paramref name="type"/>: <see cref="NativeKQuantMaxRows"/>, or the row below the int8 GEMMs' first (<see cref="MmqMinRowsFor"/>) where
-    /// those start earlier (Q4Z_G32 on Blackwell from 33 rows, <see cref="NativeQ4zG32MinRows"/>, #1652), so that the K-quant GEMM's single,
+    /// those start earlier (Q4Z_G32 and Q4Z_G128 on Blackwell from 33 rows, <see cref="NativeQ4zMinRows"/>, #1652, #1943), so that the K-quant GEMM's single,
     /// multi-output and dual forms leave those rows to the int8 GEMM's.
     /// </summary>
     private long NativeKQuantMaxRowsFor(DataType type, long n, long k)

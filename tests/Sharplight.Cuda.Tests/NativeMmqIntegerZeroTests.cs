@@ -20,12 +20,16 @@ public sealed class NativeMmqIntegerZeroTests
     [InlineData("q4z_g32", 300)]
     [InlineData("q4z_g32", 512)]
     [InlineData("q4z_g128", 200)]
+    [InlineData("q4z_g32", 48)]
+    [InlineData("q4z_g128", 48)]
     public void SignedCodesMatchTheMinimumTermForm(string format, int rows)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8), "The GPU has no int8 MMA GEMM (compute capability below 8.0).");
+        // Decode batches of 33-64 rows take the int8 GEMM only where it is not preferred (Blackwell: #1652, #1943); elsewhere from 65.
+        Assert.SkipWhen(rows <= 64 && info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred), "The int8 GEMM serves Q4Z from 65 rows on this GPU.");
         Assert.SkipUnless(Shaders.DiagnosticSwitches.NativeMmqZint, "SHARPLIGHT_NATIVE_MMQ_ZINT=0.");
         var type = DataType.Get(format);
         var launches = new List<string>();

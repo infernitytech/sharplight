@@ -1393,10 +1393,9 @@ public sealed class CudaCodeTests
     [InlineData("q6_k", 20, true)]
     [InlineData("q4z_g128", 9, false)]
     [InlineData("q4z_g128", 16, false)]
-    [InlineData("q4z_g128", 33, false)]
-    [InlineData("q4z_g128", 64, false)]
+    [InlineData("q4z_g128", 32, false)]
     [InlineData("q4z_g128", 16, true)]
-    [InlineData("q4z_g128", 64, true)]
+    [InlineData("q4z_g128", 32, true)]
     [InlineData("q4z_g32", 9, false)]
     [InlineData("q4z_g32", 20, false)]
     [InlineData("q4z_g32", 32, false)]
@@ -1414,7 +1413,8 @@ public sealed class CudaCodeTests
         // K-quant decode GEMM: K = 1280 (five superblocks; Q6_K rows of 1050 bytes, so its blocks start at any even byte) and 336
         // outputs (a partial weight tile), or q / k / v of 256 + 128 + 80 outputs on its multi-output form. Q4Z_G128 (GPTQ / AWQ int4, #1448):
         // rows of 680 bytes, so the 68-byte blocks start at any multiple of 4, with random integer zero points. Q4Z_G32 (AWQ / compressed-tensors
-        // int4, #1652): rows of 800 bytes, eight 20-byte blocks per K step; up to 32 rows (Blackwell's int8 MMA GEMM takes it from 33).
+        // int4, #1652): rows of 800 bytes, eight 20-byte blocks per K step. Both Q4Z formats up to 32 rows (Blackwell's int8 MMA GEMM takes
+        // them from 33, #1652 / #1943).
         var type = DataType.Get(format);
         int[] widths = multi ? [256, 128, 80] : [336];
         // The CPU's integer dots quantize the activations to 8 bits below 32 rows: the reference dequantizes into f32 products instead.
@@ -2023,7 +2023,7 @@ public sealed class CudaCodeTests
     [InlineData(6, "q5_k", false, 4096)]
     [InlineData(7, "q6_k", true, 4096)]
     [InlineData(16, "q4z_g128", false, 1000)]
-    [InlineData(48, "q4z_g128", false, 4096)]
+    [InlineData(32, "q4z_g128", false, 4096)]
     public void KQuantGatedProjectionMatchesTheCpu(int rows, string format, bool gelu, int n)
     {
         var provider = new CudaProvider();
@@ -2036,7 +2036,7 @@ public sealed class CudaCodeTests
         // 5-8 rows: on Ada the hand-written K-quant GEMM where it applies (#601), else the int-dot matvec (8-bit activations, #620;
         // SHARPLIGHT_CUDA_KQ_SKINNY=0 forces it), whose error the per-output bound does not allow for random activations. Those rows take
         // exactly representable activations under the same bound and random ones under a relative RMS bound, as KQuantDecodeGemmTests (#1063).
-        // Q4Z_G128 (GPTQ / AWQ int4) takes the same dual form from 9 rows (#1448).
+        // Q4Z_G128 (GPTQ / AWQ int4) takes the same dual form from 9 rows (#1448); on Blackwell the int8 GEMM serves it from 33 rows (#1943).
         var type = DataType.Get(format);
         var exact = new DeviceOptions();
         exact.DisabledFeatures.Add(DeviceFeatures.IntDot);

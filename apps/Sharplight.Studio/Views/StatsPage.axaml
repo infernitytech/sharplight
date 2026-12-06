@@ -36,13 +36,12 @@
               <TextBlock Classes="caption" Text="{Binding SequencesText}" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <Ellipse Classes="dot ok pulse" VerticalAlignment="Center" />
               <TextBlock Classes="h3" Text="Live" />
             </StackPanel>
           </DockPanel>
           <Grid ColumnDefinitions="*,16,*,16,*" Height="120">
             <DockPanel>
-              <TextBlock DockPanel.Dock="Top" Classes="section" Text="DECODE TOK/S (ALL MODELS)" />
+              <TextBlock DockPanel.Dock="Top" Classes="section" Text="Decode tok/s (all models)" />
               <c:LineChart Points="{Binding ThroughputSeries}" IsTimeSeries="True" ShowAxis="False" EmptyText="Idle" />
             </DockPanel>
             <DockPanel Grid.Column="2">
@@ -50,7 +49,7 @@
               <c:LineChart Points="{Binding CpuSeries}" IsTimeSeries="True" ShowAxis="False" Maximum="100" />
             </DockPanel>
             <DockPanel Grid.Column="4">
-              <TextBlock DockPanel.Dock="Top" Classes="section" Text="ENGINE BUSY %" ToolTip.Tip="Share of time the models were busy generating" />
+              <TextBlock DockPanel.Dock="Top" Classes="section" Text="Engine busy %" ToolTip.Tip="Share of time the models were busy generating" />
               <c:LineChart Points="{Binding BusySeries}" IsTimeSeries="True" ShowAxis="False" Maximum="100" />
             </DockPanel>
           </Grid>
@@ -154,12 +153,12 @@
         <StackPanel Spacing="8">
           <TextBlock Classes="h3" Text="Per model" />
           <Grid ColumnDefinitions="2*,*,*,*,*,*">
-            <TextBlock Classes="section" Text="MODEL" />
-            <TextBlock Grid.Column="1" Classes="section" Text="REQUESTS" />
-            <TextBlock Grid.Column="2" Classes="section" Text="GENERATED" />
-            <TextBlock Grid.Column="3" Classes="section" Text="DECODE TOK/S" />
-            <TextBlock Grid.Column="4" Classes="section" Text="PREFILL TOK/S" />
-            <TextBlock Grid.Column="5" Classes="section" Text="MEDIAN TTFT" />
+            <TextBlock Classes="section" Text="Model" />
+            <TextBlock Grid.Column="1" Classes="section" Text="Requests" />
+            <TextBlock Grid.Column="2" Classes="section" Text="Generated" />
+            <TextBlock Grid.Column="3" Classes="section" Text="Decode tok/s" />
+            <TextBlock Grid.Column="4" Classes="section" Text="Prefill tok/s" />
+            <TextBlock Grid.Column="5" Classes="section" Text="Median TTFT" />
           </Grid>
           <ItemsControl ItemsSource="{Binding PerModel}">
             <ItemsControl.ItemTemplate>
@@ -186,15 +185,15 @@
             <TextBlock Classes="h3" Text="Recent requests" VerticalAlignment="Center" />
           </DockPanel>
           <Grid ColumnDefinitions="130,2*,60,*,*,*,*,*,*">
-            <TextBlock Classes="section" Text="TIME" />
-            <TextBlock Grid.Column="1" Classes="section" Text="MODEL" />
-            <TextBlock Grid.Column="2" Classes="section" Text="FROM" />
-            <TextBlock Grid.Column="3" Classes="section" Text="TOKENS" />
-            <TextBlock Grid.Column="4" Classes="section" Text="DECODE" />
-            <TextBlock Grid.Column="5" Classes="section" Text="PREFILL" />
+            <TextBlock Classes="section" Text="Time" />
+            <TextBlock Grid.Column="1" Classes="section" Text="Model" />
+            <TextBlock Grid.Column="2" Classes="section" Text="From" />
+            <TextBlock Grid.Column="3" Classes="section" Text="Tokens" />
+            <TextBlock Grid.Column="4" Classes="section" Text="Decode" />
+            <TextBlock Grid.Column="5" Classes="section" Text="Prefill" />
             <TextBlock Grid.Column="6" Classes="section" Text="TTFT" />
-            <TextBlock Grid.Column="7" Classes="section" Text="ACCEPTED" />
-            <TextBlock Grid.Column="8" Classes="section" Text="FINISH" />
+            <TextBlock Grid.Column="7" Classes="section" Text="Accepted" />
+            <TextBlock Grid.Column="8" Classes="section" Text="Finish" />
           </Grid>
           <ItemsControl ItemsSource="{Binding Recent}">
             <ItemsControl.ItemTemplate>

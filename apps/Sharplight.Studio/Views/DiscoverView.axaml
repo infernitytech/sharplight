@@ -301,7 +301,7 @@
             </StackPanel>
           </Border>
           <StackPanel DockPanel.Dock="Top" x:Name="ComponentList" IsVisible="{Binding IsMultiComponent}" Spacing="2" Margin="0,0,0,10">
-            <TextBlock Classes="section" Text="COMPONENTS (ONE MODEL)" Margin="0,0,0,4" />
+            <TextBlock Classes="section" Text="Components (one model)" Margin="0,0,0,4" />
             <ItemsControl ItemsSource="{Binding Components}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="mvm:ComponentViewModel">
@@ -314,14 +314,14 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </StackPanel>
-          <TextBlock DockPanel.Dock="Top" Classes="section" Text="DOWNLOAD (ALL COMPONENTS, ONE WEIGHT VARIANT EACH)" Margin="0,0,0,6" IsVisible="{Binding IsPulledAsOne}" />
+          <TextBlock DockPanel.Dock="Top" Classes="section" Text="Download (all components, one weight variant each)" Margin="0,0,0,6" IsVisible="{Binding IsPulledAsOne}" />
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6" IsVisible="{Binding !IsMultiComponent}">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
               <ProgressBar Classes="thin" IsIndeterminate="True" Width="40" VerticalAlignment="Center" IsVisible="{Binding IsEstimatingFit}" />
               <TextBlock Classes="caption" FontSize="11" Text="Fit on this machine is approximate"
                          ToolTip.Tip="Estimated before downloading from the file sizes and the model's dimensions, for the default load settings" />
             </StackPanel>
-            <TextBlock Classes="section" Text="QUANTIZATIONS" />
+            <TextBlock Classes="section" Text="Quantizations" />
           </DockPanel>
           <TextBlock DockPanel.Dock="Bottom" Classes="caption" Text="{Binding HiddenVariantsText}" TextWrapping="Wrap" Margin="10,6,10,0"
                      IsVisible="{Binding HiddenVariantsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
