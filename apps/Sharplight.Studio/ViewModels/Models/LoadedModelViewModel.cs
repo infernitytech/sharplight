@@ -29,6 +29,7 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
         Sharplight.Models.ModelKinds.ImageGeneration => "Image",
         Sharplight.Models.ModelKinds.TimeSeriesForecasting => "Time series",
         Sharplight.Models.ModelKinds.ThreeDGeneration => "3D",
+        Sharplight.Models.ModelKinds.BioSequence => "Bio",
         ModelKindCatalog.Embeddings or ModelKindCatalog.Reranker or Sharplight.Models.ModelKinds.MultiVectorEmbedding or Sharplight.Models.ModelKinds.SparseEmbedding => "Search",
         Sharplight.Models.ModelKinds.TextClassification or Sharplight.Models.ModelKinds.ZeroShotClassification or Sharplight.Models.ModelKinds.TokenClassification or Sharplight.Models.ModelKinds.EntityExtraction => "Classify",
         Sharplight.Models.ModelKinds.AudioCodec or Sharplight.Models.ModelKinds.VoiceActivity => "Audio",

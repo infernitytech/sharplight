@@ -150,7 +150,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   projection's `MM_EPI` store (and its `splitk_reduce`) writes the f16 K / V rows (`Y_HALF` 2, `SmallMatrixKvHalfCopy`, planned in
   `LowerMatMul` before the few-row launches' conditions; rows the store does not serve convert after the group). The key-range `combine`
   writes the o projection's row-ranged f16 input (`O_F16` 1 / 2, flags + `f16_range_fixup`, `AttentionHalfCopy`; `SHARPLIGHT_ATTN_O_F16_COPY=0`).
-  Not yet in `fa`'s own store, which serves attention without key ranges (e.g. 50-key images).
+  Without key ranges `fa` writes the same copy in its output store (`O_F16` in `fa`, `PlanFlashHalfCopy`, a launch of its own labelled
+  `→ranged f16`, #1813). Key ranges on Metal follow the GPU cores (`MetalFlashKeySplits`, #1813; single f16 products, strict keeps the old target): only while `fa`'s blocks leave cores idle, so
+  ViT-B/16 / DINOv2-L run one range at every batch (the old 768-workgroup target split ViT's 197 keys in 2-3 and the combine cost more than
+  it saved). `fa` with single f16 products stores P · 2^14 (`FA_PH`): P is relative to the block's running maximum, and f16 subnormals are
+  multiples of 2^-24, so keys far below a dominant one lost precision (ViT-B/16 b8 error vs the CPU 5.6e-4 -> 3.3e-4;
+  `FullAttentionTests.FastPrecisionKeepsProbabilitiesFarBelowTheMaximum`). ORT's fp32 reference of the fp16 ViT files is itself ~1.6e-3 RMS off an exact run: compare attention changes against Sharplight
+  CPU outputs (`ONNXBENCH_DUMP_OUTPUTS`), not the ORT parity column (benchmarks/1813.md).
   f16 / bf16 weights that keep f32-accurate activations (`F32AccurateHalfWeights`: full precision or `F32Activations` nodes) take the same
   form with `SPLIT_W16` (#999, benchmarks/999.md): W staged whole by `sg_load_w` (bf16 → f16 as in gemm_cm2), two `matmul2d` (lo·w, hi·w),
   no W row scales; 8.5-9.1 vs 3.0 TFLOPS. `SplitReaderCode` still announces norm-written split rows for f32 weights only. The 8x8-fragment split form (`GEMM_FRAG8`) stays for devices without tensor operations; fast precision's f32 weights take the tensor-operation single-product form (`SPLIT_PARTS` 1) since #1758 (~3x, same error; benchmarks/1758.md).

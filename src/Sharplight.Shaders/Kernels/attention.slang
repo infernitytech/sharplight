@@ -853,6 +853,15 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
 #ifndef O_SPLIT
 #define O_SPLIT 0
 #endif
+// O_F16 (#1813; bidirectional fa in one key range): fa writes the output's row-ranged f16 copy for the o projection as the combine does
+// with key ranges (see the combine's O_F16): rows of HQ * DV halves, flags in oh_flags for rows with a value reaching 2^15, and with
+// O_F16 2 only the f32 values whose f16 reaches 2^15.
+#ifndef O_F16
+#define O_F16 0
+#endif
+#if O_F16 && (!defined(KERNEL_FA) || FA_KSPLIT != 1 || FA_SPLIT || !FULL_ATTN || HAS_SINKS)
+#error "O_F16 takes bidirectional fa without key ranges, sinks or split products"
+#endif
 struct Params
 {
     float* q;
@@ -900,6 +909,10 @@ struct Params
 #endif
 #if O_Q8
     uint8_t* yq;      // O_Q8 (fe): the output's int8 codes as integer q8_1 rows (FE_YS_K + FE_YS_K / 4 bytes per row)
+#endif
+#if O_F16
+    uint8_t* oh;      // O_F16 (fa): the output's row-ranged f16 copy, HQ * DV halves per row
+    uint* oh_flags;   // O_F16: per row, the largest |value| of rows reaching 2^15 (cleared by f16_range_fixup)
 #endif
     uint T;
     uint row0;   // first query row of this launch (long prefills are sliced into several launches)
@@ -1294,6 +1307,16 @@ groupshared half faP[FA_BR * FA_PS];
 #if !FA_TM
 groupshared float faO[FA_BR * FA_DC];
 #endif
+// Single f16 products (not FA_SPLIT) store P · FA_PH (#1813): the probabilities are relative to the block's running maximum, and below
+// f16's normal range (6.1e-5) they are multiples of 2^-24 (e^-15 rounds 2.6 % low), so keys far below the row's largest score lost
+// precision, the more so in one long key range (ViT-B/16 fp16 batch 8 on the M6, error vs an exact run: 5.6e-4 -> 3.3e-4 RMS without key
+// ranges, 7.0e-4 -> 4.9e-4 with 2). A power of two keeps normal P bit-identical; the accumulators carry the factor, and the row sum is
+// taken times FA_PH where it divides them (the output's 1 / l, the FA_KSPLIT partial's l). P <= 1, so P · 2^14 stays below f16's 65504.
+#if FA_SPLIT
+#define FA_PH 1.0
+#else
+#define FA_PH 16384.0
+#endif
 #if FA_SPLIT
 groupshared half faQl[FA_BR * FA_QS];   // lo parts (FA_SPLIT)
 groupshared half faKVl[FA_BC * FA_KS];
@@ -1431,6 +1454,29 @@ static inline void sl_fat_store(threadgroup metal::array<half, KT>& v, threadgro
     auto to = metal::tensor(o, metal::dextents<int32_t, 2>(cols, rows), metal::array<int, 2>({1, stride}));
     c.store(to);
 }
+// The same as the row-ranged f16 copy oh (O_F16, #1813): flags[row] raised to |value| for values reaching 2^15, and o written where
+// mode is 1 or the value's f16 reaches 2^15.
+template <size_t KT, size_t CAP>
+static inline void sl_fat_store_f16(threadgroup metal::array<half, KT>& v, threadgroup metal::array<float, 32>& r, thread metal::array<float, CAP>& acc,
+    device float* o, device uint8_t* ohb, device uint* flags, int rows, int cols, int stride, int mode)
+{
+    sl_fat::pv_op<int(KT / 32) - 8> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_fat::TH, sl_fat::TH, float>();
+    device half* oh = (device half*)ohb;
+    int n = metal::min(int(CAP), int(c.get_capacity()));
+    for (int i = 0; i < n; i++)
+    {
+        if (!c.is_valid_element(i)) continue;
+        auto idx = c.get_multidimensional_index(i);
+        int col = int(idx[0]), row = int(idx[1]);
+        if (row >= rows || col >= cols) continue;
+        float x = acc[i] * r[row];
+        half hx = half(x);
+        oh[row * stride + col] = hx;
+        if (metal::fabs(x) >= 32768.0f) metal::atomic_fetch_max_explicit((device metal::atomic_uint*)&flags[row], as_type<uint>(metal::fabs(x)), metal::memory_order_relaxed);
+        if (mode == 1 || (as_type<ushort>(hx) & 0x7FFFu) >= 0x7800u) o[row * stride + col] = x;
+    }
+}
 )"
 
 void fat_qk(__constref groupshared half[FA_BR * FA_QS] q, __constref groupshared half[FA_BC * FA_KS] k, __constref groupshared float[FA_BR * FA_SS] s, int dp)
@@ -1457,6 +1503,11 @@ void fat_pv3(__constref groupshared half[FA_BR * FA_PS] pr, __constref groupshar
 void fat_store(__constref groupshared half[FA_BC * FA_KS] v, __constref groupshared float[FA_BR] r, inout float acc[FAT_CAP], float* o, int rows, int cols, int stride)
 {
     __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_store(*($0), *($1), *($2), $3, $4, $5, $6)"; }
+}
+void fat_store_f16(__constref groupshared half[FA_BC * FA_KS] v, __constref groupshared float[FA_BR] r, inout float acc[FAT_CAP], float* o, uint8_t* oh,
+                   uint* flags, int rows, int cols, int stride, int mode)
+{
+    __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_store_f16(*($0), *($1), *($2), $3, $4, $5, $6, $7, $8, $9)"; }
 }
 #endif
 
@@ -1806,7 +1857,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if FA_SPLIT
             fa_split(pe * FA_P_SCALE, faP[row * FA_PS + sub * 8 + e], faPl[row * FA_PS + sub * 8 + e]);
 #else
-            faP[row * FA_PS + sub * 8 + e] = half(pe);
+            faP[row * FA_PS + sub * 8 + e] = half(pe * FA_PH);
 #endif
         }
         ps += QuadReadAcrossX(ps);
@@ -1899,7 +1950,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     {
         float* pm = p.part + ((uint64_t(ksplit) * p.T + qRow0 + tq) * HQ + h) * (DV + 2);
         pm[DV] = m;
-        pm[DV + 1] = l;
+        pm[DV + 1] = l * FA_PH;
     }
     if (sub == 0) faR[row] = 1.0;
     GroupMemoryBarrierWithGroupSync();
@@ -1917,12 +1968,17 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         f = exp(m - mf);
         l = l * f + exp(sk - mf);
 #endif
-        if (sub == 0) faR[row] = l > 0 ? f / l : 0.0;
+        if (sub == 0) faR[row] = l > 0 ? f / (l * FA_PH) : 0.0;
     }
     GroupMemoryBarrierWithGroupSync();
     if (t0 < qT)
     {
+#if O_F16
+        fat_store_f16(faKV, faR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, p.oh + (uint64_t(qRow0 + t0) * HQ + h) * DV * 2, p.oh_flags + qRow0 + t0,
+                      int(min(uint(FA_BR), qT - t0)), int(DV), int(HQ * DV), O_F16);
+#else
         fat_store(faKV, faR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, int(min(uint(FA_BR), qT - t0)), int(DV), int(HQ * DV));
+#endif
     }
 #endif
 #else // FA_TM
@@ -1934,7 +1990,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         [ForceUnroll]
         for (uint c = 0; c < FA_NC; c++)
             [ForceUnroll] for (uint e = 0; e < 16; e++) if (c * FA_DC + sub * 16 + e < DV) ps[c * FA_DC + sub * 16 + e] = o[c * 16 + e];
-        if (sub == 0) { ps[DV] = m; ps[DV + 1] = l; }
+        if (sub == 0) { ps[DV] = m; ps[DV + 1] = l * FA_PH; }
     }
     return;
 #endif
@@ -1947,11 +2003,36 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
     if (rowValid)
     {
-        float inv = l > 0 ? 1.0 / l : 0.0;
+        float inv = l > 0 ? 1.0 / (l * FA_PH) : 0.0;
         float* orow = p.o + (uint64_t(qRow0 + tq) * HQ + h) * DV;
+#if O_F16
+        uint8_t* ohrow = p.oh + (uint64_t(qRow0 + tq) * HQ + h) * DV * 2;
+        float big = 0;
+#endif
         [ForceUnroll]
         for (uint c = 0; c < FA_NC; c++)
-            [ForceUnroll] for (uint e = 0; e < 16; e++) if (c * FA_DC + sub * 16 + e < DV) orow[c * FA_DC + sub * 16 + e] = o[c * 16 + e] * inv;
+        {
+            [ForceUnroll]
+            for (uint e = 0; e < 16; e++)
+            {
+                uint d = c * FA_DC + sub * 16 + e;
+                if (d < DV)
+                {
+#if O_F16
+                    float v = o[c * 16 + e] * inv;
+                    uint hv = f32tof16(v);
+                    *(uint16_t*)(ohrow + d * 2) = uint16_t(hv);
+                    if (abs(v) >= 32768.0) big = max(big, abs(v));
+                    if (O_F16 == 1 || (hv & 0x7FFFu) >= 0x7800u) orow[d] = v;
+#else
+                    orow[d] = o[c * 16 + e] * inv;
+#endif
+                }
+            }
+        }
+#if O_F16
+        if (big > 0) InterlockedMax(p.oh_flags[qRow0 + tq], asuint(big));
+#endif
     }
 #endif // FA_TM
 }

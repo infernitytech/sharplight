@@ -12,6 +12,7 @@ namespace Sharplight.Studio.Services;
 [JsonSerializable(typeof(Pages.RunHistoryFile))]
 [JsonSerializable(typeof(TranscriptFile))]
 [JsonSerializable(typeof(ForecastFile))]
+[JsonSerializable(typeof(BioResultFile))]
 [JsonSerializable(typeof(VisionResultFile))]
 [JsonSerializable(typeof(ClassificationResultFile))]
 [JsonSerializable(typeof(SearchResultsFile))]

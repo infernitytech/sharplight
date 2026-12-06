@@ -64,6 +64,57 @@ public sealed class FullAttentionTests
             what: $"b={batch} rows={rows} H={heads} D={d}");
     }
 
+    /// <summary>
+    /// One dominant key and many keys far below it (#1813): every key but the first scores 15 below it, so their probabilities (e^-15, about
+    /// 3.06e-7) lie in f16's subnormal range, and the output is their share alone (the first key's V is zero, the others' 10^4: about 0.600).
+    /// Flash attention stores P as f16 for the P·V product, and f16 subnormals are multiples of 2^-24 (e^-15 rounds to 5 · 2^-24, 2.6 % low),
+    /// so fa scales P by a power of two (FA_PH) before the conversion. Without it the output was 2.6 % low wherever the key range holds the
+    /// first key.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void FastPrecisionKeepsProbabilitiesFarBelowTheMaximum(int batch)
+    {
+        const int Rows = 197;
+        const int Heads = 4;
+        const int D = 64;
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, Heads, D);
+        var k = tg.InF("k", Dim.Of((long)batch * Rows), Heads, D);
+        var v = tg.InF("v", Dim.Of((long)batch * Rows), Heads, D);
+        var attributes = new List<(string, object)> { ("scale", 1f / MathF.Sqrt(D)) };
+        if (batch > 1)
+        {
+            attributes.Add((BatchedAttention.RowsAttribute, (long)Rows));
+            attributes.Add((BatchedAttention.KeysAttribute, (long)Rows));
+        }
+
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v], Attributes.From([.. attributes])));
+        int n = batch * Rows * Heads * D;
+        var qData = new float[n];
+        var kData = new float[n];
+        var vData = new float[n];
+        for (int row = 0; row < batch * Rows; row++)
+        {
+            bool first = row % Rows == 0;
+            for (int h = 0; h < Heads; h++)
+            {
+                int at = (row * Heads + h) * D;
+                qData[at] = 8f;                 // scores q · k / 8: 15 for each sequence's first key, 0 for the others
+                kData[at] = first ? 15f : 0f;
+                for (int i = 0; i < D; i++)
+                {
+                    vData[at + i] = first ? 0f : 1e4f;
+                }
+            }
+        }
+
+        var step = new Step(batch * Rows, 0, (q, qData), (k, kData), (v, vData));
+        Diff.Check("Attention.full.subnormal-p", tg.B.Build(), step, atol: 1e-4, rtol: 4e-3, maxTokens: batch * Rows, precision: MatrixPrecision.Fast,
+            what: $"b={batch}");
+    }
+
     /// <summary>Key-padding biases (one per key row) and per-query masks, on the scalar and flash kernels.</summary>
     [Theory]
     [InlineData(1, 3, 1)]

@@ -61,6 +61,7 @@ internal sealed partial class NavigationViewModel : ObservableObject
             new("data", "Data", "IconStats",
             [
                 Item("Time series", "Forecast a column of a CSV file", main.TimeSeries),
+                Item("Protein / DNA", "Embed protein sequences, predict masked residues and score variants (ESM-2)", main.Bio),
             ]),
             new("models", "Models", "IconModels",
             [

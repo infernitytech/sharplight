@@ -69,7 +69,8 @@ internal static class ModelKindCatalog
         new(ModelKinds.TimeSeriesForecasting, "Time series", "IconStats", [ModelTask.TimeSeries], Runnable: true),
         // 3D runs image-to-mesh models (TripoSR, #27).
         new(ModelKinds.ThreeDGeneration, "3D", "IconCube", [ModelTask.ThreeD], Runnable: true),
-        new("bio", "Bio", "IconBio", [ModelTask.Bio], Runnable: false),
+        // Protein / DNA language models (ESM-2, #28): the Protein / DNA page embeds, predicts masked residues and scores variants.
+        new(ModelKinds.BioSequence, "Protein / DNA", "IconBio", [ModelTask.Bio], Runnable: true),
         new("robotics", "Robotics", "IconChip", [ModelTask.Robotics], Runnable: false),
         new(Other, "Other", "IconModels", [ModelTask.Other], Runnable: false),
     ];

@@ -1,0 +1,328 @@
+using Sharplight.Bio;
+using Sharplight.Models;
+using Sharplight.Studio.Controls;
+using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Library;
+using Sharplight.Studio.Tests.Fakes;
+using Sharplight.Studio.ViewModels.Bio;
+using Sharplight.Studio.ViewModels.Inference;
+
+namespace Sharplight.Studio.Tests;
+
+/// <summary>The Protein / DNA page over a fake ESM model: the sequence input, the three modes, the heat maps, the exports, the history and the library kind.</summary>
+public sealed class BioPageTests
+{
+    private const string Fasta = ">sp|P0|TEST Test protein\nmktay iakqr\nQISF*\n>second\nAAAA\n";
+
+    private static FakeModel Esm(TestServices services, out FakeBioSequenceModel client)
+    {
+        client = new FakeBioSequenceModel();
+        var model = new FakeModel("esm2_t6_8M_UR50D") { Kind = ModelKinds.BioSequence };
+        model.Clients[typeof(IBioSequenceModel)] = client;
+        services.Runtime.Add(model);
+        return model;
+    }
+
+    private static async Task<BioPageViewModel> OpenAsync(TestServices services)
+    {
+        var page = new BioPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        await page.ModelProbe;
+        return page;
+    }
+
+    private static async Task RunAsync(BioPageViewModel page)
+    {
+        Assert.True(page.RunCommand.CanExecute(null), page.RunHint);
+        page.RunCommand.Execute(null);
+        await page.Queue.Items[^1].Completion.WaitAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static string Export(TestServices services, string name)
+    {
+        string path = services.Directory + "/" + name;
+        services.Platform.SaveTo = path;
+        return path;
+    }
+
+    [Fact]
+    public void Input_TakesTheFirstFastaRecord_AndCleansIt()
+    {
+        var (name, sequence) = BioSequenceInput.Parse(Fasta);
+        Assert.Equal("sp|P0|TEST Test protein", name);
+        Assert.Equal("MKTAYIAKQRQISF", sequence);
+        Assert.Equal(("", "MK<mask>AY"), BioSequenceInput.Parse("mk <mask>\r\nay\n"));
+        Assert.Equal(["M", "K", "<mask>", "A", "Y"], BioSequenceInput.Residues("MK<mask>AY"));
+        Assert.Equal(["K2R", "A4G:Y5F", "Q9E"], BioSequenceInput.Variants("K2R, A4G:Y5F\nQ9E;"));
+        Assert.Equal("ACDEFGHIKLMNPQRSTVWY", string.Concat(BioSequenceInput.Letters("protein", [])));
+        Assert.Equal(["A", "C", "G", "T"], BioSequenceInput.Letters("dna", ["A", "C", "G", "T", "N"]));
+    }
+
+    [Fact]
+    public async Task Hints_FollowTheModelTheSequenceAndTheMode()
+    {
+        using var services = new TestServices();
+        var empty = await OpenAsync(services);
+        Assert.Contains("Load a protein / DNA model", empty.RunHint, StringComparison.Ordinal);
+
+        Esm(services, out var client);
+        client.MaxSequenceLength = 12;
+        var page = await OpenAsync(services);
+        Assert.Equal("protein · 4 dimensions · up to 10 residues", page.ModelInfo);
+        Assert.Contains("Paste a sequence", page.RunHint, StringComparison.Ordinal);
+        page.SequenceText = "MKTAYIAKQRQ";
+        Assert.Contains("at most 10", page.RunHint, StringComparison.Ordinal);
+        page.SequenceText = "MK<mask>AY";
+        Assert.Equal("5 residues · 1 masked", page.SequenceSummary);
+        Assert.True(page.RunCommand.CanExecute(null));
+        page.ModeIndex = (int)BioMode.Scan;
+        Assert.Contains("without mask tokens", page.RunHint, StringComparison.Ordinal);
+        page.SequenceText = "MKTAY";
+        Assert.Contains("Enter variants", page.RunHint, StringComparison.Ordinal);
+        page.ScanAll = true;
+        Assert.Equal("", page.RunHint);
+        Assert.Equal("Score", page.RunText);
+    }
+
+    [Fact]
+    public async Task File_ReadsTheFirstRecord_OrRefusesAFileWithoutASequence()
+    {
+        using var services = new TestServices();
+        var page = await OpenAsync(services);
+        string path = services.Directory + "/p.fasta";
+        await File.WriteAllTextAsync(path, Fasta, TestContext.Current.CancellationToken);
+        Assert.True(await page.SetFileAsync(path));
+        Assert.Equal(">sp|P0|TEST Test protein\nMKTAYIAKQRQISF", page.SequenceText);
+        Assert.Equal("sp|P0|TEST Test protein · 14 residues", page.SequenceSummary);
+
+        await File.WriteAllTextAsync(path, ">empty\n", TestContext.Current.CancellationToken);
+        Assert.False(await page.SetFileAsync(path));
+        Assert.Contains("holds no sequence", page.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Embed_ShowsTheVector_CopiesAndExportsItAndTheResidueMatrix()
+    {
+        using var services = new TestServices();
+        Esm(services, out _);
+        var page = await OpenAsync(services);
+        page.SequenceText = Fasta;
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        Assert.True(page.HasEmbedding);
+        Assert.True(page.HasResidueRows);
+        Assert.Equal("[14.0000, 1.0000, 2.0000, 3.0000]", page.EmbeddingPreview);
+        Assert.Contains("embedding length 4", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Contains("per-residue matrix 14 × 4", page.ResultSummary, StringComparison.Ordinal);
+
+        await page.CopyVectorCommand.ExecuteAsync(null);
+        Assert.Equal("14, 1, 2, 3", services.Platform.Copied.Single());
+
+        string vector = Export(services, "vector.csv");
+        await page.ExportVectorCommand.ExecuteAsync(null);
+        Assert.Equal("e0,e1,e2,e3\n14,1,2,3\n", await File.ReadAllTextAsync(vector, TestContext.Current.CancellationToken));
+
+        string csv = Export(services, "residues.csv");
+        await page.ExportResiduesCsvCommand.ExecuteAsync(null);
+        var lines = (await File.ReadAllTextAsync(csv, TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(15, lines.Length);
+        Assert.Equal("position,residue,e0,e1,e2,e3", lines[0]);
+        Assert.Equal("2,K,1,1.5,0,0", lines[2]);
+
+        string npy = Export(services, "residues.npy");
+        await page.ExportResiduesNpyCommand.ExecuteAsync(null);
+        var (values, rows, columns) = NpyMatrix.Read(await File.ReadAllBytesAsync(npy, TestContext.Current.CancellationToken));
+        Assert.Equal((14, 4), (rows, columns));
+        Assert.Equal(13.5f, values[(13 * 4) + 1]);
+        Assert.Equal(0, (10 + BitConverter.ToUInt16(await File.ReadAllBytesAsync(npy, TestContext.Current.CancellationToken), 8)) % 64);
+
+        Assert.Equal(["bio.json", "embedding.csv", "residues.npy"], Assert.Single(page.Gallery.Items).Files.Select(file => file.Name).Order());
+    }
+
+    [Fact]
+    public async Task Predict_FillsTheMasks_AndDrawsTheProbabilityHeatMap()
+    {
+        using var services = new TestServices();
+        Esm(services, out var client);
+        var page = await OpenAsync(services);
+        page.SequenceText = "MKAY";
+        page.SequenceCaret = 2;
+        page.InsertMaskCommand.Execute(null);
+        Assert.Equal("MK<mask>AY", page.SequenceText);
+        Assert.Equal(8, page.SequenceCaret);
+        Assert.True(page.IsPredictMode);
+        Assert.Equal("Predict", page.RunText);
+        await RunAsync(page);
+
+        Assert.Equal("MK<mask>AY", client.Predicted.Single());
+        Assert.Equal("MKLAY", page.MostLikelySequence);
+        var mask = Assert.Single(page.MaskRows);
+        Assert.Equal(3, mask.Position);
+        Assert.Equal("L", mask.Best);
+        Assert.StartsWith("L 80.0 % · ", mask.Candidates, StringComparison.Ordinal);
+        var map = page.HeatMap!;
+        Assert.Equal(20, map.Rows);
+        Assert.Equal(["M", "K", "·", "A", "Y"], map.ColumnLabels);
+        Assert.False(map.Diverging);
+        int l = map.RowLabels.ToList().IndexOf("L");
+        Assert.Equal(0.8f, map.At(l, 2), 4);
+        Assert.Equal(map.RowLabels.ToList().IndexOf("K"), map.Marks[1]);
+        Assert.Equal(-1, map.Marks[2]);
+
+        string csv = Export(services, "prediction.csv");
+        await page.ExportCsvCommand.ExecuteAsync(null);
+        var lines = (await File.ReadAllTextAsync(csv, TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.StartsWith("position,input,most_likely,p_A,p_C,", lines[0], StringComparison.Ordinal);
+        Assert.StartsWith("3,<mask>,L,", lines[3], StringComparison.Ordinal);
+        Assert.Equal(6, lines.Length);
+    }
+
+    [Fact]
+    public async Task Scan_ScoresTheListedVariants_AndExportsThem()
+    {
+        using var services = new TestServices();
+        Esm(services, out var client);
+        var page = await OpenAsync(services);
+        page.SequenceText = "MKTAYIAKQR";
+        page.ModeIndex = (int)BioMode.Scan;
+        page.VariantsText = "K2R, A4G:Y5F";
+        page.Panel.Parameters.Single(parameter => parameter.Key == "method").Deserialize("wild-type");
+        await RunAsync(page);
+
+        Assert.Equal(["K2R", "A4G:Y5F"], client.ScoreCalls.Single());
+        Assert.Equal(BioVariantScoring.WildTypeMarginal, client.ScoreOptions.Single()!.Method);
+        Assert.Equal(["K2R", "A4G:Y5F"], page.VariantRows.Select(row => row.Variant));
+        Assert.Equal("+0.700", page.VariantRows[0].Score);
+        Assert.Equal("-1.300", page.VariantRows[1].Score);
+        Assert.True(page.VariantRows[1].IsDeleterious);
+        Assert.False(page.HasHeatMap);
+        Assert.Contains("wild-type marginals · 2 variants", page.ResultSummary, StringComparison.Ordinal);
+
+        string csv = Export(services, "variants.csv");
+        await page.ExportCsvCommand.ExecuteAsync(null);
+        var lines = (await File.ReadAllTextAsync(csv, TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("variant,score", lines[0]);
+        Assert.Equal(["K2R", "A4G:Y5F"], lines[1..].Select(line => line.Split(',')[0]));
+        Assert.Equal([0.7, -1.3], lines[1..].Select(line => Math.Round(double.Parse(line.Split(',')[1], System.Globalization.CultureInfo.InvariantCulture), 6)));
+    }
+
+    [Fact]
+    public async Task Scan_ShowsAModelErrorInTheNotice()
+    {
+        using var services = new TestServices();
+        Esm(services, out _);
+        var page = await OpenAsync(services);
+        page.SequenceText = "MKTAY";
+        page.ModeIndex = (int)BioMode.Scan;
+        page.VariantsText = "A2G";
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Failed, page.Queue.Items[0].Status);
+        Assert.Equal("Variant 'A2G': residue 2 is 'K', not 'A'.", page.Notice);
+        Assert.False(page.HasResult);
+        Assert.NotNull(page.History.Items.Single().Record.Error);
+    }
+
+    [Fact]
+    public async Task ScanAll_ScoresEverySubstitution_InPositionGroups_AndDrawsTheScoreGrid()
+    {
+        using var services = new TestServices();
+        Esm(services, out var client);
+        var page = await OpenAsync(services);
+        string sequence = string.Concat(Enumerable.Repeat("MKTAYIAKQRX", 30));   // 330 residues; X is no standard amino acid
+        page.SequenceText = sequence;
+        page.ModeIndex = (int)BioMode.Scan;
+        page.ScanAll = true;
+        await RunAsync(page);
+
+        int perCall = BioPageViewModel.ScanChunk(330);
+        Assert.Equal(24, perCall);
+        Assert.Equal((300 + perCall - 1) / perCall, client.ScoreCalls.Count);
+        Assert.All(client.ScoreCalls, call => Assert.True(call.Count <= perCall * 19));
+        Assert.Equal(300 * 19, client.ScoreCalls.Sum(call => call.Count));
+        Assert.Equal(BioVariantScoring.MaskedMarginal, client.ScoreOptions[0]!.Method);
+
+        var map = page.HeatMap!;
+        Assert.True(map.Diverging);
+        Assert.Equal((20, 330), (map.Rows, map.Columns));
+        int r = map.RowLabels.ToList().IndexOf("R");
+        int k = map.RowLabels.ToList().IndexOf("K");
+        Assert.Equal(0.7f, map.At(r, 1), 4);      // K2R
+        Assert.Equal(0f, map.At(k, 1));          // the wild type
+        Assert.Equal(k, map.Marks[1]);
+        Assert.True(float.IsNaN(map.At(r, 10)));  // X11: not scanned
+        Assert.Equal(-1, map.Marks[10]);
+        Assert.Contains("5,700 substitutions", page.ResultSummary, StringComparison.Ordinal);
+
+        string csv = Export(services, "scan.csv");
+        await page.ExportCsvCommand.ExecuteAsync(null);
+        var lines = (await File.ReadAllTextAsync(csv, TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("variant,position,wild_type,mutant,score", lines[0]);
+        Assert.Equal(1 + (300 * 19), lines.Length);
+        Assert.StartsWith("M1A,1,M,A,", lines[1], StringComparison.Ordinal);
+
+        // Wild-type marginals read every score from one pass: one call.
+        client.ScoreCalls.Clear();
+        page.Panel.Parameters.Single(parameter => parameter.Key == "method").Deserialize("wild-type");
+        await RunAsync(page);
+        Assert.Single(client.ScoreCalls);
+    }
+
+    [Fact]
+    public async Task History_RestoresTheResultTheSequenceAndTheMode()
+    {
+        using var services = new TestServices();
+        Esm(services, out _);
+        var page = await OpenAsync(services);
+        page.SequenceText = ">p1\nMKTAY";
+        await RunAsync(page);
+        page.ModeIndex = (int)BioMode.Scan;
+        page.ScanAll = true;
+        await RunAsync(page);
+
+        var reopened = new BioPageViewModel(services.Services, new FakeNavigator());
+        Assert.Equal(2, reopened.History.Items.Count);
+        reopened.History.RestoreCommand.Execute(reopened.History.Items.Single(item => item.Record.Input["mode"] == "embed"));
+        Assert.True(reopened.HasEmbedding);
+        Assert.True(reopened.HasResidueRows);
+        Assert.Equal(">p1\nMKTAY", reopened.SequenceText);
+        Assert.True(reopened.IsEmbedMode);
+
+        reopened.History.RestoreCommand.Execute(reopened.History.Items.Single(item => item.Record.Input["mode"] == "scan"));
+        Assert.True(reopened.IsScanMode);
+        Assert.True(reopened.ScanAll);
+        Assert.Equal(5, reopened.HeatMap!.Columns);
+    }
+
+    [Fact]
+    public void HeatMap_ColoursByMagnitude_AndFindsTheCellUnderThePointer()
+    {
+        var data = new HeatMapData(["A", "C"], ["M", "K", "T"], [0.5f, -1f, float.NaN, 0, 1, 0.25f], [0, 1, -1], 1, Diverging: true);
+        var low = Avalonia.Media.Colors.Red;
+        var high = Avalonia.Media.Colors.Blue;
+        Assert.Equal(low.R, HeatMap.ColorOf(data, -1f, low, high).R);
+        Assert.Equal(255, HeatMap.ColorOf(data, -1f, low, high).A);
+        Assert.Equal(high.B, HeatMap.ColorOf(data, 0.5f, low, high).B);
+        Assert.True(HeatMap.ColorOf(data, 0.25f, low, high).A < HeatMap.ColorOf(data, 0.5f, low, high).A);
+        Assert.Equal(0, HeatMap.ColorOf(data, float.NaN, low, high).A);
+        Assert.Equal((1, 2), HeatMap.CellAt(data, new Avalonia.Point(22 + (2 * HeatMap.CellSize) + 3, 30 + HeatMap.CellSize + 3)));
+        Assert.Null(HeatMap.CellAt(data, new Avalonia.Point(5, 40)));
+        Assert.Null(HeatMap.CellAt(data, new Avalonia.Point(22 + (3 * HeatMap.CellSize) + 1, 35)));
+    }
+
+    [Theory]
+    [InlineData("""{"architectures":["EsmForMaskedLM"],"model_type":"esm","hidden_size":320,"vocab_size":33}""", ModelKinds.BioSequence)]
+    [InlineData("""{"model_type":"esm","hidden_size":320}""", ModelKinds.BioSequence)]
+    [InlineData("""{"architectures":["EsmForProteinFolding"],"model_type":"esm","is_folding_model":true}""", ModelKinds.TextGeneration)]
+    public void Inspector_RecognizesEsm2Folders(string config, string kind)
+    {
+        using var directory = new TempDir();
+        string root = directory.File("esm2_t6_8M_UR50D");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "config.json"), config);
+        File.WriteAllBytes(Path.Combine(root, "model.safetensors"), [0]);
+
+        Assert.Equal(kind, ModelInspector.Inspect(root).Kind);
+    }
+}

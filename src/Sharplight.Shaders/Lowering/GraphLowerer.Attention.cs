@@ -528,6 +528,14 @@ internal sealed partial class GraphLowerer
                 }
             }
 
+            // #1813: fa in one key range writes the o projection's row-ranged f16 input itself (a launch of its own: two more pointers).
+            (List<KernelVariant> Variants, (TensorRef Half, TensorRef Rows, TensorRef Flags, Func<long, bool> Written) Copy)? halfOut = null;
+            if (slices == 1 && fp4 is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch && splitOut is null && combineCodes is null
+                && queryHalf is null)
+            {
+                (variants, halfOut) = PlanFlashHalfCopy(plan, variants, flashVariant, keySplits);
+            }
+
             bool splitLaunch = split || decode is not null || keySplits > 1 || tailTiles > 0 || fmScratch;
             var launchArrivals = slice == 0 ? tailArrivals ?? arrivals : null;
             var queryForms = queryHalf is null ? null : QueryHalfForms(plan, queryHalf, queryWhen!, keySplits, ref variants, splitOut);
@@ -544,6 +552,16 @@ internal sealed partial class GraphLowerer
                 {
                     EmitAttentionLaunch(queryHalf!, queryForms.Value.SplitOutHalf!, part, firstRow, splitLaunch, splitRows: splitOut.Copy, codeScale: splitOut.CodeScale);
                 }
+            }
+
+            if (halfOut is { } ho)
+            {
+                var copy = ho.Copy;
+                var stores = ho.Variants[0].When;
+                var storesAll = ho.Variants[1].When;
+                EmitAttentionLaunch(plan, ho.Variants, part, firstRow, splitLaunch, halfOut: (copy.Half, copy.Flags));
+                EmitRangeFixup($"attention {plan.Node.Output.Name}", [plan.Node], copy.Rows, copy.Half, copy.Flags, plan.HQ * plan.DV, b => Rows(b, q),
+                    TokenArg(q), b => stores(b) || storesAll(b), fromHalf: true);
             }
 
             if (fp4 is not null)
@@ -1723,7 +1741,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Key ranges per query block of bidirectional flash attention (FA_KSPLIT): enough workgroups for about
     /// <see cref="FlashTargetWorkgroups"/>, at least two key tiles per range, at most 8 ranges (<c>fe</c>'s encoder tiles: one workgroup
-    /// per compute unit, at least <see cref="EncoderRangeKeys"/> keys per range); 1 when the attention has spans,
+    /// per compute unit, at least <see cref="EncoderRangeKeys"/> keys per range; <c>fa</c> on 8x8 fragments with single f16 products, <see cref="MetalFlashKeySplits"/>); 1 when the attention has spans,
     /// a window, causal masking or sinks, or when <c>SHARPLIGHT_ATTN_FA_KSPLIT=0</c>. Causal prompt attention on <c>fe</c> takes the
     /// adaptive key ranges of <see cref="CausalKeyRanges"/> instead.
     /// </summary>
@@ -1757,8 +1775,30 @@ internal sealed partial class GraphLowerer
             return (int)Math.Clamp(Math.Min(fill, keys / EncoderRangeKeys), 1, 8);
         }
 
+        if (SmallFragments && !EncoderFlash(plan) && !SplitFlash(plan))
+        {
+            return MetalFlashKeySplits(workgroups, keys);
+        }
+
         long wanted = (FlashTargetWorkgroups + workgroups - 1) / workgroups;
         return (int)Math.Clamp(Math.Min(wanted, (keys + 31) / 32 / 2), 1, 8);
+    }
+
+    /// <summary>
+    /// Key ranges of bidirectional <c>fa</c> on devices with 8x8 fragments only (<see cref="SmallFragments"/>: Apple GPUs, #1813): as
+    /// <c>fe</c>'s encoder tiles, only while its <paramref name="workgroups"/> leave GPU cores (<see cref="LoweringOptions.GpuCores"/>, 8 when
+    /// unknown) idle, with at least <see cref="EncoderRangeKeys"/> keys per range. The fixed <see cref="FlashTargetWorkgroups"/> split
+    /// ViT-B/16's 197 keys into 2-3 ranges on the 12-core M6, and the combine re-reads every range's partial rows: per step (12 layers, fp16,
+    /// fast precision) ViT-B/16 batch 1 attention 451 + combine 94 µs vs 392 µs in one range, batch 8 2,959 + 735 vs 2,592 µs, DINOv2-L
+    /// batch 1 1,810 + 386 vs 1,549 µs (docs/benchmarks/1813.md). Single f16 products only: the split-f16 form (strict precision) keeps the
+    /// fixed target, whose shorter ranges sum fewer tiles per f32 chain (Whisper-sized 1,500 keys, 6 heads: max error 1.1e-6 with 3 ranges,
+    /// 1.6e-6 in one; <c>TensorOpsFlashAttentionTests</c>' 2e-5 · rms bar).
+    /// </summary>
+    private int MetalFlashKeySplits(long workgroups, long keys)
+    {
+        long units = _opt.GpuCores > 0 ? _opt.GpuCores : 8;
+        long fill = (units + workgroups - 1) / workgroups;
+        return (int)Math.Clamp(Math.Min(fill, keys / EncoderRangeKeys), 1, 8);
     }
 
     /// <summary>
@@ -2339,7 +2379,8 @@ internal sealed partial class GraphLowerer
     /// output, which those kernels never read through it.
     /// </summary>
     private void EmitAttentionLaunch(AttentionPlan plan, List<KernelVariant> variants, TensorRef part, long firstRow, bool split, TensorRef? arrivals = null,
-        TensorRef? lookahead = null, bool readsPart = false, AttentionFp4Store? fp4 = null, TensorRef? splitRows = null, float? codeScale = null)
+        TensorRef? lookahead = null, bool readsPart = false, AttentionFp4Store? fp4 = null, TensorRef? splitRows = null, float? codeScale = null,
+        (TensorRef Half, TensorRef Flags)? halfOut = null)
     {
         var o = plan.Output;
         var sinks = plan.Sinks;
@@ -2349,14 +2390,17 @@ internal sealed partial class GraphLowerer
         var written = fp4?.Copy ?? o;
         // The O_SPLIT launch (#1712) also writes the o projection's split rows (its last pointer), the O_Q8 launch (#1715) the codes'
         // integer q8_1 rows (its last pointer) with the quantization scale (its last scalar).
-        TensorRef[] outputs = [written, .. split ? (TensorRef[])[part] : [], .. fp4 is null ? [] : (TensorRef[])[fp4.Scales], .. splitRows is null ? [] : (TensorRef[])[splitRows]];
-        string form = splitRows is null ? "" : codeScale is null ? " →block-split" : " →int8 q8";
+        // The O_F16 launch (#1813) the o projection's row-ranged f16 rows and their flags (its last two pointers).
+        TensorRef[] outputs = [written, .. split ? (TensorRef[])[part] : [], .. fp4 is null ? [] : (TensorRef[])[fp4.Scales], .. splitRows is null ? [] : (TensorRef[])[splitRows],
+            .. halfOut is { } h ? (TensorRef[])[h.Half, h.Flags] : []];
+        string form = halfOut is not null ? " →ranged f16" : splitRows is null ? "" : codeScale is null ? " →block-split" : " →int8 q8";
         string query = plan.Macros.ContainsKey("Q_F16") ? " f16 q" : "";
         Emit($"attention {plan.Node.Output.Name}{(fp4 is null ? "" : " fp4")}{query}{form}", [plan.Node],
             variants,
             [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(written), Pointer(part), Pointer(sinks ?? o), new PointerArg(_runtime, 0),
              .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],
              Pointer(arrivals ?? o), .. fp4 is null ? [] : (KernelArg[])[Pointer(fp4.Scales)], .. splitRows is null ? [] : (KernelArg[])[Pointer(splitRows)],
+             .. halfOut is { } hp ? (KernelArg[])[Pointer(hp.Half), Pointer(hp.Flags)] : [],
              .. codeScale is { } scale ? (KernelArg[])[new FloatArg(scale)] : []],
             [plan.Q, plan.K, plan.V, .. readsPart ? (TensorRef[])[part] : [], .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
             arrivals is null ? outputs : [.. outputs, arrivals]);
