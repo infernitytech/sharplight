@@ -22430,7 +22430,7 @@
           "Sd3ControlNetRealTests"
         ]
       },
-      "notes": "Takes a control image (a Canny edge map) as given: the model card\u0027s diffusers example rescales it with a custom image processor (x * 127.5 \u002B 0.5 instead of 2x - 1), which the engine does not apply, so results match the plain StableDiffusion3ControlNetPipeline. 19 image-only blocks on the transformer\u0027s patch embedding, pooled text. A ControlScale of 0.8 as recommended; the card suggests 50-60 Euler steps.",
+      "notes": "Trained on the model card\u0027s control image encoding (x * 127.5 \u002B 0.5 into the VAE instead of 2x - 1): set ControlCondition.Encoding = HalfByteRange (HTTP encoding half-byte-range; Studio picks it for this entry), otherwise the ControlNet barely follows the edges and results match the plain StableDiffusion3ControlNetPipeline (#1744). 19 image-only blocks on the transformer\u0027s patch embedding, pooled text. A ControlScale of 0.8 as recommended; the card suggests 50-60 Euler steps.",
       "licenseNotice": "Stability AI Community License: free for research and for commercial use while your annual revenue is below 1 million US dollars; above that you need an enterprise licence.",
       "doc": [
         {

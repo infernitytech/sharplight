@@ -30,3 +30,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `models/tiny-openvla-issue-29.tar.gz`, extract into `~/models/vla`) on the CPU and compares tokens and actions with its `sharplight-reference/bridge_orig.json`;
   skipped without it. `RoboticsPageViewTests` with `SHARPLIGHT_STUDIO_SCREENSHOTS` writes `studio-robotics-action.png`, the source of
   docs/images/studio/studio-robotics.png.
+
+- Control image encoding (#1901, `ViewModels/Image/ControlEncodingDefaults.cs`, `ControlEncodingTests`): the SD3.5 Large canny default is
+  recognised by name in Studio (ControlNet path, or the model's / ControlNet's library manifest: `Repository` or a `SourceFiles` path), never
+  in the engine — its diffusers config equals the depth / blur ones. The parameter `controlEncoding` is reset to the default whenever the
+  model + ControlNet pair changes, so a persisted or earlier choice does not leak onto another ControlNet.

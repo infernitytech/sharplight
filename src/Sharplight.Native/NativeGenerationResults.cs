@@ -144,7 +144,8 @@ internal static unsafe class NativeGenerationResults
                 | (c.SupportsAestheticScore ? Exports.ImageGenerationAestheticScore : 0)
                 | (c.SupportsTinyAutoencoder ? Exports.ImageGenerationTinyAutoencoder : 0)
                 | (c.SupportsControl ? Exports.ImageGenerationControl : 0)
-                | (c.SupportsInpaintingControl ? Exports.ImageGenerationInpaintingControl : 0),
+                | (c.SupportsInpaintingControl ? Exports.ImageGenerationInpaintingControl : 0)
+                | (c.SupportsControlImageEncoding ? Exports.ImageGenerationControlEncoding : 0),
             Width = d.Width,
             Height = d.Height,
             Steps = d.Steps,

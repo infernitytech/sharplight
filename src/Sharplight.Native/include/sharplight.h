@@ -1136,7 +1136,8 @@ enum {
     SHARPLIGHT_IMAGE_GENERATION_AESTHETIC_SCORE = 4u,     /* aesthetic_score / negative_aesthetic_score */
     SHARPLIGHT_IMAGE_GENERATION_TINY_AUTOENCODER = 8u,    /* SHARPLIGHT_GENERATE_TINY_AUTOENCODER */
     SHARPLIGHT_IMAGE_GENERATION_CONTROL = 16u,            /* controls */
-    SHARPLIGHT_IMAGE_GENERATION_INPAINTING_CONTROL = 32u  /* an inpainting ControlNet: controls take the request's image and mask */
+    SHARPLIGHT_IMAGE_GENERATION_INPAINTING_CONTROL = 32u, /* an inpainting ControlNet: controls take the request's image and mask */
+    SHARPLIGHT_IMAGE_GENERATION_CONTROL_ENCODING = 64u    /* a latent ControlNet: sharplight_image_control.encoding applies */
 };
 
 /* What an image generation model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */

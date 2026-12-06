@@ -35,6 +35,7 @@ internal static unsafe partial class Exports
     internal const uint ImageGenerationTinyAutoencoder = 8;
     internal const uint ImageGenerationControl = 16;
     internal const uint ImageGenerationInpaintingControl = 32;
+    internal const uint ImageGenerationControlEncoding = 64;
 
     /// <summary>Flags <c>SHARPLIGHT_VIDEO_GENERATION_*</c> of the video generation info.</summary>
     internal const uint VideoGenerationImage = 1;

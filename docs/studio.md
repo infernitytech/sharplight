@@ -858,6 +858,14 @@ An inpainting ControlNet (`ImageGenerationCapabilities.SupportsInpaintingControl
 no control image: the page hides that input, says so in a caption and changes the *Mask* hint; choosing an *Input image* and a *Mask*
 runs the ControlNet on them (the run starts from noise, so *Strength* is hidden, and *Control scale* / *start* / *end* show). Its
 gallery sidecar records the ControlNet without a control image, and *Reuse settings* clears the control image without a notice.
+A ControlNet on VAE latents (SD3 / SD3.5 and FLUX.1 latent ControlNets, not inpainting ones:
+`ImageGenerationCapabilities.SupportsControlImageEncoding`; #1901) adds *Control encoding* (`ControlCondition.Encoding`) with a control image:
+*Signed* (2x − 1, what diffusers' pipelines feed the VAE) or *Half byte range* (x · 255 · 0.5 + 0.5, what
+stabilityai/stable-diffusion-3.5-large-controlnet-canny was trained with; docs/model-support/1744.md). The page picks *Half byte range* when
+the ControlNet's file or folder name (also a Hugging Face cache folder or Stability AI's `sd3.5_large_controlnet_canny` file name) or the
+catalog install's manifest (the verified `sd3.5-large-controlnet-canny` entry) names that ControlNet, otherwise *Signed*; switching the model
+or ControlNet resets the choice to the new default. The engine can't tell, since the canny, depth and blur ControlNets have the same config.
+A *Half byte range* run says so in the result summary.
 
 *Viewer.* The result is shown in a zoom and pan viewer (`ImageViewer`, shared control `ZoomPanView`): the mouse wheel and a pinch
 zoom around the pointer, dragging pans, a double click toggles fit and 100 %, the buttons give zoom out, zoom in, Fit and 100 %,
