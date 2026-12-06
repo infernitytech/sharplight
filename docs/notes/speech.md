@@ -242,6 +242,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   importer tests the encoder bytes. Reference: `make_pocket_tts_reference.py out text voice.wav seed "" <config.yaml> 10` with a copy of `english_2026-01.yaml` whose
   `weights_path` is a local file without `mimi.quantizer.input_proj.weight` (the package loads strictly). Free running with a cloned voice drifts from the reference after ~20
   frames (f32 rounding amplifies ~10x per 2-3 frames; teacher forced it agrees to 1e-6), so compare early frames and the frame count.
+  #1245: the gated repo is now readable with the swarm's HF token (`~/.cache/huggingface/token` on fedora-blackwell); its `languages/english` (= english_2026-10,
+  revision db04f0e6, bf16, 32-wide encoder output, `bos_before_voice`) is `~/models/tts/pocket-tts-cloning/languages/english` with reference case `pocket-tts-ref/clone-english`
+  (same text / voice / seed, the package's `english.yaml` with a local `weights_path`; this file loads strictly as is), artifact `models/pocket-tts-cloning-english-issue-1245.tar.gz`
+  (into `~/models/tts`). `PocketTtsCloningTests` runs both checkpoints (`Variants`).
   `PocketTtsImporter.FormatName` is the kebab-case format id (`pocket-tts`, #1089); the architecture and metadata prefix stay `pockettts` (#739 fixed an import that used the format id).
 
 - Qwen3-TTS GGUF pair (#821, `Qwen3TtsGgufTests`, docs/model-support.md 12): `~/models/tts/qwen3-tts-gguf` (0.6B CustomVoice + Base, b12774 `convert_hf_to_gguf.py
