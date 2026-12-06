@@ -25,8 +25,9 @@ namespace Sharplight.Llm;
 /// stderr: wall and device time of the features, the encoder, the decoder's first pass per window, its single-token steps and other passes,
 /// and with <c>SHARPLIGHT_MTL_PROFILE=1</c> / <c>SHARPLIGHT_VK_PROFILE=1</c> the encoder's and decoder's GPU time per launch kind
 /// (<see cref="Speech.SpeechStageTiming"/>, #1260). Reading device times waits for each run. Read when a recognizer compiles its graphs.</item>
-/// <item><c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS=&lt;n&gt;</c> (#1424, default 1000): the longest the serving scheduler skips its steps while every running request
-/// is an answer whose voice works on its first audio (<see cref="Serving.IHiddenStateSink.HoldsGeneration"/>); 0 never holds. Read when an answer is created.</item>
+/// <item><c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS=&lt;n&gt;</c> (#1424): process-wide measurement override of <see cref="Serving.Chat.ChatSpokenAnswer.FirstAudioHold"/> /
+/// <see cref="Serving.Chat.ModelServiceOptions.SpokenFirstAudioHold"/> (default 1 s), the longest the engine skips its steps while the request is an answer whose
+/// voice works on its first audio (<see cref="Serving.IHiddenStateSink.HoldsGeneration"/>); 0 never holds. Read in <c>Runtime.ProcessOverrides</c> when an answer is created (#1969).</item>
 /// <item><c>SHARPLIGHT_T2W_TIMING=1</c> (#1566): MiniCPM-o's token2wav writes one line per decoded chunk to stderr: per graph (encoder, flow estimator passes,
 /// HiFT's F0 graph and vocoder) runs, wall, device and wait time, and the host time outside the runs. Diagnostics only. Read once per process.</item>
 /// <item><c>SHARPLIGHT_T2W_DEVICE_FLOW=0</c> (#1575): MiniCPM-o's token2wav keeps every streamed answer's flow caches on the host (13 graph runs per chunk)
@@ -64,9 +65,6 @@ internal static class DiagnosticSwitches
 
     /// <summary>False when device sampling is disabled for the process.</summary>
     public static bool DeviceSampling { get; } = FeatureToggles.ReadBool("SHARPLIGHT_DEVICE_SAMPLING") is not false;
-
-    /// <summary>The longest hold for a spoken answer's first audio in ms (<c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c>, default 1000; 0 = none).</summary>
-    public static int SpokenFirstAudioHoldMs => Math.Max(0, FeatureToggles.ReadInt("SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS") ?? 1000);
 
     /// <summary>
     /// The block-scaled FP8 mode forced for the process (<c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>), overriding

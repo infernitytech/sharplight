@@ -30,6 +30,21 @@ public sealed class FirstAudioHoldTests
     private static void Rows(ChatAnswerStream stream, int position, string text)
         => stream.Rows(position, text.Select(c => (int)c).ToArray(), new float[text.Length]);
 
+    /// <summary>
+    /// The hold is a typed option (#1969): the answer's own <see cref="ChatSpokenAnswer.FirstAudioHold"/>, else the serving model's
+    /// <see cref="ModelServiceOptions.SpokenFirstAudioHold"/>, else 1 s.
+    /// </summary>
+    [Fact]
+    public void The_hold_is_the_answers_else_the_models_else_one_second()
+    {
+        using var answer = new Speaker().Answer(null);
+        Assert.Equal(TimeSpan.FromSeconds(1), answer.FirstAudioHoldInEffect);
+        answer.ServiceFirstAudioHold = TimeSpan.FromMilliseconds(300);
+        Assert.Equal(TimeSpan.FromMilliseconds(300), answer.FirstAudioHoldInEffect);
+        answer.FirstAudioHold = TimeSpan.Zero;
+        Assert.Equal(TimeSpan.Zero, answer.FirstAudioHoldInEffect);
+    }
+
     [Fact]
     public async Task The_stream_holds_while_its_reader_works_on_a_chunk_or_asked_for_the_hold()
     {
@@ -108,7 +123,7 @@ public sealed class FirstAudioHoldTests
 
         public TaskCompletionSource Speak { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public ChatSpokenAnswer Answer(TimeSpan hold)
+        public ChatSpokenAnswer Answer(TimeSpan? hold)
             => new("default", 16000, new Dictionary<string, object?>(), [], (stream, ct) => SpeakAsync(stream, ct)) { FirstAudioHold = hold };
 
         private async IAsyncEnumerable<AudioBuffer> SpeakAsync(ChatAnswerStream stream, [EnumeratorCancellation] CancellationToken cancellationToken)

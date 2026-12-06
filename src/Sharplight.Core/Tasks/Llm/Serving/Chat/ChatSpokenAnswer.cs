@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Sharplight.Audio;
+using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving.Chat;
 
@@ -80,9 +81,24 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
 
     /// <summary>
     /// The longest the language model yields the device to the voice's first audio (<see cref="IHiddenStateSink.HoldsGeneration"/>, #1424): from when the voice
-    /// takes its first text chunk; <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c> (default 1000 ms), zero = never.
+    /// takes its first text chunk; zero (or less) never holds. Null (default): the serving model's <see cref="ModelServiceOptions.SpokenFirstAudioHold"/>, else
+    /// 1 s. Set it before the answer is passed in <see cref="ChatRequest.Speech"/>. The feature toggle <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c> overrides it
+    /// for the process (measurements; read when the answer is created). With the batching engine of Sharplight Server, how much of the device a holding answer
+    /// gets while other requests run is that engine's setting.
     /// </summary>
-    internal TimeSpan FirstAudioHold { get; init; } = TimeSpan.FromMilliseconds(DiagnosticSwitches.SpokenFirstAudioHoldMs);
+    public TimeSpan? FirstAudioHold { get; set; }
+
+    /// <summary>The default hold when <see cref="FirstAudioHold"/> is null and the serving model sets none.</summary>
+    internal static readonly TimeSpan DefaultFirstAudioHold = TimeSpan.FromSeconds(1);
+
+    /// <summary>The serving model's <see cref="ModelServiceOptions.SpokenFirstAudioHold"/>, set by the <see cref="ModelService"/> that starts the request.</summary>
+    internal TimeSpan? ServiceFirstAudioHold { get; set; }
+
+    /// <summary>The hold forced for the process when the answer was created (<c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c>), or null.</summary>
+    private readonly TimeSpan? _processHold = ProcessOverrides.SpokenFirstAudioHold;
+
+    /// <summary>The hold in effect: the process override, else <see cref="FirstAudioHold"/>, else the serving model's, else 1 s.</summary>
+    internal TimeSpan FirstAudioHoldInEffect => _processHold ?? FirstAudioHold ?? ServiceFirstAudioHold ?? DefaultFirstAudioHold;
 
     /// <summary>Whether the answer is spoken while its text is generated.</summary>
     internal bool Streams => _stream is not null;
@@ -163,13 +179,13 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
 
     /// <summary>
     /// A voice that speaks while the text is generated holds the generation from when it takes its first text chunk until its first audio is out (#1424), while
-    /// it is not waiting for more text or once it has what that audio needs (<see cref="ChatAnswerStream.HoldGeneration"/>), and for at most <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c> (1000 ms; 0 = never). On one GPU each language-model step
+    /// it is not waiting for more text or once it has what that audio needs (<see cref="ChatAnswerStream.HoldGeneration"/>), and for at most <see cref="FirstAudioHold"/> (1 s by default; 0 = never). On one GPU each language-model step
     /// otherwise slows the voice's steps (Apple M6, MiniCPM-o 4.5: token2wav's first chunk 430 ms beside the decode steps instead of ~200 ms). The text has the
     /// time: its next chunk is needed only after the first audio chunk's second of speech.
     /// </summary>
     bool IHiddenStateSink.HoldsGeneration
-        => _stream is { } stream && FirstAudioHold > TimeSpan.Zero && Volatile.Read(ref _firstAudio) == 0 && Volatile.Read(ref _completed) == 0
-            && stream.Holds(out long since) && System.Diagnostics.Stopwatch.GetElapsedTime(since) < FirstAudioHold;
+        => _stream is { } stream && FirstAudioHoldInEffect is var hold && hold > TimeSpan.Zero && Volatile.Read(ref _firstAudio) == 0 && Volatile.Read(ref _completed) == 0
+            && stream.Holds(out long since) && System.Diagnostics.Stopwatch.GetElapsedTime(since) < hold;
 
     void IHiddenStateSink.Rows(int position, ReadOnlySpan<int> tokens, ReadOnlySpan<float> hidden)
     {

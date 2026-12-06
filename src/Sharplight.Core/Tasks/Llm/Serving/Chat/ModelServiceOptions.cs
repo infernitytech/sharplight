@@ -30,6 +30,12 @@ public sealed class ModelServiceOptions
     /// </summary>
     public IChatSpeechOutput? SpeechOutput { get; set; }
     /// <summary>
+    /// Spoken answers (<see cref="ChatRequest.Speech"/>) whose voice speaks while the text is generated: the longest the language model yields the device to
+    /// the voice's first audio (#1424; on one GPU the decode steps otherwise slow the voice's first chunk). Zero never holds. Null (default): 1 s. An answer's
+    /// own <see cref="ChatSpokenAnswer.FirstAudioHold"/> wins; the feature toggle <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c> overrides both for the process.
+    /// </summary>
+    public TimeSpan? SpokenFirstAudioHold { get; set; }
+    /// <summary>
     /// Decodes the encoded files of audio parts (<see cref="AudioData.Bytes"/>, e.g. MP3) for a model served with audio input; null: WAV only
     /// (<see cref="Audio.WavFile"/>). Parts with decoded <see cref="AudioData.Samples"/> need no decoder.
     /// </summary>
