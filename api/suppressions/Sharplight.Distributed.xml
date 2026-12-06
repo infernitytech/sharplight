@@ -52,6 +52,20 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.SegmentWorkerDevice.#ctor(System.String,System.String,Sharplight.Runtime.DeviceKind,System.Int64,System.Int64,System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.SegmentWorkerDevice.Deconstruct(System.String@,System.String@,Sharplight.Runtime.DeviceKind@,System.Int64@,System.Int64@,System.Boolean@)</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Distributed.Transport.ISegmentTransport.ConnectAsync(Sharplight.Distributed.Transport.SegmentEndpoint,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
     <Right>lib/net11.0/Sharplight.Distributed.dll</Right>

@@ -255,7 +255,7 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): the 8x8 f32 simdgroup-matrix kernel on Metal (<see cref="RelativeAttentionFragments"/>), else the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
+    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): Metal 4 tensor operations with f16 products where those are allowed (<see cref="RelativeAttentionTensorOps"/>), the 8x8 f32 simdgroup-matrix kernel on Metal (<see cref="RelativeAttentionFragments"/>), else the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
     /// otherwise one workgroup per (query row, head). The scores are computed twice
     /// (once for the softmax maximum and sum, once per tile of keys whose weights the threads then apply to their output dimensions), so
     /// nothing scales with the row count but the loop trip counts.
@@ -270,6 +270,12 @@ internal sealed partial class GraphLowerer
         var pos = AsDenseF32(Ref(n.Inputs[4]), "relattn-p");
         var spans = n.Inputs.Length > 5 ? DenseInput(n.Inputs[5], "relattn-spans") : null;
         var y = Produce(n.Output);
+        if (RelativeAttentionTensorOps(n, qc.Shape[2], v.Shape[2]))
+        {
+            LowerTensorOpRelativeAttention(n, qc, qp, k, v, pos, spans, y);
+            return;
+        }
+
         if (RelativeAttentionFragments(v.Shape[2]))
         {
             LowerFragmentRelativeAttention(n, qc, qp, k, v, pos, spans, y);

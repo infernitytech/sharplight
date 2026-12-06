@@ -117,6 +117,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
   groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
   The M6 reports `MTLGPUFamilyApple11`.
+  `matmul2d` rates on the M6 (#1481, `bench/results/1481/*.swift`): f16 / bf16 operands 16-21 TFLOPS, f32 operands ~4.5-4.8 (the 8x8
+  `simdgroup_float8x8` rate, ~5), 8-row products (`execution_simdgroups<1>`) half rate; 16-row products on 2 SIMD-groups 18-21, 32 rows and up full rate.
   `gemm_sg` form 2 (#1310, benchmarks §381, default; `SHARPLIGHT_GEMM_TM_FORM=1` = the 64 x 128 form): 128 tokens x 64 rows on 4
   SIMD-groups, only W staged (dequantized f16), `matmul2d` reads x from device memory (the f16 copy, as llama.cpp's tensor kernel); K steps of
   64 where K allows (`SG_TM2_K`); tiles in groups of 8 token tiles (`SG_TM2_G`; column-fastest order re-reads x: ffn_down 10.1 → 8.5 ms).

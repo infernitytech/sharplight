@@ -146,6 +146,11 @@ public static class SharplightServerExtensions
                 api.MapSharplightTimeSeries();
             }
 
+            if (endpoint.Bio)
+            {
+                api.MapSharplightBio();
+            }
+
             if (endpoint.Classification)
             {
                 api.MapSharplightClassification();

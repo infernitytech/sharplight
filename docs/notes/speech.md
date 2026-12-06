@@ -193,6 +193,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   threadgroup memory, the softmax in registers (a lane's score elements share its accumulator elements' row; 4 lanes per row, xor 1 / 8) and
   the probabilities fed to P·V as A fragments unchanged. Fragment products of each 32-dim chunk / key step start from zero and are added to
   f32 registers (#907). Staging the qc / qp rows per key step cost as much as the products (first version no faster than the scalar kernel).
+  Under fast / reduced matrix precision on M5 / M6 it runs on Metal 4 tensor operations instead (#1481, docs/benchmarks/1481.md,
+  `GraphLowerer.RelativeAttentionTensorOps.cs`, `SHARPLIGHT_RELATTN_TM=0`): an f16 copy launch with zero rows around the inputs, then `matmul2d`
+  score products from device memory (content 32 x 32 and position 32 x 64 per half of 4 SIMD-groups), the softmax through threadgroup memory
+  (P · 2^14 in f16) and P·V on carried accumulators. Canary 1B: 11.4 → 4.9 + 2.5 (copy) ms over 32 layers. Strict keeps the f32 kernel:
+  `matmul2d` on f32 operands runs at the simdgroup f32 rate, and 3 split-f16 products per term would cost what the f32 products cost.
 - Pointwise SequenceConv2d (#1420, docs/benchmarks/1420.md): 1×1 / stride 1 / one group runs as `seqconv2d-rows` transpose + the weight type's matmul +
   `seqconv2d-cols` transpose with the bias (`LowerPointwiseSequenceConv2d`; `SHARPLIGHT_SEQCONV2D_GEMM=0` for the direct kernel). The 3×3 stride-2 and
   depthwise subsampling convolutions still run the direct kernel (0.74 / 0.88 ms at 2940 frames on the M6). `SHARPLIGHT_SPEECH_TIMING=1` lists only the

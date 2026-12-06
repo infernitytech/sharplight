@@ -45,6 +45,15 @@ public static class SharplightApiNames
     /// <summary>Sharplight <c>POST /v1/timeseries/forecast</c>.</summary>
     public const string TimeSeriesForecast = "timeseries.forecast";
 
+    /// <summary>Sharplight <c>POST /v1/bio/embeddings</c> (biological sequence embeddings).</summary>
+    public const string BioEmbeddings = "bio.embeddings";
+
+    /// <summary>Sharplight <c>POST /v1/bio/predict</c> (masked residue predictions).</summary>
+    public const string BioPredict = "bio.predict";
+
+    /// <summary>Sharplight <c>POST /v1/bio/variants</c> (zero-shot variant effect scores).</summary>
+    public const string BioVariants = "bio.variants";
+
     /// <summary>Sharplight <c>POST /v1/classify</c>.</summary>
     public const string Classify = "classify";
 
@@ -96,6 +105,9 @@ public static class SharplightApiNames
         ("/v1/images/generations", OpenAiImagesGenerations),
         ("/v1/images/edits", OpenAiImagesEdits),
         ("/v1/timeseries/forecast", TimeSeriesForecast),
+        ("/v1/bio/embeddings", BioEmbeddings),
+        ("/v1/bio/predict", BioPredict),
+        ("/v1/bio/variants", BioVariants),
         ("/v1/classify/zero-shot", ClassifyZeroShot),
         ("/v1/classify/tokens", ClassifyTokens),
         ("/v1/classify/entities", ClassifyEntities),

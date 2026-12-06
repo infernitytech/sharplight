@@ -1173,6 +1173,12 @@ internal static class DiagnosticSwitches
     public static bool RelativeAttentionFragments { get; } = IsNotZero("SHARPLIGHT_RELATTN_SG");
 
     /// <summary>
+    /// True (default) when RelativeAttention runs on Metal 4 tensor operations with single f16 products where f16 products are allowed
+    /// (reduced / fast matrix precision; #1481). <c>SHARPLIGHT_RELATTN_TM=0</c> keeps the f32 simdgroup kernel (#1421).
+    /// </summary>
+    public static bool RelativeAttentionTensorOps { get; } = IsNotZero("SHARPLIGHT_RELATTN_TM");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>
