@@ -182,7 +182,7 @@ public sealed class HostingConfigurationTests
             Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
             Performance = new HostedPerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true },
-            PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
+            PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, SpokenFirstAudioHold = TimeSpan.FromMilliseconds(250), IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
         };
         foreach (var property in typeof(HostedModelTuning).GetProperties())
         {

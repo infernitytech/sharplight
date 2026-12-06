@@ -110,6 +110,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ImageDecoder(context),
                 VideoDecoder = VideoDecoder(context),
                 ResponseFormatHint = settings.ResponseFormatHint ?? true,
+                SpokenFirstAudioHold = settings.SpokenFirstAudioHold,
             },
             VoiceLibrary = context.Services.GetService<StorageLayout>() is { } storage ? new Speech.VoiceLibrary(storage) : null,
         };

@@ -164,6 +164,32 @@ public sealed class ModelHostingJsonTests
         Assert.True(again.Models[1].ResponseFormatHint);
     }
 
+    /// <summary>#1978: <c>spokenFirstAudioHold</c> (seconds or a span) per model over the defaults, round-trips and reaches <see cref="Sharplight.Llm.Serving.Chat.ModelServiceOptions.SpokenFirstAudioHold"/>.</summary>
+    [Fact]
+    public void SpokenFirstAudioHoldParsesRoundTripsAndReachesTheService()
+    {
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
+        Assert.Null(unset.SpokenFirstAudioHold);
+        Assert.Null(ServiceOf(unset).SpokenFirstAudioHold);
+
+        var options = ModelHostingJson.Parse("""
+            { "defaults": { "spokenFirstAudioHold": "500ms" },
+              "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "spokenFirstAudioHold": 2 },
+                          { "name": "c", "path": "/c.slm", "spokenFirstAudioHold": 0 } ] }
+            """);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), options.Defaults.SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), ServiceOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults)).SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromSeconds(2), ServiceOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults)).SpokenFirstAudioHold);
+        // Zero is kept (never holds), not taken as unset.
+        Assert.Equal(TimeSpan.Zero, ServiceOf(HostedModelSettings.Resolve(options.Models[2], options.Defaults)).SpokenFirstAudioHold);
+
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.Equal(TimeSpan.FromMilliseconds(500), again.Defaults.SpokenFirstAudioHold);
+        Assert.Null(again.Models[0].SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromSeconds(2), again.Models[1].SpokenFirstAudioHold);
+        Assert.Throws<FormatException>(() => ModelHostingJson.Parse("""{ "defaults": { "spokenFirstAudioHold": "soon" } }"""));
+    }
+
     private static Sharplight.Llm.Serving.Chat.ModelServiceOptions ServiceOf(HostedModelSettings settings)
     {
         var context = new HostedModelLoadContext(settings, new SharplightHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());

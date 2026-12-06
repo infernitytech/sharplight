@@ -1873,7 +1873,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `.Bf16ProjectionOutputs` `SHARPLIGHT_QKV_OUT_BF16`, `.FusedAttentionGate` `SHARPLIGHT_ATTN_GATE`; carried as `CompileOptions.Performance`),
   `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling`, `ModelServiceOptions.SpokenFirstAudioHold` /
   `ChatSpokenAnswer.FirstAudioHold` (the longest a spoken answer's voice holds the generation for its first audio, default 1 s,
-  `SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS`, #1969). The batching scheduler's switches (step floor, rows per sequence, tile-aware prompts, tile
+  `SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS`, #1969; hosting JSON `spokenFirstAudioHold`, serve `--model` key `first-audio-hold-ms`, #1978). The batching scheduler's switches (step floor, rows per sequence, tile-aware prompts, tile
   edges, shape buckets and their price, step pace divisor, spoken first-audio share, step stretch, wave hold, KV admission) are typed
   properties of Sharplight Server's `EngineOptions` since #1969 (server configuration `inference:batching:scheduler:*`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
@@ -1883,7 +1883,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `cpuThreads`; the CLIs' `--matrix-precision`, `--batch-invariant on|off`, `--bf16-residual` / `--bf16-gated-activations` /
   `--bf16-projection-outputs` / `--fused-attention-gate on|off` (serve `--model` keys of the same names), `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features`, `--warm-up on|off` (both also `sharplight-transcribe`; `serve --model` keys `precision`,
-  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`);
+  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`, `first-audio-hold-ms`);
   Studio's load options (*Matrix precision*, *Performance overrides*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
