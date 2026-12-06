@@ -147,14 +147,14 @@ internal sealed partial class GraphLowerer
 
                 if (throughReshapes)
                 {
-                    // Every reader takes rows of the same length, whole norm rows each.
+                    // Every reader takes rows of the same length, whole norm rows each (rank 3: rows of a batch-leading x, #1797).
                     var xShape = node.Inputs[0].Shape;
-                    if (xShape.Rank != 2 || xShape[1].IsSymbolic || xShape[1].Fixed % k != 0 || (any && xShape[1].Fixed != readerK))
+                    if (xShape.Rank is < 2 or > 3 || xShape[-1].IsSymbolic || xShape[-1].Fixed % k != 0 || (any && xShape[-1].Fixed != readerK))
                     {
                         return null;
                     }
 
-                    readerK = xShape[1].Fixed;
+                    readerK = xShape[-1].Fixed;
                 }
 
                 // The weights' stored type (repacked formats such as Q8_0R decide the GEMM), else the graph's.
@@ -317,9 +317,11 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private (int Index, long Group)? AddFp8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count, List<Value> prefill)
     {
-        // Batch-invariant serving (#1472): the E4M3 rows come from quantize_fp8 at every row count, not from the norm's own coding
-        // from NormCopyPrefillMinRows rows.
-        if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32 || BatchInvariantGemmForms)
+        // Batch-invariant serving (#1697): the norm codes the same f32 values it would store (its pass-2 expression) with quantize_fp8's
+        // arithmetic (e4m3_group_scale / e4m3_pack4), so its E4M3 rows from NormCopyPrefillMinRows rows are those quantize_fp8 writes for
+        // smaller steps, bit for bit.
+        if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+            || (BatchInvariantGemmForms && !DiagnosticSwitches.BatchInvariantFp8NormCopy))
         {
             return null;
         }

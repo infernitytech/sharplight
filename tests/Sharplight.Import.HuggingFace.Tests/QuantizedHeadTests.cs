@@ -125,6 +125,8 @@ public sealed class QuantizedHeadTests : IDisposable
         using var file = SafetensorsFile.Open(path);
         var layout = Assert.Single(HfCompressedIntLayouts.Find(settings.RootElement, file.Tensors, []));
         Assert.Equal(expected, layout.SymmetricZero);
+        // Integer zero points either way (#1387: the CUDA int8 GEMM folds them into signed codes).
+        Assert.True(layout.IntegerZero);
         Assert.Equal(DataType.Q4Z_G32, HfIntegerWeights.TargetType(layout));
     }
 

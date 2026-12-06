@@ -16,7 +16,7 @@ public static partial class CatalogValidator
         ModelKinds.SemanticSegmentation, ModelKinds.DepthEstimation, ModelKinds.Ocr, ModelKinds.ImageUpscaling, ModelKinds.AudioCodec,
         ModelKinds.VoiceActivity, ModelKinds.AudioSeparation, ModelKinds.AudioEmbedding, ModelKinds.MusicGeneration, ModelKinds.AudioGeneration, ModelKinds.TimeSeriesForecasting, ModelKinds.RobotAction, EmbeddingsKind, RerankerKind,
         ModelKinds.TextClassification, ModelKinds.ZeroShotClassification, ModelKinds.TokenClassification, ModelKinds.EntityExtraction, ModelKinds.ThreeDGeneration,
-        ModelKinds.MultiVectorEmbedding,
+        ModelKinds.MultiVectorEmbedding, ModelKinds.BioSequence,
     ];
 
     /// <summary>The companion roles.</summary>

@@ -33,6 +33,12 @@ internal sealed partial class GraphLowerer
         /// scale the launch's last argument), or null for the split rows of <c>O_SPLIT</c>.
         /// </summary>
         public float? CodeScale { get; init; }
+
+        /// <summary>
+        /// Whether <see cref="Variants"/> are <c>combine</c> forms of key-split attention writing the codes (<c>O_Q8</c> with
+        /// <c>FA_KSPLIT</c> &gt; 1, #1741): <c>fe</c>'s launch stays as it is and <see cref="EmitFlashCombine"/> emits them.
+        /// </summary>
+        public bool InCombine { get; init; }
     }
 
     /// <summary>

@@ -99,6 +99,18 @@ internal sealed partial class GraphLowerer
         => DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RXN", out var rxn) && rxn == "3" ? 3 : 2;
 
     /// <summary>
+    /// True when the int8 MMA GEMM takes <paramref name="weights"/> (one launch's matrices) as signed codes q - z (<c>MQN_ZINT</c>, #1387):
+    /// Q4Z_G32 / Q4Z_G128 whose zero points are all integer codes (<see cref="Models.WeightInfo.IntegerZero"/>: GPTQ / AWQ /
+    /// compressed-tensors). The zero point then needs no minimum-term FFMA (two FFMAs per accumulator and 32-value block instead of three):
+    /// RTX PRO 6000 at the 300 W cap, Qwen3.8-27B AWQ-INT4 shapes at 2,048 rows, 3-6 % less time and 5-11 % less energy per launch
+    /// (docs/benchmarks/1387.md). Not bit-identical to the minimum-term form (C' = sum q_x (q - z) is exact, the old - z d s_x product was
+    /// rounded). <c>SHARPLIGHT_NATIVE_MMQ_ZINT=0</c> keeps the minimum term.
+    /// </summary>
+    private static bool NativeMmqIntegerZero(params TensorRef[] weights)
+        => DiagnosticSwitches.NativeMmqZint
+           && weights.All(w => (w.Type == DataType.Q4Z_G32 || w.Type == DataType.Q4Z_G128) && w.Buffer.Weight is { IntegerZero: true });
+
+    /// <summary>
     /// True when Q4_K / Q5_K / Q6_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191 / §196: 10-18 % fewer cycles than
     /// the staged form on the RTX 4090, bit-identical output; §197: 21-30 % fewer for Q4_K / Q5_K on Blackwell sm_120, so no
     /// compute-capability gate), Q4Z_G32 (#1330; its 80 raw bytes per row and step fill Q4_K's weight stage) and Q4Z_G128 (#1345; the five
@@ -270,7 +282,7 @@ internal sealed partial class GraphLowerer
     {
         var tileRows = NativeMmqTileRowsOf(NativeMmqGridColumns(p.Node, p.N), p.K);
         var (variants, scratch, arrivals) = NativeMmqVariants(p.W.Type, p.N, p.K, minRows, rowsMax, p.RowCount, epilogue?.Source ?? "", dual: false, q8Only: null,
-            y8From: long.MaxValue, tileRows, NativeMmqSplitOf(p.Node, p.N, p.K, tileRows), ReachableRowCounts(p, minRows, rowsMax));
+            y8From: long.MaxValue, NativeMmqIntegerZero(p.W), tileRows, NativeMmqSplitOf(p.Node, p.N, p.K, tileRows), ReachableRowCounts(p, minRows, rowsMax));
         if (epilogue is not null)
         {
             // MQN_YSPLIT (#1710): the column members' outputs (y, y_1, y_2) instead of one output.
@@ -442,6 +454,10 @@ internal sealed partial class GraphLowerer
         long k = w.Shape[2];
         var macros = Macros(("K", k), ("N", outputs), ("Y_STRIDE", outputs), ("MQN_FMT", NativeMmqFormat(w.Type)), ("MQN_BM", NativeMmqMoeTileRows),
             ("MQN_DUAL", dual ? 1 : 0), ("MQN_MOE", 1), ("MQN_X_DIV", perItem ? "1" : moeMacros["S"]), ("MQN_SKIP", 1));
+        if (NativeMmqIntegerZero(w))
+        {
+            macros["MQN_ZINT"] = "1";
+        }
         foreach (string name in (string[])["ROW_BYTES", "EXPERT_BYTES", "MAXTILES", "S"])
         {
             macros[name] = moeMacros[name];
@@ -548,7 +564,7 @@ internal sealed partial class GraphLowerer
         var tileRows = NativeMmqTileRowsOf(Grid.Div(2 * n, NativeMmqColumns), k);
         var (variants, scratch, arrivals) = NativeMmqVariants(weightA.Type, n, k, minRows, rowsMax, rowsOf,
             epilogue.Replace("F8N_EPI2", "MQN_EPI2", StringComparison.Ordinal), dual: true, q8Only: y8 is null ? null : () => q8Only, y8From,
-            tileRows, NativeMmqSplitOf(null, n, k, tileRows), ReachableRowCounts(x, rowsPerLead, minRows, rowsMax));
+            NativeMmqIntegerZero(weightA, weightB), tileRows, NativeMmqSplitOf(null, n, k, tileRows), ReachableRowCounts(x, rowsPerLead, minRows, rowsMax));
         Emit($"{label} native mmq", nodes, variants,
             y8 is null
                 ? [Pointer(quantized), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(scratch), Pointer(arrivals), TokenArg(x, rowsPerLead)]
@@ -563,13 +579,14 @@ internal sealed partial class GraphLowerer
     /// partial slices and arrival counters they use. The <paramref name="dual"/> form's tiles cover the interleaved rows of two matrices
     /// (2 <paramref name="n"/> rows), its source starting with <paramref name="prefix"/> (the epilogue). With <paramref name="q8Only"/> the dual
     /// form also stores the q8_1 rows of its products (<c>MQN_Y8</c>) from <paramref name="y8From"/> rows: one variant with the f32 rows,
-    /// one without for when q8Only holds, and below <paramref name="y8From"/> one storing the f32 rows only (<c>MQN_Y8_ARG</c>).
+    /// one without for when q8Only holds, and below <paramref name="y8From"/> one storing the f32 rows only (<c>MQN_Y8_ARG</c>). With
+    /// <paramref name="zint"/> the weights are read as signed codes q - z (<c>MQN_ZINT</c>, <see cref="NativeMmqIntegerZero"/>).
     /// <paramref name="tileRowsOf"/> gives the token tile rows of a row count (<see cref="NativeMmqTileRowsOf"/>), <paramref name="splitOf"/>
     /// its K split (<see cref="NativeMmqSplitOf"/>). <paramref name="rowCounts"/> are the row counts in that range a batch can have
     /// (<see cref="ReachableRowCounts(TensorRef, long, long, long)"/>): configurations no batch selects are not compiled.
     /// </summary>
     private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeMmqVariants(DataType type, long n, long k, long minRows, long rowsMax,
-        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, long y8From, Func<long, int> tileRowsOf, Func<long, int> splitOf,
+        Func<Bindings, long> rowsOf, string prefix, bool dual, Func<bool>? q8Only, long y8From, bool zint, Func<long, int> tileRowsOf, Func<long, int> splitOf,
         IEnumerable<long> rowCounts)
     {
         long tileRowsTotal = dual ? 2 * n : n;
@@ -605,6 +622,11 @@ internal sealed partial class GraphLowerer
             if (y8 == 0 && q8Only is not null)
             {
                 macros["MQN_Y8_ARG"] = "1";
+            }
+
+            if (zint)
+            {
+                macros["MQN_ZINT"] = "1";
             }
 
             foreach (var (name, value) in DiagnosticSwitches.NativeMmqExtraMacros)
@@ -730,6 +752,7 @@ internal sealed partial class GraphLowerer
         var arrivals = SplitArrivals(Grid.Div(n, NativeMmqColumns) * Grid.Div(first.MaxRows, configs.Min(c => c.TileRows)));
         Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
         bool raw = NativeMmqRaw(type);
+        bool zint = NativeMmqIntegerZero([.. parts.Select(pt => pt.Weight)]);
         var variants = configs.Select(c =>
         {
             int most = Math.Max(c.S0, Math.Max(c.S1, c.S2));
@@ -739,6 +762,11 @@ internal sealed partial class GraphLowerer
             if (parts.Count > 2)
             {
                 macros["MQN_S2"] = c.S2.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (zint)
+            {
+                macros["MQN_ZINT"] = "1";
             }
 
             foreach (var (name, value) in DiagnosticSwitches.NativeMmqExtraMacros)

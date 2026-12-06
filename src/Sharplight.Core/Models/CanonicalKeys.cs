@@ -129,6 +129,11 @@ public static class CanonicalKeys
     public const string TokenizerSeparatorId = "tokenizer.separator_token_id";
     /// <summary>Classifier token id (BERT [CLS], RoBERTa &lt;s&gt;).</summary>
     public const string TokenizerClassifierId = "tokenizer.classifier_token_id";
+    /// <summary>
+    /// The residue alphabet of a biological sequence model (string: "protein", "dna" or "rna"); set by importers of protein / DNA language models
+    /// (ESM-2), whose bidirectional encoders then get <see cref="WellKnown.PredictMaskedGraph"/> and serve <c>Sharplight.Bio.IBioSequenceModel</c>.
+    /// </summary>
+    public const string BioSequenceAlphabet = "bio.alphabet";
     /// <summary>Mask token id (masked language models).</summary>
     public const string TokenizerMaskId = "tokenizer.mask_token_id";
     /// <summary>

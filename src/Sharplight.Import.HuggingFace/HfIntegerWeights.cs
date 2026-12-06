@@ -222,6 +222,7 @@ internal static class HfIntegerWeights
             SymmetricZero = layout.SymmetricZero && (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128
                 ? layout.Bits == 4
                 : (type == DataType.Q8Z_G32 || type == DataType.Q8Z_G128) && layout.Bits == 8),
+            IntegerZero = layout.IntegerZero,
         };
         return new SafetensorsTensor
         {

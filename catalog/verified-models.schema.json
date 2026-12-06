@@ -67,7 +67,8 @@
               "token-classification",
               "entity-extraction",
               "3d-generation",
-              "multi-vector-embedding"
+              "multi-vector-embedding",
+              "bio-sequence"
             ]
           },
           "family": {

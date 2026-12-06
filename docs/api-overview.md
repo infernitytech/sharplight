@@ -799,6 +799,36 @@ var joint = await forecaster.ForecastAsync(new TimeSeriesForecastRequest
 TimeSeriesForecast sales = joint.Targets[0];
 ```
 
+### Biological sequences
+
+`bio-sequence` models are protein (and later nucleotide) language models (`Sharplight.Bio.IBioSequenceModel`, `services.AddBioSequenceModel(...)`): ESM-2
+(Hugging Face `esm` with rotary positions: `EsmForMaskedLM` / `EsmModel`) imports onto the canonical decoder as a bidirectional encoder (pre-norm layer
+norms, rotary over the whole head, plain GELU MLP, final layer norm), keeps its masked-LM head as `mlm_head.*` and marks itself with
+`bio.alphabet` (`CanonicalKeys.BioSequenceAlphabet`), which adds the packed-sequence graph `predict_masked` (`WellKnown.PredictMaskedGraph`: per token the
+masked-LM logits followed by the final hidden state). ESM's token dropout (mask-token embeddings zeroed, all embeddings scaled by 0.88 / (1 − the
+sequence's mask share)) is part of the graph (`decoder.token_dropout.*`, `MaskedTokenDropout`). Its `EsmTokenizer` (vocab.txt only) becomes the tokenizer
+model `greedy` (leftmost-longest match over the vocabulary, whitespace dropped). The client reads three things from one pass:
+
+- `EmbedAsync(sequences, options)`: the mean final hidden state over the residue tokens (special tokens left out), optionally one vector per residue
+  (`IncludeResidues`). The result owns pooled buffers (`using var`).
+- `PredictAsync(sequence)`: log-probabilities over `Vocabulary` at every residue position; write `MaskToken` (`<mask>`) where a residue is unknown.
+  `MostLikelySequence()` fills them in.
+- `ScoreVariantsAsync(sequence, ["K2R", "A4G:Y5F"], options)`: zero-shot variant effects, Σ log p(mutant) − log p(wild type) per substitution
+  (`BioVariantScoring.MaskedMarginal`, one pass per substituted position with it masked, the default; `WildTypeMarginal`, one pass).
+
+The text embedder (`ITextEmbedder`) also serves these models (mean over all rows, specials included). Hosts detect the kind from the graph
+(`TaskKindClients.DetectTaskKind`).
+
+```csharp
+services.AddBioSequenceModel(o => { o.ModelPath = "facebook/esm2_t33_650M_UR50D"; o.Devices = [slot]; });
+var esm = provider.GetRequiredService<IBioSequenceModel>();
+using var embeddings = await esm.EmbedAsync(["MKTAYIAKQRQISFVKSHFSRQ"]);
+ReadOnlyMemory<float> vector = embeddings.Embeddings[0].Vector;
+using var prediction = await esm.PredictAsync("MKTAYIAK" + esm.MaskToken + "QRQISFVKSHFSRQ");
+string filled = prediction.MostLikelySequence();
+IReadOnlyList<BioVariantScore> scores = await esm.ScoreVariantsAsync("MKTAYIAKQRQISFVKSHFSRQ", ["K2R", "A4G:Y5F"]);
+```
+
 ### Video enhancement
 
 Video restoration and super-resolution models are of kind `video-enhancement` with the client `IVideoEnhancer`: the frames of a clip

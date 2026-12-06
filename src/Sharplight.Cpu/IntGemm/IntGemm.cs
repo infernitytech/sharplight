@@ -132,7 +132,8 @@ internal static unsafe partial class IntGemm
     }
 
     /// <summary>Bytes of one packed activation tile of <paramref name="k"/> values.</summary>
-    public static long ATileBytes(long k, int group) => k * MR + 2 * (k / group) * MR * sizeof(float);
+    /// <remarks><paramref name="group"/> may be <see cref="KC"/> for the per-chunk scales of <see cref="PackDynamic"/> (the last chunk shorter).</remarks>
+    public static long ATileBytes(long k, int group) => k * MR + 2 * ((k + group - 1) / group) * MR * sizeof(float);
 
     /// <summary>Bytes of one packed weight chunk of <paramref name="kc"/> values.</summary>
     public static long BChunkBytes(int kc, int group, bool signs) => (long)kc * NR * (signs && SignBytes ? 2 : 1) + 2L * (kc / group) * NR * sizeof(float);
@@ -633,6 +634,56 @@ internal static unsafe partial class IntGemm
             Bb = Ba + kc / group * nr;
             Groups = kc / group;
             Group = group;
+        }
+
+        private Panels(int* aq, float* adx, float* ags, byte* bq, byte* bs, float* ba, float* bb, int groups, int group, IntGemmChunkLayout layout)
+        {
+            Aq = aq;
+            Adx = adx;
+            Ags = ags;
+            Bq = bq;
+            Bs = bs;
+            Ba = ba;
+            Bb = bb;
+            Groups = groups;
+            Group = group;
+            Layout = layout;
+        }
+
+        /// <summary>
+        /// The panels of a whole chunk summed as one group (#1802): the tile adds code · activation products in int32 over all
+        /// <paramref name="kc"/> values and converts and scales once, instead of once per 32 values. Valid where the weight's multiplier
+        /// and offset are the same for every group of the chunk in each column (Q8_0 of block scale 1, <see cref="DynamicInt8MatMulOp"/>)
+        /// and the activation tile was packed by <see cref="PackDynamic"/> with group <see cref="KC"/> (one scale and sum per chunk).
+        /// Int32 is exact there: |code · activation| ≤ 255 · 128 over at most <see cref="KC"/> values.
+        /// </summary>
+        /// <param name="aTile">Activation tile of <paramref name="k"/> values packed with group <see cref="KC"/>.</param>
+        /// <param name="k">Values per activation row.</param>
+        /// <param name="kb">First value of the chunk (a multiple of <see cref="KC"/>).</param>
+        /// <param name="bChunk">Weight chunk packed by <see cref="PackB"/> with group <paramref name="group"/>; its first group's
+        /// multipliers and offsets stand for all of them.</param>
+        /// <param name="kc">Values in the chunk.</param>
+        /// <param name="group">The group the weight chunk was packed with.</param>
+        /// <param name="signs">Whether the chunk carries sign bytes.</param>
+        /// <param name="layout">The chunk's layout (<see cref="LayoutOf"/>).</param>
+        public static Panels WholeChunk(byte* aTile, long k, long kb, byte* bChunk, int kc, int group, bool signs, IntGemmChunkLayout layout)
+        {
+            long chunks = (k + KC - 1) / KC;
+            float* scales = (float*)(aTile + k * MR);
+            int nr = NR;
+            bool signBytes = signs && SignBytes;
+            float* ba = (float*)(bChunk + (long)kc * nr * (signBytes ? 2 : 1));
+            return new Panels(
+                (int*)aTile + kb / 4 * MR,
+                scales + kb / KC * MR,
+                scales + chunks * MR + kb / KC * MR,
+                bChunk,
+                signBytes ? bChunk + (long)kc * nr : null,
+                ba,
+                ba + kc / group * nr,
+                1,
+                kc,
+                layout);
         }
     }
 }

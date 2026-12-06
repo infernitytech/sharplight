@@ -1022,6 +1022,9 @@ internal sealed partial class GraphLowerer
             epilogueCode = null;
         }
 
+        // #1797: a fused Q / K / V projection read only by bidirectional attention also writes attention's f16 K / V rows from that store.
+        var smallKv = smallEpilogue && epilogueCode is not null ? SmallMatrixKvHalfCopy(plan, epilogueCode) : null;
+
         Func<Bindings, bool> intDotEpilogue = _ => false;
         // Batches whose group a GEMM store applies (the residual GEMMs of #1149, the int8 MMA GEMM's store epilogue of #1692).
         Func<Bindings, bool> residualServed = _ => false;
@@ -1230,6 +1233,12 @@ internal sealed partial class GraphLowerer
         if (unapplied is not null)
         {
             LowerSeparateEpilogue(n, epilogue!, unapplied);
+        }
+
+        if (smallKv is not null)
+        {
+            // The row counts whose gemm_sg store / split-K reduction did not write the K / V copy (#1797) convert their f32 rows after the group.
+            EmitKvHalfConversion(smallKv, [n, .. epilogueCode!.Group], b => !(reduced?.Invoke(b) ?? false));
         }
 
         return null;
@@ -1797,11 +1806,13 @@ internal sealed partial class GraphLowerer
     /// (<see cref="F32AccurateHalfWeights"/>) its two-product form on whole weights (<c>SPLIT_W16</c>, #999): Apple GPUs with
     /// <see cref="DeviceFeatures.MatrixTensorOps"/> running the
     /// tensor-operation form 2, for every row count above the matvecs (K split as for <c>gemm_sg</c>). Reduced precision's f32 weights
-    /// (<see cref="ReducedScaledProducts"/>, #1457) take its single-product form (<c>SPLIT_PARTS</c> 1). Fast matrix precision keeps its
-    /// single-product 8x8-fragment form. <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM.
+    /// (<see cref="ReducedScaledProducts"/>, #1457) and fast matrix precision's (<see cref="FastMatrixProducts"/>, #1758) take its
+    /// single-product form (<c>SPLIT_PARTS</c> 1): fast precision's 8x8-fragment form (gemm_cm2 <c>GEMM_FRAG8</c>, the same products and
+    /// error) reached ~3.1 TFLOPS on the M6 (ViT-B/16 fp32 b1 fc1 [768→3072] at 197 rows 296 µs, now 98 µs; b8 11.7 → 4.3 ms per image).
+    /// <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM (fast precision: on the 8x8-fragment form).
     /// </summary>
     private bool SplitHalfTensorOps
-        => SplitHalfFrag8 && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2 && !FastMatrixProducts && DiagnosticSwitches.GemmSplitTensorOps;
+        => SplitHalfFrag8 && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2 && DiagnosticSwitches.GemmSplitTensorOps;
 
     /// <summary>
     /// True when the gemm_cm2 grid for <paramref name="rows"/> rows (tiles times K splits) stays under

@@ -69,7 +69,7 @@
 #ifndef Y_SPLIT
 #define Y_SPLIT 0
 #endif
-// Y_HALF (gemm_cm2's staged GEMM_SPLIT store with SPLITK 1, splitk_reduce; #1705): the store also writes the stored values (after
+// Y_HALF (gemm_cm2's staged GEMM_SPLIT store with SPLITK 1, gemm_sg's GEMM_TM 2 MM_EPI store (#1797), splitk_reduce; #1705): the store also writes the stored values (after
 // MM_EPI) of columns Y_HALF_C0 .. N - 1 rounded to f16 (f32tof16, as attention's own conversion of f32 K / V tiles) into yh, dense
 // rows of N - Y_HALF_C0 halves: the K / V rows that encoder attention then reads as an f16 cache (the slices of a fused Q / K / V
 // projection). 1 = every f32 column too, 2 = the f32 columns below Y_HALF_F32 only (every reader of the others takes the copy).
@@ -2494,6 +2494,10 @@ void sg_epi_store(Params p, float* yb, uint yStride, uint t, uint n, float s)
     s *= f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
 #endif
     float v = MM_STORE(s, t, n);
+#if Y_HALF
+    y_half_store(yb, p.yh, t, n, v);
+    return;
+#endif
     float* yr = yb + uint64_t(t) * yStride + n;
 #if MM_EPI_F16
     uint h = f32tof16(v);
@@ -2714,6 +2718,9 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 #if GEMM_SPLITK != 1 || MOE || MULTI > 1
 #error "gemm_sg's unsplit store epilogue (MM_EPI on GEMM_TM 2 without GEMM_SPLIT) is the single-matrix form without experts or a K split"
 #endif
+#if Y_HALF && (MM_EPI_F16 || Y_HALF_C0 % 16 != 0 || N % 8 != 0)
+#error "gemm_sg's f16 K / V copy (Y_HALF) takes no MM_EPI_F16 copy and needs Y_HALF_C0 % 16 == 0, N % 8 == 0"
+#endif
     // Unsplit with a store epilogue (#1757; f16 / bf16 weights on the M5 / M6 tensor operations, as gemm_cm2's #1707 store): a
     // row-ranged copy's (X_RS) scaled rows undone first (f16_range_unscale does not run after these launches), then the group; with
     // MM_EPI_F16 (#1708) also the f16 copy of the group's output the next f16 GEMM reads (row-ranged with MM_EPI_F16_RANGE: rows
@@ -2747,7 +2754,16 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
             float4 v;
             [ForceUnroll] for (int j = 0; j < 4; j++) v[j] = mm_epi(tacc[i + j] * inverse, a0[j], a1[j], a2[j]);
             float* yr = yb + uint64_t(t) * yStride + n;
-#if MM_EPI_F16
+#if Y_HALF
+            // #1797: attention's f16 K / V rows of the columns from Y_HALF_C0 (a multiple of 16, N % 8 == 0: the run lies on one side
+            // and its four halves are 8-byte aligned), the f32 values with Y_HALF 1 or below Y_HALF_F32.
+            if (n >= Y_HALF_C0)
+            {
+                *(uint2*)(p.yh + (uint64_t(t) * (N - Y_HALF_C0) + (n - Y_HALF_C0)) * 2)
+                    = uint2(f32tof16(v.x) | (f32tof16(v.y) << 16), f32tof16(v.z) | (f32tof16(v.w) << 16));
+            }
+            if (Y_HALF == 1 || n < Y_HALF_F32) *(float4*)yr = v;
+#elif MM_EPI_F16
             uint h0 = f32tof16(v.x), h1 = f32tof16(v.y), h2 = f32tof16(v.z), h3 = f32tof16(v.w);
             *(uint2*)(p.yh16 + (uint64_t(t) * N + n) * 2) = uint2(h0 | (h1 << 16), h2 | (h3 << 16));
 #if MM_EPI_F16_RANGE

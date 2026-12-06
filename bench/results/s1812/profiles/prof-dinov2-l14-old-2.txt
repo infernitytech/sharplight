@@ -1,0 +1,22 @@
+load before: { 9.58 11.09 9.66 }
+device: cpu:0 Apple M6 (Cpu, 16384 MiB)
+RESULT {"manifest":"dinov2-l14-int8-qdq.json","provider":"cpu","stage":"ok","model":"dinov2-l14-int8-qdq","batch":8,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 Apple M6 (Cpu, 16384 MiB)","importMs":505,"nodes":1370,"compileMs":574,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":960.521,"outputs":[{"Name":"last_hidden_state","Count":2105344,"MaxAbs":22.471593379974365,"MaxRel":40.127596116384154,"Rms":0.2589122050770779,"Scale":22.235008239746094,"Ok":true}],"parityOk":true,"worstRms":0.2589122050770779,"warmupRuns":3,"earlyRunsMs":[1015.252,982.179,996.396,1018.371,1000.125],"minMs":982.179,"medMs":1000.125,"p90Ms":1018.371,"runs":6,"readMinMs":0.173}
+cpu profile T>1: 9835.9 ms total
+  MatMul.F32 1024x4096+Bias+Add                3057.6 ms  31.1%      240 calls
+  MatMul.Q8_0 4096x1024                        1806.4 ms  18.4%      240 calls
+  MatMul.Q8_0 3072x1024                        1352.6 ms  13.8%      240 calls
+  Attention.tiled                              1224.7 ms  12.5%      240 calls
+  Binary.Mul                                    540.4 ms   5.5%     2180 calls
+  MatMul.Q8_0 1024x1024                         530.2 ms   5.4%      240 calls
+  Binary.Div                                    363.6 ms   3.7%     1940 calls
+  Binary.Add                                    274.9 ms   2.8%     1470 calls
+  Unary.Round                                   241.8 ms   2.5%     1940 calls
+  Unary.Clip                                    203.8 ms   2.1%     1940 calls
+  Unary.Gelu                                    136.4 ms   1.4%      240 calls
+  Row.LayerNorm                                  60.7 ms   0.6%      490 calls
+  MatMul.Q8_0 1024x640                           24.3 ms   0.2%       10 calls
+  MatMul.F32 16x37                                6.0 ms   0.1%       20 calls
+  Copy                                            5.6 ms   0.1%       30 calls
+  Pad                                             3.7 ms   0.0%       10 calls
+  Concat                                          2.6 ms   0.0%       20 calls
+  Fill                                            0.5 ms   0.0%       10 calls

@@ -21,7 +21,8 @@ qwen27b-q8_0	llama-cuda	pass2	370.81	399.39	399.59
 qwen27b-q8_0	llama-vulkan	pass2	328.56	0.00	353.52
 qwen27b-q8_0	sharplight-cuda	pass1b	373.54	441.51	434.03
 qwen27b-q8_0	sharplight-vulkan	s1451-pass3	367.29	379.99	380.00
-qwen27b-w4a16	sharplight-cuda	s1351-pass2	503.14	524.77
+# qwen27b-w4a16 sharplight-cuda: re-measured with #1387 (MQN_ZINT), two passes s1387-pass1 / s1387-pass2; the same-hour vLLM pass and a SHARPLIGHT_NATIVE_MMQ_ZINT=0 pass are in bench/results/s1387/e2e/matrix/
+qwen27b-w4a16	sharplight-cuda	s1387-pass1	519.89	495.72
 qwen27b-w4a16	sharplight-vulkan	s1451-pass1	470.60	465.21	0.00
 qwen27b-w4a16	vllm	pass2	528.47	0.00	531.14
 e4b-fp8	sharplight-cuda	post1317-a	3058.18	3027.68

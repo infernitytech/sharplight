@@ -490,6 +490,19 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool BatchInvariantGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_GEMM");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE=0</c>: batch-invariant compiles keep the dual FP8 pair's f32 outputs and down's separate
+    /// quantize_fp8 at every row count instead of the pair's E4M3 store from <c>Fp8StoreMinRows</c> (1,536 rows; #1697; the store's codes and scales
+    /// are quantize_fp8's bit for bit, so both give the same results).
+    /// </summary>
+    public static bool BatchInvariantFp8Store { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY=0</c>: batch-invariant compiles keep the row norms' f32 rows and the FP8 readers' separate
+    /// quantize_fp8 at every row count instead of the norm-written E4M3 copy (#1697, <c>AddFp8CopyOutput</c>; bit for bit the same codes).
+    /// </summary>
+    public static bool BatchInvariantFp8NormCopy { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY");
+
     /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471, and of the FP8 products, #1508; default: the split of 32 rows / of the FP8 rule, at most 4 there), or null.</summary>
     public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
 
@@ -660,6 +673,12 @@ internal static class DiagnosticSwitches
     /// quantizes them to q8_1 itself (instead of reading the q8_1 rows the dual store writes).
     /// </summary>
     public static bool NativeMmqDualQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL_Q8");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_ZINT=0</c>: Q4Z_G32 / Q4Z_G128 weights with integer zero points (<c>WeightInfo.IntegerZero</c>) keep the
+    /// int8 MMA GEMM's minimum-term form instead of signed codes q - z (<c>MQN_ZINT</c>, #1387).
+    /// </summary>
+    public static bool NativeMmqZint { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_ZINT");
 
     /// <summary>Activation rows from which the vendor GEMM library serves a matmul, or null for the default.</summary>
     public static long? LibraryGemmMinRows { get; } = ReadLong("SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS");
@@ -1180,8 +1199,8 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
-    /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c>
-    /// keeps the f32 K / V slices.
+    /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); on Metal with tensor operations the
+    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 
@@ -1356,6 +1375,18 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_ATTN_STRIDED_KV=0</c> copies them to dense rows first.
     /// </summary>
     public static bool AttentionStridedKv { get; } = IsNotZero("SHARPLIGHT_ATTN_STRIDED_KV");
+
+    /// <summary>
+    /// True (default) when <c>fa</c> reads strided K / V rows in place on devices with 8x8 fragments only (Metal, where bidirectional
+    /// attention runs <c>fa</c> instead of <c>fe</c>; #1797); <c>SHARPLIGHT_ATTN_FA_STRIDED_KV=0</c> copies them to dense rows first.
+    /// </summary>
+    public static bool AttentionFlashStridedKv { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_STRIDED_KV");
+
+    /// <summary>
+    /// True (default) when bidirectional attention's key-range combine writes the row-ranged f16 copy of its output that the o projection
+    /// reads, on devices with 8x8 fragments only (Metal; #1797); <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
+    /// </summary>
+    public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
 
     /// <summary>True when decode attention may split the keys over several workgroups.</summary>
     public static bool AttentionSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT");
@@ -2019,7 +2050,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n</c>: in the block-scaled FP8 mode, the dual gate / up FP8 GEMM on 128-row tiles stores its
-    /// readers' E4M3 rows from n rows on (0: never; default 256).
+    /// readers' E4M3 rows from n rows on (0: never; default 256, 1,536 under batch-invariant serving, #1697).
     /// </summary>
     public static long? Fp8StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP8_QSTORE_MIN_ROWS");
 
