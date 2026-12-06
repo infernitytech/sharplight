@@ -140,21 +140,66 @@ public sealed class SplitProductColumnsTests
         Assert.True(multi.Count > 0, string.Join(", ", names));
     }
 
+    /// <summary>
+    /// Several rows (#1885: an LM head compiled for several logits rows, as in the multi-sequence decoder): the products store strided
+    /// into their columns and stay out of the dense multi-output GEMMs, but their single-row steps still share one multi-output matvec
+    /// (<c>matvec_sk_multi</c> / <c>mmvq_multi</c>), which stores each piece with the concatenation's row stride; the members' own launches
+    /// store into their columns too (no column copy, no concatenation copy).
+    /// </summary>
     [Theory]
     [InlineData("F32", 2304)]
     [InlineData("F16", 3000)]
     [InlineData("Q8_0", 6000)]
-    public void InPlaceProductsMatchTheCopyForm(string type, int n)
+    public void StridedProductsShareTheMultiOutputMatvec(string type, int n)
+    {
+        Assert.SkipWhen(!Sharplight.Shaders.DiagnosticSwitches.SplitProductsInPlace, "SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1");
+        Assert.SkipWhen(!Sharplight.Shaders.DiagnosticSwitches.SplitProductsMultiMatvec, "SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC=0");
+        // K 1024: the multi-output matvec's least K.
+        var (graph, x) = SplitGraph(type, n, 1024);
+        var y = graph.Outputs["y"];
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [y], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+        {
+            Features = new HashSet<string> { DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot },
+            MaxSharedMemory = 32768,
+            ComputeUnits = 8,
+            Compile = new CompileOptions { MaxTokens = 16 },
+        });
+
+        var names = program.Launches.Select(l => l.Name).ToList();
+        Assert.DoesNotContain(names, l => l.StartsWith("concat ", StringComparison.Ordinal) || l.EndsWith("→columns", StringComparison.Ordinal));
+        var output = Assert.Single(program.Launches.SelectMany(l => l.Writes).Where(r => r.Buffer.Kind == BufferKind.Output).Select(r => r.Buffer).Distinct());
+        var multi = program.Launches.Where(l => l.Name.StartsWith("matmul multi ", StringComparison.Ordinal)).ToList();
+        Assert.True(multi.Count > 0, string.Join(", ", names));
+        Assert.All(multi, l => Assert.Contains(l.Writes, r => r.Buffer == output));
+        // Every piece's own launches (the multi-row steps) still write the output: in its columns, not densely.
+        int pieces = graph.Nodes.Count(m => m.Op.Name == "MatMul");
+        Assert.True(program.Launches.Count(l => !l.Name.StartsWith("matmul multi ", StringComparison.Ordinal) && l.Writes.Any(r => r.Buffer == output)) >= pieces,
+            string.Join(", ", names));
+    }
+
+    /// <summary>
+    /// Compares with the copy form on a phone-like device. K 1024 (#1885): the single-row and 2-row steps of the strided pieces run the
+    /// multi-output matvec, as the copy form's dense pieces do.
+    /// </summary>
+    [Theory]
+    [InlineData("F32", 2304, K)]
+    [InlineData("F16", 3000, K)]
+    [InlineData("Q8_0", 6000, K)]
+    [InlineData("F32", 1152, 1024)]
+    [InlineData("F16", 1500, 1024)]
+    [InlineData("Q8_0", 3000, 1024)]
+    public void InPlaceProductsMatchTheCopyForm(string type, int n, int k)
     {
         Gpu.RequireVulkan();
-        var (graph, x) = SplitGraph(type, n);
+        var (graph, x) = SplitGraph(type, n, k);
         var copyForm = WithoutProductsMark(graph);
         using var device = OpenPhoneLike();
         using var inPlace = Compile(graph, device);
         using var copied = Compile(copyForm, device);
-        foreach (int rows in new[] { 1, 3, 5, 16 })
+        foreach (int rows in new[] { 1, 2, 3, 5, 16 })
         {
-            var input = MemoryMarshal.AsBytes(Rnd.F(rows * K, 7 + rows, 1f).AsSpan()).ToArray();
+            var input = MemoryMarshal.AsBytes(Rnd.F(rows * k, 7 + rows, 1f).AsSpan()).ToArray();
             var expected = Run(copied, copyForm, copyForm.Inputs.Single(), input, rows);
             var actual = Run(inPlace, graph, x, input, rows);
             Assert.True(expected.AsSpan().SequenceEqual(actual), $"{rows} rows: the in-place products differ from the copy form");
