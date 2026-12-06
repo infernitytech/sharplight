@@ -233,22 +233,28 @@ public sealed class PagedAttentionTests
     }
 
     /// <summary>
-    /// Mixed steps whose decode rows split their keys by the step's runs (#1762, attention.slang <c>DEC_MIX_PARTS</c>): 16 decode rows of
-    /// 600-700 keys next to a prompt chunk of 96 and one of 200 rows (beyond the decode kernel's 64 rows: the mixed form, its decode half in
-    /// several key ranges per row, merged by the mixed combine before the flash half runs), then decode rows of every sequence. Head size
-    /// 256 with 24 / 4 heads is Qwen3.8's.
+    /// Mixed steps whose decode rows split their keys by the step's runs (#1762, attention.slang <c>DEC_MIX_PARTS</c>): <paramref name="decodeRows"/>
+    /// decode rows of 600-700 keys next to a prompt chunk of 96 and one of 200 rows (beyond the decode kernel's 64 rows: the
+    /// mixed form, its decode half in several key ranges per row, merged by the mixed combine before the flash half runs), then decode rows
+    /// of every sequence. Head size 256 with 24 / 4 heads is Qwen3.8's. On CUDA the f16 / q8_0 cases run the hand-written decode kernel
+    /// (#1909), which splits only while the runs' blocks stay under a quarter of the SMs (<c>DEC_MIX_ONE_RANGE_WG</c>): the 4-row cases.
     /// </summary>
     [Theory]
-    [InlineData("f16", 256, 24, 4)]
-    [InlineData("q8_0", 256, 24, 4)]
-    [InlineData("f8e4m3_b32", 256, 24, 4)]   // FP8 rows at head size 256: fa_mqa on CUDA (f16 / q8_0 take the hand-written decode kernel there)
-    [InlineData("f16", 128, 16, 4)]
-    [InlineData("f16", 64, 8, 2)]
-    public void MixedStepsSplitDecodeRows(string cacheType, int D, int Hq, int Hkv)
+    [InlineData("f16", 256, 24, 4, 16)]
+    [InlineData("q8_0", 256, 24, 4, 16)]
+    [InlineData("f8e4m3_b32", 256, 24, 4, 16)]   // FP8 rows at head size 256: fa_mqa on CUDA (f16 / q8_0 take the hand-written decode kernel there)
+    [InlineData("f16", 128, 16, 4, 16)]
+    [InlineData("f16", 64, 8, 2, 16)]
+    [InlineData("f16", 256, 24, 4, 4)]
+    [InlineData("q8_0", 256, 24, 4, 4)]
+    [InlineData("f16", 128, 16, 4, 4)]
+    [InlineData("f16", 64, 8, 2, 4)]
+    public void MixedStepsSplitDecodeRows(string cacheType, int D, int Hq, int Hkv, int decodeRows)
     {
         // Vulkan's FP8 cache rows already miss the oracle's tolerance in the prompt steps (#1287, also ManySequencesLongContextsDecode).
         Assert.SkipWhen(cacheType == "f8e4m3_b32" && TestSwitches.Provider == "vulkan", "Vulkan FP8 cache prompt rows: #1287");
-        const int slots = 17, slotContext = 1024, decodeRows = 16;
+        const int slotContext = 1024;
+        int slots = decodeRows + 1;
         var prompt = Enumerable.Range(0, decodeRows).Select(s => (s, 300 + s * 7)).ToArray();
         var mixed = Enumerable.Range(0, slots).Select(s => (s, s == decodeRows ? 96 : 1)).ToArray();
         var mixedLong = Enumerable.Range(0, slots).Select(s => (s, s == decodeRows ? 200 : 1)).ToArray();

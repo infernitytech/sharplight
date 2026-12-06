@@ -1,0 +1,24 @@
+toggle: SHARPLIGHT_ATTN_MIXED_SPLIT=1
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 17, vocab 152064, device sampling: True, KV paged 4675 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 16+80: 27.4 ms; recorded True replayed False record 7.2 submit 0.0 wait 13.7 gpu 21.2
+[run 2] 16+80: 19.1 ms; recorded False replayed True record 0.0 submit 2.2 wait 16.9 gpu 16.9
+[run 3] 16+80: 16.9 ms; recorded False replayed True record 0.0 submit 0.0 wait 16.9 gpu 16.9
+[run 4] 16+80: 16.5 ms; recorded False replayed True record 0.0 submit 0.0 wait 16.4 gpu 16.4
+| 16 | 80 (1) | 27.4 | 424 / 0 | 16.47 / 16.49, 16.42; mean 16.49 ± 0.02 |  |
+[first] 8+80: 16.9 ms; recorded True replayed False record 2.5 submit 0.6 wait 13.7 gpu 16.0
+[run 2] 8+80: 17.1 ms; recorded False replayed True record 0.0 submit 2.3 wait 14.8 gpu 14.1
+[run 3] 8+80: 14.2 ms; recorded False replayed True record 0.0 submit 0.0 wait 14.1 gpu 14.1
+[run 4] 8+80: 14.2 ms; recorded False replayed True record 0.0 submit 0.0 wait 14.1 gpu 14.1
+| 8 | 80 (1) | 16.9 | 424 / 0 | 14.16 / 14.18, 14.12; mean 14.19 ± 0.02 |  |
+[first] 4+80: 15.5 ms; recorded True replayed False record 2.8 submit 0.0 wait 12.6 gpu 14.9
+[run 2] 4+80: 16.0 ms; recorded False replayed True record 0.0 submit 2.2 wait 13.7 gpu 12.8
+[run 3] 4+80: 12.8 ms; recorded False replayed True record 0.0 submit 0.0 wait 12.8 gpu 12.8
+[run 4] 4+80: 12.8 ms; recorded False replayed True record 0.0 submit 0.0 wait 12.8 gpu 12.8
+| 4 | 80 (1) | 15.5 | 424 / 0 | 12.81 / 12.84, 12.78; mean 12.84 ± 0.01 |  |
+clock warm-ups: 1, 1.0 s

@@ -1526,6 +1526,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionMixedSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_MIXED_SPLIT");
 
     /// <summary>
+    /// <c>SHARPLIGHT_ATTN_MIXED_NATIVE_SM_DIV=n</c>: the hand-written CUDA decode kernel splits the decode rows of a mixed step by the step's
+    /// runs only while runs x blocks per row stay below SMs / n (<c>DEC_MIX_ONE_RANGE_WG</c>, #1909; default 4, 0 = no limit).
+    /// </summary>
+    public static int? AttentionMixedNativeSmDivisor { get; } = ReadInt("SHARPLIGHT_ATTN_MIXED_NATIVE_SM_DIV");
+
+    /// <summary>
     /// Mean rows per run below which a multi-sequence step takes the mixed attention form (<c>SHARPLIGHT_ATTN_MIXED_RUN_ROWS=n</c>; unset:
     /// the lowering's default).
     /// </summary>

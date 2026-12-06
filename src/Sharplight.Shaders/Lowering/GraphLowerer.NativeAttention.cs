@@ -425,7 +425,7 @@ internal sealed partial class GraphLowerer
         var macros = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var name in (string[])["HQ", "HKV", "D", "VRS", "QS0", "QS1", "SCALE", "WINDOW", "CHUNK", "HAS_SOFTCAP", "SOFTCAP", "HAS_SINKS",
                      "MULTI_SEQ", "SLOT_CTX", "PAGED", "PAGE_BS", "PAGE_MB", "RT_N_PAST", "MIX_RUN", "HPW", "DEC_BC", "DEC_MIN_KEYS", "DEC_MAX_SPLITS",
-                     "DEC_TARGET_WG", "DEC_INVARIANT_ROWS", "DEC_SPLIT_ROWS", "DEC_ONE_RANGE_WG"])
+                     "DEC_TARGET_WG", "DEC_INVARIANT_ROWS", "DEC_SPLIT_ROWS", "DEC_ONE_RANGE_WG", "DEC_MIX_PARTS", "DEC_MIX_ONE_RANGE_WG"])
         {
             if (decodeMacros.TryGetValue(name, out var value))
             {

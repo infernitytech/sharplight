@@ -484,11 +484,18 @@ uint decode_split_keys(uint span, uint T)
 // with a prompt chunk spread their keys as in a decode-only step of U rows, as far as the scratch holds DEC_MIX_PARTS partial rows
 // (split count x T; fewer splits beyond, one range under two). Without it such rows ran one key range each: Qwen3.8-27B (RTX PRO 6000),
 // 16 decode rows at ~1,000 keys next to an 80-row chunk, fa_mqa 106 µs per layer against 34 µs in the decode-only step.
-// GraphLowerer.MixedSplits mirrors it.
+// DEC_MIX_ONE_RANGE_WG (optional, #1909; the hand-written CUDA decode kernel's mixed form, whose decode_combine this is): one range once
+// U x DEC_GROUPS reach it. DecodeAttentionPlan.MixedSplits mirrors it.
 #ifdef DEC_MIX_PARTS
 uint decode_mix_splits(uint T, uint U)
 {
     uint cap = uint(DEC_MIX_PARTS) / max(T, 1u);
+#ifdef DEC_MIX_ONE_RANGE_WG
+    if (U * DEC_GROUPS >= uint(DEC_MIX_ONE_RANGE_WG))
+    {
+        return 1u;
+    }
+#endif
     return cap < 2 ? 1u : min(decode_max_splits(U), cap);
 }
 #define DEC_SPLIT_KEYS(span, p) decode_split_keys_ms(span, p.U, decode_mix_splits(p.T, p.U))
