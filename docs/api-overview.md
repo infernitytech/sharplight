@@ -864,6 +864,22 @@ string filled = prediction.MostLikelySequence();
 IReadOnlyList<BioVariantScore> scores = await esm.ScoreVariantsAsync("MKTAYIAKQRQISFVKSHFSRQ", ["K2R", "A4G:Y5F"]);
 ```
 
+`protein-structure` models predict a protein's 3D structure from its sequence (`Sharplight.Bio.IProteinStructurePredictor`,
+`services.AddProteinStructurePredictor(...)`, #1851). ESMFold (`facebook/esmfold_v1`) runs its ESM-2 3B language model as the graph
+`predict_structure` (`WellKnown.PredictStructureGraph`: the softmax-weighted mix of every layer's hidden state through `esm_s_mlp`). The folding
+trunk (48 blocks over an [L, L, 128] pair representation), the structure module (invariant point attention, 8 shared blocks) and the pLDDT /
+pTM heads run on the host in f32. That costs about 2 s per pass at 72 residues and 13 s at 256 on a 16-core CPU, and the default is 4 passes
+(3 recycles). The result holds atom37 coordinates and mask, per-atom and mean pLDDT (0-100), pTM and the predicted aligned error.
+`ToPdb()` writes PDB ATOM records with the pLDDT as B-factor.
+
+```csharp
+services.AddProteinStructurePredictor(o => { o.ModelPath = "facebook/esmfold_v1"; });
+var folder = provider.GetRequiredService<IProteinStructurePredictor>();
+using var structure = await folder.PredictStructureAsync("MKTAYIAKQRQISFVKSHFSRQ", new ProteinStructureOptions { Recycles = 3 });
+File.WriteAllText("prediction.pdb", structure.ToPdb());
+Console.WriteLine($"pLDDT {structure.MeanPlddt:F1}, pTM {structure.Ptm:F3}");
+```
+
 ### Video enhancement
 
 Video restoration and super-resolution models are of kind `video-enhancement` with the client `IVideoEnhancer`: the frames of a clip

@@ -158,6 +158,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   shims and switches DNABERT-2's Triton attention off; run it with `python -I` from a scratch folder (fedora-ws: `~/.venvs/vllm`, transformers 5.22).
   Models in `~/models/hf/{nucleotide-transformer-v2-{50m,100m,250m,500m}-multi-species,DNABERT-2-117M,DNA_bert_6}` on fedora-ws. DNA fixtures keep
   each row's 32 most likely entries (4,096+ entry vocabularies would make the full rows megabytes).
+  #1851 (docs/model-support/1851.md): ESMFold (`facebook/esmfold_v1`, kind `protein-structure`, `IProteinStructurePredictor`). The ESM-2 3B trunk is the
+  graph `predict_structure` (`ProteinFoldingHead`: softmax(`esm_s_combine`) mix of `_tapValues` + final norm, then `esm_s_mlp`). Everything after it
+  (folding trunk, structure module, heads; weights `esmfold.*`, ~693M f32 params) is host code in `Tasks/Bio/Folding`, because [L, L, C] pair
+  tensors don't fit the graph IR. Pitfalls:
+  - vocab.txt is in AF2 order; the ESM token of each residue comes from `vocab_list` (`bio.folding.residue_tokens`).
+  - pLDDT is exposed ×100.
+  - Recycled outputs differ from transformers by ~0.5 Å through distogram bin flips. Compare one pass exactly (the fixture's `no_recycles` entry)
+    and the default passes loosely.
+  Checkpoint in `~/models/hf/esmfold_v1` on fedora-blackwell (15.7 GB); reference `Fixtures/make_esmfold_reference.py` with `~/.venvs/hfmain`
+  (needs no openfold: transformers vendors it).
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
