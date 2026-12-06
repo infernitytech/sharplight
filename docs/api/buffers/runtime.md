@@ -31,6 +31,11 @@ The `PooledBuffer<T>` / `PooledBufferWriter<T>` rows are the owner types' own vi
 | `PooledBufferWriter.GetSpan(int)` | `Span<T>` | borrowed | `IBufferWriter<T>` contract |
 | `PooledBufferWriter.WrittenMemory` | `ReadOnlyMemory<T>` | borrowed | valid until the next write / `DetachBuffer` / `Dispose` |
 | `PooledBufferWriter.WrittenSpan` | `ReadOnlySpan<T>` | borrowed | valid until the next write / `DetachBuffer` / `Dispose` |
+| `RobotActionResult.Action(int)` | `ReadOnlySpan<float>` | borrowed | a view of the result's `Actions` |
+| `RobotActionResult.Actions` | `float[]` | keep | one action or chunk (7 to a few hundred values) |
+| `RobotActionResult.NormalizedActions` | `float[]` | keep | same size as `Actions` |
+| `RobotActionResult.Tokens` | `int[]` | keep | one token per action value |
+| `RobotObservation.State` | `ReadOnlyMemory<float>` | input | robot state, read during the call |
 | `Shape.Resolve(IReadOnlyDictionary<string, long>?)` | `long[]` | keep | shape (rank-sized) |
 | `TaskModel.ReadAttachment(string, string)` | `byte[]` | keep | package attachment read once at load (voices, vocabularies) |
 | `Value.ConstantData` | `byte[]?` | keep | graph constant owned by the graph (immutable, built once) |

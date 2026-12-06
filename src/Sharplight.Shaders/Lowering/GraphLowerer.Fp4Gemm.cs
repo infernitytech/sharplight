@@ -162,11 +162,19 @@ internal sealed partial class GraphLowerer
     /// A file of its own: the CUDA translator gives every kernel of a source that issues <c>griddepcontrol.wait</c> itself (the GEMM,
     /// after its weight copies) no wait at its entry, and this kernel reads the previous launch's rows from its first instruction.
     /// </remarks>
-    private CompiledKernel QuantizeFp4Kernel(long k, long xStride)
+    /// <remarks>
+    /// With <paramref name="bf16"/> the rows are bf16, <paramref name="xStride"/> 16-bit words apart (<c>Q4N_BF16</c>, #1572).
+    /// </remarks>
+    private CompiledKernel QuantizeFp4Kernel(long k, long xStride, bool bf16 = false)
     {
         int threads = QuantizeFp4Threads(k);
-        return _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", threads, 0, _opt.Target, Macros(("K", k), ("X_STRIDE", xStride), ("Q4N_THREADS", threads)),
-            _opt.Cache, null, _opt.Compile.CancellationToken);
+        var macros = Macros(("K", k), ("X_STRIDE", xStride), ("Q4N_THREADS", threads));
+        if (bf16)
+        {
+            macros["Q4N_BF16"] = "1";
+        }
+
+        return _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", threads, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
     }
 
     /// <summary>
@@ -326,6 +334,12 @@ internal sealed partial class GraphLowerer
             storeMin = long.MaxValue;
         }
 
+        if (storeMin == long.MaxValue && UseDualFp4Bf16(output, y, n, minRows))
+        {
+            EmitDualFp4GemmBf16(label, nodes, x, rowsPerLead, quantized, weightA, weightB, y, n, k, cudaEpilogue, output!, rows, minRows, rowsMax);
+            return r => r >= minRows;
+        }
+
         // From storeMin rows the store replaces the f32 rows only once every reader is known to take the FP4 rows (decided after
         // lowering: ReadersUseCopy, false with input statistics or a reader quantizing y itself). Otherwise the plain launch writes y
         // there too and quantize_fp4 fills the copy rows for the readers that took them (ProducerFp4Copy skips those steps).
@@ -362,6 +376,50 @@ internal sealed partial class GraphLowerer
         }
 
         return r => r >= minRows;
+    }
+
+    /// <summary>
+    /// True when the dual FP4 GEMM writing <paramref name="output"/> (f32 rows <paramref name="y"/> of <paramref name="n"/> values) may store
+    /// the product as bf16 for the down projection's <c>quantize_fp4</c> (#1572, <see cref="EmitDualFp4GemmBf16"/>): under
+    /// <see cref="MatrixPrecision.Reduced"/> (<c>SHARPLIGHT_FP4_DUAL_BF16</c> overrides), the GEMM serving every row count
+    /// (<paramref name="minRows"/> 1, so each row is coded alike alone and in a batch), every reader an FP4 GEMM (checked once more after
+    /// lowering), the value a dense f32 root of the arena and no segment output.
+    /// </summary>
+    private bool UseDualFp4Bf16(Value? output, TensorRef y, long n, long minRows)
+        => (DiagnosticSwitches.Fp4DualBf16 ?? _opt.Compile.AllowReducedPrecision) && minRows <= 1 && output is not null && n % 256 == 0
+           && y.Type == DataType.F32 && y.IsDense && y.Buffer == _arena && RootOf(output) == output && !_fp4Copies.ContainsKey(output)
+           && !_seg.Outputs.Any(o => RootOf(o) == output) && PrefillCopyCode(output, n)?.Code == ActivationCode.Fp4;
+
+    /// <summary>
+    /// The dual FP4 GEMM of <see cref="EmitDualFp4Gemm"/> with a bf16 store (#1572): once every reader of <paramref name="output"/> is known to
+    /// take its FP4 rows for every step (<see cref="ReadersUseCopy"/>, after lowering), the launch stores the SiLU·mul product as bf16
+    /// (<c>Y_BF16</c>, round to nearest even) into the first half of y's own memory and <c>quantize_fp4</c> codes the readers' FP4 rows from those
+    /// bf16 rows (<c>Q4N_BF16</c>): at 8,192 Qwen3-8B rows 201 MB instead of 403 MB written and read per layer. Otherwise the f32 store and
+    /// <c>quantize_fp4</c> of the f32 rows, as without it. Both forms serve every row count, so a row's codes do not depend on the step.
+    /// </summary>
+    private void EmitDualFp4GemmBf16(string label, Node[] nodes, TensorRef x, long rowsPerLead, TensorRef quantized, TensorRef weightA,
+        TensorRef weightB, TensorRef y, long n, long k, string cudaEpilogue, Value output, Func<Bindings, long> rows, long minRows, long rowsMax)
+    {
+        bool bf16 = false;
+        _deferredCopyChecks.Add(() => bf16 = ReadersUseCopy(output, minRows, rowsMax));
+        long outRows = y.Shape.Aggregate(1L, (a, d) => a * d) / n;
+        var copy = AllocateFp4Copy(output, outRows, n, y.Symbol);
+        Emit($"{label} fp4", nodes,
+            [.. NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, rowsMax, rows, [n]).Select(v => v with { When = b => !bf16 && v.When(b) })],
+            [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
+            [quantized, weightA, weightB], [y]);
+        var store = new Dictionary<string, string> { ["Y_BF16"] = "1" };
+        Emit($"{label} fp4 bf16", nodes,
+            [.. NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, rowsMax, rows, [n], store).Select(v => v with { When = b => bf16 && v.When(b) })],
+            [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
+            [quantized, weightA, weightB], [y]);
+        Emit($"{label} y→fp4", nodes,
+            [
+                new KernelVariant(b => !bf16 && rows(b) >= minRows, QuantizeFp4Kernel(n, n), b => new Grid((uint)rows(b))),
+                new KernelVariant(b => bf16 && rows(b) >= minRows, QuantizeFp4Kernel(n, n, bf16: true), b => new Grid((uint)rows(b))),
+            ],
+            [Pointer(y), Pointer(copy), TokenArg(x, rowsPerLead)], [y], [copy]);
+        _fp4Copies[output] = (copy, n, minRows);
     }
 
     /// <summary>

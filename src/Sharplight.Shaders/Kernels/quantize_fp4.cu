@@ -8,8 +8,10 @@
 // One block of Q4N_THREADS threads (default 128) per row, thread t taking the 16-value groups t, t + Q4N_THREADS, ...; requires K % 256 == 0
 // and 16-byte aligned rows (X_STRIDE % 4 == 0). Where a thread has at most Q4N_CACHE_MAX groups (Q4N_GROUPS), it keeps their values in
 // registers from the maximum pass to the coding pass instead of reading the row again (#1554: at 8,192 rows the rows of the down
-// projection's input, 48 KB each, are evicted from L1 / L2 between the passes; the same arithmetic, the same codes). Specialization
-// macros: K, X_STRIDE, Q4N_THREADS. Grid: one block per row.
+// projection's input, 48 KB each, are evicted from L1 / L2 between the passes; the same arithmetic, the same codes).
+// Q4N_BF16 (#1572): the rows are bf16 (X_STRIDE 16-bit words apart, X_STRIDE % 8 == 0), widened exactly to f32 — the dual FP4 GEMM's
+// bf16 SiLU·mul store under MatrixPrecision.Reduced, read at half the bytes. Specialization macros: K, X_STRIDE, Q4N_THREADS, Q4N_BF16.
+// Grid: one block per row.
 #define SL_FAMILY_ARCH 1
 
 typedef unsigned char f4n_u8;
@@ -19,9 +21,18 @@ typedef unsigned long long f4n_u64;
 
 #define F4_XGB ((f4n_u64)128 * (K / 2 + K / 16 + 4))
 
+#ifndef Q4N_BF16
+#define Q4N_BF16 0
+#endif
+#if Q4N_BF16
+typedef f4n_u16 q4n_in;
+#else
+typedef float q4n_in;
+#endif
+
 struct Q4nParams
 {
-    const float* x;
+    const q4n_in* x;
     f4n_u8* q;
     f4n_u32 T;
 };
@@ -66,8 +77,24 @@ static __device__ __forceinline__ f4n_u32 q4n_e2m1x2(float lo, float hi)
 #define Q4N_CACHE (Q4N_GROUPS <= Q4N_CACHE_MAX)
 
 // The 16 values of group g of row xr.
-static __device__ __forceinline__ void q4n_load(const float* xr, f4n_u32 g, float* v)
+static __device__ __forceinline__ void q4n_load(const q4n_in* xr, f4n_u32 g, float* v)
 {
+#if Q4N_BF16
+    // Two 16-byte loads of 8 bf16 each; a bf16 is the high half of its f32.
+    const uint4* h4 = (const uint4*)(xr + g * 16);
+#pragma unroll
+    for (int i = 0; i < 2; i++)
+    {
+        uint4 u = h4[i];
+        f4n_u32 w[4] = {u.x, u.y, u.z, u.w};
+#pragma unroll
+        for (int j = 0; j < 4; j++)
+        {
+            v[i * 8 + j * 2] = __uint_as_float(w[j] << 16);
+            v[i * 8 + j * 2 + 1] = __uint_as_float(w[j] & 0xFFFF0000u);
+        }
+    }
+#else
     const float4* v4 = (const float4*)(xr + g * 16);
 #pragma unroll
     for (int i = 0; i < 4; i++)
@@ -78,6 +105,7 @@ static __device__ __forceinline__ void q4n_load(const float* xr, f4n_u32 g, floa
         v[i * 4 + 2] = f.z;
         v[i * 4 + 3] = f.w;
     }
+#endif
 }
 
 // The largest magnitude of 16 values.
@@ -141,7 +169,7 @@ extern "C" __global__ void __launch_bounds__(Q4N_THREADS) quantize_fp4(Q4nParams
         return;
     }
 
-    const float* xr = p.x + (f4n_u64)row * X_STRIDE;
+    const q4n_in* xr = p.x + (f4n_u64)row * X_STRIDE;
     float m = 0.0f;
 #if Q4N_CACHE
     // All the thread's loads first (in flight together), then their maxima.

@@ -64,6 +64,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `ModelInspector` marks it when that mmproj is beside it. fedora-ws has `~/models/gguf/GLM-OCR-GGUF` (Q8_0 pair + the #858 refs; `GlmOcrTests.Gguf_pair_*`). The Mac mini
   has `~/models/vision-r10/glm-ocr` with references (artifact `refs/glm-ocr-refs-issue-858.tar.gz`, Georgia font: not the Linux refs' DejaVu image).
 
+- Robot actions (#29, `robot-action`, `Sharplight.Robotics.IRobotActionPredictor`): OpenVLA is `OpenVlaHfMapping` (Llama-2 via `DecoderHfMapping` with
+  transformers' `LlamaConfig` defaults: the checkpoint's `text_config` only has model type and padded vocabulary) + `OpenVlaAdapter` / `PrismaticVisionGraph`
+  (two `ImageTowerGraph` towers cut after their second-to-last block, patch rows concatenated, `projector.fc1..3`) + `OpenVlaActionPredictor` (image rows after the
+  start token through the decoder's embedding-row multimodal graph, greedy action tokens). timm's SigLIP-So400m runs exact GELU (timm 0.9; the HF SigLIP is tanh).
+  Tower width and depth come from the weights, the head size (64 / 72) from the timm id. Assets on fedora-ws: `~/models/vla/{openvla-7b,tiny-openvla}` with
+  `sharplight-reference/`, reference venv `~/venvs/vla` (tools/vla-reference/README.md). The shared bicubic resize rounds 6 of 150,528 values of the
+  640 x 480 scene one level away from Pillow's fixed point (ties); on the reference's own planes the tiny model's projector rows match to 1e-6.
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the

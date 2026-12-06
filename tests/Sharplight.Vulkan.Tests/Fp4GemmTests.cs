@@ -379,6 +379,63 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// A gated MLP of NVFP4 weights under <see cref="MatrixPrecision.Reduced"/> (#1572): on CUDA with <c>block_scaled_fp4</c> the dual FP4 GEMM
+    /// stores the SiLU · mul product as bf16 (<c>Y_BF16</c>) at every row count and <c>quantize_fp4</c> codes the down projection's FP4 rows
+    /// from it (<c>Q4N_BF16</c>). Steps of 1, 9, 64, 300 and 2,100 rows over the same leading rows: every row comes out bit for bit alike
+    /// in each step (batch invariance), as close to the oracle as the Strict run's f32 rows (some percent, relative L2, from the FP4
+    /// activations), and different from it (the bf16 rounding moves some codes; equal outputs would mean the f32 path ran).
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs")]
+    [InlineData("nvfp4")]
+    public void Bf16DownInput(string fmt)
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "The device has no block-scaled FP4 matrices.");
+        Assert.SkipWhen(FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null || FeatureToggles.Read("SHARPLIGHT_FP4_QSTORE_MIN_ROWS") is not null,
+            "SHARPLIGHT_FP4_DUAL_BF16 / SHARPLIGHT_FP4_QSTORE_MIN_ROWS set");
+        const int K = 1024;
+        const int N = 768;
+        const int T = 2100;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        var gate = tg.B.MatMul(x, tg.RandW("wg", type, 0.2f, N, K));
+        var up = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, N, K));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("wd", type, 0.2f, K, N)));
+        var graph = tg.B.Build();
+        var data = Rnd.F((long)T * K, 31);
+        int[] sizes = [1, 9, 64, 300, T];
+        Step[] steps = [.. sizes.Select(r => new Step(r, 0, (x, data[..(r * K)])))];
+        var reduced = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Reduced);
+        var strict = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Strict);
+        var cpu = Diff.RunCpu(graph, [steps[^1]], maxTokens: T)[0];
+        for (int s = 0; s < sizes.Length - 1; s++)
+        {
+            int count = sizes[s] * K;
+            int first = Enumerable.Range(0, count).FirstOrDefault(i => BitConverter.SingleToInt32Bits(reduced[s][i]) != BitConverter.SingleToInt32Bits(reduced[^1][i]), -1);
+            Assert.True(first < 0, $"{fmt}: output {first} (row {first / K}) of the {sizes[s]}-row step {reduced[s][Math.Max(first, 0)]} vs {reduced[^1][Math.Max(first, 0)]} in the {T}-row step");
+        }
+
+        double Relative(float[] a)
+        {
+            double error = 0, norm = 0;
+            for (int i = 0; i < T * K; i++)
+            {
+                error += (a[i] - (double)cpu[i]) * (a[i] - cpu[i]);
+                norm += (double)cpu[i] * cpu[i];
+            }
+
+            return Math.Sqrt(error / norm);
+        }
+
+        double fromBf16 = Relative(reduced[^1]), fromF32 = Relative(strict[^1]);
+        int differing = Enumerable.Range(0, T * K).Count(i => reduced[^1][i] != strict[^1][i]);
+        Assert.True(fromBf16 < fromF32 * 1.05 + 1e-3, $"{fmt}: bf16 down input {fromBf16:E3} vs f32 {fromF32:E3} (relative L2 from the oracle)");
+        Assert.True(differing > 0, $"{fmt}: Reduced and Strict give the same outputs (the bf16 store did not run)");
+    }
+
+    /// <summary>
     /// Cached attention followed by an NVFP4 o projection (the attention's [T, HQ, DV] rows reshaped to [T, HQ · DV]): on CUDA with
     /// <c>block_scaled_fp4</c>, from 65 rows the prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_F4OUT</c>, then <c>fp4_rescale</c>;
     /// #1276) writes the projection's FP4 activation rows itself instead of f32 rows that <c>quantize_fp4</c> converts, as at 64 rows.
