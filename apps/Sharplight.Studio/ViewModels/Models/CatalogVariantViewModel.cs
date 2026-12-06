@@ -38,6 +38,14 @@ internal sealed partial class CatalogVariantViewModel : ObservableObject
 
     public bool HasNotes => !string.IsNullOrEmpty(Variant.Notes);
 
+    /// <summary>The variant requires a catalog feature this Studio does not implement (<see cref="CatalogVariant.Requires"/>): listed, not installable.</summary>
+    public bool NeedsNewerVersion => Plan.MissingFeatures.Count > 0;
+
+    /// <summary>Why it cannot be installed, or empty.</summary>
+    public string NeedsNewerVersionText => NeedsNewerVersion
+        ? $"Needs a newer version of Sharplight Studio (catalog feature {string.Join(", ", Plan.MissingFeatures)}). Update Studio to install it."
+        : "";
+
     /// <summary>The approximate device memory needed.</summary>
     public string Memory => Variant.MemoryBytes > 0 ? $"Needs about {ByteFormat.Format(Variant.MemoryBytes)} of device memory (estimate, companions included)" : "";
 

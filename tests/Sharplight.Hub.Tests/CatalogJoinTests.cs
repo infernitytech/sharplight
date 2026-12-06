@@ -54,6 +54,20 @@ public sealed class CatalogJoinTests : IDisposable
     }
 
     [Fact]
+    public async Task InstallOfAVariantThatNeedsANewerHostFailsBeforeDownloading()
+    {
+        var plan = await PlanAsync();
+        var variant = plan.Variant with { Requires = [CatalogHostFeatures.Join, "future-feature"] };
+        var future = CatalogInstallPlan.For(plan.Entry with { Variants = [variant] }, variant);
+
+        Assert.Equal(["future-feature"], future.MissingFeatures);
+        var error = await Assert.ThrowsAsync<HubException>(() => CreatePuller().PullAsync(future, null, TestContext.Current.CancellationToken));
+        Assert.Contains("newer version", error.Message, StringComparison.Ordinal);
+        Assert.Empty(_hub.Requests);
+        Assert.Empty(_conversions);
+    }
+
+    [Fact]
     public async Task ReinstallOfAJoinedSourceDoesNotDownloadThePartsAgain()
     {
         var plan = await PlanAsync();
@@ -113,6 +127,7 @@ public sealed class CatalogJoinTests : IDisposable
         var variant = CatalogSamples.Variant() with
         {
             Files = [CatalogSamples.File("Model-Q8_0.gguf"), CatalogSamples.File("model.pt.part0"), CatalogSamples.File("model.pt.part1")],
+            Requires = [CatalogHostFeatures.Join],
         };
         Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(CatalogSamples.Entry("ok", variant with { Join = [new() { Into = "model.pt", Parts = ["model.pt.part0", "model.pt.part1"] }] }))));
 
@@ -150,6 +165,7 @@ public sealed class CatalogJoinTests : IDisposable
         {
             Id = "bf16-pytorch", Label = "BF16 PyTorch", Format = ModelFormats.PyTorch, Quantization = "BF16", Repository = Repository,
             Include = ["config.json", "model.pt.part*"],
+            Requires = [CatalogHostFeatures.Join],
             Join = [new CatalogFileJoin { Into = "model.pt", Parts = ["model.pt.part0", "model.pt.part1", "model.pt.part2"] }],
         };
         var catalog = CatalogSamples.Catalog(CatalogSamples.Entry("split", variant));

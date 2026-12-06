@@ -152,9 +152,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   that fits. *Download and install* queues the variant in *Downloads* with its companions (text encoders, VAE, vocoder, vision projector,
   listed under *Installed together with*): they are downloaded in the same install and built into the same package, so the Image, Video and
   Speak pages load the model without choosing companion files. The catalog is built into Studio and replaced by a newer published copy
-  (`https://download.sharplight.dev/catalog/verified-models.json`, checked once a day, kept as `verified-models.json` next to
+  (`https://download.sharplight.dev/catalog/v2/verified-models.json`, checked once a day, kept as `verified-models-v2.json` next to
   `studio.db`) when that is valid; offline the built-in or kept copy is used. `SHARPLIGHT_STUDIO_CATALOG_URL` changes the address (empty
-  turns the download off).
+  turns the download off). A variant that requires a catalog feature this Studio lacks (docs/verified-catalog.md "Host features") is listed with
+  *Needs a newer version of Studio* and cannot be installed.
 
   ![Verified models](images/studio/studio-discover-verified.png)
   ![Verified image model with companions](images/studio/studio-discover-verified-companions.png)
@@ -1349,7 +1350,7 @@ platform is in [storage.md](storage.md)). `<config>`, `<data>` and `<cache>` are
 | What | Where |
 |---|---|
 | Settings (`settings.json`), including the download queue, and the optional `starter-models.json` | `<config>/studio` |
-| Conversations and statistics (`studio.db`), last-used times of models (`model-usage.json`), Discover's highlights (`discover-highlights.json`) and verified catalog (`verified-models.json`) | `<data>/studio` |
+| Conversations and statistics (`studio.db`), last-used times of models (`model-usage.json`), Discover's highlights (`discover-highlights.json`) and verified catalog (`verified-models-v2.json`) | `<data>/studio` |
 | Inference pages: parameter presets, run history and output files (`pages/<page>/`) | `<data>/studio/pages` |
 | Models | The model store: `<data>/models` by default, else the folder chosen on the *Models* card; converted local models go to `converted/` in it by default |
 | Compiled kernels, extracted shader sources | `<cache>/artifacts`, `<cache>/shaders`, shared by every tool |

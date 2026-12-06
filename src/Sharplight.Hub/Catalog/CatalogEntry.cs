@@ -59,8 +59,12 @@ public sealed record CatalogEntry
     /// <summary>Its rows in the generated tables of docs/compatible-models.md, kept as written (only the catalog tool reads them).</summary>
     public JsonArray? Doc { get; init; }
 
-    /// <summary>Whether Studio offers it for download: verified or partial, with at least one variant.</summary>
+    /// <summary>
+    /// Whether Studio lists it for download: verified or partial, with at least one variant (which may still need a newer host,
+    /// <see cref="CatalogVariant.IsSupported"/>).
+    /// </summary>
     public bool IsInstallable => Variants.Count > 0 && Level is CatalogLevel.Verified or CatalogLevel.Partial;
+
 
     /// <summary>The recommended variant, else the first; <see langword="null"/> without variants.</summary>
     public CatalogVariant? DefaultVariant => Variants.FirstOrDefault(variant => variant.Recommended) ?? Variants.FirstOrDefault();

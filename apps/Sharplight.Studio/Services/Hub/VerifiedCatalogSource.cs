@@ -11,8 +11,11 @@ namespace Sharplight.Studio.Services.Hub;
 /// </summary>
 internal sealed class VerifiedCatalogSource
 {
-    /// <summary>Where the published catalog is downloaded from.</summary>
-    public const string DefaultUrl = "https://download.sharplight.dev/catalog/verified-models.json";
+    /// <summary>
+    /// Where the published catalog is downloaded from: the full copy for hosts that honour <see cref="CatalogVariant.Requires"/> (#1902).
+    /// <c>catalog/verified-models.json</c> beside it is the legacy copy for older hosts, without the variants that require host features.
+    /// </summary>
+    public const string DefaultUrl = "https://download.sharplight.dev/catalog/v2/verified-models.json";
 
     /// <summary>Overrides <see cref="DefaultUrl"/> (an empty value disables the download).</summary>
     public const string UrlVariable = "SHARPLIGHT_STUDIO_CATALOG_URL";
