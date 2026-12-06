@@ -171,7 +171,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #1849 (docs/model-support/1849.md): Evo 1 (StripedHyena, canonical `striped_hyena`) is a causal language model with `bio.alphabet` "dna": no
   `predict_masked`; `BioSequenceModelFactory` gives it `CausalBioSequenceModelClient` (decode graph over one whole sequence: likelihoods,
   log-likelihood-ratio variant scores, mean-hidden embeddings). New interface members get default implementations so the Studio / server fakes
-  keep compiling. Its Hyena long convolution is the `ModalScan` op (CPU only until #1864). References: `Fixtures/make_evo_reference.py` (own
+  keep compiling. Its Hyena long convolution is the `ModalScan` op (GPU kernel `modal.slang` since #1864, one thread per channel; `HalfPrecisionMatrices` keeps `hyena.poles` / `.residues` / `.conv.weight` f32). References: `Fixtures/make_evo_reference.py` (own
   venv: torch CPU + safetensors + einops, no transformers / flash-attn; it streams the 7B block by block in f32 with ~16 GB free); the remote code
   comes from `~/models/hf/evo-1-131k-base` (the 8k repo has none). Tiny model: artifact `models/tiny-random-evo-issue-1849.tar.gz`.
   #1851 (docs/model-support/1851.md): ESMFold (`facebook/esmfold_v1`, kind `protein-structure`, `IProteinStructurePredictor`). The ESM-2 3B trunk is the

@@ -104,6 +104,29 @@ public sealed class BenchTests
         Console.WriteLine($"BENCH {label,-44} {ms,8:F3} ms  {gflop / ms,8:F1} TFLOP/s  ({gflop:F3} GFLOP)");
     }
 
+    /// <summary>
+    /// ModalScan prefill (#1864): Evo 1 7B's Hyena layer (C = 4096 channels, N = 8 poles) over 1k-32k prompt rows, the sequential scan per channel.
+    /// </summary>
+    [Fact]
+    public void ModalScanPrefill()
+    {
+        RequireBenchVulkanOrCuda();
+        const int C = 4096;
+        const int N = 8;
+        foreach (int rows in new[] { 1, 1024, 8192, 32768 })
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, C);
+            var state = tg.State("ms", DataType.F32, StateKind.Recurrent, C, N, 2);
+            tg.B.Output("y", tg.B.Emit("ModalScan", [x, tg.WF("poles", SsmTests.ModalPoles(C, N, 2), C, N, 2), tg.RandW("residues", DataType.F32, 0.5f, C, N, 2), state],
+                null, writes: [state])[0]);
+            using var m = Compile(tg.B.Build(), rows);
+            Feed(m, x, (long)rows * C);
+            var (ms, _) = Profile(m, rows, iters: 5);
+            Console.WriteLine($"BENCH ModalScan C={C} N={N} T={rows,6} {ms,9:F3} ms  {ms * 1000 / rows,8:F3} µs/row");
+        }
+    }
+
     [Theory]
     [InlineData("f16")]
     [InlineData("bf16")]

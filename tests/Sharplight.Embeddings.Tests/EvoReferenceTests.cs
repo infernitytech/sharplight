@@ -16,12 +16,12 @@ public class EvoReferenceTests
     public static TheoryData<string, string, string> Models => new()
     {
         { "tiny-random-evo", "hf", "cpu" }, { "tiny-random-evo", "hf", "vulkan" }, { "tiny-random-evo", "slm", "cpu" },
-        { "evo-1-131k-base", "hf", "cpu" },
+        { "evo-1-131k-base", "hf", "cpu" }, { "evo-1-131k-base", "hf", "vulkan" },
     };
 
     public static TheoryData<string, string> LanguageModels => new()
     {
-        { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" },
+        { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" }, { "evo-1-131k-base", "vulkan" },
     };
 
     private static IBioSequenceModel Load(string model, string format, string device)
