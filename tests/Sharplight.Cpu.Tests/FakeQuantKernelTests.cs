@@ -74,6 +74,74 @@ public unsafe class FakeQuantKernelTests
         }
     }
 
+    /// <summary>The division loops clip natively (#1936) for the usual bounds and fall back to the IEEE operations only where x86 differs.</summary>
+    [Fact]
+    public void ChooseClipPicksTheNativeClipWhereItIsExact()
+    {
+        Assert.Equal(FakeQuantClipKind.Native, FakeQuantKernel.ChooseClip(-128f, 127f));
+        Assert.Equal(FakeQuantClipKind.Native, FakeQuantKernel.ChooseClip(-0f, 127f));
+        Assert.Equal(FakeQuantClipKind.Native, FakeQuantKernel.ChooseClip(-128f, 0f));
+        Assert.Equal(FakeQuantClipKind.Native, FakeQuantKernel.ChooseClip(float.NegativeInfinity, float.PositiveInfinity));
+        Assert.Equal(FakeQuantClipKind.NativeZero, FakeQuantKernel.ChooseClip(0f, 127f));
+        Assert.Equal(FakeQuantClipKind.NativeZero, FakeQuantKernel.ChooseClip(0f, 255f));
+        Assert.Equal(FakeQuantClipKind.NativeZero, FakeQuantKernel.ChooseClip(0f, 0f));
+        Assert.Equal(FakeQuantClipKind.Ieee, FakeQuantKernel.ChooseClip(-128f, -0f));
+        Assert.Equal(FakeQuantClipKind.Ieee, FakeQuantKernel.ChooseClip(float.NaN, 127f));
+        Assert.Equal(FakeQuantClipKind.Ieee, FakeQuantKernel.ChooseClip(-128f, float.NaN));
+    }
+
+    /// <summary>
+    /// The native clip of the division loops (#1936) stores bit for bit what the IEEE clip stores — NaN inputs (payload and sign) and every
+    /// signed-zero bound pair included — on special values around every tie for each bound pair, also those where it falls back.
+    /// </summary>
+    [Fact]
+    public void NativeClipMatchesIeeeClip()
+    {
+        var rng = new Random(1936);
+        (float, float)[] extra =
+        [
+            (0f, -0f), (-0f, -0f), (-0f, 0f), (float.NaN, 127f), (-128f, float.NaN), (0f, float.PositiveInfinity), (-0f, float.PositiveInfinity),
+            (float.NegativeInfinity, 0f), (float.NegativeInfinity, -0f), (1f, 0f), (0f, -3f),
+        ];
+        foreach (float s in new[] { 0.0173f, 0.1f, 1f, -0.05f, 1e-40f, 0f, -0f, float.PositiveInfinity, float.NaN })
+        {
+            var x = SpecialValues(s, rng);
+            x[0] = BitConverter.Int32BitsToSingle(unchecked((int)0xFFC01234));
+            x[1] = BitConverter.Int32BitsToSingle(0x7FC05678);
+            foreach (var (lo, hi) in s_bounds.Concat(extra))
+            {
+                foreach (bool dequant in new[] { false, true })
+                {
+                    var native = new float[x.Length];
+                    var ieee = new float[x.Length];
+                    fixed (float* px = x, pn = native, pi = ieee)
+                    {
+                        FakeQuantKernel.Run(px, pn, x.Length, s, 0.0173f, dequant, lo, hi, reciprocal: false, nativeClip: true);
+                        FakeQuantKernel.Run(px, pi, x.Length, s, 0.0173f, dequant, lo, hi, reciprocal: false, nativeClip: false);
+                    }
+
+                    for (int i = 0; i < x.Length; i++)
+                    {
+                        if (BitConverter.SingleToInt32Bits(native[i]) != BitConverter.SingleToInt32Bits(ieee[i]))
+                        {
+                            Assert.Fail($"x={x[i]:R} s={s:R} lo={lo} hi={hi} dequant={dequant}: native {native[i]:R} (0x{BitConverter.SingleToInt32Bits(native[i]):X8}) vs IEEE {ieee[i]:R} (0x{BitConverter.SingleToInt32Bits(ieee[i]):X8})");
+                        }
+
+                        if (!float.IsNaN(x[i]))
+                        {
+                            float q = Math.Min(Math.Max(MathF.Round(x[i] / s, MidpointRounding.ToEven), lo), hi);
+                            float e = dequant ? q * 0.0173f : q;
+                            if (BitConverter.SingleToInt32Bits(native[i]) != BitConverter.SingleToInt32Bits(e) && !(float.IsNaN(e) && float.IsNaN(native[i])))
+                            {
+                                Assert.Fail($"x={x[i]:R} s={s:R} lo={lo} hi={hi} dequant={dequant}: kernel {native[i]:R} vs scalar {e:R}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// <summary>A stride over every float bit pattern whose quotient lies in (-140, 140) for one scale (about 8 M values per sign).</summary>
     [Theory]
     [InlineData(0.0173f)]
@@ -98,7 +166,7 @@ public unsafe class FakeQuantKernelTests
 
     /// <summary>
     /// In-cache throughput of the kernel as a conv epilogue sees it (#1928): 4096 values (16 KB, L1-resident) quantized in place 20000
-    /// times, single thread, reciprocal path vs division, best of 5; values of a ResNet activation scale (|x / s| up to ~150, clip [-128, 127]).
+    /// times, single thread, division with the IEEE / native clip (#1936) vs the reciprocal path, best of 5; values of a ResNet activation scale (|x / s| up to ~150, clips [-128, 127] and [0, 255]).
     /// </summary>
     [Fact]
     public void InCacheBench()
@@ -117,23 +185,29 @@ public unsafe class FakeQuantKernelTests
         var y = new float[N];
         fixed (float* px = x, py = y)
         {
-            foreach (bool dequant in new[] { false, true })
+            foreach (var (lo, hi) in new[] { (-128f, 127f), (0f, 255f) })
             {
-                foreach (bool reciprocal in new[] { false, true, false, true })
+                foreach (bool dequant in new[] { false, true })
                 {
-                    double best = double.MaxValue;
-                    for (int round = 0; round < 5; round++)
+                    for (int pass = 0; pass < 2; pass++)
                     {
-                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        for (int r = 0; r < Reps; r++)
+                        foreach (var (reciprocal, nativeClip, name) in new[] { (false, false, "division, IEEE clip  "), (false, true, "division, native clip"), (true, true, "reciprocal           ") })
                         {
-                            FakeQuantKernel.Run(px, py, N, S, S, dequant, -128f, 127f, reciprocal);
+                            double best = double.MaxValue;
+                            for (int round = 0; round < 5; round++)
+                            {
+                                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                                for (int r = 0; r < Reps; r++)
+                                {
+                                    FakeQuantKernel.Run(px, py, N, S, S, dequant, lo, hi, reciprocal, nativeClip);
+                                }
+
+                                best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
+                            }
+
+                            Console.Error.WriteLine($"FakeQuant{(dequant ? "+Dequant" : "")} [{lo}, {hi}] {name} ({CpuIsa.Level}): {best * 1e9 / ((double)N * Reps):F3} ns / value");
                         }
-
-                        best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
                     }
-
-                    Console.Error.WriteLine($"FakeQuant{(dequant ? "+Dequant" : "")} {(reciprocal ? "reciprocal" : "division  ")} ({CpuIsa.Level}): {best * 1e9 / ((double)N * Reps):F3} ns / value");
                 }
             }
         }

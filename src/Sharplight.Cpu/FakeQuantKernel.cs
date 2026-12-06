@@ -16,6 +16,12 @@ namespace Sharplight.Cpu;
 /// round / compare work.
 /// </para>
 /// <para>
+/// Division clip (#1936): the IEEE <see cref="Vector512.Min{T}(Vector512{T}, Vector512{T})"/> / <c>Max</c> lower to <c>vrangeps</c> + 2×
+/// <c>vfixupimmps</c> each with AVX-512 (blends with AVX2 / SSE) and cost about as much as the division, so the division loops clip with
+/// <c>vminps(hi, vmaxps(lo, k))</c> wherever that is bit-identical, chosen once per call from the bounds (<see cref="ChooseClip"/>,
+/// <see cref="FakeQuantNativeClip"/>, <see cref="FakeQuantNativeZeroClip"/>; <c>SHARPLIGHT_CPU_FAKE_QUANT_NATIVE_CLIP=0</c> keeps the IEEE ops).
+/// </para>
+/// <para>
 /// Proof. Let u = 2^-24 (unit roundoff of f32 round-to-nearest), m = 2^-21, t = x / s the exact quotient, f = fl(t) the divided value (what
 /// the division path rounds), q = fl(x · r), δ = |q - f|. The path runs only for 2^-100 ≤ |s| ≤ 2^100, so 1/s is a normal number and
 /// r = (1/s)(1 + e1) with |e1| ≤ u.
@@ -59,18 +65,20 @@ internal static unsafe class FakeQuantKernel
 
     private static readonly bool s_reciprocal = FeatureToggles.ReadBool("SHARPLIGHT_CPU_FAKE_QUANT_RECIPROCAL") is true;
 
+    private static readonly bool s_nativeClip = FeatureToggles.ReadBool("SHARPLIGHT_CPU_FAKE_QUANT_NATIVE_CLIP") is not false;
+
     /// <summary>
     /// y[i] = clip(round(x[i] / s), lo, hi)[ · d] for <paramref name="n"/> values; <paramref name="y"/> may alias <paramref name="x"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Run(float* x, float* y, long n, float s, float d, bool dequant, float lo, float hi) => Run(x, y, n, s, d, dequant, lo, hi, s_reciprocal);
+    public static void Run(float* x, float* y, long n, float s, float d, bool dequant, float lo, float hi) => Run(x, y, n, s, d, dequant, lo, hi, s_reciprocal, s_nativeClip);
 
     /// <summary>
     /// <see cref="Run(float*, float*, long, float, float, bool, float, float)"/> with the reciprocal path chosen by <paramref name="reciprocal"/>
-    /// (tests and benchmarks compare both).
+    /// and the division loops' x86 clip (#1936, <see cref="ChooseClip"/>) by <paramref name="nativeClip"/> (tests and benchmarks compare both).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal static void Run(float* x, float* y, long n, float s, float d, bool dequant, float lo, float hi, bool reciprocal)
+    internal static void Run(float* x, float* y, long n, float s, float d, bool dequant, float lo, float hi, bool reciprocal, bool nativeClip = true)
     {
         var plan = default(FakeQuantThresholds);
         reciprocal = reciprocal && Plan(s, lo, hi, out plan);
@@ -78,26 +86,80 @@ internal static unsafe class FakeQuantKernel
         // Without the dequantizing Mul the vector loops multiply by 1, which changes no value (finite, ±0, ±∞ and quiet NaNs pass
         // unchanged; the rounded quotient is never a signaling NaN).
         float f = dequant ? d : 1f;
-        long i = 0;
-        if (CpuIsa.Use512)
-        {
-            i = reciprocal ? Reciprocal512(x, y, n, i, s, f, lo, hi, plan) : Divide512(x, y, n, i, s, f, lo, hi);
-        }
-
-        if (CpuIsa.Use256)
-        {
-            i = reciprocal ? Reciprocal256(x, y, n, i, s, f, lo, hi, plan) : Divide256(x, y, n, i, s, f, lo, hi);
-        }
-        else if (Vector128.IsHardwareAccelerated)
-        {
-            i = reciprocal ? Reciprocal128(x, y, n, i, s, f, lo, hi, plan) : Divide128(x, y, n, i, s, f, lo, hi);
-        }
+        long i = reciprocal
+            ? Reciprocal(x, y, n, s, f, lo, hi, plan)
+            : (nativeClip ? ChooseClip(lo, hi) : FakeQuantClipKind.Ieee) switch
+            {
+                FakeQuantClipKind.Native => Divide<FakeQuantNativeClip>(x, y, n, s, f, lo, hi),
+                FakeQuantClipKind.NativeZero => Divide<FakeQuantNativeZeroClip>(x, y, n, s, f, lo, hi),
+                _ => Divide<FakeQuantIeeeClip>(x, y, n, s, f, lo, hi),
+            };
 
         for (; i < n; i++)
         {
             float q = Math.Min(Math.Max(MathF.Round(x[i] / s, MidpointRounding.ToEven), lo), hi);
             y[i] = dequant ? q * d : q;
         }
+    }
+
+    /// <summary>
+    /// The clip of the division loops for bounds <paramref name="lo"/>, <paramref name="hi"/> (#1936): the x86 <c>vmaxps</c> / <c>vminps</c>
+    /// wherever they give what IEEE max / min give for every k (NaN included) — any non-NaN lo with hi not NaN or -0, lo = +0 with one extra
+    /// <c>+ 0</c> — and the IEEE operations otherwise (see <see cref="FakeQuantNativeClip"/>).
+    /// </summary>
+    internal static FakeQuantClipKind ChooseClip(float lo, float hi)
+    {
+        if (float.IsNaN(lo) || float.IsNaN(hi) || hi == 0 && float.IsNegative(hi))
+        {
+            return FakeQuantClipKind.Ieee;
+        }
+
+        return lo == 0 && !float.IsNegative(lo) ? FakeQuantClipKind.NativeZero : FakeQuantClipKind.Native;
+    }
+
+    /// <summary>The widest vector loops of the reciprocal path from 0; returns the first index they did not do.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long Reciprocal(float* x, float* y, long n, float s, float f, float lo, float hi, FakeQuantThresholds plan)
+    {
+        long i = 0;
+        if (CpuIsa.Use512)
+        {
+            i = Reciprocal512(x, y, n, i, s, f, lo, hi, plan);
+        }
+
+        if (CpuIsa.Use256)
+        {
+            i = Reciprocal256(x, y, n, i, s, f, lo, hi, plan);
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            i = Reciprocal128(x, y, n, i, s, f, lo, hi, plan);
+        }
+
+        return i;
+    }
+
+    /// <summary>The widest vector loops of the division with clip <typeparamref name="TClip"/> from 0; returns the first index they did not do.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long Divide<TClip>(float* x, float* y, long n, float s, float f, float lo, float hi)
+        where TClip : struct, IFakeQuantClip
+    {
+        long i = 0;
+        if (CpuIsa.Use512)
+        {
+            i = Divide512<TClip>(x, y, n, i, s, f, lo, hi);
+        }
+
+        if (CpuIsa.Use256)
+        {
+            i = Divide256<TClip>(x, y, n, i, s, f, lo, hi);
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            i = Divide128<TClip>(x, y, n, i, s, f, lo, hi);
+        }
+
+        return i;
     }
 
     /// <summary>
@@ -174,9 +236,10 @@ internal static unsafe class FakeQuantKernel
         return i;
     }
 
-    /// <summary>16-lane division loop from <paramref name="i"/>; returns the first index it did not do.</summary>
+    /// <summary>16-lane division loop with clip <typeparamref name="TClip"/> from <paramref name="i"/>; returns the first index it did not do.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static long Divide512(float* x, float* y, long n, long i, float s, float d, float lo, float hi)
+    private static long Divide512<TClip>(float* x, float* y, long n, long i, float s, float d, float lo, float hi)
+        where TClip : struct, IFakeQuantClip
     {
         var vs = Vector512.Create(s);
         var vd = Vector512.Create(d);
@@ -184,7 +247,7 @@ internal static unsafe class FakeQuantKernel
         var vhi = Vector512.Create(hi);
         for (; i + 16 <= n; i += 16)
         {
-            (Vector512.Min(Vector512.Max(Vector512.Round(Vector512.Load(x + i) / vs), vlo), vhi) * vd).Store(y + i);
+            (TClip.Clip(Vector512.Round(Vector512.Load(x + i) / vs), vlo, vhi) * vd).Store(y + i);
         }
 
         return i;
@@ -221,9 +284,10 @@ internal static unsafe class FakeQuantKernel
         return i;
     }
 
-    /// <summary>8-lane division loop from <paramref name="i"/>; returns the first index it did not do.</summary>
+    /// <summary>8-lane division loop with clip <typeparamref name="TClip"/> from <paramref name="i"/>; returns the first index it did not do.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static long Divide256(float* x, float* y, long n, long i, float s, float d, float lo, float hi)
+    private static long Divide256<TClip>(float* x, float* y, long n, long i, float s, float d, float lo, float hi)
+        where TClip : struct, IFakeQuantClip
     {
         var vs = Vector256.Create(s);
         var vd = Vector256.Create(d);
@@ -231,7 +295,7 @@ internal static unsafe class FakeQuantKernel
         var vhi = Vector256.Create(hi);
         for (; i + 8 <= n; i += 8)
         {
-            (Vector256.Min(Vector256.Max(Vector256.Round(Vector256.Load(x + i) / vs), vlo), vhi) * vd).Store(y + i);
+            (TClip.Clip(Vector256.Round(Vector256.Load(x + i) / vs), vlo, vhi) * vd).Store(y + i);
         }
 
         return i;
@@ -268,9 +332,10 @@ internal static unsafe class FakeQuantKernel
         return i;
     }
 
-    /// <summary>4-lane division loop from <paramref name="i"/>; returns the first index it did not do.</summary>
+    /// <summary>4-lane division loop with clip <typeparamref name="TClip"/> from <paramref name="i"/>; returns the first index it did not do.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static long Divide128(float* x, float* y, long n, long i, float s, float d, float lo, float hi)
+    private static long Divide128<TClip>(float* x, float* y, long n, long i, float s, float d, float lo, float hi)
+        where TClip : struct, IFakeQuantClip
     {
         var vs = Vector128.Create(s);
         var vd = Vector128.Create(d);
@@ -278,7 +343,7 @@ internal static unsafe class FakeQuantKernel
         var vhi = Vector128.Create(hi);
         for (; i + 4 <= n; i += 4)
         {
-            (Vector128.Min(Vector128.Max(Vector128.Round(Vector128.Load(x + i) / vs), vlo), vhi) * vd).Store(y + i);
+            (TClip.Clip(Vector128.Round(Vector128.Load(x + i) / vs), vlo, vhi) * vd).Store(y + i);
         }
 
         return i;
