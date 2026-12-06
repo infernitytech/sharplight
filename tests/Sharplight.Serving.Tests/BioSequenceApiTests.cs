@@ -13,12 +13,14 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// <c>/v1/bio/contacts</c> over a fake protein model hosted as a task model of the server's host: the map, the most likely pairs, errors
-/// (no contact head, too long, bad parameters). The other <c>/v1/bio/*</c> endpoints run against ESM-2 in <see cref="BioSequenceApiRealTests"/>.
+/// (no contact head, too long, bad parameters); <c>/v1/bio/likelihood</c> over a fake causal DNA model and the 400s of the endpoints a causal model
+/// lacks (predict, contacts) or a masked model lacks (likelihood). The other <c>/v1/bio/*</c> endpoints run against ESM-2 in <see cref="BioSequenceApiRealTests"/>.
 /// </summary>
 public sealed class BioSequenceApiTests : IAsyncLifetime
 {
     private readonly FakeBioSequenceModel _contacts = new();
     private readonly FakeBioSequenceModel _noHead = new() { PredictsContacts = false };
+    private readonly FakeBioSequenceModel _causal = new() { PredictsContacts = false, IsCausal = true };
     private ModelHost _host = null!;
     private WebApplication _app = null!;
     private HttpClient _client = null!;
@@ -38,6 +40,7 @@ public sealed class BioSequenceApiTests : IAsyncLifetime
         _client = _app.GetTestClient();
         Register("esm", _contacts);
         Register("esm1v", _noHead);
+        Register("evo", _causal);
     }
 
     public async ValueTask DisposeAsync()
@@ -51,9 +54,11 @@ public sealed class BioSequenceApiTests : IAsyncLifetime
     private void Register(string name, ITaskClient client)
         => _host.Register(new ModelRegistration { Name = name, Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new FakeTaskLoaded(client)) });
 
-    private async Task<(HttpStatusCode Status, JsonElement Body)> Post(string json)
+    private Task<(HttpStatusCode Status, JsonElement Body)> Post(string json) => Post("/v1/bio/contacts", json);
+
+    private async Task<(HttpStatusCode Status, JsonElement Body)> Post(string path, string json)
     {
-        using var response = await _client.PostAsync("/v1/bio/contacts", new StringContent(json, Encoding.UTF8, "application/json"), TestContext.Current.CancellationToken);
+        using var response = await _client.PostAsync(path, new StringContent(json, Encoding.UTF8, "application/json"), TestContext.Current.CancellationToken);
         string text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         return (response.StatusCode, JsonDocument.Parse(text).RootElement.Clone());
     }
@@ -141,5 +146,68 @@ public sealed class BioSequenceApiTests : IAsyncLifetime
         (status, _) = await Post("""{"model":"nope","sequence":"MKTA"}""");
         Assert.Equal(HttpStatusCode.NotFound, status);
         Assert.Empty(_contacts.ContactCalls);
+    }
+    [Fact]
+    public async Task ScoresSequenceLikelihoodsOfCausalModels()
+    {
+        var (status, body) = await Post("/v1/bio/likelihood", """{"model":"evo","sequences":["ACGTACGT","AC","A"]}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("bio.likelihood", body.GetProperty("object").GetString());
+        Assert.Equal("evo", body.GetProperty("model").GetString());
+        var data = body.GetProperty("data");
+        Assert.Equal(3, data.GetArrayLength());
+        int[] scored = [7, 1, 0];
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(i, data[i].GetProperty("index").GetInt32());
+            Assert.Equal(scored[i], data[i].GetProperty("scored_tokens").GetInt32());
+            Assert.Equal(-scored[i] * Math.Log(4), data[i].GetProperty("log_likelihood").GetDouble(), 1e-9);
+            Assert.Equal(scored[i] == 0 ? 0 : -Math.Log(4), data[i].GetProperty("mean_log_likelihood").GetDouble(), 1e-9);
+        }
+
+        // Every token runs through the model (the scored ones plus each sequence's first).
+        Assert.Equal(11, body.GetProperty("usage").GetProperty("tokens").GetInt64());
+        Assert.Equal(["ACGTACGT", "AC", "A"], _causal.LikelihoodCalls);
+
+        // A single string is one sequence.
+        (status, body) = await Post("/v1/bio/likelihood", """{"model":"evo","sequences":"ACG"}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(2, Assert.Single(body.GetProperty("data").EnumerateArray()).GetProperty("scored_tokens").GetInt32());
+    }
+
+    [Fact]
+    public async Task LikelihoodRefusesMaskedModelsAndBadRequests()
+    {
+        var (status, body) = await Post("/v1/bio/likelihood", """{"model":"esm","sequences":["MKTA"]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("model", Param(body));
+        Assert.Contains("causal", body.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+
+        (status, body) = await Post("/v1/bio/likelihood", """{"model":"evo","sequences":[]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("sequences", Param(body));
+
+        (status, body) = await Post("/v1/bio/likelihood", """{"model":"evo","sequences":["ACGT",3]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("sequences", Param(body));
+
+        (status, _) = await Post("/v1/bio/likelihood", """{"model":"nope","sequences":["ACGT"]}""");
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        Assert.Empty(_causal.LikelihoodCalls);
+    }
+
+    [Fact]
+    public async Task CausalModelsPredictNoResiduesOrContacts()
+    {
+        var (status, body) = await Post("/v1/bio/predict", """{"model":"evo","sequence":"ACGT"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("model", Param(body));
+        Assert.Contains("/v1/bio/likelihood", body.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+
+        (status, body) = await Post("""{"model":"evo","sequence":"ACGTACGT"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("model", Param(body));
+        Assert.Contains("causal", body.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Empty(_causal.ContactCalls);
     }
 }

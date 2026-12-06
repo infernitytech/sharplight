@@ -26,6 +26,16 @@ public sealed class BioPageTests
         return model;
     }
 
+    private static FakeModel Evo(TestServices services, out FakeBioSequenceModel client)
+    {
+        // Evo: a causal DNA model without a mask token or contact head.
+        client = new FakeBioSequenceModel { IsCausal = true, Alphabet = "dna", PredictsContacts = false, MaxSequenceLength = 8 };
+        var model = new FakeModel("evo-1-8k-base") { Kind = ModelKinds.BioSequence };
+        model.Clients[typeof(IBioSequenceModel)] = client;
+        services.Runtime.Add(model);
+        return model;
+    }
+
     private static FakeModel Esmfold(TestServices services, out FakeProteinStructurePredictor client)
     {
         client = new FakeProteinStructurePredictor();
@@ -601,6 +611,87 @@ public sealed class BioPageTests
         string root = directory.File("esm2_t6_8M_UR50D");
         Directory.CreateDirectory(root);
         File.WriteAllText(Path.Combine(root, "config.json"), config);
+        File.WriteAllBytes(Path.Combine(root, "model.safetensors"), [0]);
+
+        Assert.Equal(kind, ModelInspector.Inspect(root).Kind);
+    }
+    [Fact]
+    public async Task Causal_OffersLikelihoodInsteadOfMaskedModes_AndScoresTheSequence()
+    {
+        using var services = new TestServices();
+        Evo(services, out var client);
+        var page = new BioPageViewModel(services.Services, new FakeNavigator());
+        page.ModeIndex = (int)BioMode.Predict;
+        await page.ActivateAsync();
+        await page.ModelProbe;
+
+        // No special tokens around a DNA sequence: the whole length limit is bases.
+        Assert.Equal("dna · 4 dimensions · up to 8 residues · causal", page.ModelInfo);
+        Assert.True(page.IsCausal);
+        Assert.False(page.IsMasked);
+        Assert.True(page.IsLikelihoodMode);
+        Assert.Equal("Score sequence", page.RunText);
+        page.ModeIndex = (int)BioMode.Contacts;
+        page.SequenceText = ">chr1 fragment\nACGTACGT";
+        Assert.Contains("causal DNA model", page.RunHint, StringComparison.Ordinal);
+        page.ModeIndex = (int)BioMode.Likelihood;
+        Assert.Equal("", page.RunHint);
+        await RunAsync(page);
+
+        Assert.Equal(["ACGTACGT"], client.LikelihoodCalls);
+        Assert.True(page.HasLikelihood);
+        Assert.Equal("log-likelihood -9.7041 · mean -1.3863 per token (7 scored tokens)", page.LikelihoodText);
+        Assert.Contains("sequence log-likelihood", page.ResultSummary, StringComparison.Ordinal);
+        string csv = Export(services, "likelihood.csv");
+        await page.ExportCsvCommand.ExecuteAsync(null);
+        var lines = (await File.ReadAllTextAsync(csv, TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("name,tokens,scored_tokens,log_likelihood,mean_log_likelihood", lines[0]);
+        Assert.StartsWith("chr1 fragment,8,7,-9.704", lines[1], StringComparison.Ordinal);
+
+        // The history restores it.
+        var reopened = new BioPageViewModel(services.Services, new FakeNavigator());
+        reopened.History.RestoreCommand.Execute(reopened.History.Items.Single());
+        Assert.True(reopened.IsLikelihoodMode);
+        Assert.Equal(page.LikelihoodText, reopened.LikelihoodText);
+    }
+
+    [Fact]
+    public async Task Causal_ScansByLogLikelihoodRatio_WhateverThePanelSays()
+    {
+        using var services = new TestServices();
+        Evo(services, out var client);
+        var page = await OpenAsync(services);
+        page.SequenceText = "ACGTAC";
+        page.ModeIndex = (int)BioMode.Scan;
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "method").IsVisibleNow);
+        page.VariantsText = "A1G";
+        await RunAsync(page);
+
+        Assert.Equal(BioVariantScoring.LogLikelihoodRatio, client.ScoreOptions.Single()!.Method);
+        Assert.Contains("log-likelihood ratios · 1 variant", page.ResultSummary, StringComparison.Ordinal);
+
+        // A masked model next: back to the masked-LM modes, the likelihood mode gives way to embed.
+        page.ModeIndex = (int)BioMode.Likelihood;
+        Esm(services, out _);
+        page.Picker.SelectedModel = page.Picker.Models.Single(option => option.Id == "esm2_t6_8M_UR50D");
+        await page.ModelProbe;
+        Assert.False(page.IsCausal);
+        Assert.True(page.IsEmbedMode);
+    }
+
+    [Theory]
+    [InlineData(true, ModelKinds.BioSequence)]
+    [InlineData(false, ModelKinds.TextGeneration)]
+    public void Inspector_RecognizesEvoFoldersByTheirByteTokenizer(bool byteTokenizer, string kind)
+    {
+        // Evo 1 (StripedHyena with Evo's ByteTokenizer) is a causal DNA model; other StripedHyena checkpoints (StripedHyena-Hessian) are language models.
+        using var directory = new TempDir();
+        string root = directory.File("evo-1-8k-base");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "config.json"), """{"model_type":"stripedhyena","hidden_size":64}""");
+        File.WriteAllText(Path.Combine(root, "tokenizer_config.json"), byteTokenizer
+            ? """{"auto_map":{"AutoTokenizer":["tokenizer.ByteTokenizer",null]},"byte_level":true}"""
+            : """{"tokenizer_class":"GPT2Tokenizer"}""");
         File.WriteAllBytes(Path.Combine(root, "model.safetensors"), [0]);
 
         Assert.Equal(kind, ModelInspector.Inspect(root).Kind);

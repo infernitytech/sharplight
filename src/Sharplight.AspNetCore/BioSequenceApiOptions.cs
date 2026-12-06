@@ -1,12 +1,12 @@
 namespace Sharplight.AspNetCore;
 
 /// <summary>
-/// Limits of the biological sequence endpoints <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c>, <c>/v1/bio/variants</c>, <c>/v1/bio/contacts</c> and <c>/v1/bio/structure</c> (<c>BioSequenceApi</c>). Register an instance in
+/// Limits of the biological sequence endpoints <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c>, <c>/v1/bio/variants</c>, <c>/v1/bio/contacts</c>, <c>/v1/bio/likelihood</c> and <c>/v1/bio/structure</c> (<c>BioSequenceApi</c>). Register an instance in
 /// the container to change them; the defaults apply otherwise.
 /// </summary>
 public sealed class BioSequenceApiOptions
 {
-    /// <summary>Most sequences in one <c>/v1/bio/embeddings</c> request (they are embedded in one batch).</summary>
+    /// <summary>Most sequences in one <c>/v1/bio/embeddings</c> or <c>/v1/bio/likelihood</c> request (they run in one batch).</summary>
     public int MaxSequences { get; set; } = 256;
 
     /// <summary>Most variants in one <c>/v1/bio/variants</c> request (masked marginals run one model pass per distinct substituted position).</summary>
