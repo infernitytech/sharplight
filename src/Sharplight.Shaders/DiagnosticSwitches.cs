@@ -488,6 +488,19 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool BatchInvariantGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_GEMM");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE=0</c>: batch-invariant compiles keep the dual FP8 pair's f32 outputs and down's separate
+    /// quantize_fp8 at every row count instead of the pair's E4M3 store from <c>Fp8StoreMinRows</c> (1,536 rows; #1697; the store's codes and scales
+    /// are quantize_fp8's bit for bit, so both give the same results).
+    /// </summary>
+    public static bool BatchInvariantFp8Store { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY=0</c>: batch-invariant compiles keep the row norms' f32 rows and the FP8 readers' separate
+    /// quantize_fp8 at every row count instead of the norm-written E4M3 copy (#1697, <c>AddFp8CopyOutput</c>; bit for bit the same codes).
+    /// </summary>
+    public static bool BatchInvariantFp8NormCopy { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY");
+
     /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471, and of the FP8 products, #1508; default: the split of 32 rows / of the FP8 rule, at most 4 there), or null.</summary>
     public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
 
@@ -2004,7 +2017,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n</c>: in the block-scaled FP8 mode, the dual gate / up FP8 GEMM on 128-row tiles stores its
-    /// readers' E4M3 rows from n rows on (0: never; default 256).
+    /// readers' E4M3 rows from n rows on (0: never; default 256, 1,536 under batch-invariant serving, #1697).
     /// </summary>
     public static long? Fp8StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP8_QSTORE_MIN_ROWS");
 
