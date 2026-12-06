@@ -40,6 +40,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   graphs' KV caches, host chroma `MelodyChroma`); refs artifact `refs/musicgen-melody-refs-issue-862.tar.gz`. The reference script prints the smallest guided
   top-2 margins: pick a prompt whose smallest is ≳ 7e-3 (CUDA flipped a 4e-3 one). torchaudio has no build for torch 2.15, so the script spells out the
   feature extractor's spectrogram with `torch.stft`.
+  MusicGen melody large (#935): `musicgen-melody-large`, `musicgen-stereo-melody-large` (3 safetensors shards); refs artifact
+  `refs/musicgen-melody-large-refs-issue-935.tar.gz` (own prompts). Their GPU rows need ~20 GB for the decoder at the default Strict precision
+  and fail to place on a 24 GB GPU; run them there with `SHARPLIGHT_MATRIX_PRECISION=reduced` (token-exact, audio 2.7e-4).
 
 - GigaAM-v4 (#195, model-support section 40): `GigaAmHfMapping` reads ai-sage's remote-code layout without running it → `conformer_asr` with
   `encoder.type` "zapformer" (`ZapformerEncoder`; `ConformerAsrAdapter` picks encoders through `ISpeechEncoderGraph`). Checkpoints in
