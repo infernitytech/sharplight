@@ -1061,6 +1061,14 @@ internal sealed partial class GraphLowerer
         if (_columnSlices.Contains(n.Output) && epilogue is null && !ColumnStoresHonoured(plan, mmq, fp8Gemm, fp4Gemm, library))
         {
             columns = plan.Y;
+            if (_multiMatvecOf.TryGetValue(n, out var matvecGroup))
+            {
+                // The copy below follows this matmul's launches, so its rows must not come from the group's multi-output matvec,
+                // emitted after the last member.
+                matvecGroup.MatvecUsable = false;
+                matvecGroup.IntDotUsable = false;
+            }
+
             var dense = Temp(DataType.F32, columns.Shape, columns.Symbol);
             _refs[n.Output] = dense;
             plan = WithDenseOutput(plan, dense);
@@ -1157,16 +1165,8 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        if (wideMmaRows > MatvecMaxRows && RowsReach(plan, MatvecMaxRows + 1, Math.Min(wideMmaRows, belowFrom - 1)))
-        {
-            // Its own launch on f32 x; a fused epilogue runs as the group's own launch for these rows (LowerSeparateEpilogue below).
-            Emit(MatMulLabel(plan) + " mma", [n],
-                [FewRowMma((entry, macros) => Lib("matmul.slang", entry, macros), plan.SplitHalf ? WithoutSplit(plan.Macros) : plan.Macros, plan.N, plan.K, plan.RowCount, dual: false, plan.W.Type, xTiles: 2)],
-                [Pointer(plan.X), Pointer(plan.W), Pointer(plan.Y), TokenArg(plan.X, plan.RowsPerLead)],
-                [plan.X, plan.W], [plan.Y]);
-            var beforeMma = _launchCondition;
-            _launchCondition = b => (beforeMma?.Invoke(b) ?? true) && (plan.RowCount(b) <= MatvecMaxRows || plan.RowCount(b) > wideMmaRows);
-        }
+        // A fused epilogue runs as the group's own launch for these rows (LowerSeparateEpilogue below).
+        EmitWideFewRowMma(plan, belowFrom);
 
         Func<Bindings, bool> skinnyEpilogue = _ => false;
         skinnyHere = skinnyHere && RowsReach(plan, skinnyMin, Math.Min(SkinnyMaxRowsFor(plan.N, plan.W), belowFrom - 1));
@@ -1256,6 +1256,29 @@ internal sealed partial class GraphLowerer
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Metal's two-tile <c>matvec_mma</c> launch on f32 x for rows <see cref="MatvecMaxRows"/> + 1 to <see cref="WideFewRowMmaRows"/> of
+    /// <paramref name="plan"/> (#907), below <paramref name="belowFrom"/>, and the launch condition narrowed to the other row counts for the
+    /// launches that follow (<see cref="EmitMatMulLaunches"/>). Every caller of <see cref="EmitMatMulLaunches"/> on a plan with such rows
+    /// emits it first: the GEMMs' f16 copy of x starts above these rows (#1893), so a GEMM run on them reads unwritten copy rows (#1897:
+    /// the Conv1d im2col matmul's 12-row step). Does nothing where the plan has no such rows.
+    /// </summary>
+    private void EmitWideFewRowMma(MatMulPlan plan, long belowFrom = long.MaxValue)
+    {
+        long wideMmaRows = WideFewRowMmaRows(plan);
+        if (wideMmaRows <= MatvecMaxRows || !RowsReach(plan, MatvecMaxRows + 1, Math.Min(wideMmaRows, belowFrom - 1)))
+        {
+            return;
+        }
+
+        Emit(MatMulLabel(plan) + " mma", [plan.Node],
+            [FewRowMma((entry, macros) => Lib("matmul.slang", entry, macros), plan.SplitHalf ? WithoutSplit(plan.Macros) : plan.Macros, plan.N, plan.K, plan.RowCount, dual: false, plan.W.Type, xTiles: 2)],
+            [Pointer(plan.X), Pointer(plan.W), Pointer(plan.Y), TokenArg(plan.X, plan.RowsPerLead)],
+            [plan.X, plan.W], [plan.Y]);
+        var beforeMma = _launchCondition;
+        _launchCondition = b => (beforeMma?.Invoke(b) ?? true) && (plan.RowCount(b) <= MatvecMaxRows || plan.RowCount(b) > wideMmaRows);
     }
 
     /// <summary>

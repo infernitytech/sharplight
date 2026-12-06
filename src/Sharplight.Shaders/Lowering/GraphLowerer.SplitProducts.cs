@@ -19,15 +19,26 @@ internal sealed partial class GraphLowerer
         => concat.Op.Name == "Concat" && concat.Attributes.Has(WeightSplitting.ProductsAttribute);
 
     /// <summary>
-    /// Matmuls whose only reader is a concatenation of split products (<see cref="IsSplitProducts"/>) that stores them strided
-    /// (<see cref="StridedProductColumns"/>): they stay out of multi-output groups (<see cref="FindMultiGemmGroups"/>), whose merged
-    /// launches write dense outputs, so that they can store into their columns. Products whose column slices are contiguous (an LM head's
-    /// single logits row, #1001) stay in them: the multi-output launch writes each piece's slice in place like any concatenation input, one
-    /// launch for all pieces instead of one per piece.
+    /// The multi-output matvec group of each strided split product (#1885, <see cref="FindSplitProductMatvecGroups"/>): only the matvec forms
+    /// (<see cref="EmitMultiMatvec"/>, <see cref="EmitIntDotMultiMatvec"/>), which store each member with its own row stride; none of the
+    /// dense-writing GEMM forms of <see cref="_multiGemmOf"/>, so every other launch of a member still stores into its columns.
     /// </summary>
-    private HashSet<Node> SplitProductMatMuls(List<LoweringUnit> units)
+    private readonly Dictionary<Node, MultiGemmGroup> _multiMatvecOf = [];
+
+    /// <summary>The group whose multi-output matvecs serve <paramref name="matmul"/>'s single rows: its <see cref="_multiGemmOf"/> group or its split-product group.</summary>
+    private bool TryGetMatvecGroup(Node matmul, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out MultiGemmGroup? group)
+        => _multiGemmOf.TryGetValue(matmul, out group) || _multiMatvecOf.TryGetValue(matmul, out group);
+
+    /// <summary>
+    /// The matmuls producing the inputs of each concatenation of split products (<see cref="IsSplitProducts"/>) that stores them strided
+    /// (<see cref="StridedProductColumns"/>), in concatenation order. They stay out of multi-output groups (<see cref="FindMultiGemmGroups"/>),
+    /// whose merged GEMM launches write dense outputs, so that they can store into their columns; <see cref="FindSplitProductMatvecGroups"/>
+    /// groups them for the matvec forms only. Products whose column slices are contiguous (an LM head's single logits row, #1001) stay in
+    /// ordinary groups: the multi-output launch writes each piece's slice in place like any concatenation input.
+    /// </summary>
+    private List<List<Node>> StridedSplitProducts(List<LoweringUnit> units)
     {
-        var products = new HashSet<Node>();
+        var products = new List<List<Node>>();
         if (!DiagnosticSwitches.SplitProductsInPlace || _compiler.CompilesCuda(_opt.Target))
         {
             return products;
@@ -44,16 +55,61 @@ internal sealed partial class GraphLowerer
 
         foreach (var concat in units.SelectMany(u => u.Nodes).Where(n => IsSplitProducts(n) && StridedProductColumns(n)))
         {
+            var pieces = new List<Node>();
             foreach (var input in concat.Inputs)
             {
-                if (producers.TryGetValue(input, out var producer) && producer.Op.Name == "MatMul")
+                if (producers.TryGetValue(input, out var producer) && producer.Op.Name == "MatMul" && !pieces.Contains(producer))
                 {
-                    products.Add(producer);
+                    pieces.Add(producer);
                 }
             }
+
+            products.Add(pieces);
         }
 
         return products;
+    }
+
+    /// <summary>
+    /// Groups the strided products of each split weight (<see cref="StridedSplitProducts"/>) for the multi-output matvec (#1885): an LM head
+    /// compiled for several logits rows (the multi-sequence decoder, PplBench, speculative verification) still decodes one row per step, and
+    /// without a group every piece ran its own <c>matvec_sk</c> (llvmpipe, Qwen3-0.6B f16 head in 3 pieces: ~28-30 ms against one
+    /// ~25 ms <c>matvec_sk_multi</c>, benchmarks/1001.md). Plain single-matmul units of one activation tensor, weight format and K, in groups of
+    /// up to <see cref="MultiGemmMaxMembers"/> consecutive pieces (the matvec has no column tile, so no width rule). Members are recorded in
+    /// <see cref="_multiMatvecOf"/>, which only the matvec launches consult. <c>SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC=0</c> keeps one launch per piece.
+    /// </summary>
+    private void FindSplitProductMatvecGroups(List<LoweringUnit> units, List<List<Node>> products)
+    {
+        if (!DiagnosticSwitches.SplitProductsMultiMatvec || !DiagnosticSwitches.MultiMatvec || products.Count == 0)
+        {
+            return;
+        }
+
+        var plain = new HashSet<Node>(units.Where(u => u.Node is { Op.Name: "MatMul" } && u.Fused is null && u.Absorbed is null && u.Halves is null
+                                                      && u.Gathers is null && u.BiasAdd is null).Select(u => u.Node!));
+        foreach (var pieces in products)
+        {
+            var candidates = pieces.Where(m => plain.Contains(m) && !BatchInvariantMatMul(m) && m.Inputs.Length == 2 && m.Inputs[1] is
+            {
+                Kind: ValueKind.Weight, Shape.Rank: 2
+            } w && !w.Shape[0].IsSymbolic && !w.Shape[1].IsSymbolic && WeightFormat(w.Type) is not null).ToList();
+            foreach (var kind in candidates.GroupBy(m => (m.Inputs[0], m.Inputs[1].Type, m.Inputs[1].Shape[1].Fixed)))
+            {
+                foreach (var chunk in kind.Chunk(MultiGemmMaxMembers))
+                {
+                    if (chunk.Length < 2)
+                    {
+                        continue;
+                    }
+
+                    var group = new MultiGemmGroup { Members = [.. chunk] };
+                    foreach (var member in chunk)
+                    {
+                        _multiMatvecOf[member] = group;
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>

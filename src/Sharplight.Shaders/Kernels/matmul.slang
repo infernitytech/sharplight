@@ -62,6 +62,12 @@
 #ifndef MM_EPI_F16
 #define MM_EPI_F16 0
 #endif
+#ifndef MM_EPI_SCALARS
+#define MM_EPI_SCALARS
+#endif
+#ifndef MM_EPI_YSPLIT
+#define MM_EPI_YSPLIT 0
+#endif
 // MM_EPI_DIRECT (gemm_cm2's unsplit MM_EPI store, #1745): the store applies X_RS and the epilogue on the lane's own accumulator
 // elements and writes them from the registers instead of staging each 16x16 accumulator through the subgroup's shared slice. Needs
 // the mma accumulator layout: CUDA C++, or SPIR-V on DeviceFeatures.MatrixMmaLayout devices (verified once by ACC_PROBE).
@@ -151,6 +157,12 @@ struct Params
     uint* scratch;
 #endif
     float* y;
+#if MM_EPI && MM_EPI_YSPLIT > 1
+    float* y1;   // splitk_reduce of gemm_mmq with MM_EPI_YSPLIT (#1746): the second and third column members' outputs (mm_epi.slang)
+#endif
+#if MM_EPI && MM_EPI_YSPLIT > 2
+    float* y2;
+#endif
 #if MOE && MOE_BIAS
     float* moe_bias;   // [E, N]: the bias row of each tile's expert is added in the store
 #endif
@@ -177,6 +189,15 @@ struct Params
 #endif
 #if MM_EPI && MM_EPI_ARGS > 2
     float* e2;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 3
+    float* e3;   // splitk_reduce of gemm_mmq's store epilogue (#1746): up to six tensors
+#endif
+#if MM_EPI && MM_EPI_ARGS > 4
+    float* e4;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 5
+    float* e5;
 #endif
 #if Y_SPLIT
     uint8_t* ys;   // Y_SPLIT: the block-split (or, Y_SPLIT_PARTS 1, block-scaled) rows of y (Y_SPLIT_ROW_BYTES(N) per row)
@@ -214,6 +235,7 @@ struct Params
 #endif
 #endif
     uint T;
+    MM_EPI_SCALARS   // splitk_reduce of gemm_mmq's store epilogue (#1746): the group's one-element constants (mm_epi.slang)
 };
 
 #if Y_HALF
@@ -5072,6 +5094,9 @@ void splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform Params p)
 #if MULTI > 1
     // The partials of a multi-output GEMM (splitk.slang): each column goes to its matrix's output, with its bias.
     MULTI_STORE(p, s, i / N, uint(i % N))
+#elif MM_EPI && MM_EPI_YSPLIT
+    // gemm_mmq's column members (#1746): each column through its member's group into the member's output.
+    mm_store_split(p, i / N, uint(i % N), s);
 #elif Y_HALF
     y_half_store(p.y, p.yh, i / N, uint(i % N), MM_STORE(s, i / N, uint(i % N)));
 #else

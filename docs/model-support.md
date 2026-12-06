@@ -3561,7 +3561,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ...; real SD 1.5 Canny + depth pair on CUDA / Vulkan #1012) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
-| FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
+| FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; InstantX Union and XLabs Canny v3 on FLUX.1-dev checked on CUDA, #785) | [below](#flux-controlnet-kinds) |
 | SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; real InstantX Canny, alimama Inpainting, SD3.5 Large Canny / Depth on CUDA #840) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
@@ -4333,7 +4333,31 @@ control latents), CPU on the Mac mini: union ControlNet (num_mode 4, 1 + 1 block
 **84.8 dB**; XLabs ControlNet (2 dual / 0 single blocks, random hint block) on a 3-dual-block tiny transformer (`dev3/`, where i mod 2 and
 ⌊i / 2⌋ differ) at 0.7 **86.0 dB**, first half **87.8 dB**, identical from XLabs' original names; plain + union ControlNets (0.7 / 0.5, mode 1)
 **81.8 dB** (also from a `.slm`), one union ControlNet for two images (modes 0 / 3 at 0.6 / 0.8) **81.2 dB**; the uncontrolled images are
-12-22 dB away. GPU runs and real checkpoints: follow-up issues.
+12-22 dB away. On the AMD EPYC CPU / RTX 5090 (CUDA) (#785): union mode 2 **81.8 / 81.2 dB**, first half **87.8 / 83.0 dB**; XLabs **86.0 /
+86.0 dB**, first half **84.8 / 82.3 dB** (diffusers and original names identical); plain + union **83.0 / 79.6 dB**, one union ControlNet for two
+images **82.3 / 81.2 dB**; `TinyFluxControlNetTests` 81.8 dB (full) / 81.8 dB (first half) on CUDA. The UNet ControlNets (`ControlNetTests`,
+#721 changed their control binding too) on the same machine: graph 6.5e-7 (SD 1.5) / 2.0e-6 (SDXL) relative RMS on CUDA, images **83.0 dB**
+(SD 1.5 Canny) / **67.0 dB** (SDXL Canny) on CUDA. Vulkan unchecked (no Vulkan driver on that machine).
+
+Real checkpoints (2026-12-06, #785; catalog entries `flux.1-dev-controlnet-union`, `flux.1-dev-xlabs-controlnet-canny`): on city96's FLUX.1-dev
+Q8_0 GGUF with its companions, against diffusers' `FluxControlNetPipeline` on the very same files as for the [Canny ControlNet](#flux-controlnet)
+(tools/make-flux-controlnet-real-references.py, now with `--mode` and XLabs' pixel hint; the same cathedral Canny map, 768×768, 20 steps,
+guidance 3.5; `FluxDevControlNetTests` cases `union` / `xlabs`), CUDA (RTX 5090):
+
+- InstantX/FLUX.1-dev-Controlnet-Union (5 dual / 10 single-stream blocks, 10 modes) in its canny mode 0 at the model card's scale 0.5: one
+  ControlNet + transformer evaluation at 512×512 **2.8e-4** relative RMS (the transformer alone 0.138 away), the image **47.9 dB** (the
+  uncontrolled one 11.4 dB away).
+- XLabs-AI/flux-controlnet-canny-v3 from XLabs' original `flux-canny-controlnet-v3.safetensors` at scale 0.7 (the diffusers model card's):
+  **3.4e-4** (0.233 without the ControlNet), the image **45.6 dB** (uncontrolled 11.3 dB away). diffusers has no loader for the original
+  names; the reference ran XLabs-AI/flux-controlnet-canny-diffusers, which holds exactly the same tensors (the fused `qkv` split into
+  q / k / v, every other tensor bit-identical).
+- Shakker-Labs/FLUX.1-dev-ControlNet-Union-Pro-2.0: its config has `num_mode: null`, 6 dual / 0 single-stream blocks, so it is a plain
+  InstantX-layout ControlNet (no mode, no single-stream residuals); not compared with diffusers.
+
+Reference notes: the f32 union ControlNet (12 GB) and the f32 T5 (19 GB) do not fit a 32 GB GPU together, so `--offload` puts the ControlNet
+into diffusers' offload chain (~12 s per step on the RTX 5090). BFL's FLUX.1-dev repository is gated; any FLUX.1-dev diffusers folder without
+transformer weights serves as FOLDER. References: artifacts `models/flux-controlnet-union-xlabs-refs-issue-785.tar.gz` (FLUX) and
+`models/sd-controlnet-refs-issue-785.tar.gz` (`ControlNetTests`), both into `~/models`.
 
 <a id="sd3-controlnet"></a>
 SD3 / SD3.5 ControlNets (2026-12-02, #784): diffusers' `SD3ControlNetModel` (folder or file) loads through the role `controlnet` (further ones by

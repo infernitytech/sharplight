@@ -238,12 +238,14 @@ public sealed class SpeechOpsTests
     /// <summary>
     /// SequenceConv2d (#1420): pointwise kernels (1×1, stride 1, one group) run as transposes around the matmul kernels — feature axes wider
     /// than the matvec rows (gemm only) and narrower (4 positions, 1-row steps on the matvecs), f16 kernels with f16 activations as matmuls on
-    /// f16 weights; a 3×3 stride-2 and a depthwise kernel check the direct kernel next to them.
+    /// f16 weights (#1897: the f16 4-position case's 12-row step runs on Metal's two-tile matvec_mma, as a matmul's 9-16 rows); a 3×3
+    /// stride-2 and a depthwise kernel check the direct kernel next to them.
     /// </summary>
     [Theory]
     [InlineData(256, 256, 32, 1, 1, 1, 1, "f32", true, 2e-4)]
     [InlineData(256, 256, 16, 1, 1, 1, 1, "f16", true, 3e-3)]
     [InlineData(64, 96, 4, 1, 1, 1, 1, "f32", false, 2e-4)]
+    [InlineData(256, 288, 4, 1, 1, 1, 1, "f16", true, 3e-3)]
     [InlineData(96, 64, 9, 1, 1, 1, 1, "f32", true, 2e-4)]
     [InlineData(8, 16, 17, 3, 3, 2, 1, "f32", true, 2e-4)]
     [InlineData(16, 16, 9, 3, 3, 2, 16, "f32", true, 2e-4)]

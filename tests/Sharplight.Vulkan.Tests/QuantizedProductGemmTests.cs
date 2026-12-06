@@ -30,11 +30,12 @@ public sealed class QuantizedProductGemmTests
     /// x [T, K] → [LayerNorm] → QDQ → MatMul (int8 codes × row scales) → [QDQ] → + bias → GELU or ([· layer-scale gamma] + residual), as an
     /// ONNX QDQ file imports (DINOv2's layer scale: four tensors after the product, #1710).
     /// </summary>
-    private static (ComputeGraph Graph, Value X, Value? Residual) QdqLayer(bool outputQdq, bool residual, bool layerNorm = false, bool layerScale = false)
+    private static (ComputeGraph Graph, Value X, Value? Residual) QdqLayer(bool outputQdq, bool residual, bool layerNorm = false, bool layerScale = false,
+        int k = K)
     {
         var tg = new TG();
         var b = tg.B;
-        var x = tg.InF("x", TG.T, K);
+        var x = tg.InF("x", TG.T, k);
         Value Constant(string name, float[] data, params long[] dims)
             => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
         Value Qdq(Value v, float s)
@@ -43,20 +44,20 @@ public sealed class QuantizedProductGemmTests
             return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
         }
 
-        var codes = Rnd.F((long)N * K, 1692, 127f);
+        var codes = Rnd.F((long)N * k, 1692, 127f);
         var weights = new float[codes.Length];
         for (int r = 0; r < N; r++)
         {
             float scale = 0.0005f * (1 + r % 7);
-            codes[r * K] = 127;
-            for (int c = 0; c < K; c++)
+            codes[r * k] = 127;
+            for (int c = 0; c < k; c++)
             {
-                weights[r * K + c] = MathF.Round(codes[r * K + c]) * scale;
+                weights[r * k + c] = MathF.Round(codes[r * k + c]) * scale;
             }
         }
 
-        var input = layerNorm ? b.Emit1("LayerNorm", [x, Constant("lnw", Rnd.F(K, 11, 1f), K), Constant("lnb", Rnd.F(K, 12, 0.2f), K)], Attributes.From(("eps", 1e-6f))) : x;
-        var y = b.MatMul(Qdq(input, layerNorm ? 0.03f : InputScale), tg.WF("w", weights, N, K));
+        var input = layerNorm ? b.Emit1("LayerNorm", [x, Constant("lnw", Rnd.F(k, 11, 1f), k), Constant("lnb", Rnd.F(k, 12, 0.2f), k)], Attributes.From(("eps", 1e-6f))) : x;
+        var y = b.MatMul(Qdq(input, layerNorm ? 0.03f : InputScale), tg.WF("w", weights, N, k));
         if (outputQdq)
         {
             y = Qdq(y, OutputScale);
@@ -95,13 +96,15 @@ public sealed class QuantizedProductGemmTests
     [InlineData(true, true, 200, false, true)]
     [InlineData(true, true, 20, false, true)]
     [InlineData(true, true, 2, false, true)]
-    public void QdqProductRunsAsAnInt8Gemm(bool outputQdq, bool residual, int t, bool layerNorm, bool layerScale = false)
+    [InlineData(true, true, 40, false, true, 2048)] // few rows, long K: split K (#1746: the reduction applies the group)
+    [InlineData(true, false, 40, false, false, 2048)]
+    public void QdqProductRunsAsAnInt8Gemm(bool outputQdq, bool residual, int t, bool layerNorm, bool layerScale = false, int k = K)
     {
         Gpu.Require();
-        var (g, x, r) = QdqLayer(outputQdq, residual, layerNorm, layerScale);
+        var (g, x, r) = QdqLayer(outputQdq, residual, layerNorm, layerScale, k);
         Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
         var labels = new List<string>();
-        var inputs = new List<(Value V, Array Data)> { (x, Rnd.F((long)t * K, 3, 2f)) };
+        var inputs = new List<(Value V, Array Data)> { (x, Rnd.F((long)t * k, 3, 2f)) };
         if (r is not null)
         {
             inputs.Add((r, Rnd.F((long)t * N, 4, 1f)));
@@ -110,7 +113,7 @@ public sealed class QuantizedProductGemmTests
         // A requantized output may move by one step of its scale where the product lands on a rounding tie (f32 rounding of the scales).
         double atol = outputQdq ? OutputScale * 1.01 : 1e-4;
         Diff.Check("MatMul.qdq-int8", g, [new Step(t, 0, [.. inputs])], atol: atol, rtol: 1e-4, maxTokens: 256,
-            what: $"T={t} output QDQ {outputQdq} residual {residual} LayerNorm {layerNorm} layer scale {layerScale}",
+            what: $"T={t} K={k} output QDQ {outputQdq} residual {residual} LayerNorm {layerNorm} layer scale {layerScale}",
             inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
@@ -134,11 +137,18 @@ public sealed class QuantizedProductGemmTests
             // (up to three tensors) in its store (#1692); the layer-scale group (four tensors) stays its own launch there.
             Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? "Add,Add]" : "Gelu]", StringComparison.Ordinal));
         }
-        else if (Gpu.Device.Info.Features.Contains(DeviceFeatures.MatrixInt8) && Gpu.Device.Info.Provider != CudaProvider.ProviderName && t >= 33 && !layerScale)
+        else if (Gpu.Device.Info.Features.Contains(DeviceFeatures.MatrixInt8) && Gpu.Device.Info.Provider != CudaProvider.ProviderName && t >= 33)
         {
-            // #1704: the Slang int8 GEMM's integer form applies the group (up to three tensors) in its store — SPIR-V compiles only
-            // (MmqEpilogueWeights), so not on CUDA devices without the native int8 GEMM (#1826).
-            Assert.Contains(labels, l => l.Contains("mmq fused[", StringComparison.Ordinal) && l.Contains(residual ? "Add,Add]" : "Gelu]", StringComparison.Ordinal));
+            // #1704: the Slang int8 GEMM's integer form applies the group in its store — SPIR-V compiles only (MmqEpilogueWeights), so not
+            // on CUDA devices without the native int8 GEMM (#1826). #1746: also the layer-scale group (four tensors), and in the split-K
+            // reduction where the launch splits K.
+            string tail = residual ? layerScale ? "Add,Mul,Add]" : "Add,Add]" : "Gelu]";
+            Assert.Contains(labels, l => (l.Contains("mmq fused[", StringComparison.Ordinal) || l.Contains("mmq split-k reduce fused[", StringComparison.Ordinal))
+                                         && l.Contains(tail, StringComparison.Ordinal));
+            if (k > K && Sharplight.Shaders.DiagnosticSwitches.MmqReduceEpilogue)
+            {
+                Assert.Contains(labels, l => l.Contains("mmq split-k reduce fused[", StringComparison.Ordinal) && l.Contains(tail, StringComparison.Ordinal));
+            }
         }
     }
 
@@ -204,11 +214,11 @@ public sealed class QuantizedProductGemmTests
     /// x [T, K] → QDQ → q / k / v products (int8 codes × row scales, one x) → output QDQ (each its own scale) → + bias, as an ONNX QDQ
     /// encoder's attention projections import (#1710): the optimizer merges them into one product over the concatenated rows.
     /// </summary>
-    private static (ComputeGraph Graph, Value X) QdqProjections(int members)
+    private static (ComputeGraph Graph, Value X) QdqProjections(int members, int k = K)
     {
         var tg = new TG();
         var b = tg.B;
-        var x = tg.InF("x", TG.T, K);
+        var x = tg.InF("x", TG.T, k);
         Value Constant(string name, float[] data, params long[] dims)
             => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
         Value Qdq(Value v, float s, string name)
@@ -220,18 +230,18 @@ public sealed class QuantizedProductGemmTests
         var codes = Qdq(x, InputScale, "sx");
         for (int m = 0; m < members; m++)
         {
-            var w = Rnd.F((long)N * K, 1710 + m, 127f);
+            var w = Rnd.F((long)N * k, 1710 + m, 127f);
             for (int r = 0; r < N; r++)
             {
                 float scale = 0.0005f * (1 + (r + m) % 7);
-                w[r * K] = 127;
-                for (int c = 0; c < K; c++)
+                w[r * k] = 127;
+                for (int c = 0; c < k; c++)
                 {
-                    w[r * K + c] = MathF.Round(w[r * K + c]) * scale;
+                    w[r * k + c] = MathF.Round(w[r * k + c]) * scale;
                 }
             }
 
-            var y = Qdq(b.MatMul(codes, tg.WF($"w{m}", w, N, K)), OutputScale * (1 + 0.3f * m), $"so{m}");
+            var y = Qdq(b.MatMul(codes, tg.WF($"w{m}", w, N, k)), OutputScale * (1 + 0.3f * m), $"so{m}");
             b.Output($"y{m}", b.Add(y, Constant($"bias{m}", Rnd.F(N, 70 + m, 0.5f), N)));
         }
 
@@ -240,28 +250,41 @@ public sealed class QuantizedProductGemmTests
 
     /// <summary>
     /// q / k / v projections of a QDQ encoder (#1710): on the int8 GEMMs; on CUDA the hand-written int8 MMA GEMM's store applies each
-    /// member's group (scales, output quantize / dequantize, bias), so no elementwise launch remains after the product.
+    /// member's group (scales, output quantize / dequantize, bias), so no elementwise launch remains after the product. #1746: on Vulkan
+    /// the Slang int8 GEMM's integer form (and its split-K reduction) does the same.
     /// </summary>
     [Theory]
     [InlineData(3, 200)]
     [InlineData(3, 40)]
     [InlineData(2, 200)]
     [InlineData(3, 1)]
-    public void QdqProjectionsRunInTheInt8GemmsStore(int members, int t)
+    [InlineData(3, 40, 2048)] // few rows, long K: split K (#1746: the reduction stores the members)
+    public void QdqProjectionsRunInTheInt8GemmsStore(int members, int t, int k = K)
     {
         Gpu.Require();
-        var (g, x) = QdqProjections(members);
+        var (g, x) = QdqProjections(members, k);
         Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
         Assert.Equal(members, g.Nodes.Count(n => n.Op.Name == "Slice"));
         var labels = new List<string>();
         double atol = OutputScale * 1.31 * 1.01;
-        Diff.Check("MatMul.qdq-int8-qkv", g, [new Step(t, 0, [(x, Rnd.F((long)t * K, 5, 2f))])], atol: atol, rtol: 1e-4, maxTokens: 256,
-            what: $"T={t} members {members}",
+        Diff.Check("MatMul.qdq-int8-qkv", g, [new Step(t, 0, [(x, Rnd.F((long)t * k, 5, 2f))])], atol: atol, rtol: 1e-4, maxTokens: 256,
+            what: $"T={t} K={k} members {members}",
             inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
         if (Gpu.Device!.Info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred) && Sharplight.Shaders.DiagnosticSwitches.NativeMmqSlicedEpilogue)
         {
             Assert.Contains(labels, l => l.Contains($"+{members} slices fused[Div,Round,Clip,Mul,Add] native mmq", StringComparison.Ordinal));
+        }
+        else if (Gpu.Device.Info.Features.Contains(DeviceFeatures.MatrixInt8) && Gpu.Device.Info.Provider != CudaProvider.ProviderName && t >= 33
+                 && Sharplight.Shaders.DiagnosticSwitches.MmqSlicedEpilogue)
+        {
+            // #1746: the Slang int8 GEMM (MM_EPI_YSPLIT) stores each member's group into the member's output, the split-K reduction too.
+            string slices = $"+{members} slices fused[Div,Round,Clip,Mul,Add]";
+            Assert.Contains(labels, l => l.Contains("mmq ", StringComparison.Ordinal) && l.Contains(slices, StringComparison.Ordinal));
+            if (k > K && Sharplight.Shaders.DiagnosticSwitches.MmqReduceEpilogue)
+            {
+                Assert.Contains(labels, l => l.Contains("mmq split-k reduce fused[", StringComparison.Ordinal) && l.Contains(slices, StringComparison.Ordinal));
+            }
         }
     }
 

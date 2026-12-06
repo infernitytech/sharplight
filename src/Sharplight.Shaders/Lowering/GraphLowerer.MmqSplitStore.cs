@@ -23,7 +23,7 @@ internal sealed partial class GraphLowerer
     /// subgroups, even fragment columns in both tile layouts, N a multiple of 32, an 8-byte aligned output and a split-f16 reader
     /// (<see cref="ProducerSplitCode"/>), the rows are registered in <see cref="_splitCopies"/> as block-scaled rows
     /// (<see cref="ActivationCode.ScaledF16Blocks"/>, fast precision's single products) or block-split rows
-    /// (<see cref="ActivationCode.SplitF16Blocks"/>), which the reader takes with <c>X_BLOCKS</c> (<see cref="ReadsBlockSplit"/>). They are
+    /// (<see cref="ActivationCode.SplitF16Blocks"/>; not for a store of column members, #1746), which the reader takes with <c>X_BLOCKS</c> (<see cref="ReadsBlockSplit"/>). They are
     /// written at the steps whose unsplit launch applies the store (<paramref name="storeRows"/>) and the reader runs its GEMM (more than
     /// <see cref="MatvecMaxRows"/> rows); other steps convert into the same rows. Once every reader takes them
     /// (<see cref="ReadersUseCopyFrom"/>) the store skips the f32 rows. <c>SHARPLIGHT_MMQ_SPLIT_STORE=0</c> disables it.
@@ -32,7 +32,7 @@ internal sealed partial class GraphLowerer
         Func<int, Dictionary<string, string>> macros)
     {
         var y = store.Output;
-        if (!DiagnosticSwitches.MmqSplitStore || !DiagnosticSwitches.MmqStorePairs || !_opt.Has(DeviceFeatures.MatrixMmaLayout)
+        if (store.Members is not null || !DiagnosticSwitches.MmqSplitStore || !DiagnosticSwitches.MmqStorePairs || !_opt.Has(DeviceFeatures.MatrixMmaLayout)
             || _compiler.CompilesCuda(_opt.Target) || _launchCondition is not null || _opt.MatMulInputStatistics is not null || _opt.SubgroupSize != 32
             || DiagnosticSwitches.MmqGenericLayout || MmqLayout(64, integer)[3] % 2 != 0 || MmqLayout(128, integer)[3] % 2 != 0
             || p.N % 32 != 0 || y.ByteOffset % 8 != 0 || ProducerSplitCode(value, y) is not { } readerCode)

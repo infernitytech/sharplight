@@ -29,6 +29,9 @@
 // and N % 32 == 0 (a subgroup's fragment pair is one 32-column block) and the mma accumulator layout (DeviceFeatures.MatrixMmaLayout: the
 // quad lane ^ 1 / ^ 2 holds the rest of a block row). MQ_YS: Params has the ys pointer (every variant of a launch that may write it).
 //
+// MM_EPI_ARGS up to 6 (#1746: DINOv2's o / down projections read scales, bias, layer-scale gamma and residual). MM_EPI_YSPLIT (#1746): the
+// product's column members (a QDQ encoder's merged q / k / v) are stored each through its own group into its own output (y, y1, y2;
+// mm_epi.slang); a tile's MQ_BN columns lie in one member (member starts are multiples of MQ_BN).
 // Specialization macros: WFMT (q8_0r, q4_k, q5_k, q6_k, iq4_nl, iq4_xs, q4z_g32, q4z_g128), K, N, Y_STRIDE, ROW_BYTES, MQ_WM, MQ_WN, MQ_FM,
 // MQ_FN, MQ_BK, SPLITK, MQ_GENERIC_LAYOUT (1: always use the per-element scale loads; tests).
 // Requires K % MQ_BK == 0, 32-lane subgroups.
@@ -74,6 +77,9 @@ using namespace linalg;
 #if MQ_INTEGER && WFMT != FMT_Q8_0R
 #error "gemm_mmq: MQ_INTEGER needs q8_0r weights"
 #endif
+#ifndef MM_EPI_YSPLIT
+#define MM_EPI_YSPLIT 0
+#endif
 #if MM_EPI && SPLITK > 1
 #error "gemm_mmq: the store epilogue needs SPLITK 1"
 #endif
@@ -86,7 +92,7 @@ using namespace linalg;
 #ifndef Y_SPLIT_PARTS
 #define Y_SPLIT_PARTS 3
 #endif
-#if Y_SPLIT && (!MQ_YS || SPLITK > 1 || MQ_FN % 2 != 0 || N % 32 != 0 || MQ_GENERIC_LAYOUT || (Y_SPLIT == 1 && !MQ_Y_PAIRS))
+#if Y_SPLIT && (!MQ_YS || SPLITK > 1 || MM_EPI_YSPLIT || MQ_FN % 2 != 0 || N % 32 != 0 || MQ_GENERIC_LAYOUT || (Y_SPLIT == 1 && !MQ_Y_PAIRS))
 #error "gemm_mmq: Y_SPLIT needs MQ_YS, SPLITK 1, an even MQ_FN, N % 32 == 0, the pair layout and (Y_SPLIT 1) MQ_Y_PAIRS"
 #endif
 #if Y_SPLIT_PARTS == 1
@@ -107,6 +113,9 @@ using namespace linalg;
 #define MQ_AS_ITEMS ((MQ_BM * MQ_BLOCKS + MQ_THREADS - 1) / MQ_THREADS)
 #define MQ_B_ITEMS ((MQ_BN * (MQ_BLOCKS / MQ_UB) + MQ_THREADS - 1) / MQ_THREADS)
 #define MQ_A_SIZE (MQ_BM * MQ_RS)
+#if MM_EPI && MM_EPI_YSPLIT && (MM_EPI_YSPLIT_O1 % MQ_BN != 0 || (MM_EPI_YSPLIT > 2 && MM_EPI_YSPLIT_O2 % MQ_BN != 0))
+#error "gemm_mmq: the column members of MM_EPI_YSPLIT must start at multiples of the tile width"
+#endif
 #define MQ_B_SIZE (MQ_BN * MQ_RS)
 
 #if (WFMT == FMT_Q4_K || WFMT == FMT_Q5_K) && MQ_BK >= 64
@@ -131,6 +140,12 @@ struct Params
     uint8_t* x;
     uint8_t* w;
     float* y;
+#if MM_EPI && MM_EPI_YSPLIT > 1
+    float* y1;   // MM_EPI_YSPLIT: the outputs of the second and third column members
+#endif
+#if MM_EPI && MM_EPI_YSPLIT > 2
+    float* y2;
+#endif
 #if MM_EPI && MM_EPI_ARGS > 0
     float* e0;   // the epilogue's tensors (MM_EPI_ARGS of them)
 #endif
@@ -139,6 +154,15 @@ struct Params
 #endif
 #if MM_EPI && MM_EPI_ARGS > 2
     float* e2;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 3
+    float* e3;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 4
+    float* e4;
+#endif
+#if MM_EPI && MM_EPI_ARGS > 5
+    float* e5;
 #endif
 #if MQ_YS
     uint8_t* ys;   // Y_SPLIT: the block-split (or block-scaled) rows of y, Y_SPLIT_ROW_BYTES(N) per row
@@ -529,6 +553,25 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
     #undef COMPUTE
 
 
+#if MM_EPI && MM_EPI_YSPLIT
+    // The tile's column member (uniform over the workgroup): its output, first column and row width (#1746).
+    uint member = mm_member(n0);
+    uint cstart = mm_member_start(member);
+    uint64_t ystride = mm_member_width(member);
+    float* ym = member == 0 ? p.y : p.y1;
+#if MM_EPI_YSPLIT > 2
+    if (member == 2)
+    {
+        ym = p.y2;
+    }
+#endif
+#define MQ_STORE(v, t, n) mm_epis(member, v, p, t, (n) - cstart)
+#define MQ_Y(t, n) (ym + (uint64_t(t) * ystride + ((n) - cstart)))
+#else
+#define MQ_STORE(v, t, n) MM_STORE(v, t, n)
+#define MQ_Y(t, n) (yb + (uint64_t(t) * Y_STRIDE + (n)))
+#endif
+
 #if Y_SPLIT
     if (PAIR)
     {
@@ -560,7 +603,7 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
 #else
                         float raw = acc[i][j + (q >> 2)][4 * h + (q & 3)];
 #endif
-                        v[q] = live ? MM_STORE(raw, t, n) : 0.0;
+                        v[q] = live ? MQ_STORE(raw, t, n) : 0.0;
                     }
                     float m = 0;
                     [ForceUnroll] for (uint q = 0; q < 8; q++) m = max(m, abs(v[q]));
@@ -592,7 +635,7 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
                     for (uint q = 0; q < 8; q += 2)
                     {
                         uint n = nb + 16 * (q >> 2) + 8 * ((q >> 1) & 1) + c0;
-                        *(float2*)(yb + (uint64_t(t) * Y_STRIDE + n)) = float2(v[q], v[q + 1]);
+                        *(float2*)MQ_Y(t, n) = float2(v[q], v[q + 1]);
                     }
 #endif
                     if (lane % 4 == 0) *(float*)(row + 2 * Y_SPLIT_HALVES * uint64_t(N) + (nb / 32) * 4) = 1.0 / sc;
@@ -626,11 +669,11 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
                     uint n = n0 + wn + j * 16 + (uint(index[2 * u]) & 15);
                     if (t < p.T && n + 1 < N)
                     {
-                        *(float2*)(yb + (uint64_t(t) * Y_STRIDE + n)) = float2(MM_STORE(v[2 * u], t, n), MM_STORE(v[2 * u + 1], t, n + 1));
+                        *(float2*)MQ_Y(t, n) = float2(MQ_STORE(v[2 * u], t, n), MQ_STORE(v[2 * u + 1], t, n + 1));
                     }
                     else if (t < p.T && n < N)
                     {
-                        yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(v[2 * u], t, n);
+                        *MQ_Y(t, n) = MQ_STORE(v[2 * u], t, n);
                     }
                 }
                 continue;
@@ -641,10 +684,12 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
             {
                 uint t = t0 + wm + i * 16 + (uint(index[e]) >> 4);
                 uint n = n0 + wn + j * 16 + (uint(index[e]) & 15);
-                if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(v[e], t, n);
+                if (t < p.T && n < N) *MQ_Y(t, n) = MQ_STORE(v[e], t, n);
             }
         }
     }
+#undef MQ_STORE
+#undef MQ_Y
 }
 
 [shader("compute")]

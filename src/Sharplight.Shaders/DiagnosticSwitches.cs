@@ -387,6 +387,13 @@ internal static class DiagnosticSwitches
     public static bool SplitProductsInPlace { get; } = ConcatInPlace && !IsSet("SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE");
 
     /// <summary>
+    /// Strided products of a split <c>MatMul</c> weight (#1885: the pieces of an LM head compiled for several logits rows) keep one multi-output
+    /// matvec (<c>matvec_sk_multi</c> / <c>mmvq_multi</c>) for their single-row and row-invariant steps, each piece storing its rows with the
+    /// concatenation's row stride; off with <c>SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC=0</c> (one matvec per piece).
+    /// </summary>
+    public static bool SplitProductsMultiMatvec { get; } = ReadBool("SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC") is not false;
+
+    /// <summary>
     /// The activation arena avoids bytes freed within this many dependency levels where other free memory fits (<c>ActivationAllocator</c>,
     /// #589: fewer write-after-read hazards between independent launches, so larger launch batches; default 2,
     /// <c>SHARPLIGHT_ARENA_FRESH_LEVELS=0</c> = plain first fit).
@@ -2357,6 +2364,19 @@ internal static class DiagnosticSwitches
     /// them (scale vector, output quantize / dequantize, bias, activation, residual) runs as its own launch (#1704).
     /// </summary>
     public static bool MmqEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_EPILOGUE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_SLICED_EPILOGUE=0</c>: on Vulkan, a product whose columns are sliced into the members of a QDQ encoder's merged
+    /// q / k / v projection stores its own group's output and each member's group (output quantize / dequantize, bias) runs as its own
+    /// launch, instead of the Slang int8 GEMM (and its split-K reduction) storing every member's group output (<c>MM_EPI_YSPLIT</c>, #1746).
+    /// </summary>
+    public static bool MmqSlicedEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_SLICED_EPILOGUE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_REDUCE_EPILOGUE=0</c>: the split-K launches of the Slang int8 GEMM's integer products reduce into the product and
+    /// the elementwise group after it runs as its own launch, instead of the reduction (<c>splitk_reduce</c>) applying it (#1746).
+    /// </summary>
+    public static bool MmqReduceEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_REDUCE_EPILOGUE");
 
     /// <summary><c>SHARPLIGHT_MMQ_PAIRS=0</c>: the Slang int8 GEMM stores its accumulators one element at a time, not as 8-byte column pairs (#1704).</summary>
     public static bool MmqStorePairs { get; } = IsNotZero("SHARPLIGHT_MMQ_PAIRS");
