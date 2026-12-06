@@ -28,6 +28,21 @@ internal sealed partial class GraphLowerer
     /// <summary>Fewest keys per key range of bidirectional attention on <c>fe</c>'s encoder tiles (see <see cref="FlashKeySplits"/>).</summary>
     private const long EncoderRangeKeys = 256;
 
+    /// <summary>Fixed cost of an encoder-tile <c>fe</c> workgroup in key tiles (<see cref="EncoderKeyRanges"/>).</summary>
+    private const double EncoderTileOverhead = 2.0;
+
+    /// <summary>Slowdown per further workgroup resident on the busiest compute unit (<see cref="EncoderKeyRanges"/>).</summary>
+    private const double EncoderUnitLoad = 0.35;
+
+    /// <summary>Cost in key tiles of a ranged workgroup's f32 partial rows (<see cref="EncoderKeyRanges"/>).</summary>
+    private const double EncoderRangeStore = 0.024;
+
+    /// <summary>Fixed cost of the combine launch in key tiles (<see cref="EncoderKeyRanges"/>).</summary>
+    private const double EncoderCombineFixed = 0.84;
+
+    /// <summary>Cost of the combine per query block in key tiles (<see cref="EncoderKeyRanges"/>).</summary>
+    private const double EncoderCombineBlock = 0.035;
+
     /// <summary>Multi-sequence query rows (batched decode) up to which split-K decoding replaces the per-head kernel.</summary>
     private const long DecodeMaxSequenceRows = 64;
 
@@ -1773,8 +1788,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Key ranges per query block of bidirectional flash attention (FA_KSPLIT): enough workgroups for about
-    /// <see cref="FlashTargetWorkgroups"/>, at least two key tiles per range, at most 8 ranges (<c>fe</c>'s encoder tiles: one workgroup
-    /// per compute unit, at least <see cref="EncoderRangeKeys"/> keys per range; <c>fa</c> on 8x8 fragments with single f16 products, <see cref="MetalFlashKeySplits"/>); 1 when the attention has spans,
+    /// <see cref="FlashTargetWorkgroups"/>, at least two key tiles per range, at most 8 ranges (<c>fe</c>'s encoder tiles: the
+    /// estimate of <see cref="EncoderKeyRanges"/>; <c>fa</c> on 8x8 fragments with single f16 products, <see cref="MetalFlashKeySplits"/>); 1 when the attention has spans,
     /// a window, causal masking or sinks, or when <c>SHARPLIGHT_ATTN_FA_KSPLIT=0</c>. Causal prompt attention on <c>fe</c> takes the
     /// adaptive key ranges of <see cref="CausalKeyRanges"/> instead.
     /// </summary>
@@ -1799,13 +1814,15 @@ internal sealed partial class GraphLowerer
         long workgroups = plan.HQ * ((rowsPerSequence + blockRows - 1) / blockRows) * sequences;
         if (EncoderFlash(plan) && RegisterSoftmax(plan) && EncoderTiles(plan))
         {
-            // fe's encoder tiles (#1693): key ranges only while the blocks leave compute units idle, and of at least
-            // EncoderRangeKeys keys each. The combine re-reads every range's partial rows, which cost about as much as the attention
-            // over short keys: ViT-B/16 batch 8 (197 keys, 3 ranges) fe 26.7 + combine 19.3 µs per layer on the RTX 5090; DINOv2-L
-            // batch 1 (257 keys, 80 blocks) 11.6 + 6.5 µs with 4 ranges, 12.3 µs without.
+            // fe's encoder tiles (#1693): key ranges of at least EncoderRangeKeys keys, as many as the cost estimate of
+            // EncoderKeyRanges picks (#1822).
+            if (DiagnosticSwitches.AttentionEncoderRanges is int forced)
+            {
+                return (int)Math.Clamp(Math.Min(forced, (keys + 31) / 32 / 2), 1, 8);
+            }
+
             long units = _opt.ComputeUnits > 0 ? _opt.ComputeUnits : FlashTargetWorkgroups / 4;
-            long fill = (units + workgroups - 1) / workgroups;
-            return (int)Math.Clamp(Math.Min(fill, keys / EncoderRangeKeys), 1, 8);
+            return EncoderKeyRanges(workgroups, keys, units);
         }
 
         if (SmallFragments && !EncoderFlash(plan) && !SplitFlash(plan))
@@ -1818,8 +1835,47 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Key ranges per query block of bidirectional <c>fe</c> on encoder tiles (64-query blocks, 32-key tiles): the count of 1 to 8,
+    /// with at least <see cref="EncoderRangeKeys"/> keys per range, of least estimated time in key-tile units (#1822). A workgroup costs
+    /// <see cref="EncoderTileOverhead"/> + its tiles, stretched by <see cref="EncoderUnitLoad"/> per further workgroup on the busiest
+    /// compute unit (<c>ceil(workgroups / units)</c>); ranges add <see cref="EncoderRangeStore"/> per workgroup for the f32 partial rows
+    /// and the combine (<see cref="EncoderCombineFixed"/> + <see cref="EncoderCombineBlock"/> per block). So blocks just below the
+    /// compute units stay in one range (the combine costs more than the second wave of short ranges saves: DINOv2-B at 336 px batch 1,
+    /// 120 blocks on the RTX 4090's 128 SMs, fe 18.0 µs per layer vs 20.2 + combine 4.0 µs in 2 ranges; DINOv2-L, 160 blocks on the
+    /// RTX 5090's 170 SMs, 23.3 vs 16.7 + 8.6 µs), while blocks just above them split to avoid a tail wave (DINOv2-S at 518 px, 132
+    /// blocks on 128 SMs: 51.0 vs 37.2 + 4.4 µs in 4 ranges) and few blocks over long keys take many (cross attention, 8 blocks over
+    /// 4,096 keys: 8 ranges). The constants are a least-squares fit of fe and combine times over DINOv2-S/B/L at 336-518 px, batch 1-8,
+    /// on the RTX 4090 (CUDA, head size 64; docs/benchmarks/1822.md).
+    /// </summary>
+    internal static int EncoderKeyRanges(long blocks, long keys, long units)
+    {
+        long tiles = (keys + 31) / 32;
+        long most = Math.Clamp(keys / EncoderRangeKeys, 1, 8);
+        int best = 1;
+        double bestCost = double.MaxValue;
+        for (int ranges = 1; ranges <= most; ranges++)
+        {
+            long workgroups = blocks * ranges;
+            long perUnit = (workgroups + units - 1) / units;
+            double cost = (EncoderTileOverhead + (tiles + ranges - 1) / ranges) * (1 + EncoderUnitLoad * (perUnit - 1));
+            if (ranges > 1)
+            {
+                cost += EncoderRangeStore * workgroups + EncoderCombineFixed + EncoderCombineBlock * blocks;
+            }
+
+            if (cost < bestCost)
+            {
+                best = ranges;
+                bestCost = cost;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
     /// Key ranges of bidirectional <c>fa</c> on devices with 8x8 fragments only (<see cref="SmallFragments"/>: Apple GPUs, #1813): as
-    /// <c>fe</c>'s encoder tiles, only while its <paramref name="workgroups"/> leave GPU cores (<see cref="LoweringOptions.GpuCores"/>, 8 when
+    /// <c>fe</c>'s encoder tiles did before #1822's estimate (<see cref="EncoderKeyRanges"/>), only while its <paramref name="workgroups"/> leave GPU cores (<see cref="LoweringOptions.GpuCores"/>, 8 when
     /// unknown) idle, with at least <see cref="EncoderRangeKeys"/> keys per range. The fixed <see cref="FlashTargetWorkgroups"/> split
     /// ViT-B/16's 197 keys into 2-3 ranges on the 12-core M6, and the combine re-reads every range's partial rows: per step (12 layers, fp16,
     /// fast precision) ViT-B/16 batch 1 attention 451 + combine 94 µs vs 392 µs in one range, batch 8 2,959 + 735 vs 2,592 µs, DINOv2-L
