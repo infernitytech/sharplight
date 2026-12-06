@@ -89,7 +89,7 @@ public sealed class VideoPreviewColourTests
             $"mean {colours.MeanPsnr:F1} dB against the box-filtered decoded frames, worst channel-mean error {colours.WorstMeanError:F1} / 255");
         // #1010 on CUDA (RTX 5090): Wan 2.1 20.7 dB / 6.7, Wan 2.2 21.0 / 19.4, HunyuanVideo 23.2 / 11.7, LTX 0.9.5 20.1 / 23.0 (its decoded sky
         // clips, the preview stays below); before #1010's tables Wan 2.2 tinted its later frames (34.6) and LTX 0.9.5 gave noise (10.0 dB / 68.3).
-        Assert.True(colours.WorstMeanError < 25,$"preview tint: a channel mean is {colours.WorstMeanError:F1} / 255 off");
+        Assert.True(colours.WorstMeanError < 25, $"preview tint: a channel mean is {colours.WorstMeanError:F1} / 255 off");
         Assert.True(colours.WorstPsnr > 15, $"preview: worst PSNR {colours.WorstPsnr:F1} dB");
     }
 }
