@@ -23,7 +23,7 @@ namespace Sharplight.Graph;
 /// only the blocks a slot's window still reaches (<see cref="Result.Window"/>, <see cref="Result.WindowStates"/>).</item>
 /// <item>Compressed KV caches (<see cref="StateDefinition.Compression"/>) are resized to equal slot ranges of whole entries, or to the
 /// paged pool's ceil(block size / compression) rows per block.</item>
-/// <item>Other states (recurrent, conv) get a leading [S] dimension; CausalConv1d / GatedDeltaRule / SelectiveScan / Wkv6 / Wkv7 get the runs table,
+/// <item>Other states (recurrent, conv) get a leading [S] dimension; CausalConv1d / GatedDeltaRule / SelectiveScan / ModalScan / Wkv6 / Wkv7 get the runs table,
 /// WindowPool the rows and runs tables.</item>
 /// <item>With rollback rows (<see cref="Transform(ComputeGraph, int, int, int, int)"/>): the recurrent ops take their rollback form
 /// (<see cref="RecurrentRollback"/>): the <see cref="InputRole.SequenceCommits"/> input and one record state per op, so a slot's
@@ -74,7 +74,7 @@ internal static class MultiSequence
         public IReadOnlyList<string> WindowStates { get; init; } = [];
     }
 
-    private static readonly HashSet<string> s_supported = ["CacheWrite", "CachedAttention", "IndexerTopK", "CausalConv1d", "GatedDeltaRule", "SelectiveScan", "Wkv7", "Wkv6", "WindowPool"];
+    private static readonly HashSet<string> s_supported = ["CacheWrite", "CachedAttention", "IndexerTopK", "CausalConv1d", "GatedDeltaRule", "SelectiveScan", "ModalScan", "Wkv7", "Wkv6", "WindowPool"];
 
     /// <summary>True when every stateful op of the graph has a multi-sequence form.</summary>
     public static bool IsSupported(ComputeGraph g, out string? reason)
@@ -306,7 +306,7 @@ internal static class MultiSequence
                     ins.Add(runs);
                     attrs = attrs.With("slots", (long)slots);
                     break;
-                case "CausalConv1d" or "GatedDeltaRule" or "SelectiveScan" or "Wkv7" or "Wkv6":
+                case "CausalConv1d" or "GatedDeltaRule" or "SelectiveScan" or "ModalScan" or "Wkv7" or "Wkv6":
                     ins.Add(runs);
                     if (snapshots is not null)
                     {

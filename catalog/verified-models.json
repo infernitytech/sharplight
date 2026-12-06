@@ -49009,6 +49009,105 @@
       ]
     },
     {
+      "id": "evo-1-131k-base",
+      "name": "Evo 1 131k base (StripedHyena 7B)",
+      "kind": "bio-sequence",
+      "family": "Evo",
+      "architecture": "striped_hyena",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Together AI / Arc Institute",
+        "countryOfOrigin": "US",
+        "url": "https://www.together.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 12913213568,
+          "companions": [],
+          "repository": "togethercomputer/evo-1-131k-base",
+          "revision": "78c715ab81852e02ec3b1c7e795dc7250d8c7625",
+          "include": [
+            "config.json",
+            "model-00001-of-00003.safetensors",
+            "model-00002-of-00003.safetensors",
+            "model-00003-of-00003.safetensors",
+            "model.safetensors.index.json",
+            "special_tokens_map.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1723,
+              "gitOid": "ea8eca79c61407ddc46747ad60b9a341cba57da3"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 4980059464,
+              "sha256": "fc5f3b6258c1a7e513cc9e41a326d8d5e0f32d112408273be54ba69b522b50de"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 4929849248,
+              "sha256": "e6c6760a34950595555656d00f19cb5b1620e5a47cc3a1a0c56a3a1f057ebfa1"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 3003304856,
+              "sha256": "fdeef9c8c68ed48bc97e6ddab502fa95d8327dfe917a33c4db079e0fc29a7267"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 34860,
+              "gitOid": "b08da632da9a41606e63792f414afcd7153488cf"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 3,
+              "gitOid": "0967ef424bce6791893e9a57bb952f80fd536e93"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 299,
+              "gitOid": "aee1b9e9ee76b9805017bf24fd9af387c599a62b"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "the remote code of the checkpoint (model.py / engine.py, float32, CPU; flash-attn replaced by a CPU shim, long convolution by FFT)",
+        "summary": "3 DNA sequences (21-110 bases): sequence log-likelihoods within 2.1e-4 nats per base, 6 log-likelihood-ratio variant scores within 0.005 nats, prompt logits within 8.9e-6 of the logit scale, token-by-token decoding (the modal recurrence) within 3.3e-4, the greedy continuation identical at the 14 of 16 steps whose top two logits differ by more than 0.05 (CPU, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "EvoReferenceTests.ScoresLikeTheRemoteCode",
+          "EvoReferenceTests.GeneratesLikeTheRemoteCode"
+        ]
+      },
+      "notes": "Causal DNA language model: StripedHyena (29 Hyena blocks with a modal long convolution, 3 rotary attention blocks with 16x linear position scaling); byte tokens, one per base; a language model (sequence generation) and an IBioSequenceModel (alphabet dna, causal): sequence log-likelihoods, log-likelihood-ratio variant scores, embeddings; context 131,072 bases; CPU only until the GPU ModalScan kernel (#1864)",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "togethercomputer/evo-1-131k-base",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "esmc-300m",
       "name": "ESM C 300M",
       "kind": "bio-sequence",

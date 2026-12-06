@@ -214,6 +214,79 @@ public class StatefulOpTests
         }
     }
 
+    /// <summary>
+    /// ModalScan (StripedHyena's long convolution as a recurrence, #1849) equals the causal convolution with the modal filter
+    /// h[k] = Re Σₙ r[c,n]·p[c,n]^k (computed in float64), whatever the split of the tokens into calls; a reset restarts from zero.
+    /// </summary>
+    [Theory]
+    [InlineData(5, 3), InlineData(130, 8), InlineData(64, 1)]
+    public void ModalScanEqualsTheModalLongConvolution(int C, int N)
+    {
+        int T = 23;
+        var x = Kit.Rand(T * C, 1);
+        var poles = new float[C * N * 2];
+        var residues = Kit.Rand(C * N * 2, 3);
+        var rng = new Random(2);
+        for (int i = 0; i < C * N; i++)
+        {
+            // |p| in [0.5, 0.98], any phase: decaying oscillations as in the Evo checkpoints.
+            double magnitude = 0.5 + 0.48 * rng.NextDouble();
+            double phase = (rng.NextDouble() * 2 - 1) * Math.PI;
+            poles[2 * i] = (float)(magnitude * Math.Cos(phase));
+            poles[2 * i + 1] = (float)(magnitude * Math.Sin(phase));
+        }
+
+        var expected = new float[T * C];
+        for (int c = 0; c < C; c++)
+        {
+            for (int t = 0; t < T; t++)
+            {
+                double sum = 0;
+                for (int k = 0; k <= t; k++)
+                {
+                    double h = 0;
+                    for (int n = 0; n < N; n++)
+                    {
+                        var p = new System.Numerics.Complex(poles[(c * N + n) * 2], poles[(c * N + n) * 2 + 1]);
+                        var r = new System.Numerics.Complex(residues[(c * N + n) * 2], residues[(c * N + n) * 2 + 1]);
+                        h += (r * System.Numerics.Complex.Pow(p, k)).Real;
+                    }
+
+                    sum += h * x[(t - k) * C + c];
+                }
+
+                expected[t * C + c] = (float)sum;
+            }
+        }
+
+        var tg = new TestGraph();
+        var xin = tg.InF("x", TestGraph.T, C);
+        var state = tg.State("ms", DataType.F32, StateKind.Recurrent, C, N, 2);
+        tg.B.Output("y", tg.B.Emit("ModalScan", [xin, tg.WF("poles", poles, C, N, 2), tg.WF("residues", residues, C, N, 2), state], null, writes: [state])[0]);
+        var graph = tg.B.Build();
+        foreach (var chunks in new[] { new[] { 23 }, [1, 1, 1, 20], [7, 16], [11, 1, 11] })
+        {
+            using var m = Kit.Compile(graph, maxTokens: 32);
+            var got = new List<float>();
+            int t0 = 0;
+            foreach (int n in chunks)
+            {
+                Kit.Set(m, xin, x[(t0 * C)..((t0 + n) * C)]);
+                var p = Kit.P(n);
+                m.Run(p);
+                got.AddRange(Kit.Out(m, "y", p));
+                t0 += n;
+            }
+
+            Kit.AssertClose(expected, got.ToArray(), 1e-4, 1e-4, $"chunks {string.Join("+", chunks)}");
+            m.ResetState();
+            Kit.Set(m, xin, x[..(4 * C)]);
+            var p4 = Kit.P(4);
+            m.Run(p4);
+            Kit.AssertClose(expected[..(4 * C)], Kit.Out(m, "y", p4), 1e-4, 1e-4, "after reset");
+        }
+    }
+
     /// <summary>KV-cache attention across two Execute calls (n_past advancing), GQA, f16, f32 and q8_0 / q4_0 caches.</summary>
     [Theory]
     [InlineData("f16", 16, 16), InlineData("f32", 16, 16), InlineData("f16", 24, 32), InlineData("q8_0", 32, 32), InlineData("q4_0", 64, 32)]

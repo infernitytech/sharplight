@@ -1,6 +1,7 @@
 using Sharplight.Cuda;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm;
+using Sharplight.Metal;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -83,9 +84,12 @@ public class VerificationRowInvarianceTests(ITestOutputHelper output)
 
         const int Steps = 6;
         const int Warm = 1;   // one single row between the prompt and the verification steps
-        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
-            ? new CudaProvider()
-            : new VulkanProvider();
+        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() switch
+        {
+            CudaProvider.ProviderName => new CudaProvider(),
+            MetalProvider.ProviderName => new MetalProvider(),
+            _ => new VulkanProvider(),
+        };
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
         var devices = provider.GetDevices();
         var info = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
