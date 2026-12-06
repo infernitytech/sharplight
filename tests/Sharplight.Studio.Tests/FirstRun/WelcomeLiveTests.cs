@@ -18,14 +18,18 @@ namespace Sharplight.Studio.Tests.FirstRun;
 [Collection(LargeModelCollection.Name)]
 public sealed class WelcomeLiveTests
 {
-    private const string Preferences = """
+    /// <summary>
+    /// Starter preferences that keep the smoke test small whatever the catalog grows to: one chat model, no speech and no embeddings, and a
+    /// download cap of the smallest listed chat package's size, so the recommender (which picks the largest model that fits) has exactly that
+    /// package to choose (#1838: with a fixed 3 GiB cap it picked Ministral 3 3B once the feed listed Qwen3 0.6B / 1.7B). CI runners have no GPU,
+    /// so the CPU budget is raised above the built-in 3 GiB cap in case the smallest chat model ever needs more (#1456).
+    /// </summary>
+    /// <param name="maxDownloadMiB">The chat role's download cap.</param>
+    private static string Preferences(long maxDownloadMiB) => $$"""
         {
-          // Keep the smoke test small whatever the catalog grows to: a chat model under 3 GiB, no speech and no embeddings. The feed of #1363 has no
-          // chat model below Ministral 3 3B Q4_K_M (2.8 GB download, ~4.3 GB with a 4,096-token context), which needs more than the built-in 3 GiB
-          // CPU cap: CI runners have no GPU, so the CPU budget is raised here (#1456).
           "cpuMaxMiB": 8192,
           "cpuMemoryFraction": 0.6,
-          "roles": [ { "role": "Chat", "kind": "text-generation", "task": "chat", "preselected": true, "maxDownloadMiB": 3072, "prefer": [] } ]
+          "roles": [ { "role": "Chat", "kind": "text-generation", "task": "chat", "preselected": true, "maxDownloadMiB": {{maxDownloadMiB}}, "prefer": [] } ]
         }
         """;
 
@@ -60,7 +64,12 @@ public sealed class WelcomeLiveTests
         var services = fakes.Services with { Feed = feed, Runtime = runtime, Library = new ModelLibrary(fakes.Settings, TestHost.Packages) };
         string preferences = services.StorageLocation.Paths.StarterModelsFile;
         Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);
-        await File.WriteAllTextAsync(preferences, Preferences, ct);
+        var listing = await feed.GetListingAsync(ct);
+        Assert.Null(listing.Failure);
+        long smallestChat = listing.Packages
+            .Where(package => package.Model?.Kind == ModelKinds.TextGeneration && StarterRecommender.ToCandidate(package, feed.Environment).CanRecommend)
+            .Min(package => package.Size);
+        await File.WriteAllTextAsync(preferences, Preferences((smallestChat + (1L << 20) - 1) >> 20), ct);
         var navigator = new FakeNavigator();
         var models = new ModelsPageViewModel(services, navigator);
         var welcome = new WelcomePageViewModel(services, navigator, models);
