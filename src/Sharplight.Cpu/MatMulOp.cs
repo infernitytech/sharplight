@@ -17,7 +17,7 @@ namespace Sharplight.Cpu;
 /// <item>Float rows: on-the-fly dequantization with f32 dot products (fused in registers for Q8_0 / Q4_0 at one row).</item>
 /// </list>
 /// </summary>
-internal sealed unsafe class MatMulOp : CpuOp
+internal sealed unsafe partial class MatMulOp : CpuOp
 {
     private static readonly int s_gemmMinRowsOverride =
         FeatureToggles.ReadInt("SHARPLIGHT_CPU_GEMM_MIN_ROWS") is { } v && v > 0 ? v : 0;
@@ -200,6 +200,10 @@ internal sealed unsafe class MatMulOp : CpuOp
         _prepackBody = PrepackPanel;
         _epilogue = epilogue;
         _epilogueBody = EpilogueBody;
+        _accelerate = AppleBlas.Enabled && AccelerateAllowed && decoder is null && _n <= int.MaxValue && _k <= int.MaxValue;
+        _staticWeight = staticWeight;
+        _decodeRowsBody = DecodeRowsBody;
+        _splitBody = SplitBody;
         _prepack = staticWeight && !DiagnosticSwitches.NoPrepack && fmt == WeightFormat.F32 && _n * _k * sizeof(float) <= PrepackMaxBytes;
     }
 
@@ -208,6 +212,8 @@ internal sealed unsafe class MatMulOp : CpuOp
         Mem.Free((byte*)_xrows);
         Mem.Free((byte*)_bprepacked);
         _bprepacked = null;
+        Mem.Free((byte*)_wf32);
+        _wf32 = null;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -232,6 +238,12 @@ internal sealed unsafe class MatMulOp : CpuOp
 
         if (!_intGemm && _m >= (_intDot ? IntDotGemmMinRows : GemmMinRows))
         {
+            if (_accelerate && _m >= AccelerateMinRowsFor(_fmt))
+            {
+                RunAccelerate();   // applies the epilogue afterwards
+                return;
+            }
+
             RunGemm();   // applies the epilogue per tile
             return;
         }

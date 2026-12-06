@@ -140,7 +140,7 @@ public sealed class FeedToolTests
         Assert.StartsWith("Quantized by Sharplight to Q4_K_M (llama-quantize's rules, importance matrix from wikitext-2-train-600k.txt, 128 x 512 tokens)", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("no importance matrix", summary, StringComparison.Ordinal);
 
-        var inspection = new PackageInspection("Gemma 4 E2B", "text-generation", "gemma4", 131_072, 5_000_000_000, 3_000_000_000, 3, true);
+        var inspection = new CatalogPackageInspection("Gemma 4 E2B", "text-generation", "gemma4", 131_072, 5_000_000_000, 3_000_000_000, 3, true);
         var file = new PackageFile { Name = "gemma4-e2b.q4-k-m.1.0.0.slm", Role = PackageFileRoles.Package, Size = 1000, Sha256 = new string('a', 64) };
         var options = ManifestFactory.Create(calibrated, inspection, file, "1.0.0", null, "0.6.1-alpha", null, DateTimeOffset.UnixEpoch, importance).Provenance!.Converter!.Options;
         Assert.Equal("Q4_K_M", options["quantize"]);
@@ -260,7 +260,7 @@ public sealed class FeedToolTests
         var plan = Plan("whisper-tiny.q5-1");
         var variant = plan.Variant;
         var file = new PackageFile { Name = "whisper-tiny.q5-1.1.0.0.slm", Role = PackageFileRoles.Package, Size = 1000, Sha256 = new string('a', 64) };
-        var inspection = new PackageInspection("Whisper tiny", "speech-recognition", "whisper", 448, 39_000_000, 30_000_000, 3, false);
+        var inspection = new CatalogPackageInspection("Whisper tiny", "speech-recognition", "whisper", 448, 39_000_000, 30_000_000, 3, false);
         var manifest = ManifestFactory.Create(plan, inspection, file, "1.0.0", Overlay().For("whisper-tiny", "whisper-tiny.q5-1"), "0.4.2-alpha", null, DateTimeOffset.UnixEpoch);
 
         Assert.Equal("whisper-tiny.q5-1", manifest.Id);
@@ -296,8 +296,8 @@ public sealed class FeedToolTests
             Models = [new FeedModelDefinition { Id = "qwen3.8-27b", Entry = "qwen3.8-27b", Variants = [new FeedVariantDefinition { Id = "ud-iq3-xxs", Source = "ud-iq3-xxs-gguf" }, new FeedVariantDefinition { Id = "q4-k-m", Source = "q4-k-m-gguf", Recommended = true }] }],
         }.Plans(Catalog())[0];
         var file = new PackageFile { Name = "qwen3.8-27b.ud-iq3-xxs.1.0.0.slm", Role = PackageFileRoles.Package, Size = 17_000_000_000, Sha256 = new string('a', 64) };
-        var context = new ContextMemory(65_536, 150_000_000, 4096, 418_435_456, 262_144, 17_329_717_248, 900_000_000);
-        var inspection = new PackageInspection("Qwen3.8 27B", "text-generation", "qwen3_5", 262_144, 27_000_000_000, 16_500_000_000, 3, true)
+        var context = new PackageContextMemory(65_536, 150_000_000, 4096, 418_435_456, 262_144, 17_329_717_248, 900_000_000);
+        var inspection = new CatalogPackageInspection("Qwen3.8 27B", "text-generation", "qwen3_5", 262_144, 27_000_000_000, 16_500_000_000, 3, true)
         {
             WeightTypes = [KeyValuePair.Create("q4_k", 12_000_000_000L), KeyValuePair.Create("q6_k", 4_400_000_000L), KeyValuePair.Create("f32", 100_000_000L), KeyValuePair.Create("i32", 10L)],
             Context = context,
@@ -336,7 +336,7 @@ public sealed class FeedToolTests
     {
         var plan = Plan("gemma4-e4b.q4-k-m");
         var file = new PackageFile { Name = "gemma4-e4b.q4-k-m.1.0.0.slm", Role = PackageFileRoles.Package, Size = 5_000_000_000, Sha256 = new string('a', 64) };
-        var inspection = new PackageInspection("Gemma 4 E4B", "text-generation", "gemma4", 131_072, 8_000_000_000, 4_900_000_000, 3, true);
+        var inspection = new CatalogPackageInspection("Gemma 4 E4B", "text-generation", "gemma4", 131_072, 8_000_000_000, 4_900_000_000, 3, true);
         var manifest = ManifestFactory.Create(plan, inspection, file, "1.0.0", Overlay().For(plan.ModelId, plan.PackageId), "0.6.1-alpha", null, DateTimeOffset.UnixEpoch);
 
         Assert.Equal("gemma4-e4b.q4-k-m", manifest.Id);
@@ -364,10 +364,10 @@ public sealed class FeedToolTests
     {
         var plan = Plan("qwen3.6-35b-a3b.q4-k-m");
         var file = new PackageFile { Name = "moe.slm", Role = PackageFileRoles.Package, Size = 17_000_000_000, Sha256 = new string('a', 64) };
-        var inspection = new PackageInspection("MoE", "text-generation", "qwen3moe", 32_768, 30_000_000_000, 16_500_000_000, 3, true)
+        var inspection = new CatalogPackageInspection("MoE", "text-generation", "qwen3moe", 32_768, 30_000_000_000, 16_500_000_000, 3, true)
         {
-            Context = new ContextMemory(65_536, 0, 4096, 268_435_456, 32_768, 2_147_483_648, 900_000_000),
-            Experts = new ExpertMemory(15_000_000_000, 450_000_000),
+            Context = new PackageContextMemory(65_536, 0, 4096, 268_435_456, 32_768, 2_147_483_648, 900_000_000),
+            Experts = new PackageExpertMemory(15_000_000_000, 450_000_000),
         };
 
         var manifest = ManifestFactory.Create(plan, inspection, file, "1.0.0", null, "0.4.2-alpha", null, DateTimeOffset.UnixEpoch);
@@ -415,7 +415,7 @@ public sealed class FeedToolTests
         }
 
         builder.Output("y", h);
-        var measured = PackageInspector.MeasureExperts(builder.Build());
+        var measured = CatalogPackageInspector.MeasureExperts(builder.Build());
 
         long bank = (long)experts * inner * hidden * sizeof(float);
         Assert.NotNull(measured);
@@ -455,7 +455,7 @@ public sealed class FeedToolTests
             Assert.Skip("SHARPLIGHT_FEED_TEST_PACKAGE (a built qwen3-0.6b .slm) is not set.");
         }
 
-        var inspection = PackageInspector.Inspect(path);
+        var inspection = CatalogPackageInspector.Inspect(path);
         var context = inspection.Context!;
         // Qwen3 0.6B: 28 layers x 8 KV heads x 128 x (K + V) x 2 bytes.
         Assert.Equal(28L * 8 * 128 * 2 * 2, context.KvBytesPerToken);
@@ -474,7 +474,7 @@ public sealed class FeedToolTests
             Assert.Skip("SHARPLIGHT_FEED_TEST_MOE_PACKAGE (a converted OLMoE-1B-7B .slm) is not set.");
         }
 
-        var inspection = PackageInspector.Inspect(path);
+        var inspection = CatalogPackageInspector.Inspect(path);
         var experts = inspection.Experts!;
         TestContext.Current.TestOutputHelper?.WriteLine($"OLMoE: weights {inspection.WeightBytes} B, routed experts {experts.Bytes} B, per token {experts.BytesPerToken} B");
 
@@ -496,7 +496,7 @@ public sealed class FeedToolTests
     public void Tasks_FollowKindAndTags(string entryId, string task)
     {
         var entry = Catalog().Entries.Single(candidate => candidate.Id == entryId);
-        Assert.Contains(task, ManifestFactory.Describe(entry).Tasks);
+        Assert.Contains(task, CatalogManifestFactory.Describe(entry).Tasks);
     }
 
     [Theory]
@@ -504,7 +504,7 @@ public sealed class FeedToolTests
     [InlineData("colqwen2-v1.0")]
     public void VisualRetrieval_EmbedsTextAndImages(string entryId)
     {
-        var modalities = ManifestFactory.Describe(Catalog().Entries.Single(candidate => candidate.Id == entryId)).Modalities;
+        var modalities = CatalogManifestFactory.Describe(Catalog().Entries.Single(candidate => candidate.Id == entryId)).Modalities;
         Assert.Equal(["text", "image"], modalities.Input);
         Assert.Equal(["embedding"], modalities.Output);
     }
@@ -512,7 +512,7 @@ public sealed class FeedToolTests
     [Fact]
     public void ThreeDGeneration_TakesAnImageAndGivesAMesh()
     {
-        var modalities = ManifestFactory.Describe(Catalog().Entries.Single(candidate => candidate.Id == "triposr")).Modalities;
+        var modalities = CatalogManifestFactory.Describe(Catalog().Entries.Single(candidate => candidate.Id == "triposr")).Modalities;
         Assert.Equal(["image"], modalities.Input);
         Assert.Equal(["mesh"], modalities.Output);
     }
@@ -631,7 +631,7 @@ public sealed class FeedToolTests
         // A context long enough for the rings of 512-row passes (at the model's own 1,024 positions a ring would hold more than half of it).
         const int Context = 8192;
 
-        var context = PackageInspector.Measure(decode, Context)!;
+        var context = CatalogPackageInspector.Measure(decode, Context)!;
         long plainAtMax = Sharplight.Llm.LlmModel.EstimateSessionFootprint(decode, Context, 512, windowKv: false).StateBytes;
         Assert.Equal(Sharplight.Llm.LlmModel.EstimateSessionFootprint(decode, Context, 512).StateBytes, context.MaxBytes);
         Assert.True(context.MaxBytes < plainAtMax, $"session state {context.MaxBytes} against the plain graph's {plainAtMax}");

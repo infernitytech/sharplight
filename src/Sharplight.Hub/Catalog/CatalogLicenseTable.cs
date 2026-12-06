@@ -1,9 +1,9 @@
 using Sharplight.ModelFeed;
 
-namespace Sharplight.FeedTool;
+namespace Sharplight.Hub.Catalog;
 
 /// <summary>Names, texts and commercial-use flags of the licenses the verified catalog uses (Hub license ids).</summary>
-internal static class LicenseCatalog
+public static class CatalogLicenseTable
 {
     private static readonly Dictionary<string, (string Name, string Url, bool? Commercial)> Known = new(StringComparer.OrdinalIgnoreCase)
     {
