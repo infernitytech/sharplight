@@ -8,7 +8,7 @@ namespace Sharplight.Cpu;
 /// broadcast batch dims. Goto-style: per task (batch, M block, N block) the operands are packed into MR/NR panels
 /// (thread-local scratch, K blocked by <see cref="Gemm.KC"/>) and fed to the micro-kernel.
 /// </summary>
-internal sealed unsafe class BatchMatMulOp : CpuOp
+internal sealed unsafe partial class BatchMatMulOp : CpuOp
 {
     private readonly TRef _a;
     private readonly TRef _b;
@@ -48,6 +48,8 @@ internal sealed unsafe class BatchMatMulOp : CpuOp
         _tb = transB;
         _alpha = alpha;
         _body = Body;
+        _accelerate = AppleBlas.Enabled && AccelerateAllowed;
+        _accelerateBody = AccelerateBody;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -119,6 +121,11 @@ internal sealed unsafe class BatchMatMulOp : CpuOp
             return;
         }
 
+        if (_accelerate && TryRunAccelerate())
+        {
+            return;
+        }
+
         int MR = Gemm.MR;
         int NR = Gemm.NR;
         int mp = (int)((_m + MR - 1) / MR);
@@ -145,6 +152,22 @@ internal sealed unsafe class BatchMatMulOp : CpuOp
         CpuParallel.For((int)tasks, _body);
     }
 
+    /// <summary>Element offsets of batch <paramref name="bi"/> (row-major over the broadcast batch dims) in a and b.</summary>
+    private void BatchOffsets(long bi, out long ao, out long bo)
+    {
+        ao = 0;
+        bo = 0;
+        long rem = bi;
+        for (int k = _batchRank - 1; k >= 0; k--)
+        {
+            long d = _bdims[k];
+            long ix = rem % d;
+            rem /= d;
+            ao += ix * _sa[k];
+            bo += ix * _sb[k];
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Body(int task)
     {
@@ -155,18 +178,7 @@ internal sealed unsafe class BatchMatMulOp : CpuOp
         int rest = task / _nBlocks;
         int mb = rest % _mBlocks;
         long bi = rest / _mBlocks;
-        // batch offsets
-        long ao = 0;
-        long bo = 0;
-        long rem = bi;
-        for (int k = _batchRank - 1; k >= 0; k--)
-        {
-            long d = _bdims[k];
-            long ix = rem % d;
-            rem /= d;
-            ao += ix * _sa[k];
-            bo += ix * _sb[k];
-        }
+        BatchOffsets(bi, out long ao, out long bo);
         float* a = (float*)_a.P + ao;
         float* b = (float*)_b.P + bo;
         float* c = (float*)_y.P + bi * _m * _n;
