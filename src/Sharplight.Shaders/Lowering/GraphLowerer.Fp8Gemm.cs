@@ -211,7 +211,8 @@ internal sealed partial class GraphLowerer
     private (long Min, long Max, int Split) NativeFp8DecodeSplit(MatMulPlan p, long min, long max)
     {
         long lo = Math.Max(min, NativeFp8DecodeSplitMinRows), hi = Math.Min(max, NativeFp8DecodeFormMaxRows);
-        if (!(DiagnosticSwitches.Fp8DecodeSplit ?? true) || lo > hi || NativeFp8DecodeColumns == NativeFp8Tile || _multiGemmOf.ContainsKey(p.Node)
+        if (!(DiagnosticSwitches.Fp8DecodeSplit ?? true) || lo > hi || NativeFp8DecodeColumns == NativeFp8Tile || BatchInvariantFp8(p.W.Type, p.N, p.K)
+            || _multiGemmOf.ContainsKey(p.Node)
             || p.RowsPerLead != 1 || !p.Y.IsDense || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(CultureInfo.InvariantCulture))
         {
             return (lo, hi, 1);
