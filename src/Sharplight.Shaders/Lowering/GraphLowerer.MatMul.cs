@@ -656,7 +656,12 @@ internal sealed partial class GraphLowerer
     /// sequences), where a 128-token tile would mostly multiply padding, else 128.
     /// </summary>
     /// <remarks>
-    /// The split-f16 form (<paramref name="splitHalfColumns"/>, its output columns; 0 for other GEMMs) uses 64-token tiles up to
+    /// The split-f16 form (<paramref name="splitHalfColumns"/>, its output columns, and <paramref name="splitHalfK"/>; 0 for other GEMMs)
+    /// uses 64-token tiles for weights of up to <see cref="SplitHalfTile64MaxWeights"/> values (an encoder's projections) unless
+    /// <paramref name="wideTiles"/> (<see cref="MatMulPlan.WideSplitTiles"/>) (#1747: RTX 4090, ViT-B/16 fp32 at batch 8 / 32 and
+    /// DINOv2-L fp32 at batch 8 / 32, GPU ms, Vulkan strict 9.11 / 31.9 / 42.4 / 141.3 → 8.75 / 29.1 / 36.6 / 127.3, fast precision
+    /// 3.79 / 12.5 / 15.6 / 51.3 → 3.16 / 10.5 / 12.1 / 43.4, CUDA alike; the 128-token tiles' one 8-warp workgroup per SM leaves the
+    /// GEMM latency-bound, benchmarks/1747.md). Otherwise, as before, up to
     /// <see cref="SplitHalfTile64MaxRows"/> rows when the 128-token grid has under <see cref="SplitHalfTile64MaxWorkgroups"/>
     /// workgroups: its
     /// 128-token tiles hold two accumulator sets in about 220 registers (one 8-warp workgroup per SM), and a few hundred rows
@@ -664,20 +669,21 @@ internal sealed partial class GraphLowerer
     /// 28.5 us for [768 -> 2304]; bert-base's 128-row matmuls move from the SIMT GEMM to tensor cores). Wide outputs (a vocabulary
     /// head) already fill the device with 128-token tiles, which read each weight tile half as often.
     /// </remarks>
-    private static int Gemm2TileRowsFor(long rows, long splitHalfColumns = 0, bool frag8 = false)
+    private static int Gemm2TileRowsFor(long rows, long splitHalfColumns = 0, bool frag8 = false, long splitHalfK = 0, bool wideTiles = false)
         => frag8 ? (rows <= 32 && DiagnosticSwitches.Gemm2Skinny ? 32 : Frag8SplitTileRows)
             : !DiagnosticSwitches.Gemm2Skinny ? Gemm2TileRows
             : rows <= 32 ? 32
             : rows <= 48 && splitHalfColumns == 0 && DiagnosticSwitches.Gemm2Tile48 ? 48
-            : rows <= 64 || (rows <= SplitHalfTile64MaxRows && splitHalfColumns > 0
+            : rows <= 64 || (splitHalfColumns > 0 && !wideTiles && splitHalfColumns * splitHalfK <= SplitHalfTile64MaxWeights)
+              || (rows <= SplitHalfTile64MaxRows && splitHalfColumns > 0
                 && Grid.Div(splitHalfColumns, Gemm2Columns(Gemm2TileRows)) * Grid.Div(rows, Gemm2TileRows) < SplitHalfTile64MaxWorkgroups) ? 64
             : Gemm2TileRows;
 
     /// <summary>
-    /// <see cref="Gemm2TileRowsFor(long, long, bool)"/> for planned matmul <paramref name="p"/>: the split-f16 form's tile rule, capped at
+    /// <see cref="Gemm2TileRowsFor(long, long, bool, long, bool)"/> for planned matmul <paramref name="p"/>: the split-f16 form's tile rule, capped at
     /// <see cref="Frag8SplitTileRows"/> for its 8x8-fragment form (<see cref="MatMulPlan.Frag8"/>).
     /// </summary>
-    private static int Gemm2TileRowsFor(MatMulPlan p, long rows) => Gemm2TileRowsFor(rows, SplitHalfColumns(p), p.Frag8);
+    private static int Gemm2TileRowsFor(MatMulPlan p, long rows) => Gemm2TileRowsFor(rows, SplitHalfColumns(p), p.Frag8, p.K, p.WideSplitTiles);
 
     /// <summary>
     /// Token tile of the split-f16 GEMM on 8x8 fragments (<c>GEMM_FRAG8</c>, #263) beyond 32 rows: its 64 x 128 tiles of the three-product
@@ -686,10 +692,18 @@ internal sealed partial class GraphLowerer
     private const int Frag8SplitTileRows = 64;
 
     /// <summary>Largest batch the split-f16 GEMM runs with 64-token tiles.</summary>
-    private const long SplitHalfTile64MaxRows = 256;
+    private static long SplitHalfTile64MaxRows => DiagnosticSwitches.SplitHalfTile64MaxRows ?? 256;
+
+    /// <summary>
+    /// Largest weights (N · K values) of the split-f16 GEMM on 64-token tiles at every row count (unless <see cref="MatMulPlan.WideSplitTiles"/>,
+    /// see <see cref="Gemm2TileRowsFor(long, long, bool, long, bool)"/>): encoder projections (ViT-L / DINOv2-L 4M, ViT-g 9.4M), whose tiles
+    /// stay in L2; larger weights (an LLM's, read once per token tile) keep the earlier rule. <c>SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS=n</c>
+    /// (0: the earlier rule only).
+    /// </summary>
+    private static long SplitHalfTile64MaxWeights => DiagnosticSwitches.SplitHalfTile64MaxWeights ?? (16L << 20);
 
     /// <summary>128-token split-f16 grids of at least this many workgroups keep 128-token tiles.</summary>
-    private const long SplitHalfTile64MaxWorkgroups = 160;
+    private static long SplitHalfTile64MaxWorkgroups => DiagnosticSwitches.SplitHalfTile64MaxWorkgroups ?? 160;
 
     /// <summary>
     /// gemm_cm2 layout (warps M, warps N, fragments M, fragments N) of a tile with <paramref name="tileRows"/> tokens and
@@ -1697,6 +1711,10 @@ internal sealed partial class GraphLowerer
             }
         }
 
+        // #1747: the three-product form reading its producer's block-split rows (X_BLOCKS, ReadsBlockSplit) keeps 128-token tiles.
+        bool wideSplitTiles = splitHalf && !ScaledMatrixProducts && _splitCopies.TryGetValue(RootOf(n.Inputs[0]), out var blockCopy)
+                              && blockCopy.Code == ActivationCode.SplitF16Blocks;
+
         // Workgroup-scope matrix GEMM (device-staged tiles, decode on load) for the formats it decodes.
         bool workgroupMatrix = coop && !splitHalf && DiagnosticSwitches.Gemm2 && DiagnosticSwitches.GemmHalfActivations && PreferWorkgroupMatrixGemm
                                && _opt.Has(DeviceFeatures.MatrixWorkgroup) && K % NvTileK == 0 && format is 1 or 8 or 108;
@@ -1708,7 +1726,7 @@ internal sealed partial class GraphLowerer
             : coop
                 ? rows =>
                 {
-                    int tileRows = Gemm2TileRowsFor(rows, splitHalf ? N : 0, splitHalf && SplitHalfFrag8);
+                    int tileRows = Gemm2TileRowsFor(rows, splitHalf ? N : 0, splitHalf && SplitHalfFrag8, K, wideSplitTiles);
                     bool wideK = (!splitHalf || ScaledMatrixProducts || (splitActivations && tileRows < Gemm2TileRows && !SplitHalfFrag8))
                                  && DiagnosticSwitches.GemmBlockK == 64 && K % 64 == 0;
                     long wave = !splitHalf && Gemm2PartTile(rows, tileRows) && Gemm2SkipTile(tileRows, macros) ? PartTileWaveFactor * GemmWaveTiles : GemmWaveTiles;
@@ -1757,6 +1775,7 @@ internal sealed partial class GraphLowerer
             SliceWideMinRows = slices.Wide,
             SliceForcedTileRows = DiagnosticSwitches.BatchInvariantSliceTile ?? 0,
             SplitRows = splitRows,
+            WideSplitTiles = wideSplitTiles,
         };
     }
 
@@ -1820,7 +1839,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private static bool SmallCoopGrid(long n, long k, long rows, bool splitHalf = false, bool frag8 = false)
     {
-        int tileRows = Gemm2TileRowsFor(rows, splitHalf ? n : 0, splitHalf && frag8);
+        int tileRows = Gemm2TileRowsFor(rows, splitHalf ? n : 0, splitHalf && frag8, k);
         long columns = Gemm2Columns(tileRows);
         int split = ChooseSplit(n, k, rows, tileRows, columns, DiagnosticSwitches.GemmBlockK == 64 && k % 64 == 0 ? 64 : 32);
         return rows > MatvecMaxRows && (n + columns - 1) / columns * ((rows + tileRows - 1) / tileRows) * split < SmallCoopGridWorkgroups;
@@ -1844,7 +1863,7 @@ internal sealed partial class GraphLowerer
 
     private static string MatMulLabel(MatMulPlan p) => $"matmul {p.Node.Output.Name} [{p.K}→{p.N}] {p.W.Type}";
 
-    /// <summary>The output columns of <paramref name="p"/> when it runs the split-f16 GEMM, else 0 (see <see cref="Gemm2TileRowsFor(long, long, bool)"/>).</summary>
+    /// <summary>The output columns of <paramref name="p"/> when it runs the split-f16 GEMM, else 0 (see <see cref="Gemm2TileRowsFor(long, long, bool, long, bool)"/>).</summary>
     private static long SplitHalfColumns(MatMulPlan p) => p.SplitHalf ? p.N : 0;
 
     private static Grid Gemm2Grid(MatMulPlan p, Bindings b, uint splits = 1)

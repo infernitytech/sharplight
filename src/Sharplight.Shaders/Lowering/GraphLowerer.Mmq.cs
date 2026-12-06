@@ -307,6 +307,13 @@ internal sealed partial class GraphLowerer
         var condition = _launchCondition;
         bool integer = MmqIntegerProduct(p);
         var store = epilogue is not null && integer ? MmqEpilogueSource(p, epilogue) : null;
+        // The unsplit launches of the Slang GEMM apply the store (no hand-written GEMM on such targets): the steps the split rows of #1747 serve.
+        int blockK = MmqBlockK(p.W.Type, p.K);
+        long minRows = QuantizedGemmMinRows(p, ActivationCode.Q8_1);
+        var ySplit = store is null || UseNativeMmq(p.W.Type, p.K) ? null
+            : PlanMmqSplitStore(p, store, epilogue!.Output, integer,
+                rows => rows >= minRows && QuantizedGemmSplit(p.N, p.K, rows, blockK, integer: integer) == 1, p.X.Shape[0] * p.RowsPerLead,
+                tileRows => MmqMacros(p.W.Type, p.N, p.K, tileRows, 1, integer, true));
         var storeServed = EmitQuantizedGemm(p, "mmq", ActivationCode.Q8_1, MmqBlockK(p.W.Type, p.K),
             (tileRows, split) => split == 1 && store is not null
                 ? MmqEpilogueKernel(store, MmqMacros(p.W.Type, p.N, p.K, tileRows, split, integer, store.Output.ByteOffset % 8 == 0))
@@ -335,7 +342,7 @@ internal sealed partial class GraphLowerer
                     return true;
                 }
                 : null,
-            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null, store: store, integer: integer);
+            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null, store: store, integer: integer, ySplit: ySplit);
         if (storeServed is not null)
         {
             var native = served;
@@ -373,7 +380,8 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private Func<Bindings, bool>? EmitQuantizedGemm(MatMulPlan p, string name, ActivationCode code, int blockK, Func<int, int, CompiledKernel> kernel,
         bool tokenTilesFirst = false, Func<TensorRef, long, long, KernelVariant[]?>? native = null, Func<int, int, CompiledKernel>? fusedKernel = null,
-        long? nativeMinRows = null, Func<TensorRef, long, long, bool>? nativeEmit = null, MmqEpilogueCode? store = null, bool integer = false)
+        long? nativeMinRows = null, Func<TensorRef, long, long, bool>? nativeEmit = null, MmqEpilogueCode? store = null, bool integer = false,
+        MmqSplitStore? ySplit = null)
     {
         if (store is not null && native is not null)
         {
@@ -428,18 +436,28 @@ internal sealed partial class GraphLowerer
             }
 
             int columns = Columns(tileRows);
-            direct.Add(new KernelVariant(b => InRange(b) && TileRows(p.RowCount(b)) == tileRows && Split(b) == 1,
-                kernel(tileRows, 1),
-                b => TileGrid(p.RowCount(b), tileRows, columns)));
+            bool Unsplit(Bindings b) => InRange(b) && TileRows(p.RowCount(b)) == tileRows && Split(b) == 1;
+            Grid UnsplitGrid(Bindings b) => TileGrid(p.RowCount(b), tileRows, columns);
+            if (ySplit is null)
+            {
+                direct.Add(new KernelVariant(Unsplit, kernel(tileRows, 1), UnsplitGrid));
+                continue;
+            }
+
+            // The store's forms (#1747): f32 rows only, f32 and split rows, split rows only.
+            direct.Add(new KernelVariant(b => Unsplit(b) && !ySplit.Stores(p.RowCount(b)), ySplit.Kernel(tileRows, 0), UnsplitGrid));
+            direct.Add(new KernelVariant(b => Unsplit(b) && ySplit.Stores(p.RowCount(b)) && p.RowCount(b) < ySplit.SkipFrom(), ySplit.Kernel(tileRows, 1), UnsplitGrid));
+            direct.Add(new KernelVariant(b => Unsplit(b) && ySplit.Stores(p.RowCount(b)) && p.RowCount(b) >= ySplit.SkipFrom(), ySplit.Kernel(tileRows, 2), UnsplitGrid));
         }
 
         var directY = store?.Output ?? p.Y;
         Func<Bindings, bool>? storeServed = null;
         if (direct.Count > 0)
         {
-            Emit($"{label} {name}{store?.Label}", [p.Node, .. store?.Group ?? []], direct,
-                [Pointer(quantized), Pointer(p.W), Pointer(directY), .. store?.Args.Select(a => (KernelArg)Pointer(a)) ?? [], TokenArg(p.X, p.RowsPerLead), .. store?.Scalars ?? []],
-                [quantized, p.W, .. store?.Args ?? []], [directY]);
+            KernelArg[] ys = ySplit is null ? [] : [Pointer(ySplit.Copy)];
+            Emit($"{label} {name}{store?.Label}{(ySplit is null ? "" : " →block-split")}", [p.Node, .. store?.Group ?? []], direct,
+                [Pointer(quantized), Pointer(p.W), Pointer(directY), .. store?.Args.Select(a => (KernelArg)Pointer(a)) ?? [], .. ys, TokenArg(p.X, p.RowsPerLead), .. store?.Scalars ?? []],
+                [quantized, p.W, .. store?.Args ?? []], ySplit is null ? [directY] : [directY, ySplit.Copy]);
             var outerCondition = _launchCondition;
             storeServed = store is null ? null : b => (outerCondition?.Invoke(b) ?? true) && InRange(b) && Split(b) == 1;
         }

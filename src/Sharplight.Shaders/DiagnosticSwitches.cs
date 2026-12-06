@@ -2361,6 +2361,25 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_MMQ_PAIRS=0</c>: the Slang int8 GEMM stores its accumulators one element at a time, not as 8-byte column pairs (#1704).</summary>
     public static bool MmqStorePairs { get; } = IsNotZero("SHARPLIGHT_MMQ_PAIRS");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_SPLIT_STORE=0</c>: the Slang int8 GEMM's store epilogue (Vulkan) writes only f32 rows, and an f32-weights split-f16
+    /// GEMM reading them (a QDQ file's unquantized MLP down projection) converts them in a <c>split_rows</c> launch of its own, instead of
+    /// the store also writing them as block-scaled f16 rows (<c>Y_SPLIT</c>, #1747).
+    /// </summary>
+    public static bool MmqSplitStore { get; } = IsNotZero("SHARPLIGHT_MMQ_SPLIT_STORE");
+
+    /// <summary><c>SHARPLIGHT_SPLIT_TILE64_MAX_ROWS=n</c>: largest batch the split-f16 GEMM runs with 64-token tiles (GraphLowerer.SplitHalfTile64MaxRows).</summary>
+    public static long? SplitHalfTile64MaxRows { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_ROWS");
+
+    /// <summary><c>SHARPLIGHT_SPLIT_TILE64_MAX_WORKGROUPS=n</c>: 128-token split-f16 grids of at least n workgroups keep 128-token tiles (GraphLowerer.SplitHalfTile64MaxWorkgroups).</summary>
+    public static long? SplitHalfTile64MaxWorkgroups { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_WORKGROUPS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS=n</c>: largest weights (N · K values) the split-f16 GEMM runs on 64-token tiles at every row count
+    /// (GraphLowerer.SplitHalfTile64MaxWeights, #1747; 0 keeps the row / workgroup rule only).
+    /// </summary>
+    public static long? SplitHalfTile64MaxWeights { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS");
+
     /// <summary>Disables the tensor-core expert matmul.</summary>
     public static bool MoeNoCoop { get; } = IsSet("SHARPLIGHT_MOE_NO_COOP");
 
