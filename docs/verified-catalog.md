@@ -42,6 +42,8 @@ JSON, schema version 1. The JSON schema is `catalog/verified-models.schema.json`
           "include": ["flux1-schnell-Q8_0.gguf"],    // how the files were chosen (or "tag": "Q8_0" for the selector)
           "primary": "flux1-schnell-Q8_0.gguf",      // what the converter opens ("" = the repository root folder)
           "files": [{ "path": "...", "size": 12693000000, "sha256": "<LFS oid>" }],   // or "gitOid" for files in git
+          // optional: files published as byte ranges of one file, joined after the download (see "Split files")
+          // "join": [{ "into": "evo2_40b.pt", "parts": ["evo2_40b.pt.part0", "evo2_40b.pt.part1"] }],
           "memoryBytes": 21000000000,                // rough device memory incl. companions (fit estimate only)
           "companions": ["clip-l", "t5xxl", "vae"],
           "quality": "near-lossless",                // optional: tier relative to referencePrecision (see "Variant ladders")
@@ -84,6 +86,16 @@ installed package is complete and the Image, Video and Speak pages load it witho
 files are split over repositories while the importer expects them in one folder (SeedVR2 7B: the DiT and VAE of `SeedVR2-7B` with the
 text embeddings `pos_emb.pt` / `neg_emb.pt` of `SeedVR2-3B`). Its `role` still names what the files are; hosts that do not know the
 field pass them in that role.
+
+### Split files
+
+Some releases publish one large file as consecutive byte ranges (arcinstitute/evo2_40b: `evo2_40b.pt.part0` + `.part1`, 41 GB each).
+A variant or companion lists the parts as ordinary files (downloaded and checked against their sizes and checksums) plus a `join` item
+per file (`into` + `parts` in byte order, #1891). After the downloads the installer (`ModelPuller`, `PlannedJoin`) appends the later
+parts to the first, renames it to `into` and deletes the parts, so the converter sees the original file and the extra disk is the later
+parts' size (counted in the free-space check). An interrupted join resumes: a first part with appended bytes is cut back to its own size,
+and a finished `into` means the parts are not downloaded again. The memory estimate counts the parts by the joined file's name. Hosts
+older than #1891 download the parts without joining them, so such an entry fails to convert there.
 
 Entries without variants are documented only (rows of compatible-models.md for models whose exact files are not known, families, tiny
 checkpoints); Studio lists the installable ones (`verified` or `partial` with at least one variant; partial entries carry a badge and
@@ -138,6 +150,8 @@ conversion was not run through the installer (the Wan 2.1 umT5 files were not av
   that goes into the variant's folder has no file of the same path as the variant's;
   a companion beside the variant's folder (`besideVariantFolder`: a sibling folder named like the companion's repository, for importers that
   look for a companion there, GLiNER's backbone tokenizer) is not also `intoVariantFolder` and its folder name differs from the variant's;
+- a `join` has a valid `into` path that is not a listed file, at least two parts that are listed files, each part in one join only;
+  the primary path may be a join's `into` but not one of its parts;
 - a variant `level` is verified or partial and not above the entry's; a partial variant of a verified entry has a `verification` note;
   `quality` is a known tier.
 - (catalog tool `validate` only) `updated` is not older than the latest verification date: set it to the day of every change, since

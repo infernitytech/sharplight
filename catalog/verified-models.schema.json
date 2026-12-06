@@ -260,6 +260,29 @@
                     ]
                   }
                 },
+                "join": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "into": {
+                        "type": "string"
+                      },
+                      "parts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "into"
+                    ]
+                  }
+                },
                 "totalBytes": {
                   "type": "integer"
                 }
@@ -352,6 +375,15 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/properties/entries/items/properties/variants/items/properties/files/items"
+                  }
+                },
+                "join": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "#/properties/entries/items/properties/variants/items/properties/join/items"
                   }
                 },
                 "totalBytes": {
@@ -519,6 +551,9 @@
               },
               "files": {
                 "$ref": "#/properties/entries/items/properties/variants/items/properties/files"
+              },
+              "join": {
+                "$ref": "#/properties/entries/items/properties/variants/items/properties/join"
               },
               "totalBytes": {
                 "type": "integer"

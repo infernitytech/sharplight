@@ -19,6 +19,12 @@ internal static class MemoryEstimate
         return weights == 0 ? 0 : (long)(weights * (1 + ActivationShare)) + RuntimeBytes;
     }
 
+    /// <summary>The set's weight files; a joined file's parts count by the joined file's name.</summary>
     private static long WeightBytes(CatalogFileSet set)
-        => set.Files.Where(file => s_weightExtensions.Any(extension => file.Path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))).Sum(file => file.Size);
+    {
+        var joinedAs = (set.Join ?? []).SelectMany(join => join.Parts.Select(part => (Part: part, join.Into))).DistinctBy(pair => pair.Part).ToDictionary(pair => pair.Part, pair => pair.Into, StringComparer.Ordinal);
+        return set.Files.Where(file => IsWeight(joinedAs.GetValueOrDefault(file.Path, file.Path))).Sum(file => file.Size);
+    }
+
+    private static bool IsWeight(string path) => s_weightExtensions.Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 }
