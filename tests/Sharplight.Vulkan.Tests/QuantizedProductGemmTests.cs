@@ -356,6 +356,83 @@ public sealed class QuantizedProductGemmTests
     }
 
     /// <summary>
+    /// A ResNet stem as an ONNX QDQ file imports it (#1735): x [T, 3, size, size] → QDQ → 7x7 stride-2 conv (64 channels) → ReLU → QDQ →
+    /// 3x3 stride-2 max pool → QDQ → 3x3 conv → ReLU → QDQ; with <paramref name="residual"/> the pool's dequantized QDQ is a graph output too
+    /// (layer1's identity shortcut reads it), so its f32 values are stored beside the int8 codes.
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqStemPool(int size, bool residual)
+    {
+        const int O = 64;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, 3, size, size);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s)
+        {
+            var scale = Constant($"q{s:R}", [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        float[] Weights(int rows, int row, int seed)
+        {
+            var codes = Rnd.F((long)rows * row, seed, 127f);
+            var weights = new float[codes.Length];
+            for (int r = 0; r < rows; r++)
+            {
+                codes[r * row] = r % 2 == 0 ? 127 : -127;
+                for (int i = 0; i < row; i++)
+                {
+                    weights[r * row + i] = MathF.Round(codes[r * row + i]) * 0.0004f * (1 + r % 5);
+                }
+            }
+
+            return weights;
+        }
+
+        var stem = b.Emit1("Conv", [Qdq(x, InputScale), tg.WF("w1", Weights(O, 3 * 49, 1735), O, 3, 7, 7), Constant("b1", Rnd.F(O, 8, 0.5f), O)],
+            Attributes.From(("strides", new long[] { 2, 2 }), ("pads", new long[] { 3, 3, 3, 3 })));
+        var pooled = b.Emit1("Pool", [Qdq(b.Emit1("Relu", [stem]), OutputScale)], Attributes.From(("kernel", new long[] { 3, 3 }),
+            ("strides", new long[] { 2, 2 }), ("pads", new long[] { 1, 1, 1, 1 }), ("mode", "max")));
+        var h = Qdq(pooled, OutputScale);
+        var conv = b.Emit1("Conv", [h, tg.WF("w2", Weights(O, O * 9, 1736), O, O, 3, 3), Constant("b2", Rnd.F(O, 9, 0.5f), O)],
+            Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
+        b.Output("y", Qdq(b.Emit1("Relu", [conv]), OutputScale));
+        if (residual)
+        {
+            b.Output("h", h);
+        }
+
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    [Theory]
+    [InlineData(32, true, 2)]
+    [InlineData(32, false, 3)]
+    [InlineData(28, true, 1)] // 49 pool pixels: the last 8-pixel group is partial
+    public void QdqStemPoolReadsTheConvsInt8Codes(int size, bool residual, int t)
+    {
+        Gpu.Require();
+        var (g, x) = QdqStemPool(size, residual);
+        // The pool reads the stem's codes (QuantizedProducts pools them and scales after).
+        Assert.True(QuantizedProducts.IsInt8(Assert.Single(g.Nodes, n => n.Op.Name == "Pool").Inputs[0]));
+        var labels = new List<string>();
+        Diff.Check("Pool.qdq-int8", g, [new Step(t, 0, [(x, Rnd.F((long)t * 3 * size * size, 5, 2f))])], atol: OutputScale * 1.01, rtol: 1e-4, maxTokens: 4,
+            what: $"size {size} residual {residual} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        Assert.SkipUnless(Int8ConvAvailable, "The int8 convolution runs on CUDA devices with int8 MMA and Vulkan devices with int8 cooperative matrices and "
+            + "32-lane subgroups (SHARPLIGHT_CONV_INT8 not 0).");
+        // #1735: the stem conv stores only the int8 codes, the pool runs inside the QDQ group after it, reading them, and nothing stages.
+        Assert.DoesNotContain(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
+        Assert.DoesNotContain(labels, l => l.StartsWith("pool ", StringComparison.Ordinal));
+        Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("[3→64", StringComparison.Ordinal)
+                                     && l.Contains("int8 out only", StringComparison.Ordinal));
+        // The post-pool codes are stored only in their int8 form (the dequantized residual, a separate value, in f32 where it is an output).
+        Assert.Contains(labels, l => l.StartsWith("Pool+fused[", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// The first block of a ResNet stage as an ONNX QDQ file imports it (#1722): x → QDQ → 3x3 conv → ReLU → QDQ → 3x3 conv → QDQ, plus a 1x1
     /// shortcut conv of the same QDQ input → QDQ; their sum → QDQ → ReLU → QDQ is both the next block's input codes (a third 3x3 conv) and its
     /// dequantized residual (here a graph output).

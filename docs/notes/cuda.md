@@ -510,6 +510,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   saves 0.6 of 12.6 µs, removing the gather 3.4; stages, sliced-K warps and copy/MMA interleaving change nothing) with ~3 µs fixed cost
   per launch; next steps there: a shared-memory input halo per channel chunk (#1789), the C = 3 stem (#1790). Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off;
   `SHARPLIGHT_CONV_INT8_ELEMENTWISE=0` / `SHARPLIGHT_CONV_INT8_CODES=0` turn off #1722's two parts.
+  Max pools of codes (#1735, docs/benchmarks/1735.md): `QuantizedProducts.RewriteMaxPool` turns `MaxPool(codes · s)` into
+  `MaxPool(codes) · s` (bit-exact for s > 0 when every window has a tap), and `PlanPoolHeads` (`GraphLowerer.PoolInt8.cs`, after
+  `PlanInt8ConvInputs`) folds a max pool whose only reader is a group writing int8-conv codes into that group (`LoweringUnit.PoolHead`, label
+  `Pool+fused[...]`: each element's window max computed in `TryLowerElementwiseInt8`'s kernel). A pool of codes an int8 conv produces
+  (C % 16 == 0) is registered as one more int8 reader of them (`_int8Pools`), so the conv stores only the int8 channels-last codes and the
+  kernel reads those as 32-bit words (warps of a workgroup = the next channel quads of the same 8 pixels, so a pixel's 32-byte run is read
+  once per workgroup). ResNet-18 QDQ b32 0.988 → 0.820 ms. `SHARPLIGHT_CONV_INT8_POOL=0` / `SHARPLIGHT_CONV_INT8_POOL_CODES=0` off.
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
   kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.

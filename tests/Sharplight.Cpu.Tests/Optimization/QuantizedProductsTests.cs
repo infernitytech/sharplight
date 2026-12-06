@@ -242,6 +242,51 @@ public class QuantizedProductsTests
         AssertClose(g, optimized, RandomInputs(g), 1e-5);
     }
 
+    /// <summary>x [2, 8, 9, 9] → QDQ → Pool (<paramref name="mode"/>, kernel <paramref name="k"/>, stride, pad) → QDQ of another scale.</summary>
+    private static ComputeGraph QdqPool(string mode, int k, int stride, int pad)
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, 8, 9, 9);
+        Value Qdq(Value v, float scale)
+        {
+            var s = Scalar(b, scale);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, s)])], Attributes.From(("min", -128f), ("max", 127f))), s);
+        }
+
+        var pooled = b.Emit1("Pool", [Qdq(x, ActivationScale)], Attributes.From(("kernel", new long[] { k, k }), ("strides", new long[] { stride, stride }),
+            ("pads", new long[] { pad, pad, pad, pad }), ("mode", mode)));
+        b.Output("y", Qdq(pooled, 0.0175f));
+        return b.Build();
+    }
+
+    [Theory]
+    [InlineData(3, 2, 1)] // a ResNet stem's max pool
+    [InlineData(2, 2, 0)]
+    public void MaxPoolOfFakeQuantizedActivationsPoolsTheCodes(int k, int stride, int pad)
+    {
+        var g = QdqPool("max", k, stride, pad);
+
+        var optimized = Optimize(g);
+
+        // #1735: the pool reads the codes and the scale comes after it, bit for bit the same values.
+        var pool = Assert.Single(optimized.Nodes, n => n.Op.Name == "Pool");
+        Assert.True(QuantizedProducts.IsInt8(pool.Inputs[0]));
+        Assert.Contains(optimized.Nodes, n => n.Op.Name == "Mul" && n.Inputs.Contains(pool.Output));
+        AssertClose(g, optimized, RandomInputs(g), 0);
+    }
+
+    [Theory]
+    [InlineData("avg", 3, 2, 1)] // an average is not monotone in the codes' rounding
+    [InlineData("max", 1, 2, 1)] // the first window covers only padding: its value would be the pool's lowest times the scale
+    public void OtherPoolsKeepTheirDequantizedInput(string mode, int k, int stride, int pad)
+    {
+        var optimized = Optimize(QdqPool(mode, k, stride, pad));
+
+        var pool = Assert.Single(optimized.Nodes, n => n.Op.Name == "Pool");
+        Assert.Equal("Mul", pool.Inputs[0].Producer!.Op.Name);
+    }
+
     [Fact]
     public void ConvOfRealValuedWeightsKeepsTheFloatForm()
     {
