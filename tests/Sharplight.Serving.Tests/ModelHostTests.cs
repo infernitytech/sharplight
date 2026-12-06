@@ -582,8 +582,9 @@ public class ModelHostTests
         {
             Assert.Equal(i % 2 == 0 ? "alpha alpha alpha alpha" : "bravo bravo bravo bravo", both[i]);
         }
-        // 8 requests over two 2-slot engines = 2 waves each; run serially on one thread they would take ~8x a single request.
-        Assert.True(bothMs < soloMs * 5, $"models did not run concurrently: single {soloMs:F0} ms, 8 mixed {bothMs:F0} ms");
+        // 8 requests over two sequential engines (one request at a time each) = ~4x a single request when the models run side by side;
+        // run serially on one thread they would take ~8x.
+        Assert.True(bothMs < soloMs * 6.5, $"models did not run concurrently: single {soloMs:F0} ms, 8 mixed {bothMs:F0} ms");
         Assert.True(a.Instances[0].Decoder.Steps.Count > 0 && b.Instances[0].Decoder.Steps.Count > 0);
     }
 
