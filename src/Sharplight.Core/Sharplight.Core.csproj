@@ -63,6 +63,7 @@
     <InternalsVisibleTo Include="PipelineBench" />
     <InternalsVisibleTo Include="SpecBench" />
     <InternalsVisibleTo Include="PplBench" />
+    <InternalsVisibleTo Include="SplitHeadBench" />
     <InternalsVisibleTo Include="VerifyStep" />
     <InternalsVisibleTo Include="ImageChatBench" />
     <InternalsVisibleTo Include="ParitySweep" />
