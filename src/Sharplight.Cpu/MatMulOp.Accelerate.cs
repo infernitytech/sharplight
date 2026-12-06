@@ -28,6 +28,12 @@ internal sealed unsafe partial class MatMulOp
     /// </summary>
     public static readonly int AccelerateF32MinRows = FeatureToggles.ReadInt("SHARPLIGHT_CPU_ACCELERATE_MIN_ROWS") is { } a && a > 0 ? a : 32;
 
+    /// <summary>
+    /// Whether products with integer-GEMM formats (Q8_0, ...) take the Accelerate path instead of the integer GEMM
+    /// (<c>SHARPLIGHT_CPU_ACCELERATE_INT=1</c>; #1795 measurement, off by default).
+    /// </summary>
+    internal static bool AccelerateIntGemm = FeatureToggles.ReadBool("SHARPLIGHT_CPU_ACCELERATE_INT") is true;
+
     /// <summary>Tests / benchmarks: the minimum row count of the Accelerate path for every format when positive.</summary>
     internal static int AccelerateMinRowsOverride;
 

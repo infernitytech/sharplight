@@ -1,0 +1,20 @@
+# under load (Metal OnnxBench of another session, load ~8); the quiet run is in docs/benchmarks/1795.md §1795.1
+M 1576 (padded 1600) K 768 N 3072, best of 10
+-- raw int8 -> int32
+neon sdot 8x8, all cores              2.511 ms    2.96 TOP/s  exact
+neon i8mm smmla 8x8, all cores        2.567 ms    2.90 TOP/s  exact
+neon sdot 8x8, 1 thread              16.913 ms    0.44 TOP/s  exact
+neon i8mm smmla 8x8, 1 thread        21.915 ms    0.34 TOP/s  exact
+sme smopa 32x32, 1 thread             2.538 ms    2.93 TOP/s  exact
+sme smopa 32x32, 2 threads            3.322 ms    2.24 TOP/s  exact
+sme smopa 32x32, 4 threads            2.406 ms    3.09 TOP/s  exact
+-- Q8_0 (scale per 32 K, f32 result)
+neon sdot 8x8, all cores              4.913 ms    1.51 TOP/s  max rel 1.4e-03
+neon i8mm smmla 8x8, all cores        4.674 ms    1.59 TOP/s  max rel 1.4e-03
+neon sdot 8x8, 1 thread              22.868 ms    0.33 TOP/s  max rel 1.4e-03
+neon i8mm smmla 8x8, 1 thread        22.809 ms    0.33 TOP/s  max rel 1.4e-03
+sme smopa 32x32, 1 thread            33.787 ms    0.22 TOP/s  max rel 1.4e-03
+sme smopa 32x32, 2 threads           22.467 ms    0.33 TOP/s  max rel 1.4e-03
+sme smopa 32x32, 4 threads           18.001 ms    0.41 TOP/s  max rel 1.4e-03
+-- reference
+accelerate sgemm f32, 1 call          3.547 ms    2.10 TOP/s  

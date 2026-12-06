@@ -1,0 +1,111 @@
+using Sharplight.Tensors;
+
+namespace Sharplight.Cpu.Tests;
+
+/// <summary>
+/// Integer GEMM beside Accelerate (#1795, <c>MatMulOp.Hybrid.cs</c>; on by default on Macs with SME from 64 rows): the first
+/// <see cref="MatMulOp.IntGemmAccelerateShare"/> percent of the columns come from Accelerate on a decoded f32 copy, the rest from the
+/// integer tiles, bit for bit as without the share. Skipped where the Accelerate path or the integer GEMM is off. In the non-parallel
+/// collection because it sets process-wide MatMul statics.
+/// </summary>
+[Collection(CpuThreadsCollection.Name)]
+public class HybridIntGemmTests
+{
+    private const int N = 203;   // partial last integer panel
+    private const int K = 256;
+
+    /// <summary>
+    /// y = relu(x · Wᵀ + b + r): the Accelerate columns match a double reference of the decoded weight and the f32 activations closely,
+    /// the integer columns equal the integer GEMM's output without the share, and repeated runs give the same bits.
+    /// </summary>
+    [Theory]
+    [InlineData("q8_0", 70, 40)]
+    [InlineData("q8_0", 130, 25)]
+    [InlineData("q4_0", 70, 40)]
+    [InlineData("q4_k", 97, 50)]
+    public void Share_columns_are_f32_and_the_rest_the_integer_gemm(string type, int tokens, int share)
+    {
+        Assert.SkipUnless(AppleBlas.Enabled && IntGemm.Enabled, "Accelerate GEMM path or integer GEMM off on this host");
+        int k = type == "q4_k" ? 512 : K;
+        var (data, deq) = QuantTests.MakeWeight(type, N, k, 31);
+        var x = Kit.Rand(tokens * k, 32);
+        var b = Kit.Rand(N, 33);
+        var r = Kit.Rand(tokens * N, 34);
+        var plain = Run(type, data, x, b, r, tokens, k, share: 0);
+        var hybrid = Run(type, data, x, b, r, tokens, k, share);
+        long cols = N * share / 100 / IntGemm.NR * IntGemm.NR;
+        Assert.True(cols > 0);
+        for (int t = 0; t < tokens; t++)
+        {
+            for (int n = 0; n < N; n++)
+            {
+                int i = t * N + n;
+                if (n >= cols)
+                {
+                    Assert.Equal(plain[i], hybrid[i]);
+                    continue;
+                }
+
+                double s = 0;
+                for (int c = 0; c < k; c++)
+                {
+                    s += (double)x[t * k + c] * deq[n * k + c];
+                }
+
+                float expected = Math.Max(0f, (float)s + b[n] + r[i]);
+                Assert.True(Math.Abs(expected - hybrid[i]) <= 1e-4 + 1e-4 * Math.Abs(expected), $"row {t} col {n}: {hybrid[i]} vs {expected}");
+            }
+        }
+    }
+
+    /// <summary>Below <see cref="MatMulOp.IntGemmAccelerateMinRows"/> rows, and when the copy budget is used up, the product is the integer GEMM's.</summary>
+    [Theory]
+    [InlineData(40, 0)]     // too few rows
+    [InlineData(70, 1)]     // budget of 0 bytes
+    public void Falls_back_to_the_integer_gemm(int tokens, int noBudget)
+    {
+        Assert.SkipUnless(AppleBlas.Enabled && IntGemm.Enabled, "Accelerate GEMM path or integer GEMM off on this host");
+        var (data, _) = QuantTests.MakeWeight("q8_0", N, K, 41);
+        var x = Kit.Rand(tokens * K, 42);
+        var b = Kit.Rand(N, 43);
+        var r = Kit.Rand(tokens * N, 44);
+        var plain = Run("q8_0", data, x, b, r, tokens, K, share: 0);
+        long budget = MatMulOp.IntGemmAccelerateMemoryBytes;
+        MatMulOp.IntGemmAccelerateMemoryBytes = noBudget == 1 ? 0 : budget;
+        try
+        {
+            Assert.Equal(plain, Run("q8_0", data, x, b, r, tokens, K, share: 40));
+        }
+        finally
+        {
+            MatMulOp.IntGemmAccelerateMemoryBytes = budget;
+        }
+    }
+
+    private static float[] Run(string type, byte[] data, float[] x, float[] b, float[] r, int tokens, int k, int share)
+    {
+        int saved = MatMulOp.IntGemmAccelerateShare;
+        MatMulOp.IntGemmAccelerateShare = share;
+        try
+        {
+            var tg = new TestGraph();
+            var xin = tg.InF("x", TestGraph.T, k);
+            var rin = tg.InF("r", TestGraph.T, N);
+            var w = tg.W("w", DataType.Get(type), new Shape(N, k), data);
+            tg.B.Output("y", tg.B.Unary("Relu", tg.B.Add(rin, tg.B.Add(tg.B.MatMul(xin, w), tg.WF("b", b, N)))));
+            using var m = Kit.Compile(tg.B.Build(), maxTokens: 160, intDot: true);
+            Kit.Set(m, xin, x);
+            Kit.Set(m, rin, r);
+            var p = Kit.P(tokens);
+            m.Run(p);
+            var first = Kit.Out(m, "y", p);
+            m.Run(p);
+            Assert.Equal(first, Kit.Out(m, "y", p));
+            return first;
+        }
+        finally
+        {
+            MatMulOp.IntGemmAccelerateShare = saved;
+        }
+    }
+}
