@@ -63,6 +63,7 @@ internal static class RealtimeTranscriptionApi
             var session = new RealtimeTranscriptionSession(socket, settings, beta, models.MaxLiveTranscriptionDuration, http.RequestAborted)
             {
                 Usage = SharplightRequestFeature.Of(http),
+                Services = http.RequestServices,
                 BufferPool = ServerBuffers.Pool(http),
                 AudioReportInterval = models.LiveAudioReportInterval,
                 Bound = bound.Slot is null ? null : (bound.Slot.Client, SharplightRequestFeature.Of(http)?.Model ?? queryModel),

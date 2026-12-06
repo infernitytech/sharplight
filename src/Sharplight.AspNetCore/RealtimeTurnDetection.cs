@@ -2,10 +2,11 @@ namespace Sharplight.AspNetCore;
 
 /// <summary>
 /// Server-side turn detection of an OpenAI Realtime transcription session (<c>turn_detection</c> <c>server_vad</c>; <c>semantic_vad</c> is taken as <c>server_vad</c>):
-/// a turn starts when the audio's level rises above <see cref="Threshold"/> and ends after <see cref="SilenceDuration"/> below it.
+/// a turn starts when the audio's level rises above <see cref="Threshold"/> and ends after <see cref="SilenceDuration"/> below it. With a voice activity detector
+/// (<see cref="VoiceActivityFrameClassifier"/>, #1780) the detector's speech probability is compared with <see cref="Threshold"/> instead of the level.
 /// </summary>
 /// <param name="Type">The type the client gave (<c>server_vad</c> or <c>semantic_vad</c>), echoed back.</param>
-/// <param name="Threshold">Activation threshold in [0, 1] (0.5 by default); higher needs louder audio.</param>
+/// <param name="Threshold">Activation threshold in [0, 1] (0.5 by default); higher needs louder audio, or with a detector a higher speech probability.</param>
 /// <param name="PrefixPadding">Audio before the detected start that the turn includes (300 ms by default).</param>
 /// <param name="SilenceDuration">Silence that ends a turn (500 ms by default).</param>
 internal sealed record RealtimeTurnDetection(string Type, float Threshold, TimeSpan PrefixPadding, TimeSpan SilenceDuration)

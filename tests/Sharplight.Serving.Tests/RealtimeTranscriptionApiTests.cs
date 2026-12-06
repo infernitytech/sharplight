@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
+using Sharplight.Speech;
 
 namespace Sharplight.Serving.Tests;
 
@@ -127,6 +128,88 @@ public sealed class RealtimeTranscriptionApiTests : IAsyncLifetime
         await socket.SendEventAsync("""{"type":"input_audio_buffer.end"}""");
         await socket.DrainAsync();
         Assert.Single(socket.OfType("conversation.item.input_audio_transcription.completed"));
+        Assert.Empty(socket.OfType("error"));
+    }
+
+    // Loud sign-flipping noise: speech by level (RMS 0.5), not to FakeVoiceActivityDetector.
+    private static float[] Noise(int samples) => [.. Enumerable.Range(0, samples).Select(i => i % 2 == 0 ? 0.5f : -0.5f)];
+
+    private static async Task<WebApplication> StartAsync(Action<IServiceCollection> configure)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        configure(builder.Services);
+        var app = builder.Build();
+        app.UseWebSockets();
+        app.MapSharplightAudio();
+        await app.StartAsync(Ct);
+        return app;
+    }
+
+    [Fact]
+    public async Task ServerVad_UsesTheRegisteredVoiceActivityDetector_NotTheLevel()
+    {
+        // #1780: with an IVoiceActivityDetector in the container, loud noise opens no turn; the detector's speech does.
+        var detector = new FakeVoiceActivityDetector();
+        await using var app = await StartAsync(services => services
+            .AddSingleton<Sharplight.Audio.IVoiceActivityDetector>(detector)
+            .AddSharplightSpeechRecognizer(new FakeSpeechRecognizer(), "whisper-1", m => m.LiveTranscriptionQueueTimeout = TimeSpan.Zero));
+        using var socket = await ConversationSocket.ConnectWithHeadersAsync(app.GetTestServer(), "/v1/realtime?intent=transcription&update_interval=30&agreement_passes=1", [],
+            "realtime");
+        await socket.ReceiveUntilAsync("session.created");
+
+        // 24 kHz: 0.5 s noise, 1 s tone, 1 s noise.
+        float[] audio = [.. Noise(12000), .. Tone(24000), .. Noise(24000)];
+        for (int offset = 0; offset < audio.Length; offset += 4800)
+        {
+            await socket.SendEventAsync(Append(audio[offset..Math.Min(audio.Length, offset + 4800)]));
+        }
+
+        var completed = (await socket.ReceiveUntilAsync("conversation.item.input_audio_transcription.completed"))!.Value;
+        Assert.Equal("Hello world.", completed.GetProperty("transcript").GetString());
+        var started = Assert.Single(socket.OfType("input_audio_buffer.speech_started"));
+        // The tone at 500 ms less the 300 ms prefix padding (a detector frame is 32 ms; the energy rule would start at 0 on the noise).
+        Assert.InRange(started.GetProperty("audio_start_ms").GetInt32(), 160, 240);
+        var stopped = Assert.Single(socket.OfType("input_audio_buffer.speech_stopped"));
+        Assert.InRange(stopped.GetProperty("audio_end_ms").GetInt32(), 1960, 2080);   // 500 ms after the tone ended at 1,500 ms, though the noise goes on
+        Assert.True(detector.Calls > 0);
+
+        await socket.SendEventAsync("""{"type":"input_audio_buffer.end"}""");
+        await socket.DrainAsync();
+        Assert.Single(socket.OfType("conversation.item.input_audio_transcription.completed"));
+        Assert.Empty(socket.OfType("error"));
+    }
+
+    [Fact]
+    public async Task ServerVad_UsesTheRecognizersAttachedDetector_AndKeepsTheHeldBackAudioAtTheEnd()
+    {
+        // WithVoiceActivityDetector: the bound recognizer's own detector, none in the container.
+        var detector = new FakeVoiceActivityDetector();
+        var recognizer = new FakeSpeechRecognizer();
+        await using var app = await StartAsync(services => services.AddSharplightSpeechRecognizer(recognizer.WithVoiceActivityDetector(detector), "whisper-1",
+            m => m.LiveTranscriptionQueueTimeout = TimeSpan.Zero));
+        using var socket = await ConversationSocket.ConnectWithHeadersAsync(app.GetTestServer(),
+            "/v1/realtime?intent=transcription&model=whisper-1&update_interval=30&agreement_passes=1", [], "realtime");
+        await socket.ReceiveUntilAsync("session.created");
+
+        // 0.5 s noise, then a tone of 1.03 s up to the end of the input: the last part of the tone never fills a detector chunk and reaches the turn at the end.
+        float[] audio = [.. Noise(12000), .. Tone(24720)];
+        for (int offset = 0; offset < audio.Length; offset += 4800)
+        {
+            await socket.SendEventAsync(Append(audio[offset..Math.Min(audio.Length, offset + 4800)]));
+        }
+
+        await socket.SendEventAsync("""{"type":"input_audio_buffer.end"}""");
+        await socket.DrainAsync();
+        var started = Assert.Single(socket.OfType("input_audio_buffer.speech_started"));
+        Assert.InRange(started.GetProperty("audio_start_ms").GetInt32(), 160, 240);
+        Assert.Empty(socket.OfType("input_audio_buffer.speech_stopped"));
+        var completed = Assert.Single(socket.OfType("conversation.item.input_audio_transcription.completed"));
+        // From the start (with its prefix) to the end of the input at 1,530 ms.
+        double seconds = 1.53 - (started.GetProperty("audio_start_ms").GetInt32() / 1000.0);
+        Assert.Equal(seconds, completed.GetProperty("usage").GetProperty("seconds").GetDouble(), 0.002);
+        Assert.True(detector.Calls > 0);
         Assert.Empty(socket.OfType("error"));
     }
 

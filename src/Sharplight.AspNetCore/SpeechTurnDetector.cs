@@ -1,47 +1,110 @@
 namespace Sharplight.AspNetCore;
 
 /// <summary>
-/// Energy-based voice activity of <see cref="RealtimeTurnDetection"/> over a mono stream, in 10 ms frames: <see cref="Push"/> splits audio into the parts before, inside and
-/// after a turn, keeping the last <see cref="RealtimeTurnDetection.PrefixPadding"/> of the audio between turns to start the next turn with.
+/// Voice activity of <see cref="RealtimeTurnDetection"/> over a mono stream, in 10 ms frames: <see cref="Push"/> splits audio into the parts before, inside and
+/// after a turn, keeping the last <see cref="RealtimeTurnDetection.PrefixPadding"/> of the audio between turns to start the next turn with. A frame is speech by
+/// the voice activity detector's probability when the session has one (<see cref="VoiceActivityFrameClassifier"/>, #1780; the audio then waits in chunks of
+/// <see cref="VoiceActivityFrameClassifier.ChunkSamples"/> until <see cref="Flush"/>), else by its RMS level (<see cref="RealtimeTurnDetection.Level"/>).
 /// </summary>
 /// <param name="settings">The thresholds.</param>
 /// <param name="sampleRate">The stream's sample rate.</param>
-internal sealed class SpeechTurnDetector(RealtimeTurnDetection settings, int sampleRate)
+/// <param name="classifier">The voice activity detector's classifier, or <see langword="null"/> for the energy rule.</param>
+internal sealed class SpeechTurnDetector(RealtimeTurnDetection settings, int sampleRate, VoiceActivityFrameClassifier? classifier = null)
 {
     private readonly int _frame = Math.Max(1, sampleRate / 100);
     private readonly int _prefixSamples = (int)(settings.PrefixPadding.TotalSeconds * sampleRate);
     private readonly int _silenceSamples = Math.Max(1, (int)(settings.SilenceDuration.TotalSeconds * sampleRate));
     private readonly float _level = settings.Level;
     private readonly List<float> _prefix = [];
+    // Audio not classified yet (the detector's chunk is not full) and the stream position of its first sample.
+    private readonly List<float> _pending = [];
+    private long _pendingPosition;
     private int _silence;
+
+    /// <summary>The stream's sample rate.</summary>
+    public int SampleRate => sampleRate;
+
+    /// <summary>True when frames are classified by a voice activity detector rather than by level.</summary>
+    public bool UsesDetector => classifier is not null;
 
     /// <summary>Whether a turn is open.</summary>
     public bool InTurn { get; private set; }
 
-    /// <summary>Forgets the open turn and the kept prefix (the client cleared its buffer).</summary>
+    /// <summary>Closes the open turn without a <c>stopped</c> callback (the client committed it); the audio after it stays.</summary>
+    public void EndTurn()
+    {
+        InTurn = false;
+        _silence = 0;
+    }
+
+    /// <summary>Forgets the open turn, the kept prefix and the audio not classified yet (the client cleared its buffer).</summary>
     public void Reset()
     {
         InTurn = false;
         _silence = 0;
         _prefix.Clear();
+        _pending.Clear();
+        classifier?.Reset();
     }
 
     /// <summary>
     /// Takes the next audio, whose first sample is the stream's sample <paramref name="position"/>, and calls back in order: <paramref name="started"/> with the start
     /// (sample position, including the prefix padding) when a turn opens, <paramref name="audio"/> with the samples that belong to the open turn (the prefix first), and
-    /// <paramref name="stopped"/> with the end position when a turn closes.
+    /// <paramref name="stopped"/> with the end position when a turn closes. With a detector, audio short of a full chunk waits for the next call or <see cref="Flush"/>.
     /// </summary>
-    public async Task Push(ReadOnlyMemory<float> samples, long position, Func<long, Task> started, Func<ReadOnlyMemory<float>, Task> audio, Func<long, Task> stopped)
+    public async Task Push(ReadOnlyMemory<float> samples, long position, Func<long, Task> started, Func<ReadOnlyMemory<float>, Task> audio, Func<long, Task> stopped,
+        CancellationToken cancellationToken = default)
+    {
+        if (classifier is null)
+        {
+            await Split(samples, position, Energy(samples.Span), started, audio, stopped);
+            return;
+        }
+
+        if (_pending.Count == 0)
+        {
+            _pendingPosition = position;
+        }
+
+        _pending.AddRange(samples.Span);
+        int ready = _pending.Count - (_pending.Count % classifier.ChunkSamples);
+        if (ready > 0)
+        {
+            await Classify(ready, started, audio, stopped, cancellationToken);
+        }
+    }
+
+    /// <summary>Classifies the audio that waits for a full chunk (the input ended or the client committed), with the same callbacks as <see cref="Push"/>.</summary>
+    public async Task Flush(Func<long, Task> started, Func<ReadOnlyMemory<float>, Task> audio, Func<long, Task> stopped, CancellationToken cancellationToken = default)
+    {
+        if (_pending.Count > 0)
+        {
+            await Classify(_pending.Count, started, audio, stopped, cancellationToken);
+        }
+    }
+
+    private async Task Classify(int count, Func<long, Task> started, Func<ReadOnlyMemory<float>, Task> audio, Func<long, Task> stopped, CancellationToken cancellationToken)
+    {
+        float[] chunk = [.. _pending.GetRange(0, count)];
+        long position = _pendingPosition;
+        _pending.RemoveRange(0, count);
+        _pendingPosition += count;
+        var speech = await classifier!.ClassifyAsync(chunk, _frame, cancellationToken);
+        await Split(chunk, position, speech, started, audio, stopped);
+    }
+
+    // The state machine over classified frames (speech[i] covers the samples [i · frame, (i + 1) · frame)).
+    private async Task Split(ReadOnlyMemory<float> samples, long position, bool[] speech, Func<long, Task> started, Func<ReadOnlyMemory<float>, Task> audio,
+        Func<long, Task> stopped)
     {
         int turnFrom = 0;
-        for (int offset = 0; offset < samples.Length; offset += _frame)
+        for (int index = 0, offset = 0; offset < samples.Length; index++, offset += _frame)
         {
             int length = Math.Min(_frame, samples.Length - offset);
             var frame = samples.Slice(offset, length);
-            bool speech = Rms(frame.Span) >= _level;
             if (!InTurn)
             {
-                if (!speech)
+                if (!speech[index])
                 {
                     _prefix.AddRange(frame.Span);
                     if (_prefix.Count > _prefixSamples)
@@ -65,7 +128,7 @@ internal sealed class SpeechTurnDetector(RealtimeTurnDetection settings, int sam
                 continue;
             }
 
-            _silence = speech ? 0 : _silence + length;
+            _silence = speech[index] ? 0 : _silence + length;
             if (_silence >= _silenceSamples)
             {
                 await audio(samples[turnFrom..(offset + length)]);
@@ -80,6 +143,18 @@ internal sealed class SpeechTurnDetector(RealtimeTurnDetection settings, int sam
         {
             await audio(samples[turnFrom..]);
         }
+    }
+
+    private bool[] Energy(ReadOnlySpan<float> samples)
+    {
+        var speech = new bool[(samples.Length + _frame - 1) / _frame];
+        for (int i = 0; i < speech.Length; i++)
+        {
+            int offset = i * _frame;
+            speech[i] = Rms(samples.Slice(offset, Math.Min(_frame, samples.Length - offset))) >= _level;
+        }
+
+        return speech;
     }
 
     private static float Rms(ReadOnlySpan<float> frame)

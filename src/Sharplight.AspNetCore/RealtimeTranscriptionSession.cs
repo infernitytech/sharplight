@@ -33,6 +33,9 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
     /// <summary>The recognizer acquired before the upgrade (the query's model) and its name, or <see langword="null"/>.</summary>
     public (ISpeechRecognizer Recognizer, string? Name)? Bound { get; set; }
 
+    /// <summary>The request's services: an <see cref="IVoiceActivityDetector"/> registered there detects the turns (#1780) unless the bound recognizer has its own.</summary>
+    public IServiceProvider? Services { get; init; }
+
     /// <summary>Acquires a recognizer by the session's model name (<see langword="null"/>: the default) when none is <see cref="Bound"/>; called at the first turn.</summary>
     public required Func<string?, Task<(ISpeechRecognizer Recognizer, string? Name)>> Acquire { get; init; }
 
@@ -128,7 +131,7 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
 
             // The input ended: the client's last marks, then the open turn ends as if committed.
             await ApplyMarksAsync(long.MaxValue, cancellationToken);
-            if (_turn is not null)
+            if (await FlushAsync(cancellationToken) is not null)
             {
                 await CommitAsync(cancellationToken);
             }
@@ -155,7 +158,7 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
             {
                 await ClearAsync();
             }
-            else if (_turn is null)
+            else if (await FlushAsync(cancellationToken) is null)
             {
                 // OpenAI refuses to commit an empty buffer.
                 await TrySendErrorAsync("invalid_request_error", "Cannot commit an empty audio buffer.", "input_audio_buffer_commit_empty");
@@ -173,35 +176,61 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
         var turnDetection = Volatile.Read(ref _settings).TurnDetection;
         if (turnDetection is null)
         {
-            _detector = null;
+            if (_detector is { } previous)
+            {
+                // Audio the detector still held belongs before this buffer.
+                await FlushDetectorAsync(previous, cancellationToken);
+                _detector = null;
+            }
+
             await (_turn ?? await StartAsync(cancellationToken)).WriteAsync(buffer.Samples, buffer.SampleRate, cancellationToken);
             return;
         }
 
-        _detector ??= new SpeechTurnDetector(turnDetection, buffer.SampleRate);
-        int rate = buffer.SampleRate;
-        await _detector.Push(buffer.Samples, position,
-            async start =>
-            {
-                var turn = _turn ?? await StartAsync(cancellationToken);
-                await SendEventAsync(new JsonObject
-                {
-                    ["type"] = "input_audio_buffer.speech_started",
-                    ["audio_start_ms"] = Milliseconds(Math.Max(0, start), rate),
-                    ["item_id"] = turn.Id,
-                }, cancellationToken);
-            },
-            async samples => await (_turn ?? await StartAsync(cancellationToken)).WriteAsync(samples, rate, cancellationToken),
-            async end =>
-            {
-                if (_turn is { } turn)
-                {
-                    await SendEventAsync(new JsonObject { ["type"] = "input_audio_buffer.speech_stopped", ["audio_end_ms"] = Milliseconds(end, rate), ["item_id"] = turn.Id },
-                        cancellationToken);
-                    await CommitAsync(cancellationToken);
-                }
-            });
+        _detector ??= CreateDetector(turnDetection, buffer.SampleRate);
+        var detector = _detector;
+        await detector.Push(buffer.Samples, position, TurnStarted(detector, cancellationToken), TurnAudio(detector, cancellationToken), TurnStopped(detector, cancellationToken),
+            cancellationToken);
     }
+
+    // The voice activity detector of the bound recognizer (WithVoiceActivityDetector) or of the container classifies the frames when there is one (#1780); else their level.
+    private SpeechTurnDetector CreateDetector(RealtimeTurnDetection turnDetection, int rate)
+    {
+        var vad = Bound?.Recognizer.GetService(typeof(IVoiceActivityDetector)) as IVoiceActivityDetector ?? Services?.GetService(typeof(IVoiceActivityDetector)) as IVoiceActivityDetector;
+        return new SpeechTurnDetector(turnDetection, rate, vad is null ? null : new VoiceActivityFrameClassifier(vad, rate, turnDetection.Threshold));
+    }
+
+    // Classifies what the detector holds back (the client committed, or the input ended) so it reaches the turn before the commit.
+    private Task FlushDetectorAsync(SpeechTurnDetector detector, CancellationToken cancellationToken)
+        => detector.Flush(TurnStarted(detector, cancellationToken), TurnAudio(detector, cancellationToken), TurnStopped(detector, cancellationToken), cancellationToken);
+
+    private Func<long, Task> TurnStarted(SpeechTurnDetector detector, CancellationToken cancellationToken) => async start =>
+    {
+        var turn = _turn ?? await StartAsync(cancellationToken);
+        await SendEventAsync(new JsonObject
+        {
+            ["type"] = "input_audio_buffer.speech_started",
+            ["audio_start_ms"] = Milliseconds(Math.Max(0, start), detector.SampleRate),
+            ["item_id"] = turn.Id,
+        }, cancellationToken);
+    };
+
+    private Func<ReadOnlyMemory<float>, Task> TurnAudio(SpeechTurnDetector detector, CancellationToken cancellationToken)
+        => async samples => await (_turn ?? await StartAsync(cancellationToken)).WriteAsync(samples, detector.SampleRate, cancellationToken);
+
+    private Func<long, Task> TurnStopped(SpeechTurnDetector detector, CancellationToken cancellationToken) => async end =>
+    {
+        if (_turn is { } turn)
+        {
+            await SendEventAsync(new JsonObject
+            {
+                ["type"] = "input_audio_buffer.speech_stopped",
+                ["audio_end_ms"] = Milliseconds(end, detector.SampleRate),
+                ["item_id"] = turn.Id,
+            }, cancellationToken);
+            await CommitAsync(cancellationToken);
+        }
+    };
 
     private async Task<Turn> StartAsync(CancellationToken cancellationToken)
     {
@@ -294,11 +323,22 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
         }, cancellationToken);
     }
 
+    // The open turn after the detector's held-back audio was classified, or null.
+    private async Task<Turn?> FlushAsync(CancellationToken cancellationToken)
+    {
+        if (_detector is { } detector)
+        {
+            await FlushDetectorAsync(detector, cancellationToken);
+        }
+
+        return _turn;
+    }
+
     private async Task CommitAsync(CancellationToken cancellationToken)
     {
         var turn = _turn!;
         _turn = null;
-        _detector?.Reset();
+        _detector?.EndTurn();
         turn.Audio.Writer.TryComplete();
         await SendEventAsync(new JsonObject { ["type"] = "input_audio_buffer.committed", ["previous_item_id"] = _previousItem, ["item_id"] = turn.Id }, cancellationToken);
         _previousItem = turn.Id;

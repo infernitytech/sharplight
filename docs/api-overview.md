@@ -1194,6 +1194,13 @@ another `intent` is 400, another session type an `error` event (spoken conversat
   (`audio_start_ms` / `audio_end_ms`, `item_id`). With `turn_detection: null` the client ends each turn with `input_audio_buffer.commit`
   (an empty buffer: `error` `input_audio_buffer_commit_empty`); `input_audio_buffer.clear` drops the open turn (`input_audio_buffer.cleared`).
   A commit also closes a server-detected turn early.
+- **Turns with a voice activity model** (#1780): when the bound recognizer has a detector attached (`recognizer.WithVoiceActivityDetector(detector)`)
+  or the container has an `IVoiceActivityDetector` (`services.AddVoiceActivityDetector(...)`, e.g. Silero), `server_vad` classifies the 10 ms
+  frames by the detector's speech probability instead of the level: a frame is speech when a detector frame overlapping it reaches `threshold`
+  (a probability, as OpenAI defines it; default 0.5), so loud background noise opens no turn. The detector analyzes 100 ms of audio at a time
+  behind 500 ms of the previous audio (its state restarts with every call), so turn events lag the input by up to 100 ms; a commit or the end of
+  the input classifies what is held back first. Without a detector the energy rule above applies. A recognizer attached to a detector counts
+  only when the session is bound to it before the first audio (`?model=`); later sessions resolve the container's detector.
 - **Text**: each turn (item, `item_…` id) is its own live transcription. `conversation.item.input_audio_transcription.delta` (`item_id`,
   `content_index` 0, `delta`) carries confirmed text as soon as it is confirmed, so text streams while the speaker talks (OpenAI's own models send
   deltas only after the commit); deltas concatenate to the transcript. At the turn's end the server sends `input_audio_buffer.committed`
