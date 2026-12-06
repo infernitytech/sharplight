@@ -69,6 +69,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   and adds (128 - z') · Σw per column; it needs `IntGemm.ExactProducts` (VNNI / Arm64 `sdot`): `pmaddubsw` pairs saturate on -128 · -128 and the
   SSSE3 `sdot` emulation negates -128, so those tiers keep the decomposed graph. Whole-tensor Reduce max / min: `MinMaxOp` (parallel; a max and a
   min of one tensor in one pass) — `ReduceOp` gives a reduction to one value a single thread.
+  Static int8 QDQ products (#1794, benchmarks/1794.md) run on the same op: `MatMul(Clip(Round(Div(x, s)), -128, 127), W₈)` (what Core
+  `QuantizedProducts` leaves) is planned by `PlanStaticInt8` (no zero point, offset 128, `FixedShift` 128: no correction term), so the codes
+  are computed while packing (exact, activation scale 1) instead of three f32 passes plus `MatMulOp`'s per-block requantization of the f32
+  codes (which was not exact). The store also takes the file's output QDQ: `Mul(Clip(Round(Div(v, q)), lo, hi), q)` after the column
+  scale (`RequantChain`; per Slice of a merged q / k / v product, `SliceRequants` when the scale covers the whole product, or `SliceScales`
+  with `requant`), then bias / residual / activation. Unlike the dynamic form it runs on **every** integer tile: without
+  `IntGemm.ExactProducts` the code -128 is packed as -127 (`PackDynamic`'s `lowCounts`) and `CorrectLowCodes` subtracts that code's weight
+  column from the sums afterwards (rows with one are scanned again; ViT-B/16 has ≤ 8 such rows of 1,576 per product). Bit-equal to the
+  graph without integer dots (`StaticInt8MatMulTests`). Fake-quant chains no product absorbs (`Clip(Round(Div(x, s)))[ · d]`, e.g. the
+  patch embedding's) run as one `FakeQuantOp` pass. `SHARPLIGHT_CPU_STATIC_INT8=0` / `SHARPLIGHT_CPU_FAKE_QUANT=0` off. Not covered: #1795's
+  Accelerate share (these products left `MatMulOp`), clip bounds other than [-128, 127], codes reaching the product through views (patch rows).
 
 - Accelerate GEMM on Apple silicon (#1764, benchmarks/1764.md): on macOS with `hw.optional.arm.FEAT_SME` (M4 and later) `MatMulOp`'s f32 GEMM
   path calls Accelerate's `cblas_sgemm` (`AppleBlas`, `MatMulOp.Accelerate.cs`; LibraryImport of the system framework, AOT-safe) instead of the

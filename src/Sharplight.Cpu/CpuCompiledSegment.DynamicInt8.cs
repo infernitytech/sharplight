@@ -13,6 +13,9 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// <summary><c>SHARPLIGHT_CPU_DYNAMIC_INT8=0</c> keeps dynamically quantized products on the decomposed f32 graph (A/B, #1714).</summary>
     private static readonly bool s_dynamicInt8 = FeatureToggles.ReadBool("SHARPLIGHT_CPU_DYNAMIC_INT8") is not false;
 
+    /// <summary><c>SHARPLIGHT_CPU_STATIC_INT8=0</c> keeps static int8 QDQ products on <see cref="MatMulOp"/> with separate quantization passes (A/B, #1794).</summary>
+    private static readonly bool s_staticInt8 = FeatureToggles.ReadBool("SHARPLIGHT_CPU_STATIC_INT8") is not false;
+
     /// <summary>The matmuls lowered as <see cref="DynamicInt8MatMulOp"/> (<see cref="PlanDynamicInt8Products"/>).</summary>
     private readonly Dictionary<Node, DynamicInt8Plan> _dynamicInt8 = [];
 
@@ -24,19 +27,28 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// <remarks>
     /// The Core pass <c>QuantizedProducts</c> (#1716) writes the products as <c>MatMul(Clip(Add(Round(Div(x, s)), z - 128), -128, 127), W₈)
     /// + (128 - z') · Σₖ W</c>; those plans have <paramref name="ZeroPointOffset"/> 128 (ZeroPoint is z - 128) and the correction <c>Add</c>
-    /// as <paramref name="Correction"/>, which the op absorbs (it adds the same correction itself).
+    /// as <paramref name="Correction"/>, which the op absorbs (it adds the same correction itself). Static int8 QDQ products (#1794,
+    /// <c>MatMul(Clip(Round(Div(x, s)), -128, 127), W₈)</c>) have no <paramref name="ZeroPoint"/>, ZeroPointOffset 128 and
+    /// <paramref name="FixedShift"/> 128 (no correction term).
     /// </remarks>
-    private sealed record DynamicInt8Plan(Value X, Value Scale, Value ZeroPoint, Value? Shift, sbyte[] Codes, long N, long K,
-        float ZeroPointOffset = 0, Node? Correction = null);
+    private sealed record DynamicInt8Plan(Value X, Value Scale, Value? ZeroPoint, Value? Shift, sbyte[] Codes, long N, long K,
+        float ZeroPointOffset = 0, Node? Correction = null, float FixedShift = 0);
 
     /// <summary>
     /// Finds the matmuls <c>MatMul(Clip(Add(Round(Div(x, s)), z), 0, 255) [- z'], W)</c> with one-element s, z (integer-valued), z' and a
     /// static f32 weight W [N, K] of integers in [-128, 127] (what the importer makes of DynamicQuantizeLinear → MatMulInteger), on tiers
     /// with exact integer tiles (<see cref="IntGemm.ExactProducts"/>), and absorbs the quantization nodes whose every reader is such a product.
+    /// Static int8 QDQ products (<see cref="PlanStaticInt8"/>, #1794) are planned on every integer tile.
     /// </summary>
     private void PlanDynamicInt8Products()
     {
-        if (!s_dynamicInt8 || DiagnosticSwitches.NoFusion || !_features.Contains(DeviceFeatures.IntDot) || !IntGemm.Enabled || !IntGemm.ExactProducts)
+        if (DiagnosticSwitches.NoFusion || !_features.Contains(DeviceFeatures.IntDot) || !IntGemm.Enabled)
+        {
+            return;
+        }
+
+        bool dynamic = s_dynamicInt8 && IntGemm.ExactProducts;
+        if (!dynamic && !s_staticInt8)
         {
             return;
         }
@@ -54,11 +66,20 @@ internal sealed unsafe partial class CpuCompiledSegment
             var w = n.Inputs[1];
             if (w.Type == DataType.Q8_0)
             {
-                PlanRewrittenDynamicInt8(n, inSegment, weights, chains);
+                if (dynamic)
+                {
+                    PlanRewrittenDynamicInt8(n, inSegment, weights, chains);
+                }
+
+                if (s_staticInt8 && !_dynamicInt8.ContainsKey(n))
+                {
+                    PlanStaticInt8(n, inSegment, weights, chains);
+                }
+
                 continue;
             }
 
-            if (!IsStatic(w) || w.Type != DataType.F32 || w.Rank != 2 || !GraphFacts.IsFullyStatic(w.Shape) || w.Shape[1].Fixed % IntDot.BlockSize != 0
+            if (!dynamic || !IsStatic(w) || w.Type != DataType.F32 || w.Rank != 2 || !GraphFacts.IsFullyStatic(w.Shape) || w.Shape[1].Fixed % IntDot.BlockSize != 0
                 || n.Inputs[0].Rank < 2 || !n.Inputs[0].Shape[-1].Equals(w.Shape[1]))
             {
                 continue;
@@ -200,6 +221,59 @@ internal sealed unsafe partial class CpuCompiledSegment
         chains.Add((null, quantization.Chain));
     }
 
+    /// <summary>
+    /// Plans a static int8 QDQ product (#1794): <c>MatMul(c, W₈)</c> with c = <c>Clip(Round(Div(x, s)), -128, 127)</c> (what Core
+    /// <c>QuantizedProducts</c> leaves of an activation QuantizeLinear in front of a product, #1692) and W₈ a static Q8_0 weight [N, K]
+    /// with unit block scales. The op computes the codes while packing (activation scale 1), so the f32 codes are never written.
+    /// </summary>
+    private void PlanStaticInt8(Node n, HashSet<Node> inSegment, Dictionary<Value, sbyte[]?> weights, List<(Node? Sub, Node[] Chain)> chains)
+    {
+        var w = n.Inputs[1];
+        if (!IsStatic(w) || w.Rank != 2 || !GraphFacts.IsFullyStatic(w.Shape) || w.Shape[1].Fixed % IntDot.BlockSize != 0
+            || n.Inputs[0].Rank < 2 || !n.Inputs[0].Shape[-1].Equals(w.Shape[1]) || StaticCodes(n.Inputs[0], inSegment) is not { } quantization)
+        {
+            return;
+        }
+
+        if (!weights.TryGetValue(w, out var codes))
+        {
+            weights[w] = codes = UnitScaleQ8Codes(w);
+        }
+
+        if (codes is null)
+        {
+            return;
+        }
+
+        _dynamicInt8[n] = new DynamicInt8Plan(quantization.X, quantization.Scale, null, null, codes, w.Shape[0].Fixed, w.Shape[1].Fixed, 128f, FixedShift: 128f);
+        chains.Add((null, quantization.Chain));
+    }
+
+    /// <summary>
+    /// For codes = <c>Clip(Round(Div(x, s)), -128, 127)</c> in this segment, with a one-element s and each inner node read only by the next:
+    /// x, s and the nodes Div, Round, Clip; else null.
+    /// </summary>
+    private (Value X, Value Scale, Node[] Chain)? StaticCodes(Value codes, HashSet<Node> inSegment)
+    {
+        if (codes.Type != DataType.F32 || codes.Producer is not { Op.Name: "Clip" } clip || !inSegment.Contains(clip) || clip.Inputs.Length != 1
+            || clip.Attributes.Get("min", float.NaN) != -128f || clip.Attributes.Get("max", float.NaN) != 127f
+            || clip.Inputs[0].Producer is not { Op.Name: "Round" } round || round.Inputs[0].Producer is not { Op.Name: "Div" } div || div.Inputs.Length != 2)
+        {
+            return null;
+        }
+
+        var x = div.Inputs[0];
+        var scale = div.Inputs[1];
+        Node[] chain = [div, round, clip];
+        if (!IsOneElement(scale) || x.Type != DataType.F32 || !x.Shape.Equals(codes.Shape) || !round.Output.Shape.Equals(codes.Shape)
+            || !div.Output.Shape.Equals(codes.Shape) || chain.Any(c => !inSegment.Contains(c)) || SoleReader(div.Output) != round || SoleReader(round.Output) != clip)
+        {
+            return null;
+        }
+
+        return (x, scale, chain);
+    }
+
     /// <summary>The f32 values of a constant, or null.</summary>
     private static float[]? ConstantFloats(Value v)
         => v.Kind == ValueKind.Constant && v.Type == DataType.F32 && v.ConstantData is { } data ? MemoryMarshal.Cast<byte, float>(data).ToArray() : null;
@@ -320,7 +394,7 @@ internal sealed unsafe partial class CpuCompiledSegment
     {
         var x = RowContig(RefF32(plan.X));
         var scale = Ref(plan.Scale);
-        var zeroPoint = Ref(plan.ZeroPoint);
+        var zeroPoint = plan.ZeroPoint is null ? null : Ref(plan.ZeroPoint);
         var shift = plan.Shift is null ? null : Ref(plan.Shift);
         var y = NewDense(n.Output);
         _refs[n.Output] = y;
@@ -335,15 +409,58 @@ internal sealed unsafe partial class CpuCompiledSegment
         var scales = new List<DynamicInt8MatMulOp.ColumnSource>();
         var biases = new List<DynamicInt8MatMulOp.ColumnSource>();
         var postScales = new List<DynamicInt8MatMulOp.ColumnSource>();
+        var requants = new List<DynamicInt8MatMulOp.ColumnSource>();
+        float requantLo = -128f;
+        float requantHi = 127f;
         OutputEpilogue? epilogue;
         if (SoleConsumer(product) is { Op.Name: "Mul" } mul && ColumnVector(mul, product, plan.N) is { } columnScale)
         {
-            // Scale, then optionally the bias and a second scale (DINOv2's layer scale), then the usual epilogue (residual, activation).
+            // Scale, then optionally a requantization (the output QDQ of a static file), the bias and a second scale (DINOv2's layer
+            // scale), then the usual epilogue (residual, activation).
             scales.Add(columnScale);
             _absorbed.Add(mul);
             _refs[mul.Output] = y;
-            var current = mul.Output;
-            if (SoleConsumer(current) is { Op.Name: "Add" } add && ColumnVector(add, current, plan.N) is { } bias)
+            Value? current = mul.Output;
+            if (s_staticInt8 && RequantChain(current, plan.N, 0) is { } requant)
+            {
+                requants.Add(requant.Scale);
+                (requantLo, requantHi) = (requant.Lo, requant.Hi);
+                foreach (var node in requant.Nodes)
+                {
+                    _absorbed.Add(node);
+                    _refs[node.Output] = y;
+                }
+
+                current = requant.Nodes[^1].Output;
+            }
+            else if (s_staticInt8 && SliceRequants(current, plan.N) is { } sliced)
+            {
+                // A merged q / k / v product scaled as a whole, whose column Slices each requantize and add their bias (static QDQ files).
+                foreach (var (slice, rq, sliceAdd, sliceBias) in sliced)
+                {
+                    LowerSlice(slice);
+                    _absorbed.Add(slice);
+                    var view = _refs[slice.Output];
+                    requants.Add(rq.Scale);
+                    (requantLo, requantHi) = (rq.Lo, rq.Hi);
+                    foreach (var node in rq.Nodes)
+                    {
+                        _absorbed.Add(node);
+                        _refs[node.Output] = view;
+                    }
+
+                    if (sliceAdd is not null)
+                    {
+                        biases.Add(sliceBias!.Value);
+                        _absorbed.Add(sliceAdd);
+                        _refs[sliceAdd.Output] = view;
+                    }
+                }
+
+                current = null;
+            }
+
+            if (current is not null && SoleConsumer(current) is { Op.Name: "Add" } add && ColumnVector(add, current, plan.N) is { } bias)
             {
                 biases.Add(bias);
                 _absorbed.Add(add);
@@ -358,9 +475,10 @@ internal sealed unsafe partial class CpuCompiledSegment
                 }
             }
 
-            epilogue = AbsorbEpilogue(current, y, columnBias: biases.Count == 0);
+            epilogue = current is null ? null : AbsorbEpilogue(current, y, columnBias: biases.Count == 0);
         }
-        else if (SliceScales(product, plan.N) is { } slices)
+        else if ((s_staticInt8 && SliceScales(product, plan.N, requant: true) is { } requantSlices && UniformRequant(requantSlices.Scaled) ? requantSlices : SliceScales(product, plan.N))
+            is { } slices)
         {
             epilogue = null;
             foreach (var slice in slices.Slices)
@@ -369,12 +487,23 @@ internal sealed unsafe partial class CpuCompiledSegment
                 _absorbed.Add(slice);
             }
 
-            foreach (var (slice, sliceMul, scaleSource, add, biasSource) in slices.Scaled)
+            foreach (var (slice, sliceMul, scaleSource, add, biasSource, requant) in slices.Scaled)
             {
                 var view = _refs[slice.Output];
                 scales.Add(scaleSource);
                 _absorbed.Add(sliceMul);
                 _refs[sliceMul.Output] = view;
+                if (requant is { } rq)
+                {
+                    requants.Add(rq.Scale);
+                    (requantLo, requantHi) = (rq.Lo, rq.Hi);
+                    foreach (var node in rq.Nodes)
+                    {
+                        _absorbed.Add(node);
+                        _refs[node.Output] = view;
+                    }
+                }
+
                 if (add is not null)
                 {
                     biases.Add(biasSource!.Value);
@@ -389,9 +518,10 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         var op = new DynamicInt8MatMulOp(x, scale, zeroPoint, shift, plan.Codes, plan.N, plan.K, y, [.. scales], [.. biases], [.. postScales], epilogue,
-            plan.ZeroPointOffset);
+            plan.ZeroPointOffset, plan.FixedShift, [.. requants], requantLo, requantHi);
         var touched = new List<TRef?> { x, scale, zeroPoint, shift, y, epilogue?.ColumnBias, epilogue?.Residual };
         touched.AddRange(scales.Select(s => s.Values));
+        touched.AddRange(requants.Select(s => s.Values));
         touched.AddRange(biases.Select(b => b.Values));
         touched.AddRange(postScales.Select(s => s.Values));
         AddStep(op, Touched([.. touched]));
@@ -466,17 +596,113 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// optionally followed by a bias <c>Add</c> as its sole reader: every Slice (parents first) and per scaled Slice its nodes and sources;
     /// else null.
     /// </summary>
-    private (List<Node> Slices, List<SliceScale> Scaled)? SliceScales(Value v, long columns)
+    /// <remarks>With <paramref name="requant"/>, a requantization (<see cref="RequantChain"/>) between a Slice's scale and bias is part of it.</remarks>
+    private (List<Node> Slices, List<SliceScale> Scaled)? SliceScales(Value v, long columns, bool requant = false)
     {
         var slices = new List<Node>();
         var scaled = new List<SliceScale>();
-        return CollectSliceScales(v, 0, new bool[columns], slices, scaled, 3) ? (slices, scaled) : null;
+        return CollectSliceScales(v, 0, new bool[columns], slices, scaled, 3, requant) ? (slices, scaled) : null;
     }
 
-    /// <summary>A scaled column Slice of <see cref="SliceScales"/>: its scale Mul and optional bias Add with their sources.</summary>
-    private readonly record struct SliceScale(Node Slice, Node Mul, DynamicInt8MatMulOp.ColumnSource Scale, Node? Add, DynamicInt8MatMulOp.ColumnSource? Bias);
+    /// <summary>A scaled column Slice of <see cref="SliceScales"/>: its scale Mul, optional requantization and optional bias Add with their sources.</summary>
+    private readonly record struct SliceScale(Node Slice, Node Mul, DynamicInt8MatMulOp.ColumnSource Scale, Node? Add, DynamicInt8MatMulOp.ColumnSource? Bias,
+        Requant? Requant = null);
 
-    private bool CollectSliceScales(Value v, long offset, bool[] covered, List<Node> slices, List<SliceScale> scaled, int depth)
+    /// <summary>
+    /// A requantization <c>Mul(Clip(Round(Div(v, q)), lo, hi), q)</c> of a product's scaled columns (the output QuantizeLinear →
+    /// DequantizeLinear of a static QDQ file): its nodes (Div, Round, Clip, Mul), the column source of q and the clip bounds.
+    /// </summary>
+    private readonly record struct Requant(Node[] Nodes, DynamicInt8MatMulOp.ColumnSource Scale, float Lo, float Hi);
+
+    /// <summary>
+    /// The requantization (<see cref="Requant"/>) reading <paramref name="v"/> [.., <paramref name="columns"/>] (columns from
+    /// <paramref name="start"/> of the product), each node the sole reader of the previous one, q one value or a vector over the columns
+    /// used by both the Div and the Mul; else null.
+    /// </summary>
+    private Requant? RequantChain(Value v, long columns, long start)
+    {
+        if (SoleConsumer(v) is not { Op.Name: "Div", Inputs.Length: 2 } div || div.Inputs[0] != v || _absorbed.Contains(div)
+            || SoleConsumer(div.Output) is not { Op.Name: "Round", Inputs.Length: 1 } round || !round.Output.Shape.Equals(v.Shape)
+            || SoleConsumer(round.Output) is not { Op.Name: "Clip", Inputs.Length: 1 } clip || !clip.Output.Shape.Equals(v.Shape)
+            || SoleConsumer(clip.Output) is not { Op.Name: "Mul", Inputs.Length: 2 } mul || !mul.Output.Shape.Equals(v.Shape))
+        {
+            return null;
+        }
+
+        var q = div.Inputs[1];
+        var other = mul.Inputs[0] == clip.Output ? mul.Inputs[1] : mul.Inputs[0];
+        float lo = clip.Attributes.Get("min", float.NegativeInfinity);
+        float hi = clip.Attributes.Get("max", float.PositiveInfinity);
+        if (other != q || !float.IsFinite(lo) || !float.IsFinite(hi) || lo > hi || ColumnVector(div, v, columns, start) is not { } scale)
+        {
+            return null;
+        }
+
+        return new Requant([div, round, clip, mul], scale, lo, hi);
+    }
+
+    /// <summary>
+    /// When every reader of <paramref name="v"/> [.., <paramref name="columns"/>] (a product scaled as a whole) is a <c>Slice</c> of disjoint
+    /// column ranges whose sole reader is a requantization (<see cref="RequantChain"/>, all with the same clip bounds), optionally followed by
+    /// a bias <c>Add</c>: per Slice its nodes and sources; else null.
+    /// </summary>
+    private List<(Node Slice, Requant Requant, Node? Add, DynamicInt8MatMulOp.ColumnSource? Bias)>? SliceRequants(Value v, long columns)
+    {
+        if (_segment.Outputs.Contains(v) || !_consumers.TryGetValue(v, out var readers) || readers.Count == 0)
+        {
+            return null;
+        }
+
+        var covered = new bool[columns];
+        var result = new List<(Node, Requant, Node?, DynamicInt8MatMulOp.ColumnSource?)>();
+        foreach (var slice in readers)
+        {
+            if (slice.Op.Name != "Slice" || slice.Inputs.Length != 1 || _absorbed.Contains(slice))
+            {
+                return null;
+            }
+
+            int axis = slice.Attributes.Get<int>("axis");
+            long start = slice.Attributes.Get<long>("start");
+            long length = slice.Attributes.Get<long>("length");
+            if ((axis < 0 ? axis + v.Rank : axis) != v.Rank - 1 || start < 0 || length <= 0 || start + length > columns
+                || RequantChain(slice.Output, length, start) is not { } rq || (result.Count > 0 && (rq.Lo != result[0].Item2.Lo || rq.Hi != result[0].Item2.Hi)))
+            {
+                return null;
+            }
+
+            for (long j = start; j < start + length; j++)
+            {
+                if (covered[j])
+                {
+                    return null;
+                }
+
+                covered[j] = true;
+            }
+
+            var requantized = rq.Nodes[^1].Output;
+            Node? add = null;
+            DynamicInt8MatMulOp.ColumnSource? bias = null;
+            if (SoleConsumer(requantized) is { Op.Name: "Add" } a && a.Inputs.Length == 2 && a.Output.Shape.Equals(requantized.Shape)
+                && ColumnVector(a, requantized, length, start) is { } b)
+            {
+                add = a;
+                bias = b;
+            }
+
+            result.Add((slice, rq, add, bias));
+        }
+
+        return result;
+    }
+
+    /// <summary>Whether every Slice has a requantization with the same clip bounds (the op has one pair), or none has one.</summary>
+    private static bool UniformRequant(List<SliceScale> scaled)
+        => scaled.All(s => s.Requant is null)
+            || scaled.All(s => s.Requant is { } r && r.Lo == scaled[0].Requant!.Value.Lo && r.Hi == scaled[0].Requant!.Value.Hi);
+
+    private bool CollectSliceScales(Value v, long offset, bool[] covered, List<Node> slices, List<SliceScale> scaled, int depth, bool requant)
     {
         if (_segment.Outputs.Contains(v) || !_consumers.TryGetValue(v, out var readers) || readers.Count == 0)
         {
@@ -501,7 +727,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             slices.Add(slice);
             if (SoleConsumer(slice.Output) is not { Op.Name: "Mul" } mul || ColumnVector(mul, slice.Output, length, start) is not { } scale)
             {
-                if (depth > 0 && CollectSliceScales(slice.Output, start, covered, slices, scaled, depth - 1))
+                if (depth > 0 && CollectSliceScales(slice.Output, start, covered, slices, scaled, depth - 1, requant))
                 {
                     continue;
                 }
@@ -519,16 +745,23 @@ internal sealed unsafe partial class CpuCompiledSegment
                 covered[j] = true;
             }
 
+            var scaledOutput = mul.Output;
+            Requant? rq = requant ? RequantChain(scaledOutput, length, start) : null;
+            if (rq is { } r)
+            {
+                scaledOutput = r.Nodes[^1].Output;
+            }
+
             Node? add = null;
             DynamicInt8MatMulOp.ColumnSource? bias = null;
-            if (SoleConsumer(mul.Output) is { Op.Name: "Add" } a && a.Inputs.Length == 2 && a.Output.Shape.Equals(mul.Output.Shape)
-                && ColumnVector(a, mul.Output, length, start) is { } b)
+            if (SoleConsumer(scaledOutput) is { Op.Name: "Add" } a && a.Inputs.Length == 2 && a.Output.Shape.Equals(scaledOutput.Shape)
+                && ColumnVector(a, scaledOutput, length, start) is { } b)
             {
                 add = a;
                 bias = b;
             }
 
-            scaled.Add(new SliceScale(slice, mul, scale, add, bias));
+            scaled.Add(new SliceScale(slice, mul, scale, add, bias, rq));
         }
 
         return true;
