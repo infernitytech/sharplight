@@ -11,9 +11,9 @@ namespace Sharplight.Vision.Tests;
 /// (<see cref="AspectResize"/>), graphs rebuilt per input size, Swin's zero padding of sizes that are not multiples of 32. References from
 /// <c>tools/vision-reference.py MODEL IMAGE --suffix -aspect</c> on a non-square image (<c>sharplight-reference-aspect.json</c> /
 /// <c>sharplight-sample-aspect.png</c> next to the checkpoint; <c>-aspect32</c>: a 640 x 421 crop that resizes to 800 x 1216, no padding); skipped without them or the
-/// checkpoint. transformers 5.x runs <c>OneFormerImageProcessor</c> on its torchvision backend while the importer emulates Pillow (the class name has no
-/// "Fast"; follow-up #1883): resized images differ by 1 LSB on ~0.2 % of the pixels, which OneFormer's masked attention amplifies past 1e-2 (transformers itself
-/// moves 2.6e-2 under 1e-4 input noise). So the graph checks process with torchvision semantics (strict bounds), the client checks use the model's processor.
+/// checkpoint. OneFormer's masked attention amplifies input differences (transformers itself moves its semantic scores by 2.6e-2 under 1e-4 relative input
+/// noise), so the client's resize has to be transformers' torchvision one (#1883): with a Pillow-style resize (1 LSB on ~0.2 % of the pixels) the crop's
+/// scores moved by 1.6e-2 and 1.1 % of its label map flipped.
 /// </summary>
 public class OneFormerAspectTests
 {
@@ -45,14 +45,11 @@ public class OneFormerAspectTests
     /// <param name="queryBound">The bound of the raw per-query outputs (relative rms). On the 800 x 1216 crop the panoptic task token is ill-conditioned:
     /// transformers itself moves its class / mask logits by 2.6e-3 / 2.9e-3 under 1e-5 relative input noise (2.4e-2 under 1e-4), while the semantic and
     /// instance tokens on the same pixels stay below 1e-3.</param>
-    /// <param name="clientChecks">Whether the client's outputs (label map, instances, panoptic segments) are checked, or only the graphs. The crop's semantic
-    /// scores match to 5e-6 with torchvision's resize but move by 1.6e-2 with the importer's Pillow-style resize (#1883; label map 98.9 %), so only its graphs
-    /// are checked until #1883 lands.</param>
     [Theory]
-    [InlineData("oneformer-coco-swin-large", "-aspect", 1e-3, true)]
-    [InlineData("oneformer-coco-swin-large", "-aspect32", 1e-2, false)]
-    [InlineData("oneformer-cityscapes-swin-large", "-aspect", 1e-3, true)]
-    public async Task OneFormerMatchesTransformersOnNonSquareImages(string name, string suffix, double queryBound, bool clientChecks)
+    [InlineData("oneformer-coco-swin-large", "-aspect", 1e-3)]
+    [InlineData("oneformer-coco-swin-large", "-aspect32", 1e-2)]
+    [InlineData("oneformer-cityscapes-swin-large", "-aspect", 1e-3)]
+    public async Task OneFormerMatchesTransformersOnNonSquareImages(string name, string suffix, double queryBound)
     {
         string referencePath = Path.Combine(Model(name), $"sharplight-reference{suffix}.json");
         Assert.SkipUnless(File.Exists(referencePath) && Sharplight.Tests.ModelFiles.HasWeights(Model(name)), $"{name} with its non-square reference not available");
@@ -76,11 +73,10 @@ public class OneFormerAspectTests
             Assert.Equal([(height + 3) / 4, (width + 3) / 4], scoresShape[1..]);
 
             var config = ImageProcessorConfig.FromJson(model.Description.Component(ModelComponentRoles.FeatureExtractor).Config[ImageProcessor.ComponentKey]);
-            var torchvision = config with { ResizeReference = ImageResizeReference.Torchvision };
             using (var semantic = model.CompileComponent(ModelComponentRoles.VisionEncoder, WellKnown.SemanticSegmentGraph, null, AspectResize.Dimensions(height, width),
                 TestContext.Current.CancellationToken))
             {
-                var planes = AspectResize.Processor(torchvision, height, width).Process(image).Planes;
+                var planes = AspectResize.Processor(config, height, width).Process(image).Planes;
                 var pixelSample = Floats(reference.GetProperty("pixel_sample"));
                 float pixelError = pixelSample.Select((v, i) => Math.Abs(v - planes.Span[i])).Max();
                 semantic.SetInput<float>(semantic.Graph.Inputs.First(v => v.Input!.Name == "pixels"), planes.Span);
@@ -97,7 +93,7 @@ public class OneFormerAspectTests
             var tasks = encoder.Config["taskInputs"];
             foreach (string task in new[] { "instance", "panoptic" })
             {
-                CheckQueries(model, torchvision, image, height, width, reference.GetProperty("tasks").GetProperty(task), Ints(tasks.GetProperty(task)), $"{name}{suffix} {backend} {task}", queryBound);
+                CheckQueries(model, config, image, height, width, reference.GetProperty("tasks").GetProperty(task), Ints(tasks.GetProperty(task)), $"{name}{suffix} {backend} {task}", queryBound);
             }
 
             var expectedLabels = Ints(reference.GetProperty("label_map"));
@@ -108,12 +104,7 @@ public class OneFormerAspectTests
                 double agreement = Agreement(expectedLabels, result.Labels.ToArray());
                 double square = SquareAgreement(model, config, image, expectedLabels);
                 TestContext.Current.SendDiagnosticMessage($"{name}{suffix} {backend}: label map agreement {agreement:p3} (fixed square input: {square:p3})");
-                Assert.True(!clientChecks || agreement > 0.995, $"{backend}: label map agreement {agreement}");
-            }
-
-            if (!clientChecks)
-            {
-                continue;
+                Assert.True(agreement > 0.995, $"{backend}: label map agreement {agreement}");
             }
 
             var instances = await segmenter.DetectAsync(image, null, TestContext.Current.CancellationToken);
@@ -123,10 +114,9 @@ public class OneFormerAspectTests
             for (int i = 0; i < expectedInstances.Length; i++)
             {
                 Assert.Equal(expectedInstances[i].GetProperty("label_id").GetInt32(), instances.Objects[i].ClassIndex);
-                Assert.True(Math.Abs(expectedInstances[i].GetProperty("score").GetSingle() - instances.Objects[i].Score) < 5e-3, $"{backend}: instance {i} score");
+                Assert.True(Math.Abs(expectedInstances[i].GetProperty("score").GetSingle() - instances.Objects[i].Score) < 2e-3, $"{backend}: instance {i} score");
                 int area = expectedInstances[i].GetProperty("area").GetInt32();
-                // 3 %: low-score masks move with the client's Pillow-style resize (COCO's 0.596 microwave by 2 %).
-                Assert.True(Math.Abs(area - instances.Objects[i].Mask!.Area) <= Math.Max(16, area * 3 / 100), $"{backend}: instance {i} area {instances.Objects[i].Mask!.Area} vs {area}");
+                Assert.True(Math.Abs(area - instances.Objects[i].Mask!.Area) <= Math.Max(16, area / 100), $"{backend}: instance {i} area {instances.Objects[i].Mask!.Area} vs {area}");
             }
 
             var expectedPanoptic = reference.GetProperty("panoptic");
