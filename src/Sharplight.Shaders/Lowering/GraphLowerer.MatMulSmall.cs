@@ -207,7 +207,9 @@ internal sealed partial class GraphLowerer
             return (p.X, p, null);
         }
 
-        var half = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, MatvecMaxRows + 1, rowsMax,
+        // The GEMM's rows start above the matvecs and above the two-tile matvec_mma (#907), which reads the f32 rows: a producer skipping
+        // its f32 rows (MM_EPI_F16 2, a norm's copy) must see this reader take the copy only from there (#1893, as the split-f16 form, #1384).
+        var half = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, WideFewRowMmaRows(p) + 1, rowsMax,
             ActivationCode.F16);
         var halfPlan = new MatMulPlan
         {
@@ -282,7 +284,10 @@ internal sealed partial class GraphLowerer
         }
 
         var condition = _launchCondition;
-        bool Unsplit(long rows) => rows > MatvecMaxRows && p.SplitRows(rows) == 1;
+        // Rows 9-16 of a K % 64 == 0 matmul run the two-tile matvec_mma (#907) and the group's own launch, not this store: the f16 copy is
+        // written from the rows above (#1893).
+        long firstRow = WideFewRowMmaRows(p) + 1;
+        bool Unsplit(long rows) => rows >= firstRow && p.SplitRows(rows) == 1;
         Func<Bindings, bool> rows = b => Unsplit(p.RowCount(b));
         var kv = _smallMatrixKvCopies.GetValueOrDefault(p.Node);
         var storedHalf = !_opt.Has(Runtime.DeviceFeatures.SubgroupOps) || kv is not null ? null : EpilogueHalfCopy(epilogue.OutputValue, epilogue.Output, Unsplit);
