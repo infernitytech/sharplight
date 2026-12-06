@@ -9,6 +9,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
 
+- Transposing copies (#1950): `EmitCopy` sends a same-type dense copy of a view whose unit-stride axis is not the destination's innermost axis
+  (after dropping size-1 axes and merging axes both sides walk together) to `TryEmitTiledTranspose` — 32 x 32 tiles through shared memory,
+  launch `<name>-tiled`, from 64K elements, 2- / 4-byte elements, static shapes. The generic copy reads such views one sector per element
+  (ESMFold's [P, P, 128] permutes: 4.7 vs ~1.05 ms per launch at P = 1024). Copies whose innermost axis stays contiguous keep the generic
+  (batchable) copy. `SHARPLIGHT_TILED_TRANSPOSE=0` for A/B; `TiledTransposeTests`.
+
 - Unit order and arena (#1273): `GraphLowerer.Schedule` sorts units by dependency level so independent launches share a batch, which
   hoists every independent branch's first steps together. `PrefersGraphOrder` estimates the activation peak of both orders
   (`EstimatePeakActivations`) and keeps graph order (levels still set) when the level order's is above 2x and 256 MiB more
@@ -20,6 +26,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   groups, `MultiGemmGroup`: their members' own launches skip the steps the merged launch serves) must keep those units together in the
   final order — `GatherMultiGemmMembers` moves a group's later members behind its first (#1935: in graph order MusicGen stereo-medium's
   first cross-attention k / v group spanned layers 0 and 1, and layer 0 read them before the merged launch wrote them).
+
+- Lowering cost (#1952, benchmarks/1952.md): a `GraphLowerer` question about "every node reading this value" must not scan `_seg.Nodes`
+  per value — on graphs of thousands of nodes (ESMFold's 48-block trunk: 8,016) that made lowering quadratic (seconds per compile). Use
+  `ReadersOfRoot(root)` (`GraphLowerer.ReaderIndex.cs`: node inputs by root in segment order, rebuilt when `_root` changes — bump
+  `_rootVersion` where `_root` is written) and keep per-unit lookups indexed (`LastUseMap.EndingAt`). Some older scans over `_seg.Nodes`
+  remain where they are not hot (attention / conv / bf16-plane planners). `FoldingTrunkLoweringBench` (Embeddings.Tests, explicit) times
+  the trunk's lowering on a compile-only CUDA profile without a GPU.
 
 - Reachable row counts (#1742, benchmarks/1742.md): a matmul's batches only have the row counts `GraphLowerer.ReachableRows.cs` lists
   (`RowCountsIn` / `RowsReach` / `EnumerableRowCounts`): a fixed extent one, a lone symbol (1 up to its bound) the multiples of

@@ -343,7 +343,10 @@ internal sealed partial class GraphLowerer
                     return true;
                 }
                 : null,
-            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null, store: store, integer: integer, ySplit: ySplit);
+            nativeMinRows: UseNativeMmq(p.W.Type, p.K) ? NativeMmqMinRowsFor(p.W.Type) : null, store: store, integer: integer, ySplit: ySplit,
+            halfOnlyKernel: store is { HalfCopies.Length: > 0 }
+                ? tileRows => MmqEpilogueKernel(store, MmqMacros(p.W.Type, p.N, p.K, tileRows, 1, integer, store.Outputs.All(o => o.ByteOffset % 8 == 0)), halfOnly: true)
+                : null);
         if (storeServed is not null)
         {
             var native = served;
@@ -385,12 +388,13 @@ internal sealed partial class GraphLowerer
     /// variants, which share the launch's arguments); the unsplit launch then writes the group's output (or the column members' outputs) with
     /// the epilogue's arguments, the split-K reduction too unless <c>SHARPLIGHT_MMQ_REDUCE_EPILOGUE=0</c> (#1746; not with
     /// <paramref name="fusedKernel"/>), and the returned condition holds for the batches they serve (null without <paramref name="store"/> or
-    /// when the GEMM serves no batch).
+    /// when the GEMM serves no batch). <paramref name="halfOnlyKernel"/>: with f16 K / V copies of <paramref name="store"/>'s column members
+    /// (<see cref="SlicedMemberKvHalfCopy"/>, #1940), the unsplit store for a tile height that skips their f32 rows (<see cref="MmqEpilogueCode.HalfOnly"/>).
     /// </summary>
     private Func<Bindings, bool>? EmitQuantizedGemm(MatMulPlan p, string name, ActivationCode code, int blockK, Func<int, int, CompiledKernel> kernel,
         bool tokenTilesFirst = false, Func<TensorRef, long, long, KernelVariant[]?>? native = null, Func<int, int, CompiledKernel>? fusedKernel = null,
         long? nativeMinRows = null, Func<TensorRef, long, long, bool>? nativeEmit = null, MmqEpilogueCode? store = null, bool integer = false,
-        MmqSplitStore? ySplit = null)
+        MmqSplitStore? ySplit = null, Func<int, CompiledKernel>? halfOnlyKernel = null)
     {
         if (store is not null && native is not null)
         {
@@ -447,6 +451,14 @@ internal sealed partial class GraphLowerer
             int columns = Columns(tileRows);
             bool Unsplit(Bindings b) => InRange(b) && TileRows(p.RowCount(b)) == tileRows && Split(b) == 1;
             Grid UnsplitGrid(Bindings b) => TileGrid(p.RowCount(b), tileRows, columns);
+            if (ySplit is null && store is { HalfCopies.Length: > 0 })
+            {
+                // The f16 K / V copies of column members (#1940): f32 rows too, or without them once every reader took the copies.
+                direct.Add(new KernelVariant(b => Unsplit(b) && !store.HalfOnly, kernel(tileRows, 1), UnsplitGrid));
+                direct.Add(new KernelVariant(b => Unsplit(b) && store.HalfOnly, halfOnlyKernel!(tileRows), UnsplitGrid));
+                continue;
+            }
+
             if (ySplit is null)
             {
                 direct.Add(new KernelVariant(Unsplit, kernel(tileRows, 1), UnsplitGrid));
@@ -459,7 +471,7 @@ internal sealed partial class GraphLowerer
             direct.Add(new KernelVariant(b => Unsplit(b) && ySplit.Stores(p.RowCount(b)) && p.RowCount(b) >= ySplit.SkipFrom(), ySplit.Kernel(tileRows, 2), UnsplitGrid));
         }
 
-        TensorRef[] directY = store?.Outputs ?? [p.Y];
+        TensorRef[] directY = store?.Writes ?? [p.Y];
         Func<Bindings, bool>? storeServed = null;
         if (direct.Count > 0)
         {
@@ -524,15 +536,17 @@ internal sealed partial class GraphLowerer
 
         // #1746: the reduction applies the store epilogue (DINOv2-L's int8 products at batch 1 split K).
         var reduceStore = DiagnosticSwitches.MmqReduceEpilogue ? store : null;
-        var reduceVariants = tiledSplits.Select(ts => ts.Split).Distinct().Select(split =>
+        // With f16 K / V copies of column members (#1940) a half-only form beside it once every reader took the copies.
+        bool[] halfOnlyForms = reduceStore is { HalfCopies.Length: > 0 } ? [false, true] : [false];
+        var reduceVariants = tiledSplits.Select(ts => ts.Split).Distinct().SelectMany(split => halfOnlyForms.Select(halfOnly =>
         {
             var macros = new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
             return new KernelVariant(
-                b => InRange(b) && Split(b) == split && notMulti(b),
-                reduceStore is null ? Lib("matmul.slang", "splitk_reduce", macros) : MmqReduceEpilogueKernel(reduceStore, macros),
+                b => InRange(b) && Split(b) == split && notMulti(b) && (halfOnlyForms.Length == 1 || reduceStore!.HalfOnly == halfOnly),
+                reduceStore is null ? Lib("matmul.slang", "splitk_reduce", macros) : MmqReduceEpilogueKernel(reduceStore, macros, halfOnly),
                 b => new Grid(Grid.Div(p.RowCount(b) * n, 256)));
-        });
-        TensorRef[] reducedY = reduceStore?.Outputs ?? [p.Y];
+        }));
+        TensorRef[] reducedY = reduceStore?.Writes ?? [p.Y];
         Emit($"matmul {p.Node.Output.Name} {name} split-k reduce{reduceStore?.Label}", [p.Node, .. reduceStore?.Group ?? []], [.. reduceVariants],
             [new PointerArg(scratch, 0), Pointer(p.W), .. reducedY.Select(y => (KernelArg)Pointer(y)), .. reduceStore?.Args.Select(a => (KernelArg)Pointer(a)) ?? [],
                 TokenArg(p.X, p.RowsPerLead), .. reduceStore?.Scalars ?? []],

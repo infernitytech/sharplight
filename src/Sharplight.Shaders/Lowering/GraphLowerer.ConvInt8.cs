@@ -437,7 +437,7 @@ internal sealed partial class GraphLowerer
                 {
                     if (_int8Staged.TryGetValue(residual.Codes, out var codes8))
                     {
-                        reads.Add($"__fmul_rn((float)p.e{args.Count}[rcl], p.{scalars.Of(residual.Scale)})");
+                        reads.Add(residual.Scale is { } scale ? $"__fmul_rn((float)p.e{args.Count}[rcl], p.{scalars.Of(scale)})" : $"(float)p.e{args.Count}[rcl]");
                         args.Add(codes8);
                         continue;
                     }

@@ -26,6 +26,22 @@ public sealed class ActivationAllocatorTests
     }
 
     [Fact]
+    public void Freed_neighbours_coalesce_into_one_block()
+    {
+        // a | b | c | d: freeing a and c, then b, leaves one free block a..c that a value of all three fits (#1952: the local merge).
+        var alloc = new ActivationAllocator(0);
+        long a = alloc.Allocate("a", 1024);
+        alloc.Allocate("b", 2048);
+        alloc.Allocate("c", 1024);
+        alloc.Allocate("d", 1024);
+        alloc.Free("a");
+        alloc.Free("c");
+        alloc.Free("b");
+        Assert.Equal(a, alloc.Allocate("e", 4096));
+        Assert.Equal(5 * 1024, alloc.HighWater);
+    }
+
+    [Fact]
     public void Older_free_block_is_taken_before_a_fresh_one()
     {
         var alloc = new ActivationAllocator(1);

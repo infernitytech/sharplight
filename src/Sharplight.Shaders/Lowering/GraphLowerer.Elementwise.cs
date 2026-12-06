@@ -10,6 +10,11 @@ internal sealed partial class GraphLowerer
     // ---- elementwise codegen -----------------------------------------------------------------
     private void EmitCopy(TensorRef src, TensorRef dst, string name, IEnumerable<Node>? nodes = null)
     {
+        if (TryEmitTiledTranspose(src, dst, name, nodes ?? []))
+        {
+            return;
+        }
+
         if (src.Type == dst.Type && src.Type != DataType.F32)
         {
             EmitRawCopy(src, dst, name, nodes ?? []);
@@ -232,10 +237,12 @@ internal sealed partial class GraphLowerer
         // Inputs a matmul stores as bf16 planes at prefill sizes (#1373): their own loads, in a launch of its own (p.n tells the step).
         var bf16Loads = ElementwiseBf16Loads(group, inputs, inputIndex, shape);
 
-        // #1722: the codes int8 convolutions read, also stored in their int8 channels-last form.
+        // #1722: the codes int8 convolutions read, also stored in their int8 channels-last form; #1931: the folded pool's output where it
+        // is itself those codes (the window maximum stored as it is).
+        var codes = int8Codes ?? (poolHead is not null && _int8ConvInputs.ContainsKey(poolHead.Output) ? poolHead.Output : null);
         if (loads.Count == 0 && bf16Loads.Count == 0 && intLocals.Count == 0
             && TryLowerElementwiseInt8(poolHead is null ? $"fused[{label}]" : $"Pool+fused[{label}]", group, shape, shapeValue.Symbol, inputs, outputs, outs,
-                statements, int8Codes is null ? null : (int8Codes, Stored(int8Codes)), inlineLoads, poolHead))
+                statements, codes is null ? null : (codes, Stored(codes)), inlineLoads, poolHead))
         {
             return;
         }

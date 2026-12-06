@@ -269,6 +269,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? LstmKSplit { get; } = ReadInt("SHARPLIGHT_LSTM_KS") is 1 or 2 or 4 ? ReadInt("SHARPLIGHT_LSTM_KS") : null;
 
+    /// <summary>
+    /// True (<c>SHARPLIGHT_TILED_TRANSPOSE=0</c>) when transposing copies (a dense copy of a view whose unit-stride axis is not the innermost
+    /// one) take the generic strided copy instead of the 32 x 32 shared-memory tiles of <c>TryEmitTiledTranspose</c> (#1950).
+    /// </summary>
+    public static bool NoTiledTranspose { get; } = ReadBool("SHARPLIGHT_TILED_TRANSPOSE") is false;
+
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = ReadInt("SHARPLIGHT_COMPILE_IDLE_MS") ?? 5000;
 
@@ -684,7 +690,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_POOL=0</c>: a max pool whose output only a fused elementwise group storing int8 convolution codes reads
-    /// (ResNet's QDQ after the stem's pool) runs as its own launch writing f32, instead of inside the group's kernel (#1735).
+    /// (ResNet's QDQ after the stem's pool) runs as its own launch writing f32, instead of inside the group's kernel (#1735); also a pool
+    /// whose output is itself int8 codes int8 convolutions read (#1931), which otherwise writes their int8 channels-last form itself.
     /// </summary>
     public static bool ConvInt8Pool { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL");
 
@@ -1312,7 +1319,8 @@ internal static class DiagnosticSwitches
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
     /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); on Metal with tensor operations the
-    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
+    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797), and so does the Slang int8 GEMM's sliced store for the k / v
+    /// members of a QDQ encoder's merged projection (#1940); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 
@@ -2320,6 +2328,31 @@ internal static class DiagnosticSwitches
     /// default is 128, every routing tile (#1354).
     /// </summary>
     public static int? NativeFp4MoeTmaSingle { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TMA_SINGLE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_SINGLE_FORM=0|1|2</c>: the grouped single FP4 GEMM's (the down projection's) 128-row tensor-copy tile over planar weights
+    /// as the plain persistent tile (0), with the routing tile's activation rows resident in shared memory (1, <c>F4_ARES</c>), or resident rows and two
+    /// groups of warps taking turns over 128 x 64 tiles (2, <c>F4_PP</c>; null for the default; #1426, the same results bit for bit).
+    /// </summary>
+    public static int? NativeFp4MoeSingleForm { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_SINGLE_FORM");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_FSKIP=0</c> keeps the products of the grouped single FP4 GEMM's 16-row fragments past a routing tile's rows
+    /// (<c>F4_FSKIP</c> of gemm_fp4_native.cu, #1426; default: skipped, their outputs are never stored; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4MoeFragmentSkip { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_FSKIP");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_WEIGHT_HINT=0</c> drops the L2 evict-first policy of the grouped single FP4 GEMM's weight tensor copies (<c>F4_WHINT</c>
+    /// of gemm_fp4_native.cu, #1426; default on: the expert stacks stream once per launch and no longer evict the rows it stores for their reader).
+    /// </summary>
+    public static bool NativeFp4MoeWeightHint { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_WEIGHT_HINT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_BF16_VEC=0</c> keeps the FP4 GEMM's single-product bf16 rows on 4-byte stores (<c>F4_YV=0</c> of gemm_fp4_native.cu; default:
+    /// 16-byte stores after a transpose within each quad, #1426; the same bf16 words).
+    /// </summary>
+    public static bool NativeFp4Bf16Vector { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_BF16_VEC");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128</c>: the grouped FP4 GEMM's routing tile rows at every batch instead of the rule by items per

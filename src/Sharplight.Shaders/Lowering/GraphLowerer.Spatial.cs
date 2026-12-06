@@ -573,6 +573,19 @@ internal sealed partial class GraphLowerer
     // ---- Pool --------------------------------------------------------------------------------
     private void LowerPool(Node n)
     {
+        if (_int8CodePools.ContainsKey(n))
+        {
+            // Pooled codes only int8 convolutions read (#1931): only their int8 channels-last form.
+            LowerPoolCodes(n);
+            return;
+        }
+
+        LowerPoolLaunch(n);
+    }
+
+    /// <summary>Lowers max / average pool <paramref name="n"/> as spatial.slang's pool kernel (f32 output).</summary>
+    private void LowerPoolLaunch(Node n)
+    {
         var x = AsF32(Ref(n.Inputs[0]), "pool");
         var a = n.Attributes;
         var kernel = a.Get<long[]>("kernel");

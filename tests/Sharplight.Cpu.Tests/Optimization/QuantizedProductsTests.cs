@@ -382,7 +382,7 @@ public class QuantizedProductsTests
         return b.Build();
     }
 
-    /// <summary>Runs <paramref name="body"/> with <c>SHARPLIGHT_QDQ_POOLED_CODES=1</c> (#1929, off by default until the GPUs' lowering folds the form).</summary>
+    /// <summary>Runs <paramref name="body"/> with <c>SHARPLIGHT_QDQ_POOLED_CODES=1</c> (#1929; the default since #1931, whatever the process sets).</summary>
     private static void WithPooledCodes(Action body)
     {
         QuantizedProducts.PooledCodesOverride.Value = true;
@@ -397,13 +397,31 @@ public class QuantizedProductsTests
     }
 
     [Fact]
-    public void PooledRequantizeIsKeptByDefault()
+    public void PooledRequantizeIsKeptWhenOff()
     {
-        // #1929 is off by default: the post-pool QDQ stays for the GPUs' pool folds (#1735 / #1904).
+        // SHARPLIGHT_QDQ_POOLED_CODES=0 (#1929 on by default since #1931): the post-pool QDQ stays.
+        QuantizedProducts.PooledCodesOverride.Value = false;
+        try
+        {
+            var optimized = Optimize(PooledRequantize(false, ActivationScale, 0, 127));
+
+            Assert.Equal(2, optimized.Nodes.Count(n => n.Op.Name == "Clip"));
+            Assert.False(QuantizedProducts.IsInt8(Assert.Single(optimized.Nodes, n => n.Op.Name == "Pool").Output));
+        }
+        finally
+        {
+            QuantizedProducts.PooledCodesOverride.Value = null;
+        }
+    }
+
+    [Fact]
+    public void PooledRequantizeDropsByDefault()
+    {
+        // #1931: on by default, the GPUs fold the pool whose codes int8 convolutions read directly.
         var optimized = Optimize(PooledRequantize(false, ActivationScale, 0, 127));
 
-        Assert.Equal(2, optimized.Nodes.Count(n => n.Op.Name == "Clip"));
-        Assert.False(QuantizedProducts.IsInt8(Assert.Single(optimized.Nodes, n => n.Op.Name == "Pool").Output));
+        Assert.Single(optimized.Nodes, n => n.Op.Name == "Clip");
+        Assert.True(QuantizedProducts.IsInt8(Assert.Single(optimized.Nodes, n => n.Op.Name == "Pool").Output));
     }
 
     [Theory]
