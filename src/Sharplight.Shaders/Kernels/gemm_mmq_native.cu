@@ -119,8 +119,20 @@
 #if MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6 && MQN_FMT != 8 && MQN_FMT != 20 && MQN_FMT != 23 && MQN_FMT != 61 && MQN_FMT != 62
 #error "gemm_mmq_native: MQN_FMT 4, 5, 6, 8, 20 (IQ4_NL), 23 (IQ4_XS), 61 (Q4Z_G32) or 62 (Q4Z_G128)"
 #endif
-// The minimum term (Q4_K / Q5_K: dmin * m; Q4Z: z * d): one more FFMA per accumulator and block.
-#define MQN_MIN (MQN_FMT == 4 || MQN_FMT == 5 || MQN_FMT == 61 || MQN_FMT == 62)
+// MQN_ZINT (Q4Z_G32 / Q4Z_G128, #1387): every zero point z is an integer code 0..15 (GPTQ / AWQ / compressed-tensors store them as
+// integers; WeightInfo.IntegerZero). The B codes are then the signed q - z (-15..15) and the MMA sums C' = sum q_x (q - z) exactly, so
+// a block adds d_x * (d * C') with no minimum term: two FFMAs per accumulator and block instead of three (the third was a third of the
+// epilogue's FFMAs, and the epilogue ~30 % of the kernel's time on the RTX PRO 6000). The sum differs from the minimum-term form only in
+// rounding (C' is exact, the - z d s_x product was rounded), so MQN_ZINT 0 and 1 are not bit-identical; the raw ring and the staged form
+// of one MQN_ZINT are.
+#ifndef MQN_ZINT
+#define MQN_ZINT 0
+#endif
+#if MQN_ZINT && MQN_FMT != 61 && MQN_FMT != 62
+#error "gemm_mmq_native: MQN_ZINT is a Q4Z_G32 / Q4Z_G128 form"
+#endif
+// The minimum term (Q4_K / Q5_K: dmin * m; Q4Z: z * d unless MQN_ZINT): one more FFMA per accumulator and block.
+#define MQN_MIN (MQN_FMT == 4 || MQN_FMT == 5 || ((MQN_FMT == 61 || MQN_FMT == 62) && !MQN_ZINT))
 #define MQN_BN 128
 #define MQN_BK 128
 #define MQN_THREADS 256
@@ -727,16 +739,38 @@ static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32
 // staged as the int8 codes 0..15; the zero point is the minimum term m_w = z * d (f16 times f16, exact in f32), so per 32-value block
 // sum_k x_k w_k = d_x * (d * C) - s_x * z * d with C the code product. 32 values of a block's 16 code bytes: values 0..15 the low
 // nibbles, 16..31 the high ones (the Q4_0 layout).
-static __device__ __forceinline__ void mq_q4z_store(mq_u32 addr, const mq_u32* q)
+// MQN_ZINT: the signed codes q - z of four code nibbles (bytes 0..15) and zz = z * 0x01010101: (q | 0x80) - z is 0x80 + q - z in every
+// byte (0x71..0x8F, no borrow between bytes), and ^ 0x80 makes it the int8 q - z.
+static __device__ __forceinline__ mq_u32 mq_q4z_signed(mq_u32 q, mq_u32 zz)
 {
-    mq_sts16(addr, q[0] & 0x0F0F0F0Fu, q[1] & 0x0F0F0F0Fu, q[2] & 0x0F0F0F0Fu, q[3] & 0x0F0F0F0Fu);
-    mq_sts16(addr + 16, (q[0] >> 4) & 0x0F0F0F0Fu, (q[1] >> 4) & 0x0F0F0F0Fu, (q[2] >> 4) & 0x0F0F0F0Fu, (q[3] >> 4) & 0x0F0F0F0Fu);
+    return ((q | 0x80808080u) - zz) ^ 0x80808080u;
 }
 
-// The scale words of a block with the head word dz (f16 d, f16 z): (d, -M d, -z d).
+// z * 0x01010101 of the head word dz (f16 d, f16 z; z an integer 0..15 under MQN_ZINT).
+static __device__ __forceinline__ mq_u32 mq_q4z_zz(mq_u32 dz)
+{
+    return (mq_u32)__float2int_rn(mq_h2f(dz >> 16)) * 0x01010101u;
+}
+
+static __device__ __forceinline__ void mq_q4z_store(mq_u32 addr, const mq_u32* q, mq_u32 dz)
+{
+#if MQN_ZINT
+    const mq_u32 zz = mq_q4z_zz(dz);
+    mq_sts16(addr, mq_q4z_signed(q[0] & 0x0F0F0F0Fu, zz), mq_q4z_signed(q[1] & 0x0F0F0F0Fu, zz), mq_q4z_signed(q[2] & 0x0F0F0F0Fu, zz),
+             mq_q4z_signed(q[3] & 0x0F0F0F0Fu, zz));
+    mq_sts16(addr + 16, mq_q4z_signed((q[0] >> 4) & 0x0F0F0F0Fu, zz), mq_q4z_signed((q[1] >> 4) & 0x0F0F0F0Fu, zz),
+             mq_q4z_signed((q[2] >> 4) & 0x0F0F0F0Fu, zz), mq_q4z_signed((q[3] >> 4) & 0x0F0F0F0Fu, zz));
+#else
+    (void)dz;
+    mq_sts16(addr, q[0] & 0x0F0F0F0Fu, q[1] & 0x0F0F0F0Fu, q[2] & 0x0F0F0F0Fu, q[3] & 0x0F0F0F0Fu);
+    mq_sts16(addr + 16, (q[0] >> 4) & 0x0F0F0F0Fu, (q[1] >> 4) & 0x0F0F0F0Fu, (q[2] >> 4) & 0x0F0F0F0Fu, (q[3] >> 4) & 0x0F0F0F0Fu);
+#endif
+}
+
+// The scale words of a block with the head word dz (f16 d, f16 z): (d, -M d, -z d); MQN_ZINT: (d, -M d, 0) (the codes hold z).
 static __device__ __forceinline__ void mq_q4z_scale(mq_u32 addr, mq_u32 dz)
 {
-    const float d = mq_h2f(dz), z = mq_h2f(dz >> 16);
+    const float d = mq_h2f(dz), z = MQN_ZINT ? 0.0f : mq_h2f(dz >> 16);
     mq_sts16f(addr, d, -MQN_MAGICF * d, -z * d, 0.0f);
 }
 
@@ -766,8 +800,8 @@ static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32
     const mq_u32 row = tid >> 1, j = tid & 1;
     const mq_u32 qa[4] = { r.w[0].y, r.w[1].x, r.w[1].y, r.w[2].x };
     const mq_u32 qb[4] = { r.w[3].x, r.w[3].y, r.w[4].x, r.w[4].y };
-    mq_q4z_store(ws + row * MQN_RS + (2 * j) * 32, qa);
-    mq_q4z_store(ws + row * MQN_RS + (2 * j + 1) * 32, qb);
+    mq_q4z_store(ws + row * MQN_RS + (2 * j) * 32, qa, r.w[0].x);
+    mq_q4z_store(ws + row * MQN_RS + (2 * j + 1) * 32, qb, r.w[2].y);
     mq_q4z_scale(wd + ((2 * j) * MQN_BN + row) * 16, r.w[0].x);
     mq_q4z_scale(wd + ((2 * j + 1) * MQN_BN + row) * 16, r.w[2].y);
 }
@@ -796,8 +830,8 @@ static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32
 {
     (void)s;
     const mq_u32 row = tid >> 1, j = tid & 1;
-    mq_q4z_store(ws + row * MQN_RS + (2 * j) * 32, r.q);
-    mq_q4z_store(ws + row * MQN_RS + (2 * j + 1) * 32, r.q + 4);
+    mq_q4z_store(ws + row * MQN_RS + (2 * j) * 32, r.q, r.head);
+    mq_q4z_store(ws + row * MQN_RS + (2 * j + 1) * 32, r.q + 4, r.head);
     mq_q4z_scale(wd + ((2 * j) * MQN_BN + row) * 16, r.head);
     mq_q4z_scale(wd + ((2 * j + 1) * MQN_BN + row) * 16, r.head);
 }
@@ -1403,8 +1437,13 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
 #if MQN_FMT == 61
             const mq_u32 dz = *(const mq_u32*)(smem + MQN_RW0 + wst * MQN_RWST + row * 80 + b * 20);
 #endif
+#if MQN_ZINT
+            // (d, z * 0x01010101): the B fragments' signed codes take z (mq_q4z_signed), the epilogue only d.
+            t[b * MQN_BN + row] = make_float2(mq_h2f(dz), __uint_as_float(mq_q4z_zz(dz)));
+#else
             const float d = mq_h2f(dz), z = mq_h2f(dz >> 16);
             t[b * MQN_BN + row] = make_float2(d, -z * d);
+#endif
         }
 #else
         const mq_u32 row = tid & (MQN_BN - 1), bp = tid / MQN_BN, half = s & 1;
@@ -1490,7 +1529,16 @@ MQN_UNROLL(MQN_RKB_UNROLL)
 #elif MQN_FMT == 62
                     asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(wq[j][0]) : "r"(wro[j] + kb * 16));
                     wq[j][1] = wq[j][0] >> 4;
-#else
+#endif
+#if MQN_ZINT
+                    {
+                        // The signed codes q - z of B row ww * MQN_TN + j * 8 + g (its z * 0x01010101 in the table's second word).
+                        const mq_u32 zz = __float_as_uint(((const float2*)tp)[kb * MQN_BN + ww * MQN_TN + j * 8 + g].y);
+                        wq[j][0] = mq_q4z_signed(wq[j][0] & 0x0F0F0F0Fu, zz);
+                        wq[j][1] = mq_q4z_signed(wq[j][1] & 0x0F0F0F0Fu, zz);
+                    }
+#endif
+#if MQN_FMT != 61 && MQN_FMT != 62
                     const mq_u32 r = ww * MQN_TN + j * 8 + g, sw = (r >> 1) & 3;
 #pragma unroll
                     for (int c = 0; c < 2; c++)
@@ -1521,6 +1569,8 @@ MQN_UNROLL(MQN_RKB_UNROLL)
                 }
 #if MQN_FMT == 5
                 const mq_u32 sh = 0, bm = 0xFFFFFFFFu;
+#elif MQN_ZINT
+                const mq_u32 sh = 0, bm = 0xFFFFFFFFu;  // the signed codes, masked above
 #elif MQN_FMT == 61 || MQN_FMT == 62
                 const mq_u32 sh = 0, bm = 0x0F0F0F0Fu;
 #else
@@ -1548,7 +1598,9 @@ MQN_UNROLL(MQN_RKB_UNROLL)
                             const float2 xv = xsc[i][e >> 1];
                             const float gsum = fmaf(__int_as_float(c[e]), (e & 1) ? w.z : w.x, (e & 1) ? m1 : m0);
                             acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+#if MQN_MIN
                             acc[i][j][e] = fmaf((e & 1) ? w.w : w.y, xv.y, acc[i][j][e]);
+#endif
                         }
                     }
                 }

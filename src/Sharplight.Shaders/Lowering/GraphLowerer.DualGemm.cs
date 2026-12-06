@@ -45,10 +45,18 @@ internal sealed partial class GraphLowerer
             }
         }
 
+        if (servesBelow <= DualGemm2MinRows + 1)
+        {
+            return null;
+        }
+
         long wave = GemmWaveTiles;
         // servesBelow: larger batches run elsewhere (the library GEMMs), so neither the products nor the f16 copy of y are written.
         bool Serves(long rows) => rows < servesBelow && DualGemm2Serves(rows, n, k, wave);
-        var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, DualGemm2MinRows + 1, rowsMax, ActivationCode.F16);
+        // The f16 copy only for the rows it serves: from servesBelow rows (Q4Z / K-quant pairs on the int8 GEMM's dual form) nothing reads
+        // it, and its conversion launch cost ~10-30 µs per gate / up at 2,048 rows (#1387: 64 per step of Qwen3.8-27B AWQ-INT4).
+        var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, DualGemm2MinRows + 1, Math.Min(rowsMax, servesBelow - 1),
+            ActivationCode.F16);
         var macros = Gemm2Macros(Macros(("WFMT", WeightFormat(weightA.Type)!.Value), ("K", k), ("N", n), ("X_STRIDE", k), ("Y_STRIDE", n),
             ("ROW_BYTES", weightA.Type.ByteSize(k) + "ull"), ("X_F16", 1), ("DUAL", 1), ("KERNEL_GEMM_CM2", 1)), Gemm2TileRows);
         if (DiagnosticSwitches.GemmTileGroup > 0 && 2 * weightA.Type.ByteSize(k) * n >= TileGroupMinWeightBytes)

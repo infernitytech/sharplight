@@ -1,0 +1,8 @@
+round 1 zint=1 80C load 2.35: [stamp] 0+2048 1796522038181 1796522068321 steps 70 gpu_ms 430.366 | 298 W 1610 MHz (172 samples)
+round 1 zint=0 80C load 2.74: [stamp] 0+2048 1796522166494 1796522196869 steps 67 gpu_ms 453.157 | 299 W 1613 MHz (175 samples)
+round 2 zint=0 80C load 4.63: [stamp] 0+2048 1796522301756 1796522332113 steps 67 gpu_ms 452.887 | 299 W 1617 MHz (173 samples)
+round 2 zint=1 80C load 10.10: [stamp] 0+2048 1796522439267 1796522469399 steps 70 gpu_ms 430.248 | 299 W 1607 MHz (172 samples)
+round 3 zint=1 80C load 3.16: [stamp] 0+2048 1796522568472 1796522598641 steps 70 gpu_ms 430.774 | 299 W 1615 MHz (172 samples)
+round 3 zint=0 80C load 9.22: [stamp] 0+2048 1796522704843 1796522735224 steps 67 gpu_ms 453.216 | 298 W 1618 MHz (174 samples)
+round 4 zint=0 80C load 3.26: [stamp] 0+2048 1796522834407 1796522864800 steps 67 gpu_ms 453.429 | 299 W 1615 MHz (174 samples)
+round 4 zint=1 80C load 2.11: [stamp] 0+2048 1796522962134 1796522992306 steps 70 gpu_ms 430.828 | 299 W 1610 MHz (172 samples)
