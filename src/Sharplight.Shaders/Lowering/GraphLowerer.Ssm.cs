@@ -105,4 +105,51 @@ internal sealed partial class GraphLowerer
             EmitChunked(rollbackPlan);
         }
     }
+
+    /// <summary>Support check of the modal scan (StripedHyena's long convolution): f32 x, poles, residues and state, i32 runs.</summary>
+    private static OpSupport SupportsModalScan(Node node)
+    {
+        foreach (var v in node.Inputs.Take(4))
+        {
+            if (v.Type != DataType.F32)
+            {
+                return OpSupport.No($"ModalScan needs f32 inputs, got {v.Type} for {v.Name}");
+            }
+        }
+
+        return RecurrentRollback.BaseInputCount(node) > 4 && node.Inputs[4].Type != DataType.I32
+            ? OpSupport.No("ModalScan sequence runs must be i32")
+            : OpSupport.Yes;
+    }
+
+    /// <summary>
+    /// Modal scan (<c>modal.slang</c>): one thread per channel (its poles in registers), sequential over each run's tokens; the state
+    /// [C, N, 2] (multi-sequence [S, C, N, 2]) is updated in place. Every form (runs, rollback, snapshots) is one launch.
+    /// </summary>
+    private void LowerModalScan(Node n)
+    {
+        var x = EnsureUnitInnerStride(Ref(n.Inputs[0]), 1, "modal-x");
+        var poles = EnsureDense(Ref(n.Inputs[1]), "modal-poles");
+        var residues = EnsureDense(Ref(n.Inputs[2]), "modal-residues");
+        var st = Ref(n.Inputs[3]);
+        var runs = RecurrentRuns(n, 4);
+        var (commits, records, rollback) = RollbackBindings(n);
+        var (snaps, snapshot) = SnapshotBindings(n);
+        var y = Produce(n.Output);
+        long C = x.Shape[1];
+        long N = poles.Shape[1];
+        if (poles.Shape[0] != C || poles.Shape[2] != 2 || residues.Shape[0] != C || residues.Shape[1] != N || residues.Shape[2] != 2)
+        {
+            throw new NotSupportedException("ModalScan: poles / residues must be [C, N, 2].");
+        }
+
+        // One thread per channel: 32 channels per workgroup spread a 4096-channel layer over 128 workgroups.
+        const long perGroup = 32;
+        var k = Lib("modal.slang", "modal_scan", Macros([("C", C), ("N", N), ("XS", x.Strides[0]), ("CPW", perGroup), ("TB", Math.Max(1, DiagnosticSwitches.ModalTokenBlock)),
+            ("MULTI_SEQ", runs is not null), .. rollback, .. snapshot]));
+        Emit($"modal_scan {n.Output.Name}", [n],
+            [Always(k, b => new Grid(Grid.Div(C, perGroup), 1, runs is null ? 1u : (uint)Rows(b, runs)))],
+            [Pointer(x), Pointer(poles), Pointer(residues), Pointer(st), Pointer(y), .. SeqArgs(runs, commits, records, snaps), TokenArg(x)],
+            [x, poles, residues, st, .. SequenceTables(runs, commits, records, snaps)], [y, st, .. records is null ? [] : (TensorRef[])[records]]);
+    }
 }

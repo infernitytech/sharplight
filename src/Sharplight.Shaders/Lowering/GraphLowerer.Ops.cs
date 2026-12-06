@@ -102,6 +102,9 @@ internal sealed partial class GraphLowerer
             case "SelectiveScan":
                 LowerSelectiveScan(n);
                 break;
+            case "ModalScan":
+                LowerModalScan(n);
+                break;
             case "Wkv7":
                 LowerWkv7(n);
                 break;

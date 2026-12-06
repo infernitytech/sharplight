@@ -34,6 +34,21 @@ public sealed class RecurrentFormInvarianceTests
         Check(tg.B.Build(), (n, seed) => Random(n, seed, 1f, (x, channels)));
     }
 
+    /// <summary>ModalScan (StripedHyena): channels, poles.</summary>
+    [Theory]
+    [InlineData(48, 8)]
+    [InlineData(37, 3)]
+    public void ModalScan(int channels, int poles)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, channels);
+        var state = tg.State("ms", DataType.F32, StateKind.Recurrent, channels, poles, 2);
+        Value[] inputs = [x, tg.WF("poles", SsmTests.ModalPoles(channels, poles, 5), channels, poles, 2),
+            tg.WF("residues", Rnd.F((long)channels * poles * 2, 6, 0.5f), channels, poles, 2), state];
+        tg.B.Output("y", tg.B.Emit("ModalScan", inputs, null, writes: [state])[0]);
+        Check(tg.B.Build(), (n, seed) => Random(n, seed, 1f, (x, channels)));
+    }
+
     /// <summary>Key heads, value heads, key and value width, state type.</summary>
     [Theory]
     [InlineData(2, 4, 16, 8, "f32")]
