@@ -102,6 +102,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   only a graph input's outermost dimension may be symbolic) + `Pi0ActionPredictor` (LeRobot's resize-with-pad and normalization on the host). Empty
   cameras are left out of the prefix (LeRobot masks them from every attention, so the result is the same). Assets on fedora-ws: `~/models/vla/{tiny-pi0,
   pi0-libero}` with `sharplight-reference/`, reference venv `~/venvs/pi0` (lerobot 0.7, transformers 5.22; tools/vla-reference/README.md).
+  pi0-FAST (#1906, model-support/1906.md): `Pi0FastHfMapping` (`"type": "pi0_fast"`, model type `lerobot_pi0_fast`; the Gemma via `Gemma1HfMapping` over a
+  text config derived from the tensors; the FAST tokenizer from `action_tokenizer/` or a folder named like `action_tokenizer_name` inside / beside the
+  policy) + `Pi0FastAdapter` (the canonical decoder with `decoder.embedding_input` + `decoder.embedding_lookahead`: the image + prompt prefix is one
+  bidirectional block of `MultimodalPrompt.Lookahead`; pi0's vision graph; f32 KV cache by default because CUDA's f16 caches change the greedy tokens,
+  #1926) + `Pi0FastActionPredictor` (the session gets max(BatchTokens, prefix) rows per pass so the prefix fits one pass) + `FastActionTokenizer`.
+  LeRobot's `from_pretrained` copies `lm_head` into `embed_tokens` only when the file lists `lm_head` after it (never: alphabetical), so fine-tunes keep
+  the two untied. Assets on 9031898e6dc8: `~/models/vla/{tiny-pi0-fast,pi0fast-libero,pi0fast-base}` with `sharplight-reference/`, `~/venvs/pi0`.
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the
