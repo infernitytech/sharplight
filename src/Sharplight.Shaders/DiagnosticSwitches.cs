@@ -1834,6 +1834,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool ConvTranspose1dGemm { get; } = IsNotZero("SHARPLIGHT_CONVT1D_GEMM");
 
+    /// <summary>
+    /// Whether the multi-sequence token-parallel causal conv1d writes the new states itself (#1927: the last workgroup of each channel
+    /// group, after an arrival count) instead of a second launch, <c>conv1d_state</c> (<c>SHARPLIGHT_CONV1D_STATE_FUSED=0</c>).
+    /// </summary>
+    public static bool Conv1dStateFused { get; } = IsNotZero("SHARPLIGHT_CONV1D_STATE_FUSED");
+
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = ReadInt("SHARPLIGHT_CONV1D_TOKENS") ?? 8;
 

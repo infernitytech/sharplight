@@ -1,3 +1,4 @@
+using Sharplight.Bio;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -9,19 +10,23 @@ namespace Sharplight.Architectures;
 /// static shapes for one padded length P (#1870), with the pass's prologue and epilogue on the device too (#1920): the recycling (layer norms of the
 /// previous pass's states, the distogram and relative-position embeddings) before the blocks, after them <c>trunk2sm_s</c> / <c>trunk2sm_z</c>, the
 /// structure module's pair norm and its invariant point attention's pair bias (both constant over the structure blocks) and the pTM / aligned-error
-/// head's per-pair expectations. The graph IR has one symbolic axis, so the pair state [L, L, C_z] only fits a graph at a fixed L. The residues are
-/// padded to P and masked the way openfold masks them: the sequence and triangle attentions get a large negative bias on padded keys, the triangle
-/// multiplications zero the projections of pairs with a padded residue, so the rows of the real residues are those of the unpadded trunk (the padded
-/// rows hold finite values nobody reads).
+/// head's per-pair expectations, and since #1951 the structure module's blocks themselves (<see cref="FoldingStructureGraph"/>), so the pair
+/// representation never leaves the device and a pass outputs only atoms and the last structure state. The graph IR has one symbolic axis, so the
+/// pair state [L, L, C_z] only fits a graph at a fixed L. The residues are padded to P and masked the way openfold masks them: the sequence and
+/// triangle attentions get a large negative bias on padded keys, the triangle multiplications zero the projections of pairs with a padded residue,
+/// so the rows of the real residues are those of the unpadded trunk (the padded rows hold finite values nobody reads).
 /// <para>
 /// Inputs: <see cref="SequenceBaseInput"/> [P, C_s] (the language model's state plus the residue embedding), the previous pass's raw states
 /// <see cref="SequenceInput"/> [P, C_s] and <see cref="PairInput"/> [P·P, C_z] (zeros on the first pass), <see cref="DistogramInput"/> [P·P] i32
 /// (recycling distogram bins of the previous pass's Cβ atoms, 0 on the first pass), <see cref="RelativePositionInput"/> [P·P] i32 (the position
 /// embedding's row of every pair), <see cref="KeyBiasInput"/> [P] (0 or <see cref="PaddedKeyBias"/>), <see cref="PairMaskInput"/> [P·P, 1] (1 for a
-/// pair of real residues, else 0) and <see cref="AlignedErrorWeightsInput"/> [1, 64] (the pTM term of each aligned-error bin, which depends on L).
-/// Outputs: the raw states <see cref="SequenceOutput"/> / <see cref="PairOutput"/> (recycled into the next pass), <see cref="StructureSingleOutput"/>
-/// [P, C_sm], <see cref="StructurePairOutput"/> [P·P, C_zm] (normed), <see cref="StructurePairBiasOutput"/> [P·P, H_ipa] and
-/// <see cref="AlignedErrorOutput"/> [P·P, 2] (expected aligned error in Å, pTM term). The host side is <c>Sharplight.Bio.EsmFold</c>; this is its
+/// pair of real residues, else 0), <see cref="AlignedErrorWeightsInput"/> [1, 64] (the pTM term of each aligned-error bin, which depends on L) and
+/// the residue-type tables of the structure module <see cref="ResidueFramesInput"/> / <see cref="AtomGroupsInput"/> / <see cref="AtomPositionsInput"/>
+/// (<see cref="FoldingStructureGraph.ResidueTables"/>). Outputs: the raw states <see cref="SequenceOutput"/> / <see cref="PairOutput"/> (recycled
+/// into the next pass), the structure module's last <see cref="AtomsOutput"/> [P, 14·3] (Å) and <see cref="StructureStateOutput"/> [P, C_sm],
+/// its inputs <see cref="StructureSingleOutput"/> [P, C_sm], <see cref="StructurePairOutput"/> [P·P, C_zm] (normed) and
+/// <see cref="StructurePairBiasOutput"/> [P·P, H_ipa] (read by tests only) and <see cref="AlignedErrorOutput"/> [P·P, 2] (expected aligned error
+/// in Å, pTM term). The host side is <c>Sharplight.Bio.EsmFold</c>; this is its
 /// arithmetic (<c>FoldingTrunkBlock</c>, <c>TriangleMultiplication</c>, <c>TriangleAttention</c>, <c>FoldingResidualMlp</c>) in graph ops.
 /// </para>
 /// </summary>
@@ -53,6 +58,21 @@ internal static class FoldingTrunkGraph
 
     /// <summary>The pTM term of every aligned-error bin [1, <see cref="AlignedErrorBins"/>].</summary>
     public const string AlignedErrorWeightsInput = "aligned_error_weights";
+
+    /// <summary>The default frames of every residue's rigid groups [P, 8, 3, 4].</summary>
+    public const string ResidueFramesInput = "residue_frames";
+
+    /// <summary>The rigid group of every atom14 slot, one-hot [P, 14, 8].</summary>
+    public const string AtomGroupsInput = "atom_groups";
+
+    /// <summary>The literature position of every atom14 slot (homogeneous, times its mask) [P, 14, 1, 4].</summary>
+    public const string AtomPositionsInput = "atom_positions";
+
+    /// <summary>The structure module's last atom14 positions [P, 14·3] (Å).</summary>
+    public const string AtomsOutput = "atom14";
+
+    /// <summary>The structure module's last state [P, C_sm] (read by the pLDDT head).</summary>
+    public const string StructureStateOutput = "structure_state";
 
     /// <summary>The raw sequence state after the blocks [P, C_s].</summary>
     public const string SequenceOutput = "s_out";
@@ -108,11 +128,9 @@ internal static class FoldingTrunkGraph
     /// <summary>Builds one pass for <paramref name="length"/> (padded) residues.</summary>
     /// <param name="weights">Resolves the model's weights (transformers' names under <see cref="ProteinFoldingHead.Prefix"/>).</param>
     /// <param name="length">P, the padded length.</param>
-    /// <param name="blocks">Trunk blocks.</param>
-    /// <param name="sequenceHeadWidth">Channels per head of the sequence attention.</param>
-    /// <param name="pairHeadWidth">Channels per head of the triangle attentions.</param>
+    /// <param name="config">The folding hyper-parameters (trunk blocks, head widths, the structure module's).</param>
     /// <exception cref="KeyNotFoundException">A weight is missing.</exception>
-    public static ComputeGraph Build(Func<string, WeightInfo?> weights, int length, int blocks, int sequenceHeadWidth, int pairHeadWidth)
+    public static ComputeGraph Build(Func<string, WeightInfo?> weights, int length, EsmFoldConfig config)
     {
         var b = new GraphBuilder(GraphName, weights);
         const string head = ProteinFoldingHead.Prefix;
@@ -128,6 +146,11 @@ internal static class FoldingTrunkGraph
         var keyBias = b.Input(KeyBiasInput, InputRole.Other, DataType.F32, new Shape(p));
         var pairMask = b.Input(PairMaskInput, InputRole.Other, DataType.F32, new Shape(p * p, 1));
         var ptmWeights = b.Input(AlignedErrorWeightsInput, InputRole.Other, DataType.F32, new Shape(1, AlignedErrorBins));
+        const int groups = FoldingStructureGraph.Groups;
+        const int atoms = FoldingStructureGraph.Atoms14;
+        var frames = b.Input(ResidueFramesInput, InputRole.Other, DataType.F32, new Shape(p, groups, 3, 4));
+        var atomGroups = b.Input(AtomGroupsInput, InputRole.Other, DataType.F32, new Shape(p, atoms, groups));
+        var atomPositions = b.Input(AtomPositionsInput, InputRole.Other, DataType.F32, new Shape(p, atoms, 1, 4));
 
         Value s, z;
         using (b.Group("fold_recycle"))
@@ -139,8 +162,8 @@ internal static class FoldingTrunkGraph
             z = b.Add(z, b.Gather(b.Weight(head + "trunk.pairwise_positional_embedding.embedding.weight"), positions));
         }
 
-        var trunkBlocks = new Trunk(b, p, cs, cz, sequenceHeadWidth, pairHeadWidth, keyBias, pairMask);
-        for (int block = 0; block < blocks; block++)
+        var trunkBlocks = new Trunk(b, p, cs, cz, config.SequenceHeadWidth, config.PairwiseHeadWidth, keyBias, pairMask);
+        for (int block = 0; block < config.Blocks; block++)
         {
             using var group = b.Group($"fold{block}");
             (s, z) = trunkBlocks.Block(s, z, trunk + block);
@@ -148,18 +171,26 @@ internal static class FoldingTrunkGraph
 
         b.Output(SequenceOutput, s);
         b.Output(PairOutput, z);
+        Value single, pair, pairBias;
         using (b.Group("fold_heads"))
         {
-            b.Output(StructureSingleOutput, b.LinearModule(s, head + "trunk.trunk2sm_s"));
-            var pair = b.LayerNormModule(b.LinearModule(z, head + "trunk.trunk2sm_z"), head + "trunk.structure_module.layer_norm_z", NormEps);
+            single = b.LinearModule(s, head + "trunk.trunk2sm_s");
+            b.Output(StructureSingleOutput, single);
+            pair = b.LayerNormModule(b.LinearModule(z, head + "trunk.trunk2sm_z"), head + "trunk.structure_module.layer_norm_z", NormEps);
             b.Output(StructurePairOutput, pair);
-            b.Output(StructurePairBiasOutput, b.LinearModule(pair, head + "trunk.structure_module.ipa.linear_b"));
+            pairBias = b.LinearModule(pair, head + "trunk.structure_module.ipa.linear_b");
+            b.Output(StructurePairBiasOutput, pairBias);
             var probabilities = b.Emit1("Softmax", [b.LinearModule(z, head + "ptm_head")]);                         // [P·P, 64]
             var centers = b.Constant("aligned_error_centers", new Shape(1, AlignedErrorBins), AlignedErrorCenters());
             var expected = b.Emit1("ReduceSum", [b.Mul(probabilities, centers)]);
             var term = b.Emit1("ReduceSum", [b.Mul(probabilities, ptmWeights)]);
             b.Output(AlignedErrorOutput, b.Concat(1, expected, term));
         }
+
+        var (atom14, state) = FoldingStructureGraph.Build(b, head + "trunk.structure_module", config, p, single, pair, pairBias, keyBias, frames, atomGroups,
+            atomPositions);
+        b.Output(AtomsOutput, atom14);
+        b.Output(StructureStateOutput, state);
 
         return b.Build();
     }
