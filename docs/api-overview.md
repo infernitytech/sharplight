@@ -1172,6 +1172,48 @@ video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video
   abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
   `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
 
+### OpenAI Realtime transcription over HTTP
+
+`GET /v1/realtime?intent=transcription` with a WebSocket upgrade (#1773) speaks OpenAI's Realtime API in its transcription form over the same
+live transcription, so OpenAI's SDKs and browser samples work unchanged (point their base URL at the server). Both of OpenAI's event shapes are
+taken: the GA one (`session.update` with `session.type` `transcription` and `session.audio.input.{format, transcription, turn_detection}`) and
+the beta one (`transcription_session.update` with `input_audio_format`, `input_audio_transcription`, `turn_detection`; a client sending the
+header `OpenAI-Beta: realtime=v1` gets `transcription_session.created` / `.updated` instead of `session.created` / `.updated`). Settings can
+change at any time and apply from the next turn; the input format only before the first audio. Only transcription sessions are served:
+another `intent` is 400, another session type an `error` event (spoken conversations are `/v1/audio/conversation`).
+
+- **Model**: the query's `model` (looked up before the upgrade: 404 / 429 `model_busy` as HTTP), else the session's `transcription.model`, else
+  the only registered recognizer (OpenAI's model names such as `gpt-4o-transcribe` / `whisper-1` fall back to it). The session holds one live
+  transcription of the recognizer for its whole length, like the `/v1/audio/transcriptions` WebSocket.
+- **Audio**: `input_audio_buffer.append` with base64 audio (binary messages also work); 16-bit PCM at 24 kHz by default (`audio/pcm` with
+  any `rate`, `audio/pcmu` / `audio/pcma` = G.711 mu-law / A-law at 8 kHz; beta `pcm16`, `g711_ulaw`, `g711_alaw`; Sharplight also takes
+  `float32` and an `input_sample_rate`); other rates are resampled to the recognizer's.
+- **Turns**: with `turn_detection` `server_vad` (the default; `semantic_vad` is taken as `server_vad`) the server opens a turn when the audio's
+  RMS level rises above `threshold` (0-1 mapped onto -60..-20 dBFS, default 0.5 = -40 dBFS) and closes it after `silence_duration_ms` (500)
+  below it, with `prefix_padding_ms` (300) of audio before the start; it sends `input_audio_buffer.speech_started` / `.speech_stopped`
+  (`audio_start_ms` / `audio_end_ms`, `item_id`). With `turn_detection: null` the client ends each turn with `input_audio_buffer.commit`
+  (an empty buffer: `error` `input_audio_buffer_commit_empty`); `input_audio_buffer.clear` drops the open turn (`input_audio_buffer.cleared`).
+  A commit also closes a server-detected turn early.
+- **Turns with a voice activity model** (#1780): when the bound recognizer has a detector attached (`recognizer.WithVoiceActivityDetector(detector)`)
+  or the container has an `IVoiceActivityDetector` (`services.AddVoiceActivityDetector(...)`, e.g. Silero), `server_vad` classifies the 10 ms
+  frames by the detector's speech probability instead of the level: a frame is speech when a detector frame overlapping it reaches `threshold`
+  (a probability, as OpenAI defines it; default 0.5), so loud background noise opens no turn. The detector analyzes 100 ms of audio at a time
+  behind 500 ms of the previous audio (its state restarts with every call), so turn events lag the input by up to 100 ms; a commit or the end of
+  the input classifies what is held back first. Without a detector the energy rule above applies. A recognizer attached to a detector counts
+  only when the session is bound to it before the first audio (`?model=`); later sessions resolve the container's detector.
+- **Text**: each turn (item, `item_…` id) is its own live transcription. `conversation.item.input_audio_transcription.delta` (`item_id`,
+  `content_index` 0, `delta`) carries confirmed text as soon as it is confirmed, so text streams while the speaker talks (OpenAI's own models send
+  deltas only after the commit); deltas concatenate to the transcript. At the turn's end the server sends `input_audio_buffer.committed`
+  (`item_id`, `previous_item_id`), the remaining deltas and `conversation.item.input_audio_transcription.completed` (`transcript`, `usage`
+  `{"type": "duration", "seconds"}`). Turns run one after the other; audio of the next turn waits (back-pressure) while the previous finishes.
+- Sharplight's live settings (`update_interval`, `agreement_passes`, `max_pending_audio`, `partial_results`) are taken from the query or the
+  session's top level and reported under `session.sharplight`. `partial_results` (off here by default) adds our own
+  `conversation.item.input_audio_transcription.partial` events (`item_id`, `text`: the unconfirmed text after the deltas, replacing the
+  previous one) that OpenAI clients ignore.
+- Server events carry an `event_id`; `input_audio_buffer.end` (ours) ends the input, the open turn completes and the server closes (1000).
+  Authentication also takes OpenAI's browser subprotocol `openai-insecure-api-key.<key>` (the server selects `realtime` when offered). The
+  usage record's API name is `openai.realtime.transcription` (input audio as on the other WebSockets).
+
 ### Saved voices over HTTP
 
 With `ServeHostModels`, `/v1/audio/voices` (#1163) keeps voices taken from recordings in the server's `VoiceLibrary` (a registered `VoiceLibrary` service,

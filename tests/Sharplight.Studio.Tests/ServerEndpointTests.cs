@@ -69,6 +69,45 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         => await _client.PostAsync(_url + path, new StringContent(json, Encoding.UTF8, "application/json"), TestContext.Current.CancellationToken);
 
     [Fact]
+    public async Task RealtimeTranscription_StreamsOverTheWebSocket()
+    {
+        AddAll();
+        var ct = TestContext.Current.CancellationToken;
+        using var socket = new System.Net.WebSockets.ClientWebSocket();
+        await socket.ConnectAsync(new Uri(_url.Replace("http://", "ws://", StringComparison.Ordinal) + "/v1/realtime?intent=transcription&model=whisper&input_sample_rate=16000"), ct);
+        async Task SendAsync(string json) => await socket.SendAsync(Encoding.UTF8.GetBytes(json), System.Net.WebSockets.WebSocketMessageType.Text, true, ct);
+
+        await SendAsync("""{"type":"session.update","session":{"type":"transcription","audio":{"input":{"turn_detection":null}}}}""");
+        await SendAsync($$"""{"type":"input_audio_buffer.append","audio":"{{Convert.ToBase64String(new byte[32000])}}"}""");
+        await SendAsync("""{"type":"input_audio_buffer.commit"}""");
+        var buffer = new byte[1 << 16];
+        string? transcript = null;
+        while (transcript is null)
+        {
+            using var message = new MemoryStream();
+            System.Net.WebSockets.WebSocketReceiveResult received;
+            do
+            {
+                received = await socket.ReceiveAsync(buffer, ct);
+                Assert.NotEqual(System.Net.WebSockets.WebSocketMessageType.Close, received.MessageType);
+                message.Write(buffer, 0, received.Count);
+            }
+            while (!received.EndOfMessage);
+
+            using var document = JsonDocument.Parse(message.ToArray());
+            var type = document.RootElement.GetProperty("type").GetString();
+            Assert.NotEqual("error", type);
+            if (type == "conversation.item.input_audio_transcription.completed")
+            {
+                transcript = document.RootElement.GetProperty("transcript").GetString();
+            }
+        }
+
+        Assert.StartsWith("And so, my fellow Americans", transcript, StringComparison.Ordinal);
+        await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "done", ct);
+    }
+
+    [Fact]
     public async Task EveryResidentKindAnswersOnItsEndpoint()
     {
         AddAll();

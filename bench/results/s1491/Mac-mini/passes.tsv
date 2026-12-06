@@ -1,0 +1,25 @@
+model	precision	engine	pass1b	pass2b	chosen
+dinov2-l14	fp16	sharplight-cpu-arm64	3.4	3.0	pass1b
+dinov2-l14	fp16	sharplight-metal	32.7	32.5	pass1b
+dinov2-l14	fp16	tensorrt-mac	0.0	0.0	pass1b
+dinov2-l14	fp32	sharplight-cpu-arm64	3.6	3.1	pass1b
+dinov2-l14	fp32	sharplight-metal	21.8	21.7	pass1b
+dinov2-l14	fp32	tensorrt-mac	0.0	0.0	pass1b
+dinov2-l14	int8-dyn	sharplight-cpu-arm64	6.8	5.9	pass1b
+dinov2-l14	int8-dyn	sharplight-metal	47.2	47.0	pass1b
+dinov2-l14	int8-dyn	tensorrt-mac	0.0	0.0	pass1b
+dinov2-l14	int8-qdq	sharplight-cpu-arm64	5.0	4.1	pass1b
+dinov2-l14	int8-qdq	sharplight-metal	35.3	35.2	pass1b
+dinov2-l14	int8-qdq	tensorrt-mac	0.0	0.0	pass1b
+vit-b16	fp16	sharplight-cpu-arm64	14.8	13.1	pass1b
+vit-b16	fp16	sharplight-metal	210.4	210.3	pass1b
+vit-b16	fp16	tensorrt-mac		0.0	pass2b
+vit-b16	fp32	sharplight-cpu-arm64	16.1	15.2	pass1b
+vit-b16	fp32	sharplight-metal	89.3	89.3	pass2b
+vit-b16	fp32	tensorrt-mac		0.0	pass2b
+vit-b16	int8-dyn	sharplight-cpu-arm64	31.0	24.7	pass1b
+vit-b16	int8-dyn	sharplight-metal	184.6	184.4	pass1b
+vit-b16	int8-dyn	tensorrt-mac		0.0	pass2b
+vit-b16	int8-qdq	sharplight-cpu-arm64	22.5	16.9	pass1b
+vit-b16	int8-qdq	sharplight-metal	143.8	143.7	pass1b
+vit-b16	int8-qdq	tensorrt-mac		0.0	pass2b

@@ -35,7 +35,9 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         FullMode = BoundedChannelFullMode.Wait,
     });
 
-    private readonly PcmDecoder _decoder = new(inputFormat);
+    private PcmDecoder _decoder = new(inputFormat);
+    private int _inputRate = inputRate;
+    private long _receivedSamples;
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _inputEnded;
     private int _quotaExceeded;
@@ -60,6 +62,31 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
 
     /// <summary>How often the session reports its audio to the request's <see cref="ILiveAudioBudget"/> (<see cref="AudioApiOptions.LiveAudioReportInterval"/>).</summary>
     internal TimeSpan AudioReportInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>The sample rate of the client's audio (<see cref="Input"/>'s buffers).</summary>
+    protected int InputRate => Volatile.Read(ref _inputRate);
+
+    /// <summary>
+    /// The samples of client audio queued so far (read on the receive loop, e.g. in <see cref="HandleEventAsync"/>, it counts every buffer received before the event).
+    /// </summary>
+    protected long ReceivedSamples => Interlocked.Read(ref _receivedSamples);
+
+    /// <summary>The type of the first event the session sends (<c>session.created</c>).</summary>
+    protected virtual string CreatedEvent => "session.created";
+
+    /// <summary>Changes the client's audio format; only before the first audio (on the receive loop, from <see cref="HandleEventAsync"/>).</summary>
+    /// <param name="format">The sample format.</param>
+    /// <param name="rate">The sample rate.</param>
+    protected void SetInputFormat(AudioConversationApi.PcmFormat format, int rate)
+    {
+        if (Interlocked.Read(ref _receivedSamples) > 0)
+        {
+            throw new InvalidOperationException("The input format cannot change after the first audio.");
+        }
+
+        _decoder = new PcmDecoder(format);
+        Volatile.Write(ref _inputRate, rate);
+    }
 
     /// <summary>The input event types the session takes, for the error on an unknown one.</summary>
     protected virtual string KnownEvents => "input_audio_buffer.append or input_audio_buffer.end";
@@ -91,7 +118,7 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         var metered = metering is null ? Task.CompletedTask : MeterAsync(run, metering.Token);
         try
         {
-            await SendAsync(new JsonObject { ["type"] = "session.created", ["session"] = session }, run.Token);
+            await SendAsync(new JsonObject { ["type"] = CreatedEvent, ["session"] = session }, run.Token);
             await RunCoreAsync(run.Token);
             if (Volatile.Read(ref _quotaExceeded) != 0)
             {
@@ -302,8 +329,10 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
             OnAudio();
             try
             {
-                await _input.Writer.WriteAsync(new AudioBuffer(samples, inputRate), cancellationToken);
-                Usage?.AddInputAudio(TimeSpan.FromSeconds((double)samples.Length / inputRate));
+                int rate = InputRate;
+                await _input.Writer.WriteAsync(new AudioBuffer(samples, rate), cancellationToken);
+                Interlocked.Add(ref _receivedSamples, samples.Length);
+                Usage?.AddInputAudio(TimeSpan.FromSeconds((double)samples.Length / rate));
             }
             catch (ChannelClosedException)
             {
