@@ -808,6 +808,9 @@
     <Setter Property="ForecastStroke" Value="{DynamicResource AccentSecondaryBrush}" />
     <Setter Property="AxisBrush" Value="{DynamicResource GridLineBrush}" />
   </Style>
+  <Style Selector="c|HeatMap">
+    <Setter Property="AxisBrush" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
   <Style Selector="c|MeshViewer">
     <Setter Property="ViewportBrush" Value="{DynamicResource SurfaceAltBrush}" />
     <Setter Property="TextBrush" Value="{DynamicResource TextMutedBrush}" />
