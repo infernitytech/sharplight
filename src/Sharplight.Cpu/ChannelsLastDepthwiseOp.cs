@@ -111,7 +111,7 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
             _inlineActivation = true;
         }
 
-        // clip: tests force a kind (VectorClipTests); otherwise chosen from the bounds.
+        // clip: tests force a kind (DepthwiseClipTests); otherwise chosen from the bounds.
         _clip = clip ?? VectorClip.Choose(_lo, _hi);
         _body = _clip switch
         {
