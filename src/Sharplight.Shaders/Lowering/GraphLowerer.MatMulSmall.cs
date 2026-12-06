@@ -189,9 +189,10 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The matvec launch on f32 x, the f16 copy of x for the rows beyond the matvecs (<see cref="QuantizedActivations"/>: shared by the
     /// matmuls reading the same rows, row-ranged under the f16 range guard) and the unsplit <c>gemm_sg</c> reading it, followed by the
-    /// undoing of the copy's row scales. Returns the copy and the plan whose macros the split-K launches build on.
+    /// undoing of the copy's row scales. Returns the copy, the plan whose macros the split-K launches build on and the bindings whose
+    /// unsplit <c>gemm_sg</c> applied <paramref name="epilogue"/> in its store (null when none does; see <see cref="SmallMatrixEpilogue"/>).
     /// </summary>
-    private (TensorRef Activations, MatMulPlan Plan) EmitSmallMatrixMatMul(MatMulPlan p)
+    private (TensorRef Activations, MatMulPlan Plan, Func<Bindings, bool>? EpilogueServed) EmitSmallMatrixMatMul(MatMulPlan p, MatMulEpilogueCode? epilogue)
     {
         if (!p.GemmOnly)
         {
@@ -203,7 +204,7 @@ internal sealed partial class GraphLowerer
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
         if (rowsMax <= MatvecMaxRows)
         {
-            return (p.X, p);
+            return (p.X, p, null);
         }
 
         var half = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, MatvecMaxRows + 1, rowsMax,
@@ -230,6 +231,12 @@ internal sealed partial class GraphLowerer
             tiles.Add(SmallMatrixTiles[0]);
         }
 
+        var stored = SmallMatrixEpilogue(p, epilogue) ? epilogue : null;
+        if (stored is not null)
+        {
+            return (half, halfPlan, EmitSmallMatrixEpilogueGemm(p, halfPlan, half, stored, tiles[0]));
+        }
+
         Emit(MatMulLabel(p), [p.Node],
             [.. tiles.Select(tile => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == 1 && SmallMatrixTileFor(p.RowCount(b)) == tile,
                 SmallMatrixKernel(halfPlan, 1, tile), b => SmallMatrixGrid(p, b, 1, tile)))],
@@ -246,15 +253,92 @@ internal sealed partial class GraphLowerer
                 [half, p.Y], [p.Y]);
         }
 
-        return (half, halfPlan);
+        return (half, halfPlan, null);
+    }
+
+    /// <summary>
+    /// True when the unsplit <c>gemm_sg</c> and its <c>splitk_reduce</c> apply <paramref name="epilogue"/> (a folded bias / GELU / residual
+    /// group of f16 / bf16 weights, #1757) in their store: the tensor-operation form 2 (one tile, <c>MM_EPI</c> in its per-element store),
+    /// dense output rows of N, not a member of a multi-output group. <c>SHARPLIGHT_SG_EPILOGUE=0</c> keeps the group's own launch.
+    /// </summary>
+    private bool SmallMatrixEpilogue(MatMulPlan p, MatMulEpilogueCode? epilogue)
+        => epilogue is not null && DiagnosticSwitches.SmallMatrixEpilogue && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2
+           && p.Macros["Y_STRIDE"] == p.N.ToString(CultureInfo.InvariantCulture) && DenseRowsOf(epilogue.Output, p.N)
+           && !_multiGemmOf.ContainsKey(p.Node);
+
+    /// <summary>
+    /// The unsplit <c>gemm_sg</c> (tensor-operation form 2) with <paramref name="epilogue"/> in its store (#1757): it undoes the row-ranged
+    /// copy's row scales before the group, so no <c>f16_range_unscale</c> follows, and where every reader of the group's output is an
+    /// f16 GEMM it also writes that output's f16 copy (<c>MM_EPI_F16</c>, as gemm_cm2's #1708 store; the readers' <c>to_f16_ranged</c>
+    /// launch then does not run). Returns the bindings it serves.
+    /// </summary>
+    private Func<Bindings, bool> EmitSmallMatrixEpilogueGemm(MatMulPlan p, MatMulPlan halfPlan, TensorRef half, MatMulEpilogueCode epilogue, SmallMatrixTile tile)
+    {
+        var condition = _launchCondition;
+        bool Unsplit(long rows) => rows > MatvecMaxRows && p.SplitRows(rows) == 1;
+        Func<Bindings, bool> rows = b => Unsplit(p.RowCount(b));
+        var storedHalf = !_opt.Has(Runtime.DeviceFeatures.SubgroupOps) ? null : EpilogueHalfCopy(epilogue.OutputValue, epilogue.Output, Unsplit);
+        var flags = storedHalf is not null && _rangeScales.ContainsKey(storedHalf) ? RangeFlags(p.X.Shape[0] * p.RowsPerLead) : null;
+        CompiledKernel Kernel(int copyMode)
+        {
+            var macros = new Dictionary<string, string>(halfPlan.Macros) { ["GEMM_SPLITK"] = "1", ["GEMM_TM"] = "2", ["SG_TM2_K"] = SmallMatrixTm2Step(p.K).ToString(CultureInfo.InvariantCulture) };
+            foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
+            {
+                macros[name] = value;
+            }
+
+            if (copyMode > 0)
+            {
+                macros["MM_EPI_F16"] = copyMode.ToString(CultureInfo.InvariantCulture);
+                if (flags is not null)
+                {
+                    macros["MM_EPI_F16_RANGE"] = "1";
+                }
+            }
+
+            return MatMulEpilogueKernel(epilogue, "gemm_sg", macros);
+        }
+
+        List<KernelVariant> variants;
+        if (storedHalf is not null)
+        {
+            // MM_EPI_F16 2 (no f32 rows below 2^15) from the row count on which every reader takes the copy.
+            var copyOf = epilogue.OutputValue;
+            long skipFrom = long.MaxValue;
+            _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(copyOf, MatvecMaxRows + 1));
+            variants =
+            [
+                new KernelVariant(b => rows(b) && p.RowCount(b) < skipFrom, Kernel(1), b => SmallMatrixGrid(p, b, 1, tile)),
+                new KernelVariant(b => rows(b) && p.RowCount(b) >= skipFrom, Kernel(2), b => SmallMatrixGrid(p, b, 1, tile)),
+            ];
+        }
+        else
+        {
+            variants = [new KernelVariant(rows, Kernel(0), b => SmallMatrixGrid(p, b, 1, tile))];
+        }
+
+        KernelArg[] copyArgs = storedHalf is null ? [] : flags is null ? [Pointer(storedHalf)] : [Pointer(storedHalf), Pointer(flags)];
+        TensorRef[] copyWrites = storedHalf is null ? [] : flags is null ? [storedHalf] : [storedHalf, flags];
+        Emit(MatMulLabel(p) + epilogue.Label + (storedHalf is null ? "" : " f16 copy"), [p.Node, .. epilogue.Group], variants,
+            [Pointer(half), Pointer(p.W), Pointer(epilogue.Output), .. MatMulEpilogueArgs(epilogue), .. copyArgs, TokenArg(p.X, p.RowsPerLead)],
+            [half, p.W, .. epilogue.Args], [epilogue.Output, .. copyWrites]);
+        Func<Bindings, bool> served = b => (condition?.Invoke(b) ?? true) && rows(b);
+        if (storedHalf is not null && flags is not null)
+        {
+            EmitRangeFixup(MatMulLabel(p) + epilogue.Label, [p.Node, .. epilogue.Group], epilogue.Output, storedHalf, flags, p.N,
+                b => p.RowCount(b), TokenArg(p.X, p.RowsPerLead), served, fromHalf: true);
+        }
+
+        return served;
     }
 
     /// <summary>
     /// Split-K <c>gemm_sg</c> reading <paramref name="activations"/> (the f16 copy of <see cref="EmitSmallMatrixMatMul"/>): partial sums
     /// into the split-K scratch, then <c>splitk_reduce</c> (or the fused reduction, <see cref="SmallMatrixSplitKFusedUsable"/>), which
-    /// also undoes a row-ranged copy's row scales.
+    /// also undoes a row-ranged copy's row scales and, where <see cref="SmallMatrixEpilogue"/> holds (not with the fused reduction),
+    /// applies <paramref name="epilogue"/> in its store. Returns the bindings whose reduction applied it, or null.
     /// </summary>
-    private void EmitSmallMatrixSplitKMatMul(MatMulPlan p, TensorRef activations)
+    private Func<Bindings, bool>? EmitSmallMatrixSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue)
     {
         long n = p.N;
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
@@ -272,7 +356,7 @@ internal sealed partial class GraphLowerer
 
         if (splits.Count == 0)
         {
-            return;
+            return null;
         }
 
         var scratch = SplitScratch(scratchBytes);
@@ -288,7 +372,7 @@ internal sealed partial class GraphLowerer
                     SmallMatrixKernel(p, v.Split, v.Tile, fused: true), b => SmallMatrixGrid(p, b, (uint)v.Split, v.Tile)))],
                 [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
                 [activations, p.W], [partial, p.Y, arrivals]);
-            return;
+            return null;
         }
 
         Emit($"{MatMulLabel(p)} split-k", [p.Node],
@@ -308,11 +392,26 @@ internal sealed partial class GraphLowerer
             reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];
         }
 
-        Emit($"matmul {p.Node.Output.Name} split-k reduce", [p.Node],
+        var stored = SmallMatrixEpilogue(p, epilogue) ? epilogue : null;
+        var y = stored?.Output ?? p.Y;
+        reduceArgs = [.. reduceArgs[..^2], Pointer(y), .. MatMulEpilogueArgs(stored), reduceArgs[^1]];
+        CompiledKernel Reduce(int split)
+        {
+            var macros = new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+            return stored is null ? Lib("matmul.slang", "splitk_reduce", macros) : MatMulEpilogueKernel(stored, "splitk_reduce", macros);
+        }
+
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{stored?.Label}", [p.Node, .. stored?.Group ?? []],
             [.. splits.Select(v => v.Split).Distinct().Order().Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split,
-                Lib("matmul.slang", "splitk_reduce", new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) }),
-                b => new Grid(Grid.Div(p.RowCount(b) * n, 256))))],
-            reduceArgs, ranged ? [partial, activations] : [partial], [p.Y]);
+                Reduce(split), b => new Grid(Grid.Div(p.RowCount(b) * n, 256))))],
+            reduceArgs, ranged ? [partial, activations, .. stored?.Args ?? []] : [partial, .. stored?.Args ?? []], [y]);
+        if (stored is null)
+        {
+            return null;
+        }
+
+        var condition = _launchCondition;
+        return b => (condition?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1;
     }
 
     /// <summary>

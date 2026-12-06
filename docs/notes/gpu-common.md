@@ -213,8 +213,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
   (`GraphLowerer.NativeEpilogue.cs`, from the same rows), unsplit gemm_cm2's store on the f16 copy (#1707, `EmitHalfActivationMatMul`: MM_EPI
   without GEMM_SPLIT undoes the row-ranged copy's `X_RS` row scale before the group, so no `f16_range_unscale` launch is emitted then;
-  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off) or their own launch (gemm_nv2, the matvec rows). A gemm_cm2 store that applies a nonlinear group
-  must see unscaled rows.
+  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off), Metal's gemm_sg store / its splitk_reduce (#1757, docs/notes/metal.md) or their own launch
+  (gemm_nv2, the matvec rows). A gemm_cm2 store that applies a nonlinear group must see unscaled rows. No fold where no launch at prompt sizes
+  would apply the group (`SmallMatrixWithoutEpilogue`, #1757): the group's own launch then writes f32 rows where the unfolded group writes
+  only the next GEMM's f16 copy, 4-10 % slower end to end.
   Producer-written f16 copies in encoders (#1708): the workgroup LayerNorm writes the row-ranged f16 copy its f16 GEMM readers take (rows.slang
   `LN_F16` / `LN_F16_RS`, complete with scale words since the norm holds the whole row; `LayerNormHalfCopy`, `SHARPLIGHT_LAYERNORM_HALF_COPY=0`
   off), and the `H_EPI1` store / unsplit gemm_cm2 MM_EPI store writes the down projection's copy (`H_EPI_F16` / `MM_EPI_F16`, unscaled + range
