@@ -1,0 +1,1 @@
+RESULT {"engine": "ort-cpu", "model": "vit-b16", "precision": "fp16", "batch": 8, "ortVersion": "1.32.0", "stage": "ok", "providers": ["CPUExecutionProvider"], "loadS": 0.39, "cosMin": 1.0, "top1": 1.0, "gateOk": true, "gateNote": "", "warmupRuns": 7, "runs": 100, "medMs": 301.482, "p90Ms": 305.0299, "minMs": 289.0521, "imagesPerS": 26.54}

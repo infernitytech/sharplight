@@ -881,7 +881,7 @@ internal sealed partial class GraphLowerer
     /// has it (<see cref="Gemm2SkipTile"/>). <paramref name="part"/>: only the variant for part-filled (true) or whole (false) tiles,
     /// for a K split only one kind takes; both when null.
     /// </summary>
-    private static IEnumerable<KernelVariant> Gemm2TileVariants(Func<Bindings, bool> when, Dictionary<string, string> macros, int tileRows,
+    private IEnumerable<KernelVariant> Gemm2TileVariants(Func<Bindings, bool> when, Dictionary<string, string> macros, int tileRows,
         Func<Bindings, long> rows, Func<Dictionary<string, string>, CompiledKernel> compile, Func<Bindings, Grid> grid, bool? part = null)
     {
         if (!Gemm2SkipTile(tileRows, macros))
@@ -940,10 +940,17 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when gemm_cm2's <paramref name="tileRows"/>-token tile with <paramref name="macros"/> has the part-filled tile form (<c>GEMM_SKIP</c>,
     /// matmul.slang): the 128-row tile of the single-product f16 GEMM, not the split-f16, block-split, 8x8-fragment, expert-grouped or dual
-    /// forms; <c>SHARPLIGHT_GEMM_SKIP=0</c> disables it.
+    /// forms, on CUDA C++ compiles (where #791 measured it); <c>SHARPLIGHT_GEMM_SKIP=0</c> disables it there.
     /// </summary>
-    private static bool Gemm2SkipTile(int tileRows, Dictionary<string, string> macros)
-        => DiagnosticSwitches.Gemm2SkipPartTiles && tileRows == Gemm2TileRows && !macros.ContainsKey("MOE") && !macros.ContainsKey("DUAL")
+    /// <remarks>
+    /// Not on SPIR-V (#1761): on NVIDIA Vulkan (RTX 4090, driver 610) the skip kernel's per-warp instantiations and the deeper part-tile split
+    /// (<see cref="PartTileWaveFactor"/>) made batches with a part-filled 128-row tile cost more than the next whole tile: Qwen3.8-27B Q4_K_M,
+    /// 4 decode rows plus a prompt chunk, GPU ms per step with the skip → without: +64 rows 94.8 → 71.7, +128 171 → 118, +1,024 560 → 429;
+    /// Qwen3-8B Q4_K_M +128 53.2 → 30.4, a 144-row prompt 52.3 → 28.3; Q8_0 -2 to -5 %; whole tiles (2,048 rows) unchanged
+    /// (docs/benchmarks/1761.md).
+    /// </remarks>
+    private bool Gemm2SkipTile(int tileRows, Dictionary<string, string> macros)
+        => DiagnosticSwitches.Gemm2SkipPartTiles && _compiler.CompilesCuda(_opt.Target) && tileRows == Gemm2TileRows && !macros.ContainsKey("MOE") && !macros.ContainsKey("DUAL")
            && !macros.ContainsKey("X_BLOCKS") && !macros.ContainsKey("GEMM_FRAG8") && macros.GetValueOrDefault("GEMM_SPLIT") != "1"
            && !macros.ContainsKey("GEMM_SKIP");
 

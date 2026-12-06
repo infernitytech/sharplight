@@ -90,6 +90,7 @@ public sealed class ServerPageViewModelTests
         Assert.Equal(["qwen"], At("/v1/messages"));
         Assert.Equal(["whisper"], At("/v1/audio/transcriptions"));
         Assert.Equal(["whisper"], At("/v1/audio/translations"));
+        Assert.Equal(["whisper"], At("/v1/realtime"));
         Assert.Equal(["kokoro"], At("/v1/audio/speech"));
         Assert.Equal(["sdxl"], At("/v1/images/generations"));
         Assert.Equal(["bge"], At("/v1/embeddings"));

@@ -322,8 +322,9 @@ def marker(kind, x, y, colour):
     return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{colour}" {ring}/>'
 
 
-def svg_line_chart(title, subtitle, panels, xs, x_label, unit, legend, note=""):
-    """One self-contained SVG of line panels side by side (#1491), each with its own y scale from 0.
+def svg_line_chart(title, subtitle, panels, xs, x_label, unit, legend, note="", per_row=2):
+    """One self-contained SVG of line panels side by side (#1491), `per_row` panels per row (#1493: a second host's panels go below),
+    each with its own y scale from 0.
     panels: [{title, series: [{label, engine, dash, values {x: v}, failed {x: short note}, tip}]}]; xs: the categorical x values
     (equally spaced); legend: [(engine, label)] in display order (colour + marker), plus the dash styles the panels use (label per
     dash key from `legend_dashes`). Lines end in a direct label (de-collided); a failed point is an x on the baseline with its note;
@@ -333,8 +334,10 @@ def svg_line_chart(title, subtitle, panels, xs, x_label, unit, legend, note=""):
     left, right, top_pad, bottom = 58, 150, 42, 46
     cw = left + pw + right
     head = 98 if note else 84
-    width = max(16 + cw * len(panels), 16 + 2 * cw)  # one panel keeps the two-panel width, so the header lines fit
-    height = head + top_pad + ph + bottom + 8
+    rows = max(1, -(-len(panels) // per_row))
+    rh = top_pad + ph + bottom
+    width = max(16 + cw * min(len(panels), per_row), 16 + 2 * cw)  # one panel keeps the two-panel width, so the header lines fit
+    height = head + rh * rows + 8
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
            'font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">',
            f'<title>{e(title)}</title>',
@@ -361,7 +364,7 @@ def svg_line_chart(title, subtitle, panels, xs, x_label, unit, legend, note=""):
         out.append(f'<text x="16" y="86" font-size="11" fill="#666666">{e(note)}</text>')
     n = max(len(xs) - 1, 1)
     for pi, p in enumerate(panels):
-        px, py = 16 + pi * cw + left, head + top_pad
+        px, py = 16 + (pi % per_row) * cw + left, head + (pi // per_row) * rh + top_pad
         vals = [v for s_ in p["series"] for v in s_["values"].values()]
         ymax = 4 * nice_step(max(vals or [1.0]))
 

@@ -1,0 +1,31 @@
+{
+ "engine": "ort-cpu-arm64",
+ "model": "vit-b16",
+ "precision": "int8-dyn",
+ "batch": 8,
+ "ortVersion": "1.32.0",
+ "stage": "ok",
+ "providers": [
+  "CPUExecutionProvider"
+ ],
+ "loadS": 0.23,
+ "cosMin": 0.992709,
+ "top1": 1.0,
+ "gateOk": true,
+ "gateNote": "",
+ "warmupRuns": 10,
+ "runs": 110,
+ "medMs": 276.909,
+ "p90Ms": 279.3548,
+ "minMs": 236.7373,
+ "imagesPerS": 28.89,
+ "foreignSm": 0,
+ "gpuUtil": 0.0,
+ "loadBefore": 3.6,
+ "loadAfter": 4.8,
+ "cell": "ort-cpu-arm64_vit-b16-int8-dyn_b8",
+ "attempt": 1,
+ "wallS": 32.7,
+ "quietNote": "",
+ "status": "ok"
+}
