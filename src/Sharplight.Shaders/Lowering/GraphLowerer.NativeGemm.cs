@@ -1336,10 +1336,11 @@ internal sealed partial class GraphLowerer
     /// True when f16 weights [<paramref name="n"/>, <paramref name="k"/>] (bf16 stored as f16) read by f16 activation rows of stride
     /// <paramref name="k"/> (<paramref name="macros"/>: the f16 copy of x) run their decode batches on the hand-written f16 GEMM's decode
     /// form: the provider has the hand-written GEMM, K is a multiple of its 64-value steps, and the weight tiles fill at least half the SMs
-    /// (narrower outputs, such as a router's, keep the split-K GEMM).
+    /// (narrower outputs, such as a router's, keep the split-K GEMM). N must be even: the kernel stores output pairs as 8-byte words, so
+    /// an odd row stride misaligns every other row (#1857).
     /// </summary>
     private bool UseNativeF16Decode(DataType type, long n, long k, IReadOnlyDictionary<string, string> macros)
-        => NativeGemmF16 && NativeF16DecodeColumns(n) is 32 or 64 && type == DataType.F16 && k % 64 == 0
+        => NativeGemmF16 && NativeF16DecodeColumns(n) is 32 or 64 && type == DataType.F16 && k % 64 == 0 && n % 2 == 0
            && macros.GetValueOrDefault("X_F16") == "1" && macros.GetValueOrDefault("X_STRIDE") == k.ToString(CultureInfo.InvariantCulture)
            && Grid.Div(n, NativeF16DecodeColumns(n)) * 2 >= Math.Max(1, _opt.ComputeUnits);
 
@@ -1370,9 +1371,12 @@ internal sealed partial class GraphLowerer
     /// with no K split (no partial sums, no reduction), for at most <see cref="NativeF16NarrowMaxColumns"/> outputs. gemm_cm2's tiles are
     /// 128 weight rows wide, so a narrow product pads them (96 outputs: a quarter of the products) and fills the GPU only by splitting K
     /// into a few steps per workgroup. <see cref="NativeF16NarrowFaster"/> picks the batches; <c>SHARPLIGHT_NATIVE_F16_NARROW=0</c> off.
+    /// N must be even (the kernel's 8-byte pair stores; an odd row stride such as GLiNER's [2048 → 3] scorer misaligns every other row:
+    /// "misaligned address", #1857), so odd widths stay on gemm_cm2.
     /// </summary>
     private bool UseNativeF16Narrow(DataType type, long n, long k, IReadOnlyDictionary<string, string> macros)
         => NativeGemmF16 && DiagnosticSwitches.NativeF16Narrow is not false && type == DataType.F16 && k % 64 == 0 && n <= NativeF16NarrowMaxColumns
+           && n % 2 == 0
            && macros.GetValueOrDefault("X_F16") == "1" && macros.GetValueOrDefault("X_STRIDE") == k.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
