@@ -149,12 +149,31 @@ public sealed class HostedVoiceActivityRealtimeTests
 
         await socket.SendEventAsync(Append(Noise(4800)));
         await socket.SendEventAsync("""{"type":"session.update","session":{"turn_detection":{"type":"server_vad","model":null}}}""");
-        Assert.Contains("first audio", (await socket.ReceiveUntilAsync("error"))!.Value.GetProperty("error").GetProperty("message").GetString());
+        Assert.Contains("voice activity model cannot change", (await socket.ReceiveUntilAsync("error"))!.Value.GetProperty("error").GetProperty("message").GetString());
 
         await SendNoiseToneNoiseAsync(socket);
         // After the 200 ms of noise sent first.
         Assert.True(DetectorTurn(socket, offsetMs: 200), "the detector's turn");
         Assert.True(server.Detector.Calls > 0);
+    }
+
+    [Fact]
+    public async Task TurningTurnDetectionOffAfterTheFirstAudio_KeepsTheNamedModel()
+    {
+        await using var server = await StartAsync();
+        using var socket = await server.ConnectAsync("?intent=transcription&model=stt&vad_model=vad&update_interval=30&agreement_passes=1");
+        await socket.ReceiveUntilAsync("session.created");
+        await socket.SendEventAsync(Append(Noise(4800)));
+        await socket.SendEventAsync("""{"type":"session.update","session":{"type":"transcription","audio":{"input":{"turn_detection":null}}}}""");
+        var off = (await socket.ReceiveUntilAsync("session.updated"))!.Value;
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, off.GetProperty("session").GetProperty("audio").GetProperty("input").GetProperty("turn_detection").ValueKind);
+        await socket.SendEventAsync("""{"type":"session.update","session":{"type":"transcription","audio":{"input":{"turn_detection":{"type":"server_vad"}}}}}""");
+        var on = (await socket.ReceiveUntilAsync("session.updated"))!.Value;
+        Assert.Equal("vad", on.GetProperty("session").GetProperty("audio").GetProperty("input").GetProperty("turn_detection").GetProperty("model").GetString());
+        Assert.Empty(socket.OfType("error"));
+        Assert.Equal(1, server.VadLeases);
+        await socket.SendEventAsync("""{"type":"input_audio_buffer.end"}""");
+        await socket.DrainAsync();
     }
 
     [Fact]

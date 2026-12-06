@@ -30,6 +30,9 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
     private Turn? _turn;
     private SpeechTurnDetector? _detector;
 
+    // The voice activity model the client named (#1786), which VoiceActivity holds.
+    private string? _voiceActivityModel = settings.TurnDetection?.Model;
+
     /// <summary>The recognizer acquired before the upgrade (the query's model) and its name, or <see langword="null"/>.</summary>
     public (ISpeechRecognizer Recognizer, string? Name)? Bound { get; set; }
 
@@ -90,9 +93,22 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
                 throw ApiException.BadRequest("The input format cannot change after the first audio.", "input_audio_format");
             }
 
-            await UpdateVoiceActivityAsync(_settings.TurnDetection?.Model, updated.TurnDetection?.Model);
+            // Turning server turn detection off (and on again without naming a model) keeps the voice activity model the session holds; only naming another changes it.
+            if (updated.TurnDetection is { } detection)
+            {
+                if (detection.Model is null && _settings.TurnDetection is null)
+                {
+                    updated = updated with { TurnDetection = detection with { Model = _voiceActivityModel } };
+                }
 
-            SetInputFormat(updated.Format, updated.Rate);
+                await UpdateVoiceActivityAsync(_voiceActivityModel, updated.TurnDetection!.Model);
+            }
+
+            if (updated.Format != _settings.Format || updated.Rate != _settings.Rate)
+            {
+                SetInputFormat(updated.Format, updated.Rate);
+            }
+
             // Settings apply from the next turn on (the splitter reads them when it starts one).
             Volatile.Write(ref _settings, updated);
         }
@@ -132,6 +148,7 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
 
         var previous = VoiceActivity;
         VoiceActivity = acquired;
+        _voiceActivityModel = requested;
         previous?.Lease?.Dispose();
     }
 
