@@ -71,7 +71,9 @@ public class OpenVlaTests
         Assert.SkipWhen(gpu is null, "no GPU");
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = V01Dir, Devices = [gpu!] }, TestContext.Current.CancellationToken);
         using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
-        await CheckAgainstReference(predictor, V01Dir, "bridge_orig", featureRms: 2e-2, networkRms: 2e-2, exactActions: false, float32Rms: 3e-3);
+        // The bfloat16 reference's projector rows are 3.8 % rel RMS from float32 here (its SigLIP tower alone, without DINOv2's rows to dilute them).
+        await CheckAgainstReference(predictor, V01Dir, "bridge_orig", featureRms: 6e-2, networkRms: 6e-2, exactActions: false, float32Rms: 3e-3);
+        await CheckAgainstReference(predictor, V01Dir, "fractal20220817_data", featureRms: 6e-2, networkRms: 6e-2, exactActions: false, float32Rms: 3e-3);
     }
 
     [Fact]

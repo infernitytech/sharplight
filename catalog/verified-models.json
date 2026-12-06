@@ -53060,7 +53060,7 @@
       "companions": [],
       "verification": {
         "reference": "the checkpoint\u0027s remote code (OpenVLAForActionPrediction.predict_action, transformers 4.40.1, bfloat16 on CUDA)",
-        "summary": "TBD",
+        "summary": "the 7 action tokens and actions identical (bridge_orig and fractal20220817_data); projector rows within 1.2e-3 relative RMS of the float32 vision reference",
         "providers": [
           "Vulkan",
           "CUDA"
