@@ -135,15 +135,22 @@ public class UniversalSegmenterTests
     }
 
     /// <summary>
-    /// OneFormer (#970; on DiNAT-L #971, 640 px, reference from transformers 4.46 + NATTEN 0.17) against transformers on an image at the processor's size (512 px): the task token ids computed at import, the semantic scores at the mask
+    /// OneFormer (#970; on DiNAT-L #971, 640 px, reference from transformers 4.46 + NATTEN 0.17; the Swin-L releases #1047: ADE20K 640, COCO 800, Cityscapes 1024 px)
+    /// against transformers on a square image at the processor's shortest edge (512 px for Swin-T), so both sides see the same pixels: the task token ids computed at import, the semantic scores at the mask
     /// resolution and the label map, the per-query outputs with the instance and panoptic task tokens, and OneFormer's instance (non-overlapping segments)
     /// and panoptic post-processing, from the folder and from an .slm. <c>tools/vision-reference.py</c> writes the reference next to the checkpoint.
+    /// <paramref name="queryBound"/> bounds the raw per-query outputs (relative rms). Cityscapes Swin-L at 1024 px is ill-conditioned there: the masked attention's
+    /// 0.5 threshold amplifies input noise, and transformers itself moves by 0.8-1.8e-2 (class logits, instance task) when the pixels get a 1e-5 relative
+    /// perturbation (#1047) — the CPU lands at 1.8e-2, the GPU at 1e-6. Its post-processed outputs (instances, panoptic, label map) keep the strict bounds.
     /// </summary>
     [Theory]
-    [InlineData("oneformer-ade20k-swin-tiny", false)]
-    [InlineData("oneformer-ade20k-swin-tiny", true)]
-    [InlineData("oneformer-ade20k-dinat-large", false)]
-    public async Task OneFormerMatchesTransformers(string name, bool package)
+    [InlineData("oneformer-ade20k-swin-tiny", false, 1e-3)]
+    [InlineData("oneformer-ade20k-swin-tiny", true, 1e-3)]
+    [InlineData("oneformer-ade20k-dinat-large", false, 1e-3)]
+    [InlineData("oneformer-ade20k-swin-large", false, 1e-3)]
+    [InlineData("oneformer-coco-swin-large", false, 1e-3)]
+    [InlineData("oneformer-cityscapes-swin-large", false, 5e-2)]
+    public async Task OneFormerMatchesTransformers(string name, bool package, double queryBound)
     {
         if (!Available(name))
         {
@@ -161,7 +168,7 @@ public class UniversalSegmenterTests
 
         try
         {
-            await CheckOneFormer(name, path);
+            await CheckOneFormer(name, path, queryBound);
         }
         finally
         {
@@ -172,7 +179,7 @@ public class UniversalSegmenterTests
         }
     }
 
-    private static async Task CheckOneFormer(string name, string path)
+    private static async Task CheckOneFormer(string name, string path, double queryBound)
     {
 
         var reference = JsonDocument.Parse(File.ReadAllText(Path.Combine(Model(name), "sharplight-reference.json"))).RootElement;
@@ -219,7 +226,7 @@ public class UniversalSegmenterTests
 
             foreach (string task in new[] { "instance", "panoptic" })
             {
-                CheckQueries(model, image, reference.GetProperty("tasks").GetProperty(task), $"{backend} {task}", Ints(tasks.GetProperty(task)));
+                CheckQueries(model, image, reference.GetProperty("tasks").GetProperty(task), $"{backend} {task}", Ints(tasks.GetProperty(task)), queryBound);
             }
 
             // Instances: OneFormer's segments, in order.
@@ -277,7 +284,7 @@ public class UniversalSegmenterTests
     }
 
     // The raw segment_queries outputs: all class logits, every 7th mask logit.
-    private static void CheckQueries(TaskModel model, RgbImage image, JsonElement reference, string backend, int[]? task = null)
+    private static void CheckQueries(TaskModel model, RgbImage image, JsonElement reference, string backend, int[]? task = null, double bound = 1e-3)
     {
         var extractor = model.Description.Component(Models.ModelComponentRoles.FeatureExtractor);
         var processor = new ImageProcessor(ImageProcessorConfig.FromJson(extractor.Config[ImageProcessor.ComponentKey]));
@@ -300,7 +307,7 @@ public class UniversalSegmenterTests
         var (classAbs, _, classRms) = Env.Compare(classes, expectedClasses);
         var (maskAbs, _, maskRms) = Env.Compare(sampled, expectedMasks);
         TestContext.Current.SendDiagnosticMessage($"{backend}: class logits relative rms {classRms:e2} (max abs {classAbs:e2}), mask logits {maskRms:e2} (max abs {maskAbs:e2})");
-        Assert.True(classRms < 1e-3, $"{backend}: class logits relative rms {classRms}");
-        Assert.True(maskRms < 1e-3, $"{backend}: mask logits relative rms {maskRms}");
+        Assert.True(classRms < bound, $"{backend}: class logits relative rms {classRms}");
+        Assert.True(maskRms < bound, $"{backend}: mask logits relative rms {maskRms}");
     }
 }

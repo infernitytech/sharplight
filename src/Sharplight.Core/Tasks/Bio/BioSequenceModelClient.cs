@@ -119,9 +119,14 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         ArgumentNullException.ThrowIfNull(variants);
         cancellationToken.ThrowIfCancellationRequested();
         var encoded = Encode(sequence);
-        var residues = ResidueLetters(encoded);
-        var parsed = variants.Select(v => (Text: v, Substitutions: Resolve(BioVariants.Parse(v), residues, v))).ToList();
         var method = options?.Method ?? BioVariantScoring.MaskedMarginal;
+        if (method == BioVariantScoring.LogLikelihoodRatio)
+        {
+            throw new NotSupportedException($"Model '{_model.Definition.Name}' is a masked language model; log-likelihood ratios need a causal model.");
+        }
+
+        var residues = BioResidues.Letters(_tokenizer, encoded.Tokens.AsSpan(encoded.First, encoded.Count));
+        var parsed = variants.Select(v => (Text: v, Substitutions: BioResidues.Resolve(_tokenizer, _vocabulary.Length, BioVariants.Parse(v), residues, v))).ToList();
         return BackgroundCompute.RunAsync<IReadOnlyList<BioVariantScore>>(_gate, () => Score(encoded, parsed, method), cancellationToken);
     }
 
@@ -240,7 +245,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         {
             for (int r = 0; r < e.Count; r++)
             {
-                LogSoftmax(rows.Span.Slice((e.First + r) * Width, _logitRows), buffer.Span.Slice(r * v, v));
+                BioResidues.LogSoftmax(rows.Span.Slice((e.First + r) * Width, _logitRows), buffer.Span.Slice(r * v, v));
             }
 
             return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray(), _kmer);
@@ -273,7 +278,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         }
     }
 
-    private List<BioVariantScore> Score(Encoded e, List<(string Text, ResolvedSubstitution[] Substitutions)> variants, BioVariantScoring method)
+    private List<BioVariantScore> Score(Encoded e, List<(string Text, BioResidues.Substitution[] Substitutions)> variants, BioVariantScoring method)
     {
         // Masked marginals: one pass per distinct position with that position masked; wild-type marginals: one pass over the sequence.
         var positions = method == BioVariantScoring.MaskedMarginal
@@ -319,72 +324,6 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         return results;
     }
 
-    // The residue letter of every residue token; variant scoring needs one token per letter.
-    private string ResidueLetters(Encoded e)
-    {
-        var letters = new char[e.Count];
-        for (int r = 0; r < e.Count; r++)
-        {
-            string? piece = _tokenizer.TokenString(e.Tokens[e.First + r]);
-            if (piece is not { Length: 1 } || _tokenizer.IsSpecial(e.Tokens[e.First + r]))
-            {
-                throw new ArgumentException($"Variant scoring needs one token per residue letter; token {r} of the sequence is '{piece}' (models over k-mer or BPE tokens have no per-letter scores).", "sequence");
-            }
-
-            letters[r] = piece[0];
-        }
-
-        return new string(letters);
-    }
-
-    private ResolvedSubstitution[] Resolve(BioVariants.Substitution[] substitutions, string residues, string variant)
-    {
-        var resolved = new ResolvedSubstitution[substitutions.Length];
-        for (int i = 0; i < substitutions.Length; i++)
-        {
-            var s = substitutions[i];
-            if (s.Position >= residues.Length)
-            {
-                throw new ArgumentException($"Variant '{variant}': position {s.Position + 1} is outside the sequence ({residues.Length} residues).", nameof(variant));
-            }
-
-            if (residues[s.Position] != s.WildType)
-            {
-                throw new ArgumentException($"Variant '{variant}': residue {s.Position + 1} is '{residues[s.Position]}', not '{s.WildType}'.", nameof(variant));
-            }
-
-            resolved[i] = new ResolvedSubstitution(s.Position, LetterId(s.WildType, variant), LetterId(s.Mutant, variant));
-        }
-
-        return resolved;
-    }
-
-    private int LetterId(char letter, string variant)
-        => _tokenizer.TokenId(letter.ToString()) is int id && id < _vocabulary.Length ? id
-            : throw new ArgumentException($"Variant '{variant}': '{letter}' is not in the model's vocabulary.", nameof(variant));
-
-    // Normalizes over every logit row (padding rows included, like torch's log_softmax over the head) and writes the first destination.Length.
-    private static void LogSoftmax(ReadOnlySpan<float> logits, Span<float> destination)
-    {
-        float max = float.NegativeInfinity;
-        foreach (float x in logits)
-        {
-            max = Math.Max(max, x);
-        }
-
-        double sum = 0;
-        foreach (float x in logits)
-        {
-            sum += Math.Exp(x - max);
-        }
-
-        float logSum = max + (float)Math.Log(sum);
-        for (int i = 0; i < destination.Length; i++)
-        {
-            destination[i] = logits[i] - logSum;
-        }
-    }
-
     public void Dispose()
     {
         _runner.Dispose();
@@ -393,6 +332,4 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     }
 
     private readonly record struct Encoded(int[] Tokens, int First, int Count);
-
-    private readonly record struct ResolvedSubstitution(int Position, int WildType, int Mutant);
 }

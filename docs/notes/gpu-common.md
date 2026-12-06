@@ -193,7 +193,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   included, takes the token-by-token `ssm_scan`. That kernel applies the decay as `fma(S, ssm_expm1(dt' A), S)` (#783): with small dt' the decay is
   within ~1e-5 of 1, where the Apple GPUs' `exp` is off by a consistent ulp, which the state summed to 24x the CPU's float64 distance. Check scan
   precision against float64 (`ChunkedSsdTests.SequentialScanMatchesFloat64Reference`, `SegmentedScanMatchesFloat64Reference`), not against the
-  oracle alone. The CPU oracle (`SelectiveScanOp`) uses the same expm1 form (#1157): its libm-free Cephes exp (#1019) is about an ulp off near 1
+  oracle alone. On NVIDIA (RTX 4090, #1013) the expm1 form holds: GPU / CPU-oracle relative RMS against float64 is 1.00-1.05 on Vulkan and
+  1.00-1.003 on CUDA (bound 2x), and `ChunkedSsdTests` / `SsmTests` / `RecurrentFormInvarianceTests` / `RecurrentState16Tests` and the
+  Families SSM rollback / snapshot tests pass on both. The CPU oracle (`SelectiveScanOp`) uses the same expm1 form (#1157): its libm-free Cephes exp (#1019) is about an ulp off near 1
   too and put the oracle 5x further from float64 than the CUDA segmented pass. Few-row matmul oracles likewise: the CPU's f32 GEMM (from 8 rows)
   is ~10x further from a float64 product than the CUDA int-dot matvec, so bound few-row comparisons by the outputs' RMS, not by atol alone.
 

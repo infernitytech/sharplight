@@ -19,9 +19,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Vision `PillowResizeTests` against hashes from `tests/Sharplight.Vision.Tests/tools/pillow_resize_hashes.py`) and, with
   `ImageResizeReference.Torchvision`, torchvision's antialiased uint8 resize bit for bit (#1846, `ImageResampling.Int16Coefficients`: int16 taps with
   per-axis fraction bits, horizontal first; `TorchvisionResizeTests`, hashes from `tools/torchvision_resize_hashes.py`; the two differ in single values by
-  one level). Pick the reference by what the Python reference resizes: PIL images (HF slow processors, timm / torchvision transforms on PIL) →
-  `Pillow` (11+ pass order, `ImageProcessorConfig`'s default), uint8 tensors (HF fast image processors, every HF video processor, qwen-vl-utils) →
-  `Torchvision` (`HfImageProcessorConfig.ResizeReference` reads `image_processor_type` `...Fast`; towers: `resize.arithmetic`, video frames
+  one level). Pick the reference by what the Python reference resizes: PIL images (transformers 4.x slow processors, timm / torchvision transforms
+  on PIL) → `Pillow` (11+ pass order, `ImageProcessorConfig`'s default), uint8 tensors (every transformers 5.x image processor with a torchvision
+  backend — `AutoImageProcessor` loads it whatever `image_processor_type` says, plain, `...Fast` or `...Pil` — every HF video processor,
+  qwen-vl-utils) → `Torchvision` (`HfImageProcessorConfig.ResizeReference`, #1883: Pillow only for PIL-only classes and remote-code slow
+  processors; towers: `resize.arithmetic`, video frames
   `video.resize.arithmetic`, default `torchvision`). torchvision's uint8 bilinear is native only with AVX2 (else it resizes in float).
   transformers' `SwinBackbone` passes `always_partition` (windows and shifts also on grids not larger than the window); `SwinBackbone` (Core) follows it.
   Mask2Former instance / panoptic (#723): `IUniversalSegmenter` over graph `segment_queries`, host post-processing in `Mask2FormerPostProcessing` (a port of
@@ -43,6 +45,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `taskInputs`, set by `UniversalSegmenterClient`). Its processor post-processes from the mask resolution (no resample to the input size) and its instances are
   `compute_segments` segments (`QueryOutputs.Direct`, `OneFormerInstances`). The Mac mini has `~/models/vision/oneformer-ade20k-swin-tiny` with the reference
   (`vision-reference.py` with `~/venvs/diffusers` on a 512 px image; artifact `refs/oneformer-swin-tiny-ref-issue-970.tar.gz`).
+  Swin-L references (#1047, artifact `refs/oneformer-swin-large-refs-issue-1047.tar.gz`, extract into `~/models/vision`): `vision-reference.py` (fedora-ws
+  `~/venvs/ppocr`, transformers 5.25; needs `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_TOKEN=`, the processor fetches its class-info JSON) on a square image of the
+  processor's shortest edge (ADE20K 640, COCO 800, Cityscapes 1024), so transformers' aspect-keeping resize sees the same pixels as the fixed-square graph. OneFormer's
+  raw outputs are ill-conditioned for some images / task tokens (the masked attention's 0.5 cut: transformers itself moves 1e-2 under 1e-5 input noise on Cityscapes),
+  so judge a deviation by the post-processed outputs and by perturbing the reference's input before calling it a bug.
   PaddleOCR PP-OCRv5 (#725): `pp_ocr_det` / `pp_ocr_rec` (`PpOcrAdapter`; a detector loads only with its recognizer: auxiliary `text-recognizer`, auto-found as the
   sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
   and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
@@ -156,6 +163,22 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   regardless, as transformers' `EsmIntermediate` does. Models in `~/models/hf/{nucleotide-transformer-v2-{50m,100m,250m,500m}-multi-species,
   nucleotide-transformer-{500m-human-ref,500m-1000g,2.5b-1000g,2.5b-multi-species},DNABERT-2-117M,DNA_bert_6}` on fedora-ws. DNA fixtures keep
   each row's 32 most likely entries (4,096+ entry vocabularies would make the full rows megabytes).
+  #1849 (docs/model-support/1849.md): Evo 1 (StripedHyena, canonical `striped_hyena`) is a causal language model with `bio.alphabet` "dna": no
+  `predict_masked`; `BioSequenceModelFactory` gives it `CausalBioSequenceModelClient` (decode graph over one whole sequence: likelihoods,
+  log-likelihood-ratio variant scores, mean-hidden embeddings). New interface members get default implementations so the Studio / server fakes
+  keep compiling. Its Hyena long convolution is the `ModalScan` op (CPU only until #1864). References: `Fixtures/make_evo_reference.py` (own
+  venv: torch CPU + safetensors + einops, no transformers / flash-attn; it streams the 7B block by block in f32 with ~16 GB free); the remote code
+  comes from `~/models/hf/evo-1-131k-base` (the 8k repo has none). Tiny model: artifact `models/tiny-random-evo-issue-1849.tar.gz`.
+  #1851 (docs/model-support/1851.md): ESMFold (`facebook/esmfold_v1`, kind `protein-structure`, `IProteinStructurePredictor`). The ESM-2 3B trunk is the
+  graph `predict_structure` (`ProteinFoldingHead`: softmax(`esm_s_combine`) mix of `_tapValues` + final norm, then `esm_s_mlp`). Everything after it
+  (folding trunk, structure module, heads; weights `esmfold.*`, ~693M f32 params) is host code in `Tasks/Bio/Folding`, because [L, L, C] pair
+  tensors don't fit the graph IR. Pitfalls:
+  - vocab.txt is in AF2 order; the ESM token of each residue comes from `vocab_list` (`bio.folding.residue_tokens`).
+  - pLDDT is exposed ×100.
+  - Recycled outputs differ from transformers by ~0.5 Å through distogram bin flips. Compare one pass exactly (the fixture's `no_recycles` entry)
+    and the default passes loosely.
+  Checkpoint in `~/models/hf/esmfold_v1` on fedora-blackwell (15.7 GB); reference `Fixtures/make_esmfold_reference.py` with `~/.venvs/hfmain`
+  (needs no openfold: transformers vendors it).
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,

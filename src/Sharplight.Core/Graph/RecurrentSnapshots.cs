@@ -2,7 +2,7 @@ namespace Sharplight.Graph;
 
 /// <summary>
 /// In-step snapshots of recurrent state, for prefix caching of models with recurrent state: the contract of the snapshot form of the
-/// recurrent ops (<c>CausalConv1d</c>, <c>GatedDeltaRule</c>, <c>SelectiveScan</c>, <c>Wkv7</c>, <c>Wkv6</c>), which
+/// recurrent ops (<c>CausalConv1d</c>, <c>GatedDeltaRule</c>, <c>SelectiveScan</c>, <c>ModalScan</c>, <c>Wkv7</c>, <c>Wkv6</c>), which
 /// <see cref="MultiSequence.Transform(ComputeGraph, int, int, int, int, int)"/> emits for a graph with spare state rows when every op
 /// with per-slot state has one.
 /// <para>
