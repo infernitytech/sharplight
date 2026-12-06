@@ -119,7 +119,7 @@ public class MiniCpmoAudioTowerTests
     /// folder (itself 8.6e-6 of 10.5 / 7.8e-5 of 30 from openbmb's remote code, <c>minicpmo_audio_remote_check.py</c>). The tower is built from the mapping's
     /// audio part alone, as the full checkpoint is 17 GB. GPU on CUDA (RTX PRO 4500 Blackwell, #778): 7.8e-3 of 10.5 and 5.5e-2 of 30 (rms 4.8e-4 /
     /// 9.5e-4). Metal (Apple M6, #887): 3.5e-3 of 10.5 and 4.1e-2 of 30.1 (rms 4.1e-4 / 9.8e-4). Vulkan (RTX 4090, #886): 2.6e-3 of 10.5 and 4.4e-2 of
-/// 30.1 (rms 3.9e-4 / 9.3e-4).
+    /// 30.1 (rms 3.9e-4 / 9.3e-4).
     /// </summary>
     [Theory]
     [InlineData("assistant_male_voice-16k", false)]
