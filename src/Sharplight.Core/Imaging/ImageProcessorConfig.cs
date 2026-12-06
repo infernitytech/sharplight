@@ -29,6 +29,13 @@ public sealed record ImageProcessorConfig
     /// <summary>The resampling filter.</summary>
     public ImageResampleFilter Filter { get; init; } = ImageResampleFilter.Bilinear;
 
+    /// <summary>
+    /// Whose 8-bit resize the antialiased filters reproduce bit for bit: <see cref="ImageResizeReference.Pillow"/> (Pillow 11+, the default:
+    /// Hugging Face's slow image processors, timm and torchvision transforms on PIL images), <see cref="ImageResizeReference.Torchvision"/> (fast
+    /// image processors, which resize uint8 tensors) or <see cref="ImageResizeReference.PillowHorizontalFirst"/> (Pillow before 11).
+    /// </summary>
+    public ImageResizeReference ResizeReference { get; init; } = ImageResizeReference.Pillow;
+
     /// <summary>Width of the center crop after resizing, or 0 for none.</summary>
     public int CropWidth { get; init; }
 
@@ -69,6 +76,12 @@ public sealed record ImageProcessorConfig
         ["shortestEdge"] = ShortestEdge,
         ["longestEdge"] = LongestEdge,
         ["filter"] = Filter.ToString().ToLowerInvariant(),
+        ["resizeReference"] = ResizeReference switch
+        {
+            ImageResizeReference.PillowHorizontalFirst => "pillow-horizontal-first",
+            ImageResizeReference.Torchvision => "torchvision",
+            _ => "pillow",
+        },
         ["cropWidth"] = CropWidth,
         ["cropHeight"] = CropHeight,
         ["cropOffsetNearest"] = CropOffsetNearest,
@@ -80,7 +93,7 @@ public sealed record ImageProcessorConfig
 
     /// <summary>Reads a configuration written by <see cref="ToJson"/>; absent keys keep their defaults.</summary>
     /// <param name="json">A JSON object.</param>
-    /// <exception cref="InvalidDataException">The value is not an object or has an unknown mode or filter.</exception>
+    /// <exception cref="InvalidDataException">The value is not an object or has an unknown mode, filter or resize reference.</exception>
     public static ImageProcessorConfig FromJson(JsonElement json)
     {
         if (json.ValueKind != JsonValueKind.Object)
@@ -115,6 +128,16 @@ public sealed record ImageProcessorConfig
                     Filter = Enum.TryParse<ImageResampleFilter>(v.GetString(), true, out var filter)
                         ? filter
                         : throw new InvalidDataException($"Unknown image resample filter '{v.GetString()}'."),
+                },
+                "resizeReference" => result with
+                {
+                    ResizeReference = v.GetString() switch
+                    {
+                        "pillow" => ImageResizeReference.Pillow,
+                        "pillow-horizontal-first" => ImageResizeReference.PillowHorizontalFirst,
+                        "torchvision" => ImageResizeReference.Torchvision,
+                        var other => throw new InvalidDataException($"Unknown image resize reference '{other}'."),
+                    },
                 },
                 "cropWidth" => result with { CropWidth = v.GetInt32() },
                 "cropHeight" => result with { CropHeight = v.GetInt32() },

@@ -1,0 +1,41 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 2, vocab 248320, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 3 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | logits | greedy | sampled | no-logits |
+|---|---|---|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | logits wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+2048: 33.2 ms; recorded True replayed False record 5.2 submit 0.1 wait 12.9 gpu 19.4
+[run 2] 0+2048: 20.1 ms; recorded False replayed True record 0.0 submit 3.7 wait 16.1 gpu 15.3
+[run 3] 0+2048: 15.7 ms; recorded False replayed True record 0.0 submit 0.1 wait 15.4 gpu 15.3
+[run 4] 0+2048: 25.0 ms; recorded False replayed True record 0.0 submit 0.0 wait 24.7 gpu 15.3
+| 0 | 2048 (1) | 33.2 | 328 / 0 | 15.62 / 15.77, 15.31; mean 16.20 ± 1.83 |  |
+--- profile mixed 0+2048 (logits)
+GPU time 161.87 ms
+    35.515 ms  21.9%    240x  min    146.6 us  matmul2 [1024→3584]x2 f16 fused[Silu,Mul] native gemm_f16_native T=2048,U=1,R=1,empty_runs=0|1,2,3
+    24.869 ms  15.4%    180x  min    137.0 us  matmul [1024→6144] f16 native gemm_f16_native T=2048,U=1,R=1,empty_runs=0|1,2,3
+    20.014 ms  12.4%    240x  min     81.5 us  matmul [3584→1024] f16 native +residual stream-k gemm_f16_native T=2048,U=1,R=1,empty_runs=0|1,2,3
+    14.990 ms   9.3%    180x  min     82.5 us  delta_chunk delta_chunk_rows T=2048,U=1,R=1,empty_runs=0|1,2,3
+    14.402 ms   8.9%    240x  min     57.0 us  matmul [2048→1024] f16 native +residual gemm_f16_native T=2048,U=1,R=1,empty_runs=0|1,2,3
+    10.471 ms   6.5%     60x  min    172.7 us  attention attn_prefill_native T=2048,U=1,R=1,empty_runs=0|1,2,3
+     9.603 ms   5.9%    180x  min     52.9 us  matmul [1024→2048] f16 native gemm_f16_native T=2048,U=1,R=1,empty_runs=0|1,2,3
+     6.547 ms   4.0%    180x  min     35.9 us  delta_chunk delta_chunk_prep T=2048,U=1,R=1,empty_runs=0|1,2,3
+     6.380 ms   3.9%    180x  min     35.0 us  conv1d conv1d_tokens T=2048,U=1,R=1,empty_runs=0|1,2,3
+     6.338 ms   3.9%     60x  min    104.5 us  matmul [1024→4096+512+512] f16 native gemm_f16_native T=2048,U=1,R=1,empty_runs=0|1,2,3
+     3.093 ms   1.9%     10x  min    309.0 us  matmul [1024→248320] bf16 matvec_sk T=2048,U=1,R=1,empty_runs=0|1,2,3
+     2.044 ms   1.3%    180x  min      9.9 us  RmsNorm+fused[Silu,Mul] main T=2048,U=1,R=1,empty_runs=0|1,2,3
+     1.737 ms   1.1%    240x  min      7.0 us  matmul [3584→1024] f16 x→ranged f16 to_f16_ranged T=2048,U=1,R=1,empty_runs=0|1,2,3
+     1.718 ms   1.1%    480x  min      3.2 us  fused[Add]+RmsNorm main T=2048,U=1,R=1,empty_runs=0|1,2,3
+     1.250 ms   0.8%    180x  min      6.8 us  matmul [1024→32] f16 native narrow gemm_f16_native T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.790 ms   0.5%     60x  min     11.9 us  rope+qkv+cache_write rope_qkv T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.564 ms   0.3%    180x  min      2.9 us  RmsNorm+fused[Silu,Mul] range f16_range_fixup T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.412 ms   0.3%     60x  min      6.7 us  fused[Sigmoid,Mul] main T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.295 ms   0.2%    180x  min      1.3 us  conv1d conv1d_state T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.287 ms   0.2%    180x  min      1.4 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.180 ms   0.1%     20x  min      1.3 us  gather gather T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.174 ms   0.1%    180x  min      0.9 us  delta_rule delta_rule T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.143 ms   0.1%     60x  min      2.3 us  fused[Sigmoid,Mul] range f16_range_fixup T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.035 ms   0.0%     10x  min      3.5 us  RmsNorm main T=2048,U=1,R=1,empty_runs=0|1,2,3
+     0.022 ms   0.0%     10x  min      2.1 us  sample sample T=2048,U=1,R=1,empty_runs=0|1,2,3
+
+clock warm-ups: 1, 0.0 s

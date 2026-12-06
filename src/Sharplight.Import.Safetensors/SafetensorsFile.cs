@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Sharplight.Import.PyTorch;
+using Sharplight.Models;
 using Sharplight.Storage;
+using Sharplight.Tensors;
 
 namespace Sharplight.Import.Safetensors;
 
@@ -91,23 +93,39 @@ internal sealed unsafe class SafetensorsFile : IDisposable
                 Name = name,
                 DType = TorchDTypeName(entry.DType),
                 Type = entry.DType.ToDataType(),
-                Shape = entry.Shape,
+                Shape = entry.Permutation is { } permutation ? permutation.Select(p => entry.Shape[p]).ToArray() : entry.Shape,
                 Offset = entry.FileOffset,
                 ByteLength = entry.ByteLength,
                 File = this,
+                Converted = entry.Permutation is null ? null : Permuted(torch, entry, name),
             };
         }
     }
 
     /// <summary>
+    /// A tensor saved as a permuted view (a transposed weight, <see cref="TorchTensorEntry.Permutation"/>) in its logical row-major order: a
+    /// derived weight that reorders the stored bytes on first read (<see cref="TorchCheckpointFile.ReadLogical"/>, #1855).
+    /// </summary>
+    private static WeightInfo Permuted(TorchCheckpointFile torch, TorchTensorEntry entry, string name)
+    {
+        var shape = new Shape(entry.Permutation!.Select(p => (Dim)entry.Shape[p]));
+        return WeightInfo.Derived(name, entry.DType.ToDataType(), shape, () => torch.ReadLogical(entry));
+    }
+
+    /// <summary>
     /// Opens a PyTorch checkpoint (<c>.bin</c> / <c>.pt</c> / <c>.pth</c> / <c>.ckpt</c>) through the restricted unpickler of
     /// <c>Sharplight.Import.PyTorch</c> and presents its tensors like safetensors entries (offsets are absolute file offsets).
+    /// Tensors saved as a permuted view (e.g. a transposed <c>nn.Linear</c> weight) are accepted whatever
+    /// <see cref="TorchCheckpointOptions.AllowPermuted"/> says: their entry has the logical shape and a <see cref="SafetensorsTensor.Converted"/>
+    /// weight that reorders the stored bytes on first read, while <see cref="SafetensorsTensor.Pointer"/> / <see cref="SafetensorsTensor.Source"/>
+    /// still address the storage order.
     /// </summary>
     /// <param name="path">The checkpoint file.</param>
     /// <param name="options">Unpickler settings, or <see langword="null"/> for the defaults.</param>
     /// <returns>The opened file.</returns>
     /// <exception cref="UnsafePickleException">The pickle uses an opcode or global outside the tensor state-dict subset.</exception>
-    public static SafetensorsFile OpenTorch(string path, TorchCheckpointOptions? options = null) => new(TorchCheckpointFile.Open(path, options));
+    public static SafetensorsFile OpenTorch(string path, TorchCheckpointOptions? options = null)
+        => new(TorchCheckpointFile.Open(path, TorchCheckpointOptions.With(options, allowPermuted: true)));
 
     /// <summary>Opens a safetensors file, or any other file as a PyTorch checkpoint (<see cref="OpenTorch"/>), by its extension (<see cref="CheckpointFiles.IsSafetensors"/>).</summary>
     /// <param name="path">The checkpoint file.</param>

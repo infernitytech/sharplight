@@ -153,7 +153,7 @@ public sealed class ChatVideoDecoder
         _ => ".bin",
     };
 
-    /// <summary>A decoded frame resized with torchvision's antialiased bicubic (what qwen-vl-utils applies).</summary>
+    /// <summary>A decoded frame resized with torchvision's antialiased bicubic on uint8 (what qwen-vl-utils applies), bit for bit.</summary>
     private static RgbImage Resized(VideoFrame frame, int width, int height)
     {
         RgbImage image = frame.ToImage();
@@ -163,7 +163,8 @@ public sealed class ChatVideoDecoder
             return new RgbImage(width, height, image.Rgb.ToArray());
         }
 
-        byte[] resized = VisionPreprocessor.Resize(MemoryArrays.Indexable(image.Rgb), image.Width, image.Height, width, height, ImageResampleFilter.Bicubic);
+        byte[] resized = VisionPreprocessor.Resize(MemoryArrays.Indexable(image.Rgb), image.Width, image.Height, width, height, ImageResampleFilter.Bicubic,
+            ImageResizeReference.Torchvision);
         return new RgbImage(width, height, resized);
     }
 }

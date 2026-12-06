@@ -155,7 +155,7 @@ internal sealed partial class GraphLowerer
     /// the tiles a short run does not have). <paramref name="mixRun"/> &gt; 0 skips runs shorter than that (mixed steps, where split-K decoding takes them).
     /// </summary>
     private KernelVariant NativeFlashVariant(AttentionPlan plan, Func<Bindings, bool> when, long mixRun = 0, bool headBlocks = false, bool tail = false,
-        bool queryHalf = false, bool fp4Out = false)
+        bool queryHalf = false, bool fp4Out = false, IReadOnlyDictionary<string, string>? epilogue = null)
     {
         var q = plan.Q;
         var runs = plan.Runs;
@@ -206,6 +206,12 @@ internal sealed partial class GraphLowerer
             // #1276: the o projection's FP4 rows (E2M1 conversions of the family-specific architecture).
             macros["FN_F4OUT"] = "1";
             macros["SL_FAMILY_ARCH"] = "1";
+        }
+
+        foreach (var (name, value) in epilogue ?? new Dictionary<string, string>())
+        {
+            // #1480: the output gate (FN_GATE) and the E4M3 rows (FN_F8OUT) of PlanAttentionGate.
+            macros[name] = value;
         }
 
         if (tail)
@@ -298,10 +304,11 @@ internal sealed partial class GraphLowerer
     /// selects whose pass has <see cref="NativeTailMinTiles"/> to <paramref name="tiles"/> query tiles and gains from the split
     /// (<see cref="NativeTailPays"/>); grid y = tiles + extra rows.
     /// </summary>
-    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles, bool queryHalf = false, bool fp4Out = false)
+    private KernelVariant NativeTailVariant(AttentionPlan plan, Func<Bindings, bool> when, long tiles, bool queryHalf = false, bool fp4Out = false,
+        IReadOnlyDictionary<string, string>? epilogue = null)
     {
         var q = plan.Q;
-        var plain = NativeFlashVariant(plan, when, tail: true, queryHalf: queryHalf, fp4Out: fp4Out);
+        var plain = NativeFlashVariant(plan, when, tail: true, queryHalf: queryHalf, fp4Out: fp4Out, epilogue: epilogue);
         var pays = new bool[tiles + 1];
         for (int n = NativeTailMinTiles; n <= tiles; n++)
         {

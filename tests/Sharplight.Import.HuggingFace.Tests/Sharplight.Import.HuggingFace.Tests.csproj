@@ -19,5 +19,7 @@
     <Compile Include="../Shared/TestGpu.cs" Link="Shared/TestGpu.cs" />
     <Compile Include="../Shared/DeviceMemoryTraceAttribute.cs" Link="Shared/DeviceMemoryTraceAttribute.cs" />
     <Compile Include="../Shared/ModelFiles.cs" Link="Shared/ModelFiles.cs" />
+    <Compile Include="../Sharplight.Import.PyTorch.Tests/PickleBuilder.cs" Link="Shared/PickleBuilder.cs" />
+    <Compile Include="../Sharplight.Import.PyTorch.Tests/CheckpointFiles.cs" Link="Shared/CheckpointFiles.cs" />
   </ItemGroup>
 </Project>
