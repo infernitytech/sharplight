@@ -6,7 +6,9 @@
 // Gather rows: table [V, D] of format WFMT (ROW_BYTES per row) or f32 with row stride TS
 // (when WFMT == FMT_F32 and TS is defined the table may be an intermediate); idx i32 [N];
 // out dense [N, D] f32. One thread per 8 values.
-// Macros: D, WFMT, ROW_BYTES
+// SUB_D (optional): a table row is D / SUB_D stored rows of SUB_D values, ROW_BYTES each — a rank-3 [V, H, W] table whose
+// W-value rows were repacked one by one (Q8_0R, #1799).
+// Macros: D, WFMT, ROW_BYTES, SUB_D
 struct GatherParams
 {
 #if HAS_GRID
@@ -29,7 +31,11 @@ void gather(uint3 dtid : SV_DispatchThreadID, uniform GatherParams p)
     uint n = id / G, g = id % G;
     uint row = uint(p.idx[n]);
     float v[8];
+#ifdef SUB_D
+    load8(p.table, ROW_BYTES, row * (D / SUB_D) + g / (SUB_D / 8), g % (SUB_D / 8), v);
+#else
     load8(p.table, ROW_BYTES, row, g, v);
+#endif
     float* yr = p.y + uint64_t(n) * D + g * 8;
     [ForceUnroll] for (int i = 0; i < 8; i++) yr[i] = v[i];
 }

@@ -67,4 +67,11 @@
   <StreamGeometry x:Key="IconCube">M12 2.5 L20.5 7 V17 L12 21.5 L3.5 17 V7 Z M12 21.5 V12 M12 12 L3.5 7 M12 12 L20.5 7</StreamGeometry>
   <StreamGeometry x:Key="IconBio">M7 3 C7 8 17 8 17 12 C17 16 7 16 7 21 M17 3 C17 8 7 8 7 12 C7 16 17 16 17 21 M8.5 6 H15.5 M8.5 18 H15.5</StreamGeometry>
   <StreamGeometry x:Key="IconMemory">M3 7 H21 V17 H3 Z M7 10 V14 M11 10 V14 M15 10 V14 M19 10 V14 M6 17 V20 M18 17 V20</StreamGeometry>
+  <StreamGeometry x:Key="IconUser">M12 12 A4 4 0 1 0 12 4 A4 4 0 1 0 12 12 Z M4 21 C4 16.5 7.6 14 12 14 C16.4 14 20 16.5 20 21</StreamGeometry>
+  <StreamGeometry x:Key="IconUsers">M9 11 A3.5 3.5 0 1 0 9 4 A3.5 3.5 0 1 0 9 11 Z M2.5 20 C2.5 16.2 5.4 13.5 9 13.5 C12.6 13.5 15.5 16.2 15.5 20 M16 4.3 A3.5 3.5 0 0 1 16 10.7 M18 13.8 C20.2 14.6 21.5 16.9 21.5 20</StreamGeometry>
+  <StreamGeometry x:Key="IconShield">M12 2.5 L20 5.5 V11.5 C20 16.5 16.6 20 12 21.5 C7.4 20 4 16.5 4 11.5 V5.5 Z M8.5 12 L11 14.5 L15.5 9.5</StreamGeometry>
+  <StreamGeometry x:Key="IconSun">M12 16 A4 4 0 1 0 12 8 A4 4 0 1 0 12 16 Z M12 2 V4 M12 20 V22 M2 12 H4 M20 12 H22 M4.9 4.9 L6.3 6.3 M17.7 17.7 L19.1 19.1 M4.9 19.1 L6.3 17.7 M17.7 6.3 L19.1 4.9</StreamGeometry>
+  <StreamGeometry x:Key="IconMoon">M20.5 14.5 A8.5 8.5 0 1 1 9.5 3.5 A7 7 0 0 0 20.5 14.5 Z</StreamGeometry>
+  <StreamGeometry x:Key="IconBuilding">M4 21 V4 H14 V21 M14 9 H20 V21 M2.5 21 H21.5 M7.5 8 H10.5 M7.5 12 H10.5 M7.5 16 H10.5 M17 13 H17.01 M17 17 H17.01</StreamGeometry>
+  <StreamGeometry x:Key="IconList">M8 6 H20 M8 12 H20 M8 18 H20 M4 6 H4.01 M4 12 H4.01 M4 18 H4.01</StreamGeometry>
 </ResourceDictionary>
