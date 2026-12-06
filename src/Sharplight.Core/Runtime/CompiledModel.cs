@@ -128,7 +128,7 @@ public sealed class CompiledModel : IDisposable
     /// The state scope of this model's segments (<see cref="CompileOptions.StateScope"/>). A model compiled with it in its options holds no
     /// state buffers of its own for the states the two graphs share (the same <see cref="Models.StateDefinition"/> objects) on a device: it
     /// reads and writes this model's, and its runs are ordered with this model's on the device (e.g. a draft head's context pass,
-    /// <see cref="Llm.Serving.MultiSequenceDecoder"/>).
+    /// <see cref="Llm.Serving.MultiSequenceCompilation"/>).
     /// </summary>
     internal object? StateScope { get; private init; }
     /// <summary>The options the graph was compiled with.</summary>
@@ -1354,7 +1354,7 @@ public sealed class CompiledModel : IDisposable
     /// False when some segment that takes the input cannot copy from the output's producer (another device or provider, a streamed or sparse
     /// segment); the caller then reads the bytes back and sets them. A false return may leave the input partly written.
     /// </returns>
-    internal bool TrySetInputFrom(Value input, CompiledModel source, string output, long outputByteOffset, long bytes)
+    public bool TrySetInputFrom(Value input, CompiledModel source, string output, long outputByteOffset, long bytes)
     {
         if (!source.Graph.Outputs.TryGetValue(output, out var v) || v.Type != input.Type)
         {

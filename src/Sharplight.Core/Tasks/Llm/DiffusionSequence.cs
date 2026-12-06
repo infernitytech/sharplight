@@ -6,7 +6,7 @@ namespace Sharplight.Llm;
 /// model's <see cref="Models.WellKnown.DenoiseGraph"/> over <see cref="Tokens"/> and hands every row's logits to <see cref="Apply"/> until
 /// <see cref="Done"/>; several sequences can share one pass. Shared by <see cref="TextDiffusionGenerator"/> and the serving engine.
 /// </summary>
-internal sealed class DiffusionSequence
+public sealed class DiffusionSequence
 {
     private readonly int _maskToken;
     private readonly bool _shiftLogits;

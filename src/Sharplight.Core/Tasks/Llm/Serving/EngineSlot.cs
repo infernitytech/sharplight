@@ -1,7 +1,7 @@
 namespace Sharplight.Llm.Serving;
 
 /// <summary>Scheduler view of one decoder slot: the tokens its context holds and the sequence using it.</summary>
-internal sealed class EngineSlot(int index)
+public sealed class EngineSlot(int index)
 {
     /// <summary>Decoder slot index.</summary>
     public int Index { get; } = index;

@@ -46,7 +46,7 @@ public sealed class ChatOwnVoiceTests
     {
         var d = new FakeBatchDecoder(1) { HiddenSize = Width };
         d.Script("hello");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var sink = new RecordingSink();
         var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink }, TestContext.Current.CancellationToken)
             .CompleteAsync(TestContext.Current.CancellationToken);
@@ -73,7 +73,7 @@ public sealed class ChatOwnVoiceTests
     {
         var d = new FakeBatchDecoder(1) { HiddenSize = Width };
         d.Script("ok");
-        using (var e = new InferenceEngine(d, new FakeTokenizer()))
+        using (var e = T.Sequential(d))
         {
             var sink = new RecordingSink { IncludesPrompt = true };
             await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink, BypassPrefixCache = true },
@@ -114,7 +114,7 @@ public sealed class ChatOwnVoiceTests
     [Fact]
     public void Engine_refuses_a_sink_on_a_decoder_without_hidden_states()
     {
-        using var e = new InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
+        using var e = T.Sequential(new FakeBatchDecoder(1));
         var ex = Assert.Throws<EngineException>(() => e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), HiddenStates = new RecordingSink() }, TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", ex.Code);
     }

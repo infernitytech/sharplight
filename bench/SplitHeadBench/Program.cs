@@ -63,23 +63,11 @@ using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 }));
 Console.Error.WriteLine($"load: {load.Elapsed.TotalSeconds:F1} s");
 bool allLogits = argv.Contains("--all-logits");
-InferenceSession? session = null;
-IBatchDecoder dec;
-CompiledModel compiled;
-if (allLogits)
-{
-    // Two slots: the multi-sequence decoder, which returns logits for several rows of a step (the session decoder: the last row's only).
-    var multi = (MultiSequenceDecoder)model.CreateBatchDecoder(2, ctx, maxLogitsRows: promptTokens, kvCacheTokens: 0);
-    dec = multi;
-    compiled = multi.Compiled;
-}
-else
-{
-    // The single-slot decoder CreateBatchDecoder(1, ...) returns, built here so that its session's segments can be profiled.
-    session = model.CreateSession();
-    dec = new SessionBatchDecoder(session, ownsSession: false);
-    compiled = session.Compiled;
-}
+// The single-slot decoder CreateBatchDecoder(1, ...) returns, built here so that its session's segments can be profiled; with --all-logits its
+// session returns the logits of every prompt row (maxLogitsRows, #1972; the multi-sequence decoder did before the open-core split).
+var session = model.CreateSession(maxLogitsRows: allLogits ? promptTokens : 1);
+IBatchDecoder dec = new SessionBatchDecoder(session, ownsSession: false);
+CompiledModel compiled = session.Compiled;
 
 using var sessionOwner = session;
 using var decOwner = dec;

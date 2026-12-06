@@ -2,7 +2,7 @@
 
 The OpenAI- and Anthropic-compatible endpoints of `Sharplight.AspNetCore` serve one process-wide setup by default: the models of one
 `ModelHost`, a static key list and global defaults. Hosts that serve several tenants, spaces or endpoints from one process plug in at
-these seams; without them everything behaves as before.
+these seams (requests run on the engine of the model: the open sequential engine, or a batching engine registered by Sharplight Server); without them everything behaves as before.
 
 | Seam | Interface / type | Default |
 |---|---|---|
@@ -12,7 +12,7 @@ these seams; without them everything behaves as before.
 | Quotas, rate limits, concurrency | `IRequestAdmission.AdmitAsync(context, model, http)`; throw `ApiException.TooManyRequests(...)` to refuse, return a handle to hold a slot | none |
 | Usage | `IUsageObserver.OnRequestCompleted(SharplightUsage)` | none |
 | Metrics | `SharplightServerMetrics`, meter `Sharplight.AspNetCore` | always registered |
-| Prefix-cache isolation | `SharplightRequestContext.Scope` → `GenerationRequest.CachePartition` | one partition |
+| Context-reuse isolation (prefix-cache isolation on a batching engine) | `SharplightRequestContext.Scope` → `GenerationRequest.CachePartition` | one partition |
 
 Hooks are taken from the `SharplightEndpointOptions` of the mapping first, then from the container, then the defaults.
 
@@ -22,9 +22,9 @@ Hooks are taken from the `SharplightEndpointOptions` of the mapping first, then 
 
 | Property | Effect |
 |---|---|
-| `Scope` | opaque isolation key (tenant, space, endpoint). Partitions the engine's prefix cache: a request only reuses or shares KV cache entries of requests with the same scope, so identical prompts of different scopes never share cache entries and a cache hit cannot tell one scope what another sent (timing side channel). Tags usage records and metrics. Null = the default scope. |
+| `Scope` | opaque isolation key (tenant, space, endpoint). Partitions the engine's reusable KV context (`CachePartition`): a request only reuses cached context of requests with the same scope, so a cache hit cannot tell one scope what another sent (timing side channel). The open sequential engine reuses one session's context for a continuing prompt; a batching engine (Sharplight Server) shares blocks across requests inside a partition. Tags usage records and metrics. Null = the default scope. |
 | `Principal` | who sends the request (from authentication); reported with the usage |
-| `Tenant` | fair-share id for the engine's queue; default: scope plus the end-user id (`user`, `metadata.user_id`) or the key |
+| `Tenant` | fair-share id for a batching engine's queue (Sharplight Server; the open sequential engine's queue is FIFO and records it only in usage); default: scope plus the end-user id (`user`, `metadata.user_id`) or the key |
 | `Models` | alias → registered model name. Only these names are accepted (others answer 404 `model_not_found`, as OpenAI does) and `/v1/models` lists only them; responses report the alias. Null = every served model. |
 | `DefaultModel` | alias used when a request names no model |
 | `Defaults` | `SharplightRequestDefaults`: sampling defaults, default and maximum generated tokens (requests above the limit are cut to it), request timeout, a default system prompt (put first when the messages have none) |
@@ -112,14 +112,14 @@ The same data feeds `System.Diagnostics.Metrics` instruments on the meter `Sharp
 | `sharplight.server.request.duration` (histogram) | s | as requests |
 | `sharplight.server.time_to_first_token` (histogram) | s | `sharplight.api`, `sharplight.model`, `sharplight.scope` |
 
-The Prometheus text on `/metrics` (engine metrics per model) is unchanged.
+The Prometheus text on `/metrics` carries the engine metrics per model (what the sequential engine reports: docs/api-overview.md, section 4).
 
 ## In-process callers: `ServingChatClient`
 
 Code in the same process (a chat UI, an agent) can use a model of the host through Microsoft.Extensions.AI with the same isolation:
 `new ServingChatClient(modelService, new ServingChatClientOptions { Tenant = ..., CachePartition = scope, DefaultSystemPrompt = ... })`
-(`Sharplight.Extensions.AI`) is an `IChatClient` over the batched serving engine; its requests are batched with the HTTP traffic,
-queued fairly per tenant and isolated in the prefix cache per partition. Per call, `ChatOptions.AdditionalProperties` can override
+(`Sharplight.Extensions.AI`) is an `IChatClient` over the serving engine; its requests share the engine (and its FIFO queue) with the HTTP traffic. On a batching
+engine from Sharplight Server they are also batched with it, queued fairly per tenant and isolated in the prefix cache per partition. Per call, `ChatOptions.AdditionalProperties` can override
 the tenant, partition and priority (`ServingChatClient.TenantProperty`, `CachePartitionProperty`, `PriorityProperty`).
 
 ## Stored state

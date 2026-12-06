@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>Vectorized helpers over a logits row.</summary>
-internal static class LogitsMath
+public static class LogitsMath
 {
     /// <summary>Index of the largest value (the first one on ties). NaN entries never win; 0 when no entry is a number.</summary>
     public static int ArgMax(ReadOnlySpan<float> values)

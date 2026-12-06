@@ -3,6 +3,8 @@
 Agent notes moved from CLAUDE.md (#1065). The Mac mini, macOS CI, Metal kernels and precompilation, largest-buffer splitting, the macOS native heap. User-facing docs: docs/macos.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
+
 - Mac mini disk (#1048, docs/macos.md "Disk space"): 228 GB shared by all slots, so it fills fast. Models live in `~/models/<category>/<name>` (one shared copy per model:
   link (`ln`, same-folder symlinks) instead of copying; the HF hub cache `~/.cache/huggingface` holds only small files), scratch in `~/scratch/i<issue>` or `/tmp/i<issue>`.
   `tools/infra/disk-guard.sh` runs every 20 min as the LaunchAgent `dev.sharplight.disk-guard` (`tools/infra/disk-guard-install.sh`; re-run it after changing the script):

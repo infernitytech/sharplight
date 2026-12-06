@@ -508,6 +508,7 @@ public sealed class ModelService
                 BypassPrefixCache = template.BypassPrefixCache || speech.IncludesPrompt,
                 StopTokenIds = [.. template.StopTokenIds, .. speech.StopTokens.Select(Tokenizer.TokenId).OfType<int>().Where(id => !template.StopTokenIds.Contains(id))],
             };
+            speech.ServiceFirstAudioHold = Options.SpokenFirstAudioHold;
             speech.SetPrompt(template);
         }
 

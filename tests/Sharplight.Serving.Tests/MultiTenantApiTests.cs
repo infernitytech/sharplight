@@ -232,8 +232,8 @@ public sealed class MultiTenantApiTests : IAsyncLifetime
     {
         string prompt = "a long shared system prompt and question";
         var (_, first, _) = await Send(HttpMethod.Post, "/t1/v1/chat/completions", Chat("chat", prompt), "key-1");
-        var (_, otherScope, _) = await Send(HttpMethod.Post, "/t2/v1/chat/completions", Chat("same", prompt), "key-2");
         var (_, sameScope, _) = await Send(HttpMethod.Post, "/t1/v1/chat/completions", Chat("chat", prompt), "key-1");
+        var (_, otherScope, _) = await Send(HttpMethod.Post, "/t2/v1/chat/completions", Chat("same", prompt), "key-2");
         static int Cached(JsonElement body) => body.GetProperty("usage").GetProperty("prompt_tokens_details").GetProperty("cached_tokens").GetInt32();
         Assert.Equal("I am A", Content(otherScope));   // the same model ...
         Assert.Equal(0, Cached(first));

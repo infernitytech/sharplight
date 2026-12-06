@@ -1,6 +1,6 @@
 // Parity harness of the top-20 sweep.
 //
-//   ParitySweep <model path> <spec.json> <out.json> [--cpu] [--gen N] [--no-gen] [--teacher reference.json] [--convert package.slm] [--devices N] [--cpu-offload] [--draft mtp.gguf] [--mtp N] [--gpu-mem GiB] [--cuda]
+//   ParitySweep <model path> <spec.json> <out.json> [--cpu] [--gen N] [--no-gen] [--teacher reference.json] [--convert package.slm] [--devices N] [--cpu-offload] [--gpu-mem GiB] [--cuda]
 //
 // --cuda runs on the CUDA provider (machines without a working Vulkan driver); the default GPU is the first available one (Vulkan first).
 //
@@ -33,9 +33,7 @@ bool noGen = args.Contains("--no-gen");
 string? teacher = null;
 string? convert = null;
 int deviceCount = 1;
-string? draft = null;
 long? memoryLimit = null;
-int mtpDrafts = 0;
 bool cpuOffload = args.Contains("--cpu-offload");
 int gen = 48;
 for (int i = 3; i < args.Length - 1; i++)
@@ -47,14 +45,6 @@ for (int i = 3; i < args.Length - 1; i++)
     else if (args[i] == "--gpu-mem")
     {
         memoryLimit = (long)(double.Parse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture) * (1L << 30));
-    }
-    else if (args[i] == "--draft")
-    {
-        draft = args[i + 1];
-    }
-    else if (args[i] == "--mtp")
-    {
-        mtpDrafts = int.Parse(args[i + 1]);
     }
     else if (args[i] == "--devices")
     {
@@ -100,7 +90,6 @@ if (convert is not null)
 using var model = new LlmModel(TaskModel.Load(runtime.Loader, new LlmLoadOptions
 {
     ModelPath = modelPath,
-    Auxiliary = draft is null ? new Dictionary<string, string>(StringComparer.Ordinal) : new Dictionary<string, string>(StringComparer.Ordinal) { [Sharplight.Vision.AuxiliaryRoles.Draft] = draft },
     Devices = slots,
     Fallback = fallback,
     ContextLength = 2048,
@@ -217,45 +206,6 @@ if (!noGen)
     }
 
     result["greedy"] = greedy;
-
-    // Multi-token prediction: the same greedy continuations through the engine with the model's MTP head drafting; the text must not change.
-    if (mtpDrafts > 0)
-    {
-        result["has_draft_head"] = model.HasDraftHead;
-        if (model.HasDraftHead)
-        {
-            var speculative = new JsonArray();
-            var decoder = model.CreateBatchDecoder(1, maxLogitsRows: mtpDrafts + 1, draftTokens: mtpDrafts);
-            using var engine = new Sharplight.Llm.Serving.InferenceEngine(decoder, tok,
-                new Sharplight.Llm.Serving.EngineOptions { Speculator = model.CreateMtpSpeculator(1, mtpDrafts) });
-            foreach (var (name, ids) in prompts)
-            {
-                var request = new Sharplight.Llm.Serving.GenerationRequest
-                {
-                    PromptTokens = ids,
-                    MaxTokens = gen,
-                    StopAtEog = false,
-                    Sampling = Sharplight.Llm.SamplingOptions.Greedy,
-                };
-                var text = new System.Text.StringBuilder();
-                foreach (var chunk in engine.Submit(request).ReadAllAsync().ToBlockingEnumerable())
-                {
-                    text.Append(chunk.Text);
-                }
-
-                speculative.Add((JsonNode)new JsonObject { ["prompt"] = name, ["text"] = text.ToString() });
-            }
-
-            var metrics = engine.GetMetrics();
-            result["mtp"] = new JsonObject
-            {
-                ["greedy"] = speculative,
-                ["draft_tokens"] = metrics.DraftTokens,
-                ["accepted_draft_tokens"] = metrics.AcceptedDraftTokens,
-                ["acceptance_rate"] = metrics.DraftAcceptanceRate,
-            };
-        }
-    }
 
     // Teacher forcing on the reference's tokens: our logits at the reference's top-5 ids per step (precision diagnostics).
     if (teacher is not null)

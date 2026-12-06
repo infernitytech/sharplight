@@ -12,7 +12,7 @@ namespace Sharplight.Llm.Serving;
 /// so that reading it after the next <see cref="Advance"/> throws <see cref="InvalidOperationException"/>. Release builds return the views
 /// as they are (no wrapper, no allocation). Used by the scheduler thread only.
 /// </summary>
-internal sealed class StepViewGuard
+public sealed class StepViewGuard
 {
 #if DEBUG
     private long _step;

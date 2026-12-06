@@ -11,7 +11,7 @@ namespace Sharplight.Llm.Serving;
 /// <para>
 /// The open engine (<see cref="Hosting.SequentialEngineFactory"/>, the default) runs one request at a time per session, each with its own
 /// sampling; further requests wait in a bounded FIFO queue. Continuous batching (several sequences per forward pass, a cross-request prefix
-/// cache) is a Sharplight Server feature (<see cref="Hosting.BatchingEngineFactory"/>, moving to Sharplight Server, docs/migration.md).
+/// cache) is a Sharplight Server feature (<c>BatchingEngineFactory</c>, moving to Sharplight Server, docs/migration.md).
 /// </para>
 /// Thread safety: all members may be called from any thread. The engine owns its decoders and <see cref="Media"/> and disposes them.
 /// </summary>

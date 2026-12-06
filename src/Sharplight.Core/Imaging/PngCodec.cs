@@ -211,7 +211,7 @@ public static class PngCodec
     /// <summary>Reads a PNG file.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not a PNG this decoder supports, or it is damaged.</exception>
-    internal static RgbImage Read(string path) => Decode(File.ReadAllBytes(path));
+    public static RgbImage Read(string path) => Decode(File.ReadAllBytes(path));
 
     internal static byte[] CompressRows(RgbImage image, CompressionLevel level)
     {

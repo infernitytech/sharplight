@@ -1,12 +1,11 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
-using Sharplight.Llm.Serving;
 using Sharplight.AspNetCore;
 
 namespace Sharplight.Serving.Tests;
 
-/// <summary>Liveness / readiness probes, tenant identification and the bounded fair-share bookkeeping.</summary>
+/// <summary>Liveness / readiness probes and tenant identification.</summary>
 public class OperationsTests
 {
     [Fact]
@@ -39,17 +38,5 @@ public class OperationsTests
         var other = new DefaultHttpContext();
         other.Request.Headers["x-api-key"] = "sk-secret";
         Assert.Equal(byKey, Tenants.Of(other, null));
-    }
-
-    [Fact]
-    public void FairShare_ForgetsIdleTenants()
-    {
-        var q = new RequestQueue(TimeSpan.FromTicks(1));   // usage decays immediately
-        for (int i = 0; i < 5000; i++)
-        {
-            q.Charge("t" + i, 10);
-        }
-
-        Assert.True(q.TenantCount <= 4096, $"{q.TenantCount} tenants tracked");
     }
 }
