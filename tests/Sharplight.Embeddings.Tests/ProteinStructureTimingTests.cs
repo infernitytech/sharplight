@@ -4,7 +4,7 @@ using Sharplight.Bio;
 namespace Sharplight.Embeddings.Tests;
 
 /// <summary>
-/// Time per ESMFold pass (folding trunk + structure module) at 72 / 256 / 512 residues (#1870, docs/benchmarks/1870.md). Opt-in
+/// Time per ESMFold pass (folding trunk + structure module) at 72 / 256 / 512 / 1000 residues (#1870, docs/benchmarks/1870.md). Opt-in
 /// (SHARPLIGHT_FOLD_BENCH=1; device via SHARPLIGHT_FOLD_BENCH_DEVICE, default vulkan = the GPU under test; SHARPLIGHT_FOLD_BENCH_RUNS, default 3).
 /// A pass is the difference of a prediction with 3 recycles (4 passes) and one without (1 pass) over 3, so the language model's time cancels; the
 /// minimum over the runs after a warm-up (which compiles the length's trunk graph on a GPU).
@@ -18,6 +18,7 @@ public class ProteinStructureTimingTests
     [InlineData(72)]
     [InlineData(256)]
     [InlineData(512)]
+    [InlineData(1000)]
     public async Task TimePerPass(int length)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_FOLD_BENCH") == "1", "Set SHARPLIGHT_FOLD_BENCH=1 to run.");
