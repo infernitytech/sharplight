@@ -16,10 +16,22 @@ internal sealed partial class GraphLowerer
     /// <see cref="MmqSlicedEpilogueSource"/>): the outputs of the column members (<paramref name="Output"/> the first) and the member units.
     /// </summary>
     private sealed record MmqEpilogueCode(string Source, TensorRef[] Args, int[] Kinds, KernelArg[] Scalars, TensorRef Output, List<Node> Group, string Label,
-        TensorRef[]? Members = null, LoweringUnit[]? MemberUnits = null)
+        TensorRef[]? Members = null, LoweringUnit[]? MemberUnits = null, KvHalfCopy?[]? MemberCopies = null)
     {
-        /// <summary>The tensors the launch writes: the members' outputs, or the group's output.</summary>
+        /// <summary>The members' outputs, or the group's output.</summary>
         public TensorRef[] Outputs => Members ?? [Output];
+
+        /// <summary>The f16 copies of the members that attention reads as an f16 K / V cache (<see cref="SlicedMemberKvHalfCopy"/>, #1940), in member order.</summary>
+        public KvHalfCopy[] HalfCopies => [.. (MemberCopies ?? []).OfType<KvHalfCopy>()];
+
+        /// <summary>The tensors the launch writes, in the order of its pointer arguments: <see cref="Outputs"/>, then the f16 copies (<c>yh0</c> .. <c>yh2</c>).</summary>
+        public TensorRef[] Writes => [.. Outputs, .. HalfCopies.Select(c => c.Copy)];
+
+        /// <summary>
+        /// True once every member copy's readers took it (<see cref="KvHalfCopy.HalfOnly"/>, settled after the segment is lowered): the store
+        /// then skips the f32 rows of those members (<c>MM_EPI_YSPLIT_HO</c>).
+        /// </summary>
+        public bool HalfOnly => HalfCopies is { Length: > 0 } copies && copies.All(c => c.HalfOnly);
     }
 
     /// <summary>
@@ -149,6 +161,7 @@ internal sealed partial class GraphLowerer
             outputs.Add(y);
         }
 
+
         var args = new List<TensorRef>();
         var argIndex = new Dictionary<Value, int>();
         var scalars = new EpilogueScalars();
@@ -250,6 +263,9 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
+        // The members attention reads as K / V get f16 copies the store writes too (#1940).
+        KvHalfCopy?[] copies = [.. memberOutputs.Select((value, m) => SlicedMemberKvHalfCopy(value, outputs[m], members[m].Group))];
+
         src.AppendLine(CultureInfo.InvariantCulture, $"#define MM_EPI_SCALARS {scalars.Fields}");
         src.Append(functions.ToString().Replace("SL_MM_SCALAR_PARAMS", scalars.Parameters, StringComparison.Ordinal));
         calls = [.. calls.Select(c => c.Replace("SL_MM_SCALAR_READS", scalars.Reads, StringComparison.Ordinal))];
@@ -263,17 +279,76 @@ internal sealed partial class GraphLowerer
         src.Append(CultureInfo.InvariantCulture, $"  return {calls[^1]}; \\\n}}\n");
         List<Node> group = [.. epilogue.Group, .. members.SelectMany(mb => mb.Group.Fused!)];
         string label = $" fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]+{members.Count} slices fused[{string.Join(",", members[0].Group.Fused!.Select(g => g.Op.Name))}]";
-        return new MmqEpilogueCode(src.ToString(), [.. args], [], scalars.Args, outputs[0], group, label, [.. outputs], [.. members.Select(mb => mb.Group)]);
+        if (copies.Any(c => c is not null))
+        {
+            int mask = 0;
+            for (int m = 0; m < copies.Length; m++)
+            {
+                mask |= copies[m] is null ? 0 : 1 << m;
+            }
+
+            src.AppendLine(CultureInfo.InvariantCulture, $"#define MM_EPI_YSPLIT_H {mask}");
+            label += " →f16 k/v";
+        }
+
+        return new MmqEpilogueCode(src.ToString(), [.. args], [], scalars.Args, outputs[0], group, label, [.. outputs], [.. members.Select(mb => mb.Group)], copies);
+    }
+
+    /// <summary>The f16 K / V copies of column members (<see cref="SlicedMemberKvHalfCopy"/>) by their member unit, for the members' own launches.</summary>
+    private readonly Dictionary<LoweringUnit, KvHalfCopy> _slicedMemberCopies = [];
+
+    /// <summary>
+    /// The f16 copy of column member <paramref name="unit"/>'s output <paramref name="value"/> (dense f32 rows <paramref name="y"/> in the arena)
+    /// that the sliced store of a QDQ encoder's merged q / k / v projection writes beside (or instead of) its f32 rows (<c>MM_EPI_YSPLIT_H</c>,
+    /// #1940), when every reader of the member is bidirectional attention reading it as K or V through views (<see cref="KvHalfCopyOf"/>):
+    /// attention then reads K / V as an f16 cache as with a fused projection's copy (<see cref="ProducerKvHalfCopy"/>; the copy rounds as
+    /// <c>fe</c>'s own conversion of f32 K / V, so the scores are the same). The member's own launches (the batches the store does not serve)
+    /// convert their f32 rows (<see cref="EmitKvHalfConversion"/>). Null when not applicable or <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c>.
+    /// </summary>
+    private KvHalfCopy? SlicedMemberKvHalfCopy(Value value, TensorRef y, LoweringUnit unit)
+    {
+        if (_slicedMemberCopies.TryGetValue(unit, out var known))
+        {
+            return known;
+        }
+
+        if (!DiagnosticSwitches.AttentionKvHalfCopy || _launchCondition is not null || _opt.MatMulInputStatistics is not null
+            || KvHalfCopyOf(value, y, y.Shape[^1]) is not { } copy)
+        {
+            return null;
+        }
+
+        if (copy.HasQueries || copy.Column0 != 0 || copy.Copy.ByteOffset % 16 != 0)
+        {
+            // Not a whole-member copy the store can write: attention must not find it (its scratch stays unused).
+            _kvHalfCopies.Remove(value);
+            return null;
+        }
+
+        _slicedMemberCopies[unit] = copy;
+        return copy;
     }
 
     /// <summary>The epilogue's macros of <paramref name="code"/> over <paramref name="macros"/> (<c>MM_EPI</c>, the tensor count and kinds).</summary>
-    private static Dictionary<string, string> MmqEpilogueMacros(MmqEpilogueCode code, Dictionary<string, string> macros)
+    /// <remarks>With <paramref name="halfOnly"/> the members with f16 copies store no f32 rows (<c>MM_EPI_YSPLIT_HO</c>, #1940).</remarks>
+    private static Dictionary<string, string> MmqEpilogueMacros(MmqEpilogueCode code, Dictionary<string, string> macros, bool halfOnly = false)
     {
         var m = new Dictionary<string, string>(macros)
         {
             ["MM_EPI"] = "1",
             ["MM_EPI_ARGS"] = code.Args.Length.ToString(CultureInfo.InvariantCulture),
         };
+        if (halfOnly)
+        {
+            int mask = 0;
+            for (int i = 0; i < code.MemberCopies!.Length; i++)
+            {
+                mask |= code.MemberCopies[i] is null ? 0 : 1 << i;
+            }
+
+            m["MM_EPI_YSPLIT_HO"] = mask.ToString(CultureInfo.InvariantCulture);
+        }
+
         for (int i = 0; i < code.Kinds.Length; i++)
         {
             m["MM_EPI_K" + i] = code.Kinds[i].ToString(CultureInfo.InvariantCulture);
@@ -283,17 +358,17 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary><c>gemm_mmq</c> compiled with the store epilogue <paramref name="code"/> (<c>MM_EPI</c>) and <paramref name="macros"/>.</summary>
-    private CompiledKernel MmqEpilogueKernel(MmqEpilogueCode code, Dictionary<string, string> macros)
-        => _compiler.Compile("mmq_epi.slang", code.Source + "#include \"mmq.slang\"\n", "gemm_mmq", _opt.Target, MmqEpilogueMacros(code, macros), _opt.Cache,
+    private CompiledKernel MmqEpilogueKernel(MmqEpilogueCode code, Dictionary<string, string> macros, bool halfOnly = false)
+        => _compiler.Compile("mmq_epi.slang", code.Source + "#include \"mmq.slang\"\n", "gemm_mmq", _opt.Target, MmqEpilogueMacros(code, macros, halfOnly), _opt.Cache,
             cancellationToken: _opt.Compile.CancellationToken);
 
     /// <summary>
     /// <c>splitk_reduce</c> (matmul.slang) applying the store epilogue <paramref name="code"/> of the Slang int8 GEMM to the reduced sums (#1746),
     /// for the K-split launches of the GEMM (DINOv2-L at batch 1).
     /// </summary>
-    private CompiledKernel MmqReduceEpilogueKernel(MmqEpilogueCode code, Dictionary<string, string> macros)
+    private CompiledKernel MmqReduceEpilogueKernel(MmqEpilogueCode code, Dictionary<string, string> macros, bool halfOnly = false)
     {
-        var m = MmqEpilogueMacros(code, macros);
+        var m = MmqEpilogueMacros(code, macros, halfOnly);
         m["KERNEL_SPLITK_REDUCE"] = "1";
         return _compiler.Compile("mmq_reduce_epi.slang", code.Source + "#include \"matmul.slang\"\n", "splitk_reduce", _opt.Target, m, _opt.Cache,
             cancellationToken: _opt.Compile.CancellationToken);
