@@ -58,17 +58,30 @@ internal sealed class StructureModule
         _angleOut = FoldingLinear.Read(weights, module + ".angle_resnet.linear_out");
     }
 
+    /// <summary>
+    /// The module's inputs from the pair representation that stay constant over its blocks: <c>layer_norm_z</c> of it and the invariant point
+    /// attention's pair bias (on GPUs the trunk graph computes both, <c>FoldingTrunkGraph</c>).
+    /// </summary>
+    /// <param name="pair">The pair representation [L, L, C_z] (through <c>trunk2sm_z</c>).</param>
+    /// <param name="n">L.</param>
+    /// <returns>The normed pair [L, L, C_z] and the pair bias [L, L, H].</returns>
+    public (float[] Pair, float[] PairBias) PairInputs(float[] pair, int n)
+    {
+        var z = _normZ.Apply(pair, n * n);
+        return (z, _ipa.PairBias(z, n));
+    }
+
     /// <summary>Runs the module.</summary>
     /// <param name="single">The single representation [L, C_s] (the trunk's state through <c>trunk2sm_s</c>).</param>
-    /// <param name="pair">The pair representation [L, L, C_z] (through <c>trunk2sm_z</c>).</param>
+    /// <param name="pair">The normed pair representation [L, L, C_z] (<see cref="PairInputs"/>).</param>
+    /// <param name="pairBias">The pair bias [L, L, H] (<see cref="PairInputs"/>).</param>
     /// <param name="restypes">The residue types (AlphaFold order, 20 = unknown).</param>
     /// <returns>The last block's 14 atom positions per residue [L, 14, 3] (Å) and state [L, C_s].</returns>
-    public (float[] Atom14, float[] State) Run(float[] single, float[] pair, int[] restypes)
+    public (float[] Atom14, float[] State) Run(float[] single, float[] pair, float[] pairBias, int[] restypes)
     {
         int n = restypes.Length;
-        int cs = _normS.Channels;
         var initial = _normS.Apply(single, n);
-        var z = _normZ.Apply(pair, n * n);
+        var z = pair;
         var s = _inputProjection.Apply(initial, n);
         var quaternions = new float[n * 4];
         var translations = new float[n * 3];
@@ -86,7 +99,7 @@ internal sealed class StructureModule
                 RigidMath.QuaternionToRotation(quaternions.AsSpan(i * 4, 4), rotations.AsSpan(i * 9, 9));
             }
 
-            FoldingMath.Add(_ipa.Run(s, z, rotations, translations, n), s);
+            FoldingMath.Add(_ipa.Run(s, z, pairBias, rotations, translations, n), s);
             _normIpa.Apply(s, s, n);
             foreach (var layer in _transition)
             {

@@ -10,9 +10,11 @@ internal sealed partial class GraphLowerer
     /// Residual operands of CUDA int8 convolution store epilogues that dequantize int8 codes (<c>D = codes · s</c>, s a one-element constant;
     /// ResNet's identity shortcuts) and the codes and scale value (<see cref="PlanInt8Residuals"/>, #1924): where the codes have an int8
     /// channels-last form (<see cref="_int8Staged"/>) when the reader is lowered, its epilogue reads the code and multiplies it by s
-    /// (<see cref="ConvInt8EpilogueSource"/>) instead of loading the f32 value; the same single multiply, so bit-identical.
+    /// (<see cref="ConvInt8EpilogueSource"/>) instead of loading the f32 value; the same single multiply, so bit-identical. A null scale: the
+    /// residual is the codes themselves (#1931: the pooled codes of <see cref="_int8CodePools"/>, read by layer1's dequantize in the epilogue),
+    /// read as the code.
     /// </summary>
-    private readonly Dictionary<Value, (Value Codes, Value Scale)> _int8Residuals = [];
+    private readonly Dictionary<Value, (Value Codes, Value? Scale)> _int8Residuals = [];
 
     /// <summary>
     /// Values of <see cref="_int8Residuals"/> only such epilogues read, whose int8 convolution producer (<c>+int8 codes out</c>, the stem's
@@ -24,19 +26,36 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// For <paramref name="v"/> = <c>Mul(codes, s)</c> (either order) with int8 codes (<see cref="QuantizedProducts.IntegerActivations"/>) of
     /// v's shape [N, C, H, W], C a multiple of 16 (the channels-last form without padding channels) and s a one-element f32 constant: the codes
-    /// and s; else null.
+    /// and s; for the output of a pool of <see cref="_int8CodePools"/> (#1931), those codes and no scale; else null.
     /// </summary>
-    private static (Value Codes, Value Scale)? Int8ResidualOf(Value v)
+    private (Value Codes, Value? Scale)? Int8ResidualOf(Value v)
     {
-        if (v.Type != DataType.F32 || v.Rank != 4 || v.Producer is not { Op.Name: "Mul", Inputs: [var a, var b] } || a == b
-            || QuantizedProducts.IntegerActivations(v) is not { } activations)
+        if (v.Type != DataType.F32 || v.Rank != 4)
         {
             return null;
         }
 
-        var codes = activations.Codes;
-        var scale = codes == a ? b : codes == b ? a : null;
-        return scale is not null && EpilogueLiteral(scale) is not null && codes.Shape.Equals(v.Shape) && codes.Shape[1] is { IsSymbolic: false } c
+        Value codes;
+        Value? scale;
+        if (v.Producer is { Op.Name: "Pool" } pool && _int8CodePools.ContainsKey(pool))
+        {
+            (codes, scale) = (v, null);
+        }
+        else if (v.Producer is { Op.Name: "Mul", Inputs: [var a, var b] } && a != b && QuantizedProducts.IntegerActivations(v) is { } activations)
+        {
+            codes = activations.Codes;
+            scale = codes == a ? b : codes == b ? a : null;
+            if (scale is null || EpilogueLiteral(scale) is null)
+            {
+                return null;
+            }
+        }
+        else
+        {
+            return null;
+        }
+
+        return codes.Shape.Equals(v.Shape) && codes.Shape[1] is { IsSymbolic: false } c
                && ConvInt8Channels(c.Fixed).Channels == c.Fixed && c.Fixed % 16 == 0 && !codes.Shape.Dims.Skip(2).Any(d => d.IsSymbolic)
             ? (codes, scale)
             : null;
@@ -106,10 +125,12 @@ internal sealed partial class GraphLowerer
         var consumers = ConsumersByValue();
         foreach (var (value, list) in readers)
         {
-            // Only these epilogues read the value, and its codes are read by int8 convolutions (their producer writes the channels-last form).
+            // Only these epilogues read the value (and int8 convolutions, where it is the codes themselves), and its codes are read by
+            // int8 convolutions (their producer writes the channels-last form).
             var groups = list.SelectMany(u => u.Fused!).ToHashSet();
-            if (_segmentOutputs.Contains(value) || !consumers.TryGetValue(value, out var reads) || !reads.All(groups.Contains)
-                || !_int8ConvInputs.ContainsKey(_int8Residuals[value].Codes))
+            var codes = _int8Residuals[value].Codes;
+            if (_segmentOutputs.Contains(value) || !consumers.TryGetValue(value, out var reads) || !_int8ConvInputs.TryGetValue(codes, out var int8Readers)
+                || !reads.All(r => groups.Contains(r) || (codes == value && int8Readers.Contains(r))))
             {
                 continue;
             }

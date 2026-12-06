@@ -8,18 +8,27 @@ using Sharplight.Tests;
 namespace Sharplight.Embeddings.Tests;
 
 /// <summary>
-/// ESMFold's folding trunk as a device graph (#1870, <see cref="FoldingTrunkGraph"/> through <see cref="DeviceFoldingTrunk"/>) against the host blocks
-/// (<see cref="FoldingTrunkBlock"/>) on random weights of a small trunk: two blocks, C_s 64, C_z 32, at a padded length (37 residues in a 64 bucket)
-/// and an exact one (64), so the padding masks of the attentions and triangle multiplications are checked as well as the arithmetic.
+/// ESMFold's trunk passes as a device graph (#1870, #1920: <see cref="FoldingTrunkGraph"/> through <see cref="DeviceFoldingTrunk"/>) against the host
+/// arithmetic (recycling norms and embeddings as <c>EsmFold</c>, <see cref="FoldingTrunkBlock"/>s, <c>trunk2sm</c>, the structure module's pair norm and
+/// pair bias, the aligned-error head) on random weights of a small trunk: two blocks, C_s 64, C_z 32, at a padded length (37 residues in a 64 bucket)
+/// and an exact one (64), two passes (the second recycles the first's states with random distogram bins), so the padding masks of the attentions
+/// and triangle multiplications are checked as well as the arithmetic.
 /// </summary>
 public class FoldingTrunkGraphTests
 {
-    private const string Prefix = ProteinFoldingHead.Prefix + "trunk.blocks.";
+    private const string Head = ProteinFoldingHead.Prefix;
+    private const string Prefix = Head + "trunk.blocks.";
     private const int Cs = 64;
     private const int Cz = 32;
     private const int Inner = 16;
     private const int Blocks = 2;
-    private static readonly EsmFoldConfig s_config = new() { Blocks = Blocks, SequenceHeadWidth = 16, PairwiseHeadWidth = 8 };
+    private const int StructureS = 24;
+    private const int StructureZ = 16;
+    private const int IpaHeads = 4;
+    private const int PositionBins = 8;
+    private const int DistogramBins = 15;
+    private const int ErrorBins = FoldingTrunkGraph.AlignedErrorBins;
+    private static readonly EsmFoldConfig s_config = new() { Blocks = Blocks, SequenceHeadWidth = 16, PairwiseHeadWidth = 8, PositionBins = PositionBins };
 
     [Theory]
     [InlineData("cpu", 37)]
@@ -31,30 +40,138 @@ public class FoldingTrunkGraphTests
     {
         Env.Init();
         var target = Env.Device(device).Device;
-        var weights = Weights(new Random(1870), Blocks, Cs, Cz, Inner, s_config);
+        var weights = Weights(new Random(1870));
         var random = new Random(n);
-        var s = Values(random, n * Cs, 1f);
-        var z = Values(random, n * n * Cz, 1f);
-        var hostS = (float[])s.Clone();
-        var hostZ = (float[])z.Clone();
-        for (int b = 0; b < Blocks; b++)
-        {
-            new FoldingTrunkBlock(weights, Prefix + b, s_config).Run(hostS, hostZ, n);
-        }
+        var s0 = Values(random, n * Cs, 1f);
+        var bins = new int[n * n];
+        var secondBins = Enumerable.Range(0, n * n).Select(_ => random.Next(DistogramBins)).ToArray();
 
         using var trunk = new DeviceFoldingTrunk(graph => CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = target }],
             Compile = new CompileOptions { MaxTokens = 1, ContextLength = 1 },
         }), name => weights.GetValueOrDefault(name), s_config);
-        trunk.Run(s, z, n);
-        double sError = MaxRelative(hostS, s);
-        double zError = MaxRelative(hostZ, z);
-        TestContext.Current.TestOutputHelper?.WriteLine($"{device} n={n}: s {sError:E2}, z {zError:E2}");
+        trunk.Begin(s0, n);
+        var host = new HostPass(weights, n);
         double bound = device == "cpu" ? 1e-4 : 1e-2;
-        Assert.True(sError < bound, $"s: max error {sError:E2} of the largest value");
-        Assert.True(zError < bound, $"z: max error {zError:E2} of the largest value");
+        var previousS = new float[n * Cs];
+        var previousZ = new float[n * n * Cz];
+        foreach (var (passBins, pass) in new[] { (bins, 0), (secondBins, 1) })
+        {
+            var expected = host.Run(s0, previousS, previousZ, passBins);
+            var (single, pair, pairBias) = trunk.Pass(passBins, recycle: pass == 0);
+            Compare($"{device} n={n} pass {pass} single", expected.Single, single, bound);
+            Compare($"{device} n={n} pass {pass} pair", expected.Pair, pair, bound);
+            Compare($"{device} n={n} pass {pass} pair bias", expected.PairBias, pairBias, bound);
+            float ptm = trunk.Ptm(out var alignedError);
+            Compare($"{device} n={n} pass {pass} aligned error", expected.AlignedError, alignedError, bound);
+            Assert.True(Math.Abs(expected.Ptm - ptm) < bound, $"pTM {ptm} vs {expected.Ptm}");
+            (previousS, previousZ) = (expected.S, expected.Z);
+        }
     }
+
+    // One trunk alternating lengths (#1920): the 64 bucket stays compiled beside the 128 one, and a prediction after another length starts from
+    // zero recycled states again, so it repeats the first prediction exactly.
+    [Fact]
+    public void KeepsCompiledLengthsAndResetsTheirStates()
+    {
+        Env.Init();
+        var weights = Weights(new Random(1870));
+        int compiles = 0;
+        using var trunk = new DeviceFoldingTrunk(graph =>
+        {
+            compiles++;
+            return CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [Env.Device("cpu")],
+                Compile = new CompileOptions { MaxTokens = 1, ContextLength = 1 },
+            });
+        }, name => weights.GetValueOrDefault(name), s_config);
+        float[] Predict(int n)
+        {
+            var random = new Random(n);
+            var s0 = Values(random, n * Cs, 1f);
+            var bins = Enumerable.Range(0, n * n).Select(_ => random.Next(DistogramBins)).ToArray();
+            trunk.Begin(s0, n);
+            trunk.Pass(new int[n * n], recycle: true);
+            return trunk.Pass(bins, recycle: false).Pair;
+        }
+
+        var first = Predict(37);
+        Predict(100);
+        Assert.Equal(first, Predict(37));
+        Assert.Equal(2, compiles);
+    }
+
+    private static void Compare(string what, float[] expected, float[] actual, double bound)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        double error = MaxRelative(expected, actual);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{what}: {error:E2}");
+        Assert.True(error < bound, $"{what}: max error {error:E2} of the largest value");
+    }
+
+    // The host arithmetic of one pass (EsmFold's recycling and heads, FoldingTrunkBlock).
+    private sealed class HostPass(Dictionary<string, WeightInfo> weights, int n)
+    {
+        private readonly FoldingLayerNorm _recycleS = FoldingLayerNorm.Read(weights, Head + "trunk.recycle_s_norm");
+        private readonly FoldingLayerNorm _recycleZ = FoldingLayerNorm.Read(weights, Head + "trunk.recycle_z_norm");
+        private readonly float[] _distogram = WeightValues.ReadFloats(weights[Head + "trunk.recycle_disto.weight"]);
+        private readonly float[] _positions = WeightValues.ReadFloats(weights[Head + "trunk.pairwise_positional_embedding.embedding.weight"]);
+        private readonly FoldingLinear _toS = FoldingLinear.Read(weights, Head + "trunk.trunk2sm_s");
+        private readonly FoldingLinear _toZ = FoldingLinear.Read(weights, Head + "trunk.trunk2sm_z");
+        private readonly FoldingLayerNorm _normZ = FoldingLayerNorm.Read(weights, Head + "trunk.structure_module.layer_norm_z");
+        private readonly FoldingLinear _pairBias = FoldingLinear.Read(weights, Head + "trunk.structure_module.ipa.linear_b");
+        private readonly FoldingLinear _errorHead = FoldingLinear.Read(weights, Head + "ptm_head");
+
+        public Expected Run(float[] s0, float[] previousS, float[] previousZ, int[] bins)
+        {
+            var s = _recycleS.Apply(previousS, n);
+            FoldingMath.Add(s0, s);
+            var z = _recycleZ.Apply(previousZ, n * n);
+            for (int i = 0; i < n; i++)
+            {
+                for (int j = 0; j < n; j++)
+                {
+                    var row = z.AsSpan(((i * n) + j) * Cz, Cz);
+                    FoldingMath.Add(_distogram.AsSpan(bins[(i * n) + j] * Cz, Cz), row);
+                    FoldingMath.Add(_positions.AsSpan(FoldingTrunkGraph.RelativePosition(i, j, PositionBins) * Cz, Cz), row);
+                }
+            }
+
+            for (int b = 0; b < Blocks; b++)
+            {
+                new FoldingTrunkBlock(weights, Prefix + b, s_config).Run(s, z, n);
+            }
+
+            var pair = _normZ.Apply(_toZ.Apply(z, n * n), n * n);
+            var logits = _errorHead.Apply(z, n * n);
+            var centers = FoldingTrunkGraph.AlignedErrorCenters();
+            var ptmWeights = FoldingTrunkGraph.PtmWeights(n);
+            var error = new float[n * n];
+            double ptm = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double sum = 0;
+                for (int j = 0; j < n; j++)
+                {
+                    var row = logits.AsSpan(((i * n) + j) * ErrorBins, ErrorBins);
+                    FoldingMath.Softmax(row);
+                    for (int b = 0; b < ErrorBins; b++)
+                    {
+                        error[(i * n) + j] += row[b] * centers[b];
+                        sum += row[b] * ptmWeights[b];
+                    }
+                }
+
+                ptm = Math.Max(ptm, sum / n);
+            }
+
+            return new Expected(s, z, _toS.Apply(s, n), pair, _pairBias.Apply(pair, n * n), error, (float)ptm);
+        }
+    }
+
+    private sealed record Expected(float[] S, float[] Z, float[] Single, float[] Pair, float[] PairBias, float[] AlignedError, float Ptm);
 
     // max |a − b| / max |a|.
     private static double MaxRelative(float[] expected, float[] actual)
@@ -81,14 +198,15 @@ public class FoldingTrunkGraphTests
         return values;
     }
 
-    // The weights of transformers' EsmFoldTriangularSelfAttentionBlock (biases where transformers has them). With shared, every block gets block 0's
-    // values (for compiling a trunk of real sizes without gigabytes of random numbers).
-    internal static Dictionary<string, WeightInfo> Weights(Random random, int blocks, int cs, int cz, int inner, EsmFoldConfig config, bool shared = false)
+    // The weights of transformers' EsmFoldTriangularSelfAttentionBlock (biases where transformers has them) and of the heads around the trunk. With
+    // shared, every block gets block 0's values (for compiling a trunk of real sizes without gigabytes of random numbers, #1952).
+    internal static Dictionary<string, WeightInfo> Weights(Random random, int blocks = Blocks, int cs = Cs, int cz = Cz, int inner = Inner, EsmFoldConfig? config = null,
+        int structureS = StructureS, int structureZ = StructureZ, int ipaHeads = IpaHeads, bool shared = false)
     {
+        config ??= s_config;
         var weights = new Dictionary<string, WeightInfo>();
         void Add(string name, float[] values, params long[] shape)
             => weights[name] = new WeightInfo { Name = name, Type = DataType.F32, Shape = new Shape(shape.Select(Dim.Of)), Source = new MemSource(WeightValues.ToBytes(values)) };
-
         void Norm(string module, int c)
         {
             Add(module + ".weight", [.. Values(random, c, 0.2f).Select(v => v + 1f)], c);
@@ -111,6 +229,15 @@ public class FoldingTrunkGraphTests
             Linear(module + ".mlp.3", c, 4 * c);
         }
 
+        Norm(Head + "trunk.recycle_s_norm", cs);
+        Norm(Head + "trunk.recycle_z_norm", cz);
+        Add(Head + "trunk.recycle_disto.weight", Values(random, DistogramBins * cz, 1f), DistogramBins, cz);
+        Add(Head + "trunk.pairwise_positional_embedding.embedding.weight", Values(random, ((2 * config.PositionBins) + 2) * cz, 1f), (2 * config.PositionBins) + 2, cz);
+        Linear(Head + "trunk.trunk2sm_s", structureS, cs);
+        Linear(Head + "trunk.trunk2sm_z", structureZ, cz);
+        Norm(Head + "trunk.structure_module.layer_norm_z", structureZ);
+        Linear(Head + "trunk.structure_module.ipa.linear_b", ipaHeads, structureZ);
+        Linear(Head + "ptm_head", ErrorBins, cz);
         for (int b = 0; b < (shared ? 1 : blocks); b++)
         {
             string m = Prefix + b;
@@ -154,7 +281,7 @@ public class FoldingTrunkGraphTests
         if (shared)
         {
             string first = Prefix + "0.";
-            foreach (var w in weights.Values.ToList())
+            foreach (var w in weights.Values.Where(w => w.Name.StartsWith(first, StringComparison.Ordinal)).ToList())
             {
                 for (int b = 1; b < blocks; b++)
                 {

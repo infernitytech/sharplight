@@ -558,6 +558,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   under launch conditions (`LowerInt8ResidualProducer`). `ExtendInt8Residuals` keeps the codes' channels-last form alive until the last
   residual reader. Label `residual from codes`. ResNet-18 QDQ b32 0.715 → 0.666 ms. `SHARPLIGHT_CONV_INT8_RESIDUAL_CODES=0` off.
   Vulkan's `conv_int8.slang` still reads the f32 residual.
+  Pooled codes (#1931, docs/benchmarks/1931.md): with #1929's requantize drop (default) the pool's output is itself the codes layer1's int8
+  conv reads (no post-pool QDQ group). `PlanPoolHeads` then folds the pool into its other reader's elementwise group when that is its only
+  other reader (`Pool+fused[Mul]`, codes = the window max as it is, `TryLowerElementwiseInt8`'s `codes`), or keeps the pool's unit as an
+  `_int8CodePools` entry when the other readers are int8 conv store epilogues (ResNet: the shortcut's `Mul(P, s)` sits in layer1's second
+  conv's store): label `Pool int8 out only` / `Pool +int8 out` (f32 too). `PlanConvPools` takes either into the stem's store (`+pool 3x3 s2
+  fused[]` with `ConvEpilogue([], P, P)` where the f32 may be needed), and `Int8ResidualOf` reads such a pool's output in an epilogue as the
+  code itself (no scale), so ResNet's stem stores no f32 at all. Same launches and times as the #1904 / #1924 forms (b32 0.668 ms).
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
   kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.
