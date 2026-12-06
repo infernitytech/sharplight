@@ -250,7 +250,7 @@ public class MultiModelRealTests
     {
         using var pool = Setup(out var device)!;
         var baseline = device.GetMemoryInfo();
-        var chat = new ChatModelOptions { Slots = 2, Service = new ModelServiceOptions { DefaultMaxTokens = 40 } };
+        var chat = new ChatModelOptions { MaxConcurrentRequests = 2, Service = new ModelServiceOptions { DefaultMaxTokens = 40 } };
         var host = new ModelHost(new ModelHostOptions { ReserveBytes = 1L << 30, Log = Console.Error.WriteLine });
         host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(PathA, device), chat) });
         host.Register(new ModelRegistration { Name = "smol", Loader = new LlmChatModelLoader(TestHost.Loader, "smol", PathB, Options(PathB, device), chat) });
@@ -326,7 +326,7 @@ public class MultiModelRealTests
         // The device is opened with a 300 MiB budget (the same mechanism as --vram-budget): the ~1.1 GiB model cannot fit.
         using var pool = Setup(out var device, new DeviceOptions { MemoryBudget = 300 * MiB })!;
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0 });
-        host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(PathA, device), new ChatModelOptions { Slots = 2 }) });
+        host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, Options(PathA, device), new ChatModelOptions { MaxConcurrentRequests = 2 }) });
         var ex = await Assert.ThrowsAsync<ModelDoesNotFitException>(() => host.AcquireAsync("qwen", cancellationToken: TestContext.Current.CancellationToken));
         Console.Error.WriteLine("[refusal] " + ex.Message);
         Assert.Contains("300 MiB", ex.Message);
@@ -342,7 +342,7 @@ public class MultiModelRealTests
         using var cpu = cpuProv.OpenDevice(cpuProv.GetDevices()[0]);
         var opts = new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], Fallback = new DeviceSlot { Device = cpu }, ContextLength = 1024, MaxBatchTokens = 128, Log = Console.Error.WriteLine };
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0, Log = Console.Error.WriteLine });
-        host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, opts, new ChatModelOptions { Slots = 2 }) });
+        host.Register(new ModelRegistration { Name = "qwen", Loader = new LlmChatModelLoader(TestHost.Loader, "qwen", PathA, opts, new ChatModelOptions { MaxConcurrentRequests = 2 }) });
         using var lease = await host.AcquireAsync("qwen", cancellationToken: TestContext.Current.CancellationToken);
         var svc = ((IChatModel)lease.Model).Service;
         var r = await svc.Submit(new ChatRequest { Messages = [new ChatTurn("user", "Name a color.")], Sampling = SamplingOptions.Greedy, MaxTokens = 20, Reasoning = ChatReasoning.Off }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);

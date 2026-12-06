@@ -2,11 +2,14 @@ using Sharplight.Llm.Serving.Speculative;
 
 namespace Sharplight.Llm.Serving;
 
-/// <summary>Scheduler settings of an <see cref="InferenceEngine"/>.</summary>
+/// <summary>
+/// Scheduler settings of the continuous-batching engine (<see cref="Hosting.BatchingEngineOptions.Scheduler"/>); its queue length, timeouts and finish
+/// callback come from <see cref="Hosting.ChatModelOptions"/>. Moves to Sharplight Server with the engine (open-core split, #1946).
+/// </summary>
 public sealed class EngineOptions
 {
     /// <summary>Maximum number of requests waiting for a slot; further submissions throw <see cref="QueueFullException"/>.</summary>
-    public int MaxQueue { get; set; } = 256;
+    internal int MaxQueue { get; set; } = 256;
     /// <summary>
     /// Token budget of one step: rows (decode tokens, draft tokens and prompt chunks summed over all sequences) per forward pass
     /// (0 = the decoder's <see cref="IBatchDecoder.MaxBatchTokens"/>). Decode rows are scheduled first, prompt chunks fill the rest,
@@ -167,9 +170,9 @@ public sealed class EngineOptions
     /// <summary>The step cost estimate the engine starts from and keeps learning (null: defaults); tests pass a frozen one.</summary>
     internal StepCostModel? StepCost { get; set; }
     /// <summary>Applied to requests without their own <see cref="GenerationRequestBase.Timeout"/>.</summary>
-    public TimeSpan? DefaultTimeout { get; set; }
+    internal TimeSpan? DefaultTimeout { get; set; }
     /// <summary>Applied to requests without their own <see cref="GenerationRequestBase.QueueTimeout"/>.</summary>
-    public TimeSpan? DefaultQueueTimeout { get; set; }
+    internal TimeSpan? DefaultQueueTimeout { get; set; }
     /// <summary>Half-life of the per-tenant usage that fair queuing compares (see <see cref="GenerationRequestBase.Tenant"/>).</summary>
     internal TimeSpan FairShareHalfLife { get; set; } = TimeSpan.FromSeconds(60);
     /// <summary>
@@ -196,7 +199,7 @@ public sealed class EngineOptions
     /// scheduler thread after the final chunk was written (an engine with several lanes calls it from each lane's thread, possibly at the same
     /// time): keep it short, non-blocking and thread-safe; exceptions are ignored.
     /// </summary>
-    public Action<FinishedRequest>? RequestFinished { get; set; }
+    internal Action<FinishedRequest>? RequestFinished { get; set; }
 
     /// <summary>A shallow copy (the options are a bindable class, so callers adjust the copy instead of the shared instance).</summary>
     internal EngineOptions Copy() => (EngineOptions)MemberwiseClone();

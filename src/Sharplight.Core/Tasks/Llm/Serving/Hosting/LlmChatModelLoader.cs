@@ -9,7 +9,7 @@ namespace Sharplight.Llm.Serving.Hosting;
 /// <param name="name">Model name reported by the APIs.</param>
 /// <param name="path">Model file or directory.</param>
 /// <param name="load">Devices and compile settings; the devices may be shared with other loaders.</param>
-/// <param name="chat">Slots, engine and chat-service settings.</param>
+/// <param name="chat">Engine, concurrency and chat-service settings.</param>
 public sealed class LlmChatModelLoader(ModelLoader loader, string name, string path, LlmLoadOptions load, ChatModelOptions? chat = null) : IHostedModelLoader
 {
     private readonly ChatModelOptions _chat = chat ?? new();
@@ -26,14 +26,9 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            bool mtp = ChatEngineBuilder.UsesDraftHead(model, _chat);
-            bool media = ChatEngineBuilder.TakesMedia(model, _chat);
-            // Micro-batches: the lanes' decoders share the weights and split the slots and the cache; each has its own activations.
-            int lanes = ChatEngineBuilder.Lanes(_chat, ChatEngineBuilder.Speculates(model, _chat), [.. load.Devices.Select(d => d.Device.Info)], load.Log);
-            var fp = EstimateFootprint(model, _chat, load.ContextLength, mtp);
-            fp = fp with { ActivationBytes = fp.ActivationBytes * lanes };
-            long headBytes = mtp ? fp.Total - EstimateFootprint(model, _chat, load.ContextLength, draftHead: false).Total : 0;
-            long visionBytes = (ChatEngineBuilder.TakesImages(model, _chat) ? model.EstimateVisionFootprint().Total : 0) + (ChatEngineBuilder.TakesAudio(model, _chat) ? model.EstimateAudioFootprint().Total : 0);
+            var devices = ChatEngineBuilder.DevicesOf(load);
+            var factory = ChatEngineBuilder.FactoryOf(_chat);
+            var fp = factory.EstimateFootprint(model, _chat, load.ContextLength, devices);
             // The model is split over the pipeline devices in proportion to their weights (equal when unset).
             var devs = load.Devices;
             double sum = devs.Sum(d => d.Weight ?? 1);
@@ -46,7 +41,8 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 reqs[0] = reqs[0] with { Bytes = reqs[0].Bytes + speechBytes };
             }
 
-            return new Prepared(this, model, fp, headBytes, visionBytes, media, reqs, lanes, speech, speechBytes, cancellationToken);
+            long? smallest = factory.EstimateSmallestBytes(model, _chat, load.ContextLength, devices) is { } bytes ? bytes + speechBytes : null;
+            return new Prepared(this, model, factory, fp, reqs, smallest, speech, speechBytes, cancellationToken);
         }
         catch
         {
@@ -56,9 +52,9 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     }
 
     /// <summary>
-    /// Compiles what <see cref="Prepare"/> and its <see cref="IPreparedModel.Load(long?, CancellationToken)"/> compile (the batch decoders of
-    /// every lane, the draft head, the vision encoder) on the devices of the load options, without starting an engine, and releases it all:
-    /// with <see cref="Sharplight.Tasks.TaskLoadOptions.Artifacts"/> that record into an artifact store, a later load finds every kernel there. Meant for
+    /// Compiles what <see cref="Prepare"/> and its <see cref="IPreparedModel.Load(long?, CancellationToken)"/> compile (the engine's decoders, the
+    /// draft head, the vision encoder) on the devices of the load options, without starting an engine, and releases it all: with
+    /// <see cref="Sharplight.Tasks.TaskLoadOptions.Artifacts"/> that record into an artifact store, a later load finds every kernel there. Meant for
     /// compile-only devices (no weights are uploaded); on other devices the weights are uploaded and released again.
     /// </summary>
     /// <param name="cancellationToken">Cancels between and during the compilations.</param>
@@ -69,17 +65,17 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     }
 
     /// <summary>
-    /// The footprint a load of <paramref name="model"/> with <paramref name="chat"/> is admitted by, before micro-batch lanes multiply its
-    /// activations (one lane unless a pipeline spans several devices).
+    /// The footprint a load of <paramref name="model"/> with <paramref name="chat"/> is admitted by (the engine's: its decoders, draft heads and media
+    /// towers, <see cref="IGenerationEngineFactory.EstimateFootprint"/>), on the devices of an unplaced load.
     /// </summary>
     /// <param name="model">The model (a header-only load, <see cref="ModelLoader.OpenHeader"/>, is enough).</param>
-    /// <param name="chat">Slots, cache, speculation and image settings.</param>
+    /// <param name="chat">Engine, concurrency, speculation and media settings.</param>
     /// <param name="contextLength">Context per sequence.</param>
     public static ModelFootprint EstimateFootprint(LlmModel model, ChatModelOptions chat, int contextLength)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(chat);
-        return EstimateFootprint(model, chat, contextLength, ChatEngineBuilder.UsesDraftHead(model, chat));
+        return ChatEngineBuilder.FactoryOf(chat).EstimateFootprint(model, chat, contextLength, []);
     }
 
     /// <summary>
@@ -98,99 +94,38 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         return ChatSpeechModels.Find(loader.Importers, path, chat)?.Footprint ?? default;
     }
 
-    /// <summary>
-    /// Speculation with the model's MTP head: rollback records, verification logits rows and (with <paramref name="draftHead"/>) the head
-    /// itself. (A custom speculator's draft count is known only once it is created at load; its records are not reserved here.) Image input:
-    /// the multimodal decode graph and the vision encoder, loaded with the model and counted in its footprint.
-    /// </summary>
-    private static ModelFootprint EstimateFootprint(LlmModel model, ChatModelOptions chat, int contextLength, bool draftHead)
-    {
-        int drafts = ChatEngineBuilder.UsesDraftHead(model, chat) ? chat.MtpDraftTokens : 0;
-        int? rows = drafts > 0 ? chat.Slots + Math.Min(chat.Slots, chat.Engine.SpeculationMaxBatch) * drafts : null;
-        return model.EstimateFootprint(chat.Slots, contextLength, chat.KvCacheTokens, drafts, draftHead, rows, chat.KvStateSnapshots,
-            ChatEngineBuilder.TakesMedia(model, chat), chat.KvWindowSlots, ChatEngineBuilder.SingleSlotSession(chat, drafts));
-    }
-
-    private sealed class Prepared(LlmChatModelLoader owner, LlmModel model, ModelFootprint fp, long headBytes, long visionBytes, bool media,
-        IReadOnlyList<MemoryRequirement> reqs, int lanes, ChatSpeechModels? speech, long speechBytes, CancellationToken lifetime) : IPreparedModel
+    private sealed class Prepared(LlmChatModelLoader owner, LlmModel model, IGenerationEngineFactory factory, ModelFootprint fp,
+        IReadOnlyList<MemoryRequirement> reqs, long? smallest, ChatSpeechModels? speech, long speechBytes, CancellationToken lifetime) : IPreparedModel
     {
         private bool _consumed;
         public IReadOnlyList<MemoryRequirement> Requirements => reqs;
         public bool CanOffload => owner.Fallback is not null;
 
-        /// <summary>Bytes a shrunk default cache leaves unused for the placement's rounding.</summary>
-        private const long ShrinkMargin = 256L << 20;
+        /// <summary>The footprint of the smallest engine the factory can load the model into on one device (a shrunk shared KV pool), or null.</summary>
+        public long? ShrinkableTo => owner._chat.KvCacheTokens is null && reqs.Count == 1 ? smallest : null;
 
-        /// <summary>
-        /// With a default-sized paged KV cache on one device: the footprint with the smallest cache <see cref="KvTokensFor"/> shrinks
-        /// to (one full context plus a block per slot).
-        /// </summary>
-        public long? ShrinkableTo
-        {
-            get
-            {
-                if (owner._chat.KvCacheTokens is not null || reqs.Count != 1 || DefaultKvCache() is not { } kv)
-                {
-                    return null;
-                }
-
-                return fp.Total + speechBytes - (kv.Tokens - kv.Least) * kv.PerToken + ShrinkMargin;
-            }
-        }
-
-        /// <summary>The default paged cache's tokens, the fewest it may shrink to and its bytes per token; null without one.</summary>
-        private (long Tokens, long Least, long PerToken)? DefaultKvCache()
-        {
-            int ctx = owner.Load.ContextLength;
-            long tokens = model.DefaultKvCacheTokens(owner._chat.Slots, ctx);
-            long perToken = model.KvBytesPerToken;
-            if (tokens <= 0 || perToken <= 0)
-            {
-                return null;
-            }
-
-            return (tokens, Math.Min(tokens, ctx + (long)owner._chat.Slots * MultiSequenceDecoder.DefaultKvBlockSize), perToken);
-        }
         public ModelFootprint Footprint => fp;
 
         /// <summary>The bytes of the own-voice models the primary device's requirement includes (0 without them).</summary>
         public long SpeechBytes => speechBytes;
 
-        /// <summary>Builds the parts of <see cref="Load(long?, CancellationToken)"/> without an engine and releases them.</summary>
-        public void Compile(CancellationToken cancellationToken)
+        /// <summary>What the engine factory builds from the model, with the primary device's limit (less the own-voice models), or none.</summary>
+        private GenerationEngineContext Context(long? primaryLimit) => new()
         {
-            var (speculator, _, decoders) = CreateDecoders(null, cancellationToken);
-            try
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (media && decoders[0].EmbeddingWidth > 0)
-                {
-                    if (ChatEngineBuilder.TakesImages(model, owner._chat))
-                    {
-                        model.CreateVisionEncoder().Dispose();
-                    }
+            Model = model,
+            Options = owner._chat,
+            ContextLength = owner.Load.ContextLength,
+            Devices = ChatEngineBuilder.DevicesOf(owner.Load),
+            MemoryLimit = primaryLimit is { } p ? Math.Max(0, p - speechBytes) : null,
+            Log = owner.Load.Log,
+        };
 
-                    if (ChatEngineBuilder.TakesAudio(model, owner._chat))
-                    {
-                        model.CreateAudioPrompts().Dispose();
-                    }
-                }
-            }
-            finally
-            {
-                foreach (var d in decoders)
-                {
-                    d.Dispose();
-                }
-
-                speculator?.Dispose();
-            }
-        }
+        /// <summary>Builds the parts of <see cref="Load(long?, CancellationToken)"/> without an engine and releases them.</summary>
+        public void Compile(CancellationToken cancellationToken) => factory.Compile(Context(null), cancellationToken);
 
         public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default)
         {
-            var (speculator, options, decoders) = CreateDecoders(primaryLimit, cancellationToken);
-            var engine = ChatEngineBuilder.Start(model, owner._chat, speculator, options, decoders, media, cancellationToken);
+            var engine = factory.Create(Context(primaryLimit), cancellationToken);
             try
             {
                 var serviceOptions = owner._chat.Service.Copy();
@@ -199,55 +134,13 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 serviceOptions.SpeechOutput ??= voice;
                 var service = new ModelService(engine, serviceOptions);
                 _consumed = true;   // the instance owns the model now
-                long head = speculator?.DeviceMemoryBytes ?? 0;
-                return new ChatModelInstance(model, engine, service,
-                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (engine.Images?.DeviceMemoryBytes ?? 0) + (engine.Audio?.DeviceMemoryBytes ?? 0)) { Speech = voice as IDisposable };
+                return new ChatModelInstance(model, engine, service, engine.DeviceMemoryBytes) { Speech = voice as IDisposable };
             }
             catch
             {
                 engine.Dispose();
                 throw;
             }
-        }
-
-        /// <summary>The speculator, the engine options and the batch decoders of every lane; released again when one fails.</summary>
-        private (Speculative.ISpeculator? Speculator, EngineOptions Options, List<IBatchDecoder> Decoders) CreateDecoders(long? primaryLimit, CancellationToken cancellationToken)
-        {
-            // The limit covers the whole model on the primary device; placement only sees weights + state, so leave room for activations.
-            // The draft head (compiled first) and the vision encoder take their shares of the limit too, the own-voice models theirs.
-            primaryLimit = primaryLimit is { } p ? Math.Max(0, p - speechBytes) : null;
-            long? limit = primaryLimit is { } l ? Math.Max(0, l - fp.ActivationBytes - headBytes - visionBytes) : null;
-            return ChatEngineBuilder.CreateDecoders(model, owner._chat, owner.Load.ContextLength, limit, KvTokensFor(primaryLimit), media, lanes, cancellationToken);
-        }
-
-        /// <summary>
-        /// The paged cache size: the configured one, or by default every slot's full context, shrunk (to at least one full context) when the
-        /// host loads the model into <paramref name="primaryLimit"/> bytes, less than it needs: the cache gives way before layers are offloaded.
-        /// </summary>
-        private long? KvTokensFor(long? primaryLimit)
-        {
-            var chat = owner._chat;
-            if (chat.KvCacheTokens is not null || primaryLimit is not { } limit || limit >= fp.Total)
-            {
-                return chat.KvCacheTokens;
-            }
-
-            if (DefaultKvCache() is not { } kv)
-            {
-                return null;
-            }
-
-            // One allocation granule of margin: placement rounds cache rows to whole blocks and groups to sub-allocation blocks, so a pool
-            // sized to the last byte did not fit (Qwen3-8B-FP8, 256 slots: 6 MiB short, benchmarks.md §105).
-            var (tokens, least, perToken) = kv;
-            long fit = (limit - ShrinkMargin - (fp.Total - tokens * perToken)) / perToken;
-            long shrunk = Math.Clamp(fit, least, tokens);
-            if (shrunk < tokens)
-            {
-                owner.Load.Log?.Invoke($"Paged KV cache shrunk to {shrunk} tokens ({shrunk * perToken / 1048576.0:F0} MiB) to fit {limit / 1048576.0:F0} MiB.");
-            }
-
-            return shrunk;
         }
 
         public void Dispose()

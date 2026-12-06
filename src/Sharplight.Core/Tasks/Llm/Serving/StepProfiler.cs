@@ -9,6 +9,7 @@ namespace Sharplight.Llm.Serving;
 /// processing), and the rows a step was padded with to a shape bucket (<c>pad_rows</c>, <see cref="EngineOptions.StepShapeBuckets"/>) with the
 /// padding price after the step (<c>shape_row_ms</c>, <c>shape_record_ms</c>: <see cref="StepShapePrice"/>, empty until measured or without it). The gap between consecutive starts minus the device time is the time the device waited for the host.
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class StepProfiler : IDisposable
 {
     private const string Header = "start_ms,decode_rows,prompt_rows,prompt_inputs,active,admit_ms,schedule_ms,pack_ms,upload_ms,run_ms,gpu_ms,record_ms,submit_ms,wait_ms,recorded,replayed,overlap_ms,read_ms,process_ms,gc_pause_ms,gc0,gc1,gc2,pad_rows,shape_row_ms,shape_record_ms";

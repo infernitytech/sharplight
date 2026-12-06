@@ -8,6 +8,7 @@ namespace Sharplight.Llm.Serving;
 /// pool. A full block is published under the same content hash as the main block at its index, so when it leaves the window it stays
 /// cached (evictable) and a later prompt with the same prefix can attach it, like the main blocks. Not thread-safe.
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class KvWindowBlocks
 {
     private const int None = -1;

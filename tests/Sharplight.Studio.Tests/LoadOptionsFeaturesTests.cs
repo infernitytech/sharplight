@@ -3,7 +3,6 @@ using Avalonia.Logging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Sharplight.Hub;
-using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Platform;
@@ -114,23 +113,6 @@ public sealed class LoadOptionsFeaturesTests
         var off = await OpenAsync(disabled);
         Assert.False(off.CanUseFp4Activations);
         Assert.StartsWith("Turned off for every model in Settings", off.Fp4ActivationsHint, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task KvAdmission_AppliesWithSeveralSlots_Only()
-    {
-        using var services = new TestServices();
-        var panel = await OpenAsync(services);
-        Assert.Equal(KvAdmissionPolicy.Queue, panel.KvAdmission.Value);
-        Assert.Contains("two or more parallel slots", panel.KvAdmissionHint, StringComparison.Ordinal);
-        panel.KvAdmission = panel.KvAdmissionChoices.Single(choice => choice.Value == KvAdmissionPolicy.Preempt);
-        Assert.Null(panel.ToRequest().Settings.KvAdmission);
-
-        panel.Slots = 4;
-        Assert.Contains("Preempt starts new requests sooner", panel.KvAdmissionHint, StringComparison.Ordinal);
-        Assert.Equal(KvAdmissionPolicy.Preempt, panel.ToRequest().Settings.KvAdmission);
-        panel.KvAdmission = panel.KvAdmissionChoices[0];
-        Assert.Equal(KvAdmissionPolicy.Queue, panel.ToRequest().Settings.KvAdmission);
     }
 
     [Fact]
@@ -285,14 +267,11 @@ public sealed class LoadOptionsFeaturesTests
             var view = window.GetVisualDescendants().OfType<LoadOptionsView>().Single();
             var fp8 = view.FindControl<ToggleSwitch>("BlockScaledFp8Toggle")!;
             var fp4 = view.FindControl<ToggleSwitch>("Fp4ActivationsToggle")!;
-            var admission = view.FindControl<ComboBox>("KvAdmissionPicker")!;
             var kv = view.FindControl<ComboBox>("KvCachePicker")!;
             Assert.True(fp8.IsEffectivelyEnabled);
             Assert.True(fp8.IsChecked);
             Assert.False(fp4.IsEffectivelyEnabled);
             Assert.Equal(panel.Fp4ActivationsHint, ToolTip.GetTip(fp4));
-            Assert.False(admission.IsEffectivelyEnabled);
-            Assert.Equal(panel.KvAdmissionHint, ToolTip.GetTip(admission));
             kv.SelectedItem = panel.KvCacheChoices.Single(choice => choice.Value == "f8e4m3_b32");
             Assert.Equal("f8e4m3_b32", panel.KvCache.Value);
 
@@ -300,9 +279,6 @@ public sealed class LoadOptionsFeaturesTests
             Assert.False(panel.BlockScaledFp8);
             panel.Slots = 4;
             await HeadlessApp.RenderAsync(window);
-            Assert.True(admission.IsEffectivelyEnabled);
-            admission.SelectedIndex = 1;
-            Assert.Equal(KvAdmissionPolicy.Preempt, panel.KvAdmission.Value);
 
             panel.SelectedDevice = FakeRuntime.Cpu;
             await HeadlessApp.RenderAsync(window);

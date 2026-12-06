@@ -23,22 +23,23 @@ internal sealed class ApiHost : IAsyncDisposable
         "{% if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking is defined and enable_thinking == false %}<think>\n\n</think>\n\n{% endif %}{% if use_tts_template %}<tts>{% endif %}\u0001{% endif %}";
 
     public FakeBatchDecoder Decoder { get; }
-    public InferenceEngine Engine { get; }
+    /// <summary>The open sequential engine over <see cref="Decoder"/> (one session; the AspNetCore API runs without batching, #1946).</summary>
+    public IGenerationEngine Engine { get; }
     public ModelService Model { get; }
     public WebApplication App { get; private set; } = null!;
     public HttpClient Client { get; private set; } = null!;
 
-    private ApiHost(FakeBatchDecoder d, string? template, ModelServiceOptions? mo, EngineOptions? eo)
+    private ApiHost(FakeBatchDecoder d, string? template, ModelServiceOptions? mo, ChatModelOptions? chat)
     {
         Decoder = d;
-        Engine = new InferenceEngine(d, new FakeTokenizer(), eo);
+        Engine = new SequentialEngine([d], [null], new FakeTokenizer(), chat ?? new ChatModelOptions());
         Model = new ModelService(Engine, template, mo ?? new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 256 });
     }
 
-    public static async Task<ApiHost> Create(Action<SharplightServerOptions>? configure = null, int slots = 2, string? template = Template, ModelServiceOptions? mo = null, EngineOptions? eo = null,
+    public static async Task<ApiHost> Create(Action<SharplightServerOptions>? configure = null, string? template = Template, ModelServiceOptions? mo = null, ChatModelOptions? chat = null,
         Action<IServiceCollection>? services = null, Action<SharplightEndpointOptions>? endpoint = null)
     {
-        var h = new ApiHost(new FakeBatchDecoder(slots), template, mo, eo);
+        var h = new ApiHost(new FakeBatchDecoder(1, batches: false), template, mo, chat);
         var b = WebApplication.CreateBuilder();
         b.WebHost.UseTestServer();
         b.Logging.ClearProviders();

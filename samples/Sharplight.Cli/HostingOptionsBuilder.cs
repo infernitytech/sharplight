@@ -104,10 +104,8 @@ internal static class HostingOptionsBuilder
         defaults.BatchTokens = Pick(fromFile, runtime.BatchTokens, RuntimeOptionSet.DefaultBatchTokens, defaults.BatchTokens);
         defaults.Slots = Pick(fromFile, settings.Slots, ServeOptionSet.DefaultSlots, defaults.Slots);
         defaults.MaxQueue = Pick(fromFile, settings.MaxQueue, ServeOptionSet.DefaultMaxQueue, defaults.MaxQueue);
-        defaults.PrefillChunk = Pick(fromFile, settings.PrefillChunk, ServeOptionSet.DefaultPrefillChunk, defaults.PrefillChunk);
         defaults.NgramDraftTokens = Pick(fromFile, settings.NgramDraftTokens, 0, defaults.NgramDraftTokens);
         defaults.MtpDraftTokens = Pick(fromFile, settings.MtpDraftTokens, 0, defaults.MtpDraftTokens);
-        defaults.SpeculationMaxBatch = Pick(fromFile, settings.SpeculationMaxBatch, ServeOptionSet.DefaultSpeculationMaxBatch, defaults.SpeculationMaxBatch);
         defaults.KvCacheType = runtime.KvCacheType?.Name ?? defaults.KvCacheType;
         defaults.CpuOffload = On(runtime.CpuOffload, defaults.CpuOffload);
         defaults.Lazy = On(settings.Lazy, defaults.Lazy);
@@ -118,16 +116,7 @@ internal static class HostingOptionsBuilder
         defaults.AudioFeatureExtraction = runtime.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction;
         defaults.WarmUp = runtime.WarmUp ?? defaults.WarmUp;
         ApplyExperts(defaults.Experts ??= new(), runtime);
-        defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
-        defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
-        defaults.MaxInterTokenLatency = settings.MaxItlMs is > 0 ? TimeSpan.FromMilliseconds(settings.MaxItlMs.Value) : defaults.MaxInterTokenLatency;
-        defaults.MaxStepStretch = settings.MaxStepStretch is >= 0 ? settings.MaxStepStretch : defaults.MaxStepStretch;
-        defaults.MaxWaveHold = settings.MaxWaveHoldMs is > 0 ? TimeSpan.FromMilliseconds(settings.MaxWaveHoldMs.Value) : defaults.MaxWaveHold;
-        defaults.KvAdmission = settings.KvAdmission ?? defaults.KvAdmission;
         defaults.KvCacheTokens = settings.KvCacheTokens ?? defaults.KvCacheTokens;
-        defaults.PrefixCache = settings.NoPrefixCache ? false : defaults.PrefixCache;
-        defaults.KvStateSnapshots = settings.KvStateSnapshots ?? defaults.KvStateSnapshots;
-        defaults.MicroBatches = settings.MicroBatches ?? defaults.MicroBatches;
         defaults.Projector = settings.MmprojPath ?? defaults.Projector;
         defaults.ChatTemplate = settings.ChatTemplatePath ?? defaults.ChatTemplate;
     }

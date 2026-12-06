@@ -1,4 +1,3 @@
-using Sharplight.Llm.Serving;
 using System.Text.Json.Serialization;
 using Sharplight.Runtime;
 using Sharplight.Runtime.Experts;
@@ -49,8 +48,8 @@ internal sealed record LoadSettings
     public string ConcreteKvCacheType(string? resolved = null) => IsAutoKvCache ? resolved ?? DefaultKvCacheType : KvCacheType!;
 
     /// <summary>
-    /// Concurrent sequences batched together (chat plus API requests). One by default: a single-sequence session, whose window-sized caches
-    /// make long contexts of sliding-window models fit; more serve concurrent API clients at the cost of a cache per slot.
+    /// Concurrent requests (chat plus API requests), each in its own session. One by default: a single session, whose window-sized caches
+    /// make long contexts of sliding-window models fit; more serve concurrent API clients at the cost of a cache per session.
     /// </summary>
     public int Slots { get; init; } = 1;
 
@@ -152,9 +151,6 @@ internal sealed record LoadSettings
     /// and on other devices.
     /// </summary>
     public bool Fp4Activations { get; init; } = true;
-
-    /// <summary>What happens to new requests when the KV cache is full, or null for the engine's default, queueing (several slots only).</summary>
-    public KvAdmissionPolicy? KvAdmission { get; init; }
 
     /// <summary>These settings with the former reduced-precision switch of an older settings file mapped to <see cref="MatrixPrecision"/> <c>Reduced</c>.</summary>
     public LoadSettings Migrated()

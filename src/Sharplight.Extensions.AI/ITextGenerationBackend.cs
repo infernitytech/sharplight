@@ -5,7 +5,7 @@ namespace Sharplight.Extensions.AI;
 /// <summary>
 /// What <see cref="SharplightChatClient"/> needs from an inference engine: the model's chat template and a way to stream
 /// text for a rendered prompt. The backend of <see cref="SharplightChatClient(LlmModel, SharplightChatClientOptions?, bool)"/> runs one generation
-/// at a time on an <see cref="InferenceSession"/>; a continuous-batching serving engine can implement this interface to let many
+/// at a time on an <see cref="InferenceSession"/>; a serving engine (the one behind a <c>ModelService</c>) can implement this interface to let many
 /// concurrent chat calls share the model (implementations must be safe for concurrent callers).
 /// </summary>
 public interface ITextGenerationBackend : IDisposable

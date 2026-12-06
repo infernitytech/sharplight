@@ -6,7 +6,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Distributed.Tests;
 
 /// <summary>
-/// Decode micro-batches in one serving engine (#56): a hosted chat model with <see cref="ChatModelOptions.MicroBatches"/> = 2 over a local
+/// Decode micro-batches in one serving engine (#56): a hosted chat model with <see cref="BatchingEngineOptions.MicroBatches"/> = 2 over a local
 /// stage and a segment worker runs two scheduler lanes whose steps overlap on the stages, and greedy chats give what one process gives.
 /// </summary>
 public class EngineMicroBatchTests
@@ -58,12 +58,12 @@ public class EngineMicroBatchTests
                 ContextLength = 256,
                 MaxBatchTokens = 32,
             };
-            var chat = new ChatModelOptions { Slots = Prompts.Length, MicroBatches = Prompts.Length, KvCacheTokens = 0 };
+            var chat = new ChatModelOptions { Engine = new BatchingEngineFactory(new BatchingEngineOptions { Slots = Prompts.Length, MicroBatches = Prompts.Length }), KvCacheTokens = 0 };
             using var prepared = new LlmChatModelLoader(TestModels.Loader, "smol", path, load, chat).Prepare(TestContext.Current.CancellationToken);
             using var instance = (ChatModelInstance)prepared.Load(null, TestContext.Current.CancellationToken);
-            Assert.Equal(Prompts.Length, instance.Engine.LaneCount);
-            Assert.Equal(Prompts.Length, instance.Engine.SlotCount);
-            Assert.Equal(expected, await Generate(instance.Engine, instance.Model!));
+            Assert.Equal(Prompts.Length, ((InferenceEngine)instance.Engine).LaneCount);
+            Assert.Equal(Prompts.Length, ((InferenceEngine)instance.Engine).SlotCount);
+            Assert.Equal(expected, await Generate((InferenceEngine)instance.Engine, instance.Model!));
             Assert.Equal(1, worker.Connections);
         }
         finally
@@ -85,7 +85,7 @@ public class EngineMicroBatchTests
     [InlineData(1, 3, 1)]
     public void AutomaticMicroBatchesKeepSixteenSlotsPerLane(int slots, int stages, int lanes)
     {
-        Assert.Equal(lanes, ChatModelOptions.AutomaticMicroBatches(slots, stages));
+        Assert.Equal(lanes, BatchingEngineOptions.AutomaticMicroBatches(slots, stages));
     }
 
     /// <summary>
@@ -114,10 +114,10 @@ public class EngineMicroBatchTests
                 Uuid = id[0] is "cpu" or "remote" ? null : parts.Length > 1 ? parts[1] : parts[0],
             };
         }).ToList();
-        Assert.Equal(stages, ChatModelOptions.ConcurrentStages(infos));
+        Assert.Equal(stages, BatchingEngineOptions.ConcurrentStages(infos));
     }
 
-    /// <summary>The default (<see cref="ChatModelOptions.MicroBatches"/> = 0) gives a lane per stage over a worker from 32 slots, one below and in one process.</summary>
+    /// <summary>The default (<see cref="BatchingEngineOptions.MicroBatches"/> = 0) gives a lane per stage over a worker from 32 slots, one below and in one process.</summary>
     [Theory]
     [InlineData(32, true, 2)]
     [InlineData(16, true, 1)]
@@ -138,11 +138,11 @@ public class EngineMicroBatchTests
                 ContextLength = 256,
                 MaxBatchTokens = 32,
             };
-            var chat = new ChatModelOptions { Slots = slots, KvCacheTokens = 0 };
+            var chat = new ChatModelOptions { Engine = new BatchingEngineFactory(new BatchingEngineOptions { Slots = slots }), KvCacheTokens = 0 };
             using var prepared = new LlmChatModelLoader(TestModels.Loader, "smol", path, load, chat).Prepare(TestContext.Current.CancellationToken);
             using var instance = (ChatModelInstance)prepared.Load(null, TestContext.Current.CancellationToken);
-            Assert.Equal(lanes, instance.Engine.LaneCount);
-            Assert.Equal(slots, instance.Engine.SlotCount);
+            Assert.Equal(lanes, ((InferenceEngine)instance.Engine).LaneCount);
+            Assert.Equal(slots, ((InferenceEngine)instance.Engine).SlotCount);
         }
         finally
         {

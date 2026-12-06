@@ -7,6 +7,10 @@ where the code differs. The contiguous cache and its limits are described first 
 kernels, with `--kv-tokens 0`, or a single slot), then the design, the order in which it landed and how each step is tested. The
 engine-facing contract is `IBatchDecoder`.
 
+Since #1946 the paged pool and the prefix cache serve the dynamic-batching engine (`BatchingEngineFactory`), which is a Sharplight
+Server feature; the open packages' default sequential engine runs each request on a single-sequence session and reuses only that
+session's own context for the next turn.
+
 ## 1. Contiguous cache (the fallback)
 
 - `MultiSequence.Transform` keeps every KV state at its single-sequence shape `[Ctx, heads, head_dim]` and compiles it with
@@ -191,7 +195,7 @@ Host side:
     in the free blocks plus those idle slots could give back, after what the running sequences still need (the rest of
     their prompts plus the same growth reserve). The reserve is up to 64 generated tokens, at most a quarter of a slot's
     share of the pool. While a preempted sequence is recomputing nothing new is admitted.
-  - admission policy when the pool runs short (`EngineOptions.KvAdmission`, hosting `kvAdmission`, `serve --kv-admission`,
+  - admission policy when the pool runs short (`EngineOptions.KvAdmission` of the batching engine in Sharplight Server; no hosting key since #1946;
     `SHARPLIGHT_KV_ADMISSION=queue|preempt`):
     - `queue` (default): the rule above. New requests wait while the pool is full; running sequences are preempted only when
       they outgrow even the reserve (rare). Fewer recomputed tokens, a higher time to first token at KV saturation.
@@ -291,7 +295,7 @@ Defaults and sizing:
   `LlmModel.BatchTokens`: the window-sized caches hold a step's new rows next to every slot's window, so for Gemma 4 31B 2048-row steps
   cost 1.5 GiB more than 512-row ones. An explicit pool keeps its size. When even the smallest choice does not fit, the decoder asked for
   is compiled (and refused by the planner). Callers that chunk prompts themselves must chunk by the decoder's `MaxBatchTokens`.
-- `EngineOptions.PrefixCache` (default on; `sharplight serve --no-prefix-cache`) turns all prefix reuse off.
+- `EngineOptions.PrefixCache` (default on; Sharplight Server's `inference:batching:scheduler:prefixCache`) turns all prefix reuse off.
 
 Hashing and namespaces (`KvBlockHash`):
 
@@ -399,7 +403,7 @@ Models with recurrent state (gated delta nets, Mamba, Mamba-2, RWKV, short convo
     around one only while a speculative snapshot would get a row, and the rate counts every planned one, stored or not (#1284: with
     the rows full of prompt-end snapshots, every prompt of a serving run otherwise took one more pass, TTFT p50 2x).
   Prefixes too short to pay off (a one-block system prompt) are not snapshotted, and a waiting prompt whose rows are cheap recomputes them.
-- Capacity: `ChatModelOptions.KvStateSnapshots` / `stateSnapshots` / `sharplight serve --kv-snapshots` (default
+- Capacity: `BatchingEngineOptions.KvStateSnapshots` / `stateSnapshots` (default
   `LlmModel.DefaultStateSnapshots`: as many as fit in half the KV pool's memory or 512 MiB, whichever is more, at least 2 and
   at most two per slot), each the size of one slot's recurrent state (`LlmModel.RecurrentStateBytesPerSlot`, counted in
   `EstimateFootprint`); least recently used first out, and dropped together with their block when the pool evicts it.

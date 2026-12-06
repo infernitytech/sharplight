@@ -178,7 +178,49 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_KvAdmission</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_KvStateSnapshots</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_MinStepTokens</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_PrefillChunk</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_PrefixCache</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.get_ReducedPrecision</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_SpeculationMaxBatch</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -193,6 +235,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.get_StepRowsPerSequence</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_StepTokens</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -227,7 +276,49 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_KvAdmission(System.Nullable{Sharplight.Llm.Serving.KvAdmissionPolicy})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_KvStateSnapshots(System.Nullable{System.Int32})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_MinStepTokens(System.Nullable{System.Int32})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_PrefillChunk(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_PrefixCache(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.set_ReducedPrecision(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_SpeculationMaxBatch(System.Int32)</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -242,6 +333,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.set_StepRowsPerSequence(System.Nullable{System.Int32})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_StepTokens(System.Nullable{System.Int32})</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

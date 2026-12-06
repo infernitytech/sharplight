@@ -9,13 +9,13 @@ using Sharplight.Video;
 namespace Sharplight.Llm.Serving.Chat;
 
 /// <summary>
-/// The chat layer on top of an <see cref="InferenceEngine"/>: renders messages (with tools) through the model's Jinja chat
+/// The chat layer on top of an <see cref="IGenerationEngine"/>: renders messages (with tools) through the model's Jinja chat
 /// template, submits the requests and turns the generated text into content / reasoning / tool-call events.
-/// Thread-safe; many requests may be started concurrently (the engine batches them).
+/// Thread-safe; many requests may be started concurrently (the engine queues or batches them).
 /// </summary>
 /// <example>
 /// <code>
-/// using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
+/// using var engine = model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
 /// var service = new ModelService(engine, new ModelServiceOptions { ModelName = "qwen3" });
 /// var request = new ChatRequest
 /// {
@@ -48,7 +48,7 @@ public sealed class ModelService
     private IReadOnlySet<int>? _chatProtocolTokens;
 
     /// <summary>The engine requests are submitted to.</summary>
-    public InferenceEngine Engine { get; }
+    public IGenerationEngine Engine { get; }
     /// <summary>The service settings.</summary>
     public ModelServiceOptions Options { get; }
     /// <summary>The tokenizer of the served model.</summary>
@@ -80,8 +80,8 @@ public sealed class ModelService
     /// </summary>
     /// <param name="engine">The scheduler that runs the generations.</param>
     /// <param name="options">Name, defaults and overrides (<see cref="ModelServiceOptions.ChatTemplate"/> replaces the model's template); library defaults when null.</param>
-    public ModelService(InferenceEngine engine, ModelServiceOptions? options = null)
-        : this(engine, engine.ChatTemplate, options, engine.Images, engine.Audio)
+    public ModelService(IGenerationEngine engine, ModelServiceOptions? options = null)
+        : this(engine, engine.ChatTemplate, options, engine.Media?.Images, engine.Media?.Audio)
     {
     }
 
@@ -91,7 +91,7 @@ public sealed class ModelService
     /// <param name="options">Name and defaults; library defaults when null.</param>
     /// <param name="images">Image prompts for an engine that takes media rows, or null to reject image parts. The caller keeps ownership.</param>
     /// <param name="audio">Audio prompts for an engine that takes media rows, or null to reject audio parts. The caller keeps ownership.</param>
-    internal ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images = null, AudioPrompts? audio = null)
+    internal ModelService(IGenerationEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images = null, AudioPrompts? audio = null)
     {
         Engine = engine;
         _images = images;
@@ -481,7 +481,7 @@ public sealed class ModelService
     /// <summary>Submits a chat request (N independent choices). Admission errors are thrown here, before any output exists.</summary>
     /// <param name="r">The conversation and settings.</param>
     /// <param name="cancellationToken">Cancels all choices.</param>
-    /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
+    /// <exception cref="EngineException">The request was not admitted (see <see cref="IGenerationEngine.Submit"/>).</exception>
     public ChatRun Submit(ChatRequest r, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(r);
@@ -647,7 +647,7 @@ public sealed class ModelService
     }
 
     /// <summary>Submits a raw text completion request.</summary>
-    /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
+    /// <exception cref="EngineException">The request was not admitted (see <see cref="IGenerationEngine.Submit"/>).</exception>
     public ChatRun Submit(CompletionRequest r, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(r);

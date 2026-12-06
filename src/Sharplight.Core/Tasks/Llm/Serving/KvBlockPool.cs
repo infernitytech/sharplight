@@ -9,6 +9,7 @@ namespace Sharplight.Llm.Serving;
 /// marked by <see cref="Keep"/> wait in queues of their own that are evicted only once the lower ones are empty: plainly kept blocks (the
 /// window blocks of the prompts, #1259) before firmly kept ones (the window blocks of prompt ends and shared prefixes, #714). Not thread-safe.
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class KvBlockPool
 {
     private const int None = -1;

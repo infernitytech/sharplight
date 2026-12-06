@@ -8,6 +8,7 @@ namespace Sharplight.Llm.Serving;
 /// <see cref="EngineOptions.MaxBatchTokens"/> anyway.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<StepFloorPolicy>))]
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal enum StepFloorPolicy
 {
     /// <summary>

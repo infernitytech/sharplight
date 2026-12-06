@@ -549,15 +549,10 @@ internal sealed class EngineModelRuntime : IModelRuntime
         };
 
         var id = request.Id;
-        var defaults = new EngineOptions();
         var chat = new ChatModelOptions
         {
-            Slots = Math.Max(1, settings.Slots),
-            Engine = new EngineOptions
-            {
-                RequestFinished = finished => OnRequestFinished(id, device, finished),
-                KvAdmission = settings.KvAdmission ?? defaults.KvAdmission,
-            },
+            MaxConcurrentRequests = Math.Max(1, settings.Slots),
+            RequestFinished = finished => OnRequestFinished(id, device, finished),
             NgramDraftTokens = settings.NgramDraftTokens,
             MtpDraftTokens = settings.MtpDraftTokens,
             Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage, VideoDecoder = VideoDecoderFor(_engine.Services) },

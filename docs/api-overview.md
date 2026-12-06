@@ -13,7 +13,7 @@ call `services.AddSharplight()`.
 
 | Assembly | Role | Main entry points |
 |---|---|---|
-| `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, continuous batching, chat, structured output, speculative decoding, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `InferenceEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `IAudioFileDecoder`, `PngCodec` |
+| `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, the generation engine seam, chat, structured output, speculative decoding, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `IGenerationEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `IAudioFileDecoder`, `PngCodec` |
 | `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`, `.WhisperCpp`, `.Diffusers`, `.PyTorch`, `.Kokoro`, `.Snac`, `.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.Xtts`, `.SileroVad`, `.Ultralytics` | Format importers into the canonical model source | `GgufImporter`, `HuggingFaceImporter`, `OnnxImporter`, `WhisperCppImporter`, `DiffusersImporter`, `services.AddXxxImporter()` |
 | `Sharplight.Video` | Video encoding and decoding through Sharplight's own LGPL FFmpeg build (shared libraries shipped with the package, bound with FFmpeg.AutoGen): MP4, WebM, MOV, Matroska, GIF, APNG; H.264, AV1, VP9, VP8, ProRes, FFV1 and the machine's hardware encoders; the core adds managed animated PNG and GIF as the fallback | `VideoEncoderCatalog`, `VideoDecoderCatalog`, `IVideoEncoder`, `IVideoDecoder`, `VideoClip`, `services.AddSharplightVideo()` |
 | `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` (+ `Sharplight.Shaders`) | Execution providers (Metal: Apple GPUs on macOS, the same Slang kernels compiled to MSL; CUDA: NVIDIA GPUs through the driver API, the Slang kernels compiled to PTX with NVRTC from `Sharplight.Cuda.Runtime`, bf16 GEMMs optionally on cuBLASLt from `Sharplight.Cuda.Blas.<rid>`, see [cuda.md](cuda.md)) | `CpuProvider`, `VulkanProvider`, `MetalProvider`, `CudaProvider` |
@@ -988,22 +988,25 @@ decoder (`ChatModelOptions.RgbImage` / `AudioInput`), and `ModelService` takes i
 
 ## 3. Serve many requests: the engine
 
-`InferenceEngine` is a continuous-batching scheduler. It owns a batch decoder (several sequence slots advanced in one forward
-pass), admits requests from any thread, shares cached prompt prefixes between them and streams results. Use it instead of
-a text generator whenever more than one caller is involved. `LlmModel.CreateEngine(ChatModelOptions)` builds it: `Slots`, the paged KV
-cache (`KvCacheTokens`, `KvStateSnapshots`, `KvWindowSlots`), the scheduler settings (`Engine`, an `EngineOptions`), speculative decoding
-(`MtpDraftTokens`, `NgramDraftTokens`), decode micro-batches and image / audio input; it is the same engine a hosted chat model serves. The
-batch decoders, their KV-block interface and the engine's constructors are internal (#1093). Dispose the engine before the model.
+An engine (`IGenerationEngine`, #1946) admits requests from any thread, runs them on the model and streams results. Use it
+instead of a text generator whenever more than one caller is involved. `LlmModel.CreateEngine(ChatModelOptions)` builds the engine of
+`ChatModelOptions.Engine` (an `IGenerationEngineFactory`; null = `SequentialEngineFactory.Default`); it is the same engine a hosted chat
+model serves. The open packages' engine is sequential: each request runs alone on a session of the model with its own sampling, further
+requests wait in a bounded FIFO queue (`MaxQueue`; past it `QueueFullException`, HTTP 429), `MaxConcurrentRequests` > 1 runs that many
+independent sessions (each its own KV cache) side by side, never merged into one step. A session keeps its context for the next turn
+(multi-turn reuse when the new prompt continues it) and speculates for its one sequence (`MtpDraftTokens`, `NgramDraftTokens`).
+Continuous batching (one forward pass over many sequences, the paged KV cache with cross-request prefix sharing, chunked-prefill
+scheduling, micro-batches) is a Sharplight Server feature. The decoders and the engines' constructors are internal. Dispose the engine
+before the model.
 
 ```csharp
-using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
+using var engine = model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
 
 var request = new GenerationRequest
 {
     PromptTokens = model.Tokenizer.Encode("Once upon a time", addSpecial: true, parseSpecial: false),
     MaxTokens = 64,
     StopStrings = ["."],
-    Priority = 1,                            // higher runs first when requests queue
     Timeout = TimeSpan.FromSeconds(30),
 };
 await foreach (var chunk in engine.GenerateStreamingAsync(request))   // or engine.Submit(request) for a handle
@@ -1011,7 +1014,7 @@ await foreach (var chunk in engine.GenerateStreamingAsync(request))   // or engi
     Console.Write(chunk.Text);               // the last chunk carries Finish and Usage
 }
 
-var snapshot = engine.GetMetrics();          // queue depth, slot use, TTFT / inter-token histograms, prefix-cache hits
+var snapshot = engine.GetMetrics();          // queue depth, running requests, TTFT / inter-token histograms
 ```
 
 Admission failures are exceptions with a machine-readable `Code` (`QueueFullException`, `PromptTooLongException`,
@@ -1022,7 +1025,7 @@ A request that fails ends with `FinishReason.Error` and the exception in `Genera
 `DeviceExecutionException` (the device stays usable; the engine drops cached contexts and keeps serving) or a `DeviceLostException`
 (#668: Vulkan `VK_ERROR_DEVICE_LOST` from any device call, a Metal command buffer whose device was removed or whose GPU access was revoked,
 CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). After a loss every running and waiting request ends with it,
-`InferenceEngine.DeviceLost` is set, `Submit` throws it, and the engine serves nothing any more: dispose the model, retire the device
+`IGenerationEngine.DeviceLost` is set, `Submit` throws it, and the engine serves nothing any more: dispose the model, retire the device
 (`DevicePool.Retire(lost.ComputeDevice)`, so the next open creates a new one; a CUDA reopen resets the primary context) and load again.
 `ModelHost` does that by itself (see hosting.md, "Devices and placement"); `ServingChatClient` rethrows the loss, HTTP answers 503
 (`device_lost` when the request was rejected).
@@ -1053,16 +1056,14 @@ distribution as it is, `SamplingOptions.Greedy` is arg-max), `StopStrings`, `Sto
 effort of models that steer by it; null = the model's default) and `ResponseFormat` (`OutputFormat.JsonObject` is JSON mode;
 `WithPromptHint(false)` keeps its instruction out of the prompt). Results: one `FinishReason` (with `ToolCalls` for chat), `Text` for
 generated text on `GenerationChunk` / `GenerationResult` / `ChatEvent` / `ChatChoice`, `Failure` (the exception) for errors, and
-`TokenLogprob(Id, Text, ...)` like `GeneratedToken(Id, Text)`. `InferenceEngine.Submit` / `ModelService.Submit` return handles,
-`InferenceEngine.GenerateStreamingAsync` streams.
+`TokenLogprob(Id, Text, ...)` like `GeneratedToken(Id, Text)`. `IGenerationEngine.Submit` / `ModelService.Submit` return handles,
+`engine.GenerateStreamingAsync` streams.
 
 ### Scheduling
 
-Every engine step has a token budget (`EngineOptions.MaxBatchTokens`, default the decoder's batch size): decoding sequences
-get their rows first, prompts fill the rest in chunks of at most `PrefillChunk` rows, so a long prompt never stalls running
-streams for more than one step (chunked prefill). Queued requests are admitted by `Priority`, then by fair share: among
-equal priorities the `Tenant` with the least recent usage (tokens, decaying with a 60 s half-life) goes first. A
-cancelled request (token or client disconnect) frees its slot at the next step boundary. `MinTokens` suppresses end-of-
+The sequential engine takes queued requests in arrival order (`Priority` and `Tenant` fair share are batching-engine features) and
+feeds a prompt in chunks of the decoder's batch size. A cancelled request (token or client disconnect) frees its session at the next
+step boundary, a queued one leaves the queue. `MinTokens` suppresses end-of-
 generation and stop tokens until reached; `StopAtEog = false` generates through them (benchmarks).
 
 ### Structured outputs
@@ -1179,7 +1180,7 @@ using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 2L << 30, I
 host.Register(new ModelRegistration
 {
     Name = "qwen3-4b",
-    Loader = new LlmChatModelLoader(loader, "qwen3-4b", "qwen3-4b-q4_k_m.gguf", load, new ChatModelOptions { Slots = 4 }),
+    Loader = new LlmChatModelLoader(loader, "qwen3-4b", "qwen3-4b-q4_k_m.gguf", load, new ChatModelOptions { MaxConcurrentRequests = 2 }),
 });
 
 using var lease = await host.AcquireAsync("qwen3-4b");            // loads if needed
@@ -1827,10 +1828,10 @@ foreach (var set in store?.ArtifactSets ?? [])
 
 ## Conventions
 
-- Types that own device memory or threads (`LlmModel`, `TaskModel`, every task client, `InferenceEngine`,
+- Types that own device memory or threads (`LlmModel`, `TaskModel`, every task client, `IGenerationEngine`,
   `ModelHost`, `VisionEncoder`) are `IDisposable`; dispose them in reverse order of creation (a
   service container does that for the clients and models it created).
-- `InferenceEngine`, `ModelHost`, and `ModelService` are thread-safe (task clients serialize their requests). Sessions, generators and
+- Engines (`IGenerationEngine`), `ModelHost`, and `ModelService` are thread-safe (task clients serialize their requests). Sessions, generators and
   samplers are not: one thread at a time.
 - Request options are immutable records with defaults that work. Load and host options are classes with settable properties for
   Microsoft.Extensions.Options: `TaskLoadOptions` and its kind-specific subclass `LlmLoadOptions`

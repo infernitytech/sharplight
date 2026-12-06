@@ -75,8 +75,8 @@ stop a generation, and set the system prompt, sampling, presets and thinking per
 model. Switching it mid-conversation applies to the next answer. Conversations keep generating in the background, so two chats on
 different models run at the same time. Images, recordings and documents can be attached by drag and drop, paste or the file picker:
 - Images need a model with the **Vision** badge; the others refuse them with an explanation. Image conversations run on the model's
-  batching engine like text ones: they are batched with every other request of the model (chat and API), their images are encoded once
-  and reused by content (a follow-up question about the same picture takes its KV blocks from the prefix cache), and the vision
+  engine like text ones: they share it with every other request of the model (chat and API), their images are encoded once
+  and reused by content, and the vision
   encoder is loaded with the model and counted in its memory.
 - Recordings (WAV files, or the composer's *Record* button, which records the microphone into an attachment) need a model with
   the **Audio** badge: a chat model whose audio tower the engine runs (MiniCPM-o 4.5 with openbmb's audio GGUF, model-support
@@ -399,7 +399,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
 
   - device;
   - context length;
-  - parallel slots;
+  - concurrent requests (sessions);
   - prompt batch;
   - KV cache type: *Auto (model's default)* (default since #1056; the engine gets no type, so checkpoints that declare an FP8 KV cache build
     `f8e4m3_b32` and others f16, docs/kv-cache.md 2.4), F16, Q8_0, FP8, Q4_0 or F32. Estimates and fit suggestions size Auto with the
@@ -444,8 +444,8 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   apply with a click. With several GPUs the device list also offers *All GPUs (split)*, which splits the layers in proportion to their
   free memory.
 
-  Models load with one parallel slot by default (a single-sequence session; raise *Parallel slots* for concurrent API clients, each slot
-  holding its own cache). Example, Gemma 4 31B Q4_K_M with one slot: weights and state 20.7 GiB at 32K and 28.2 GiB at 128K (23.0 GiB
+  Models load with one parallel slot by default (a single session; raise *Concurrent requests* for concurrent API clients, each with its
+  own cache). Example, Gemma 4 31B Q4_K_M with one slot: weights and state 20.7 GiB at 32K and 28.2 GiB at 128K (23.0 GiB
   with a q8_0 cache); the estimate adds the session's activation bound for the 512-row prompt batch, which counts one logits row (a session
   reads only a pass's last row) — 1.1 GiB, where the bound with 512 logits rows of the 262K vocabulary was 3.1 GiB — so the panel shows
   21.8 GiB at 32K and 29.3 GiB at 128K (24.1 GiB with q8_0): on a 32 GB card 128K fits with either cache type, tightly with f16.
@@ -1130,7 +1130,7 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
 - *OCR* (TrOCR, text recognition of a line of text) shows the recognized text, which can be selected and copied. Decoder-only OCR models
   (GLM-OCR, GOT-OCR 2.0) are chat models that also read text (`recognition.tasks` in their metadata, `ModelCapabilities.TextRecognition`): once loaded
   they appear in the Vision picker as well as in Chat, and the *Task* option lists their tasks (GLM-OCR: text / formula / table, GOT-OCR: text / format;
-  a sleeping model's list fills on its first run). A recognition is a greedy chat request (the image, then the task's prompt) on the model's batching
+  a sleeping model's list fills on its first run). A recognition is a greedy chat request (the image, then the task's prompt) on the model's
   engine (`EngineLoadedModel.AcquireClientAsync<ITextRecognizer>` → `EngineChatTextRecognizer`), so it needs no second session or vision encoder
   and runs beside chats; raise *Most tokens* (up to 8192) for whole pages (#803).
 - *Upscaling* (Real-ESRGAN) shows the original and the enlarged image with a comparison slider (original left of the divider,
@@ -1409,7 +1409,7 @@ copy the models into the new one. The other store can be the system store or the
 - **Server.** `KestrelApiServer` maps the endpoints of `Sharplight.AspNetCore` over that host with `ServeHostModels` on: the audio,
   speech, image and retrieval endpoints look the model up in the host per request (task models are `HostedModelKind.TaskModel` instances
   holding their clients, text embedders `HostedModelKind.Embedding`) and lease it for the request, so loads, unloads, idle unloading and
-  the served switch apply without remapping. Chat and API requests to the same model share one engine and are batched together.
+  the served switch apply without remapping. Chat and API requests to the same model share one engine (a sequential one: one request at a time per session, the rest queue in order).
   Stopping the server leaves the models loaded. Text embedding models are loaded by the runtime with `TaskModelLoader` (kind `text-embedding`)
   (`Sharplight.Hosting`), the same loaders `sharplight serve` uses.
 

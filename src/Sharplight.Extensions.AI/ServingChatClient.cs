@@ -10,11 +10,11 @@ using ServingFinishReason = Sharplight.Llm.Serving.FinishReason;
 namespace Sharplight.Extensions.AI;
 
 /// <summary>
-/// <see cref="IChatClient"/> over the batched serving engine (<see cref="ModelService"/>, e.g. a chat model of a <c>ModelHost</c>): calls
-/// are continuously batched with every other request of the model, queued fairly per <see cref="ServingChatClientOptions.Tenant"/> and
-/// isolated in the prefix cache per <see cref="ServingChatClientOptions.CachePartition"/>. The model's chat template, reasoning and
+/// <see cref="IChatClient"/> over a <see cref="ModelService"/> (e.g. a chat model of a <c>ModelHost</c>): calls share the engine behind the service with every
+/// other request of the model, queued fairly per <see cref="ServingChatClientOptions.Tenant"/> and isolated in the prompt cache per
+/// <see cref="ServingChatClientOptions.CachePartition"/> where the engine keeps one. The model's chat template, reasoning and
 /// tool-call parsing apply. Text, reasoning, tool calls and tool results are mapped, images (<see cref="DataContent"/> with an image
-/// media type) where the service takes image input (<see cref="ModelService.SupportsImages"/>; they are batched like text) and recordings
+/// media type) where the service takes image input (<see cref="ModelService.SupportsImages"/>; they are served like text) and recordings
 /// (<see cref="DataContent"/> with an <c>audio/*</c> media type, WAV unless <see cref="ModelServiceOptions.AudioDecoder"/> decodes others) where it
 /// takes audio input (<see cref="ModelService.SupportsAudio"/>, MiniCPM-o). Thread-safe; the
 /// caller keeps ownership of the service (and of any lease that keeps it loaded).

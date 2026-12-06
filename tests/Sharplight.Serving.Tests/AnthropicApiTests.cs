@@ -46,7 +46,7 @@ public class AnthropicApiTests
     [Fact]
     public async Task Message_SystemAndBlocks_AreRendered_ToolUseAndResultRoundTrip()
     {
-        await using var h = await ApiHost.Create(slots: 1);
+        await using var h = await ApiHost.Create();
         h.Decoder.Script("Sunny.");
         var (st, _) = await h.PostJson("/v1/messages", """
             {"model":"m","max_tokens":20,"system":[{"type":"text","text":"Be terse."}],
@@ -213,7 +213,7 @@ public class AnthropicApiTests
             {"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"}]}]}
             """, Hdr);
         Assert.True(st == HttpStatusCode.OK, b.ToString());
-        var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Concat(h.Decoder.Context(1)).Where(t => t < 128).Select(t => (byte)t)]);
+        var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Where(t => t < 128).Select(t => (byte)t)]);
         Assert.Contains("<|im_start|>assistant\n[call f]<|im_end|>", ctx);
     }
     // Claude Code's first request with the mid-conversation-tool-changes beta (#1408): a system message after the first user message.
@@ -230,7 +230,7 @@ public class AnthropicApiTests
     [Fact]
     public async Task Message_MidConversationSystem_RendersInPlace_WhenTheTemplateTakesIt()
     {
-        await using var h = await ApiHost.Create(slots: 1);
+        await using var h = await ApiHost.Create();
         h.Decoder.Script("ok");
         var (st, b) = await h.PostJson("/v1/messages?beta=true", MidConversationSystem, ClaudeCodeHdr);
         Assert.True(st == HttpStatusCode.OK, b.ToString());
@@ -246,7 +246,7 @@ public class AnthropicApiTests
         const string strict = "{% if messages[0].role == 'system' %}SYS:{{ messages[0].content }}\n{% set rest = messages[1:] %}{% else %}{% set rest = messages %}{% endif %}"
             + "{% for m in rest %}{% if (m.role == 'user') != (loop.index0 % 2 == 0) %}{{ raise_exception('Conversation roles must alternate user/assistant/user/assistant/...') }}{% endif %}"
             + "<{{ m.role }}>{{ m.content }}\n{% endfor %}{% if add_generation_prompt %}<assistant>\u0001{% endif %}";
-        await using var h = await ApiHost.Create(slots: 1, template: strict);
+        await using var h = await ApiHost.Create(template: strict);
         h.Decoder.Script("ok");
         var body = MidConversationSystem.Replace("{\"role\":\"user\",\"content\":\"second\"}", "{\"role\":\"assistant\",\"content\":\"hm\"},{\"role\":\"user\",\"content\":\"second\"}");
         var (st, b) = await h.PostJson("/v1/messages?beta=true", body, ClaudeCodeHdr);

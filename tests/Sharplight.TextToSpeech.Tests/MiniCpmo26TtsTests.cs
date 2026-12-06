@@ -191,7 +191,7 @@ public class MiniCpmo26TtsTests
         using var llmModel = TtsModels.Load(slot, Llm);
         using var llm = new LlmModel(llmModel, leaveOpen: true);
         Assert.True(MiniCpmo26ChatSpeech.Speaks(llm.Tokenizer));
-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
+        using var engine = llm.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
         using var speech = new MiniCpmo26ChatSpeech(llm.Tokenizer, _ => TtsModels.Load(slot, ttsFolder), CancellationToken.None);
         var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
         using var answer = await speech.BeginAnswerAsync(cancellationToken: ct);

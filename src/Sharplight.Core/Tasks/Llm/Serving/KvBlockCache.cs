@@ -11,6 +11,7 @@ namespace Sharplight.Llm.Serving;
 /// first out, and are dropped together with their block when the pool evicts it.
 /// Shared by <see cref="MultiSequenceDecoder"/> and test decoders; the device side is two callbacks. Not thread-safe.
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class KvBlockCache
 {
     private readonly KvBlockPool _pool;

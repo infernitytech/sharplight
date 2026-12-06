@@ -8,6 +8,7 @@ namespace Sharplight.Llm.Serving;
 /// waiting prompt, both behave the same.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<KvAdmissionPolicy>))]
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 public enum KvAdmissionPolicy
 {
     /// <summary>

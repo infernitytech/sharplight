@@ -28,9 +28,9 @@ public class CreateEngineTests
         var request = new GenerationRequest { PromptTokens = prompt, MaxTokens = 24, Sampling = SamplingOptions.Greedy, StopAtEog = false };
 
         string plain;
-        using (var engine = model.CreateEngine(new ChatModelOptions { Slots = 2 }))
+        using (var engine = model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 2 }))
         {
-            Assert.Equal(2, engine.SlotCount);
+            Assert.Equal(2, engine.MaxConcurrentRequests);
             var service = new ModelService(engine, new ModelServiceOptions { ModelName = "qwen3" });
             Assert.True(service.HasChatTemplate);
             Assert.False(service.SupportsImages);
@@ -45,7 +45,7 @@ public class CreateEngineTests
             plain = (await engine.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text;
         }
 
-        using (var engine = model.CreateEngine(new ChatModelOptions { Slots = 2, NgramDraftTokens = 3 }))
+        using (var engine = model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 2, NgramDraftTokens = 3 }))
         {
             var drafted = (await engine.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text;
             Assert.Equal(plain, drafted);

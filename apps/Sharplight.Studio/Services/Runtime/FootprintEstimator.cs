@@ -204,7 +204,7 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
     private static ModelFootprint Footprint(LlmModel model, LoadSettings settings)
     {
         // The loader's own estimate (one slot is a one-slot multi-sequence decoder there, #714), without the image input.
-        var chat = new ChatModelOptions { Slots = Math.Max(1, settings.Slots), MtpDraftTokens = settings.MtpDraftTokens, RgbImage = false };
+        var chat = new ChatModelOptions { MaxConcurrentRequests = Math.Max(1, settings.Slots), MtpDraftTokens = settings.MtpDraftTokens, RgbImage = false };
         return LlmChatModelLoader.EstimateFootprint(model, chat, Math.Max(256, settings.ContextLength));
     }
 

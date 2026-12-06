@@ -348,19 +348,19 @@ public sealed class LlmModel : IDisposable
     public bool IsEncoderDecoder => Definition.Graphs.ContainsKey(WellKnown.EncodeGraph);
 
     /// <summary>
-    /// Creates a continuous-batching <see cref="Serving.InferenceEngine"/> over this model, sized and configured by <paramref name="options"/>:
-    /// <see cref="Serving.Hosting.ChatModelOptions.Slots"/> sequences per forward pass (each with the load option's context length), the paged
-    /// KV cache, scheduler settings (<see cref="Serving.Hosting.ChatModelOptions.Engine"/>), speculative decoding
-    /// (<see cref="Serving.Hosting.ChatModelOptions.MtpDraftTokens"/>, <see cref="Serving.Hosting.ChatModelOptions.NgramDraftTokens"/>), decode
-    /// micro-batches and image / audio input for models with a vision or audio tower. This is what a hosted chat model
-    /// (<see cref="Serving.Hosting.LlmChatModelLoader"/>) serves; a <see cref="Serving.Chat.ModelService"/> over the engine adds the chat layer
-    /// with the model's chat template. The engine does not own the model: dispose the engine first.
+    /// Creates the engine that runs generation requests of this model (<see cref="Serving.IGenerationEngine"/>), built by
+    /// <see cref="Serving.Hosting.ChatModelOptions.Engine"/> (default: the open sequential engine, one request at a time per session,
+    /// <see cref="Serving.Hosting.SequentialEngineFactory"/>) with the options' concurrency, queue, speculative decoding
+    /// (<see cref="Serving.Hosting.ChatModelOptions.MtpDraftTokens"/>, <see cref="Serving.Hosting.ChatModelOptions.NgramDraftTokens"/>) and image /
+    /// audio input for models with a vision or audio tower. This is what a hosted chat model (<see cref="Serving.Hosting.LlmChatModelLoader"/>)
+    /// serves; a <see cref="Serving.Chat.ModelService"/> over the engine adds the chat layer with the model's chat template. The engine does not
+    /// own the model: dispose the engine first.
     /// </summary>
-    /// <param name="options">Slots, cache, engine, speculation and media settings (defaults when null; <see cref="Serving.Hosting.ChatModelOptions.Service"/> is not used).</param>
+    /// <param name="options">Engine, concurrency, speculation and media settings (defaults when null; <see cref="Serving.Hosting.ChatModelOptions.Service"/> is not used).</param>
     /// <example>
     /// <code>
-    /// using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
-    /// await foreach (var chunk in engine.GenerateAsync(new GenerationRequest
+    /// using var engine = model.CreateEngine();
+    /// await foreach (var chunk in engine.GenerateStreamingAsync(new GenerationRequest
     /// {
     ///     PromptTokens = model.Tokenizer.Encode("Once upon a time", addSpecial: true, parseSpecial: false),
     ///     MaxTokens = 64,
@@ -370,15 +370,17 @@ public sealed class LlmModel : IDisposable
     /// }
     /// </code>
     /// </example>
-    public Serving.InferenceEngine CreateEngine(Serving.Hosting.ChatModelOptions? options = null)
+    public Serving.IGenerationEngine CreateEngine(Serving.Hosting.ChatModelOptions? options = null)
     {
         var chat = options ?? new();
-        bool media = Serving.Hosting.ChatEngineBuilder.TakesMedia(this, chat);
-        int lanes = Serving.Hosting.ChatEngineBuilder.Lanes(chat, Serving.Hosting.ChatEngineBuilder.Speculates(this, chat),
-            [.. _options.Devices.Select(d => d.Device.Info)], _options.Log);
-        var (speculator, engineOptions, decoders) = Serving.Hosting.ChatEngineBuilder.CreateDecoders(this, chat, _options.ContextLength, null,
-            chat.KvCacheTokens, media, lanes, CancellationToken.None);
-        return Serving.Hosting.ChatEngineBuilder.Start(this, chat, speculator, engineOptions, decoders, media, CancellationToken.None);
+        return Serving.Hosting.ChatEngineBuilder.FactoryOf(chat).Create(new Serving.Hosting.GenerationEngineContext
+        {
+            Model = this,
+            Options = chat,
+            ContextLength = _options.ContextLength,
+            Devices = [.. _options.Devices.Select(d => d.Device.Info)],
+            Log = _options.Log,
+        });
     }
 
     /// <summary>

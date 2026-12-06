@@ -323,7 +323,7 @@ public class MiniCpmoTtsTests
         using var llmModel = TtsModels.Load(slot, Llm);
         using var llm = new LlmModel(llmModel, leaveOpen: true);
         // Text only and a small KV cache: on a 16 GB Mac the language and speech models together leave little room, and the speech models page (#1207).
-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
+        using var engine = llm.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
         using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: streaming);
         var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
         Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(cancellationToken: ct));
@@ -403,7 +403,7 @@ public class MiniCpmoTtsTests
         using var llmModel = TtsModels.Load(slot, Llm);
         using var llm = new LlmModel(llmModel, leaveOpen: true);
         // Text only and a small KV cache (16 GB Mac, #1207); two slots for the two users.
-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 2, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
+        using var engine = llm.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 2, KvCacheTokens = 2048, RgbImage = false, AudioInput = false });
         using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: true);
         var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
         using (var warmup = await speech.BeginAnswerAsync(cancellationToken: ct))

@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Sharplight.Graph;
 using Sharplight.Llm.Serving.Speculative;
-using Sharplight.Llm.Structured;
 using Sharplight.Runtime;
 using Sharplight.Tokenizers;
 
@@ -52,7 +51,11 @@ namespace Sharplight.Llm.Serving;
 /// }
 /// </code>
 /// </example>
-public sealed class InferenceEngine : IDisposable
+/// <remarks>
+/// Moves to Sharplight Server (open-core split, #1946): continuous batching is a server feature. Reachable only through the engine seam
+/// (<see cref="IGenerationEngine"/>, <see cref="Hosting.BatchingEngineFactory"/>); the open packages serve <see cref="SequentialEngine"/>.
+/// </remarks>
+internal sealed class InferenceEngine : IGenerationEngine
 {
     /// <summary>How a sequence ends after a token was emitted (null = it continues).</summary>
     private readonly record struct Ending(FinishReason Reason, string? StopSequence, bool Flush);
@@ -224,16 +227,18 @@ public sealed class InferenceEngine : IDisposable
     public TimeSpan PrepareTime { get; private set; }
     /// <summary>The tokenizer of the served model, for encoding prompts.</summary>
     public ITokenizer Tokenizer => _tokenizer;
-    /// <summary>The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>) for a <see cref="Chat.ModelService"/> over this engine, or null.</summary>
-    internal string? ChatTemplate { get; init; }
-    /// <summary>The model's recommended sampling (<see cref="LlmModel.RecommendedSampling"/>) for a <see cref="Chat.ModelService"/> over this engine, or null.</summary>
-    internal SamplingDefaults? RecommendedSampling { get; init; }
-    /// <summary>Image prompts of an engine whose decoders take media rows (owned: disposed with the engine), or null.</summary>
-    internal ImagePrompts? Images { get; init; }
-    /// <summary>Audio prompts of an engine whose decoders take media rows (owned: disposed with the engine), or null.</summary>
-    internal AudioPrompts? Audio { get; init; }
+    /// <inheritdoc/>
+    public string? ChatTemplate { get; init; }
+    /// <inheritdoc/>
+    public SamplingDefaults? RecommendedSampling { get; init; }
+    /// <inheritdoc/>
+    public GenerationEngineMedia? Media { get; init; }
     /// <summary>Number of sequences that can run at the same time (over all lanes).</summary>
     public int SlotCount => _lanes.Sum(l => l._decoder.SlotCount);
+    /// <inheritdoc/>
+    public int MaxConcurrentRequests => SlotCount;
+    /// <inheritdoc/>
+    public long DeviceMemoryBytes => _lanes.Sum(l => l._decoder.DeviceMemoryBytes) + (_speculator?.DeviceMemoryBytes ?? 0) + (Media?.DeviceMemoryBytes ?? 0);
     /// <summary>
     /// Scheduler lanes: one per decoder given to the engine, each with its own scheduler thread stepping its own sequences as soon as its
     /// previous step returned (decode micro-batches in flight over a pipeline; see the constructor taking several decoders). 1 for an
@@ -555,33 +560,11 @@ public sealed class InferenceEngine : IDisposable
     private GenerationHandle SubmitToLane(GenerationRequest request, CancellationToken cancellationToken)
     {
         int n = request.PromptTokens.Length;
-        if (n == 0)
+        Rejecting(() =>
         {
-            Metrics.Rejected();
-            throw new EngineException("The prompt is empty.", "invalid_request");
-        }
-        int vocabulary = Math.Min(_decoder.VocabSize, _decoder.EmbeddingRows);
-        foreach (var t in request.PromptTokens.Span)
-        {
-            if ((uint)t >= (uint)vocabulary)
-            {
-                Metrics.Rejected();
-                throw new EngineException($"Token id {t} is outside the vocabulary of {vocabulary} tokens.", "invalid_request");
-            }
-        }
-
-        if (n >= OwnContextLength)
-        {
-            Metrics.Rejected();
-            throw new PromptTooLongException(n, OwnContextLength - 1);
-        }
-
-        if (request.HiddenStates is not null && (_decoder.HiddenSize == 0 || _diffusion is not null))
-        {
-            Metrics.Rejected();
-            throw new EngineException("This model's decoder does not expose hidden states, which the request needs (a spoken answer in the model's own voice).", "invalid_request");
-        }
-
+            RequestAdmission.CheckPrompt(request, _decoder, OwnContextLength, _diffusion is not null);
+            return 0;
+        });
         float? steering = SteeringScale(request);
         if (steering is { } scale && BitConverter.SingleToInt32Bits(scale) != BitConverter.SingleToInt32Bits(_decoder.ReasoningEfforts!.DefaultScale))
         {
@@ -644,120 +627,32 @@ public sealed class InferenceEngine : IDisposable
 
     /// <summary>The steering factor of the request's reasoning effort; null for a decoder that does not steer.</summary>
     /// <exception cref="EngineException">The model does not know the effort (code <c>invalid_request</c>).</exception>
-    private float? SteeringScale(GenerationRequest request)
-    {
-        if (_decoder.ReasoningEfforts is not { } efforts)
-        {
-            return null;
-        }
-
-        if (!efforts.TryGetScale(request.ReasoningEffort, out float scale))
-        {
-            Metrics.Rejected();
-            throw new EngineException($"Unknown reasoning effort '{request.ReasoningEffort}'; this model takes {string.Join(", ", efforts.Names)}.", "invalid_request");
-        }
-
-        return scale;
-    }
+    private float? SteeringScale(GenerationRequest request) => Rejecting(() => RequestAdmission.SteeringScale(request, _decoder));
 
     /// <summary>
     /// The layout of a request with media rows, prompt positions or media weights (validated against the decoder), or null for a plain
     /// token prompt.
     /// </summary>
     /// <exception cref="EngineException">The request's media or positions do not fit the prompt or the decoder (code <c>invalid_request</c>).</exception>
-    private PromptLayout? MediaLayout(GenerationRequest request)
-    {
-        if (request.PromptMedia.Count == 0 && request.PromptPositions.IsEmpty && request.PromptMediaWeights.IsEmpty && request.PromptLookahead.IsEmpty)
-        {
-            return null;
-        }
-
-        int n = request.PromptTokens.Length;
-        string? error = null;
-        int end = 0;
-        foreach (var m in request.PromptMedia.OrderBy(m => m.Start))
-        {
-            if (m.Content is null || m.Start < end || m.End > n)
-            {
-                error = "Prompt media must lie inside the prompt without overlapping.";
-                break;
-            }
-
-            if (m.Content.Encoder.EmbeddingWidth != _decoder.EmbeddingWidth)
-            {
-                error = _decoder.EmbeddingWidth == 0
-                    ? "This model is served without image or audio input."
-                    : $"Media rows of width {m.Content.Encoder.EmbeddingWidth} do not fit the model's embedding rows of width {_decoder.EmbeddingWidth}.";
-                break;
-            }
-
-            end = m.End;
-        }
-
-        if (error is null && request.PromptPositions is { IsEmpty: false } positions && positions.Length != n * _decoder.PositionAxes)
-        {
-            error = $"The prompt positions hold {positions.Length} values; the model takes {_decoder.PositionAxes} per prompt token ({n * _decoder.PositionAxes}).";
-        }
-
-        if (error is null && request.PromptMediaWeights is { IsEmpty: false } weights && weights.Length != n)
-        {
-            error = $"The prompt media weights hold {weights.Length} flags for {n} prompt tokens.";
-        }
-
-        if (error is null && request.PromptLookahead is { IsEmpty: false } lookahead && lookahead.Length != n)
-        {
-            error = $"The prompt lookahead holds {lookahead.Length} entries for {n} prompt tokens.";
-        }
-
-        if (error is not null)
-        {
-            Metrics.Rejected();
-            throw new EngineException(error, "invalid_request");
-        }
-
-        var layout = new PromptLayout(request, _decoder.PositionAxes, _decoder.TextPositionAxes);
-        if (!request.PromptLookahead.IsEmpty && _decoder.BidirectionalMediaRows && layout.BidirectionalSpans.FirstOrDefault(b => b.End - b.Start > _budget) is { End: > 0 } big)
-        {
-            // Every row of a block needs the K/V of all its rows in every layer: the whole block goes into one step.
-            Metrics.Rejected();
-            throw new EngineException(
-                $"The prompt's bidirectional block of {big.End - big.Start} rows does not fit a step of {_budget} rows; load the model with a larger MaxBatchTokens.",
-                "invalid_request");
-        }
-
-        return layout;
-    }
+    private PromptLayout? MediaLayout(GenerationRequest request) => Rejecting(() => RequestAdmission.MediaLayout(request, _decoder, _budget));
 
     /// <summary>
     /// The span a diffusion request generates: <paramref name="maxTokens"/> (already capped by the context), rounded down to whole blocks.
     /// </summary>
     /// <exception cref="EngineException">The request has an output constraint or its schedule does not fit the span (code <c>invalid_request</c>).</exception>
-    private int DiffusionSpan(GenerationRequest request, int maxTokens)
+    private int DiffusionSpan(GenerationRequest request, int maxTokens) => Rejecting(() => RequestAdmission.DiffusionSpan(request, maxTokens));
+
+    /// <summary>Runs an admission check, counting a refusal (<see cref="EngineException"/>) as a rejected request.</summary>
+    private T Rejecting<T>(Func<T> check)
     {
-        var d = request.TextDiffusion ?? DefaultDiffusion;
-        int span = d.BlockLength > 0 ? maxTokens / d.BlockLength * d.BlockLength : maxTokens;
-        string? error = request.Constraint is not null
-            ? "Output constraints are not supported for masked-diffusion models."
-            : !DiffusionSequence.FitsSchedule(span, d)
-                ? $"The diffusion schedule (steps {d.Steps}, block length {d.BlockLength}) does not fit a span of {span} tokens: the span must be a "
-                    + "multiple of the block length and the steps a multiple of the block count."
-                : null;
-        if (error is not null)
+        try
+        {
+            return check();
+        }
+        catch (EngineException)
         {
             Metrics.Rejected();
-            throw new EngineException(error, "invalid_request");
-        }
-
-        return span;
-    }
-
-    /// <summary>Submits a request and streams its chunks (admission errors are thrown on the first MoveNext).</summary>
-    public async IAsyncEnumerable<GenerationChunk> GenerateStreamingAsync(GenerationRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        var h = Submit(request, cancellationToken);
-        await foreach (var c in h.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-        {
-            yield return c;
+            throw;
         }
     }
 
@@ -874,8 +769,7 @@ public sealed class InferenceEngine : IDisposable
         _speculator?.Dispose();
         _decoder.Dispose();
         _profiler?.Dispose();
-        Images?.Dispose();
-        Audio?.Dispose();
+        Media?.Dispose();
         if (_lanes.Length > 1)
         {
             foreach (var lane in _lanes.Skip(1))
@@ -1394,7 +1288,7 @@ public sealed class InferenceEngine : IDisposable
 
         var prompt = seq.Prompt;
         int common = 0;
-        int max = Math.Min(Math.Min(slot.Tokens.Count, prompt.Length), SameContentUntil(slot.Content, seq.Content));
+        int max = Math.Min(Math.Min(slot.Tokens.Count, prompt.Length), PromptContentKey.SameUntil(slot.Content, seq.Content));
         while (common < max && slot.Tokens[common] == prompt[common])
         {
             common++;
@@ -1602,7 +1496,7 @@ public sealed class InferenceEngine : IDisposable
         foreach (var a in _active)
         {
             if (a.Leader is null && a.Prefilling && a.Replay is null && !a.Request.BypassPrefixCache && a.Request.CachePartition == r.CachePartition
-                && a.Request.CacheSalt == r.CacheSalt && a.Prompt.AsSpan().SequenceEqual(seq.Prompt) && SameContentUntil(a.Content, seq.Content) == int.MaxValue)
+                && a.Request.CacheSalt == r.CacheSalt && a.Prompt.AsSpan().SequenceEqual(seq.Prompt) && PromptContentKey.SameUntil(a.Content, seq.Content) == int.MaxValue)
             {
                 return a;
             }
@@ -1713,21 +1607,6 @@ public sealed class InferenceEngine : IDisposable
         {
             DropCachedContexts();
         }
-    }
-
-    /// <summary>Positions before the first content key in which two prompts' non-text content differs (<see cref="int.MaxValue"/>: none differs).</summary>
-    private static int SameContentUntil(IReadOnlyList<PromptContentKey> a, IReadOnlyList<PromptContentKey> b)
-    {
-        int n = Math.Min(a.Count, b.Count);
-        for (int i = 0; i < n; i++)
-        {
-            if (a[i] != b[i])
-            {
-                return Math.Min(a[i].Start, b[i].Start);
-            }
-        }
-
-        return a.Count > n ? a[n].Start : b.Count > n ? b[n].Start : int.MaxValue;
     }
 
     /// <summary>The content hashes of the prompt's full blocks before its last token (which is always computed).</summary>
@@ -3321,7 +3200,7 @@ public sealed class InferenceEngine : IDisposable
     /// attention for the rows of a prompt of at least <see cref="_minPromptRun"/> tokens, split-K decoding for a shorter prompt's rows and
     /// every decode row), so a cached or reused row may only serve a prompt that computes it in the same form alone. A prefix-cache key
     /// over the split-K rows (from the prompt's end on, or from row 0 for a short prompt) keeps them apart: in the block hashes
-    /// (<see cref="KvBlockHash"/>) and in a slot's reusable context (<see cref="SameContentUntil"/>). Without the rule the content is unchanged.
+    /// (<see cref="KvBlockHash"/>) and in a slot's reusable context (<see cref="PromptContentKey.SameUntil"/>). Without the rule the content is unchanged.
     /// </summary>
     private IReadOnlyList<PromptContentKey> WithAttentionForm(IReadOnlyList<PromptContentKey> content, int promptLength)
     {
@@ -4104,54 +3983,7 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>Applies the request's masks (minimum length, constraint) to <paramref name="logits"/> in place and samples.</summary>
-    private int SampleToken(EngineSequence s, Span<float> logits)
-    {
-        if (s.Request.Logprobs)
-        {
-            // Log-probabilities are reported from the model's distribution, before masks and penalties.
-            s.RawLogits ??= new float[logits.Length];
-            logits.CopyTo(s.RawLogits);
-        }
-
-        if (s.Generated < s.Request.MinTokens)
-        {
-            MaskStopTokens(s, logits);
-        }
-
-        if (s.Matcher is { } matcher)
-        {
-            var mask = s.Mask ??= new TokenMask(_decoder.VocabSize);
-            matcher.FillAllowed(mask);
-            if (s.Request.StopAtEog)
-            {
-                foreach (int id in _eog)
-                {
-                    if (matcher.IsComplete)
-                    {
-                        mask.Allow(id);
-                    }
-                    else
-                    {
-                        mask.Disallow(id);
-                    }
-                }
-            }
-
-            if (mask.Count() == 0)
-            {
-                throw new InvalidOperationException("The output constraint allows no token here (the grammar cannot be continued with this vocabulary).");
-            }
-
-            mask.Apply(logits);
-            int constrained = s.Sampler.Sample(logits);
-            // Before the stop check of Commit: a token the constraint forbids (an end token above all) must fail, never end the answer.
-            return mask.IsAllowed(constrained)
-                ? constrained
-                : throw new InvalidLogitsException($"Sampling chose token {constrained}, which the output constraint does not allow here: the step's logits are unusable.");
-        }
-
-        return s.Sampler.Sample(logits);
-    }
+    private int SampleToken(EngineSequence s, Span<float> logits) => SequenceSampling.Sample(s, logits, _decoder.VocabSize, _eog);
 
     /// <summary>
     /// Commits a sampled token: stop checks, streaming, length limits. Returns how the sequence ends, or null when it continues
@@ -4272,36 +4104,8 @@ public sealed class InferenceEngine : IDisposable
         }
     }
 
-    /// <summary>Makes the tokens that would end <paramref name="s"/> unselectable (<see cref="GenerationRequestBase.MinTokens"/>).</summary>
-    private void MaskStopTokens(EngineSequence s, Span<float> logits)
-    {
-        foreach (int id in s.StopIds)
-        {
-            if ((uint)id < (uint)logits.Length)
-            {
-                logits[id] = float.NegativeInfinity;
-            }
-        }
-
-        if (!s.Request.StopAtEog)
-        {
-            return;
-        }
-
-        foreach (int id in _eog)
-        {
-            if ((uint)id < (uint)logits.Length)
-            {
-                logits[id] = float.NegativeInfinity;
-            }
-        }
-    }
-
-    /// <summary>
-    /// A token's own text as it continues the stream (" Paris"), not <c>Decode([id])</c>, which drops a ▁ token's space as the text's
-    /// dummy prefix (#524). Bytes of an incomplete UTF-8 character render as U+FFFD.
-    /// </summary>
-    private string TokenText(int id) => System.Text.Encoding.UTF8.GetString(_tokenizer.TokenBytes(id));
+    /// <summary>A token's own text as it continues the stream (<see cref="SequenceSampling.TokenText"/>).</summary>
+    private string TokenText(int id) => SequenceSampling.TokenText(_tokenizer, id);
 
     private void UpdateKvGauges()
     {
@@ -4381,7 +4185,7 @@ public sealed class InferenceEngine : IDisposable
         }
 
         var usage = new GenerationUsage(s.Prompt.Length, s.Generated, s.Cached);
-        var timings = Timings(s, Stopwatch.GetTimestamp());
+        var timings = SequenceSampling.Timings(s, Stopwatch.GetTimestamp());
         failure ??= error is null ? null : reason == FinishReason.Timeout ? new TimeoutException(error) : new EngineException(error, "engine_error");
         // The sink hears the end before the request's reader sees the finish (a consumer may rely on the sink being complete then).
         if (s.Request.HiddenStates is { } sink)
@@ -4412,19 +4216,5 @@ public sealed class InferenceEngine : IDisposable
                 // Observers must not break the scheduler.
             }
         }
-    }
-
-    /// <summary>The timings of a request finishing at <paramref name="now"/>; phases it never reached are zero.</summary>
-    private static GenerationTimings Timings(EngineSequence s, long now)
-    {
-        long admitted = s.AdmitTicks != 0 ? s.AdmitTicks : now;
-        long first = s.FirstTokenTicks != 0 ? s.FirstTokenTicks : now;
-        return new GenerationTimings(
-            Stopwatch.GetElapsedTime(s.SubmitTicks, admitted),
-            Stopwatch.GetElapsedTime(admitted, first),
-            s.FirstTokenTicks != 0 ? Stopwatch.GetElapsedTime(first, now) : TimeSpan.Zero,
-            Stopwatch.GetElapsedTime(s.SubmitTicks, now),
-            s.DraftTokens,
-            s.AcceptedDraftTokens);
     }
 }

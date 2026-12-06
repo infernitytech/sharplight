@@ -69,7 +69,7 @@ public class DiffusionServingTests
         var (prompt, expected, options) = Reference(reference);
         using var device = OpenDevice(false);
         var loader = new LlmChatModelLoader(TestHost.Loader, "llada", path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 },
-            new ChatModelOptions { Slots = 2 });
+            new ChatModelOptions { Engine = new BatchingEngineFactory(new BatchingEngineOptions { Slots = 2 }) });
         var ct = TestContext.Current.CancellationToken;
         using var prepared = loader.Prepare(ct);
         Assert.True(prepared.Requirements.Sum(r => r.Bytes) > 0);

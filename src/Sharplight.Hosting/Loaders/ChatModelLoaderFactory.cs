@@ -98,25 +98,11 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var settings = context.Settings;
         var chat = new ChatModelOptions
         {
-            Slots = settings.Slots,
-            MicroBatches = settings.MicroBatches,
+            MaxConcurrentRequests = settings.ConcurrentRequests,
+            MaxQueue = settings.MaxQueue,
             KvCacheTokens = settings.KvCacheTokens,
-            KvStateSnapshots = settings.KvStateSnapshots,
-            KvWindowSlots = settings.KvWindowSlots,
-            Engine = new EngineOptions
-            {
-                MaxQueue = settings.MaxQueue,
-                PrefillChunk = settings.PrefillChunk,
-                PrefixCache = settings.PrefixCache,
-                MaxBatchTokens = settings.StepTokens ?? 0,
-                MinBatchTokens = settings.MinStepTokens ?? new EngineOptions().MinBatchTokens,
-                MaxInterTokenLatency = settings.MaxInterTokenLatency,
-                MaxStepStretch = settings.MaxStepStretch ?? new EngineOptions().MaxStepStretch,
-                MaxWaveHold = settings.MaxWaveHold,
-                KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
-                SpeculationMaxBatch = settings.SpeculationMaxBatch,
-                RequestFinished = LogFailures(context),
-            },
+            RequestFinished = LogFailures(context),
+            Engine = context.Services.GetService<IGenerationEngineFactory>(),
             NgramDraftTokens = settings.NgramDraftTokens,
             MtpDraftTokens = settings.MtpDraftTokens,
             DraftMinConfidence = settings.DraftMinConfidence,

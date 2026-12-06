@@ -51,6 +51,7 @@ public static class HostingServiceCollectionExtensions
             services.TryAddSingleton<BufferPool>(provider => provider.GetRequiredService<IOptions<SharplightHostingOptions>>().Value.ClearBuffersOnReturn
                 ? new ArrayBufferPool { ClearOnReturn = true }
                 : BufferPool.Shared);
+            services.TryAddSingleton<IGenerationEngineFactory>(SequentialEngineFactory.Default);
             services.TryAddSingleton<DeviceInventory>();
             services.AddSharplightRemoteSegments();
             services.TryAddSingleton<IModelPlacementPolicy, DefaultModelPlacementPolicy>();
