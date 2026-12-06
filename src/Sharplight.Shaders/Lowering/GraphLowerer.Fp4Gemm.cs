@@ -748,6 +748,47 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// The form of the grouped single FP4 GEMM's (the down projection's) 128-row tensor-copy tile over planar weights (#1426,
+    /// docs/benchmarks/1426.md): resident rows (<c>F4_ARES</c>): a block walks a range of consecutive (routing tile, weight
+    /// tile) pairs, weight tiles fastest, and keeps its routing tile's K / 128 activation steps in shared memory, so the gathered rows are copied
+    /// once per routing tile instead of once per weight tile and the stages hold only weight steps; with two groups
+    /// (<c>F4_PP</c>) two groups of 2 x 2 warps take turns over 128 x 64 tiles, each on its own ring of four stages, so one group's store overlaps
+    /// the other's products. <c>SHARPLIGHT_NATIVE_FP4_MOE_SINGLE_FORM=0|1|2</c> chooses the plain tile (<paramref name="shape"/>), resident rows,
+    /// or resident rows with two groups (resident rows alone below two 64-column weight tiles, <paramref name="n"/> &lt; 128); a form whose
+    /// shared memory does not fit falls back to the plain tile. The same products in the same
+    /// order: the same results bit for bit.
+    /// </summary>
+    private ((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) Tile, bool Resident, int Groups) NativeFp4MoeSingleForm(
+        (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) shape, long k, long n)
+    {
+        int form = DiagnosticSwitches.NativeFp4MoeSingleForm ?? NativeFp4MoeSingleFormDefault;
+        // Two groups need at least two weight tiles per routing tile (the rows' release of one change must complete before a group
+        // reaches the next change).
+        form = form == 2 && n < 128 ? 1 : form;
+        if (form is 1 or 2)
+        {
+            var tile = form == 2 ? (Bm: 128, Bn: 64, Wm: 2, Wn: 2, Stages: 8, MinBlocks: 1) : shape;
+            if (NativeFp4ResidentShared(tile, k) <= _opt.MaxSharedMemory)
+            {
+                return (tile, true, form);
+            }
+        }
+
+        return (shape, false, 1);
+    }
+
+    /// <summary>The default form of <see cref="NativeFp4MoeSingleForm"/>.</summary>
+    private const int NativeFp4MoeSingleFormDefault = 2;
+
+    /// <summary>
+    /// Dynamic shared memory of the resident-row form of the grouped FP4 GEMM (<c>F4_ARES</c>, planar weights): the routing tile's K / 128
+    /// activation steps (72 bytes per row each, rounded up to 512), the weight stages (72 bytes per row, rounded up to 512), the stages' full
+    /// and empty barriers and the resident rows' barrier.
+    /// </summary>
+    private static int NativeFp4ResidentShared((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, long k)
+        => (int)(k / 128) * Round512(tile.Bm * 72) + tile.Stages * (Round512(tile.Bn * 72) + 16) + 8;
+
+    /// <summary>
     /// Routing tile rows up to which the grouped dual FP4 GEMM (gate / up) runs with tensor copies by default (<see cref="NativeFp4MoeTensorCopies"/>).
     /// Its 128-row tile stays on per-thread asynchronous copies: with tensor copies it is slower (RTX 5090, docs/benchmarks.md section 359; RTX PRO 6000
     /// Max-Q, Qwen3-30B-A3B-NVFP4 2,048-row step: 223.7 → 253.2 µs per layer, docs/benchmarks/1354.md).
@@ -853,12 +894,36 @@ internal sealed partial class GraphLowerer
         {
             bool tma = NativeFp4MoeTensorCopies(bm, isDual);
             var shape = NativeFp4MoeTile(bm, isDual, tma);
+            bool rowsResident = false;
+            int groups = 1;
+            if (tma && !isDual && bm == 128 && planar)
+            {
+                (shape, rowsResident, groups) = NativeFp4MoeSingleForm(shape, k, n);
+            }
+
+            int threads = (shape.Wm * shape.Wn * groups + (tma ? 1 : 0)) * 32;
+            int shared = rowsResident ? NativeFp4ResidentShared(shape, k) : NativeFp4Shared(shape, tma, planar, moe: true);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", HasFp4RowScale(w.Type) ? 1 : 0), ("F4_WP", planar ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, n) + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
             if (bf16Y)
             {
                 macros["Y_BF16"] = "1";
+                if (!DiagnosticSwitches.NativeFp4Bf16Vector)
+                {
+                    macros["F4_YV"] = "0";
+                }
+            }
+
+            if (rowsResident)
+            {
+                macros["F4_ARES"] = "1";
+                macros["F4_PP"] = groups.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (!isDual && DiagnosticSwitches.NativeFp4MoeFragmentSkip)
+            {
+                macros["F4_FSKIP"] = "1";
             }
 
             if (DiagnosticSwitches.NativeFp4MmaAdd)
@@ -872,11 +937,16 @@ internal sealed partial class GraphLowerer
             {
                 // The expert stacks as one matrix of E x N weight rows (pointer 1, and 2 for the dual form's second stack).
                 macros["F4_TMA"] = "1";
+                if (!isDual && DiagnosticSwitches.NativeFp4MoeWeightHint)
+                {
+                    macros["F4_WHINT"] = "1";
+                }
+
                 maps = NativeFp4TensorMaps(w.Type, k, columns, isDual, experts * n);
             }
 
             var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual?.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? single?.Epilogue ?? "", "gemm_fp4_native",
-                (shape.Wm * shape.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(shape, tma, planar, moe: true), _opt.Target, macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
+                threads, shared, _opt.Target, macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
             long weightTiles = Grid.Div(n, columns);
             long resident = Math.Max(1L, _opt.ComputeUnits) * shape.MinBlocks;
             // Tensor copies: persistent blocks (at most MinBlocks per SM) walk the (routing tile, weight tile) pairs the routing words list.
@@ -887,7 +957,7 @@ internal sealed partial class GraphLowerer
             {
                 var bf16Macros = new Dictionary<string, string>(macros) { ["Y_BF16"] = "1" };
                 var bf16Kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual!.Value.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal), "gemm_fp4_native",
-                    (shape.Wm * shape.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(shape, tma, planar, moe: true), _opt.Target, bf16Macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
+                    threads, shared, _opt.Target, bf16Macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
                 bf16Variants.Add(new KernelVariant(b => bf16On && items(b) > matvecMaxItems && tile(b) == bm, bf16Kernel, grid));
             }
 
@@ -895,7 +965,7 @@ internal sealed partial class GraphLowerer
             {
                 var storeMacros = new Dictionary<string, string>(macros) { ["F4_QOUT"] = "1" };
                 var storeKernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual!.Value.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal), "gemm_fp4_native",
-                    (shape.Wm * shape.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(shape, tma, planar, moe: true), _opt.Target, storeMacros, _opt.Cache, maps, _opt.Compile.CancellationToken);
+                    threads, shared, _opt.Target, storeMacros, _opt.Cache, maps, _opt.Compile.CancellationToken);
                 storeVariants.Add(new KernelVariant(b => qOnly && items(b) > matvecMaxItems && tile(b) == bm && items(b) >= storeMin, storeKernel, grid));
             }
         }

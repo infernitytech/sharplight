@@ -2297,6 +2297,33 @@ internal static class DiagnosticSwitches
     public static int? NativeFp4MoeTmaSingle { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TMA_SINGLE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_SINGLE_FORM=0|1|2</c>: the grouped single FP4 GEMM's (the down projection's) 128-row tensor-copy tile over planar weights
+    /// as the plain persistent tile (0), with the routing tile's activation rows resident in shared memory (1, <c>F4_ARES</c>), or resident rows and two
+    /// groups of warps taking turns over 128 x 64 tiles (2, <c>F4_PP</c>; null for the default; #1426, the same results bit for bit).
+    /// </summary>
+    public static int? NativeFp4MoeSingleForm { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_SINGLE_FORM");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_FSKIP=0</c> keeps the products of the grouped single FP4 GEMM's 16-row fragments past a routing tile's rows
+    /// (<c>F4_FSKIP</c> of gemm_fp4_native.cu, #1426; default: skipped, their outputs are never stored; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4MoeFragmentSkip { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_FSKIP");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_WEIGHT_HINT=0</c> drops the L2 evict-first policy of the grouped single FP4 GEMM's weight tensor copies (<c>F4_WHINT</c>
+    /// of gemm_fp4_native.cu, #1426; default on: the expert stacks stream once per launch and no longer evict the rows it stores for their reader).
+    /// </summary>
+    public static bool NativeFp4MoeWeightHint { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_WEIGHT_HINT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_BF16_VEC=0</c> keeps the FP4 GEMM's single-product bf16 rows on 4-byte stores (<c>F4_YV=0</c> of gemm_fp4_native.cu; default:
+    /// 16-byte stores after a transpose within each quad, #1426; the same bf16 words).
+    /// </summary>
+    public static bool NativeFp4Bf16Vector { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_BF16_VEC");
+
+
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128</c>: the grouped FP4 GEMM's routing tile rows at every batch instead of the rule by items per
     /// expert (a measurement override; #1160).
     /// </summary>
