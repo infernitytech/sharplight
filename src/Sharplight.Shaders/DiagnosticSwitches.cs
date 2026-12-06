@@ -928,6 +928,13 @@ internal static class DiagnosticSwitches
     public static bool EpilogueHalfCopy { get; } = IsNotZero("SHARPLIGHT_EPILOGUE_HALF_COPY");
 
     /// <summary>
+    /// Let the split-K reduction that applies a matmul's elementwise group (<c>splitk_reduce</c>) write the f16 copy of the group's output that
+    /// the next f16 tensor-core GEMM reads, as the unsplit store does (#1748: an encoder's up projection with bias + GELU at batch 1, where its K
+    /// splits); <c>SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0</c> disables it.
+    /// </summary>
+    public static bool SplitReduceHalfCopy { get; } = IsNotZero("SHARPLIGHT_SPLIT_REDUCE_HALF_COPY");
+
+    /// <summary>
     /// Let the fused row norms (RmsNorm / L2 norm groups) write the split activation rows of a pass-2 value that a split-f16 GEMM reads as x,
     /// next to its f32 rows (no <c>split_rows</c> launch; #1352: Gemma 4's per-layer-embedding gate input);
     /// <c>SHARPLIGHT_ROW_NORM_SPLIT_COPY=0</c> disables it.
@@ -1436,8 +1443,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// True (default) when bidirectional attention's key-range combine (#1797), or <c>fa</c> itself in one key range (#1813), writes the
-    /// row-ranged f16 copy of its output that the o projection reads, on devices with 8x8 fragments only (Metal);
-    /// <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
+    /// row-ranged f16 copy of its output that the o projection reads, on devices with 8x8 fragments only (Metal), and <c>fe</c>'s epilogue
+    /// writes the plain f16 copy (<c>O_H16</c>, #1748: CUDA / NVIDIA Vulkan fixed-batch encoders); <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the
+    /// conversion to the projection.
     /// </summary>
     public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
 
@@ -1713,6 +1721,12 @@ internal static class DiagnosticSwitches
     /// per-output kernel (#1420; <c>SHARPLIGHT_SEQCONV2D_GEMM=0</c> keeps the direct kernel).
     /// </summary>
     public static bool SequenceConv2dGemm { get; } = IsNotZero("SHARPLIGHT_SEQCONV2D_GEMM");
+
+    /// <summary>
+    /// Whether a dense ConvTranspose1d of a constant kernel runs as the matmul kernels and an overlap-add instead of the direct per-output
+    /// kernel (#1869; <c>SHARPLIGHT_CONVT1D_GEMM=0</c> keeps the direct kernel).
+    /// </summary>
+    public static bool ConvTranspose1dGemm { get; } = IsNotZero("SHARPLIGHT_CONVT1D_GEMM");
 
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = ReadInt("SHARPLIGHT_CONV1D_TOKENS") ?? 8;
@@ -2380,6 +2394,25 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_MMQ_PAIRS=0</c>: the Slang int8 GEMM stores its accumulators one element at a time, not as 8-byte column pairs (#1704).</summary>
     public static bool MmqStorePairs { get; } = IsNotZero("SHARPLIGHT_MMQ_PAIRS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_SPLIT_STORE=0</c>: the Slang int8 GEMM's store epilogue (Vulkan) writes only f32 rows, and an f32-weights split-f16
+    /// GEMM reading them (a QDQ file's unquantized MLP down projection) converts them in a <c>split_rows</c> launch of its own, instead of
+    /// the store also writing them as block-scaled f16 rows (<c>Y_SPLIT</c>, #1747).
+    /// </summary>
+    public static bool MmqSplitStore { get; } = IsNotZero("SHARPLIGHT_MMQ_SPLIT_STORE");
+
+    /// <summary><c>SHARPLIGHT_SPLIT_TILE64_MAX_ROWS=n</c>: largest batch the split-f16 GEMM runs with 64-token tiles (GraphLowerer.SplitHalfTile64MaxRows).</summary>
+    public static long? SplitHalfTile64MaxRows { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_ROWS");
+
+    /// <summary><c>SHARPLIGHT_SPLIT_TILE64_MAX_WORKGROUPS=n</c>: 128-token split-f16 grids of at least n workgroups keep 128-token tiles (GraphLowerer.SplitHalfTile64MaxWorkgroups).</summary>
+    public static long? SplitHalfTile64MaxWorkgroups { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_WORKGROUPS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS=n</c>: largest weights (N · K values) the split-f16 GEMM runs on 64-token tiles at every row count
+    /// (GraphLowerer.SplitHalfTile64MaxWeights, #1747; 0 keeps the row / workgroup rule only).
+    /// </summary>
+    public static long? SplitHalfTile64MaxWeights { get; } = ReadLong("SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS");
 
     /// <summary>Disables the tensor-core expert matmul.</summary>
     public static bool MoeNoCoop { get; } = IsSet("SHARPLIGHT_MOE_NO_COOP");

@@ -405,7 +405,8 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// ConvTranspose1d (see <c>StandardOps.ConvTranspose1d</c>) as a generated kernel: one thread per output (position, channel) gathers the input
+    /// ConvTranspose1d (see <c>StandardOps.ConvTranspose1d</c>): dense ones of a constant kernel as a GEMM and an overlap-add
+    /// (<see cref="LowerConvTranspose1dGemm"/>, #1869), others as a generated kernel: one thread per output (position, channel) gathers the input
     /// positions whose taps land on it.
     /// </summary>
     private void LowerConvTranspose1d(Node n)
@@ -422,6 +423,13 @@ internal sealed partial class GraphLowerer
         long perGroup = channels / groups;
         long outPerGroup = w.Shape[1];
         long taps = w.Shape[2];
+        KernelArg tin = x.Symbol is null ? new UIntArg((uint)x.Shape[0]) : new SymbolArg(x.Symbol, 1);
+        if (ConvTranspose1dGemm(n, channels, outPerGroup * taps, groups))
+        {
+            LowerConvTranspose1dGemm(n, x, bias, y, tin, stride, cropLeft, outPerGroup, taps);
+            return;
+        }
+
         string weight = ToFloat(w.Type, $"p.in1[((g * {perGroup}u + c) * {outPerGroup}u + oi) * {taps}u + k]");
         string biasInit = bias is null ? "0.0" : "p.in2[o]";
         string body = $$"""
@@ -441,9 +449,104 @@ internal sealed partial class GraphLowerer
               }
               p.out0[idx] = acc;
             """;
-        KernelArg tin = x.Symbol is null ? new UIntArg((uint)x.Shape[0]) : new SymbolArg(x.Symbol, 1);
         TensorRef[] inputs = bias is null ? [x, w] : [x, w, bias];
         EmitGen($"convt1d {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y], body, scalars: [("tin", tin)]);
+    }
+
+    /// <summary>
+    /// True when ConvTranspose1d <paramref name="n"/> runs as a GEMM and an overlap-add (<see cref="LowerConvTranspose1dGemm"/>): one group, a
+    /// constant f32 / f16 / bf16 kernel, input channels the matmul kernels can walk (≥ 64, in 32-value blocks), ≥ 32 product columns
+    /// (output channels · taps) and a product of at least <see cref="Conv1dMidRowMinProduct"/> weight elements (smaller ones keep the direct
+    /// kernel, as a Conv1d's few rows). <c>SHARPLIGHT_CONVT1D_GEMM=0</c> keeps the direct kernel.
+    /// </summary>
+    private static bool ConvTranspose1dGemm(Node n, long channels, long columns, long groups)
+    {
+        var weight = n.Inputs[1];
+        return DiagnosticSwitches.ConvTranspose1dGemm && groups == 1 && weight.Kind is ValueKind.Weight or ValueKind.Constant
+            && (weight.Type == DataType.F32 || weight.Type == DataType.F16 || weight.Type == DataType.BF16)
+            && channels >= 64 && channels % 32 == 0 && columns >= 32 && channels * columns >= Conv1dMidRowMinProduct;
+    }
+
+    /// <summary>
+    /// Dense ConvTranspose1d <paramref name="n"/> (<see cref="ConvTranspose1dGemm"/>) as the CPU's form (#1433): the matmul kernels of the
+    /// weight's type multiply the input rows [T, C] with the kernel viewed as [C, O·K] into a scratch Z [T, O·K] (through its transpose
+    /// [O·K, C], derived on the host at upload like the Lstm's), and one launch adds every Z[t, o·K + k] to output row t·stride + k − crop_left
+    /// (one thread per output value, K / stride taps each) with the bias. The direct kernel read the weight strided once per output row:
+    /// Mimi's first decoder transposed convolution (1024 → 512, K 16, stride 8) took 2.4 ms per streaming frame and 634 ms for a 112-frame
+    /// window on the M6 (#1869).
+    /// </summary>
+    private void LowerConvTranspose1dGemm(Node n, TensorRef x, TensorRef? bias, TensorRef y, KernelArg tin, long stride, long cropLeft, long outputs, long taps)
+    {
+        long channels = x.Shape[1];
+        long columns = outputs * taps;
+        var weight = ConvTranspose1dColumnWeight(n.Inputs[1], channels, columns);
+        var z = Temp(DataType.F32, [x.Shape[0], columns], x.Symbol);
+        var plan = WithDenseOutput(PlanMatMul(n, x, weight), z);
+        // Rows 9-16 on Metal's two-tile matvec_mma, as LowerMatMul's (#1897: the GEMMs' f16 copy starts above them).
+        var outer = _launchCondition;
+        EmitWideFewRowMma(plan);
+        EmitMatMulLaunches(plan, half: null);
+        _launchCondition = outer;
+        // Output u takes the taps k ≡ u + crop_left (mod stride) of input rows t = (u + crop_left − k) / stride, t falling as k rises (k ≤ u + crop_left keeps t ≥ 0).
+        string biasInit = bias is null ? "0.0" : "p.in1[o]";
+        string body = $$"""
+              uint u = d0, o = d1;
+              int num = int(u) + {{cropLeft}};
+              float acc = {{biasInit}};
+              for (int k = num % {{stride}}; k < {{taps}} && k <= num; k += {{stride}}) {
+                int ti = (num - k) / {{stride}};
+                if (ti >= int(p.tin)) { continue; }
+                acc += p.in0[uint(ti) * {{columns}}u + o * {{taps}}u + uint(k)];
+              }
+              p.out0[idx] = acc;
+            """;
+        TensorRef[] inputs = bias is null ? [z] : [z, bias];
+        EmitGen($"convt1d-add {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y], body, scalars: [("tin", tin)]);
+    }
+
+    /// <summary>
+    /// The kernel [C, O, K] of a dense ConvTranspose1d as the [O·K, C] matmul weight (its [C, O·K] view transposed), in its own type, transposed
+    /// on the host when uploaded (<see cref="DerivedWeightCache"/>: once per process for a model weight).
+    /// </summary>
+    private TensorRef ConvTranspose1dColumnWeight(Value weight, long channels, long columns)
+    {
+        var type = weight.Type;
+        byte[] Transposed()
+        {
+            byte[] source;
+            if (weight.Kind == ValueKind.Constant)
+            {
+                source = weight.ConstantData!;
+            }
+            else
+            {
+                source = new byte[type.ByteSize(channels * columns)];
+                weight.Weight!.Source.Read(0, source);
+            }
+
+            int element = (int)type.ByteSize(1);
+            var result = new byte[source.Length];
+            for (long c = 0; c < channels; c++)
+            {
+                for (long j = 0; j < columns; j++)
+                {
+                    source.AsSpan((int)(((c * columns) + j) * element), element).CopyTo(result.AsSpan((int)(((j * channels) + c) * element), element));
+                }
+            }
+
+            return result;
+        }
+
+        WeightInfo Create() => new()
+        {
+            Name = $"{weight.Name}:{type.Name}:convt1d-columns",
+            Type = type,
+            Shape = new Shape(columns, channels),
+            Source = new TransientWeightSource(type.ByteSize(channels * columns), Transposed),
+        };
+
+        var info = weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, ("convt1d-columns", type.Name, channels, columns), Create) : Create();
+        return new TensorRef(NewBuffer(BufferKind.Weight, info.Name, info.ByteSize, w: info), 0, type, [columns, channels], [channels, 1], null);
     }
 
     /// <summary>Interpolate1d (see <c>StandardOps.Interpolate1d</c>) as a generated kernel: one thread per output (position, channel).</summary>

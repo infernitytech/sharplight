@@ -5099,6 +5099,20 @@ void splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform Params p)
     mm_store_split(p, i / N, uint(i % N), s);
 #elif Y_HALF
     y_half_store(p.y, p.yh, i / N, uint(i % N), MM_STORE(s, i / N, uint(i % N)));
+#elif MM_EPI_F16
+    // The group's output also as the next f16 GEMM's copy (#1748, as gemm_cm2's unsplit MM_EPI_F16 store): dense rows of N halves,
+    // with MM_EPI_F16_RANGE unscaled + the row's flag from 2^15 on; MM_EPI_F16 2 keeps only the f32 values whose f16 reaches 2^15.
+    {
+        uint64_t t = i / N;
+        uint n = uint(i % N);
+        float v = MM_STORE(s, t, n);
+        uint h = f32tof16(v);
+        *(uint16_t*)(p.yh16 + i * 2) = uint16_t(h);
+#if MM_EPI_F16_RANGE
+        if (abs(v) >= 32768.0) InterlockedMax(p.yh16_flags[t], asuint(abs(v)));
+#endif
+        if (MM_EPI_F16 == 1 || (h & 0x7FFFu) >= 0x7800u) p.y[t * Y_STRIDE + n] = v;
+    }
 #else
     p.y[(i / N) * Y_STRIDE + i % N] = MM_STORE(s, i / N, uint(i % N));
 #endif
