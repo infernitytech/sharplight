@@ -170,6 +170,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #1814 (benchmarks/1814.md): with the f16 copy the store goes through the W staging buffer as whole lines (`SG_EPI_STAGED`). Products with
   N, K ≤ 1,024 run 128 x 32 tiles (`SmallMatrixNarrowEpilogueTile`). The down projection's residual read (~35 µs per ViT layer at b8) stays
   exposed after the last K step: register prefetch (costs occupancy), cache warming, staging and other tiles did not hide it.
+  #1890 (benchmarks/1890.md, patch in `bench/results/1890/`): starting the accumulators from bias + residual (loads before the K loop,
+  tensor store) did not either: down ±1 %, o projection 3-4 % slower; adding them after the first step cost 7 % (registers). Not merged.
   ViT-B/16 fp16 b8 32.6 -> 26.7 ms GPU time. Without tensor operations (M1-M4, `SHARPLIGHT_GEMM_TM=0`, form 1) or `SHARPLIGHT_SG_EPILOGUE=0`
   nothing applies the group in a store, so f16 / bf16 groups are not folded there (`SmallMatrixWithoutEpilogue`).
   Encoder attention around it (#1797, benchmarks/1797.md): bidirectional attention runs `fa` on Metal (`fe` needs 16x16 fragments), and `fa`
