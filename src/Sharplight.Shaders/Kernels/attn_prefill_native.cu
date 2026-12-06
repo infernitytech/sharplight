@@ -396,9 +396,10 @@ __device__ __forceinline__ void fn_gate_rows(float (&o)[NO][4], float fA, float 
 #endif
 
 #if FN_F8OUT
-// Bytes per E4M3 row of the output (HQ * DV codes, then a f32 scale per 128 values) and its values.
-#define FN_F8K ((fn_u64)HQ * DV)
-#define FN_F8ROW (FN_F8K + FN_F8K / 32)
+// Bytes per E4M3 row of the output (HQ * DV codes, then a f32 scale per 128 values) and its values. FN_F8OK, not FN_F8K: that is the
+// f8 cache's code scale below (#1476: an FP8 cache with FN_F8OUT redefined the row width to 1.0f and NVRTC rejected the source).
+#define FN_F8OK ((fn_u64)HQ * DV)
+#define FN_F8ROW (FN_F8OK + FN_F8OK / 32)
 
 // E4M3 code of |v| <= 448, rounded to nearest even (e4m3.slang's e4m3_code, subnormals rounded half away from zero as its round).
 __device__ __forceinline__ fn_u32 fn_e4m3(float v)
@@ -1835,7 +1836,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
                 fn_stw2(rb + col0 + 8 * (j0 + c4), w[0] | (w[1] << 16), w[2] | (w[3] << 16), live);
             }
             const fn_u32 block = col0 / 128 + b;
-            fn_st1((float*)(rb + FN_F8K) + block, d, live && c4 == 0);
+            fn_st1((float*)(rb + FN_F8OK) + block, d, live && c4 == 0);
 #if F8_XCAP > 0
             fn_st1((float*)(f8base + (fn_u64)F8_XCAP * FN_F8ROW) + (fn_u64)block * F8_XCAP + row, d, live && c4 == 0);
 #endif
