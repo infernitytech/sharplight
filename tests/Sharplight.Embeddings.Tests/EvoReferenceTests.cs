@@ -128,7 +128,8 @@ public class EvoReferenceTests
             }
         }
 
-        // Greedy continuation of the prompt, compared up to the first step whose top two logits are too close to call.
+        // Greedy continuation of the prompt, teacher-forced with the remote code's tokens; the argmax is compared where its top two logits are
+        // more than 0.05 apart (closer ones are too close to call in float32).
         var generation = reference.GetProperty("generation");
         int[] prompt = Env.Ints(generation.GetProperty("prompt_ids"));
         int[] greedy = Env.Ints(generation.GetProperty("greedy_ids"));
@@ -137,11 +138,16 @@ public class EvoReferenceTests
         using (var session = llm.CreateSession())
         {
             var logits = session.Process(prompt);
-            for (int i = 0; i < greedy.Length && margins[i] > 0.05; i++, compared++)
+            for (int i = 0; i < greedy.Length; i++)
             {
-                int next = Array.IndexOf(logits, logits.Max());
-                Assert.True(greedy[i] == next, $"greedy step {i}: {next}, remote code {greedy[i]}");
-                logits = session.Process([next]);
+                if (margins[i] > 0.05)
+                {
+                    int next = Array.IndexOf(logits, logits.Max());
+                    Assert.True(greedy[i] == next, $"greedy step {i}: {next}, remote code {greedy[i]}");
+                    compared++;
+                }
+
+                logits = session.Process([greedy[i]]);
             }
         }
 
