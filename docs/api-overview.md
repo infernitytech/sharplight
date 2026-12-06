@@ -882,8 +882,9 @@ IReadOnlyList<BioVariantScore> scores = await esm.ScoreVariantsAsync("MKTAYIAKQR
 `services.AddProteinStructurePredictor(...)`, #1851). ESMFold (`facebook/esmfold_v1`) runs its ESM-2 3B language model as the graph
 `predict_structure` (`WellKnown.PredictStructureGraph`: the softmax-weighted mix of every layer's hidden state through `esm_s_mlp`). The folding
 trunk (48 blocks over an [L, L, 128] pair representation), the structure module (invariant point attention, 8 shared blocks) and the pLDDT /
-pTM heads run on the host in f32. That costs about 2 s per pass at 72 residues and 13 s at 256 on a 16-core CPU, and the default is 4 passes
-(3 recycles). The result holds atom37 coordinates and mask, per-atom and mean pLDDT (0-100), pTM and the predicted aligned error.
+pTM heads run in f32: on a GPU as one graph per padded length (everything but the pLDDT head and the recycling distogram bins; ~0.06 s per pass
+at 72 residues, 1.5 s at 512 on an RTX 4090), on the CPU as host code (about 2 s per pass at 72 residues and 13 s at 256 on a 16-core CPU).
+The default is 4 passes (3 recycles). The result holds atom37 coordinates and mask, per-atom and mean pLDDT (0-100), pTM and the predicted aligned error.
 `ToPdb()` writes PDB ATOM records with the pLDDT as B-factor.
 
 ```csharp

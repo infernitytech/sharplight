@@ -127,13 +127,13 @@ internal sealed class EsmFold
         return (Atom37(atom14, restypes), Plddt(state, n), Ptm(recycleZ, n, out var alignedError), alignedError);
     }
 
-    // The passes on the model's devices (#1920): the recycling embeddings, the trunk, trunk2sm, the structure module's pair inputs and the
-    // aligned-error head run in the trunk graph; the host runs the structure module's blocks and the distogram between passes.
+    // The passes on the model's devices (#1920, #1951): the recycling embeddings, the trunk, trunk2sm, the structure module and the aligned-error
+    // head run in the trunk graph; the host computes the distogram between passes and the pLDDT head.
     private (float[] Atom37, float[] Plddt, float Ptm, float[] AlignedError) RunOnDevice(float[] s0, int[] restypes, int passes,
         DeviceFoldingTrunk deviceTrunk, CancellationToken cancellationToken)
     {
         int n = restypes.Length;
-        deviceTrunk.Begin(s0, n);
+        deviceTrunk.Begin(s0, restypes);
         var bins = new int[n * n];
         float[] atom14 = [];
         float[] state = [];
@@ -141,8 +141,7 @@ internal sealed class EsmFold
         {
             cancellationToken.ThrowIfCancellationRequested();
             bool recycle = pass + 1 < passes;
-            var (single, pair, pairBias) = deviceTrunk.Pass(bins, recycle);
-            (atom14, state) = _structure.Run(single, pair, pairBias, restypes);
+            (atom14, state) = deviceTrunk.Pass(bins, recycle);
             if (recycle)
             {
                 bins = Distogram(atom14, n);
