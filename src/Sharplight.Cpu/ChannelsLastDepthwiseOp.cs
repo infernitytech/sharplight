@@ -8,7 +8,7 @@ namespace Sharplight.Cpu;
 /// be a channels-last view): the vector lanes
 /// run over channels, so every tap is one vector load of the input and one of the packed weights ([tap][channel], zero
 /// padded to the vector width). Interior pixels are computed four at a time, reusing each weight vector; the bias, a
-/// residual addend in the output's layout and Relu / Clip are applied in registers; an addend after the activation
+/// residual addend in the output's layout and Relu / Clip are applied in registers (with the clip <see cref="VectorClip.Choose(float, float)"/> picks, #1941); an addend after the activation
 /// (<see cref="OutputEpilogue.Shortcut"/>, any rank-4 strides, #330) is added per output row. Tasks are (image, output row, channel
 /// block) triples.
 /// </summary>
@@ -47,6 +47,8 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
     private readonly float _lo;
     private readonly float _hi;
     private readonly bool _inlineActivation;
+    /// <summary>The vector clip for [<see cref="_lo"/>, <see cref="_hi"/>] (#1941, <see cref="VectorClip.Choose(float, float)"/>).</summary>
+    private readonly ClipKind _clip;
     private readonly Action<int> _body;
 
     // per-run state
@@ -54,7 +56,8 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
     private int _cBlocks;
     private int _cPerBlock;
 
-    public ChannelsLastDepthwiseOp(TRef x, float* wDense, int kh, int kw, TRef? bias, TRef y, int[] strides, int[] pads, int[] dil, OutputEpilogue? epilogue)
+    public ChannelsLastDepthwiseOp(TRef x, float* wDense, int kh, int kw, TRef? bias, TRef y, int[] strides, int[] pads, int[] dil, OutputEpilogue? epilogue,
+        ClipKind? clip = null)
     {
         _x = x;
         _y = y;
@@ -78,7 +81,6 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
         _pl = pads[1];
         _dh = dil[0];
         _dw = dil[1];
-        _body = Body;
         // Interior outputs: every horizontal tap inside the input.
         _owLo = Math.Min(_wo, (_pl + _sw - 1) / _sw);
         int lastTap = (_kw - 1) * _dw - _pl;
@@ -108,13 +110,23 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
             _hi = epilogue.Bias;
             _inlineActivation = true;
         }
+
+        // clip: tests force a kind (DepthwiseClipTests); otherwise chosen from the bounds.
+        _clip = clip ?? VectorClip.Choose(_lo, _hi);
+        _body = _clip switch
+        {
+            ClipKind.Native => Body<NativeClip>,
+            ClipKind.NativeZero => Body<NativeZeroClip>,
+            ClipKind.Unbounded => Body<NoClip>,
+            _ => Body<IeeeClip>,
+        };
     }
 
     /// <inheritdoc />
     public override string Name => "Conv.cl.depthwise" + _epilogue?.Label;
 
     /// <inheritdoc />
-    public override string Detail => $"{_n}x{_c}x{_h}x{_w} k{_kh}s{_sh} tasks {_n * _ho}x{_cBlocks}";
+    public override string Detail => $"{_n}x{_c}x{_h}x{_w} k{_kh}s{_sh} tasks {_n * _ho}x{_cBlocks} clip {_clip}";
 
     /// <inheritdoc />
     public override void Dispose()
@@ -147,7 +159,8 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void Body(int task)
+    private void Body<TClip>(int task)
+        where TClip : struct, IVectorClip
     {
         int cb = task % _cBlocks;
         long row = task / _cBlocks;
@@ -176,7 +189,7 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
         {
             for (; c + 16 <= c1; c += 16)
             {
-                Channels<FloatLanes512>(xr, yr, rr, c, fh0, fh1);
+                Channels<FloatLanes512, TClip>(xr, yr, rr, c, fh0, fh1);
             }
         }
 
@@ -184,14 +197,14 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
         {
             for (; c + 8 <= c1; c += 8)
             {
-                Channels<FloatLanes256>(xr, yr, rr, c, fh0, fh1);
+                Channels<FloatLanes256, TClip>(xr, yr, rr, c, fh0, fh1);
             }
         }
         else if (CpuIsa.Use128)
         {
             for (; c + 8 <= c1; c += 8)
             {
-                Channels<FloatLanes128x2>(xr, yr, rr, c, fh0, fh1);
+                Channels<FloatLanes128x2, TClip>(xr, yr, rr, c, fh0, fh1);
             }
         }
 
@@ -256,7 +269,9 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
 
     /// <summary>One vector of channels from <paramref name="c"/> over the whole output row.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void Channels<TL>(float* xr, float* yr, float* rr, int c, int fh0, int fh1) where TL : struct, IFloatLanes<TL>
+    private void Channels<TL, TClip>(float* xr, float* yr, float* rr, int c, int fh0, int fh1)
+        where TL : struct, IFloatLanes<TL>
+        where TClip : struct, IVectorClip
     {
         var bias = TL.Load(_biasPad + c);
         var lo = TL.Broadcast(_lo);
@@ -267,7 +282,7 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
         int ow = 0;
         for (; ow < _owLo; ow++)
         {
-            Edge<TL>(xr, yr, rr, c, fh0, fh1, ow, bias, lo, hi);
+            Edge<TL, TClip>(xr, yr, rr, c, fh0, fh1, ow, bias, lo, hi);
         }
 
         for (; ow + 4 <= _owHi; ow += 4)
@@ -293,21 +308,23 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
             }
 
             float* d = yr + ow * ys + c;
-            Store(a0, d, rr == null ? null : rr + (long)ow * cs + c, lo, hi);
-            Store(a1, d + ys, rr == null ? null : rr + (long)(ow + 1) * cs + c, lo, hi);
-            Store(a2, d + 2 * ys, rr == null ? null : rr + (long)(ow + 2) * cs + c, lo, hi);
-            Store(a3, d + 3 * ys, rr == null ? null : rr + (long)(ow + 3) * cs + c, lo, hi);
+            Store<TL, TClip>(a0, d, rr == null ? null : rr + (long)ow * cs + c, lo, hi);
+            Store<TL, TClip>(a1, d + ys, rr == null ? null : rr + (long)(ow + 1) * cs + c, lo, hi);
+            Store<TL, TClip>(a2, d + 2 * ys, rr == null ? null : rr + (long)(ow + 2) * cs + c, lo, hi);
+            Store<TL, TClip>(a3, d + 3 * ys, rr == null ? null : rr + (long)(ow + 3) * cs + c, lo, hi);
         }
 
         for (; ow < _wo; ow++)
         {
-            Edge<TL>(xr, yr, rr, c, fh0, fh1, ow, bias, lo, hi);
+            Edge<TL, TClip>(xr, yr, rr, c, fh0, fh1, ow, bias, lo, hi);
         }
     }
 
     /// <summary>One output pixel with bounds-checked horizontal taps.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void Edge<TL>(float* xr, float* yr, float* rr, int c, int fh0, int fh1, int ow, TL bias, TL lo, TL hi) where TL : struct, IFloatLanes<TL>
+    private void Edge<TL, TClip>(float* xr, float* yr, float* rr, int c, int fh0, int fh1, int ow, TL bias, TL lo, TL hi)
+        where TL : struct, IFloatLanes<TL>
+        where TClip : struct, IVectorClip
     {
         long cs = _c;
         var a = bias;
@@ -325,17 +342,21 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
             }
         }
 
-        Store(a, yr + ow * _yps + c, rr == null ? null : rr + ow * cs + c, lo, hi);
+        Store<TL, TClip>(a, yr + ow * _yps + c, rr == null ? null : rr + ow * cs + c, lo, hi);
     }
 
-    private static void Store<TL>(TL v, float* d, float* residual, TL lo, TL hi) where TL : struct, IFloatLanes<TL>
+    /// <summary>Adds the residual (if any) and stores the clipped vector; <typeparamref name="TClip"/> is chosen once per op (#1941).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Store<TL, TClip>(TL v, float* d, float* residual, TL lo, TL hi)
+        where TL : struct, IFloatLanes<TL>
+        where TClip : struct, IVectorClip
     {
         if (residual != null)
         {
             v = TL.Add(v, TL.Load(residual));
         }
 
-        TL.Store(TL.Min(TL.Max(v, lo), hi), d);
+        TL.Store(TL.Clip<TClip>(v, lo, hi), d);
     }
 
     /// <summary>Channels [c0, c1) (fewer than a vector) one at a time.</summary>

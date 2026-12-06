@@ -53,6 +53,13 @@ internal unsafe interface IFloatLanes<TSelf>
     /// <summary>Lane-wise minimum.</summary>
     public static abstract TSelf Min(TSelf a, TSelf b);
 
+    /// <summary>
+    /// <c>min(max(v, lo), hi)</c> with the clip <typeparamref name="TClip"/> that <see cref="VectorClip.Choose(float, float)"/> picked for the
+    /// bounds (#1941): the native x86 <c>vmaxps</c> / <c>vminps</c> where they are bit-identical to IEEE, the IEEE operations otherwise.
+    /// </summary>
+    public static abstract TSelf Clip<TClip>(TSelf v, TSelf lo, TSelf hi)
+        where TClip : struct, IVectorClip;
+
     /// <summary>Lane-wise e^x.</summary>
     public static abstract TSelf Exp(TSelf x);
 

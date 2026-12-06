@@ -140,11 +140,11 @@ internal static partial class CpuOpSupport
 
         if (DisentangledAttention.LeadingInputs(node) > 3)
         {
-            bool isMask = ins[3].Type == DataType.F32 && ins[3].Rank is 1 or 2;
+            bool isMask = ins[3].Type == DataType.F32 && (ins[3].Rank is 1 or 2 || BatchedAttention.HasHeadMask(node));
             bool isSpans = ins[3].Type == DataType.I32 && ins[3].Rank == 2 && ins[3].Shape[1] == 2;
             if (!isMask && !isSpans)
             {
-                return OpSupport.No("Attention fourth input must be an f32 [T, S] or [S] mask or i32 [T, 2] spans");
+                return OpSupport.No("Attention fourth input must be an f32 [T, S] or [S] mask (batched: also [T, L] or [Hq, R, L]) or i32 [T, 2] spans");
             }
         }
 

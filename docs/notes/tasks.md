@@ -113,7 +113,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   pi0-FAST (#1906, model-support/1906.md): `Pi0FastHfMapping` (`"type": "pi0_fast"`, model type `lerobot_pi0_fast`; the Gemma via `Gemma1HfMapping` over a
   text config derived from the tensors; the FAST tokenizer from `action_tokenizer/` or a folder named like `action_tokenizer_name` inside / beside the
   policy) + `Pi0FastAdapter` (the canonical decoder with `decoder.embedding_input` + `decoder.embedding_lookahead`: the image + prompt prefix is one
-  bidirectional block of `MultimodalPrompt.Lookahead`; pi0's vision graph; f32 KV cache by default because CUDA's f16 caches change the greedy tokens,
+  bidirectional block of `MultimodalPrompt.Lookahead`; pi0's vision graph; f32 KV cache by default: f16 rounding flips pi0fast-base's late tokens,
   #1926) + `Pi0FastActionPredictor` (the session gets max(BatchTokens, prefix) rows per pass so the prefix fits one pass) + `FastActionTokenizer`.
   LeRobot's `from_pretrained` copies `lm_head` into `embed_tokens` only when the file lists `lm_head` after it (never: alphabetical), so fine-tunes keep
   the two untied. Assets on 9031898e6dc8: `~/models/vla/{tiny-pi0-fast,pi0fast-libero,pi0fast-base}` with `sharplight-reference/`, `~/venvs/pi0`.
@@ -332,6 +332,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   a pair mask, so the real rows equal the unpadded host trunk (`FoldingTrunkGraphTests`: random weights, CPU and GPU graph vs `FoldingTrunkBlock`,
   ~1e-6). The folding head's weights (`esmfold.*`) are exempt from `HalfOnGpu` (`HalfPrecisionMatrices`): f16 weights moved recycled structures by
   1.7 Å Cα. `SHARPLIGHT_FOLDING_DEVICE_TRUNK=0|1` forces host / graph. Timing: `ProteinStructureTimingTests` (opt-in `SHARPLIGHT_FOLD_BENCH=1`).
+  The sequence and triangle attentions are one batched `Attention` op each with a per-head mask [H, R, L] (#1919, `BatchedAttention.HasHeadMask`:
+  row i of the pair is sequence i, the pair bias + key-padding bias [h, j, k] is shared by every i), so the [i, h, j, k] logits are never written
+  and q / k / v stay in the linears' [i·j, h, d] rows.
 - Protein structure HTTP (#1871): `/v1/bio/structure` (same `BioSequenceApi`, `IProteinStructurePredictor` host task models), Sharplight.Serving.Tests
   `BioStructureApiTests` (fake helix predictor) and `BioStructureApiRealTests` (`~/models/hf/esmfold_v1`: config.json + the 8.4 GB `pytorch_model.bin`, the
   only weights file on the Hub; one pass of the 33-residue sequence of Embeddings.Tests' `esmfold_v1.json` on the CPU, skipped without it).

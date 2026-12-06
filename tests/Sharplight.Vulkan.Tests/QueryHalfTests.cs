@@ -99,4 +99,65 @@ public sealed class QueryHalfTests
             }
         }
     }
+
+    /// <summary>
+    /// A lookahead attention (#1926, pi0-FAST's / PaliGemma's bidirectional prefix) over the merged launch: its passes with lookahead rows run
+    /// a launch of their own that reads f32 query rows, so <c>rope_qkv</c> stores f16 rows only at the passes without them, where the plain launch
+    /// runs <c>attn_prefill_native.cu</c>. Regression: the plain launch's choice alone decided it, so a long prefix pass got f16 rows read as
+    /// f32 (pi0fast-libero's greedy tokens with an f16 cache). Steps: a prefix of one block, decode rows, a plain pass long enough for the native
+    /// kernel, and a pass with a block after cached rows, at head sizes 128 and 256 (Gemma's) with one or two key-value heads.
+    /// </summary>
+    [Theory]
+    [InlineData(256, 1)]
+    [InlineData(128, 2)]
+    public void LookaheadPassesReadF32Queries(int D, int hkv)
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.NativeAttention), "The device has no hand-written attention kernels.");
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, hkv, D);
+        var vi = tg.InF("v", T, hkv, D);
+        var pos = tg.In("pos", DataType.I32, T, 1);
+        var look = tg.B.Input("look", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)));
+        var rope = Attributes.From(("dims", D), ("base", 10000f), ("style", "neox"));
+        var q = tg.B.Emit1("Rope", [qi, pos], rope);
+        var k = tg.B.Emit1("Rope", [ki, pos], rope);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), hkv, D);
+        tg.B.CacheWrite(kc, k);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.RuntimeScalar(WellKnown.PastScalar);
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", [q, kc, vc, look],
+            Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("offset", WellKnown.PastScalar), ("lookahead", true))));
+        var graph = tg.B.Build();
+
+        // (rows, block (first row, rows) whose rows see each other, or none)
+        (int Rows, (int First, int Count)? Block)[] passes = [(560, (0, 560)), (1, null), (1, null), (300, null), (1, null), (200, (20, 150))];
+        int past = 0;
+        var steps = new List<Step>();
+        foreach (var ((rows, block), i) in passes.Select((p, i) => (p, i)))
+        {
+            int[] entries = [0];
+            if (block is var (first, count))
+            {
+                entries = new int[rows];
+                for (int j = 0; j < count; j++)
+                {
+                    entries[first + j] = count - 1 - j;
+                }
+            }
+
+            var p = Enumerable.Range(0, rows).Select(j => past + j).ToArray();
+            steps.Add(new Step(rows, past, (qi, Rnd.F(rows * Hq * D, 10 + i)), (ki, Rnd.F(rows * hkv * D, 20 + i)), (vi, Rnd.F(rows * hkv * D, 30 + i)),
+                (pos, p), (look, entries))
+            {
+                Symbols = new Dictionary<string, long> { [WellKnown.LookaheadSymbol] = entries.Length },
+            });
+            past += rows;
+        }
+
+        Diff.Check("QueryHalf.lookahead", graph, steps, atol: 5e-3, rtol: 2e-2, maxTokens: passes.Max(p => p.Rows), ctx: past + 64, what: $"D={D} hkv={hkv}");
+    }
 }
