@@ -853,6 +853,9 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
 #ifndef O_SPLIT
 #define O_SPLIT 0
 #endif
+#ifndef O_H16
+#define O_H16 0
+#endif
 // O_F16 (#1813; bidirectional fa in one key range): fa writes the output's row-ranged f16 copy for the o projection as the combine does
 // with key ranges (see the combine's O_F16): rows of HQ * DV halves, flags in oh_flags for rows with a value reaching 2^15, and with
 // O_F16 2 only the f32 values whose f16 reaches 2^15.
@@ -904,8 +907,9 @@ struct Params
     int* look;   // [T] rows of this pass each query row also sees after its own (Gemma 3's image rows; see LOOKAHEAD)
 #endif
     uint* arrivals;   // DEC_FUSED_COMBINE: [T, DEC_GROUPS] split arrivals of `decode`, zero between launches (else unused)
-#if O_SPLIT
-    uint8_t* ys;      // O_SPLIT (fe): the o projection's block-scaled (or block-split) rows of the output, FE_YS_ROW_BYTES per row
+#if O_SPLIT || O_H16
+    uint8_t* ys;      // O_SPLIT (fe): the o projection's block-scaled (or block-split) rows of the output, FE_YS_ROW_BYTES per row;
+                      // O_H16 (fe): its plain f16 rows, HQ * DV halves per row
 #endif
 #if O_Q8
     uint8_t* yq;      // O_Q8 (fe): the output's int8 codes as integer q8_1 rows (FE_YS_K + FE_YS_K / 4 bytes per row)
@@ -3166,6 +3170,13 @@ using namespace linalg;
 #if O_Q8 && (O_SPLIT || !FE_REG || FE_DS != 1 || FA_KSPLIT != 1 || FE_CAUSAL || !FULL_ATTN || DV % 32 != 0)
 #error "O_Q8 takes bidirectional fe with the register softmax, FE_DS 1, no key ranges and DV % 32 == 0, without O_SPLIT"
 #endif
+// O_H16 (bidirectional FE_REG without key ranges or FA_SPLIT, DV even; #1748): the epilogue also writes the output as the plain f16 rows
+// (HQ · DV halves per row, f32tof16 of the stored values: to_f16's bits) that the o projection's f16 tensor-core GEMM reads, so no
+// x→f16 conversion runs. No range guard: every output value is a convex combination of V values, which fe holds as f16 (no FA_SPLIT),
+// so it lies in f16's range. O_H16 1: the f32 rows too; 2: these rows only.
+#if O_H16 && (O_SPLIT || O_Q8 || !FE_REG || FA_KSPLIT != 1 || FA_SPLIT || FE_CAUSAL || !FULL_ATTN || HAS_SINKS || DV % 2 != 0)
+#error "O_H16 takes bidirectional fe with the register softmax, no key ranges, split products or sinks, and an even DV"
+#endif
 // Q_F16 (fe without FA_SPLIT, D % 8 == 0; #1720): p.q holds the query rows as f16 (rows QS0 halves apart, heads QS1, 16-byte aligned),
 // the f16 copy that an encoder's fused Q / K / V projection stores with its K / V rows (matmul.slang Y_HALF): the staging copies them
 // as they are instead of converting f32 queries (the copy rounds with f32tof16 as pack_half8 does, so the fragments hold the same bits).
@@ -4093,7 +4104,26 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             }
         }
 #endif
-#if O_SPLIT != 2 && O_Q8 != 2
+#if O_H16
+        // The o projection's f16 rows (see O_H16): each lane's column pairs (c2, c2 + 1) and (c2 + 8, c2 + 9) of both its rows, one
+        // 4-byte store each.
+        [ForceUnroll]
+        for (uint i = 0; i < FE_NOW; i++)
+        {
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e += 2)
+            {
+                uint t = tq0 + 8 * (e >> 2), d = (part * FE_NOW + i) * 16 + c2 + 8 * ((e >> 1) & 1);
+                if (t < qT && d < DV)
+                {
+                    float fr = e < 4 ? f2.x : f2.y;
+                    uint w = f32tof16(o[i][e] * fr) | (f32tof16(o[i][e + 1] * fr) << 16);
+                    *(uint*)(p.ys + ((uint64_t(qRow0 + t) * HQ + h) * DV + d) * 2) = w;
+                }
+            }
+        }
+#endif
+#if O_SPLIT != 2 && O_Q8 != 2 && O_H16 != 2
         [ForceUnroll]
         for (uint i = 0; i < FE_NOW; i++)
         {
