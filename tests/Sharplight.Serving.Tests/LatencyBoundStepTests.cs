@@ -21,17 +21,19 @@ public class LatencyBoundStepTests
         PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
     };
 
-    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target, bool tiles = false, double stretch = 0)
+    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target, bool tiles = false, double stretch = 0,
+        int granule = 32, Func<int, double>? device = null, bool tileEdges = true)
     {
+        device ??= StepMs;
         var d = new FakeBatchDecoder(8, contextLength: LongContext, maxBatchTokens: 512)
         {
-            StepDelayForRows = rows => TimeSpan.FromMilliseconds(StepMs(rows)),
+            StepDelayForRows = rows => TimeSpan.FromMilliseconds(device(rows)),
             SimulatesStepTime = true,
         };
         d.Script("a", loop: true);
         var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions
         {
-            MinBatchTokens = 0, BatchTokensGranule = 32, TileAwarePrompts = tiles, PricedPromptChunks = false,
+            MinBatchTokens = 0, BatchTokensGranule = granule, TileAwarePrompts = tiles, PricedPromptChunks = false, TileEdgeSteps = tileEdges,
             StepCost = new StepCostModel(fixedMs: 2, perRowMs: 0.05, copyMs: 0, frozen: true),
             MaxInterTokenLatency = target, MaxStepStretch = stretch,
         });
@@ -220,6 +222,52 @@ public class LatencyBoundStepTests
 
             cts.Cancel();
             await Task.WhenAll(running.Append(prompted).Select(h => h.CompleteAsync()));
+        }
+    }
+
+    /// <summary>
+    /// Token-tile edges (#1777, <see cref="EngineOptions.TileEdgeSteps"/>): a device whose prompt-sized GEMMs run whole 64-row tiles above 32
+    /// rows (3 ms per tile; up to 32 rows the decode-sized GEMMs take the step, as Vulkan's K-quant <c>gemm_kq</c> up to 64 rows beside its
+    /// 128-row tiles). An 8 ms target fits 60 rows on that device, but 33-60 rows pay for a whole tile: with tile edges every bounded step
+    /// stops at half a tile (2 decode + 30 prompt rows), and the short rest does not ride the last chunk (it would start that tile).
+    /// Without them the steps take 33-63 rows. The bound runs on the generic step cost model until a few prompt-bearing steps were priced,
+    /// so a first prompt warms the prices up.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BoundedSteps_StopAtTileEdges(bool tileEdges)
+    {
+        static double Device(int rows) => 2 + 0.05 * rows + (rows <= 32 ? 0 : 3 * ((rows + 63) / 64));
+        var (d, e) = Create(TimeSpan.FromMilliseconds(8), granule: 64, device: Device, tileEdges: tileEdges);
+        using (e)
+        {
+            using var cts = new CancellationTokenSource();
+            var running = Enumerable.Range(0, 2).Select(i => e.Submit(Req(((char)('r' + i)).ToString(), LongContext), cts.Token)).ToList();
+            await T.WaitUntil(() => d.Steps.Count > 20);
+
+            // A first prompt prices the prompt-bearing steps (until then the bound runs on the generic step cost model).
+            int warm = d.Steps.Count;
+            var first = e.Submit(Req(new string('c', 300), LongContext), cts.Token);
+            Assert.True(await T.WaitUntil(() => d.Steps.Count > warm + 40));
+            string prompt = new('b', 300);
+            int start = d.Steps.Count;
+            var prompted = e.Submit(Req(prompt, LongContext), cts.Token);
+            Assert.True(await T.WaitUntil(() => d.Steps.Count > start + 60));
+            var rows = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).Select(s => s.Sum(x => x.Rows)).ToList();
+            Assert.NotEmpty(rows);
+            if (tileEdges)
+            {
+                Assert.All(rows, r => Assert.True(r <= 32, string.Join(",", rows)));
+                Assert.Contains(32, rows);
+            }
+            else
+            {
+                Assert.Contains(rows, r => r > 32);
+            }
+
+            cts.Cancel();
+            await Task.WhenAll(running.Append(first).Append(prompted).Select(h => h.CompleteAsync()));
         }
     }
 }
