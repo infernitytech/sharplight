@@ -216,6 +216,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   as bf16 rows do), not by 8K-token PPL.
   The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
   A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
+  #1953 (docs/benchmarks/1953.md): at prompt sizes the down projection's partial routing tiles cost by their tile count, not their padded rows —
+  a tile's cost is mostly fixed (16 / 64 rows: 64 / 86 % of a full tile), and that fixed part was the epilogue's dependent loads (route words →
+  activation scales, `NM_EPI1`'s router weight after each row's volatile store, weight global scales). `F4_EROWS`
+  (`SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS`) loads a routing tile's row metadata once and every row's value before the first store; `F4_EWS`
+  brings the tile's weight global scales with its last stage (stages 76 bytes per row: `NativeFp4ResidentShared(weightScales)` must match). Tried without gain: mixed / even tile heights, cost-weighted
+  block ranges, one copy cursor per ping-pong ring, L2 keep policies for multi-tile experts. Measure kernel ideas with `bench/results/s1426/harness`
+  (`bench/results/s1953/harness` adds `ROUTE=balanced` / `TILEH` / `EVEN` / `DISTINCT` routings: the padding-free bound and tile costs).
 
 - Slang kernels in their CUDA C++ form (#1711, docs/benchmarks/1711.md): read the SASS, not only the PTX (`SHARPLIGHT_CUDA_DUMP_SOURCE` with
   `SHARPLIGHT_COMPILATION_CACHE=off`, then `ptxas -arch=sm_89` / `cuobjdump -sass`; a pip `nvidia-cuda-nvcc` / triton wheel has them). Things the

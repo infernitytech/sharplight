@@ -764,10 +764,11 @@ internal sealed partial class GraphLowerer
     /// the other's products. <c>SHARPLIGHT_NATIVE_FP4_MOE_SINGLE_FORM=0|1|2</c> chooses the plain tile (<paramref name="shape"/>), resident rows,
     /// or resident rows with two groups (resident rows alone below two 64-column weight tiles, <paramref name="n"/> &lt; 128); a form whose
     /// shared memory does not fit falls back to the plain tile. The same products in the same
-    /// order: the same results bit for bit.
+    /// order: the same results bit for bit. <paramref name="weightScales"/>: the stages also hold the weight rows' global scales
+    /// (<see cref="NativeFp4ResidentShared"/>).
     /// </summary>
     private ((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) Tile, bool Resident, int Groups) NativeFp4MoeSingleForm(
-        (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) shape, long k, long n)
+        (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) shape, long k, long n, bool weightScales)
     {
         int form = DiagnosticSwitches.NativeFp4MoeSingleForm ?? NativeFp4MoeSingleFormDefault;
         // Two groups need at least two weight tiles per routing tile (the rows' release of one change must complete before a group
@@ -776,7 +777,7 @@ internal sealed partial class GraphLowerer
         if (form is 1 or 2)
         {
             var tile = form == 2 ? (Bm: 128, Bn: 64, Wm: 2, Wn: 2, Stages: 8, MinBlocks: 1) : shape;
-            if (NativeFp4ResidentShared(tile, k) <= _opt.MaxSharedMemory)
+            if (NativeFp4ResidentShared(tile, k, weightScales) <= _opt.MaxSharedMemory)
             {
                 return (tile, true, form);
             }
@@ -790,11 +791,12 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Dynamic shared memory of the resident-row form of the grouped FP4 GEMM (<c>F4_ARES</c>, planar weights): the routing tile's K / 128
-    /// activation steps (72 bytes per row each, rounded up to 512), the weight stages (72 bytes per row, rounded up to 512), the stages' full
-    /// and empty barriers and the resident rows' barrier.
+    /// activation steps (72 bytes per row each, rounded up to 512), the weight stages (72 bytes per row, with <paramref name="weightScales"/>
+    /// 76: the rows' f32 global scales of <c>F4_EWS</c>, #1953; rounded up to 512), the stages' full and empty barriers and the resident rows'
+    /// barrier.
     /// </summary>
-    private static int NativeFp4ResidentShared((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, long k)
-        => (int)(k / 128) * Round512(tile.Bm * 72) + tile.Stages * (Round512(tile.Bn * 72) + 16) + 8;
+    private static int NativeFp4ResidentShared((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, long k, bool weightScales)
+        => (int)(k / 128) * Round512(tile.Bm * 72) + tile.Stages * (Round512(tile.Bn * (weightScales ? 76 : 72)) + 16) + 8;
 
     /// <summary>
     /// Routing tile rows up to which the grouped dual FP4 GEMM (gate / up) runs with tensor copies by default (<see cref="NativeFp4MoeTensorCopies"/>).
@@ -898,6 +900,10 @@ internal sealed partial class GraphLowerer
 
         var bf16Variants = new List<KernelVariant>();
         bool planar = IsPlanarFp4(w.Type);
+        // The resident-row forms' bf16 store loads its rows once per routing tile and computes every row before the first store
+        // (F4_EROWS, #1953); with NVFP4_GS weights their stages also bring the weight rows' global scales (F4_EWS).
+        bool epilogueRows = bf16Y && DiagnosticSwitches.NativeFp4MoeEpilogueRows;
+        bool weightScales = epilogueRows && HasFp4RowScale(w.Type);
         foreach (int bm in NativeFp4MoeTiles)
         {
             bool tma = NativeFp4MoeTensorCopies(bm, isDual);
@@ -906,11 +912,11 @@ internal sealed partial class GraphLowerer
             int groups = 1;
             if (tma && !isDual && bm == 128 && planar)
             {
-                (shape, rowsResident, groups) = NativeFp4MoeSingleForm(shape, k, n);
+                (shape, rowsResident, groups) = NativeFp4MoeSingleForm(shape, k, n, weightScales);
             }
 
             int threads = (shape.Wm * shape.Wn * groups + (tma ? 1 : 0)) * 32;
-            int shared = rowsResident ? NativeFp4ResidentShared(shape, k) : NativeFp4Shared(shape, tma, planar, moe: true);
+            int shared = rowsResident ? NativeFp4ResidentShared(shape, k, weightScales) : NativeFp4Shared(shape, tma, planar, moe: true);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", HasFp4RowScale(w.Type) ? 1 : 0), ("F4_WP", planar ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", WeightRepacker.DeviceRowsBytes(w.Type, k, n) + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
@@ -927,6 +933,10 @@ internal sealed partial class GraphLowerer
             {
                 macros["F4_ARES"] = "1";
                 macros["F4_PP"] = groups.ToString(CultureInfo.InvariantCulture);
+                if (epilogueRows)
+                {
+                    macros["F4_EROWS"] = "1";
+                }
             }
 
             if (!isDual && DiagnosticSwitches.NativeFp4MoeFragmentSkip)

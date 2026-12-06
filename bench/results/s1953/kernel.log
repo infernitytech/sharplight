@@ -1,0 +1,76 @@
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 152 registers, used 1 barriers, 1024 bytes smem
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 168 registers, used 1 barriers, 1024 bytes smem
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 168 registers, used 1 barriers, 1024 bytes smem
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 156 registers, used 1 barriers, 1024 bytes smem
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 168 registers, used 1 barriers, 1024 bytes smem
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 168 registers, used 1 barriers, 1024 bytes smem
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 152 registers, used 1 barriers, 1024 bytes smem
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 168 registers, used 1 barriers, 1024 bytes smem
+== round 1
+f2 harness routing | routing tiles 184 gemm median 144.0 us checksum 092a13423a054037 
+r2 harness routing | routing tiles 184 gemm median 130.5 us checksum 092a13423a054037 
+e2 harness routing | routing tiles 184 gemm median 128.7 us checksum 092a13423a054037 
+f1 harness routing | routing tiles 184 gemm median 145.5 us checksum 092a13423a054037 
+r1 harness routing | routing tiles 184 gemm median 142.0 us checksum 092a13423a054037 
+e1 harness routing | routing tiles 184 gemm median 141.0 us checksum 092a13423a054037 
+f2 balanced | routing tiles 128 gemm median 113.2 us checksum 87caca3710090c91 
+r2 balanced | routing tiles 128 gemm median 103.0 us checksum 87caca3710090c91 
+e2 balanced | routing tiles 128 gemm median 101.5 us checksum 87caca3710090c91 
+f2 balanced TILEH=64 | routing tiles 256 gemm median 194.3 us checksum 87caca3710090c91 
+f2 balanced TILEH=32 | routing tiles 512 gemm median 332.3 us checksum 87caca3710090c91 
+f2 balanced TILEH=16 | routing tiles 1024 gemm median 657.5 us checksum 87caca3710090c91 
+e2 balanced TILEH=64 | routing tiles 256 gemm median 175.8 us checksum 87caca3710090c91 
+e2 balanced TILEH=32 | routing tiles 512 gemm median 320.9 us checksum 87caca3710090c91 
+e2 balanced TILEH=16 | routing tiles 1024 gemm median 620.3 us checksum 87caca3710090c91 
+f2 EVEN=16 | routing tiles 184 gemm median 143.3 us checksum 092a13423a054037 
+f2 DISTINCT | routing tiles 184 gemm median 149.2 us checksum 6d450388cd10f0d0 
+e2 EVEN=16 | routing tiles 184 gemm median 128.8 us checksum 092a13423a054037 
+e2 DISTINCT | routing tiles 184 gemm median 134.3 us checksum 6d450388cd10f0d0 
+f2rw no router weight | routing tiles 184 gemm median 129.7 us checksum 21f896421356bee2 
+e2rw no router weight | routing tiles 184 gemm median 123.8 us checksum 21f896421356bee2 
+== round 2
+f2 harness routing | routing tiles 184 gemm median 144.0 us checksum 092a13423a054037 
+r2 harness routing | routing tiles 184 gemm median 130.2 us checksum 092a13423a054037 
+e2 harness routing | routing tiles 184 gemm median 128.7 us checksum 092a13423a054037 
+f1 harness routing | routing tiles 184 gemm median 145.2 us checksum 092a13423a054037 
+r1 harness routing | routing tiles 184 gemm median 141.1 us checksum 092a13423a054037 
+e1 harness routing | routing tiles 184 gemm median 140.7 us checksum 092a13423a054037 
+f2 balanced | routing tiles 128 gemm median 113.7 us checksum 87caca3710090c91 
+r2 balanced | routing tiles 128 gemm median 103.0 us checksum 87caca3710090c91 
+e2 balanced | routing tiles 128 gemm median 101.4 us checksum 87caca3710090c91 
+f2 balanced TILEH=64 | routing tiles 256 gemm median 193.2 us checksum 87caca3710090c91 
+f2 balanced TILEH=32 | routing tiles 512 gemm median 332.0 us checksum 87caca3710090c91 
+f2 balanced TILEH=16 | routing tiles 1024 gemm median 659.2 us checksum 87caca3710090c91 
+e2 balanced TILEH=64 | routing tiles 256 gemm median 175.9 us checksum 87caca3710090c91 
+e2 balanced TILEH=32 | routing tiles 512 gemm median 321.3 us checksum 87caca3710090c91 
+e2 balanced TILEH=16 | routing tiles 1024 gemm median 626.1 us checksum 87caca3710090c91 
+f2 EVEN=16 | routing tiles 184 gemm median 144.0 us checksum 092a13423a054037 
+f2 DISTINCT | routing tiles 184 gemm median 149.7 us checksum 6d450388cd10f0d0 
+e2 EVEN=16 | routing tiles 184 gemm median 129.6 us checksum 092a13423a054037 
+e2 DISTINCT | routing tiles 184 gemm median 134.0 us checksum 6d450388cd10f0d0 
+f2rw no router weight | routing tiles 184 gemm median 130.7 us checksum 21f896421356bee2 
+e2rw no router weight | routing tiles 184 gemm median 124.4 us checksum 21f896421356bee2 
