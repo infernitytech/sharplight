@@ -85,6 +85,13 @@ internal static partial class HfTokenizerTranslator
             return;
         }
 
+        if (!File.Exists(tokenizerPath) && IsSlowWordPiece(dir, config))
+        {
+            AddFromJson(md, ConvertSlowWordPiece(dir), dir, config);
+            AddSlowWordPieceIds(md, dir);
+            return;
+        }
+
         if (!File.Exists(tokenizerPath) && IsDebertaSpm(dir, config))
         {
             AddFromJson(md, ConvertDebertaSpm(dir), dir, config);

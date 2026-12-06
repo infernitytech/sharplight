@@ -72,6 +72,12 @@ public static class CanonicalKeys
     /// </summary>
     public const string TokenizerByteLevelPrefixSpace = "tokenizer.byte_level_prefix_space";
     /// <summary>
+    /// BPE ("gpt2"): what a character without a vocabulary entry becomes (string): absent = nothing (dropped, as llama.cpp does with byte-level
+    /// vocabularies, which cover every byte), "unk" = the unknown token (<see cref="TokenizerUnkId"/>) per character, "fused_unk" = one unknown token per
+    /// run of such characters — tokenizers' character-level BPE with an <c>unk_token</c> (and <c>fuse_unk</c>), e.g. DNABERT-2.
+    /// </summary>
+    public const string TokenizerBpeUnknown = "tokenizer.bpe.unknown";
+    /// <summary>
     /// Where SentencePiece-style tokenizers put the space prefix (string): absent = before the text and after every special token, even
     /// when the fragment already starts with a space (llama.cpp, legacy SentencePiece); "first" = only before a fragment at the start of
     /// the text that does not start with a space; "always" = before every fragment that does not start with a space.
@@ -134,6 +140,11 @@ public static class CanonicalKeys
     /// (ESM-2), whose bidirectional encoders then get <see cref="WellKnown.PredictMaskedGraph"/> and serve <c>Sharplight.Bio.IBioSequenceModel</c>.
     /// </summary>
     public const string BioSequenceAlphabet = "bio.alphabet";
+    /// <summary>
+    /// The k of a biological sequence model that reads overlapping k-mers (int, DNABERT: 3-6): <c>Sharplight.Bio.IBioSequenceModel</c> writes a
+    /// sequence given as plain letters as its overlapping k-mers separated by spaces before tokenizing it.
+    /// </summary>
+    public const string BioSequenceKmer = "bio.kmer";
     /// <summary>Mask token id (masked language models).</summary>
     public const string TokenizerMaskId = "tokenizer.mask_token_id";
     /// <summary>

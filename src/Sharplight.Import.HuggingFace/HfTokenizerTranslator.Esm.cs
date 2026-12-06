@@ -31,7 +31,7 @@ internal static partial class HfTokenizerTranslator
     /// Canonical metadata of an <c>EsmTokenizer</c>: tokenizer model <c>greedy</c> (leftmost-longest match over every vocabulary line, whitespace
     /// dropped — what the slow tokenizer's no-split trie does), the special tokens (<c>&lt;cls&gt;</c>, <c>&lt;pad&gt;</c>, <c>&lt;eos&gt;</c>,
     /// <c>&lt;unk&gt;</c>, <c>&lt;mask&gt;</c>, or the names in <c>special_tokens_map.json</c>) as control tokens, the classifier token in front
-    /// and the EOS token at the end of every sequence.
+    /// and the EOS token at the end of every sequence (none when <c>tokenizer_config.json</c> sets <c>eos_token</c> to null: the Nucleotide Transformer).
     /// </summary>
     private static void AddEsmVocabulary(IDictionary<string, object> md, string dir, HfConfig config)
     {
@@ -52,7 +52,10 @@ internal static partial class HfTokenizerTranslator
         md[CanonicalKeys.TokenizerTokens] = tokens;
         md[CanonicalKeys.TokenizerTokenTypes] = types;
         md[CanonicalKeys.TokenizerAddBos] = true;
-        md[CanonicalKeys.TokenizerAddEos] = true;
+        // The Nucleotide Transformer's tokenizer_config.json sets "eos_token": null: the slow tokenizer then writes only <cls> in front.
+        bool noEos = ReadTokenizerConfig(dir) is { } tokenizerConfig && tokenizerConfig.TryGetProperty("eos_token", out var eosEntry)
+            && eosEntry.ValueKind == JsonValueKind.Null;
+        md[CanonicalKeys.TokenizerAddEos] = !noEos;
         AddId(CanonicalKeys.TokenizerBosId, cls);
         AddId(CanonicalKeys.TokenizerClassifierId, cls);
         AddId(CanonicalKeys.TokenizerEosId, eos);

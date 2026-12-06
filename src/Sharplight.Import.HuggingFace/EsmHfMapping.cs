@@ -13,6 +13,10 @@ namespace Sharplight.Import.HuggingFace;
 /// <see cref="WellKnown.PredictMaskedGraph"/>. ESM's token dropout (<c>token_dropout</c>: mask-token embeddings zeroed, every embedding scaled by
 /// 0.88 / (1 − the sequence's mask ratio)) becomes <c>decoder.token_dropout.mask_id</c> / <c>.ratio</c>. The unused absolute position table and
 /// the contact-prediction head are not imported. ESM-1b / ESM-1v (absolute positions), ESMFold and the classification heads are not supported yet.
+/// <para>The Nucleotide Transformer v2 (InstaDeepAI's remote <c>modeling_esm.py</c>; its config carries <c>add_bias_fnn</c>) is ESM-2 with a SwiGLU
+/// MLP: <c>intermediate.dense</c> projects to twice the intermediate size, SiLU of the first half times the second half (the gate and up rows of
+/// the canonical gated MLP), without MLP biases when <c>add_bias_fnn</c> is false, and an untied <c>lm_head.decoder</c>. Its 6-mer vocabulary makes
+/// <see cref="CanonicalKeys.BioSequenceAlphabet"/> "dna" (<see cref="HfBioAlphabet"/>); protein vocabularies keep "protein".</para>
 /// </summary>
 internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
 {
@@ -85,6 +89,28 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
     /// <inheritdoc/>
     protected override float RopeBase(HfConfig c) => 10000f;   // fixed in ESM's rotary embedding
 
+    /// <summary>Whether the config is the Nucleotide Transformer v2's (remote code with a SwiGLU MLP; only its config has <c>add_bias_fnn</c>).</summary>
+    private static bool HasGluMlp(HfConfig c) => c.Get("add_bias_fnn") is not null;
+
+    /// <inheritdoc/>
+    protected override string Activation(HfConfig c) => HasGluMlp(c) ? "silu" : base.Activation(c);
+
+    /// <inheritdoc/>
+    protected override bool TryMapSpecialLayerTensor(HfConfig c, string layerPrefix, string suffix, WeightInfo w, HfWeightCollector collector)
+    {
+        if (!HasGluMlp(c) || suffix is not ("intermediate.dense.weight" or "intermediate.dense.bias"))
+        {
+            return false;
+        }
+
+        // [2·ffn, H]: SiLU of the first half times the second half.
+        int ffn = c.Int("intermediate_size");
+        string parameter = suffix[(suffix.LastIndexOf('.') + 1)..];
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, ffn), layerPrefix + "mlp.gate." + parameter));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", ffn, ffn), layerPrefix + "mlp.up." + parameter));
+        return true;
+    }
+
     /// <inheritdoc/>
     protected override bool IsIgnored(string name)
         => name.EndsWith("rotary_embeddings.inv_freq", StringComparison.Ordinal)
@@ -115,7 +141,16 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
     protected override void AddHyperParameters(Dictionary<string, object> md, HfConfig c)
     {
         md["decoder.attention.causal"] = false;
-        md[CanonicalKeys.BioSequenceAlphabet] = "protein";
+        if (HasGluMlp(c))
+        {
+            md["decoder.mlp.gated"] = true;
+        }
+
+        if (!HfBioAlphabet.AddNucleotide(md, c.Directory))
+        {
+            md[CanonicalKeys.BioSequenceAlphabet] = "protein";
+        }
+
         if (c.GetBool("token_dropout") == true && c.GetInt("mask_token_id") is int mask)
         {
             md["decoder.token_dropout.mask_id"] = mask;
