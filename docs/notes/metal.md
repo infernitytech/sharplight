@@ -142,6 +142,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The f16-weight `gemm_sg` (`EmitSmallMatrixMatMul`) does the same for its f16 copy (#1893): a K % 64 == 0 reader runs rows 9-16 on
   `matvec_mma` over the f32 rows, so it notes itself from `WideFewRowMmaRows(p) + 1`; before, a K % 64 != 0 producer (GEMM from 9 rows) with
   `MM_EPI_F16` 2 left those f32 rows unwritten (tiny DeBERTa, hidden 32 / FFN 64: every 9-16-token prompt wrong; `SmallMatrixHalfCopyTests`).
+  So every caller of `EmitMatMulLaunches` on a plan with such rows emits `EmitWideFewRowMma` first (#1897): `LowerMatMul`, the Conv1d
+  im2col matmul and the pointwise SequenceConv2d GEMM — without it their gemm_sg ran rows 9-16 on copy rows nobody converted (Conv1dTests
+  256 → 288 k3 f16 at 12 rows).
   Store epilogue of f16 / bf16 weight products on tensor operations (#1757, docs/benchmarks/1757.md): groups folded by `FoldMatMulEpilogues` (an
   encoder's bias + GELU, bias + residual) go into the unsplit form-2 `gemm_sg` (`MM_EPI`, `EmitSmallMatrixEpilogueGemm`: `X_RS` row scale undone
   first, then the group, plus the next f16 GEMM's copy `MM_EPI_F16` 1 / 2 with range flags and `f16_range_fixup`) and into its `splitk_reduce`;

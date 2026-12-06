@@ -176,7 +176,10 @@ internal sealed partial class GraphLowerer
         EmitGen($"conv1d-im2col {n.Output.Name}", [n], [y.Shape[0], channels], y.Symbol, [x], [columns], body, scalars: [("tin", tin)]);
         var weight = w with { Shape = [outputs, k], Strides = [k, 1] };
         var plan = PlanMatMul(n, columns, weight, gemmOnly: minRows > MatvecMaxRows);
+        // Rows 9-16 on Metal's two-tile matvec_mma, as LowerMatMul's (#1897: the GEMMs' f16 copy starts above them).
+        EmitWideFewRowMma(plan);
         EmitMatMulLaunches(plan, half: null);
+        _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, y) >= minRows;
         if (bias is not null)
         {
             EmitGen($"conv1d-bias {n.Output.Name}", [n], y.Shape, y.Symbol, [bias], [y], "p.out0[idx] = p.out0[idx] + p.in0[d1];", outsAreReads: true);
@@ -264,7 +267,11 @@ internal sealed partial class GraphLowerer
         var product = Temp(DataType.F32, [y.Shape[0], width, outputs], y.Symbol);
         var weight = w with { Shape = [outputs, channels], Strides = [channels, 1] };
         var plan = WithDenseOutput(PlanMatMul(n, rows, weight, gemmOnly: width > MatvecMaxRows), product);
+        // Rows 9-16 on Metal's two-tile matvec_mma, as LowerMatMul's (#1897: the GEMMs' f16 copy starts above them).
+        var outer = _launchCondition;
+        EmitWideFewRowMma(plan);
         EmitMatMulLaunches(plan, half: null);
+        _launchCondition = outer;
         string biasTerm = bias is null ? "" : " + p.in1[d1]";
         TensorRef[] inputs = bias is null ? [product] : [product, bias];
         EmitGen($"seqconv2d-cols {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y],
