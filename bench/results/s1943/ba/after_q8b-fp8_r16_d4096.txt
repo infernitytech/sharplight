@@ -1,0 +1,26 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 151936, device sampling: True, KV paged 4352 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | sampled |
+|---|---|---|---|---|
+| 16 | 25.7 | 474 / 0 | 11.56 / 11.59, 11.49; mean 11.60 ± 0.04 | 11.68 / 11.72, 11.62; mean 11.72 ± 0.03 |
+--- profile batch 16 (greedy)
+GPU time 236.24 ms
+   121.917 ms  51.6%    720x  min    167.7 us  attention attn_decode_native T=16,U=16,R=16,empty_runs=0|2,3
+    46.871 ms  19.8%    720x  min     64.6 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] fp8 gemm_fp8_decode T=16,U=16,R=16,empty_runs=0|2,3
+    24.727 ms  10.5%    720x  min     33.7 us  matmul [12288→4096] f8e4m3_b128g fp8 native gemm_fp8_decode T=16,U=16,R=16,empty_runs=0|2,3
+    13.041 ms   5.5%    720x  min     17.7 us  matmul [4096→4096+1024+1024] f8e4m3_b128g native gemm_fp8_decode T=16,U=16,R=16,empty_runs=0|2,3
+     9.557 ms   4.0%    720x  min     12.9 us  matmul [4096→4096] f8e4m3_b128g fp8 native gemm_fp8_decode T=16,U=16,R=16,empty_runs=0|2,3
+     8.053 ms   3.4%     20x  min    401.7 us  matmul [4096→151936] q8_0r skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+     3.403 ms   1.4%   1440x  min      1.9 us  fused[Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     2.038 ms   0.9%    720x  min      2.4 us  attention combine decode_combine T=16,U=16,R=16,empty_runs=0|2,3
+     1.987 ms   0.8%    720x  min      2.6 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16,empty_runs=0|2,3
+     1.925 ms   0.8%   1440x  min      1.1 us  matmul [4096→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,R=16,empty_runs=0|2,3
+     1.213 ms   0.5%    720x  min      1.4 us  matmul [12288→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=16,U=16,R=16,empty_runs=0|2,3
+     0.862 ms   0.4%    720x  min      1.1 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] x→fp8 quantize_fp8 T=16,U=16,R=16,empty_runs=0|2,3
+     0.515 ms   0.2%     20x  min     25.5 us  sample sample T=16,U=16,R=16,empty_runs=0|2,3
+     0.065 ms   0.0%     40x  min      1.5 us  gather gather T=16,U=16,R=16,empty_runs=0|2,3
+     0.039 ms   0.0%     20x  min      1.9 us  RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     0.030 ms   0.0%     20x  min      1.4 us  matmul [4096→151936] q8_0r x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+
+clock warm-ups: 1, 1.0 s
