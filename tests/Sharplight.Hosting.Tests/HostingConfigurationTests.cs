@@ -181,6 +181,7 @@ public sealed class HostingConfigurationTests
             Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, KvCacheTokens = 4096, KvCacheType = "q8_0",
             Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
+            Performance = new HostedPerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true },
             PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
             NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f,
         };
@@ -200,13 +201,28 @@ public sealed class HostingConfigurationTests
         // Experts merge member by member (HostedExpertOptions.Resolve) into the engine's ExpertOptions.
         Assert.All(new[] { fromDefaults.Experts, fromModel.Experts }, experts =>
             Assert.Equal((true, GiB, 4, 2), (experts.OnDisk, experts.CacheBytes, experts.ReadDepth, experts.PredictionLayers)));
-        foreach (var property in typeof(HostedModelTuning).GetProperties().Where(p => p.Name != nameof(HostedModelTuning.Experts)))
+        // Performance overrides merge member by member (HostedPerformanceOptions.Resolve) into the engine's PerformanceOptions.
+        Assert.All(new[] { fromDefaults.Performance, fromModel.Performance }, performance =>
+            Assert.Equal(new PerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true }, performance));
+        foreach (var property in typeof(HostedModelTuning).GetProperties()
+            .Where(p => p.Name is not (nameof(HostedModelTuning.Experts) or nameof(HostedModelTuning.Performance))))
         {
             var resolved = typeof(HostedModelSettings).GetProperty(property.Name)
                 ?? throw new InvalidOperationException($"HostedModelSettings has no {property.Name}");
             Assert.Equal(property.GetValue(defaults), resolved.GetValue(fromDefaults));
             Assert.Equal(property.GetValue(defaults), resolved.GetValue(fromModel));
         }
+    }
+
+    /// <summary>#1966: the <c>performance</c> object binds from configuration as from the hosting JSON; a misspelled member is an error.</summary>
+    [Fact]
+    public void PerformanceOverridesBindFromConfiguration()
+    {
+        var bound = Bind(Json("""{ "defaults": { "performance": { "bf16ResidualStream": false, "bf16GatedActivations": true } } }"""));
+        Assert.False(bound.Defaults.Performance!.Bf16ResidualStream);
+        Assert.True(bound.Defaults.Performance!.Bf16GatedActivations);
+        Assert.Null(bound.Defaults.Performance!.FusedAttentionGate);
+        Assert.Throws<FormatException>(() => ModelHostingJson.Parse("""{ "defaults": { "performance": { "bf16Residual": false } } }"""));
     }
 
     [Fact]

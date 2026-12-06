@@ -10,7 +10,8 @@ namespace Sharplight.Samples;
 /// The device and sizing options shared by the LLM samples: <c>--cpu</c>, <c>--device</c>, <c>--ctx</c>, <c>--batch</c>,
 /// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>,
 /// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--package-graphs</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
-/// <c>--expert-reader</c>, <c>--expert-cache-policy</c>, <c>--expert-host-reserve</c>, <c>--split-experts</c>, <c>--reproducible-decode</c>, <c>--load-timing</c>, <c>--weight-warmup</c>,
+/// <c>--expert-reader</c>, <c>--expert-cache-policy</c>, <c>--expert-host-reserve</c>, <c>--split-experts</c>, <c>--reproducible-decode</c>, <c>--bf16-residual</c>, <c>--bf16-gated-activations</c>, <c>--bf16-projection-outputs</c>,
+/// <c>--fused-attention-gate</c>, <c>--load-timing</c>, <c>--weight-warmup</c>,
 /// <c>--fragmentation-check</c>, <c>--audio-features</c>, <c>--segment-timing</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
@@ -135,6 +136,22 @@ public sealed class RuntimeOptionSet
         + "requests beside it (matmul forms are not covered yet; single-row decode at long contexts is a few percent slower); off (default): "
         + "the step's kernels follow the whole batch.", "on", "off");
 
+    /// <summary><c>--bf16-residual</c>.</summary>
+    public Option<string> Bf16Residual { get; } = CreateChoice("--bf16-residual", "on|off",
+        "Keep the residual stream in bf16 between layers. on|off; default: the engine's choice per precision and weight format (#1966).", "on", "off");
+
+    /// <summary><c>--bf16-gated-activations</c>.</summary>
+    public Option<string> Bf16GatedActivations { get; } = CreateChoice("--bf16-gated-activations", "on|off",
+        "Compute the gated (SwiGLU-style) activations in bf16. on|off; default: the engine's choice per precision and weight format (#1966).", "on", "off");
+
+    /// <summary><c>--bf16-projection-outputs</c>.</summary>
+    public Option<string> Bf16ProjectionOutputs { get; } = CreateChoice("--bf16-projection-outputs", "on|off",
+        "Write the outputs of the projection matmuls as bf16. on|off; default: the engine's choice per precision and weight format (#1966).", "on", "off");
+
+    /// <summary><c>--fused-attention-gate</c>.</summary>
+    public Option<string> FusedAttentionGate { get; } = CreateChoice("--fused-attention-gate", "on|off",
+        "Fuse the attention output gate into the attention kernel. on|off; default: the engine's choice per precision and weight format (#1966).", "on", "off");
+
     /// <summary><c>--split-experts</c>.</summary>
     public Option<string> SplitExperts { get; } = CreateChoice("--split-experts", "on|off",
         "When the model does not fit, the routed experts of the first layers go to the CPU and attention stays on the devices (on, default) or whole "
@@ -192,6 +209,10 @@ public sealed class RuntimeOptionSet
         command.Options.Add(SplitExperts);
         command.Options.Add(ReproducibleDecode);
         command.Options.Add(BatchInvariant);
+        command.Options.Add(Bf16Residual);
+        command.Options.Add(Bf16GatedActivations);
+        command.Options.Add(Bf16ProjectionOutputs);
+        command.Options.Add(FusedAttentionGate);
         command.Options.Add(LoadTiming);
         command.Options.Add(WeightWarmup);
         command.Options.Add(FragmentationCheck);
@@ -262,7 +283,11 @@ public sealed class RuntimeOptionSet
             OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)),
             OnOff(parseResult.GetValue(ReproducibleDecode)),
             OnOff(parseResult.GetValue(WarmUp)),
-            OnOff(parseResult.GetValue(BatchInvariant)));
+            OnOff(parseResult.GetValue(BatchInvariant)),
+            OnOff(parseResult.GetValue(Bf16Residual)),
+            OnOff(parseResult.GetValue(Bf16GatedActivations)),
+            OnOff(parseResult.GetValue(Bf16ProjectionOutputs)),
+            OnOff(parseResult.GetValue(FusedAttentionGate)));
     }
 
     private static bool? OnOff(string? value)

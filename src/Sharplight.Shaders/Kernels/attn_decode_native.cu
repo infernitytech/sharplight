@@ -230,6 +230,21 @@ __device__ __forceinline__ nd_u32 nd_word(const uint4& v, nd_u32 i)
     return i == 0 ? v.x : i == 1 ? v.y : i == 2 ? v.z : v.w;
 }
 
+// A 16-byte chunk of a cache row that no other thread of the block reads again: read-only path without an L1 line (the rows are
+// used once from registers), with an L2 fetch of the row's 256 / 128 bytes. RTX 5090, Qwen3-8B (f16 cache) at 64 rows x 1,792 keys:
+// 302.5 -> 296.5 us per layer (1.55 -> 1.58 TB/s; the blocks' span reaches the 1.61 TB/s of a plain read kernel), 16 x 4,096 keys
+// 179.4 -> 175.0 us (#1957). Streaming (.cs) and L1-only (no L2 size) forms measure the same.
+__device__ __forceinline__ uint4 nd_ld16(const uint4* a)
+{
+    uint4 r;
+#if ND_ROWB >= 256
+    asm volatile("ld.global.nc.L1::no_allocate.L2::256B.v4.u32 {%0,%1,%2,%3}, [%4];\n" : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w) : "l"(a));
+#else
+    asm volatile("ld.global.nc.L1::no_allocate.L2::128B.v4.u32 {%0,%1,%2,%3}, [%4];\n" : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w) : "l"(a));
+#endif
+    return r;
+}
+
 // Cache row (x HKV) of key j: contiguous slots or the block table of a paged cache.
 __device__ __forceinline__ nd_u64 nd_kv_row(const NdParams& p, nd_u64 base, nd_u32 j)
 {
@@ -507,7 +522,7 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
 #pragma unroll
             for (int q = 0; q < ND_NCH; q++)
             {
-                kw[r][q] = in ? kr[q * 4 + c4] : make_uint4(0, 0, 0, 0);
+                kw[r][q] = in ? nd_ld16(kr + q * 4 + c4) : make_uint4(0, 0, 0, 0);
             }
         }
     };
@@ -519,7 +534,7 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
 #pragma unroll
             for (int q = 0; q < ND_NCH; q++)
             {
-                vw[r][q] = vin[r] ? vr[q * 4 + c4] : make_uint4(0, 0, 0, 0);
+                vw[r][q] = vin[r] ? nd_ld16(vr + q * 4 + c4) : make_uint4(0, 0, 0, 0);
             }
         }
     };

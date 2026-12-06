@@ -7,8 +7,9 @@ internal static class SegmentProtocol
     public const uint Magic = 0x57534C53;
 
     /// <summary>Protocol version; both ends must speak the same one (4: coordinators send their feature toggles; 5: reduced
-    /// precision travels as <see cref="Runtime.MatrixPrecision.Reduced"/>, no separate flag; 6: workers report each device's largest weight buffer, #1561).</summary>
-    public const int Version = 6;
+    /// precision travels as <see cref="Runtime.MatrixPrecision.Reduced"/>, no separate flag; 6: workers report each device's largest weight buffer, #1561;
+    /// 7: compile options carry <see cref="Runtime.CompileOptions.Performance"/>, #1966).</summary>
+    public const int Version = 7;
 
     /// <summary><see cref="Transport.FrameKind.Hello"/> role: a coordinator that compiles and runs segments.</summary>
     public const byte CoordinatorRole = 1;

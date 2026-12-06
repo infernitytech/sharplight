@@ -78,6 +78,13 @@ public class HostedModelTuning
     public bool? BatchInvariant { get; set; }
 
     /// <summary>
+    /// Overrides of the engine's performance defaults (bf16 residual stream, bf16 intermediate stores, fused attention gate; see
+    /// <see cref="Runtime.PerformanceOptions"/>, #1966). A model's members override the defaults' member by member; unset members keep the
+    /// engine's default. JSON: <c>"performance": { "bf16ResidualStream": false }</c>.
+    /// </summary>
+    public HostedPerformanceOptions? Performance { get; set; }
+
+    /// <summary>
     /// What loading an <c>.slm</c> package does with its stored graphs: <c>auto</c> (built-in default; rebuilt from the package's weights and metadata
     /// when the load options or a newer builder call for it and it can be), <c>stored</c> (always the stored graphs) or <c>rebuild</c> (always rebuilt;
     /// fails when the package cannot be); see <see cref="Models.AdapterOptions.PackageGraphs"/>. Other model files ignore it.

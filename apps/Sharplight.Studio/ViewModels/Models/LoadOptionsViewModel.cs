@@ -121,6 +121,10 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ReproducibleDecode = defaults.ReproducibleDecode;
         BatchInvariant = defaults.BatchInvariant;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
+        Bf16ResidualStream = TriStateChoice.For(defaults.Performance?.Bf16ResidualStream);
+        Bf16GatedActivations = TriStateChoice.For(defaults.Performance?.Bf16GatedActivations);
+        Bf16ProjectionOutputs = TriStateChoice.For(defaults.Performance?.Bf16ProjectionOutputs);
+        FusedAttentionGate = TriStateChoice.For(defaults.Performance?.FusedAttentionGate);
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
         WarmUp = defaults.WarmUp;
@@ -275,6 +279,25 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
     /// <summary>The matrix precision choices.</summary>
     public IReadOnlyList<MatrixPrecisionChoice> MatrixPrecisionChoices => MatrixPrecisionChoice.All;
+
+    /// <summary>The choices of the performance overrides: Default, On, Off.</summary>
+    public IReadOnlyList<TriStateChoice> TriStateChoices => TriStateChoice.All;
+
+    /// <summary>Keep the residual stream between sublayers in bf16 (<c>PerformanceOptions.Bf16ResidualStream</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice Bf16ResidualStream { get; set; }
+
+    /// <summary>Compute the SiLU·mul product of the NVFP4 gate/up GEMM in bf16 (<c>PerformanceOptions.Bf16GatedActivations</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice Bf16GatedActivations { get; set; }
+
+    /// <summary>Write the q/k/v projection outputs in bf16 (<c>PerformanceOptions.Bf16ProjectionOutputs</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice Bf16ProjectionOutputs { get; set; }
+
+    /// <summary>Apply the attention output gate in the prompt attention epilogue (<c>PerformanceOptions.FusedAttentionGate</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice FusedAttentionGate { get; set; }
 
     /// <summary>The model is an <c>.slm</c> package, so the choice of its stored or rebuilt graphs applies.</summary>
     public bool IsPackage => Entry.Entry.Path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase);
@@ -454,6 +477,13 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             ReproducibleDecode = ReproducibleDecode,
             BatchInvariant = BatchInvariant,
             MatrixPrecision = MatrixPrecision.Value,
+            Performance = new PerformanceOptions
+            {
+                Bf16ResidualStream = Bf16ResidualStream.Value,
+                Bf16GatedActivations = Bf16GatedActivations.Value,
+                Bf16ProjectionOutputs = Bf16ProjectionOutputs.Value,
+                FusedAttentionGate = FusedAttentionGate.Value,
+            },
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,
             WarmUp = IsSpeechRecognizer ? WarmUp : true,
