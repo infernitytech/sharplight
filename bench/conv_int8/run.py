@@ -33,7 +33,7 @@ def tiles(pix, o, steps):
 def smem(cfg, bk): return 3 * (cfg[0] * 32 + cfg[1] * 32) * (bk + 16)
 def choose(pix, o, steps):
     cfg = tiles(pix, o, steps)
-    if steps % 2: return cfg, 64
+    if steps % 2 or steps < 8: return cfg, 64   # ConvInt8WideMinSteps (#1790)
     wide = steps // 2; per = div(wide, cfg[2])
     deep = (cfg[0], cfg[1], div(wide, per), per)
     return (deep, 128) if smem(deep, 128) <= MAXSH else (cfg, 64)
@@ -53,7 +53,7 @@ for nb in batches:
         ho = (h + 2 * p - k) // s + 1
         cfg, bk = choose(nb * ho * ho, o, kp // 64)
         d = dict(C=c, CP=cp, CHUNK=chunk, H=h, W=h, O=o, HO=ho, WO=ho, KH=k, KW=k, SH=s, SW=s, PH=p, PW=p, DH=1, DW=1, KP=kp, FM=2, FN=4,
-                 HAS_BIAS=1, CI8_Y=1, CI8_Y8=1, WARPS_M=cfg[0], WARPS_N=cfg[1], SPLIT=cfg[2], KPS=cfg[3], CI8_BK=bk, CI8_STAGES=3, NB=nb)
+                 HAS_BIAS=1, CI8_Y=1, CI8_Y8=1, CI8_B_CA=1, WARPS_M=cfg[0], WARPS_N=cfg[1], SPLIT=cfg[2], KPS=cfg[3], CI8_BK=bk, CI8_STAGES=3, NB=nb)
         if os.environ.get('Y8ONLY'): d['CI8_Y'] = 0
         if mode == 'halo' and k * k >= 2 and cp % bk == 0 and (s == 1 or os.environ.get('HALO_S2')):
             reg = region(cfg[0] * 32, ho, ho, s, k)

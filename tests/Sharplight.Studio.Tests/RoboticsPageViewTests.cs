@@ -19,7 +19,8 @@ namespace Sharplight.Studio.Tests;
 
 /// <summary>
 /// The Robotics page in the headless window over a fake OpenVLA-shaped predictor: empty, with an observation and with a predicted action it renders
-/// without binding errors and stays inside the workspace at every test window size; the dataset list shows the model's datasets. With
+/// without binding errors and stays inside the workspace at every test window size; the dataset list shows the model's datasets; a state-taking policy (OpenVLA-OFT-shaped) shows the
+/// state field and its named cameras. With
 /// <c>SHARPLIGHT_STUDIO_SCREENSHOTS</c> set it saves <c>studio-robotics-*.png</c> (1440 × 900).
 /// </summary>
 public sealed class RoboticsPageViewTests
@@ -65,6 +66,59 @@ public sealed class RoboticsPageViewTests
             var cells = window.GetVisualDescendants().OfType<TextBlock>().Where(text => text.Text == "31999").ToList();
             Assert.Single(cells);
             Assert.True(cells[0].IsEffectivelyVisible);
+            Assert.Empty(sink.Messages);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    });
+
+    [Fact]
+    public Task StatePolicy_ShowsTheStateField_AndNamedCameras() => HeadlessApp.RunAsync(async () =>
+    {
+        var sink = new BindingErrorSink();
+        Logger.Sink = sink;
+        using var services = new TestServices(dispatcher: new AvaloniaDispatcher());
+        var model = new FakeModel("tiny-openvla-oft") { Kind = ModelKinds.RobotAction };
+        model.Clients[typeof(IRobotActionPredictor)] = new FakeRobotActionPredictor
+        {
+            Datasets = ["libero_spatial_no_noops"], Cameras = ["third-person", "wrist"], StateDimension = 8, Horizon = 8,
+        };
+        services.Runtime.Add(model);
+        new ThemeService(Application.Current!).Apply(AppTheme.Dark, "Violet");
+        var viewModel = new MainWindowViewModel(services.Services);
+        var window = new MainWindow { DataContext = viewModel, Width = 1440, Height = 900 };
+        window.Show();
+        try
+        {
+            Assert.True(viewModel.OpenKind(ModelKinds.RobotAction, model));
+            var page = viewModel.Robotics;
+            await page.ModelProbe;
+            await HeadlessApp.WaitForAsync(window, () => page.HasState);
+            await HeadlessApp.RenderAsync(window);
+            var state = window.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "StateBox");
+            Assert.True(state.IsEffectivelyVisible);
+            Assert.Equal("0, 0, 0, 0, 0, 0, 0, 0", state.Text);
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "Camera image 2 · wrist" && text.IsEffectivelyVisible);
+
+            for (int i = 0; i < 2; i++)
+            {
+                string path = services.Directory + $"/camera-{i}.png";
+                PngCodec.Write(path, FakeImageGenerator.Gradient(256, 256, i + 1));
+                Assert.True(await page.Cameras[i].SetFileAsync(path));
+            }
+
+            page.Instruction = "put the bowl on the plate";
+            state.Text = "-0.05, 0.01, 1.2, 3.14, 0, 0.1, 0.039, -0.039";
+            Assert.Equal("", page.RunHint);
+            await AssertLayoutAsync(window, "robotics state");
+
+            page.RunCommand.Execute(null);
+            await page.Queue.Items[^1].Completion;
+            await HeadlessApp.WaitForAsync(window, () => page.HasResult);
+            await AssertLayoutAsync(window, "robotics state action");
             Assert.Empty(sink.Messages);
         }
         finally

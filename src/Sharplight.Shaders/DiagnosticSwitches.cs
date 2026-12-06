@@ -682,6 +682,18 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8Codes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_CODES");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_B_L1=0</c>: <c>conv_int8.cu</c> copies the weights through L2 only (<c>cp.async.cg</c>) instead of through L1
+    /// too (<c>CI8_B_CA</c>, #1790).
+    /// </summary>
+    public static bool ConvInt8WeightsL1 { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_B_L1");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_WIDE_MIN=steps</c>: the fewest 64-value K steps for which <c>conv_int8.cu</c> takes 128-value steps (#1724,
+    /// #1790).
+    /// </summary>
+    public static int? ConvInt8WideMinSteps { get; } = ReadInt("SHARPLIGHT_CONV_INT8_WIDE_MIN");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0</c>: a product whose columns are sliced into the members of a QDQ encoder's merged q / k / v
     /// projection stores its own group's output, and each member's group (output quantize / dequantize, bias) runs as its own launch,
     /// instead of the dense int8 MMA GEMM storing every member's group output (#1710).
@@ -1512,6 +1524,12 @@ internal static class DiagnosticSwitches
     /// (<c>DEC_MIX_PARTS</c>, #1762) instead of running one key range per row; <c>SHARPLIGHT_ATTN_MIXED_SPLIT=0</c> keeps one range (A/B runs).
     /// </summary>
     public static bool AttentionMixedSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_MIXED_SPLIT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_MIXED_NATIVE_SM_DIV=n</c>: the hand-written CUDA decode kernel splits the decode rows of a mixed step by the step's
+    /// runs only while runs x blocks per row stay below SMs / n (<c>DEC_MIX_ONE_RANGE_WG</c>, #1909; default 4, 0 = no limit).
+    /// </summary>
+    public static int? AttentionMixedNativeSmDivisor { get; } = ReadInt("SHARPLIGHT_ATTN_MIXED_NATIVE_SM_DIV");
 
     /// <summary>
     /// Mean rows per run below which a multi-sequence step takes the mixed attention form (<c>SHARPLIGHT_ATTN_MIXED_RUN_ROWS=n</c>; unset:

@@ -148,19 +148,22 @@ internal sealed class SafetensorsCheckpoint : IDisposable
     }
 
     /// <summary>
-    /// Adds the tensors of a safetensors file kept beside the shards (KRAFTON's auxiliary MTP block in <c>mtp/model.safetensors</c>).
+    /// Adds the tensors of a checkpoint file kept beside the shards (KRAFTON's auxiliary MTP block in <c>mtp/model.safetensors</c>; OpenVLA-OFT's
+    /// action head in <c>action_head--150000_checkpoint.pt</c>, a PyTorch file), their names prefixed with <paramref name="prefix"/>.
     /// </summary>
     /// <exception cref="InvalidDataException">A tensor name is already in the checkpoint.</exception>
-    /// <param name="path">The file.</param>
-    public void AddSideFile(string path)
+    /// <param name="path">The file (<c>*.safetensors</c>, else a PyTorch checkpoint).</param>
+    /// <param name="prefix">Put in front of the file's tensor names.</param>
+    /// <param name="torch">Unpickler settings for a PyTorch file, or <see langword="null"/> for the defaults.</param>
+    public void AddSideFile(string path, string prefix = "", TorchCheckpointOptions? torch = null)
     {
-        var file = SafetensorsFile.Open(path);
+        var file = SafetensorsFile.OpenAny(path, torch);
         _files.Add(file);
         foreach (var (name, tensor) in file.Tensors)
         {
-            if (!_tensors.TryAdd(name, tensor))
+            if (!_tensors.TryAdd(prefix + name, tensor))
             {
-                throw new InvalidDataException($"Tensor '{name}' of {path} is already in the checkpoint ({_tensors[name].File.Path}).");
+                throw new InvalidDataException($"Tensor '{prefix}{name}' of {path} is already in the checkpoint ({_tensors[prefix + name].File.Path}).");
             }
         }
     }

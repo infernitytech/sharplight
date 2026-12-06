@@ -25,7 +25,7 @@
 //                    (channels past C are 0).
 //
 // Macros: C, CP, CHUNK (4, 8 or 16; CP % CHUNK == 0), H, W, O, HO, WO, KH, KW, SH, SW, PH, PW, DH, DW, KP, WARPS_M, WARPS_N, FM, FN (even),
-// SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8, CI8_BK (64), CI8_STAGES (3); the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W.
+// SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8, CI8_BK (64), CI8_STAGES (3), CI8_B_CA (0); the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W.
 typedef unsigned int ci8_u32;
 typedef unsigned long long ci8_u64;
 
@@ -82,6 +82,9 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
 #endif
 #ifndef SPLIT
 #define SPLIT 1
+#endif
+#ifndef CI8_B_CA
+#define CI8_B_CA 0
 #endif
 #ifndef CI8_EPI_FIELDS
 #define CI8_EPI_FIELDS
@@ -142,9 +145,16 @@ static __device__ __forceinline__ void ci8_cp_a(ci8_u32 dst, const void* src, bo
     asm volatile("cp.async.ca.shared.global [%0], [%1], %2, %3;\n" :: "r"(dst), "l"(src), "n"(CHUNK), "r"(ok ? CHUNK : 0));
 }
 
+// The weight copies: with CI8_B_CA through L1 too (#1790), else through L2 only (.cg). The blocks of an SM read the same weight rows (all
+// blocks of a column tile do), so L1 serves most of them. ResNet-18 QDQ on the RTX 4090: the 7x7 stem ([64][256] weights, 784 blocks at
+// batch 8) spent a third of its time on the .cg weight stream (harness b8 23.6 µs, without weight copies 15.4); whole network b8 0.263 → 0.252 ms.
 static __device__ __forceinline__ void ci8_cp16(ci8_u32 dst, const void* src, bool ok)
 {
+#if CI8_B_CA
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 16, %2;\n" :: "r"(dst), "l"(src), "r"(ok ? 16 : 0));
+#else
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" :: "r"(dst), "l"(src), "r"(ok ? 16 : 0));
+#endif
 }
 
 static __device__ __forceinline__ void ci8_commit()

@@ -19,6 +19,8 @@ public class OpenVlaTests
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private static readonly string TinyDir = Path.Combine(Home, "models/vla/tiny-openvla");
     private static readonly string RealDir = Path.Combine(Home, "models/vla/openvla-7b");
+    private static readonly string TinyV01Dir = Path.Combine(Home, "models/vla/tiny-openvla-v01");
+    private static readonly string V01Dir = Path.Combine(Home, "models/vla/openvla-v01-7b");
 
     private static string ReferenceDir(string model) => Path.Combine(model, "sharplight-reference");
 
@@ -44,6 +46,34 @@ public class OpenVlaTests
         using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
         await CheckAgainstReference(predictor, TinyDir, "bridge_orig", featureRms: 2e-4, networkRms: 1e-5, exactActions: true);
         await CheckAgainstReference(predictor, TinyDir, "fractal20220817_data", featureRms: 2e-4, networkRms: 1e-5, exactActions: true);
+    }
+
+    /// <summary>
+    /// A tiny random openvla-v01 (#1807; <c>mk_tiny_openvla.py</c> over openvla-v01-7b's configuration, artifact
+    /// <c>models/tiny-openvla-v01-issue-1807.tar.gz</c>): the Vicuna prompt, one SigLIP tower with the two-layer projector and the letterbox
+    /// resize strategy (the 640 x 480 scene padded to a square with the mean before the resize).
+    /// </summary>
+    [Fact]
+    public async Task TinyV01_MatchesTheRemoteCode_OnTheCpu()
+    {
+        Assert.SkipUnless(Available(TinyV01Dir, "bridge_orig"), "tiny-openvla-v01 or its reference not available");
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = TinyV01Dir, Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
+        using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
+        await CheckAgainstReference(predictor, TinyV01Dir, "bridge_orig", featureRms: 2e-4, networkRms: 1e-5, exactActions: true);
+    }
+
+    /// <summary>openvla/openvla-v01-7b (#1807) on the GPU against the remote code in bfloat16 on CUDA, as <see cref="OpenVla7b_MatchesTheRemoteCode_OnTheGpu"/>.</summary>
+    [Fact]
+    public async Task OpenVlaV01_MatchesTheRemoteCode_OnTheGpu()
+    {
+        Assert.SkipUnless(Available(V01Dir, "bridge_orig"), "openvla-v01-7b or its reference not available");
+        var gpu = Env.Vulkan();
+        Assert.SkipWhen(gpu is null, "no GPU");
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = V01Dir, Devices = [gpu!] }, TestContext.Current.CancellationToken);
+        using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
+        // The bfloat16 reference's projector rows are 3.8 % rel RMS from float32 here (its SigLIP tower alone, without DINOv2's rows to dilute them).
+        await CheckAgainstReference(predictor, V01Dir, "bridge_orig", featureRms: 6e-2, networkRms: 6e-2, exactActions: false, float32Rms: 3e-3);
+        await CheckAgainstReference(predictor, V01Dir, "fractal20220817_data", featureRms: 6e-2, networkRms: 6e-2, exactActions: false, float32Rms: 3e-3);
     }
 
     [Fact]
@@ -74,7 +104,8 @@ public class OpenVlaTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = TinyDir, Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
         using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
         var image = Scene(TinyDir);
-        Assert.Equal(1, predictor.ImageCount);
+        Assert.Equal(["third-person"], predictor.Cameras);
+        Assert.Equal(0, predictor.StateDimension);
         Assert.Equal(1, predictor.Horizon);
         Assert.Contains("bridge_orig", predictor.Datasets);
         Assert.Equal(7, predictor.GetActionDimension("bridge_orig"));
@@ -120,9 +151,9 @@ public class OpenVlaTests
             // PrismaticImageProcessor: a Pillow resize to 224², ToTensor and each tower's Normalize. The shared resize is Pillow's fixed point bit for
             // bit (#1808; before, 6 of 150,528 values of scene.png landed one 8-bit level apart).
             var expected = Env.ReadFloats(pixelsPath);
-            int plane = expected.Length / 2;
-            var towers = new ProcessedImage[2];
-            for (int tower = 0; tower < 2; tower++)
+            int plane = 3 * 224 * 224;
+            var towers = new ProcessedImage[expected.Length / plane];
+            for (int tower = 0; tower < towers.Length; tower++)
             {
                 var pixels = client.Pixels(image, tower);
                 var want = expected[(tower * plane)..((tower + 1) * plane)];

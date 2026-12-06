@@ -2529,9 +2529,15 @@ internal sealed partial class GraphLowerer
         }
 
         bool runSplit = !decode.PerRun && mixedParts > 0;
+        long mixOneRange = 0;
         if (runSplit)
         {
             decodeMacros["DEC_MIX_PARTS"] = mixedParts.ToString(CultureInfo.InvariantCulture);
+            mixOneRange = decode.Kernel == "decode" && NativeDecodeAttention(plan, decode) ? NativeMixedSplitWorkgroups() : 0;
+            if (mixOneRange > 0)
+            {
+                decodeMacros["DEC_MIX_ONE_RANGE_WG"] = mixOneRange.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         var flashMacros = new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture) };
@@ -2572,9 +2578,9 @@ internal sealed partial class GraphLowerer
         // Batch-invariant steps without short runs (prompt chunks only) leave the decode kernel no rows: no blocks.
         var decodeVariant = new KernelVariant(when, decodeKernel, b => decode.PerRun && b[WellKnown.ShortRunsStepSymbol] == 0 ? new Grid(0, 0, 0)
             : new Grid((uint)decode.Groups, (uint)Rows(b, q), decode.PerRun ? (uint)decode.MaxSplits(Rows(b, q))
-                : runSplit ? (uint)decode.MixedSplits(Rows(b, q), Rows(b, runs), mixedParts) : 1));
+                : runSplit ? (uint)decode.MixedSplits(Rows(b, q), Rows(b, runs), mixedParts, mixOneRange) : 1));
         KernelVariant? combine = runSplit
-            ? new KernelVariant(b => when(b) && decode.MixedSplits(Rows(b, q), Rows(b, runs), mixedParts) > 1, Lib("attention.slang", "decode_combine", decodeMacros),
+            ? new KernelVariant(b => when(b) && decode.MixedSplits(Rows(b, q), Rows(b, runs), mixedParts, mixOneRange) > 1, Lib("attention.slang", "decode_combine", decodeMacros),
                 b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))
             : null;
         if (NativeFlashAttention(plan))
@@ -2611,16 +2617,38 @@ internal sealed partial class GraphLowerer
     private const long MixedSplitScratchBytes = 16L << 20;
 
     /// <summary>
+    /// Blocks per key range (the step's runs x blocks per row) from which the hand-written CUDA decode kernel keeps one key range per decode
+    /// row in a mixed step (<c>DEC_MIX_ONE_RANGE_WG</c>, #1909): the SMs / <see cref="NativeMixedSplitSmDivisor"/>, or 0 for no limit (unknown
+    /// SM count, <c>SHARPLIGHT_ATTN_MIXED_NATIVE_SM_DIV=0</c>).
+    /// </summary>
+    private long NativeMixedSplitWorkgroups()
+    {
+        long divisor = DiagnosticSwitches.AttentionMixedNativeSmDivisor ?? NativeMixedSplitSmDivisor;
+        return divisor > 0 && _opt.ComputeUnits > 0 ? Math.Max(1, _opt.ComputeUnits / divisor) : 0;
+    }
+
+    /// <summary>
+    /// Share of the SMs (1 / n) below which the decode rows of a mixed step on the hand-written CUDA decode kernel split their keys by the
+    /// step's runs (<see cref="NativeMixedSplitWorkgroups"/>). That kernel reads the cache near the device's bandwidth from few blocks
+    /// already, so the split's combine launch (2.5-3.6 µs per layer) pays only where one range per row leaves most SMs idle. RTX 4090
+    /// (128 SMs), BatchBench depth 1,000, GPU ms per step one range → split (docs/benchmarks/1909.md): Qwen2.5-7B (4 blocks per row) 4 + 80
+    /// rows (20 blocks) 12.31 → 12.07, at depth 4,000 13.93 → 12.81, 8 + 80 (36 blocks) 12.36 → 12.41, 16 + 80 12.90 → 13.00;
+    /// Qwen3.8-27B 4 + 80 47.20 → 47.11; Qwen3-8B / Llama-3.1-8B / Llama-3.2-1B (8 blocks per row) 4 + 80 and 8 + 80 (40 / 72 blocks)
+    /// 0.03-0.17 ms slower, Qwen3-0.6B (16 blocks per row) 16 + 80 0.15 ms slower.
+    /// </summary>
+    private const long NativeMixedSplitSmDivisor = 4;
+
+    /// <summary>
     /// Partial rows (split count x step rows) the decode half of a mixed step may fill when it splits its rows' keys by the step's runs
-    /// (<c>DEC_MIX_PARTS</c>, #1762), or 0 where it keeps one key range per row: batch-invariant plans (their own split rule), the
-    /// hand-written CUDA decode kernel (no such form), plans without runs or key splits, <c>SHARPLIGHT_ATTN_MIXED_SPLIT=0</c>. Without it a
+    /// (<c>DEC_MIX_PARTS</c>, #1762; the hand-written CUDA decode kernel too since #1909), or 0 where it keeps one key range per row:
+    /// batch-invariant plans (their own split rule), plans without runs or key splits, <c>SHARPLIGHT_ATTN_MIXED_SPLIT=0</c>. Without it a
     /// step of 16 decode rows and an 80-row prompt chunk ran the decode rows' ~1,000 keys in one workgroup per row and KV head: Qwen3.8-27B
     /// on the RTX PRO 6000 (188 SMs), fa_mqa 106 µs per layer against 34 µs in the decode-only step.
     /// </summary>
     private long MixedSplitParts(AttentionPlan plan, DecodeAttentionPlan decode, long maxRows)
     {
         if (decode.PerRun || plan.Runs is null || !DiagnosticSwitches.AttentionMixed || !DiagnosticSwitches.AttentionMixedSplit || decode.MaxSplitCount < 2
-            || decode.SingleRange || maxRows <= decode.MaxRows || (decode.Kernel == "decode" && NativeDecodeAttention(plan, decode)))
+            || decode.SingleRange || maxRows <= decode.MaxRows)
         {
             return 0;
         }

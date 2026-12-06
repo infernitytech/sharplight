@@ -1,0 +1,25 @@
+toggle: SHARPLIGHT_ATTN_MIXED_SPLIT=1
+toggle: SHARPLIGHT_ATTN_DECODE_ONE_RANGE=0
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 20, vocab 151936, device sampling: True, KV paged 2560 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 16+0: 23.6 ms; recorded True replayed False record 5.0 submit 0.0 wait 12.7 gpu 17.2
+[run 2] 16+0: 17.0 ms; recorded False replayed True record 0.0 submit 3.2 wait 13.7 gpu 13.2
+[run 3] 16+0: 13.3 ms; recorded False replayed True record 0.0 submit 0.0 wait 13.2 gpu 13.2
+[run 4] 16+0: 13.3 ms; recorded False replayed True record 0.0 submit 0.0 wait 13.2 gpu 13.2
+| 16 | 0 (0) | 23.6 | 546 / 0 | 13.01 / 13.02, 12.97; mean 13.04 ± 0.06 |  |
+[first] 16+80: 21.7 ms; recorded True replayed False record 5.0 submit 0.6 wait 15.7 gpu 21.4
+[run 2] 16+80: 20.2 ms; recorded False replayed True record 0.0 submit 2.3 wait 17.9 gpu 17.3
+[run 3] 16+80: 17.3 ms; recorded False replayed True record 0.0 submit 0.0 wait 17.3 gpu 17.3
+[run 4] 16+80: 17.3 ms; recorded False replayed True record 0.0 submit 0.0 wait 17.3 gpu 17.3
+| 16 | 80 (1) | 21.7 | 436 / 0 | 17.28 / 17.33, 17.25; mean 17.33 ± 0.03 | 0.053 |
+[first] 16+240: 25.9 ms; recorded True replayed False record 2.8 submit 0.0 wait 23.1 gpu 25.9
+[run 2] 16+240: 26.3 ms; recorded False replayed True record 0.0 submit 2.0 wait 24.3 gpu 23.8
+[run 3] 16+240: 24.1 ms; recorded False replayed True record 0.0 submit 0.0 wait 24.0 gpu 24.0
+[run 4] 16+240: 24.0 ms; recorded False replayed True record 0.0 submit 0.0 wait 24.0 gpu 24.0
+| 16 | 240 (1) | 25.9 | 436 / 0 | 24.12 / 24.16, 24.08; mean 24.16 ± 0.03 | 0.046 |
+clock warm-ups: 1, 1.0 s

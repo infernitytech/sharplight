@@ -1,0 +1,49 @@
+toggle: SHARPLIGHT_ATTN_MIXED_SPLIT=0
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 17, vocab 248320, device sampling: True, KV paged 1795 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 16+0: 46.7 ms; recorded True replayed False record 11.2 submit 0.0 wait 29.5 gpu 41.2
+[run 2] 16+0: 38.3 ms; recorded False replayed True record 0.0 submit 4.6 wait 33.7 gpu 32.8
+[run 3] 16+0: 32.8 ms; recorded False replayed True record 0.0 submit 0.0 wait 32.7 gpu 32.7
+[run 4] 16+0: 32.8 ms; recorded False replayed True record 0.0 submit 0.0 wait 32.7 gpu 32.8
+| 16 | 0 (0) | 46.7 | 1142 / 0 | 32.79 / 32.85, 32.75; mean 32.85 ± 0.05 |  |
+[first] 16+80: 62.0 ms; recorded True replayed False record 16.5 submit 0.6 wait 44.2 gpu 61.3
+[run 2] 16+80: 58.5 ms; recorded False replayed True record 0.0 submit 5.8 wait 52.7 gpu 52.3
+[run 3] 16+80: 52.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 52.4 gpu 52.4
+[run 4] 16+80: 52.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 52.4 gpu 52.4
+| 16 | 80 (1) | 62.0 | 1128 / 0 | 52.36 / 52.41, 52.32; mean 52.41 ± 0.03 | 0.245 |
+[first] 16+80@896: 362.5 ms; recorded False replayed True record 0.0 submit 0.0 wait 54.7 gpu 54.1
+[run 2] 16+80@896: 359.6 ms; recorded False replayed True record 0.0 submit 0.0 wait 54.0 gpu 54.0
+[run 3] 16+80@896: 354.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 54.1 gpu 54.1
+[run 4] 16+80@896: 353.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 54.1 gpu 54.1
+| 16 | 80 (1) | 362.5 | 1128 / 0 | 54.14 / 54.18, 54.11; mean 54.18 ± 0.03 | 0.267 |
+[first] 16+240: 100.0 ms; recorded True replayed False record 25.3 submit 0.0 wait 74.6 gpu 99.9
+[run 2] 16+240: 95.3 ms; recorded False replayed True record 0.0 submit 5.7 wait 89.5 gpu 89.0
+[run 3] 16+240: 89.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 89.3 gpu 89.3
+[run 4] 16+240: 89.5 ms; recorded False replayed True record 0.0 submit 0.0 wait 89.4 gpu 89.4
+| 16 | 240 (1) | 100.0 | 1125 / 0 | 89.45 / 89.57, 89.38; mean 89.55 ± 0.05 | 0.236 |
+[first] 8+0: 32.4 ms; recorded True replayed False record 6.0 submit 0.0 wait 26.3 gpu 31.6
+[run 2] 8+0: 32.1 ms; recorded False replayed True record 0.0 submit 5.7 wait 26.4 gpu 26.3
+[run 3] 8+0: 26.2 ms; recorded False replayed True record 0.0 submit 0.0 wait 26.2 gpu 26.2
+[run 4] 8+0: 26.3 ms; recorded False replayed True record 0.0 submit 0.0 wait 26.2 gpu 26.2
+| 8 | 0 (0) | 32.4 | 929 / 0 | 26.24 / 26.26, 26.21; mean 26.26 ± 0.01 |  |
+[first] 8+80: 54.8 ms; recorded True replayed False record 12.9 submit 0.3 wait 41.6 gpu 54.8
+[run 2] 8+80: 56.1 ms; recorded False replayed True record 0.0 submit 6.5 wait 49.6 gpu 48.7
+[run 3] 8+80: 48.7 ms; recorded False replayed True record 0.0 submit 0.0 wait 48.6 gpu 48.6
+[run 4] 8+80: 48.7 ms; recorded False replayed True record 0.0 submit 0.0 wait 48.7 gpu 48.7
+| 8 | 80 (1) | 54.8 | 1128 / 0 | 48.67 / 48.70, 48.64; mean 48.71 ± 0.04 | 0.280 |
+[first] 4+0: 26.6 ms; recorded True replayed False record 5.4 submit 0.0 wait 21.1 gpu 25.9
+[run 2] 4+0: 28.0 ms; recorded False replayed True record 0.0 submit 5.9 wait 22.1 gpu 21.2
+[run 3] 4+0: 21.2 ms; recorded False replayed True record 0.0 submit 0.0 wait 21.1 gpu 21.1
+[run 4] 4+0: 21.2 ms; recorded False replayed True record 0.0 submit 0.0 wait 21.1 gpu 21.1
+| 4 | 0 (0) | 26.6 | 861 / 0 | 21.18 / 21.19, 21.14; mean 21.19 ± 0.01 |  |
+[first] 4+80: 54.8 ms; recorded True replayed False record 14.1 submit 0.3 wait 40.4 gpu 54.7
+[run 2] 4+80: 55.6 ms; recorded False replayed True record 0.0 submit 8.1 wait 47.4 gpu 47.2
+[run 3] 4+80: 47.3 ms; recorded False replayed True record 0.0 submit 0.0 wait 47.2 gpu 47.2
+[run 4] 4+80: 47.3 ms; recorded False replayed True record 0.0 submit 0.0 wait 47.2 gpu 47.2
+| 4 | 80 (1) | 54.8 | 1128 / 0 | 47.23 / 47.27, 47.19; mean 47.27 ± 0.02 | 0.326 |
+clock warm-ups: 2, 2.1 s
