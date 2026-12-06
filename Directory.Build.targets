@@ -66,5 +66,7 @@
   -->
   <ItemGroup Condition="'$(IsTestProject)' == 'true' And ($(MSBuildProjectDirectory.Contains('/tests/')) Or $(MSBuildProjectDirectory.Contains('\tests\')))">
     <Compile Include="$(MSBuildThisFileDirectory)tests/Shared/TestScratch.cs" Link="Shared/TestScratch.cs" />
+    <!-- The machine-wide GPU lock of macOS test runs (#1898, tests/Shared/GpuLock.cs), taken where a suite opens a GPU device. -->
+    <Compile Include="$(MSBuildThisFileDirectory)tests/Shared/GpuLock.cs" Link="Shared/GpuLock.cs" />
   </ItemGroup>
 </Project>

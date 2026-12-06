@@ -262,6 +262,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   form's precision and nearly its speed. The per-block accumulation (`XB_ACC_ADD`: each block summed from zero, one multiply-add per accumulator
   element and block) stays for the three-product reader and as `SHARPLIGHT_XBLOCKS_ROW_REF=0`. Loading the scales once per 4 blocks and
   shuffling them across the row's lanes was 10-20 % slower (conditional loads in FETCH).
+  Split-f16 token tiles (#1747, benchmarks/1747.md): gemm_cm2's split-f16 form takes 64-token tiles at every row count for weights of up to
+  16M values (`SplitHalfTile64MaxWeights`; encoders), except the three-product `X_BLOCKS` reader (`MatMulPlan.WideSplitTiles`, decided in
+  `PlanMatMul` from `_splitCopies`, so the plan's splits and its launches agree), which keeps the earlier rule (64 up to 256 rows on grids of
+  < 160 128-token workgroups). The 128-token split tile runs one 8-warp workgroup per SM. `SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS` /
+  `_MAX_ROWS` / `_MAX_WORKGROUPS` override the thresholds (A/B).
   Reduced precision (f16 activations) takes the same single-product form for constant f32 weights on `MatrixF16` devices (#905,
   benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
   weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul
