@@ -47761,7 +47761,7 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "TODO",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 9e-5 nats (CPU, float32; also from .slm) against transformers\u0027 EsmForMaskedLM; the PyTorch checkpoint stores its linear weights transposed, read through the permuted-tensor view (#1855)",
         "providers": [
           "CPU"
         ],
@@ -47848,7 +47848,7 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "TODO",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 1.1e-4 nats (CPU, float32) against transformers\u0027 EsmForMaskedLM; the PyTorch checkpoint stores its linear weights transposed, read through the permuted-tensor view (#1855)",
         "providers": [
           "CPU"
         ],
@@ -47947,7 +47947,7 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "TODO",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 2.5e-4 nats (CPU, float32) against transformers\u0027 EsmForMaskedLM; the PyTorch checkpoint stores its linear weights transposed, read through the permuted-tensor view (#1855)",
         "providers": [
           "CPU"
         ],
@@ -48046,7 +48046,7 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "TODO",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 1.4e-3 nats (CPU, float32; its logits carry a common offset of ~500, so float32 summation shows; transformers\u0027 float32 is 2e-4 from its float64) against transformers\u0027 EsmForMaskedLM; the PyTorch checkpoint stores its linear weights transposed, read through the permuted-tensor view (#1855)",
         "providers": [
           "CPU"
         ],
