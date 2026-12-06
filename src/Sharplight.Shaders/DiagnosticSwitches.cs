@@ -364,7 +364,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS=n</c>: row norms write their int8 GEMM readers' q8_1 rows from n step rows on (at least
-    /// from the GEMMs' first row count); smaller GEMM steps quantize into them (#1778).
+    /// from the GEMMs' first row count); smaller GEMM steps quantize into them (#1778). Unset: above the 1024-thread "wide" norms' steps
+    /// (up to the SM count) where those apply, else from the GEMMs' first row count.
     /// </summary>
     public static long? NormQ8PrefillMinRows { get; } = ReadLong("SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS");
 

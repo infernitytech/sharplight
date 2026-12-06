@@ -438,22 +438,24 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The first step row count from which a row norm writes the q8_1 rows of the int8 GEMMs reading <paramref name="value"/> as x (rows of
-    /// <paramref name="k"/> values; the smallest <see cref="Int8GemmMinRows"/> of those readers, #1778), or null where none does or
-    /// <c>SHARPLIGHT_NORM_Q8_PREFILL=0</c>. Smaller steps of those readers quantize into the same rows.
+    /// <paramref name="k"/> values; the smallest <see cref="Int8GemmMinRows"/> of those readers, #1778, and at least <paramref name="minRows"/>
+    /// or <c>SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS</c>), or null where none does or <c>SHARPLIGHT_NORM_Q8_PREFILL=0</c>. Smaller steps of those
+    /// readers quantize into the same rows.
     /// </summary>
-    private long? NormQ8PrefillFrom(Value value, long k)
+    private long? NormQ8PrefillFrom(Value value, long k, long minRows)
         => DiagnosticSwitches.NormQ8Prefill && Int8GemmMinRows(value, k) is { } from
-            ? Math.Max(from, Math.Max(DiagnosticSwitches.NormQ8PrefillMinRows ?? 0, NormQ8CopyMaxRows + 1))
+            ? Math.Max(from, Math.Max(DiagnosticSwitches.NormQ8PrefillMinRows ?? minRows, NormQ8CopyMaxRows + 1))
             : null;
 
     /// <summary>
     /// Adds an output of q8_1 activation rows (the int-dot matvecs' and int8 GEMMs' x, see <see cref="RowNormKernelSource.Q8Output"/>) for
     /// the first pass-2 value that int-dot matvecs or int8 GEMMs read as x: written for steps of up to <see cref="NormQ8CopyMaxRows"/> rows
     /// (decode) where int-dot matvecs read it, and from the int8 GEMMs' first row count on (<see cref="NormQ8PrefillFrom"/>, prompt steps,
-    /// #1778); those readers then launch no quantization of their own for these steps. Returns the output's index and the guard, or null.
+    /// #1778; from <paramref name="prefillMinRows"/> rows on at least); those readers then launch no quantization of their own for these steps.
+    /// Returns the output's index and the guard, or null.
     /// </summary>
     private (int Index, long ReaderRow, string Guard, Value Value, long? From)? AddQ8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
-        int count)
+        int count, long prefillMinRows)
     {
         if (values is null || DiagnosticSwitches.NoNormQ8Copy || !_opt.Has(DeviceFeatures.SubgroupOps) || !_opt.Has(DeviceFeatures.IntDot)
             || _opt.SubgroupSize < 8)
@@ -475,7 +477,7 @@ internal sealed partial class GraphLowerer
 
             long? decodeRow = Q8ReaderRow(value, rowLength);
             long k = decodeRow ?? rowLength;
-            long? from = NormQ8PrefillFrom(value, k);
+            long? from = NormQ8PrefillFrom(value, k, prefillMinRows);
             long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
             if ((decodeRow is null && from is null) || elements % k != 0)
             {

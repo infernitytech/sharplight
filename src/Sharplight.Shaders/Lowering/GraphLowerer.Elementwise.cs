@@ -445,7 +445,10 @@ internal sealed partial class GraphLowerer
         int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
         // The int8 codes of a static quantization read by int8 GEMMs (#1702): their q8_1 rows in the integer form, else the int-dot matvecs' rows.
         var integerQ8 = fp8Output is null && fp4Output is null ? AddIntegerQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
-        var normQ8 = integerQ8 is null && fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
+        // The int8 GEMMs' q8_1 rows (#1778) only above the wide workgroups' steps (decode batches), as the FP4 rows: RTX 5090, Qwen3.8-27B-AWQ-INT4
+        // decode step at 40 rows 25.96 → 26.12 ms with them (191 launches fewer), 64 rows unchanged (docs/benchmarks/1778.md).
+        long q8PrefillMinRows = wideThreads > 0 ? wideMaxRows + 1 : 0;
+        var normQ8 = integerQ8 is null && fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs, q8PrefillMinRows) : null;
         (int Index, long ReaderRow, string Guard)? q8Output = integerQ8 is { } iq ? (iq.Index, iq.ReaderRow, $"p.rows >= {iq.From}u")
             : normQ8 is { } nq ? (nq.Index, nq.ReaderRow, nq.Guard) : null;
         // The int8 GEMMs' q8_1 rows of prompt steps (#1778): the f32 rows are skipped there where every reader takes those rows.

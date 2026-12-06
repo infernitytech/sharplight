@@ -181,6 +181,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   GEMMs read at prefill sizes takes the row form, `EmitRowNormKernel` with `RowNormKernelSource.NoNorm` (no first pass, no `nrm`), and writes
   the E4M3 rows / row-ranged f16 copy and skips its f32 rows like a norm (gated attention's attn · sigmoid(gate) → o projection; bf16-plane
   inputs through `ElementwiseBf16Loads(..., rowLength)` → `CustomLoads`; `SHARPLIGHT_ELEMENTWISE_COPY=0`; `ElementwiseCopyTests`).
+  Norm-written q8_1 rows (`AddQ8CopyOutput`, `_q8Copies`): the int-dot matvecs' decode rows (up to `NormQ8CopyMaxRows` = 8) and, since #1778,
+  the int8 GEMMs' prompt rows from their first row count on (`NormQ8PrefillFrom` = the smallest `Int8GemmMinRows`, and above the CUDA
+  1024-thread wide norms' steps, as the FP4 rows: the copy cost 0.6 % at 40-row decode batches; `SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS`), so
+  the readers' quantize_q8_1 launches between both ranges remain; bytes equal quantize_q8_1's, `SHARPLIGHT_NORM_Q8_PREFILL=0` off. Where every reader takes
+  those rows from there, the norm skips the f32 rows (`ReadersUseNormQ8Copy`, `SHARPLIGHT_NORM_Q8_SKIP_ROWS=0` keeps them). Readers of the
+  q8_1 rows are kept in their own list (`_normQ8Readers`), not in `_copyReaders`: a reader covering the range through *another* copy of the same
+  value (e.g. a Q6_K product on its f16 copy, which converts the steps its copy is not written for from the f32 rows) must not count, or
+  the norm drops f32 rows that reader still converts (NaN logits on Qwen3.8-27B Q4_K_M, #1778). `NormQ8PromptCopyTests`.
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/5 of the compute units in workgroups, #556 §308). State plan (#422, §229): 16 columns
   × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on
