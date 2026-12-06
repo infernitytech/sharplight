@@ -1,14 +1,14 @@
 using Sharplight.ModelFeed;
 using Sharplight.Runtime;
 
-namespace Sharplight.FeedTool;
+namespace Sharplight.Hub.Catalog;
 
 /// <summary>
 /// The device features whose kernels accelerate each engine weight type (docs/model-support.md "Kernels", docs/cuda.md): advisory for
 /// hosts ranking devices. Every weight type the engine stores has a generic kernel on every provider (a lowering selects the faster
 /// kernels only through device features and keeps the generated kernel as the fallback), so <see cref="PackageKernel.Fallback"/> is set.
 /// </summary>
-internal static class WeightKernels
+public static class PackageWeightKernels
 {
     private static readonly string[] s_fp8 = [DeviceFeatures.NativeGemmFp8, DeviceFeatures.MatrixFp8, DeviceFeatures.Float8, DeviceFeatures.MatrixF16];
     private static readonly string[] s_mxfp4 = [DeviceFeatures.NativeGemmMoe, DeviceFeatures.MatrixF16];

@@ -4,10 +4,14 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;
 
-namespace Sharplight.FeedTool;
+namespace Sharplight.Hub.Catalog;
 
-/// <summary>Opens a built package with the engine's reader (no weights are loaded) and reads what the manifest needs.</summary>
-internal static class PackageInspector
+/// <summary>
+/// Opens a built package with the engine's reader (no weights are loaded) and reads what the manifest of a catalog variant needs
+/// (<see cref="CatalogManifestFactory"/>): the model, the weight bytes per type and, for decoders, the measured per-slot state and routed experts.
+/// The model feed's tool and Sharplight Server's verified-catalog installs use it, so both describe a package the same way.
+/// </summary>
+public static class CatalogPackageInspector
 {
     /// <summary>The context length the default memory figure is given for (the engine's default load context).</summary>
     public const int DefaultContextTokens = PrecompileOptions.DefaultContextLength;
@@ -18,8 +22,10 @@ internal static class PackageInspector
     private static readonly string[] ContextKeys = ["context_length", "max_position_embeddings", "n_ctx_train", "max_context", "n_text_ctx"];
 
     /// <summary>Inspects <paramref name="path"/>.</summary>
+    /// <param name="path">The <c>.slm</c> file.</param>
+    /// <returns>The inspection.</returns>
     /// <exception cref="InvalidDataException">The file is not a readable package.</exception>
-    public static PackageInspection Inspect(string path)
+    public static CatalogPackageInspection Inspect(string path)
     {
         var info = Sharplight.Package.ModelPackage.Inspect(path);
         var definition = info.Definition;
@@ -32,7 +38,7 @@ internal static class PackageInspector
             .OrderByDescending(pair => pair.Value)
             .ThenBy(pair => pair.Key, StringComparer.Ordinal)
             .ToList();
-        var inspection = new PackageInspection(
+        var inspection = new CatalogPackageInspection(
             string.IsNullOrWhiteSpace(definition.Name) ? Path.GetFileNameWithoutExtension(path) : definition.Name,
             definition.HasDescription ? definition.Description.Kind : "text-generation",
             string.IsNullOrWhiteSpace(definition.Architecture) ? null : definition.Architecture,
@@ -48,7 +54,7 @@ internal static class PackageInspector
     }
 
     // Opens the full definition (weights stay in the file) to size the decode graph's state and its routed experts.
-    private static PackageInspection MeasureDecoder(string path, int maxTokens, PackageInspection inspection)
+    private static CatalogPackageInspection MeasureDecoder(string path, int maxTokens, CatalogPackageInspection inspection)
     {
         var source = new ModelPackageImporter().Open(path);
         try
@@ -76,7 +82,7 @@ internal static class PackageInspector
     /// <param name="decode">The decode graph.</param>
     /// <param name="maxTokens">The model's maximum context.</param>
     /// <returns>The figures, or <see langword="null"/> when the graph has no state.</returns>
-    public static ContextMemory? Measure(ComputeGraph decode, int maxTokens)
+    public static PackageContextMemory? Measure(ComputeGraph decode, int maxTokens)
     {
         ArgumentNullException.ThrowIfNull(decode);
         int max = Math.Max(maxTokens, 2);
@@ -92,7 +98,7 @@ internal static class PackageInspector
         long perToken = Math.Max(0, (atMax - atHalf) / Math.Max(1, max - half));
         long fixedBytes = Math.Max(0, atMax - (perToken * max));
         long activations = LlmModel.EstimateSessionFootprint(decode, defaultTokens, PrefillTokens).ActivationBytes;
-        return new ContextMemory(perToken, fixedBytes, defaultTokens, StateBytes(decode, defaultTokens), max, atMax, activations);
+        return new PackageContextMemory(perToken, fixedBytes, defaultTokens, StateBytes(decode, defaultTokens), max, atMax, activations);
     }
 
     /// <summary>
@@ -102,7 +108,7 @@ internal static class PackageInspector
     /// </summary>
     /// <param name="decode">The decode graph.</param>
     /// <returns>The figures, or <see langword="null"/> when the graph has no routed experts.</returns>
-    public static ExpertMemory? MeasureExperts(ComputeGraph decode)
+    public static PackageExpertMemory? MeasureExperts(ComputeGraph decode)
     {
         ArgumentNullException.ThrowIfNull(decode);
         long bytes = 0;
@@ -118,7 +124,7 @@ internal static class PackageInspector
             }
         }
 
-        return bytes > 0 ? new ExpertMemory(bytes, perToken) : null;
+        return bytes > 0 ? new PackageExpertMemory(bytes, perToken) : null;
     }
 
     // The session's rings hold a prompt batch beyond the window, so the state is sized for the prefill batch the activations assume.

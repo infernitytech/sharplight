@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
+    <!-- Package manifests of converted catalog variants (Catalog/CatalogManifestFactory, #1787). -->
+    <ProjectReference Include="../Sharplight.ModelFeed/Sharplight.ModelFeed.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
