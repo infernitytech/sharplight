@@ -1232,6 +1232,20 @@ uint split_h2(float a, float b, out uint lo)
     return f32tof16(ha) | (f32tof16(hb) << 16);
 }
 
+// 16 raw f32 values (a, b: values 0-7, c, d: values 8-15) times s as packed hi parts (h0: values 0-7, h1: 8-15) and lo parts (l0, l1),
+// rounded as split_h2 and the host's SplitScaleTable.Split round (gemm_cm2's W_F32 staging, #1823).
+void split16_f32(uint4 a, uint4 b, uint4 c, uint4 d, float s, out uint4 h0, out uint4 h1, out uint4 l0, out uint4 l1)
+{
+    h0.x = split_h2(asfloat(a.x) * s, asfloat(a.y) * s, l0.x);
+    h0.y = split_h2(asfloat(a.z) * s, asfloat(a.w) * s, l0.y);
+    h0.z = split_h2(asfloat(b.x) * s, asfloat(b.y) * s, l0.z);
+    h0.w = split_h2(asfloat(b.z) * s, asfloat(b.w) * s, l0.w);
+    h1.x = split_h2(asfloat(c.x) * s, asfloat(c.y) * s, l1.x);
+    h1.y = split_h2(asfloat(c.z) * s, asfloat(c.w) * s, l1.y);
+    h1.z = split_h2(asfloat(d.x) * s, asfloat(d.y) * s, l1.z);
+    h1.w = split_h2(asfloat(d.z) * s, asfloat(d.w) * s, l1.w);
+}
+
 // One value as its f16 hi part (returned) and lo part, rounded as split_h2 rounds each of its two.
 uint16_t split_h1(float a, out uint16_t lo)
 {

@@ -189,7 +189,7 @@ internal sealed partial class GraphLowerer
             long[] copyShape = [allocatedRows, k + k / 32];
             copy = new TensorRef(_arena, offset, DataType.U8, copyShape, TensorRef.DenseStrides(copyShape), q.Symbol);
             NoteDenseScales(copy, rowsMax);
-            _fp8Copies[group.Product] = (copy, codesMin);
+            _fp8Copies[group.Product] = (copy, r => r >= codesMin);
         }
 
         bool codesOnly = false;

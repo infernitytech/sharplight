@@ -1,0 +1,30 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 144 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+2048x1: 47.2 ms; recorded True replayed False record 8.2 submit 0.1 wait 27.8 gpu 36.3
+[run 2] 0+2048x1: 48.7 ms; recorded False replayed True record 0.0 submit 15.7 wait 32.1 gpu 31.8
+[run 3] 0+2048x1: 32.6 ms; recorded False replayed True record 0.0 submit 0.1 wait 31.7 gpu 31.7
+[run 4] 0+2048x1: 32.7 ms; recorded False replayed True record 0.0 submit 0.1 wait 31.8 gpu 31.8
+| 0 | 2048 (1) | 47.2 | 772 / 0 | 32.85 / 33.05, 32.64; mean 33.00 ± 0.13 |  |
+--- profile mixed 0+2048x1 (greedy)
+GPU time 319.32 ms
+    78.132 ms  24.5%    480x  min    142.9 us  matmul-id [128x2048→768] nvfp4p_gs fp4 gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    74.331 ms  23.3%    480x  min    152.8 us  attention fp4 attn_prefill_native T=2048,U=1,R=1,empty_runs=0|2,3
+    59.057 ms  18.5%    480x  min    111.6 us  matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4 gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    24.163 ms   7.6%    960x  min      7.8 us  fused[Add]+RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+    20.623 ms   6.5%    480x  min     42.1 us  matmul [2048→4096+512+512] nvfp4p_gs fp4 gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    19.242 ms   6.0%    480x  min     38.1 us  matmul [4096→2048] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    11.427 ms   3.6%    480x  min     23.1 us  rope+qkv+cache_write rope_qkv T=2048,U=1,R=1,empty_runs=0|2,3
+     8.937 ms   2.8%    480x  min     17.1 us  matmul-id [128x768→2048] nvfp4p_gs +epilogue x→fp4 quantize_fp4 T=2048,U=1,R=1,empty_runs=0|2,3
+     7.056 ms   2.2%    480x  min     14.1 us  moe-route [128 experts] moe_route T=2048,U=1,R=1,empty_runs=0|2,3
+     5.205 ms   1.6%    480x  min     10.7 us  matmul [2048→128] f16 native narrow gemm_f16_native T=2048,U=1,R=1,empty_runs=0|2,3
+     2.575 ms   0.8%    480x  min      5.1 us  matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4 T=2048,U=1,R=1,empty_runs=0|2,3
+     2.124 ms   0.7%    480x  min      4.2 us  matmul [2048→128] f16 x→f16 to_f16 T=2048,U=1,R=1,empty_runs=0|2,3
+     2.017 ms   0.6%     10x  min    201.4 us  matmul [2048→151936] q8_0r matvec_sk T=2048,U=1,R=1,empty_runs=0|2,3
+     1.043 ms   0.3%    480x  min      2.0 us  attention fp4 rescale fp4_rescale T=2048,U=1,R=1,empty_runs=0|2,3
+
+clock warm-ups: 1, 1.0 s

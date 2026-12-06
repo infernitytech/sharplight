@@ -37,7 +37,7 @@ internal sealed partial class GraphLowerer
     private int _splitScratchNext;
 
     /// <summary>Split-f16 parts and row scales per constant weight (see <see cref="SplitWeights"/>).</summary>
-    private readonly Dictionary<(Value Weight, long Taps), (TensorRef Parts, TensorRef Scales)> _splitWeights = [];
+    private readonly Dictionary<(Value Weight, long Taps, bool OnLoad), (TensorRef Parts, TensorRef Scales)> _splitWeights = [];
 
     /// <summary>
     /// Use the workgroup-scope matrix GEMM (<see cref="DeviceFeatures.MatrixWorkgroup"/>) for prefill matmuls when the
@@ -1502,6 +1502,7 @@ internal sealed partial class GraphLowerer
         copy.Remove("GEMM_SPLIT");
         copy.Remove("SPLIT_PARTS");
         copy.Remove("SPLIT_W16");
+        copy.Remove("W_F32");
         copy.Remove("X_BLOCKS");
         copy.Remove("XB_ROW_REF");
         copy.Remove("GEMM_FRAG8");
@@ -1565,15 +1566,18 @@ internal sealed partial class GraphLowerer
     /// <paramref name="w"/>) for the split-f16 GEMM and conv (<see cref="SplitScaleTable"/>): the hi / lo parts and the per-row scales, both computed on the host when
     /// the weights are uploaded. Null when the weights are not a constant of the graph. With <paramref name="taps"/> above 1 (a conv's
     /// KH * KW), each row's values are reordered from [channel][tap] to [tap][channel] first (conv_cm's TAP_MAJOR reduction order).
+    /// With <paramref name="onLoad"/> (gemm_cm2's <c>W_F32</c>, #1823) only the scales are derived: the GEMM splits the f32 weights
+    /// <paramref name="w"/> (returned as the parts) while staging them, so the device holds no split copy beside the f32 weights.
     /// </summary>
-    private (TensorRef Parts, TensorRef Scales)? SplitWeights(Value weight, TensorRef w, long taps = 1)
+    private (TensorRef Parts, TensorRef Scales)? SplitWeights(Value weight, TensorRef w, long taps = 1, bool onLoad = false)
     {
-        if (w.Type != DataType.F32 || w.ByteOffset != 0 || w.Shape.Length < 2 || weight.Kind is not (ValueKind.Weight or ValueKind.Constant))
+        if (w.Type != DataType.F32 || w.ByteOffset != 0 || w.Shape.Length < 2 || weight.Kind is not (ValueKind.Weight or ValueKind.Constant)
+            || (onLoad && (taps != 1 || !w.IsDense)))
         {
             return null;
         }
 
-        if (_splitWeights.TryGetValue((weight, taps), out var cached))
+        if (_splitWeights.TryGetValue((weight, taps, onLoad), out var cached))
         {
             return cached;
         }
@@ -1581,6 +1585,17 @@ internal sealed partial class GraphLowerer
         // Rows are the leading dimension (matmul [N, K], conv [O, CG, KH, KW]); the rest is one reduction row.
         long rows = w.Shape[0];
         long k = w.Shape.Skip(1).Aggregate(1L, (a, b) => a * b);
+        if (onLoad)
+        {
+            // The scales are read row block by row block, so no weight is too large for this form.
+            var onLoadScales = weight.Kind == ValueKind.Weight
+                ? DerivedWeightCache.Get(weight.Weight!, ("split-scale", rows, k, taps), () => ScaleInfo(weight.Name, rows, () => SplitScaleTable.Scales(weight.Weight!.Source, rows, k)))
+                : ScaleInfo(weight.Name, rows, () => SplitScaleTable.Scales(weight.ConstantData!, rows, k));
+            var scaleRef = new TensorRef(NewBuffer(BufferKind.Weight, onLoadScales.Name, onLoadScales.ByteSize, w: onLoadScales), 0, DataType.F32, [rows], [1], null);
+            _splitWeights[(weight, taps, onLoad)] = (w, scaleRef);
+            return (w, scaleRef);
+        }
+
         // The split is computed in host arrays (the f32 source and the hi / lo parts, 4 bytes per value each): weights past an array's
         // limit keep their f32 kernels, e.g. SD3.5 Large ControlNets' 19 f32 modulation projections merged into one 2.7 GB product (#840).
         if (rows * k * 4 > Array.MaxLength)
@@ -1607,9 +1622,10 @@ internal sealed partial class GraphLowerer
         long halves = hiOnly ? 1 : 2;
         (WeightInfo Parts, WeightInfo Scales) Create()
             => (Transient(weight.Name + (hiOnly ? ":scaled-f16" : ":split-f16") + (taps > 1 ? ":tap-major" : ""), DataType.F16, new Shape(rows, halves * k), () => SplitScaleTable.Split(Source(), rows, k, hiOnly)),
-                Transient(weight.Name + ":split-scale", DataType.F32, new Shape(rows), () => SplitScaleTable.Scales(Source(), rows, k)));
+                ScaleInfo(weight.Name, rows, () => SplitScaleTable.Scales(Source(), rows, k)));
         static WeightInfo Transient(string name, DataType type, Shape shape, Func<byte[]> produce)
             => new() { Name = name, Type = type, Shape = shape, Source = new TransientWeightSource(type.ByteSize(shape.Elements()), produce) };
+        static WeightInfo ScaleInfo(string name, long rows, Func<byte[]> produce) => Transient(name + ":split-scale", DataType.F32, new Shape(rows), produce);
 
         // Model weights: one derived pair per source tensor, so shared-weight registries upload it once for every compilation.
         var (partsInfo, scalesInfo) = weight.Kind == ValueKind.Weight
@@ -1618,7 +1634,7 @@ internal sealed partial class GraphLowerer
             : Create();
         var parts = new TensorRef(NewBuffer(BufferKind.Weight, partsInfo.Name, partsInfo.ByteSize, w: partsInfo), 0, DataType.F16, [rows, halves * k], [halves * k, 1], null);
         var scales = new TensorRef(NewBuffer(BufferKind.Weight, scalesInfo.Name, scalesInfo.ByteSize, w: scalesInfo), 0, DataType.F32, [rows], [1], null);
-        _splitWeights[(weight, taps)] = (parts, scales);
+        _splitWeights[(weight, taps, onLoad)] = (parts, scales);
         return (parts, scales);
     }
 
@@ -1698,7 +1714,8 @@ internal sealed partial class GraphLowerer
         if (tensorOpsSplit || (!coop && SplitHalfGemmUsable(n, w.Type, K) && (ScaledMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true, SplitHalfFrag8))))
         {
             splitActivations = F32AccurateHalfWeights(n, w.Type);
-            splitWeights = splitActivations ? null : SplitWeights(n.Inputs[1], w);
+            // gemm_cm2's three-product form splits the f32 weights while staging them (#1823); the other forms read a host-split copy.
+            splitWeights = splitActivations ? null : SplitWeights(n.Inputs[1], w, onLoad: SplitOnLoad(tensorOpsSplit));
         }
 
         bool splitHalf = splitActivations || splitWeights is not null;
@@ -1715,6 +1732,10 @@ internal sealed partial class GraphLowerer
             if (splitActivations)
             {
                 macros["SPLIT_W16"] = "1";
+            }
+            else if (SplitOnLoad(tensorOpsSplit))
+            {
+                macros["W_F32"] = "1";
             }
 
             if (ScaledMatrixProducts)
@@ -1802,6 +1823,14 @@ internal sealed partial class GraphLowerer
             WideSplitTiles = wideSplitTiles,
         };
     }
+
+    /// <summary>
+    /// True when a split-f16 matmul on f32 weights reads the f32 weights and splits them while staging (gemm_cm2's <c>W_F32</c>, #1823):
+    /// the three-product form (not <see cref="ScaledMatrixProducts"/>, whose host copy reads half the bytes) on gemm_cm2's 16x16 tiles
+    /// (not the 8x8-fragment or tensor-operation forms of <paramref name="tensorOpsSplit"/>); <c>SHARPLIGHT_GEMM_SPLIT_ON_LOAD=0</c> disables it.
+    /// </summary>
+    private bool SplitOnLoad(bool tensorOpsSplit)
+        => DiagnosticSwitches.GemmSplitOnLoad && !ScaledMatrixProducts && !tensorOpsSplit && !SplitHalfFrag8;
 
     /// <summary>
     /// True when matmul <paramref name="n"/> may run on the 8x8 subgroup-matrix GEMM (<c>gemm_sg</c>): the device has

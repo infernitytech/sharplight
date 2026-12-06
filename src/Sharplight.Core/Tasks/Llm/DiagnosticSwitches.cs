@@ -58,6 +58,9 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_T2W_RESIDENT_VOICE=0</c> (#1583): MiniCPM-o's token2wav device caches keep no resident copy of the last loaded voice's prompt cache,
 /// so every stream reads and uploads it (~200 MB for openbmb's voice) instead of a device copy when the voice is the resident one; saves the copy's device
 /// memory (~190 MB). Read once per process.</item>
+/// <item><c>SHARPLIGHT_GLINER_HEAD_GROUPS=N</c> (#1859): span (or word) groups of 32 rows a GLiNER extraction pass holds, instead of the default
+/// (one full window, or 64 short windows within 128 MB of the head's widest activation); at least one full window. Measurements only. Read at each
+/// entity extractor's load.</item>
 /// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
 /// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
 /// </list>

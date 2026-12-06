@@ -624,11 +624,8 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool NativeFp8TensorCopies => DiagnosticSwitches.NativeFp8Tma && _opt.Has(DeviceFeatures.TensorCopies) && _opt.MaxSharedMemory >= NativeFp8TmaSharedBytes;
 
-    /// <summary>Rows from which the dual FP8 GEMM stores E4M3 rows (<see cref="Fp8StoreMinRows"/>) unless <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS</c> says otherwise.</summary>
-    private const long DefaultFp8StoreMinRows = 256;
-
     /// <summary>
-    /// <see cref="DefaultFp8StoreMinRows"/> under batch-invariant serving (#1697, benchmarks/1697.md): the store walks pairs of 64-output
+    /// Rows from which the dual FP8 GEMM stores E4M3 rows (<see cref="Fp8StoreMinRows"/>) under batch-invariant serving (#1697, benchmarks/1697.md): the store walks pairs of 64-output
     /// tiles, half as many work units as the f32 form, and its tiles took Qwen3-8B-FP8's gate / up 165 → 197 µs at 512 rows (2.3 waves of
     /// pairs on the RTX 5090's 170 SMs) against the ~15 µs of down's quantize_fp8 it saves; whole steps 768 rows +0.5 ms, 1,024-1,280
     /// about even, 1,536 / 1,792 / 2,048 rows -0.7 / -1.2 / -0.5 ms.
@@ -648,7 +645,8 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private long Fp8StoreMinRows(Value? output, TensorRef y, long n, string? cudaEpilogue)
     {
-        long min = DiagnosticSwitches.Fp8StoreMinRows ?? (BatchInvariantGemmForms ? BatchInvariantFp8StoreMinRows : DefaultFp8StoreMinRows);
+        // Plain compiles: from the hand-written GEMM's rows, at the steps Fp8StoreServes selects (#1779).
+        long min = DiagnosticSwitches.Fp8StoreMinRows ?? (BatchInvariantGemmForms ? BatchInvariantFp8StoreMinRows : NativeGemmMinRows);
         // Batch-invariant serving (#1697): the store's codes and scales are quantize_fp8's on the same f32 outputs (f8n_qscale / f8n_e4m3 =
         // e4m3_group_scale / e4m3_code; a group's maximum does not depend on the order it is taken in), and every tile form sums the
         // outputs alike, so the decode rows' quantize_fp8 and the prompt rows' store agree bit for bit.
@@ -660,6 +658,57 @@ internal sealed partial class GraphLowerer
         }
 
         return Math.Max(min, NativeGemmMinRows);
+    }
+
+    /// <summary>
+    /// Waves of the dual FP8 pair's f32 walk from which its E4M3 store (<see cref="Fp8StoreMinRows"/>) pays even where the tile-pair walk
+    /// takes one more wave (<see cref="Fp8StoreServes"/>; #1779, benchmarks/1779.md).
+    /// </summary>
+    private const long Fp8StoreTailWaves = 12;
+
+    /// <summary>
+    /// True when the dual FP8 pair of <paramref name="n"/> outputs stores its readers' E4M3 rows at a step of <paramref name="rows"/> rows
+    /// (from <see cref="Fp8StoreMinRows"/> on). The store (<c>QOUT</c> of <c>gemm_fp8_tma.cu</c>) walks pairs of 64-output tiles, half
+    /// as many work units of about twice the time as the f32 form's, on one persistent block per SM: with P = ceil(rows / 128) · n / 128 pairs
+    /// on S SMs it takes 2 · ceil(P / S) f32-unit waves against the f32 walk's ceil(2 P / S). Where those are equal (the pair walk's last
+    /// wave more than half full) the store only saves (the f32 round trip and down's quantize_fp8); where the pair walk takes one wave
+    /// more, that wave outweighs the saving until the f32 walk has <see cref="Fp8StoreTailWaves"/> waves (Qwen3-8B-FP8 gate / up on the
+    /// RTX 5090's 170 SMs, BatchBench prompt steps: 192 / 256 / 512 / 768 / 1,152 rows (f32 walk 3 / 3 / 5 / 7 / 11 waves) +1.2 / +0.8 /
+    /// +0.35 / +0.15 / +0.0 ms with the store, 1,408 / 1,664 / 2,048 rows (13 / 15 / 19 waves) -0.4 / -0.3 / -0.7 ms; where the walks
+    /// are even, 96 / 128 / 384 / 640 / 896 / 1,280 / 1,920 rows -0.3 / -0.4 / -0.3 / -0.35 / -0.45 / -0.5 / -0.8 ms; benchmarks/1779.md). Steps from the row count the
+    /// <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS</c> override sets and batch-invariant steps (<see cref="BatchInvariantFp8StoreMinRows"/>) skip the rule.
+    /// </summary>
+    private bool Fp8StoreServes(long rows, long n)
+    {
+        if (DiagnosticSwitches.Fp8StoreMinRows is not null || BatchInvariantGemmForms)
+        {
+            return true;
+        }
+
+        long sms = Math.Max(1, _opt.ComputeUnits);
+        long pairs = Grid.Div(rows, NativeFp8Tile) * Grid.Div(n, NativeFp8Tile);
+        long unitWaves = Grid.Div(2 * pairs, sms);
+        return 2 * Grid.Div(pairs, sms) <= unitWaves || unitWaves >= Fp8StoreTailWaves;
+    }
+
+    /// <summary>
+    /// One row count per 128-row band of <paramref name="minRows"/> to <paramref name="maxRows"/> (and the bounds): <see cref="Fp8StoreServes"/>
+    /// reads the rows only as whole 128-row tiles.
+    /// </summary>
+    private static IEnumerable<long> Fp8StoreProbeRows(long minRows, long maxRows)
+    {
+        if (maxRows < minRows)
+        {
+            yield break;
+        }
+
+        yield return minRows;
+        for (long r = (minRows + 127) / 128 * 128 + 1; r <= maxRows; r += 128)
+        {
+            yield return r;
+        }
+
+        yield return maxRows;
     }
 
     /// <summary>

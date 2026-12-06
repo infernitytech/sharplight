@@ -356,6 +356,25 @@ internal static class DiagnosticSwitches
     /// <summary>Row norms do not write the q8_1 rows of the int-dot matvecs reading them (<c>SHARPLIGHT_NO_NORM_Q8_COPY=1</c>).</summary>
     public static bool NoNormQ8Copy { get; } = IsSet("SHARPLIGHT_NO_NORM_Q8_COPY");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_Q8_PREFILL=0</c>: row norms write the q8_1 rows of their int8 GEMM readers (prompt steps) no more; those GEMMs
+    /// quantize the norm's f32 rows in a <c>quantize_q8_1</c> launch of their own (#1778).
+    /// </summary>
+    public static bool NormQ8Prefill { get; } = IsNotZero("SHARPLIGHT_NORM_Q8_PREFILL");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS=n</c>: row norms write their int8 GEMM readers' q8_1 rows from n step rows on (at least
+    /// from the GEMMs' first row count); smaller GEMM steps quantize into them (#1778). Unset: above the 1024-thread "wide" norms' steps
+    /// (up to the SM count) where those apply, else from the GEMMs' first row count.
+    /// </summary>
+    public static long? NormQ8PrefillMinRows { get; } = ReadLong("SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_Q8_SKIP_ROWS=0</c>: a row norm writing its int8 GEMM readers' q8_1 rows for prompt steps (#1778) still stores the f32
+    /// rows at those steps when every reader takes the q8_1 rows.
+    /// </summary>
+    public static bool NormQ8SkipRows { get; } = IsNotZero("SHARPLIGHT_NORM_Q8_SKIP_ROWS");
+
     /// <summary>Elementwise groups after a matmul of int-dot weights run as their own launch (<c>SHARPLIGHT_NO_INT_DOT_EPILOGUE=1</c>).</summary>
     public static bool NoIntDotEpilogue { get; } = IsSet("SHARPLIGHT_NO_INT_DOT_EPILOGUE");
 
@@ -1242,6 +1261,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
+    /// Key ranges of bidirectional <c>fe</c> on encoder tiles, overriding the fill rule of <c>GraphLowerer.FlashKeySplits</c>
+    /// (measurement knob, #1822): <c>SHARPLIGHT_ATTN_FE_RANGES=N</c> (1-8) takes N ranges wherever the rule may split, still at most one
+    /// range per 32-key tile pair. Unset: the rule.
+    /// </summary>
+    public static int? AttentionEncoderRanges { get; } = ReadInt("SHARPLIGHT_ATTN_FE_RANGES") is int ranges and >= 1 and <= 8 ? ranges : null;
+
+    /// <summary>
     /// True (default): bidirectional attention on <c>fe</c>'s register softmax takes 64-query blocks with 32-key tiles (#1693);
     /// <c>SHARPLIGHT_ATTN_FE_ENCODER_TILES=0</c> keeps the 128-query blocks with 64-key tiles of causal prefill.
     /// </summary>
@@ -1402,6 +1428,13 @@ internal static class DiagnosticSwitches
     /// (<c>CompileOptions.SplitHalfMatMul</c>); <c>SHARPLIGHT_GEMM_SPLIT_F16=0</c> keeps them on the f32 SIMT GEMM.
     /// </summary>
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
+
+    /// <summary>
+    /// True (default) when gemm_cm2's three-product split-f16 form on f32 weights reads the f32 weights and splits them while staging
+    /// (<c>W_F32</c>, #1823) instead of a hi / lo copy split on the host: the device then holds an f32 checkpoint's matmul weights once
+    /// instead of twice (the matvec rows read the f32 weights). <c>SHARPLIGHT_GEMM_SPLIT_ON_LOAD=0</c> uploads the host-split copy again.
+    /// </summary>
+    public static bool GemmSplitOnLoad { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_ON_LOAD");
 
     /// <summary>
     /// True (default) when f32-weight matmuls under reduced precision with f16 activations take the split-f16 GEMM's single scaled
@@ -2151,7 +2184,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n</c>: in the block-scaled FP8 mode, the dual gate / up FP8 GEMM on 128-row tiles stores its
-    /// readers' E4M3 rows from n rows on (0: never; default 256, 1,536 under batch-invariant serving, #1697).
+    /// readers' E4M3 rows from n rows on at every step (0: never). Unset: from 65 rows at the steps whose tile-pair walk takes no costly
+    /// extra wave (<c>GraphLowerer.Fp8StoreServes</c>, #1779), from 1,536 rows under batch-invariant serving (#1697).
     /// </summary>
     public static long? Fp8StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP8_QSTORE_MIN_ROWS");
 
@@ -2210,7 +2244,8 @@ internal static class DiagnosticSwitches
     /// Whether the dense dual gate / up FP4 GEMM whose every reader takes its FP4 activation rows (the down projection) stores the SiLU·mul
     /// product as bf16 (<c>Y_BF16</c> of gemm_fp4_native.cu, round to nearest even) at every row count and <c>quantize_fp4</c> codes the down
     /// projection's FP4 rows from those bf16 rows (<c>Q4N_BF16</c>; #1572: half the bytes of the 403 MB f32 product per 8,192-row Qwen3-8B
-    /// layer, written and read; the codes change slightly, the same at every row count). Unset: under <c>MatrixPrecision.Reduced</c> only;
+    /// layer, written and read; the codes change slightly, the same at every row count). The expert-grouped dual GEMM of an MoE layer does the
+    /// same for its per-item rows at every batch it serves (#1840). Unset: under <c>MatrixPrecision.Reduced</c> only;
     /// <c>SHARPLIGHT_FP4_DUAL_BF16=1</c> under every precision, <c>=0</c> never.
     /// </summary>
     public static bool? Fp4DualBf16 { get; } = ReadBool("SHARPLIGHT_FP4_DUAL_BF16");

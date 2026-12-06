@@ -1,0 +1,122 @@
+[0m[1152] compile 1906 ms, nodes 1939, segments 1
+[1152] runs ms: 73.1 / 53.8 / 41.8 / 42.5 / 46.6 / 45.1 / 40.0 / 49.9 / 46.1 / 39.8 / 39.7 / 39.8 / 39.7
+[1152] gpu ms: 52.9 / 39.7 / 39.8 / 39.7 / 44.4 / 42.5 / 37.6 / 37.6 / 37.8 / 37.7 / 37.7 / 37.8 / 37.7
+[1152] profile (2 runs):
+     6.746 ms   8.7%     36x  min    161.6 us  matmul [768→2304] f32 fused[Add] gemm_cm2 |
+     4.744 ms   6.1%     60x  min     31.6 us  natten_tiled main |
+     4.301 ms   5.5%     36x  min    118.5 us  matmul [1536→768] f32 split-k gemm_cm2 |
+     3.963 ms   5.1%     36x  min    109.3 us  matmul [768→1536] f32 split-k gemm_cm2 |
+     2.996 ms   3.9%     12x  min    248.6 us  reduce-sum reduce |
+     2.906 ms   3.7%     28x  min      0.8 us  concat main |
+     2.545 ms   3.3%     12x  min    210.7 us  fused[Mul] main |
+     2.450 ms   3.2%     36x  min     67.3 us  matmul [768→768] f32 split-k gemm_cm2 |
+     2.331 ms   3.0%    164x  min      0.8 us  contiguous main |
+     2.090 ms   2.7%     20x  min    103.2 us  bmm [250x256x25600] split-f16 gemm_cm2 |
+     1.817 ms   2.3%     12x  min    150.3 us  matmul [1024→256] f32 split-k gemm_cm2 |
+     1.628 ms   2.1%      8x  min    170.8 us  matmul [384→1152] f32 fused[Add] gemm_cm2 |
+     1.603 ms   2.1%     36x  min     27.4 us  grid_sample grid_sample |
+     1.550 ms   2.0%      6x  min    199.4 us  matmul [192→576] f32 fused[Add] gemm_cm2 |
+     1.519 ms   2.0%     10x  min    151.3 us  matmul [3072→1536] f32 split-k gemm_cm2 |
+     1.484 ms   1.9%    172x  min      0.8 us  fused[Add] main |
+     1.481 ms   1.9%    138x  min      3.8 us  matmul split-k reduce fused[Add,Add] splitk_reduce |
+     1.393 ms   1.8%      2x  min    696.1 us  conv [256→256 3x3 s1 g1] f32 split-f16 cm conv_cm |
+     1.340 ms   1.7%     12x  min    110.3 us  matmul [256→1024] f32 fused[Add,Relu] →block-split gemm_cm2 |
+     1.268 ms   1.6%     10x  min    125.7 us  matmul [1536→3072] f32 split-k gemm_cm2 |
+     1.127 ms   1.5%    150x  min      3.8 us  layernorm layernorm |
+     1.117 ms   1.4%     26x  min      7.0 us  attention fe |
+     1.103 ms   1.4%     20x  min     41.8 us  bmm [250x256x25600] split-f16 b→split-f16 split_strided |
+     1.081 ms   1.4%     24x  min     42.8 us  matmul [256→256] f32 split-k gemm_cm2 |
+     1.030 ms   1.3%     32x  min      2.9 us  softmax softmax |
+     0.963 ms   1.2%      8x  min    119.6 us  matmul [768→384] f32 split-k gemm_cm2 |
+     0.960 ms   1.2%      6x  min    159.5 us  matmul [1536→4608] f32 fused[Add] gemm_cm2 |
+     0.916 ms   1.2%     36x  min      6.0 us  gather gather |
+     0.911 ms   1.2%      6x  min    150.3 us  matmul [384→192] f32 split-k gemm_cm2 |
+     0.887 ms   1.1%      6x  min    146.2 us  matmul [192→192] f32 fused[Add,Add] gemm_cm2 |
+     0.838 ms   1.1%      4x  min    208.6 us  matmul [1536→4608] f32 split-k gemm_cm2 |
+     0.805 ms   1.0%      4x  min    200.4 us  matmul [256→512] f32 fused[Add] gemm_cm2 |
+     0.771 ms   1.0%      8x  min     96.0 us  matmul [384→768] f32 fused[Add,Gelu] →block-split gemm_cm2 |
+     0.712 ms   0.9%     12x  min     59.1 us  matmul [256→288] f32 split-k gemm_cm2 |
+     0.697 ms   0.9%    146x  min      3.8 us  matmul [256→256] f32 split-k gemm |
+     0.689 ms   0.9%      6x  min    113.5 us  bmm [250x6400x32] split-k bmm |
+     0.681 ms   0.9%     10x  min     67.4 us  matmul [1536→1536] f32 split-k gemm_cm2 |
+     0.666 ms   0.9%      6x  min    109.3 us  matmul [192→384] f32 fused[Add,Gelu] →block-split gemm_cm2 |
+     0.622 ms   0.8%    100x  min      3.8 us  layernorm layernorm_wg |
+     0.610 ms   0.8%     50x  min      3.8 us  dense_f32:natten-v main |
+     0.525 ms   0.7%     50x  min      3.8 us  dense_f32:natten-k main |
+     0.524 ms   0.7%      2x  min    262.0 us  conv [768→1536 3x3 s2 g1] f32 split-f16 cm gemm conv_cm |
+     0.522 ms   0.7%      8x  min     63.2 us  matmul [384→384] f32 split-k gemm_cm2 |
+     0.520 ms   0.7%      2x  min    258.8 us  conv [96→192 3x3 s2 g1] f32 split-f16 cm conv_cm |
+     0.460 ms   0.6%      2x  min    229.1 us  conv [192→384 3x3 s2 g1] f32 split-f16 cm conv_cm |
+     0.460 ms   0.6%      2x  min    230.1 us  conv [384→768 3x3 s2 g1] f32 split-f16 cm gemm conv_cm |
+     0.451 ms   0.6%    218x  min      0.8 us  matmul split-k reduce splitk_reduce |
+     0.383 ms   0.5%     46x  min      5.9 us  matmul split-k reduce fused[Add,Gelu] →block-split splitk_reduce |
+     0.381 ms   0.5%     50x  min      3.8 us  dense_f32:natten-q main |
+     0.368 ms   0.5%      4x  min     88.9 us  conv [256→256 1x1 s1 g1] f32 split-f16 cm conv_cm |
+     0.313 ms   0.4%      4x  min     77.6 us  matmul [256→768] f32 fused[Add] gemm_cm2 |
+     0.303 ms   0.4%      6x  min     47.9 us  bmm [250x32x6400] bmm |
+     0.302 ms   0.4%     22x  min     13.1 us  matmul [256→2048] f32 split-k gemm |
+     0.271 ms   0.3%     32x  min      6.9 us  matmul split-k reduce fused[Add] splitk_reduce |
+     0.270 ms   0.3%     22x  min     11.1 us  matmul [2048→256] f32 split-k gemm |
+     0.190 ms   0.2%      6x  min     31.6 us  bmm [250x1600x32] split-k bmm |
+     0.187 ms   0.2%      6x  min     30.5 us  bmm [250x400x32] bmm |
+     0.183 ms   0.2%      2x  min     90.9 us  bmm [150x250x25600] bmm |
+     0.179 ms   0.2%     70x  min      1.8 us  fused[Add,Add] main |
+     0.162 ms   0.2%     24x  min      5.9 us  matmul [256→256] f32 x→split f16 split_rows_narrow |
+     0.155 ms   0.2%     36x  min      3.8 us  matmul [768→768] f32 x→split f16 split_rows |
+     0.153 ms   0.2%     60x  min      1.8 us  fused[Add,Relu] main |
+     0.151 ms   0.2%      2x  min     75.5 us  conv [192→256 1x1 s1 g1] f32 split-f16 cm conv_cm |
+     0.138 ms   0.2%     20x  min      2.9 us  resize resize |
+     0.135 ms   0.2%     22x  min      4.9 us  matmul [256→512] f32 split-k gemm |
+     0.133 ms   0.2%      4x  min     19.3 us  matmul [256→512] f32 x→split f16 split_rows_narrow |
+     0.123 ms   0.2%     32x  min      0.8 us  batch[contiguous contiguous] main |
+     0.122 ms   0.2%      2x  min     61.2 us  conv [3→96 3x3 s2 g1] f32 split-f16 cm conv_cm |
+     0.117 ms   0.2%      4x  min     28.4 us  matmul [256→768] f32 split-k gemm_cm2 |
+     0.103 ms   0.1%     12x  min      7.9 us  fused[Div,Add,Scale] main |
+     0.101 ms   0.1%      6x  min     12.0 us  matmul [192→576] f32 x→split f16 split_rows_narrow |
+     0.101 ms   0.1%      6x  min      6.9 us  groupnorm groupnorm_apply |
+     0.099 ms   0.1%     12x  min      7.9 us  batch[contiguous contiguous | contiguous | contiguous] main |
+     0.086 ms   0.1%      6x  min     14.1 us  bmm [250x32x1600] bmm |
+     0.086 ms   0.1%      2x  min     42.8 us  conv [384→256 1x1 s1 g1] f32 split-f16 cm gemm conv_cm |
+     0.085 ms   0.1%     18x  min      1.8 us  fused[Sigmoid,Less] main |
+     0.078 ms   0.1%     12x  min      5.9 us  matmul [256→288] f32 x→split f16 split_rows_narrow |
+     0.078 ms   0.1%     12x  min      5.9 us  matmul [256→1024] f32 x→split f16 split_rows_narrow |
+     0.075 ms   0.1%      6x  min     12.0 us  matmul [192→384] f32 x→split f16 split_rows_narrow |
+     0.075 ms   0.1%      8x  min      7.9 us  matmul [384→1152] f32 x→split f16 split_rows_narrow |
+     0.074 ms   0.1%     20x  min      2.9 us  bmm [250x256x25600] split-f16 a→split-f16 split_strided |
+     0.072 ms   0.1%      6x  min     12.0 us  matmul [192→192] f32 x→split f16 split_rows_narrow |
+     0.071 ms   0.1%     26x  min      1.9 us  attention combine combine |
+     0.064 ms   0.1%      8x  min      6.9 us  matmul [384→384] f32 x→split f16 split_rows_narrow |
+     0.064 ms   0.1%      8x  min      7.9 us  matmul [384→768] f32 x→split f16 split_rows_narrow |
+     0.060 ms   0.1%     10x  min      4.9 us  matmul [768→2304] f32 x→split f16 split_rows |
+     0.056 ms   0.1%      6x  min      4.9 us  groupnorm stats groupnorm_stats |
+     0.056 ms   0.1%     18x  min      1.8 us  fused[Mul,Scale] main |
+     0.056 ms   0.1%     18x  min      1.9 us  ReduceMax rowreduce |
+     0.053 ms   0.1%     10x  min      4.9 us  batch[dense_f32:natten-q dense_f32:natten-k | dense_f32:natten-v] main |
+     0.050 ms   0.1%      2x  min     24.4 us  conv [768→256 1x1 s1 g1] f32 split-f16 cm gemm conv_cm |
+     0.042 ms   0.1%      4x  min     10.0 us  matmul [256→768] f32 split-k gemm |
+     0.041 ms   0.1%      8x  min      1.8 us  matmul [256→768] f32 x→split f16 split_rows_narrow |
+     0.036 ms   0.0%      2x  min     18.2 us  conv [1536→256 1x1 s1 g1] f32 split-f16 cm gemm conv_cm |
+     0.036 ms   0.0%      4x  min      0.8 us  fused[Relu] main |
+     0.036 ms   0.0%      6x  min      5.9 us  bmm [250x32x400] bmm |
+     0.035 ms   0.0%      2x  min     17.2 us  fused[Sigmoid] main |
+     0.032 ms   0.0%      2x  min     16.1 us  batch[contiguous contiguous | contiguous | contiguous | contiguous | contiguous | contiguous | contiguous | contiguous | contiguous | contiguous | contiguous] main |
+     0.031 ms   0.0%     10x  min      2.8 us  matmul [1536→1536] f32 x→split f16 split_rows |
+     0.029 ms   0.0%     18x  min      0.8 us  fused[GreaterEqual] main |
+     0.020 ms   0.0%      2x  min     10.0 us  conv [384→256 1x1 s1 g1] f32 split-f16 cm reduce conv_splitk_reduce |
+     0.019 ms   0.0%      2x  min      9.0 us  copy main |
+     0.018 ms   0.0%      4x  min      2.8 us  groupnorm groupnorm |
+     0.015 ms   0.0%      4x  min      2.9 us  matmul [1536→4608] f32 x→split f16 split_rows |
+     0.014 ms   0.0%      2x  min      7.0 us  matmul [256→407] f32 split-k gemm |
+     0.013 ms   0.0%      2x  min      6.0 us  bmm [1x77x256] bmm |
+     0.013 ms   0.0%      2x  min      6.0 us  batch[fused[Add,Add] fused[Add,Add]] main |
+     0.011 ms   0.0%      6x  min      1.9 us  bmm [250x1600x32] reduce bmm_reduce |
+     0.011 ms   0.0%      6x  min      1.9 us  bmm [250x6400x32] reduce bmm_reduce |
+     0.010 ms   0.0%      2x  min      4.9 us  batch[fused[Add] fused[Add] | fused[Add,Relu]] main |
+     0.009 ms   0.0%      2x  min      3.9 us  conv [768→256 1x1 s1 g1] f32 split-f16 cm reduce conv_splitk_reduce |
+     0.008 ms   0.0%      2x  min      3.8 us  conv [384→768 3x3 s2 g1] f32 split-f16 cm reduce conv_splitk_reduce |
+     0.007 ms   0.0%      2x  min      2.9 us  conv [768→1536 3x3 s2 g1] f32 split-f16 cm reduce conv_splitk_reduce |
+     0.006 ms   0.0%      2x  min      2.8 us  batch[contiguous contiguous | contiguous] main |
+     0.006 ms   0.0%      2x  min      2.8 us  conv [1536→256 1x1 s1 g1] f32 split-f16 cm reduce conv_splitk_reduce |
+     0.004 ms   0.0%      2x  min      1.8 us  matmul [256→256] f32 matvec |
+     0.004 ms   0.0%      2x  min      1.8 us  batch[concat | contiguous] main |
+[0m[37m   Sharplight.Vision.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 3.819s

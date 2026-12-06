@@ -1,0 +1,10 @@
+toggle: SHARPLIGHT_NORM_Q8_PREFILL=0
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 1496 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 32 | 43.0 | 880 / 0 | 20.61 / 20.79, 20.51; mean 20.84 ± 0.28 |
+| 40 | 39.3 | 986 / 0 | 25.93 / 25.98, 25.84; mean 25.98 ± 0.03 |
+| 64 | 41.5 | 970 / 0 | 32.28 / 32.33, 32.18; mean 32.34 ± 0.05 |
+clock warm-ups: 1, 1.0 s

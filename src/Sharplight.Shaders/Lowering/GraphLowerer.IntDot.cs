@@ -470,17 +470,11 @@ internal sealed partial class GraphLowerer
 
         if (code == ActivationCode.Q8_1 && !integerRows && shareable && NormQ8Copy(root, x, xStride, k, rowsPerLead) is { } q8Copy)
         {
-            // The norm writes the rows for steps up to q8Copy.MaxRows; larger steps of this reader's range quantize into the same rows.
-            if (_quantizedActivations.TryAdd(cacheKey, q8Copy.Copy) && maxRows > q8Copy.MaxRows)
+            // The norm writes the rows for some steps only (decode steps, prompt steps of the int8 GEMMs); the others of this reader's
+            // range quantize into the same rows (#78: Qwen3.8-27B Q8_0 prefills of 171+ tokens read unwritten q8_1 rows).
+            if (_quantizedActivations.TryAdd(cacheKey, q8Copy.Copy))
             {
-                long from = Math.Max(minRows, q8Copy.MaxRows + 1);
-                var extensionKey = (root, x.ByteOffset, xStride, k, from, maxRows, code, (object?)_launchCondition, plainMinRows);
-                // A range starting above the norm's rows (the int8 GEMM's, from MmqMinRows) has the extension as its own key, just
-                // added: it still needs the conversion (#78: Qwen3.8-27B Q8_0 prefills of 171+ tokens read unwritten q8_1 rows).
-                if (from == minRows || _quantizedActivations.TryAdd(extensionKey, q8Copy.Copy))
-                {
-                    EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, from, maxRows, code, q8Copy.Copy);
-                }
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, q8Copy.Copy, q8Copy.Written);
             }
 
             return q8Copy.Copy;
@@ -488,10 +482,11 @@ internal sealed partial class GraphLowerer
 
         if (code == ActivationCode.Fp8 && shareable && NormFp8Copy(root, x, xStride, k) is { } fp8Copy)
         {
-            // The norm writes the rows from fp8Copy.MinRows rows on; smaller steps quantize into the same rows.
+            // The producer writes the rows for some steps only (a norm from a row count on, the dual pair's store at the steps
+            // Fp8StoreServes selects); the others quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, fp8Copy.Copy))
             {
-                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp8Copy.Copy, rows => rows >= fp8Copy.MinRows);
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp8Copy.Copy, fp8Copy.Written);
             }
 
             return fp8Copy.Copy;
