@@ -201,6 +201,22 @@ internal static partial class CpuOpSupport
             : OpSupport.No("SelectiveScan dt_bias/A/D must be f32-convertible");
     }
 
+    private static OpSupport CheckModalScan(Node node)
+    {
+        var ins = node.Inputs;
+        if (ins[0].Type != DataType.F32 || ins[3].Type != DataType.F32)
+        {
+            return OpSupport.No("ModalScan needs an f32 x and an f32 state");
+        }
+
+        if (ins.Length > 4 && ins[4].Type != DataType.I32)
+        {
+            return OpSupport.No("ModalScan sequence runs must be i32");
+        }
+
+        return F32Like(ins[1]) && F32Like(ins[2]) ? OpSupport.Yes : OpSupport.No("ModalScan poles / residues must be f32-convertible");
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static OpSupport CheckGatedDeltaRule(Node node)
     {

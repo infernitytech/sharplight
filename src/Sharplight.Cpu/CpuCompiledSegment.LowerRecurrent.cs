@@ -69,6 +69,22 @@ internal sealed unsafe partial class CpuCompiledSegment
         _refs[n.Output] = y;
     }
 
+    private void LowerModalScan(Node n)
+    {
+        var ins = BaseInputs(n);
+        var x = RowContig(Ref(ins[0]));
+        var poles = Dense(RefF32(ins[1]));
+        var residues = Dense(RefF32(ins[2]));
+        var state = Ref(ins[3]);
+        var y = NewDense(n.Output);
+        TRef? runs = ins.Length > 4 ? Dense(Ref(ins[4])) : null;
+        var (rollback, commits, records) = LowerRollback(n);
+        var (snapshots, snapshotTable) = LowerSnapshots(n);
+        AddStep(new ModalScanOp(x, poles, residues, state, y, runs, rollback, snapshots),
+            Touched(x, poles, residues, state, runs, y, commits, records, snapshotTable));
+        _refs[n.Output] = y;
+    }
+
     private void LowerGatedDeltaRule(Node n)
     {
         var ins = BaseInputs(n);

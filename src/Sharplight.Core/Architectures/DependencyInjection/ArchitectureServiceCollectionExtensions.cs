@@ -79,6 +79,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<MoiraiAdapter>()
                 .AddModelAdapter<ChronosAdapter>()
                 .AddModelAdapter<CaduceusAdapter>()
+                .AddModelAdapter<StripedHyenaAdapter>()
                 .AddTaskClientFactory<KokoroSynthesizerFactory>()
                 .AddCompositeModelAdapter<OrpheusAdapter>()
                 .AddTaskClientFactory<OrpheusSynthesizerFactory>()

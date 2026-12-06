@@ -205,6 +205,9 @@ internal sealed unsafe partial class CpuCompiledSegment
             case "SelectiveScan":
                 LowerSelectiveScan(n);
                 return;
+            case "ModalScan":
+                LowerModalScan(n);
+                return;
             case "GatedDeltaRule":
                 LowerGatedDeltaRule(n);
                 return;

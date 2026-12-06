@@ -85,6 +85,12 @@ internal static partial class HfTokenizerTranslator
             return;
         }
 
+        if (!File.Exists(tokenizerPath) && IsByteTokenizer(dir, config))
+        {
+            AddByteTokenizerVocabulary(md);
+            return;
+        }
+
         if (!File.Exists(tokenizerPath) && IsCaduceusTokenizer(dir))
         {
             AddCaduceusVocabulary(md, dir);

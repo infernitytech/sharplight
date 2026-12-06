@@ -87,6 +87,7 @@ internal static class HfArchitectureMappings
         Register(table, new Chronos2HfMapping());
         Register(table, new ChronosHfMapping());
         Register(table, new CaduceusHfMapping());
+        Register(table, new StripedHyenaHfMapping());
         Register(table, new TimesFmHfMapping());
         Register(table, new TimesFm25HfMapping());
         Register(table, new MoiraiHfMapping());
