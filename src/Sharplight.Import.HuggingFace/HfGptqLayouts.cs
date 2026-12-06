@@ -70,6 +70,7 @@ internal static unsafe class HfGptqLayouts
                 GroupIndex = gIdx is null ? null : HfPackedBits.Int32s(gIdx),
                 ScalesFitHalf = HfPackedBits.FitsHalf(scales),
                 SymmetricZero = symmetricZero is not null,
+                IntegerZero = true,
                 DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
                 {
                     for (long k = 0; k < columns; k++)

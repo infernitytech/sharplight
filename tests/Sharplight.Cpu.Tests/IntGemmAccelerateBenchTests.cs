@@ -94,6 +94,8 @@ public class IntGemmAccelerateBenchTests
         int[] shares = [0, .. (Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_SHARES") is { } sl ? sl.Split(',').Select(int.Parse) : [30, 40, 50])];
         var shapes = new (int N, int K, string Tail)[] { (3072, 768, "gelu"), (2304, 768, ""), (768, 768, "residual"), (4096, 1024, "gelu"), (1024, 4096, "residual") };
         int saved = MatMulOp.IntGemmAccelerateShare;
+        int savedSmall = DynamicInt8MatMulOp.SmallRowsShare;
+        DynamicInt8MatMulOp.SmallRowsShare = 100;   // the listed share at every row count
         try
         {
             foreach (var (n, k, tail) in shapes)
@@ -140,6 +142,7 @@ public class IntGemmAccelerateBenchTests
         finally
         {
             MatMulOp.IntGemmAccelerateShare = saved;
+            DynamicInt8MatMulOp.SmallRowsShare = savedSmall;
         }
     }
 

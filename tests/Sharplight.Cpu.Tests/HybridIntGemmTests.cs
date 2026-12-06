@@ -86,14 +86,15 @@ public class HybridIntGemmTests
     /// <summary>
     /// A static int8 QDQ product (requantized output, bias, residual; <see cref="DynamicInt8MatMulOp"/>) gives the same bits with the
     /// Accelerate share as without it and as the graph without integer dots (the f32 GEMM of the codes), activation codes -128 and 127
-    /// and a partial last panel included; below the minimum rows it takes no share.
+    /// and a partial last panel included; below the minimum rows it takes no share. Below <see cref="DynamicInt8MatMulOp.SmallRowsBelow"/>
+    /// rows it takes at most <paramref name="smallRowsShare"/> percent (a prefix of the full share's copy).
     /// </summary>
     [Theory]
-    [InlineData(70, 40)]
-    [InlineData(130, 25)]
-    [InlineData(97, 90)]
-    [InlineData(40, 40)]
-    public void Static_int8_share_columns_equal_the_integer_tiles(int tokens, int share)
+    [InlineData(70, 40, 30)]    // the default: 30 % below 1,024 rows
+    [InlineData(130, 25, 30)]
+    [InlineData(97, 90, 100)]   // the full 90 %
+    [InlineData(40, 40, 30)]    // too few rows
+    public void Static_int8_share_columns_equal_the_integer_tiles(int tokens, int share, int smallRowsShare)
     {
         Assert.SkipUnless(AppleBlas.Enabled && IntGemm.Enabled && IntGemm.ExactProducts, "Accelerate GEMM path or exact integer GEMM off on this host");
         const int k = 576;   // two K chunks
@@ -122,7 +123,9 @@ public class HybridIntGemmTests
         (float[] Values, long Share) RunGraph(bool intDot, int s)
         {
             int saved = MatMulOp.IntGemmAccelerateShare;
+            int savedSmall = DynamicInt8MatMulOp.SmallRowsShare;
             MatMulOp.IntGemmAccelerateShare = s;
+            DynamicInt8MatMulOp.SmallRowsShare = smallRowsShare;
             try
             {
                 using var m = Kit.Compile(graph, maxTokens: 160, intDot: intDot);
@@ -135,6 +138,7 @@ public class HybridIntGemmTests
             finally
             {
                 MatMulOp.IntGemmAccelerateShare = saved;
+                DynamicInt8MatMulOp.SmallRowsShare = savedSmall;
             }
         }
 
@@ -142,7 +146,8 @@ public class HybridIntGemmTests
         var (plain, plainShare) = RunGraph(intDot: true, 0);
         var (hybrid, hybridShare) = RunGraph(intDot: true, share);
         Assert.Equal(0, plainShare);
-        Assert.Equal(tokens >= MatMulOp.IntGemmAccelerateMinRows ? N * share / 100 / IntGemm.NR * IntGemm.NR : 0, hybridShare);
+        int expectedShare = tokens >= MatMulOp.IntGemmAccelerateMinRows ? N * Math.Min(share, smallRowsShare) / 100 / IntGemm.NR * IntGemm.NR : 0;
+        Assert.Equal(expectedShare, hybridShare);   // below SmallRowsBelow rows: at most SmallRowsShare percent, a prefix of the copy
         Assert.True(reference.AsSpan().SequenceEqual(plain), "integer tiles differ from the f32 GEMM of the codes");
         Assert.True(plain.AsSpan().SequenceEqual(hybrid), "the Accelerate share differs from the integer tiles");
     }

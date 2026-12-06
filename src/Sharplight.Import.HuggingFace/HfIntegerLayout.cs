@@ -50,6 +50,12 @@ internal sealed class HfIntegerLayout
     public bool SymmetricZero { get; init; }
 
     /// <summary>
+    /// Whether every zero point <see cref="DecodeRow"/> produces is an integer code (GPTQ, AWQ, compressed-tensors, Marlin: stored as
+    /// integers; not HQQ's float zero points). The weight then carries <c>WeightInfo.IntegerZero</c> (#1387).
+    /// </summary>
+    public bool IntegerZero { get; init; }
+
+    /// <summary>
     /// Whether the third value <see cref="DecodeRow"/> produces per group is an additive bias instead of a zero point, value =
     /// scale * code + bias (AWQ <c>gemv_fast</c>, which stores -scale * zero in f16). Such weights keep their codes as
     /// <see cref="Sharplight.Tensors.DataType.Q4_1"/> / <see cref="Sharplight.Tensors.DataType.Q5_1"/> blocks (<see cref="HfAffineWeights"/>).

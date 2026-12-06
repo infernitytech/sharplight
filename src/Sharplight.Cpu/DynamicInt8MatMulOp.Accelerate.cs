@@ -5,11 +5,12 @@ namespace Sharplight.Cpu;
 /// <summary>
 /// Integer products beside Accelerate (#1812, the <see cref="DynamicInt8MatMulOp"/> form of #1795's <c>MatMulOp.Hybrid.cs</c>): on Macs with SME,
 /// from <see cref="MatMulOp.IntGemmAccelerateMinRows"/> rows the first <see cref="MatMulOp.IntGemmAccelerateShare"/> percent of the columns
+/// (<see cref="SmallRowsShare"/> below <see cref="SmallRowsBelow"/> rows)
 /// are one <c>cblas_sgemm</c> call on the SME unit while the other cores run the <c>sdot</c> tiles on the rest. Its operands are the same
 /// integers as the tiles': the activation codes the packing writes as floats too (<see cref="IntGemm.PackDynamic"/>), and a float copy of
 /// the first weight rows' int8 codes (under the process-wide <see cref="MatMulOp.IntGemmAccelerateMemoryBytes"/>). Products of the codes are
-/// exact in f32 and so are their sums below 2^24 (the tiles also add their per-32 group sums in f32), so the share's columns are bit-equal to
-/// the integer tiles'. <see cref="Finish"/> and the epilogue then run over those columns.
+/// exact in f32 and so are their sums below 2^24 (the tiles sum each <see cref="IntGemm.KC"/> chunk in int32, #1802, and add the chunks
+/// in f32), so the share's columns are bit-equal to the integer tiles'. <see cref="Finish"/> and the epilogue then run over those columns.
 /// </summary>
 internal sealed unsafe partial class DynamicInt8MatMulOp
 {
@@ -38,21 +39,35 @@ internal sealed unsafe partial class DynamicInt8MatMulOp
     /// <summary>Tests: the columns the last run computed on Accelerate (0: integer tiles only).</summary>
     internal long ShareColumns => _shareCols;
 
+    /// <summary>
+    /// Rows below which the share is at most <see cref="SmallRowsShare"/> percent: with the whole-chunk integer tiles (#1802) a 30 % share
+    /// beat 40 % from 128 to 788 rows and 40 % won from 1,576 (benchmarks/1812.md §1812.1). The smaller share uses a prefix of the same copy.
+    /// </summary>
+    internal static int SmallRowsBelow = 1024;
+
+    /// <summary>The share's percent below <see cref="SmallRowsBelow"/> rows (tests / benchmarks: 100 = <see cref="MatMulOp.IntGemmAccelerateShare"/> everywhere).</summary>
+    internal static int SmallRowsShare = 30;
+
+    /// <summary>Percent of the columns on Accelerate for a run of <paramref name="m"/> rows (before the row minimum and the budget).</summary>
+    internal static int ShareFor(long m) => m < SmallRowsBelow ? Math.Min(MatMulOp.IntGemmAccelerateShare, SmallRowsShare) : MatMulOp.IntGemmAccelerateShare;
+
     /// <summary>Picks <see cref="_shareCols"/> for this run and prepares the weight copy and the activation operand it needs.</summary>
     private void PlanShare()
     {
         _shareCols = 0;
         _panel0 = 0;
         int share = MatMulOp.IntGemmAccelerateShare;
-        long cols = _n * share / 100 / IntGemm.NR * IntGemm.NR;
+        long copyCols = _n * share / 100 / IntGemm.NR * IntGemm.NR;
+        long cols = _n * ShareFor(_m) / 100 / IntGemm.NR * IntGemm.NR;
         if (share <= 0 || !_accelerate || _m < MatMulOp.IntGemmAccelerateMinRows || _m > int.MaxValue || cols <= 0)
         {
             return;
         }
 
-        if (_wShareRows != cols)
+        // The copy holds the full share's rows, so runs below and above SmallRowsBelow share it.
+        if (_wShareRows != copyCols)
         {
-            long bytes = cols * _k * sizeof(float);
+            long bytes = copyCols * _k * sizeof(float);
             if (!MatMulOp.TryReserveHybridCopy(bytes))
             {
                 return;
@@ -60,8 +75,8 @@ internal sealed unsafe partial class DynamicInt8MatMulOp
 
             FreeShareCopy();
             _wShare = (float*)Mem.Alloc(bytes, false);
-            _wShareRows = cols;
-            _decodeChunks = (int)Math.Min(cols, CpuParallel.Threads * 4L);
+            _wShareRows = copyCols;
+            _decodeChunks = (int)Math.Min(copyCols, CpuParallel.Threads * 4L);
             CpuParallel.For(_decodeChunks, _decodeShareBody);
         }
 
