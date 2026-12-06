@@ -659,6 +659,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NativeMmqDualQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL_Q8");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_ZINT=0</c>: Q4Z_G32 / Q4Z_G128 weights with integer zero points (<c>WeightInfo.IntegerZero</c>) keep the
+    /// int8 MMA GEMM's minimum-term form instead of signed codes q - z (<c>MQN_ZINT</c>, #1387).
+    /// </summary>
+    public static bool NativeMmqZint { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_ZINT");
+
     /// <summary>Activation rows from which the vendor GEMM library serves a matmul, or null for the default.</summary>
     public static long? LibraryGemmMinRows { get; } = ReadLong("SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS");
 

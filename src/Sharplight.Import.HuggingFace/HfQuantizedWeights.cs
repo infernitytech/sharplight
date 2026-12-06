@@ -63,7 +63,7 @@ internal static class HfQuantizedWeights
         var converted = new WeightInfo
         {
             Name = w.Name, Type = w.Type, Shape = w.Shape, Source = w.Source, InputOrder = w.InputOrder, ScaleRowBlock = w.ScaleRowBlock, Activations = scheme,
-            Codebook = w.Codebook, SymmetricZero = w.SymmetricZero,
+            Codebook = w.Codebook, SymmetricZero = w.SymmetricZero, IntegerZero = w.IntegerZero,
         };
         return new SafetensorsTensor
         {
