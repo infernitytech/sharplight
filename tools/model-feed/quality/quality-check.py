@@ -45,23 +45,11 @@ def run(command, log=None, cwd=None, env=None):
     return result.stdout
 
 
-def dotnet_tool(project, assembly, extra=()):
+def dotnet_tool(project, assembly):
     # Always build (incremental, seconds when current): a stale bin/Release from an older checkout has other options (#1374).
     path = os.path.join(ROOT, project, "bin", "Release", "net11.0", assembly)
-    run(["dotnet", "build", os.path.join(ROOT, project), "-c", "Release", *extra])
+    run(["dotnet", "build", os.path.join(ROOT, project), "-c", "Release"])
     return ["dotnet", path]
-
-
-def ppl_bench():
-    """PplBench scores through the prompt path of the multi-sequence decoder, which is Sharplight Server's since the open-core split (#1947):
-    the tool lives in the Sharplight Server repository (bench/PplBench; SHARPLIGHT_SERVER_ROOT, default the sibling ../sharplight-server) and is
-    built there against this checkout (-p:SharplightSource=local)."""
-    server = os.path.abspath(os.environ.get("SHARPLIGHT_SERVER_ROOT") or os.path.join(ROOT, "..", "sharplight-server"))
-    if not os.path.isdir(os.path.join(server, "bench", "PplBench")):
-        sys.exit(f"PplBench is a Sharplight Server tool (bench/PplBench): set SHARPLIGHT_SERVER_ROOT to its checkout (tried {server}).")
-    project = os.path.join(server, "bench", "PplBench")
-    run(["dotnet", "build", project, "-c", "Release", "-p:SharplightSource=local", f"-p:SharplightSourceRoot={ROOT}"])
-    return ["dotnet", os.path.join(project, "bin", "Release", "net11.0", "PplBench.dll")]
 
 
 def catalog_source(models_path, model_id):
@@ -152,7 +140,7 @@ def main():
         wanted = args.variants.split(",")
         quantized = [v for v in quantized if v["id"] in wanted]
     score_from = args.seq // 2
-    ppl = ppl_bench()
+    ppl = dotnet_tool("bench/PplBench", "PplBench.dll")
     figures = {"model": args.model, "source": f"{source['repository']}@{source['revision']}", "text": args.text, "prefix": args.prefix, "seq": args.seq,
                "sequences": args.sequences, "sharplight": {}, "llama": {}, "llamaInSharplight": {}, "transformers": None}
 

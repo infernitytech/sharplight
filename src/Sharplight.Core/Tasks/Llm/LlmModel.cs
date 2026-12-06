@@ -191,7 +191,8 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="graph">The graph to compile: <see cref="WellKnown.DecodeGraph"/> (text) or <see cref="WellKnown.DecodeMultimodalGraph"/> (text and images).</param>
     /// <param name="memoryLimit">Caps the bytes of the primary device used by this session (null: the devices as configured).</param>
-    internal InferenceSession CreateSession(string graph = WellKnown.DecodeGraph, long? memoryLimit = null)
+    /// <param name="maxLogitsRows">Rows of one pass whose logits <see cref="InferenceSession.ProcessRows"/> may return (1: the last row only).</param>
+    internal InferenceSession CreateSession(string graph = WellKnown.DecodeGraph, long? memoryLimit = null, int maxLogitsRows = 1)
     {
         var definition = Definition.Graph(graph);
         var layout = SessionLayout(definition, _options.ContextLength, BatchTokens);
@@ -201,14 +202,14 @@ public sealed class LlmModel : IDisposable
             layout = null;
         }
 
-        return CreateSession(layout, graph, memoryLimit);
+        return CreateSession(layout, graph, memoryLimit, maxLogitsRows: maxLogitsRows);
     }
 
     /// <summary>
     /// A session without a context limit when every cache of <paramref name="graph"/> is read by sliding-window attention only (Moshi: the moshi package's
     /// <c>RingKVCache</c>): the one-slot paged form with window-sized rings (<see cref="SessionKvLayout.WindowOnly"/>), whose cache positions move back by
     /// whole rings when they reach the end of the block table (<see cref="InferenceSession.WrapsCachePositions"/>) while the rotary positions go on. Null
-    /// when the graph has full caches or state of another kind, or window-sized caches are disabled or unsupported: use <see cref="CreateSession(string, long?)"/>.
+    /// when the graph has full caches or state of another kind, or window-sized caches are disabled or unsupported: use <see cref="CreateSession(string, long?, int)"/>.
     /// </summary>
     /// <param name="graph">The graph to compile.</param>
     /// <param name="rows">The most rows one pass takes (the ring holds the window plus a pass).</param>
@@ -240,7 +241,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// <see cref="CreateSession(string, long?)"/> with the given cache layout: <paramref name="layout"/> null compiles the plain graph, otherwise
+    /// <see cref="CreateSession(string, long?, int)"/> with the given cache layout: <paramref name="layout"/> null compiles the plain graph, otherwise
     /// its one-slot paged form (<see cref="SessionKvLayout"/>).
     /// </summary>
     /// <param name="layout">The cache layout, or null for the plain graph.</param>
@@ -248,15 +249,16 @@ public sealed class LlmModel : IDisposable
     /// <param name="memoryLimit">Caps the bytes of the primary device used by this session.</param>
     /// <param name="maxTokens">The most rows of one pass (default <see cref="BatchTokens"/>).</param>
     /// <param name="wrapCachePositions">Whether the session moves its cache positions back by whole rings (a <see cref="SessionKvLayout.WindowOnly"/> layout).</param>
+    /// <param name="maxLogitsRows">Rows of one pass whose logits <see cref="InferenceSession.ProcessRows"/> may return (1: the last row only).</param>
     internal InferenceSession CreateSession(SessionKvLayout? layout, string graph = WellKnown.DecodeGraph, long? memoryLimit = null, int? maxTokens = null,
-        bool wrapCachePositions = false)
+        bool wrapCachePositions = false, int maxLogitsRows = 1)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxLogitsRows, 1);
         var sw = Stopwatch.StartNew();
         var definition = Definition.Graph(graph);
-        // A session reads the logits of a pass's last row only (InferenceSession binds R = 1), so the logits buffer holds one row, not a
-        // batch's (485 MiB for a 248K vocabulary at 512 rows).
-
-        var placement = PlacementFor(memoryLimit, layout is null ? _options.ContextLength : (int)layout.CacheRows, rowBound: 1, maxTokens: maxTokens,
+        // A session reads the logits of a pass's last row only (InferenceSession binds R = 1) unless it is created for more (ProcessRows, #1972),
+        // so the logits buffer holds one row, not a batch's (485 MiB for a 248K vocabulary at 512 rows).
+        var placement = PlacementFor(memoryLimit, layout is null ? _options.ContextLength : (int)layout.CacheRows, rowBound: maxLogitsRows, maxTokens: maxTokens,
             runBound: layout is null ? 0 : 1);
 
         var compiled = CompiledModel.Compile(WithSamplingHead(layout is null ? definition : layout.Transform(definition).Graph), placement);
@@ -274,7 +276,7 @@ public sealed class LlmModel : IDisposable
 
         ReportReady(graph);
         return new InferenceSession(compiled, encoder, Definition.Property(WellKnown.DecoderStartToken, 0), TextPositionAxes, layout,
-            wrapCachePositions && layout is not null ? (int)layout.CacheRows : _options.ContextLength, ReasoningEfforts, wrapCachePositions);
+            wrapCachePositions && layout is not null ? (int)layout.CacheRows : _options.ContextLength, ReasoningEfforts, wrapCachePositions, maxLogitsRows);
     }
 
     /// <summary>
@@ -398,9 +400,18 @@ public sealed class LlmModel : IDisposable
     /// Compile the <see cref="WellKnown.DecodeMultimodalGraph"/> (<see cref="SupportsMediaInput"/>): inputs may carry image or audio embedding
     /// rows (<see cref="Serving.SequenceInput.Embeddings"/>) and explicit M-RoPE positions. Ignored when the model has no such graph.
     /// </param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="slots"/> is more than 1 for a model that is not a diffusion model.</exception>
-    public Serving.IBatchDecoder CreateBatchDecoder(int slots = 1, int? contextLength = null, long? memoryLimit = null, bool mediaInput = false)
+    /// <param name="maxLogitsRows">
+    /// Rows of one step whose logits the decoder may return (<see cref="Serving.IBatchDecoder.MaxLogitsRows"/>; an input's
+    /// <see cref="Serving.SequenceInput.LogitsRows"/>): 1, the last row, for generation; more for perplexity and logits parity through the prompt
+    /// path, where every row of a prompt chunk is scored (#1972). Each row costs <c>vocabulary · 4</c> bytes of device activations. Text inputs only;
+    /// a masked-diffusion model ignores it.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="slots"/> is more than 1 for a model that is not a diffusion model, or <paramref name="maxLogitsRows"/> is less than 1.
+    /// </exception>
+    public Serving.IBatchDecoder CreateBatchDecoder(int slots = 1, int? contextLength = null, long? memoryLimit = null, bool mediaInput = false, int maxLogitsRows = 1)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxLogitsRows, 1);
         if (IsDiffusion)
         {
             return CreateDiffusionDecoder(slots, DiffusionContext(contextLength));
@@ -413,7 +424,7 @@ public sealed class LlmModel : IDisposable
         }
 
         string graphName = mediaInput && SupportsMediaInput ? WellKnown.DecodeMultimodalGraph : WellKnown.DecodeGraph;
-        return new Serving.SessionBatchDecoder(CreateSession(graphName, memoryLimit: memoryLimit));
+        return new Serving.SessionBatchDecoder(CreateSession(graphName, memoryLimit: memoryLimit, maxLogitsRows: maxLogitsRows));
     }
 
     /// <summary>
@@ -1239,7 +1250,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// Device memory of a single-sequence session (<see cref="CreateSession(string, long?)"/>) over the decode graph <paramref name="decode"/>,
+    /// Device memory of a single-sequence session (<see cref="CreateSession(string, long?, int)"/>) over the decode graph <paramref name="decode"/>,
     /// computed from the graph alone: what <see cref="M:Sharplight.Llm.LlmModel.EstimateFootprint(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Boolean,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> gives for one slot without speculation. With
     /// <paramref name="windowKv"/> the caches only sliding-window attention reads are the session's window-sized rings where it uses them
     /// (<see cref="DeviceFeatures.WindowKv"/>), so a sliding-window model (Gemma 4, gpt-oss) needs much less state than its plain graph,
@@ -1261,7 +1272,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// The footprint of a session compiled as <see cref="CreateSession(SessionKvLayout?, string, long?, int?, bool)"/> compiles it: passes of up to
+    /// The footprint of a session compiled as <see cref="CreateSession(SessionKvLayout?, string, long?, int?, bool, int)"/> compiles it: passes of up to
     /// <paramref name="batchTokens"/> rows, one logits row (InferenceSession binds R = 1; at a batch's rows the logits of a 262K vocabulary
     /// alone are 512 MiB), the encoder rows of an encoder-decoder model up to a context, and the
     /// one-slot paged caches of <paramref name="layout"/> when it is set.
