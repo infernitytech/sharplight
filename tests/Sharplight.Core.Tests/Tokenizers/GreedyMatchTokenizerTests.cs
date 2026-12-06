@@ -53,6 +53,31 @@ public class GreedyMatchTokenizerTests
         Assert.False(t.IsSpecial(4));
     }
 
+    // Caduceus' CaduceusTokenizer: list(text.upper()), every character not in the vocabulary one [UNK], [SEP] at the end (expected ids from
+    // transformers with the checkpoint's tokenization_caduceus.py, #1830).
+    [Fact]
+    public void UppercasesAndMakesOneUnknownPerCharacter()
+    {
+        var t = new GreedyMatchTokenizer(new TokenizerData
+        {
+            Model = "greedy",
+            Tokens = ["[CLS]", "[SEP]", "[BOS]", "[MASK]", "[PAD]", "[RESERVED]", "[UNK]", "A", "C", "G", "T", "N"],
+            TokenTypes = [3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1],
+            BosId = 2,
+            EosId = 1,
+            UnkId = 6,
+            AddBos = false,
+            AddEos = true,
+            Uppercase = true,
+            UnknownPerCharacter = true,
+        });
+        Assert.Equal([7, 8, 6, 9, 10, 1], t.Encode("AC GT"));
+        Assert.Equal([7, 8, 9, 10, 6, 6, 11, 1], t.Encode("acgtRYn"));
+        Assert.Equal([7, 8, 3, 9, 1], t.Encode("AC[MASK]G"));
+        Assert.Equal([7, 8, 6, 6, 7, 6, 6, 6, 9, 1], t.Encode("AC[mask]G"));
+        Assert.Equal([6, 6, 6, 1], t.Encode("XYZ"));
+    }
+
     [Fact]
     public void FactoryCreatesIt()
     {

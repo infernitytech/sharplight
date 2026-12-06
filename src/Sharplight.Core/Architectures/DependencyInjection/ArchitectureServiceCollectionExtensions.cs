@@ -78,6 +78,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<TimesFmAdapter>()
                 .AddModelAdapter<MoiraiAdapter>()
                 .AddModelAdapter<ChronosAdapter>()
+                .AddModelAdapter<CaduceusAdapter>()
                 .AddTaskClientFactory<KokoroSynthesizerFactory>()
                 .AddCompositeModelAdapter<OrpheusAdapter>()
                 .AddTaskClientFactory<OrpheusSynthesizerFactory>()

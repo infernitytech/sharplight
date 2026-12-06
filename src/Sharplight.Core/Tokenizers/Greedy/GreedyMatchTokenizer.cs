@@ -9,9 +9,10 @@ namespace Sharplight.Tokenizers.Greedy;
 /// that declare every vocabulary entry a no-split token encode (<c>EsmTokenizer</c>: ESM-2 amino acids, Nucleotide Transformer k-mers). With
 /// <c>parseSpecial</c> false, control tokens (<c>&lt;cls&gt;</c>, <c>&lt;mask&gt;</c>, ...) are not matched in the text. <c>addSpecial</c> puts
 /// the BOS (classifier) token in front and the EOS token at the end when <see cref="TokenizerData.AddBos"/> / <see cref="TokenizerData.AddEos"/>
-/// say so.
+/// say so. Character tokenizers (Caduceus) set <see cref="TokenizerData.Uppercase"/> (the text is upper-cased before it is matched against the
+/// normal entries; control tokens still match only as written) and <see cref="TokenizerData.UnknownPerCharacter"/> (every unmatched character, whitespace included, is one unknown token).
 /// </summary>
-internal sealed class GreedyMatchTokenizer : ITokenizer
+internal sealed partial class GreedyMatchTokenizer : ITokenizer
 {
     private readonly string[] _tokens;
     private readonly byte[][] _bytes;
@@ -22,6 +23,8 @@ internal sealed class GreedyMatchTokenizer : ITokenizer
     private readonly Dictionary<string, int> _byString = new(StringComparer.Ordinal);
     private readonly int[] _endOfGeneration;
     private readonly int _unknownId;
+    private readonly bool _uppercase;
+    private readonly bool _unknownPerCharacter;
 
     /// <summary>Builds the trie of the vocabulary.</summary>
     /// <param name="data">The tokenizer description (model <c>greedy</c>).</param>
@@ -47,6 +50,8 @@ internal sealed class GreedyMatchTokenizer : ITokenizer
         AddBos = (data.AddBos ?? false) && BosId is not null;
         AddEos = (data.AddEos ?? false) && EosId is not null;
         _unknownId = TokenizerSetup.ValidId(data.UnkId, _tokens.Length) ?? 0;
+        _uppercase = data.Uppercase ?? false;
+        _unknownPerCharacter = data.UnknownPerCharacter ?? false;
         _endOfGeneration = TokenizerSetup.ResolveEndOfGeneration(data, EosId, _types, [], _ => null);
     }
 
@@ -104,18 +109,20 @@ internal sealed class GreedyMatchTokenizer : ITokenizer
             ids.Add(BosId!.Value);
         }
 
+        // Simple (per-character) case mapping keeps the length, so positions are the same in both strings.
+        string folded = _uppercase ? text.ToUpperInvariant() : text;
         bool inUnknown = false;
         int position = 0;
         while (position < text.Length)
         {
-            if (char.IsWhiteSpace(text[position]))
+            if (char.IsWhiteSpace(text[position]) && !_unknownPerCharacter)
             {
                 inUnknown = false;
                 position++;
                 continue;
             }
 
-            var (best, end) = LongestMatch(text, position, parseSpecial);
+            var (best, end) = LongestMatch(text, folded, position, parseSpecial);
             if (best >= 0)
             {
                 ids.Add(best);
@@ -125,7 +132,7 @@ internal sealed class GreedyMatchTokenizer : ITokenizer
             }
 
             // An unmatched run up to the next whitespace or match is one word for the vocabulary lookup, hence one unknown token.
-            if (!inUnknown)
+            if (!inUnknown || _unknownPerCharacter)
             {
                 ids.Add(_unknownId);
                 inUnknown = true;
@@ -142,7 +149,21 @@ internal sealed class GreedyMatchTokenizer : ITokenizer
         return [.. ids];
     }
 
-    private (int Id, int End) LongestMatch(string text, int start, bool parseSpecial)
+    // The longest entry at start: control tokens as written in text, normal entries in folded (text upper-cased with Uppercase).
+    private (int Id, int End) LongestMatch(string text, string folded, int start, bool parseSpecial)
+    {
+        var (best, bestEnd) = Walk(text, start, parseSpecial ? Match.Any : Match.Normal);
+        if (!ReferenceEquals(text, folded))
+        {
+            var (normal, normalEnd) = Walk(folded, start, Match.Normal);
+            var (special, specialEnd) = parseSpecial ? Walk(text, start, Match.Special) : (-1, start);
+            (best, bestEnd) = special >= 0 && specialEnd >= normalEnd ? (special, specialEnd) : (normal, normalEnd);
+        }
+
+        return (best, bestEnd);
+    }
+
+    private (int Id, int End) Walk(string text, int start, Match match)
     {
         int node = 0;
         int best = -1;
@@ -150,7 +171,7 @@ internal sealed class GreedyMatchTokenizer : ITokenizer
         for (int i = start; i < text.Length && _children.TryGetValue((node, text[i]), out int child); i++)
         {
             node = child;
-            if (_terminal[node] >= 0 && (parseSpecial || !_terminalSpecial[node]))
+            if (_terminal[node] >= 0 && (match == Match.Any || _terminalSpecial[node] == (match == Match.Special)))
             {
                 best = _terminal[node];
                 bestEnd = i + 1;
