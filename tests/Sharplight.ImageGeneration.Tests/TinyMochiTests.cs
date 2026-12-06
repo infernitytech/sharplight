@@ -10,7 +10,7 @@ namespace Sharplight.ImageGeneration.Tests;
 /// The tiny random Mochi 1 pipeline (tools/make-tiny-mochi.py): the masked T5 conditioning, the asymmetric transformer (joint attention
 /// with masked text keys, per-head RoPE, attention pooling; a prompt with 7 tokens and an empty one), the causal VAE decoder streamed
 /// latent frame by latent frame against diffusers' one-shot decode, and a whole text-to-video run (Euler on the linear-quadratic levels
-/// with inverted σ) against diffusers, on the CPU and on Vulkan.
+/// with inverted σ) against diffusers, on the CPU, Vulkan and CUDA (SHARPLIGHT_TEST_CUDA=1).
 /// </summary>
 public sealed class TinyMochiTests
 {
@@ -26,7 +26,7 @@ public sealed class TinyMochiTests
 
     private static bool Present => File.Exists(Path.Combine(Root, "reference", "index.json"));
 
-    public static TheoryData<string> Devices() => ["cpu", "vulkan"];
+    public static TheoryData<string> Devices() => ["cpu", "vulkan", "cuda"];
 
     private static Dictionary<string, long> Dimensions(JsonElement index) => new()
     {
@@ -41,7 +41,7 @@ public sealed class TinyMochiTests
     {
         Assert.SkipUnless(Present, "tiny-random-mochi missing");
         var slot = Env.Device(device);
-        Assert.SkipWhen(slot is null, "no Vulkan device");
+        Assert.SkipWhen(slot is null, $"no {device} device (CUDA needs SHARPLIGHT_TEST_CUDA=1)");
         using var model = Env.Load(Path.Combine(Root, "diffusers"), slot!);
         var index = Index();
         var dims = Dimensions(index);
@@ -61,6 +61,7 @@ public sealed class TinyMochiTests
             // The padding rows are zeroed by the pipeline (and masked by the transformer): compare the prompt's rows.
             int rowValues = hidden.Length / length;
             var (maxAbs, rms) = Env.Compare(hidden[..(expected.Length * rowValues)], Tensor($"text_hidden_{i}")[..(expected.Length * rowValues)]);
+            TestContext.Current.SendDiagnosticMessage($"tiny Mochi {device} T5 {i}: relative RMS {rms:E2}");
             Assert.True(rms < 1e-4, $"T5 {i}: max {maxAbs}, relative RMS {rms}");
             i++;
         }
@@ -73,11 +74,13 @@ public sealed class TinyMochiTests
                 (VideoDiffusionGraphs.Context, Tensor("transformer_context")),
                 (VideoDiffusionGraphs.ContextMask, Tensor("transformer_mask" + name)));
             var (transformerMax, transformerRms) = Env.Compare(prediction, Tensor("transformer_out" + name));
+            TestContext.Current.SendDiagnosticMessage($"tiny Mochi {device} transformer{name}: relative RMS {transformerRms:E2}");
             Assert.True(transformerRms < 1e-4, $"transformer{name}: max {transformerMax}, relative RMS {transformerRms}");
         }
 
         var decoded = DecodeVideo(model, dims, Tensor("vae_latent"), (int)dims[VideoDiffusionGraphs.FramesDimension]);
         var (vaeMax, vaeRms) = Env.Compare(decoded, Tensor("vae_decoded"));
+        TestContext.Current.SendDiagnosticMessage($"tiny Mochi {device} VAE decode: relative RMS {vaeRms:E2}");
         Assert.True(vaeRms < 1e-4, $"VAE decode: max {vaeMax}, relative RMS {vaeRms}");
     }
 
@@ -87,7 +90,7 @@ public sealed class TinyMochiTests
     {
         Assert.SkipUnless(Present, "tiny-random-mochi missing");
         var slot = Env.Device(device);
-        Assert.SkipWhen(slot is null, "no Vulkan device");
+        Assert.SkipWhen(slot is null, $"no {device} device (CUDA needs SHARPLIGHT_TEST_CUDA=1)");
         using var model = Env.Load(Path.Combine(Root, "diffusers"), slot!);
         using var generator = Env.Clients.Create<IVideoGenerator>(model);
         var index = Index();
@@ -108,10 +111,17 @@ public sealed class TinyMochiTests
         Assert.Equal(frames, result.Video.Frames.Count);
         var expected = Tensor("video");
         int frameValues = 3 * width * height;
+        var psnrs = new double[frames];
         for (int f = 0; f < frames; f++)
         {
             var reference = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
+            psnrs[f] = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
+        }
+
+        TestContext.Current.SendDiagnosticMessage($"tiny Mochi {device} text-to-video: frame 0 {psnrs[0]:F1} dB, worst {psnrs.Min():F1} dB");
+        for (int f = 0; f < frames; f++)
+        {
+            double psnr = psnrs[f];
             Assert.True(psnr > 40, $"Mochi on {device}: frame {f} PSNR {psnr:F1} dB");
         }
     }

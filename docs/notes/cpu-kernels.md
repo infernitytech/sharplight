@@ -172,6 +172,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   can take it). Each row block's input rows are activated once into an op-owned scratch before packing. Mimi's graphs put the Elu after the streaming
   state window (`MimiGraph.Conv(..., elu: true)`) so the streaming and windowed forms both fuse.
 
+## Channels-last layout planning (#1922)
+
+`CpuCompiledSegment.ReadersTakeChannelsLast` decides a conv's output layout by following its readers through elementwise ops, channel
+slices / concats and Resize to convs, pools and spatial reductions. Every op it follows must really run channels-last in the lowering,
+or each region border costs a full-tensor transpose (`Copy ... cl > d`): a fused lowering of a chain the planner sees as separate
+elementwise ops (as `FakeQuantOp`, which was dense-only until #1922 and cost 17 copies / 43 ms at b32 on ResNet-18 QDQ) has to take a
+whole channels-last input too. `MaxLayoutDepth` (64) is a recursion guard, not a cost limit: a static QDQ CNN has 9 ops between two
+convs, and the old limit of 8 kept those convs NCHW by accident (benchmarks/1922.md).
+
 ## Per-run allocations (#1525)
 
 A warm `CompiledModel.Run` on the CPU allocates ~0 B on the calling thread; `EmbeddingBufferOwnershipTests.Batch_embed_allocates_no_vectors`

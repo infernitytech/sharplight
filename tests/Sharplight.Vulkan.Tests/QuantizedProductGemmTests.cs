@@ -439,6 +439,9 @@ public sealed class QuantizedProductGemmTests
         {
             Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
         }
+
+        // Space-to-depth only for a stem with a max pool in its store (#1904; QdqStemPoolReadsTheConvsInt8Codes).
+        Assert.DoesNotContain(labels, l => l.Contains(" s2d", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -496,6 +499,10 @@ public sealed class QuantizedProductGemmTests
     [InlineData(32, true, 2)]
     [InlineData(32, false, 3)]
     [InlineData(28, true, 1)] // 49 pool pixels: the last 8-pixel group is partial
+    [InlineData(30, true, 2)] // 15 x 15 stem outputs, 8 x 8 pooled: the last pool windows' taps reach past the stem's output
+    [InlineData(64, true, 2)] // 16 x 16 pooled: CUDA's pooled blocks (#1904) split the pooled rows and columns, partial at the end
+    [InlineData(64, false, 1)]
+    [InlineData(31, true, 1)] // an odd image: the stem reads it without space-to-depth, the pool still in its store
     public void QdqStemPoolReadsTheConvsInt8Codes(int size, bool residual, int t)
     {
         Gpu.Require();
@@ -512,6 +519,16 @@ public sealed class QuantizedProductGemmTests
         // #1735: the stem conv stores only the int8 codes, the pool runs inside the QDQ group after it, reading them, and nothing stages.
         Assert.DoesNotContain(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
         Assert.DoesNotContain(labels, l => l.StartsWith("pool ", StringComparison.Ordinal));
+        if (TestSwitches.Provider == "cuda" && Sharplight.Shaders.DiagnosticSwitches.ConvInt8PoolConv)
+        {
+            // #1904: the pool and its QDQ run in the stem's store, which writes only the pooled codes (and the f32 residual where it is an output).
+            // The stem reads the image space-to-depth (stride 1 over 16 channels, 16-byte copies) where its size is even.
+            Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("[3→64", StringComparison.Ordinal)
+                                         && l.Contains(size % 2 == 0 && Sharplight.Shaders.DiagnosticSwitches.ConvInt8SpaceToDepth ? " s2d +pool 3x3 s2" : "int8 +pool 3x3 s2", StringComparison.Ordinal) && l.Contains(residual ? "+int8 codes out" : "int8 out only", StringComparison.Ordinal));
+            Assert.DoesNotContain(labels, l => l.StartsWith("Pool+fused[", StringComparison.Ordinal));
+            return;
+        }
+
         Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("[3→64", StringComparison.Ordinal)
                                      && l.Contains("int8 out only", StringComparison.Ordinal));
         // The post-pool codes are stored only in their int8 form (the dequantized residual, a separate value, in f32 where it is an output).

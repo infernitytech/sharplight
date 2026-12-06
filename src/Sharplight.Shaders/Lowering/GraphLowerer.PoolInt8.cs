@@ -13,6 +13,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private readonly HashSet<Node> _int8Pools = [];
 
+    /// <summary>Int8 convolutions with a max pool in their store (<see cref="PlanConvPools"/>, #1904).</summary>
+    private readonly HashSet<Node> _pooledConvs = [];
+
     /// <summary>
     /// Folds a 2-D max pool into the fused elementwise group that is its only reader when that group stores the int8 channels-last codes
     /// of int8 convolutions (<see cref="TryLowerElementwiseInt8"/>, #1735: ResNet's stem Relu → QDQ → MaxPool → QDQ → int8 conv). The group's
@@ -159,4 +162,132 @@ internal sealed partial class GraphLowerer
         sb.Append($"{v} = max({v}, xp{index}[ih * {x.Strides[2]} + iw * {x.Strides[3]}]); }} }} }}");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Moves a folded max pool over int8 convolution codes (<see cref="_int8Pools"/>) and its group into the store of the convolution
+    /// producing those codes (<see cref="LoweringUnit.PoolTail"/>, #1904, CUDA only): ResNet's stem → max pool → QDQ. The convolution's
+    /// codes then never reach memory (25.7 MB at batch 32 for ResNet-18's stem) and the pool's launch, which read them back, is gone. Needs
+    /// the codes read only by the pool, a pool without dilation whose block region fits a tile (<see cref="ConvPoolOf"/>), and a group
+    /// the store can express. Runs after the concatenation planning (a pool output in a concatenation keeps its launch) and before
+    /// liveness; moving the group to the convolution's place is safe, as it reads only the codes and constants.
+    /// </summary>
+    private void PlanConvPools(List<LoweringUnit> units)
+    {
+        if (!DiagnosticSwitches.ConvInt8PoolConv || _int8Pools.Count == 0 || !_compiler.CompilesCuda(_opt.Target))
+        {
+            return;
+        }
+
+        var consumers = ConsumersByValue();
+        var removed = new HashSet<LoweringUnit>();
+        foreach (var tail in units)
+        {
+            if (tail.PoolHead is not { } pool || !_int8Pools.Contains(pool))
+            {
+                continue;
+            }
+
+            var x = pool.Inputs[0];
+            var head = units.FirstOrDefault(u => u.ConvHead is not null && u.FusedOutputs is [var only] && only == x);
+            if (head is null || head.ConvCodes is not null || head.PoolTail is not null || removed.Contains(head) || _convConcats.ContainsKey(head.ConvHead!.Inputs[0])
+                || _int8ConvInputs.GetValueOrDefault(x) is not [var reader] || reader != pool || consumers[x].Count != 1 || _segmentOutputs.Contains(x)
+                || ConvPoolOf(tail, head.ConvHead, consumers) is null)
+            {
+                continue;
+            }
+
+            head.PoolTail = tail;
+            removed.Add(tail);
+            _pooledConvs.Add(head.ConvHead);
+        }
+
+        units.RemoveAll(removed.Contains);
+    }
+
+    /// <summary>
+    /// The pool of <paramref name="tail"/> (a unit with a <see cref="LoweringUnit.PoolHead"/>) as int8 convolution <paramref name="conv"/>'s
+    /// store (<see cref="ConvInt8Pool"/>), or null where it does not apply. The block: of 128 or 256 conv pixels (4 or 8 x 2 warps), the
+    /// pooled block whose window region fits and that computes the fewest conv rows over the image (ResNet-18's stem → 56 x 56 pool:
+    /// 7 x 8 pooled pixels over 15 x 17 conv pixels in 256 rows, 1.14x the conv's pixels).
+    /// </summary>
+    private ConvInt8Pool? ConvPoolOf(LoweringUnit tail, Node conv, Dictionary<Value, List<Node>>? consumers = null)
+    {
+        var pool = tail.PoolHead!;
+        var group = tail.Fused!;
+        var outputs = tail.FusedOutputs!;
+        var a = pool.Attributes;
+        var y = pool.Output;
+        if (!UseConvInt8(conv) || !_compiler.CompilesCuda(_opt.Target) || a.Get<long[]>("kernel") is not { Length: 2 } kernel
+            || a.Get("dilations", new long[] { 1, 1 }).Any(d => d != 1) || y.Rank != 4 || y.Shape.Dims.Skip(1).Any(d => d.IsSymbolic)
+            || conv.Output.Shape[1] is not { IsSymbolic: false } oc || oc.Fixed % 16 != 0 || y.Shape[1].Fixed != oc.Fixed)
+        {
+            return null;
+        }
+
+        var inGroup = group.ToHashSet();
+        var shape = y.Shape;
+        var external = group.SelectMany(n => n.Inputs).Where(v => v != y && (v.Producer is null || !inGroup.Contains(v.Producer))).Distinct();
+        if (group.Any(n => !s_nativeMmqEpilogueOps.Contains(n.Op.Name)) || !external.All(v => EpilogueLiteral(v) is not null || ConvEpilogueArgKind(v, shape) >= 0))
+        {
+            return null;
+        }
+
+        consumers ??= ConsumersByValue();
+        var codes = outputs.Where(v => _int8ConvInputs.ContainsKey(v) && v.Shape.Equals(shape) && QuantizedProducts.IsInt8(v)).ToList();
+        if (codes is not [var c] || _segmentOutputs.Contains(c) || _concatSlices.ContainsKey(c) || _channelsLastParts.ContainsKey(c)
+            || !consumers[c].Where(r => !inGroup.Contains(r)).All(r => UseConvInt8(r) && r.Inputs[0] == c && r.Inputs.Skip(1).All(i => i != c)))
+        {
+            return null;
+        }
+
+        var rest = outputs.Where(v => v != c).ToList();
+        if (rest.Count > 1 || rest.Any(v => v.Type != DataType.F32 || !v.Shape.Equals(shape) || _concatSlices.ContainsKey(v) || _channelsLastParts.ContainsKey(v)))
+        {
+            return null;
+        }
+
+        var st = a.Get("strides", new long[] { 1, 1 });
+        long pho = shape[2].Fixed, pwo = shape[3].Fixed;
+        (int Rows, int Cols, int WarpsM, long Cost)? best = null;
+        foreach (int warpsM in new[] { 4, 8 })
+        {
+            int bm = warpsM * 32;
+            if ((DiagnosticSwitches.ConvInt8PoolRows is { } rows && rows != bm)
+                || ConvInt8PoolSharedBytes(warpsM) > _opt.MaxSharedMemory)
+            {
+                continue;
+            }
+
+            for (long ph = 1; ph <= pho; ph++)
+            {
+                for (long pw = 1; pw <= pwo; pw++)
+                {
+                    if (((ph - 1) * st[0] + kernel[0]) * ((pw - 1) * st[1] + kernel[1]) > bm)
+                    {
+                        continue;
+                    }
+
+                    long cost = (pho + ph - 1) / ph * ((pwo + pw - 1) / pw) * bm;
+                    if (best is not { } b || cost < b.Cost || (cost == b.Cost && pw > b.Cols))
+                    {
+                        best = ((int)ph, (int)pw, warpsM, cost);
+                    }
+                }
+            }
+        }
+
+        if (best is not { } chosen)
+        {
+            return null;
+        }
+
+        var epilogue = rest is [var f] ? new ConvEpilogue(group, f, c) : new ConvEpilogue(group, c);
+        return new ConvInt8Pool(pool, epilogue, chosen.Rows, chosen.Cols, chosen.WarpsM);
+    }
+
+    /// <summary>The <c>cp.async</c> stages of <c>conv_int8.cu</c> with a folded pool (<see cref="ConvInt8Pool"/>).</summary>
+    private static int ConvInt8PoolStages => DiagnosticSwitches.ConvInt8PoolStages ?? ConvInt8Config.Stages;
+
+    /// <summary>Dynamic shared memory of <c>conv_int8.cu</c> with a folded pool and <paramref name="warpsM"/> x 2 warps (64-value steps).</summary>
+    private static int ConvInt8PoolSharedBytes(int warpsM) => ConvInt8PoolStages * (warpsM * 32 + 64) * (ConvInt8StepK + 16);
 }
