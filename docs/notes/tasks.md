@@ -112,7 +112,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   pi0-FAST (#1906, model-support/1906.md): `Pi0FastHfMapping` (`"type": "pi0_fast"`, model type `lerobot_pi0_fast`; the Gemma via `Gemma1HfMapping` over a
   text config derived from the tensors; the FAST tokenizer from `action_tokenizer/` or a folder named like `action_tokenizer_name` inside / beside the
   policy) + `Pi0FastAdapter` (the canonical decoder with `decoder.embedding_input` + `decoder.embedding_lookahead`: the image + prompt prefix is one
-  bidirectional block of `MultimodalPrompt.Lookahead`; pi0's vision graph; f32 KV cache by default because CUDA's f16 caches change the greedy tokens,
+  bidirectional block of `MultimodalPrompt.Lookahead`; pi0's vision graph; f32 KV cache by default: f16 rounding flips pi0fast-base's late tokens,
   #1926) + `Pi0FastActionPredictor` (the session gets max(BatchTokens, prefix) rows per pass so the prefix fits one pass) + `FastActionTokenizer`.
   LeRobot's `from_pretrained` copies `lm_head` into `embed_tokens` only when the file lists `lm_head` after it (never: alphabetical), so fine-tunes keep
   the two untied. Assets on 9031898e6dc8: `~/models/vla/{tiny-pi0-fast,pi0fast-libero,pi0fast-base}` with `sharplight-reference/`, `~/venvs/pi0`.

@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Runtime.Intrinsics;
 using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
@@ -8,7 +7,7 @@ namespace Sharplight.Cpu;
 /// A fake-quantization chain in one pass (#1794): <c>clip(round(x / s), lo, hi)</c>, optionally times <c>d</c> — the
 /// QuantizeLinear (→ DequantizeLinear) of a static QDQ file as the importer writes it (Div, Round, Clip[, Mul]) where no product absorbs
 /// it. s and d are one-element run-time values. Same values as the separate ops (true division, round half to even, then the clip
-/// and the product, each rounded as they are).
+/// and the product, each rounded as they are; <see cref="FakeQuantKernel"/>).
 /// </summary>
 internal sealed unsafe class FakeQuantOp : CpuOp
 {
@@ -75,39 +74,7 @@ internal sealed unsafe class FakeQuantOp : CpuOp
         float hi = _hi;
         for (long r = r0; r < r1; r++)
         {
-            float* x = _x.F(r);
-            float* y = (float*)_y.P + r * n;
-            long i = 0;
-            if (Vector256.IsHardwareAccelerated)
-            {
-                var vs = Vector256.Create(s);
-                var vd = Vector256.Create(d);
-                var vlo = Vector256.Create(lo);
-                var vhi = Vector256.Create(hi);
-                for (; i + 8 <= n; i += 8)
-                {
-                    var q = Vector256.Min(Vector256.Max(Vector256.Round(Vector256.Load(x + i) / vs), vlo), vhi);
-                    (dequant ? q * vd : q).Store(y + i);
-                }
-            }
-            else if (Vector128.IsHardwareAccelerated)
-            {
-                var vs = Vector128.Create(s);
-                var vd = Vector128.Create(d);
-                var vlo = Vector128.Create(lo);
-                var vhi = Vector128.Create(hi);
-                for (; i + 4 <= n; i += 4)
-                {
-                    var q = Vector128.Min(Vector128.Max(Vector128.Round(Vector128.Load(x + i) / vs), vlo), vhi);
-                    (dequant ? q * vd : q).Store(y + i);
-                }
-            }
-
-            for (; i < n; i++)
-            {
-                float q = Math.Min(Math.Max(MathF.Round(x[i] / s, MidpointRounding.ToEven), lo), hi);
-                y[i] = dequant ? q * d : q;
-            }
+            FakeQuantKernel.Run(_x.F(r), (float*)_y.P + r * n, n, s, d, dequant, lo, hi);
         }
     }
 }

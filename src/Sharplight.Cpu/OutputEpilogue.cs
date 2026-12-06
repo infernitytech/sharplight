@@ -233,61 +233,14 @@ internal sealed unsafe class OutputEpilogue
 
     /// <summary>
     /// d[i] = clip(round(x[i] / s), lo, hi)[ · d] of fake-quantization <paramref name="stage"/>: true division, round half to even, the
-    /// clip and the product each rounded as they are — the values of <see cref="FakeQuantOp"/> and of the separate ops. <paramref name="d"/>
+    /// clip and the product each rounded as they are — the values of <see cref="FakeQuantOp"/> and of the separate ops (<see cref="FakeQuantKernel"/>). <paramref name="d"/>
     /// may alias <paramref name="x"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void FakeQuant(float* x, float* d, long n, EpilogueStage stage)
     {
-        float s = *(float*)stage.Divisor!.P;
         bool dequant = stage.Dequant is not null;
-        float f = dequant ? *(float*)stage.Dequant!.P : 1f;
-        float lo = stage.Lo;
-        float hi = stage.Hi;
-        long i = 0;
-        if (CpuIsa.Use512)
-        {
-            var vs = Vector512.Create(s);
-            var vf = Vector512.Create(f);
-            var vlo = Vector512.Create(lo);
-            var vhi = Vector512.Create(hi);
-            for (; i + 16 <= n; i += 16)
-            {
-                var q = Vector512.Min(Vector512.Max(Vector512.Round(Vector512.Load(x + i) / vs), vlo), vhi);
-                (dequant ? q * vf : q).Store(d + i);
-            }
-        }
-
-        if (CpuIsa.Use256)
-        {
-            var vs = Vector256.Create(s);
-            var vf = Vector256.Create(f);
-            var vlo = Vector256.Create(lo);
-            var vhi = Vector256.Create(hi);
-            for (; i + 8 <= n; i += 8)
-            {
-                var q = Vector256.Min(Vector256.Max(Vector256.Round(Vector256.Load(x + i) / vs), vlo), vhi);
-                (dequant ? q * vf : q).Store(d + i);
-            }
-        }
-        else if (Vector128.IsHardwareAccelerated)
-        {
-            var vs = Vector128.Create(s);
-            var vf = Vector128.Create(f);
-            var vlo = Vector128.Create(lo);
-            var vhi = Vector128.Create(hi);
-            for (; i + 4 <= n; i += 4)
-            {
-                var q = Vector128.Min(Vector128.Max(Vector128.Round(Vector128.Load(x + i) / vs), vlo), vhi);
-                (dequant ? q * vf : q).Store(d + i);
-            }
-        }
-
-        for (; i < n; i++)
-        {
-            float q = Math.Min(Math.Max(MathF.Round(x[i] / s, MidpointRounding.ToEven), lo), hi);
-            d[i] = dequant ? q * f : q;
-        }
+        FakeQuantKernel.Run(x, d, n, *(float*)stage.Divisor!.P, dequant ? *(float*)stage.Dequant!.P : 1f, dequant, stage.Lo, stage.Hi);
     }
 
     /// <summary>Applies the epilogue to whole output rows [<paramref name="row0"/>, <paramref name="row1"/>) of a dense [rows, <see cref="Columns"/>] output.</summary>

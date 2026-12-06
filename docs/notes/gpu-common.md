@@ -168,7 +168,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   reader is one CachedAttention) registers a `QueryHalfPlane`, and `AddQueryHalfVariants` (the attention's main launch, one slice) adds
   `FN_Q16` twins of the native / tail variants and sets `Active(b)` = "this launch's first matching variant is a native one and the mixed
   step's decode launch does not run". `rope_qkv`'s two f16 variants select on the same `Active`, so a step whose attention takes another
-  kernel (decode, `fa` / `fm`, mixed steps) keeps f32 rows. If the attention never takes it, `Active` stays null (no step). `QueryHalfTests`.
+  kernel (decode, `fa` / `fm`, mixed steps) keeps f32 rows. If the attention never takes it, `Active` stays null (no step). `Active` also
+  requires the lowering's `_launchCondition` at the time the variants are added (#1926): a lookahead attention lowers its plain launch under
+  "no lookahead rows" and the lookahead launch (f32 rows) under the opposite, so a step must never pick the f16 rows from the plain
+  launch's variants alone. Any new launch condition around an attention launch keeps this rule. `QueryHalfTests`.
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;
