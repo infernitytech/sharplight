@@ -249,6 +249,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   split-f16, expert, dual or 8x8-fragment forms); the multi-output GEMM keeps its own split and plain kernel. CUDA only (#1761: slower than
   the plain kernel on NVIDIA Vulkan).
 
+- Split-f16 weights (#1823, benchmarks/1823.md): gemm_cm2's three-product form on f32 weights reads the f32 weights and splits them while
+  staging (`W_F32`, `split16_f32`, bit-identical to `SplitScaleTable.Split`); `SplitWeights(..., onLoad: true)` derives only the row scales
+  (`:split-scale`). Before, the host-split hi / lo copy (as large as the f32 weights) was uploaded beside the f32 weights the matvec rows
+  read: every f32 checkpoint took 2x its size. Fast precision (`:scaled-f16`, half the bytes), GEMM_FRAG8, gemm_sg (GEMM_TM 2), conv_cm and
+  split bmms keep host / per-call copies. `SHARPLIGHT_GEMM_SPLIT_ON_LOAD=0` restores the host copy for A/B.
+
 - Split-f16 activations (#69, benchmarks §211): a LayerNorm whose output feeds a split-f16 GEMM writes the split rows itself
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
   off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values

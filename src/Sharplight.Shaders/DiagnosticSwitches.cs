@@ -1404,6 +1404,13 @@ internal static class DiagnosticSwitches
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
 
     /// <summary>
+    /// True (default) when gemm_cm2's three-product split-f16 form on f32 weights reads the f32 weights and splits them while staging
+    /// (<c>W_F32</c>, #1823) instead of a hi / lo copy split on the host: the device then holds an f32 checkpoint's matmul weights once
+    /// instead of twice (the matvec rows read the f32 weights). <c>SHARPLIGHT_GEMM_SPLIT_ON_LOAD=0</c> uploads the host-split copy again.
+    /// </summary>
+    public static bool GemmSplitOnLoad { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_ON_LOAD");
+
+    /// <summary>
     /// True (default) when f32-weight matmuls under reduced precision with f16 activations take the split-f16 GEMM's single scaled
     /// product (fast matrix precision's form: host-scaled f16 weights, row-scaled f16 activations, fused epilogues; #905) on devices
     /// with f16 matrix products; <c>SHARPLIGHT_GEMM_REDUCED_SCALED=0</c> keeps them on gemm_cm2 over f32 weights converted on load

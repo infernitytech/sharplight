@@ -130,6 +130,7 @@ public sealed class BenchTests
     }
 
     [Theory]
+    [InlineData("f32")]
     [InlineData("f16")]
     [InlineData("bf16")]
     [InlineData("q8_0")]
