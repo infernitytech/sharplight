@@ -1,0 +1,7 @@
+host Mac-mini macOS-27.2.1-arm64-arm-64bit
+gpu Chipset Model: Apple M6;Total Number of Cores: 12;Metal Support: Metal 4
+cpu Apple M6, 2 P + 4 E cores, 16 GB
+sharplight e1a828dda
+onnxruntime 1.32.0 ['CoreMLExecutionProvider', 'AzureExecutionProvider', 'CPUExecutionProvider']
+dotnet 11.0.100
+date 2026-12-05 23:23 CET

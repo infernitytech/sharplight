@@ -3,7 +3,8 @@ using System.Buffers.Binary;
 namespace Sharplight.AspNetCore;
 
 /// <summary>
-/// Decodes little-endian mono PCM that arrives in messages of any length (WebSocket audio input): a sample split across two messages is carried over to the next one.
+/// Decodes little-endian mono PCM (or G.711 mu-law / A-law bytes) that arrives in messages of any length (WebSocket audio input): a sample split across two messages is
+/// carried over to the next one.
 /// </summary>
 /// <param name="format">The sample format.</param>
 internal sealed class PcmDecoder(AudioConversationApi.PcmFormat format)
@@ -15,7 +16,12 @@ internal sealed class PcmDecoder(AudioConversationApi.PcmFormat format)
     /// <summary>The samples of <paramref name="data"/> after any carried bytes (possibly none; a trailing partial sample is kept for the next call).</summary>
     public float[] Decode(ReadOnlySpan<byte> data)
     {
-        int width = format == AudioConversationApi.PcmFormat.Pcm16 ? 2 : 4;
+        int width = format switch
+        {
+            AudioConversationApi.PcmFormat.Pcm16 => 2,
+            AudioConversationApi.PcmFormat.Mulaw or AudioConversationApi.PcmFormat.Alaw => 1,
+            _ => 4,
+        };
         var samples = new List<float>((data.Length + _partialCount) / width);
         if (_partialCount > 0)
         {
@@ -41,6 +47,34 @@ internal sealed class PcmDecoder(AudioConversationApi.PcmFormat format)
         return [.. samples];
     }
 
-    private float Sample(ReadOnlySpan<byte> bytes)
-        => format == AudioConversationApi.PcmFormat.Pcm16 ? BinaryPrimitives.ReadInt16LittleEndian(bytes) / 32768f : BinaryPrimitives.ReadSingleLittleEndian(bytes);
+    private float Sample(ReadOnlySpan<byte> bytes) => format switch
+    {
+        AudioConversationApi.PcmFormat.Pcm16 => BinaryPrimitives.ReadInt16LittleEndian(bytes) / 32768f,
+        AudioConversationApi.PcmFormat.Mulaw => Mulaw(bytes[0]) / 32768f,
+        AudioConversationApi.PcmFormat.Alaw => Alaw(bytes[0]) / 32768f,
+        _ => BinaryPrimitives.ReadSingleLittleEndian(bytes),
+    };
+
+    /// <summary>The 16-bit linear value of a G.711 mu-law byte.</summary>
+    internal static int Mulaw(byte value)
+    {
+        int u = ~value & 0xFF;
+        int magnitude = ((((u & 0x0F) << 3) + 0x84) << ((u & 0x70) >> 4)) - 0x84;
+        return (u & 0x80) != 0 ? -magnitude : magnitude;
+    }
+
+    /// <summary>The 16-bit linear value of a G.711 A-law byte.</summary>
+    internal static int Alaw(byte value)
+    {
+        int a = value ^ 0x55;
+        int exponent = (a & 0x70) >> 4;
+        int magnitude = (a & 0x0F) << 4;
+        magnitude = exponent switch
+        {
+            0 => magnitude + 8,
+            1 => magnitude + 0x108,
+            _ => (magnitude + 0x108) << (exponent - 1),
+        };
+        return (a & 0x80) != 0 ? magnitude : -magnitude;
+    }
 }

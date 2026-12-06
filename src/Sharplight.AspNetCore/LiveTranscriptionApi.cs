@@ -76,7 +76,7 @@ internal static class LiveTranscriptionApi
         }
     }
 
-    private static async Task<(ClientSlots<ISpeechRecognizer>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioApiOptions models, string? requested)
+    internal static async Task<(ClientSlots<ISpeechRecognizer>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioApiOptions models, string? requested)
     {
         IReadOnlyList<ISpeechRecognizer> clients;
         IDisposable? lease = null;
