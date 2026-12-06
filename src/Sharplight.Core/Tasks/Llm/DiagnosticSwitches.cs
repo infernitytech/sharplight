@@ -59,6 +59,9 @@ namespace Sharplight.Llm;
 /// memory (~190 MB). Read once per process.</item>
 /// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
 /// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
+/// <item><c>SHARPLIGHT_FOLDING_DEVICE_TRUNK=0</c> (#1870): ESMFold's folding trunk runs on the host (<c>Bio.FoldingTrunkBlock</c>) also when the model is on a
+/// GPU, instead of the trunk graph on the model's devices (<c>Bio.DeviceFoldingTrunk</c>); <c>1</c> takes the graph on any device, also the CPU. A/B
+/// measurements only. Read when a structure predictor is created.</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
