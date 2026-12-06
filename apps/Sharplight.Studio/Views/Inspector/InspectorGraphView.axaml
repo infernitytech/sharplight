@@ -42,7 +42,7 @@
         <Grid RowDefinitions="Auto,Auto,*">
           <ScrollViewer MaxHeight="300">
             <StackPanel Spacing="6">
-              <TextBlock Classes="section" Text="INPUTS" />
+              <TextBlock Classes="section" Text="Inputs" />
               <ItemsControl ItemsSource="{Binding Inputs}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="ivm:GraphValueRow">
@@ -54,7 +54,7 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
-              <TextBlock Classes="section" Text="OUTPUTS" Margin="0,4,0,0" />
+              <TextBlock Classes="section" Text="Outputs" Margin="0,4,0,0" />
               <ItemsControl ItemsSource="{Binding Outputs}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="ivm:GraphValueRow">
@@ -70,7 +70,7 @@
           <DockPanel Grid.Row="1" Margin="0,10,0,6">
             <Button DockPanel.Dock="Right" Classes="ghost small" Content="Clear" Command="{Binding ClearOpCommand}" Padding="6,2"
                     IsVisible="{Binding SelectedOp, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            <TextBlock Classes="section" Text="OPS" VerticalAlignment="Center" ToolTip.Tip="Select an op to highlight its nodes and filter the node list" />
+            <TextBlock Classes="section" Text="Ops" VerticalAlignment="Center" ToolTip.Tip="Select an op to highlight its nodes and filter the node list" />
           </DockPanel>
           <ListBox Grid.Row="2" Classes="plain" ItemsSource="{Binding OpHistogram}" SelectedItem="{Binding SelectedOp}">
             <ListBox.ItemTemplate>
@@ -162,7 +162,7 @@
                       <TextBlock Classes="caption" Text="{Binding Caption}" />
                     </StackPanel>
 
-                    <TextBlock Classes="section" Text="ATTRIBUTES" IsVisible="{Binding HasAttributes}" />
+                    <TextBlock Classes="section" Text="Attributes" IsVisible="{Binding HasAttributes}" />
                     <ItemsControl ItemsSource="{Binding Attributes}" IsVisible="{Binding HasAttributes}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="ivm:FactRow">
@@ -174,7 +174,7 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <TextBlock Classes="section" Text="INPUTS" />
+                    <TextBlock Classes="section" Text="Inputs" />
                     <ItemsControl ItemsSource="{Binding Inputs}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="ivm:NodeInputRow">
@@ -197,7 +197,7 @@
                     </ItemsControl>
                     <TextBlock Classes="caption" Text="{Binding WeightSummary}" />
 
-                    <TextBlock Classes="section" Text="OUTPUTS" />
+                    <TextBlock Classes="section" Text="Outputs" />
                     <ItemsControl ItemsSource="{Binding Outputs}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="ivm:GraphValueRow">
@@ -209,7 +209,7 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <TextBlock Classes="section" Text="USED BY" IsVisible="{Binding HasConsumers}" />
+                    <TextBlock Classes="section" Text="Used by" IsVisible="{Binding HasConsumers}" />
                     <ItemsControl ItemsSource="{Binding Consumers}" IsVisible="{Binding HasConsumers}">
                       <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>

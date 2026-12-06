@@ -84,9 +84,9 @@ internal sealed partial class GraphLowerer
         int split = BatchInvariantFp8(p.W.Type, p.N, p.K) ? BatchInvariantFp8Split(p) : 1;
         bool? streamK = NativeFp8TensorCopies && split == 1 ? false : null;
         string label = $"{MatMulLabel(p)} fp8 native +residual";
-        // #1483: a bf16 residual stream (opt-in) — the residual read and the sum stored as bf16 planes from their rows on.
+        // #1483 / #1944: the bf16 residual stream (default for FP8 stores; f16 / bf16 weights only under Fast / Reduced) — the residual read and the sum stored as bf16 planes from their rows on.
         long readRows = ResidualBf16ReadRows(add, p.Node, res);
-        var res16 = new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, min));
+        var res16 = new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, min, quantizedWeights: true));
         KernelArg[] args = [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)];
         Emit(label, [p.Node, add], NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK, residual: true, kSplit: split, res16: res16), args,
             [quantized, p.W, res], [y]);
@@ -107,7 +107,7 @@ internal sealed partial class GraphLowerer
         bool uniform = UniformFp8ScaleGroups(p.Node.Inputs[1], p.W);
         // Batch-invariant serving (#1508): one K split for every row count where the decode grid does not fill the GPU.
         int split = BatchInvariantFp8(p.W.Type, p.N, p.K) ? BatchInvariantFp8Split(p) : 1;
-        if (split > 1 && GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1)) == 0)
+        if (split > 1 && GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1), fp8: true) == 0)
         {
             EmitNativeFp8SplitDecode(p, quantized, xcap, min, Math.Min(max, BatchInvariantFp8SplitLaunchMaxRows), split);
             var sliced = max > BatchInvariantFp8SplitLaunchMaxRows ? NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, kSplit: split) : [];
@@ -125,13 +125,27 @@ internal sealed partial class GraphLowerer
             return Unless(sliced, notMultiSliced);
         }
 
+        // #1943: decode batches past the streaming GEMM's rows whose column tiles leave SMs idle run the split launch.
+        var (splitMin, splitMax, decodeSplit) = NativeFp8DecodeSplit(p, min, max);
+        if (decodeSplit > 1)
+        {
+            EmitNativeFp8SplitDecode(p, quantized, xcap, splitMin, splitMax, decodeSplit);
+        }
+
+        bool SplitServes(Bindings b) => decodeSplit > 1 && p.RowCount(b) >= splitMin && p.RowCount(b) <= splitMax;
         // On tensor copies the stream-K variants of the 128-row tiles are a launch of their own (with the partial sums and flags).
         bool? streamK = NativeFp8TensorCopies ? false : null;
         // Every batch from 65 rows (above the decode form) runs gemm_fp8_native.cu's tiles or, on tensor copies, the 128-row tiles of
         // gemm_fp8_tma.cu (tile by tile, stream-K, or the q / k / v group's multi-output form); all of them then store the output as bf16
-        // where only a fused norm group (#1247) or, under Reduced, a causal conv1d (#1305) reads it (#1300 for the tensor-copy forms).
-        long y16Min = GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1));
+        // where only a fused norm group (#1247), a causal conv1d (#1305) or an attention layer's q / k / v readers (#1373) read it (#1300 for the
+        // tensor-copy forms); the latter two under every precision but Full (#1914).
+        long y16Min = GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1), fp8: true);
         var variants = NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK, y16Min);
+        if (decodeSplit > 1)
+        {
+            variants = [.. variants.Select(v => v with { When = b => v.When(b) && !SplitServes(b) })];
+        }
+
         var streamKVariants = streamK is null ? [] : NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK: true, y16Min: y16Min);
         void EmitMatMulStreamK(KernelVariant[] sk) => EmitStreamK($"{MatMulLabel(p)} fp8 native", [p.Node], sk,
             [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)], [quantized, p.W], [p.Y], NativeFp8StreamKSlotBytes);
@@ -185,6 +199,41 @@ internal sealed partial class GraphLowerer
 
         return best;
     }
+
+    /// <summary>
+    /// The rows (<c>min</c> to <c>max</c>) and K slices of the split launch (<see cref="EmitNativeFp8SplitDecode"/>) that serve the decode batches
+    /// of a single FP8 product <paramref name="p"/> outside batch-invariant serving (#1943): from <see cref="NativeFp8DecodeSplitMinRows"/> to
+    /// 64 rows (the 64-row token tile of the decode form, one block per SM), when its <see cref="NativeFp8DecodeColumns"/>-row column tiles
+    /// fill less than a wave, the most slices (whole K blocks, at least <see cref="BatchInvariantFp8MinSliceBlocks"/> each) whose blocks still
+    /// fit one wave of <see cref="GemmWaveTiles"/>. Split 1: none. RTX 5090 at 64 rows (µs per launch): Gemma 4 E4B down [10240 → 2560]
+    /// (40 column tiles) and Qwen3-8B down [12288 → 4096] (64), benchmarks/1943.md. <c>SHARPLIGHT_FP8_DECODE_SPLIT=0</c> turns it off.
+    /// </summary>
+    private (long Min, long Max, int Split) NativeFp8DecodeSplit(MatMulPlan p, long min, long max)
+    {
+        long lo = Math.Max(min, NativeFp8DecodeSplitMinRows), hi = Math.Min(max, NativeFp8DecodeFormMaxRows);
+        if (!(DiagnosticSwitches.Fp8DecodeSplit ?? true) || lo > hi || NativeFp8DecodeColumns == NativeFp8Tile || BatchInvariantFp8(p.W.Type, p.N, p.K)
+            || _multiGemmOf.ContainsKey(p.Node)
+            || p.RowsPerLead != 1 || !p.Y.IsDense || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(CultureInfo.InvariantCulture))
+        {
+            return (lo, hi, 1);
+        }
+
+        long blocksK = p.K / 128;
+        long tiles = Grid.Div(p.N, NativeFp8DecodeColumns);
+        int best = 1;
+        for (int split = 2; split <= 8 && blocksK / split >= BatchInvariantFp8MinSliceBlocks && tiles * split <= GemmWaveTiles; split++)
+        {
+            if (blocksK % split == 0)
+            {
+                best = split;
+            }
+        }
+
+        return (lo, hi, best);
+    }
+
+    /// <summary>Fewest rows of a decode batch on the split launch of <see cref="NativeFp8DecodeSplit"/> (<c>SHARPLIGHT_FP8_DECODE_SPLIT_ROWS=n</c>).</summary>
+    private static long NativeFp8DecodeSplitMinRows => DiagnosticSwitches.Fp8DecodeSplitRows ?? NativeFp8ShortTileMaxRows + 1;
 
     /// <summary>
     /// Most K slices of a batch-invariant FP8 product's fixed split (<see cref="BatchInvariantFp8Split"/>, #1640): the split the two-wave target

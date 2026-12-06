@@ -49,7 +49,10 @@ internal static class TowerBlocks
     /// <param name="tapAfter">The layer counts whose outputs are tapped (intermediate features for dense-prediction necks), or <see langword="null"/>.</param>
     /// <param name="layerOffset">The index of the first layer, to build a few layers of the stack at a time.</param>
     /// <param name="rotate">Position rotation applied to the queries and keys [rows, heads, head size] (see <see cref="PatchRope"/>), or <see langword="null"/>.</param>
-    public static Value Layers(GraphBuilder b, Value x, TowerOptions t, int rows, bool causal, List<Value>? taps = null, IReadOnlyCollection<int>? tapAfter = null, int layerOffset = 0, Func<Value, Value>? rotate = null)
+    /// <param name="afterAttention">Maps a layer's rows between the attention residual and the MLP (layer index, rows → rows; e.g. FiLM's language
+    /// modulation in openvla-oft), or <see langword="null"/>.</param>
+    public static Value Layers(GraphBuilder b, Value x, TowerOptions t, int rows, bool causal, List<Value>? taps = null, IReadOnlyCollection<int>? tapAfter = null, int layerOffset = 0,
+        Func<Value, Value>? rotate = null, Func<int, Value, Value>? afterAttention = null)
     {
         Value? mask = causal ? CausalMask(b, rows) : null;
         Value? relativeIndex = null;
@@ -72,6 +75,11 @@ internal static class TowerBlocks
                 : b.Emit1("Attention", mask is null ? [q, k, v] : [q, k, v, mask], Attributes.From(("scale", 1f / MathF.Sqrt(t.HeadSize)), ("causal", false)), $"{p}attn");
             var o = b.Linear(b.Reshape(attn, rows, t.Hidden), p + "attention.o.weight", p + "attention.o.bias");
             x = b.Add(x, Scaled(b, o, p + "layer_scale_1.weight"), $"{p}attn_residual");
+            if (afterAttention is not null)
+            {
+                x = afterAttention(il, x);
+            }
+
             h = b.LayerNormModule(x, p + "post_attention_norm", t.Eps);
             var up = b.Linear(h, p + "mlp.up.weight", p + "mlp.up.bias");
             var hiddenAct = b.HasWeight(p + "mlp.gate.weight")

@@ -264,10 +264,16 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// The K split of <c>lstm.slang</c> (<c>SHARPLIGHT_LSTM_KS</c>: 1, 2 or 4): each step's recurrent product runs on 256 x KS threads, every
-    /// 256 of them over one KS-th of the hidden state (#1858), for every launch; unset = the lowering's choice (2 on CUDA for launches with
-    /// at most one sequence per SM, else 1; #1894).
+    /// 256 of them over one KS-th of the hidden state (#1858), for every launch; unset = the lowering's choice (2 on CUDA, and on NVIDIA
+    /// Vulkan with f16 weights, for launches with at most one sequence per SM, else 1; #1894, #1921).
     /// </summary>
     public static int? LstmKSplit { get; } = ReadInt("SHARPLIGHT_LSTM_KS") is 1 or 2 or 4 ? ReadInt("SHARPLIGHT_LSTM_KS") : null;
+
+    /// <summary>
+    /// True (<c>SHARPLIGHT_TILED_TRANSPOSE=0</c>) when transposing copies (a dense copy of a view whose unit-stride axis is not the innermost
+    /// one) take the generic strided copy instead of the 32 x 32 shared-memory tiles of <c>TryEmitTiledTranspose</c> (#1950).
+    /// </summary>
+    public static bool NoTiledTranspose { get; } = ReadBool("SHARPLIGHT_TILED_TRANSPOSE") is false;
 
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = ReadInt("SHARPLIGHT_COMPILE_IDLE_MS") ?? 5000;
@@ -684,7 +690,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_POOL=0</c>: a max pool whose output only a fused elementwise group storing int8 convolution codes reads
-    /// (ResNet's QDQ after the stem's pool) runs as its own launch writing f32, instead of inside the group's kernel (#1735).
+    /// (ResNet's QDQ after the stem's pool) runs as its own launch writing f32, instead of inside the group's kernel (#1735); also a pool
+    /// whose output is itself int8 codes int8 convolutions read (#1931), which otherwise writes their int8 channels-last form itself.
     /// </summary>
     public static bool ConvInt8Pool { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL");
 
@@ -699,6 +706,13 @@ internal static class DiagnosticSwitches
     /// fused group after it (#1735), stays that group's launch instead of running in the convolution's store (<c>CI8_POOL</c>, #1904).
     /// </summary>
     public static bool ConvInt8PoolConv { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CONV");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_RESIDUAL_CODES=0</c>: the residual operand of a CUDA int8 convolution's store epilogue that dequantizes int8
+    /// codes with an int8 channels-last form (<c>codes · s</c>, ResNet's identity shortcuts) is read as its stored f32 value instead of as
+    /// the code times s, and its producer keeps storing that f32 value (#1924).
+    /// </summary>
+    public static bool ConvInt8ResidualCodes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_RESIDUAL_CODES");
 
     /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_POOL_ROWS=128|256</c>: the conv pixels per block of an int8 convolution with a folded max pool (#1904);
@@ -1305,7 +1319,8 @@ internal static class DiagnosticSwitches
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
     /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); on Metal with tensor operations the
-    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
+    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797), and so does the Slang int8 GEMM's sliced store for the k / v
+    /// members of a QDQ encoder's merged projection (#1940); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 
@@ -1344,6 +1359,7 @@ internal static class DiagnosticSwitches
     /// epilogue of the CUDA prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_GATE</c>, #1480) at the steps it runs, which then writes
     /// the product's rows (or the o projection's E4M3 rows, <see cref="AttentionGateFp8"/>) instead of the attention's f32 rows, and the
     /// <c>fused[Sigmoid,Mul]</c> launch runs only at the other steps; <c>SHARPLIGHT_ATTN_GATE=0</c> keeps the launch at every step.
+    /// Per load: <c>TaskLoadOptions.Performance.FusedAttentionGate</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool AttentionGate { get; } = IsNotZero("SHARPLIGHT_ATTN_GATE");
 
@@ -1759,8 +1775,9 @@ internal static class DiagnosticSwitches
     /// Whether an FP8 or bf16 weight matmul (CUDA's hand-written FP8 / f16 GEMMs, #1558: with a bias epilogue too) whose output only an attention
     /// layer's fused q / k norm + rope + cache write (<c>rope_qkv</c>) and plain fused elementwise groups read (the gated attention's output gate)
     /// stores that output as bf16 at prefill sizes, and those readers load it so (#1373: Qwen3.5 / 3.8's q / k / v projections; #1558: every
-    /// bf16 LLM's; the q / k / v GEMM then writes 2 bytes per output instead of 4, as vLLM's bf16 GEMMs do). Unset: under <c>MatrixPrecision.Reduced</c> only; <c>SHARPLIGHT_QKV_OUT_BF16=1</c> under every precision, <c>=0</c> never.
+    /// bf16 LLM's; the q / k / v GEMM then writes 2 bytes per output instead of 4, as vLLM's bf16 GEMMs do). Unset: under <c>MatrixPrecision.Reduced</c> only (FP8 writers: every precision but Full, <see cref="Fp8OutputBf16"/>); <c>SHARPLIGHT_QKV_OUT_BF16=1</c> under every precision, <c>=0</c> never.
     /// Needs <see cref="GemmOutputBf16"/> too.
+    /// Per load: <c>TaskLoadOptions.Performance.Bf16ProjectionOutputs</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool? QkvOutputBf16 { get; } = ReadBool("SHARPLIGHT_QKV_OUT_BF16");
 
@@ -1781,6 +1798,19 @@ internal static class DiagnosticSwitches
     /// <see cref="GemmOutputBf16"/> too. <c>SHARPLIGHT_CONV_IN_BF16=0</c> keeps the f32 input.
     /// </summary>
     public static bool ConvInputBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_IN_BF16");
+
+    /// <summary>
+    /// Whether CUDA's hand-written FP8 GEMMs (gemm_fp8_native.cu, gemm_fp8_tma.cu) store the outputs that <see cref="QkvOutputBf16"/> (an
+    /// attention layer's q / k / v, read by <c>rope_qkv</c> and plain elementwise groups) and <see cref="ConvInputBf16"/> (a causal conv1d's input x,
+    /// the gated DeltaNet in-projection) describe as bf16 at prefill sizes under every matrix precision except <c>MatrixPrecision.Full</c>, not only
+    /// under <c>MatrixPrecision.Reduced</c> (#1914): their products already read E4M3 activations and weights (3 mantissa bits each), so the bf16
+    /// rounding (8 significant bits) of the output is small against the product's own error, as in vLLM, whose FP8 GEMMs write bf16. q / k / v
+    /// 652.6 → 630.4 µs and the in-projection 766.6 → 755.4 µs per 2,048-row launch on Qwen3.8-27B (docs/benchmarks/1899.md). Default on;
+    /// <c>SHARPLIGHT_FP8_OUT_BF16=0</c> keeps those outputs f32 outside Reduced. <c>SHARPLIGHT_QKV_OUT_BF16</c> / <c>SHARPLIGHT_CONV_IN_BF16=0</c>
+    /// still switch each reader off, and both need <see cref="GemmOutputBf16"/>.
+    /// A load that sets <c>TaskLoadOptions.Performance.Bf16ProjectionOutputs</c> (<see cref="PerformanceOptions"/>, #1966) decides instead of this rule.
+    /// </summary>
+    public static bool Fp8OutputBf16 { get; } = IsNotZero("SHARPLIGHT_FP8_OUT_BF16");
 
     /// <summary>
     /// Whether a row norm read by fp8 GEMMs and f16 tensor-core GEMMs at once writes the E4M3 rows of the former and the f16 copy of the
@@ -1806,6 +1836,12 @@ internal static class DiagnosticSwitches
     /// kernel (#1869; <c>SHARPLIGHT_CONVT1D_GEMM=0</c> keeps the direct kernel).
     /// </summary>
     public static bool ConvTranspose1dGemm { get; } = IsNotZero("SHARPLIGHT_CONVT1D_GEMM");
+
+    /// <summary>
+    /// Whether the multi-sequence token-parallel causal conv1d writes the new states itself (#1927: the last workgroup of each channel
+    /// group, after an arrival count) instead of a second launch, <c>conv1d_state</c> (<c>SHARPLIGHT_CONV1D_STATE_FUSED=0</c>).
+    /// </summary>
+    public static bool Conv1dStateFused { get; } = IsNotZero("SHARPLIGHT_CONV1D_STATE_FUSED");
 
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = ReadInt("SHARPLIGHT_CONV1D_TOKENS") ?? 8;
@@ -2191,6 +2227,15 @@ internal static class DiagnosticSwitches
     public static int? Fp8DecodeMaxRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_FP8_DECODE_MAX_ROWS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_FP8_DECODE_SPLIT=0</c> (#1943): decode batches of a single FP8 product above the streaming GEMM's rows keep the decode form's
+    /// tiles even where its column tiles leave SMs idle, instead of the K-split launch (GraphLowerer.NativeFp8DecodeSplit). Null: on.
+    /// </summary>
+    public static bool? Fp8DecodeSplit { get; } = ReadBool("SHARPLIGHT_FP8_DECODE_SPLIT");
+
+    /// <summary><c>SHARPLIGHT_FP8_DECODE_SPLIT_ROWS=n</c> (#1943): fewest rows of a decode batch on the FP8 K-split launch (default 33).</summary>
+    public static int? Fp8DecodeSplitRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_FP8_DECODE_SPLIT_ROWS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: where the device has <c>block_scaled_fp8</c>, run the 128-row tiles of the FP8 GEMM on the
     /// block-scaled MMA (<c>gemm_fp8_tma.cu</c> with <c>F8N_BLOCK_SCALED</c>) with power-of-two activation scales and E4M3 weights requantized to power-of-two scales at
     /// load (rows with one scale per row keep it, its mantissa applied in the epilogue, #1339) (1, the default since 2026-11-23 where a segment has such weights), or keep the f32 scales (0). Null: the default (on where it
@@ -2267,8 +2312,10 @@ internal static class DiagnosticSwitches
     /// product as bf16 (<c>Y_BF16</c> of gemm_fp4_native.cu, round to nearest even) at every row count and <c>quantize_fp4</c> codes the down
     /// projection's FP4 rows from those bf16 rows (<c>Q4N_BF16</c>; #1572: half the bytes of the 403 MB f32 product per 8,192-row Qwen3-8B
     /// layer, written and read; the codes change slightly, the same at every row count). The expert-grouped dual GEMM of an MoE layer does the
-    /// same for its per-item rows at every batch it serves (#1840). Unset: under <c>MatrixPrecision.Reduced</c> only;
-    /// <c>SHARPLIGHT_FP4_DUAL_BF16=1</c> under every precision, <c>=0</c> never.
+    /// same for its per-item rows at every batch it serves (#1840). On under every precision (#1944, the owners' decision Q83; before: under
+    /// <c>MatrixPrecision.Reduced</c> only); <c>SHARPLIGHT_FP4_DUAL_BF16=0</c> keeps the f32 product. The dense dual GEMM's FP4 row store
+    /// (<c>F4_QOUT</c>, on from 65 rows since #1476) takes precedence where it applies.
+    /// Per load: <c>TaskLoadOptions.Performance.Bf16GatedActivations</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool? Fp4DualBf16 { get; } = ReadBool("SHARPLIGHT_FP4_DUAL_BF16");
 
@@ -2295,6 +2342,38 @@ internal static class DiagnosticSwitches
     /// default is 128, every routing tile (#1354).
     /// </summary>
     public static int? NativeFp4MoeTmaSingle { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TMA_SINGLE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_SINGLE_FORM=0|1|2</c>: the grouped single FP4 GEMM's (the down projection's) 128-row tensor-copy tile over planar weights
+    /// as the plain persistent tile (0), with the routing tile's activation rows resident in shared memory (1, <c>F4_ARES</c>), or resident rows and two
+    /// groups of warps taking turns over 128 x 64 tiles (2, <c>F4_PP</c>; null for the default; #1426, the same results bit for bit).
+    /// </summary>
+    public static int? NativeFp4MoeSingleForm { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_SINGLE_FORM");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_FSKIP=0</c> keeps the products of the grouped single FP4 GEMM's 16-row fragments past a routing tile's rows
+    /// (<c>F4_FSKIP</c> of gemm_fp4_native.cu, #1426; default: skipped, their outputs are never stored; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4MoeFragmentSkip { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_FSKIP");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_WEIGHT_HINT=0</c> drops the L2 evict-first policy of the grouped single FP4 GEMM's weight tensor copies (<c>F4_WHINT</c>
+    /// of gemm_fp4_native.cu, #1426; default on: the expert stacks stream once per launch and no longer evict the rows it stores for their reader).
+    /// </summary>
+    public static bool NativeFp4MoeWeightHint { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_WEIGHT_HINT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS=0</c> keeps the per-tile row loads of the grouped single FP4 GEMM's resident-row forms' bf16 store
+    /// (<c>F4_EROWS</c> of gemm_fp4_native.cu, #1953; default on: the output rows and activation scales once per routing tile, every row's epilogue
+    /// value, with its router-weight load, before the first store; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4MoeEpilogueRows { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_BF16_VEC=0</c> keeps the FP4 GEMM's single-product bf16 rows on 4-byte stores (<c>F4_YV=0</c> of gemm_fp4_native.cu; default:
+    /// 16-byte stores after a transpose within each quad, #1426; the same bf16 words).
+    /// </summary>
+    public static bool NativeFp4Bf16Vector { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_BF16_VEC");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128</c>: the grouped FP4 GEMM's routing tile rows at every batch instead of the rule by items per
@@ -2435,8 +2514,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_RESIDUAL_BF16=1</c>: a bf16 residual stream at prompt sizes (#1483, <c>GraphLowerer.ResidualBf16MinRows</c>) — the residual
-    /// GEMM stores of #1149 read and write the residual as bf16 and the row norms load it so; a precision change (an 8-bit mantissa for the
-    /// hidden state between layers), off by default; <c>=0</c> or unset: f32.
+    /// GEMM stores of #1149 (and the FP4 GEMM's <c>F4_RES</c>, #1944) read and write the residual as bf16 and the row norms load it so; a precision
+    /// change (an 8-bit mantissa for the hidden state between layers). Unset (#1944): the FP8 / NVFP4 residual stores under Strict / Fast / Reduced
+    /// (wikitext-2 PPL within noise on Qwen3-8B-FP4 / -FP8), the f16 / bf16-weight store only under Fast / Reduced (under Strict dense BF16 models
+    /// keep the f32 stream: #1483 measured 10-19x the KL to Full), none under <c>MatrixPrecision.Full</c> or for batch-invariant loads;
+    /// <c>=0</c> f32 for every store under every precision, <c>=1</c> bf16 for every store under every precision.
+    /// Per load: <c>TaskLoadOptions.Performance.Bf16ResidualStream</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool? ResidualBf16 { get; } = ReadBool("SHARPLIGHT_RESIDUAL_BF16");
 

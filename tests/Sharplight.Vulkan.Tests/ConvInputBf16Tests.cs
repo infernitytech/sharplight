@@ -14,7 +14,7 @@ namespace Sharplight.Vulkan.Tests;
 /// and without a second matmul of the same activations forming a multi-output group; multi-sequence steps) and in child runs with the
 /// switch on and off: the steps before the first one of 65 rows or more stay bit-identical, that one changes. The BF16 cases (#1558): bf16
 /// weights on the hand-written f16 GEMM (CUDA), which stores the conv input as bf16 from its 65 rows on too (also as a member of the
-/// [qkv | z] multi-output form).
+/// [qkv | z] multi-output form). The FP8 cases outside Reduced (#1914): Strict stores the bf16 conv input as Reduced does, Full keeps f32.
 /// </summary>
 public sealed class ConvInputBf16Tests
 {
@@ -115,6 +115,32 @@ public sealed class ConvInputBf16Tests
             for (int s = 0; s < got.Count; s++)
             {
                 File.WriteAllBytes($"{path}.{hv}.{qkv}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
+            }
+        }
+    }
+
+    /// <summary>
+    /// FP8 weights outside Reduced (#1914): under Strict the hand-written FP8 GEMM stores the conv input as bf16 from its 65 rows on too
+    /// (<c>SHARPLIGHT_FP8_OUT_BF16</c>), under Full it does not. Single sequence against the CPU; a child run also writes the outputs.
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Strict, false)]
+    [InlineData(MatrixPrecision.Strict, true)]
+    [InlineData(MatrixPrecision.Full, true)]
+    public void Fp8SingleSequenceOutsideReducedMatchesCpu(MatrixPrecision precision, bool qkv)
+    {
+        RequireFp8();
+        const int hv = 4;
+        var (tg, inputs) = Build(hv, qkv);
+        var steps = s_steps.Select((rows, i) => new Step(rows, 0, Inputs(inputs, rows, 100 * i, hv))).ToList();
+        var graph = tg.B.Build();
+        var got = Diff.RunVulkan(graph, steps, maxTokens: 512, precision: precision);
+        AssertClose(got, Diff.RunCpu(graph, steps, maxTokens: 512), $"fp8 {precision}");
+        if (Environment.GetEnvironmentVariable(OutVariable) is { } path)
+        {
+            for (int s = 0; s < got.Count; s++)
+            {
+                File.WriteAllBytes($"{path}.{precision}.{qkv}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
             }
         }
     }
@@ -232,15 +258,38 @@ public sealed class ConvInputBf16Tests
         AssertOnlyPrefillStepsChange(nameof(Bf16WeightsSingleSequenceMatchesCpu), ["2.False", "4.True"]);
     }
 
-    private static void AssertOnlyPrefillStepsChange(string method, string[] configs)
+    /// <summary>
+    /// FP8 weights, <c>SHARPLIGHT_FP8_OUT_BF16</c> on and off (#1914): under Strict the steps before the first one of 65 rows or more are
+    /// bit-identical and that one differs; under Full every step is bit-identical (the conv input stays f32).
+    /// </summary>
+    [Fact]
+    public void Fp8OutsideReducedOnlyPrefillStepsChange()
+    {
+        RequireFp8();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.NativeGemmFp8), "The device has no hand-written FP8 GEMM.");
+        AssertOnlyPrefillStepsChange(nameof(Fp8SingleSequenceOutsideReducedMatchesCpu), ["Strict.False", "Strict.True"], "SHARPLIGHT_FP8_OUT_BF16",
+            unchanged: ["Full.True"]);
+    }
+
+    private static void AssertOnlyPrefillStepsChange(string method, string[] configs, string toggle = "SHARPLIGHT_CONV_IN_BF16", string[]? unchanged = null)
     {
         string dir = Path.Combine(Path.GetTempPath(), $"sl-conv-in-bf16-{Environment.ProcessId}");
         Directory.CreateDirectory(dir);
         try
         {
-            RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_CONV_IN_BF16"] = "1" }, method, configs.Length);
-            RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_CONV_IN_BF16"] = "0" }, method, configs.Length);
+            int cases = configs.Length + (unchanged?.Length ?? 0);
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), [toggle] = "1" }, method, cases);
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), [toggle] = "0" }, method, cases);
             byte[] Read(string name, string config, int step) => File.ReadAllBytes(Path.Combine(dir, $"{name}.{config}.{step}"));
+            foreach (string config in unchanged ?? [])
+            {
+                for (int s = 0; s < s_steps.Length; s++)
+                {
+                    Assert.Equal(Read("f32", config, s), Read("bf16", config, s));
+                }
+            }
+
             foreach (string config in configs)
             {
                 for (int s = 0; s <= FirstPrefill; s++)

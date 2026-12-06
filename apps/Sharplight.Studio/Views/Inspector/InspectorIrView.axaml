@@ -50,17 +50,17 @@
 
     <Border Grid.Column="2" Classes="card" Padding="14">
       <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,*,Auto,2*">
-        <TextBlock Classes="section" Text="SELECTED LINE" />
+        <TextBlock Classes="section" Text="Selected line" />
         <Panel Grid.Row="1" Margin="0,4,0,8">
           <TextBlock Classes="caption" Text="Select a line." IsVisible="{Binding SelectedLine, Converter={x:Static ObjectConverters.IsNull}}" />
           <SelectableTextBlock Classes="mono" FontSize="12" TextWrapping="Wrap" MaxHeight="110"
                                DataContext="{Binding SelectedLine}" x:DataType="ivm:IrLineRow" Text="{Binding Text}" />
         </Panel>
-        <TextBlock Grid.Row="2" Classes="section" Text="READS (GO TO PRODUCER)" />
+        <TextBlock Grid.Row="2" Classes="section" Text="Reads (go to producer)" />
         <ListBox Grid.Row="3" Classes="code" ItemsSource="{Binding Producers}" SelectionChanged="OnReferenceSelected" />
-        <TextBlock Grid.Row="4" Classes="section" Text="USED BY" Margin="0,8,0,0" />
+        <TextBlock Grid.Row="4" Classes="section" Text="Used by" Margin="0,8,0,0" />
         <ListBox Grid.Row="5" Classes="code" ItemsSource="{Binding Consumers}" SelectionChanged="OnReferenceSelected" />
-        <TextBlock Grid.Row="6" Classes="section" Text="NEIGHBORHOOD (&lt; PRODUCERS, &gt; CONSUMERS)" Margin="0,8,0,0" />
+        <TextBlock Grid.Row="6" Classes="section" Text="Neighborhood (&lt; producers, &gt; consumers)" Margin="0,8,0,0" />
         <ListBox Grid.Row="7" Classes="code" ItemsSource="{Binding Neighborhood}" SelectionChanged="OnReferenceSelected" />
       </Grid>
     </Border>

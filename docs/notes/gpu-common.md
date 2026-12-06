@@ -11,6 +11,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
 
+- Transposing copies (#1950): `EmitCopy` sends a same-type dense copy of a view whose unit-stride axis is not the destination's innermost axis
+  (after dropping size-1 axes and merging axes both sides walk together) to `TryEmitTiledTranspose` — 32 x 32 tiles through shared memory,
+  launch `<name>-tiled`, from 64K elements, 2- / 4-byte elements, static shapes. The generic copy reads such views one sector per element
+  (ESMFold's [P, P, 128] permutes: 4.7 vs ~1.05 ms per launch at P = 1024). Copies whose innermost axis stays contiguous keep the generic
+  (batchable) copy. `SHARPLIGHT_TILED_TRANSPOSE=0` for A/B; `TiledTransposeTests`.
+
 - Unit order and arena (#1273): `GraphLowerer.Schedule` sorts units by dependency level so independent launches share a batch, which
   hoists every independent branch's first steps together. `PrefersGraphOrder` estimates the activation peak of both orders
   (`EstimatePeakActivations`) and keeps graph order (levels still set) when the level order's is above 2x and 256 MiB more
@@ -18,6 +24,17 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   (OneFormer DiNAT-L 640 px: 18 GB in level order vs 560 MiB, benchmarks §362). A reshape that is a copy (`LowerReshape`'s fallback) is scratch of its input's
   root (`RootScratch`), released with it; it used to stay in the arena for the whole segment (56 GB there). Graph builders that chunk work to
   bound memory can rely on graph order being kept when the chunks' sizes matter; `SHARPLIGHT_NO_SCHEDULE=1` forces graph order for A/B.
+  Lowering assumes nothing about level order beyond that: code that emits a launch for several units at the last of them (multi-output
+  groups, `MultiGemmGroup`: their members' own launches skip the steps the merged launch serves) must keep those units together in the
+  final order — `GatherMultiGemmMembers` moves a group's later members behind its first (#1935: in graph order MusicGen stereo-medium's
+  first cross-attention k / v group spanned layers 0 and 1, and layer 0 read them before the merged launch wrote them).
+
+- Lowering cost (#1952, benchmarks/1952.md): a `GraphLowerer` question about "every node reading this value" must not scan `_seg.Nodes`
+  per value — on graphs of thousands of nodes (ESMFold's 48-block trunk: 8,016) that made lowering quadratic (seconds per compile). Use
+  `ReadersOfRoot(root)` (`GraphLowerer.ReaderIndex.cs`: node inputs by root in segment order, rebuilt when `_root` changes — bump
+  `_rootVersion` where `_root` is written) and keep per-unit lookups indexed (`LastUseMap.EndingAt`). Some older scans over `_seg.Nodes`
+  remain where they are not hot (attention / conv / bf16-plane planners). `FoldingTrunkLoweringBench` (Embeddings.Tests, explicit) times
+  the trunk's lowering on a compile-only CUDA profile without a GPU.
 
 - Reachable row counts (#1742, benchmarks/1742.md): a matmul's batches only have the row counts `GraphLowerer.ReachableRows.cs` lists
   (`RowCountsIn` / `RowsReach` / `EnumerableRowCounts`): a fixed extent one, a lone symbol (1 up to its bound) the multiples of
@@ -108,6 +125,15 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   Multi-sequence `conv1d_tokens` finds the block's first run with a subgroup search (`conv_runs_of`: each lane tests one start,
   `WaveActiveCountBits`; a binary search under `CONV_SUBGROUP=0`), passes the next TOK entries between lanes and loads every window
   input before any store — a row-by-row walk over the runs (next entry, then its state) cost two dependent loads per one-row decode run.
+  Those register windows select each tap's carried value over the KS - 1 state rows (TOK x KS x (KS - 1) unrolled selects): filters
+  longer than 16 taps (Evo2's 128-tap HCL convs) take `CONV_STATE_LOADS` instead, a tap loop loading x or the run's state per tap
+  (#1955: Slang never finished the KS = 128 window form on CUDA or Vulkan). Keep compile cost in mind for any macro-sized unrolled loop.
+  Its plain form (not the planes form) also writes the new states (#1927, benchmarks/1927.md; `STATE_FUSED`, `SHARPLIGHT_CONV1D_STATE_FUSED=0`
+  off), so no `conv1d_state` launch: a run ending in its block at its last row from the row's window, the block's last run continuing past
+  it by its readers' block (three x loads with the inputs), a run whose first KS - 1 rows cross a block boundary by the second block to
+  reach the boundary's counter (`CONV_ARRIVALS` binding, zeroed `const:conv-arrivals`, one counter per boundary and 128-channel group).
+  Never read a run's old state outside its first KS - 1 rows' blocks, or write it before they have read it. A last-block loop over all
+  runs, or per-run state windows loaded up front, were slower than the second launch.
   bf16 planes at prefill sizes (#1229, benchmarks §367): a `GatedDeltaRule` whose output only a fused head norm reads
   (`RmsNorm+fused[Silu,Mul]`, `_normHeadUnits`), with that group read only by fp8 GEMMs (the norm writes their E4M3 rows; since #1558 also
   f16 GEMMs under Reduced with `SHARPLIGHT_DELTA_OUT_BF16=1`, `NormGroupTakesBf16`), stores its
@@ -146,7 +172,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   runtime branch cost ~4 us on the state pass. `DeltaValueBf16MinRows` throws when the rule reads another view than the conv wrote.
   `SHARPLIGHT_CONV_V_BF16=0` off; `ConvQkPlanesTests` (reduced cases, `ReducedPrecisionStoresValueAsBf16`),
   `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced`.
-  The conv input (#1305; `MatrixPrecision.Reduced` only): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
+  The conv input (#1305; `MatrixPrecision.Reduced`, and since #1914 every precision but Full when the writer is the CUDA FP8 GEMM): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
   value itself, no view; `ConvInputReader`, a branch of `GemmOutputBf16MinRows`) stores bf16 where its GEMM can (same writer rules as
   the z gate: the CUDA FP8 GEMMs from 65 rows), dense word layout as the z gate (element (t, c) = word
   t C + c). Every conv kernel loads x through `x_load` in recurrent.slang (`X16_MIN`; walk with its rollback records, `conv1d_tokens`,
@@ -154,7 +180,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `ConvInputBf16` throws when the conv reads another view than the GEMM wrote (e.g. a `DenseTemp`). `SHARPLIGHT_CONV_IN_BF16=0` off;
   `ConvInputBf16Tests`, `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced(projected: true)`, benchmarks §374. Blackwell's in-projection is the
   merged [qkv | z] multi-output `gemm_fp8_tma` launch, whose per-member thresholds store each planned member as bf16 (#1300).
-  Attention inputs (#1373, docs/benchmarks/1373.md; CUDA; `MatrixPrecision.Reduced` unless `SHARPLIGHT_QKV_OUT_BF16=1` / `=0`): an FP8
+  FP8 writers outside Reduced (#1914, docs/benchmarks/1914.md): `GemmOutputBf16MinRows(..., fp8: true)` (the two calls in
+  GraphLowerer.Fp8Gemm.cs) lets the conv-input and attention-input branches plan their planes under Strict / Fast too
+  (`Fp8OutputBf16Allowed`: not under Full, the reference setting): E4M3 activations x E4M3 weights already round more than bf16 does, and
+  vLLM's FP8 GEMMs write bf16. `SHARPLIGHT_FP8_OUT_BF16=0` restores the Reduced-only rule; `*Fp8OutsideReduced*` cases of
+  `AttentionInputBf16Tests` / `ConvInputBf16Tests`. Hybrid DeltaNet models move per-window NLL by ~1 % with any rounding change (KL
+  ~2e-2 against f32 for this as for #1247's z gate), so judge such changes by paired PPL over many windows (bench/s1329/paired.py).
+  Attention inputs (#1373, docs/benchmarks/1373.md; CUDA; `MatrixPrecision.Reduced` (FP8 writers: see #1914 above) unless `SHARPLIGHT_QKV_OUT_BF16=1` / `=0`): an FP8
   matmul whose non-view readers are only `rope_qkv` launches (`_ropeQkv`: the absorbed q / k norm or rope, or the value cache write,
   reading a [T, heads, D] view as their x) and plain fused elementwise units (`_fusedUnitOf`, no norm / matmul / conv head; the gated
   attention's Sigmoid · Mul of the gate) stores bf16 from 65 rows (`AttentionInputBf16Readers`, a branch of `GemmOutputBf16MinRows`):

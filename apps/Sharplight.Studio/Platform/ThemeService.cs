@@ -31,11 +31,5 @@ internal sealed class ThemeService(Application application) : IThemeService
         resources["AccentBrush"] = new SolidColorBrush(Color.Parse(palette.Accent));
         resources["AccentSecondaryBrush"] = new SolidColorBrush(Color.Parse(palette.Secondary));
         resources["AccentSoftBrush"] = new SolidColorBrush(Color.Parse(palette.Accent), 0.16);
-        resources["AccentGradientBrush"] = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-            GradientStops = [new GradientStop(Color.Parse(palette.Accent), 0), new GradientStop(Color.Parse(palette.Secondary), 1)],
-        };
     }
 }

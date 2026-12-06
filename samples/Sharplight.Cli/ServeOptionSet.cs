@@ -40,7 +40,7 @@ internal sealed class ServeOptionSet
     private readonly Option<string[]> _models = new("--model")
     {
         HelpName = "NAME=MODEL[,key=value...]",
-        Description = "Serve another model (file, stored or Hub model) under NAME; repeatable. Per-model keys: ctx, slots, batch, device (auto, cpu, an index, a device id such as vulkan:1, or several joined with +), mmproj, audio (chat audio tower file, MiniCPM-o), template, lazy, pin, idle (seconds), offload, precision (strict, fast, full), expert-read-depth, expert-predict (0, 1, 2), kind (chat, embedding, reranker), task (a task kind such as speech-recognition or time-series).",
+        Description = "Serve another model (file, stored or Hub model) under NAME; repeatable. Per-model keys: ctx, slots, batch, device (auto, cpu, an index, a device id such as vulkan:1, or several joined with +), mmproj, audio (chat audio tower file, MiniCPM-o), template, lazy, pin, idle (seconds), offload, precision (strict, fast, full), batch-invariant, bf16-residual, bf16-gated-activations, bf16-projection-outputs, fused-attention-gate (each on or off), expert-read-depth, expert-predict (0, 1, 2), kind (chat, embedding, reranker), task (a task kind such as speech-recognition or time-series).",
         DefaultValueFactory = _ => [],
     };
 

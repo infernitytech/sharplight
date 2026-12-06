@@ -17,12 +17,24 @@ internal sealed partial class GraphLowerer
     private readonly HashSet<Node> _pooledConvs = [];
 
     /// <summary>
-    /// Folds a 2-D max pool into the fused elementwise group that is its only reader when that group stores the int8 channels-last codes
-    /// of int8 convolutions (<see cref="TryLowerElementwiseInt8"/>, #1735: ResNet's stem Relu → QDQ → MaxPool → QDQ → int8 conv). The group's
-    /// kernel then takes each element's window maximum from the pool's input itself (<see cref="PoolWindowMax"/>, the expression of
-    /// spatial.slang's <c>pool_output</c>), so the pool's f32 output is neither stored nor read back. Runs after <see cref="PlanInt8ConvInputs"/>
+    /// Max pools whose output is itself int8 codes int8 convolutions read (<see cref="QuantizedProducts.PooledCodesEnabled"/>, #1929 / #1931:
+    /// ResNet's stem) and otherwise only int8 convolution store epilogues (the identity shortcut's dequantize in layer1's second conv): the
+    /// pool's launch writes their int8 channels-last form (<see cref="LowerPoolCodes"/>, or the stem's store on CUDA, <see cref="PlanConvPools"/>),
+    /// so no reader stages them. The value: whether a reader may need the f32 output too (an epilogue; stored unless those epilogues read the
+    /// codes, <see cref="PlanInt8Residuals"/>).
+    /// </summary>
+    private readonly Dictionary<Node, bool> _int8CodePools = [];
+
+    /// <summary>
+    /// Folds a 2-D max pool into the fused elementwise group that reads it when that group stores the int8 channels-last codes of int8
+    /// convolutions (<see cref="TryLowerElementwiseInt8"/>, #1735: ResNet's stem Relu → QDQ → MaxPool → QDQ → int8 conv), or when the pool's
+    /// output is itself the codes int8 convolutions read (#1931: the requantization after the pool dropped, <see cref="QuantizedProducts.PooledCodesEnabled"/>)
+    /// and the group is its only other reader (the dequantized residual <c>Mul(P, s)</c>). The group's kernel then takes each element's
+    /// window maximum from the pool's input itself (<see cref="PoolWindowMax"/>, the expression of spatial.slang's <c>pool_output</c>),
+    /// so the pool's f32 output is neither stored nor read back; pooled codes are stored as they are (an identity epilogue). A pool whose
+    /// codes int8 convolutions read and no group folds writes their int8 form itself (<see cref="_int8CodePools"/>). Runs after <see cref="PlanInt8ConvInputs"/>
     /// (which values int8 convolutions read) and before liveness; the pool then runs at the group's place, so no unit in between may write
-    /// state.
+    /// state, and every int8 convolution reading pooled codes comes after the group.
     /// </summary>
     private void PlanPoolHeads(List<LoweringUnit> units)
     {
@@ -33,11 +45,17 @@ internal sealed partial class GraphLowerer
 
         var consumers = ConsumersByValue();
         var position = new Dictionary<Node, int>();
+        var unitOf = new Dictionary<Node, int>();
         for (int i = 0; i < units.Count; i++)
         {
             if (units[i].Node is { Op.Name: "Pool" } pool)
             {
                 position[pool] = i;
+            }
+
+            foreach (var node in units[i].Nodes)
+            {
+                unitOf[node] = i;
             }
         }
 
@@ -56,9 +74,16 @@ internal sealed partial class GraphLowerer
             var shape = group[0].Output.Shape;
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             var pools = external.Where(v => v.Producer is { Op.Name: "Pool" } p && position.ContainsKey(p)).ToList();
-            if (pools is not [var pooled] || pooled.Producer is not { } node || !PoolFoldable(node, shape, consumers, inGroup)
-                || external.Any(v => v.Type != DataType.F32) || group.Any(n => n.Outputs.Any(o => o.Type != DataType.F32))
-                || !unit.FusedOutputs.Any(v => _int8ConvInputs.ContainsKey(v) && v.Shape.Equals(shape)))
+            if (pools is not [var pooled] || pooled.Producer is not { } node || external.Any(v => v.Type != DataType.F32)
+                || group.Any(n => n.Outputs.Any(o => o.Type != DataType.F32)))
+            {
+                continue;
+            }
+
+            // #1931: the pool's output is the codes int8 convolutions read, scheduled after the group (which then writes their int8 form).
+            bool pooledCodes = PooledCodesFoldable(node, consumers) && consumers[pooled].All(r => inGroup.Contains(r) || unitOf.GetValueOrDefault(r, -1) > j);
+            if (!PoolFoldable(node, shape, consumers, pooledCodes ? [.. inGroup, .. _int8ConvInputs[pooled]] : inGroup)
+                || (!pooledCodes && !unit.FusedOutputs.Any(v => _int8ConvInputs.ContainsKey(v) && v.Shape.Equals(shape))))
             {
                 continue;
             }
@@ -71,26 +96,94 @@ internal sealed partial class GraphLowerer
 
             unit.PoolHead = node;
             removed.Add(units[at]);
-            if (DiagnosticSwitches.ConvInt8PoolCodes && Int8PoolInput(node, units, consumers) is { } x)
-            {
-                // The pool reads the codes' int8 channels-last form: one more int8 reader of the value (PlanInt8ConvInputs).
-                if (!_int8ConvInputs.TryGetValue(x, out var readers))
-                {
-                    _int8ConvInputs[x] = readers = [];
-                }
-
-                readers.Add(node);
-                _int8ConvInputReads[x] = consumers[x].Count;
-                if (consumers[x].Count == readers.Count && !_segmentOutputs.Contains(x))
-                {
-                    _int8ConvInputsOnly.Add(x);
-                }
-
-                _int8Pools.Add(node);
-            }
+            ReadPoolCodes(node, units, consumers);
         }
 
         units.RemoveAll(removed.Contains);
+
+        // #1931: a pool whose codes int8 convolutions read, and otherwise only int8 convolutions' store epilogues, writes their int8 form.
+        var epilogues = units.Where(u => u.ConvHead is { } conv && UseConvInt8(conv)).SelectMany(u => u.Fused ?? []).ToHashSet();
+        foreach (var unit in units)
+        {
+            if (unit.Node is { Op.Name: "Pool" } pool && position.ContainsKey(pool) && PooledCodesFoldable(pool, consumers)
+                && PoolFoldable(pool, pool.Output.Shape, consumers, [.. _int8ConvInputs[pool.Output], .. epilogues]))
+            {
+                _int8CodePools[pool] = !consumers[pool.Output].All(_int8ConvInputs[pool.Output].Contains);
+                ReadPoolCodes(pool, units, consumers);
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when the output of max pool <paramref name="pool"/> is int8 codes (<see cref="QuantizedProducts.IsInt8"/>, #1929) that int8
+    /// convolutions read as their input (<see cref="_int8ConvInputs"/>), of fixed [C, H, W] (#1931).
+    /// </summary>
+    private bool PooledCodesFoldable(Node pool, Dictionary<Value, List<Node>> consumers)
+    {
+        var y = pool.Output;
+        return _int8ConvInputs.ContainsKey(y) && QuantizedProducts.IsInt8(y) && y.Rank == 4 && !y.Shape.Dims.Skip(1).Any(d => d.IsSymbolic)
+               && consumers.ContainsKey(y);
+    }
+
+    /// <summary>
+    /// For a folded max pool <paramref name="pool"/> over the int8 codes of an int8 convolution (<see cref="Int8PoolInput"/>): registers the
+    /// pool as one more int8 reader of those codes (<see cref="_int8Pools"/>), so the convolution stores only their int8 form.
+    /// </summary>
+    private void ReadPoolCodes(Node pool, List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
+    {
+        if (!DiagnosticSwitches.ConvInt8PoolCodes || Int8PoolInput(pool, units, consumers) is not { } x)
+        {
+            return;
+        }
+
+        // The pool reads the codes' int8 channels-last form: one more int8 reader of the value (PlanInt8ConvInputs).
+        if (!_int8ConvInputs.TryGetValue(x, out var readers))
+        {
+            _int8ConvInputs[x] = readers = [];
+        }
+
+        readers.Add(pool);
+        _int8ConvInputReads[x] = consumers[x].Count;
+        if (consumers[x].Count == readers.Count && !_segmentOutputs.Contains(x))
+        {
+            _int8ConvInputsOnly.Add(x);
+        }
+
+        _int8Pools.Add(pool);
+    }
+
+    /// <summary>
+    /// Lowers max pool <paramref name="pool"/> of <see cref="_int8CodePools"/> (#1931) as the int8 store of <see cref="TryLowerElementwiseInt8"/>
+    /// without a group: each element's window maximum (<see cref="PoolWindowMax"/>) stored as the int8 channels-last codes its int8
+    /// convolution readers take, and as f32 for the batches whose epilogue readers need it (<see cref="LowerInt8ResidualProducer"/>).
+    /// </summary>
+    private void LowerPoolCodes(Node pool)
+    {
+        var y = pool.Output;
+        var x = _int8Pools.Contains(pool) ? ConvInt8Input(pool, pool.Inputs[0].Shape[1].Fixed) : Ref(pool.Inputs[0]);
+        if (x.Type != DataType.F32 && x.Type != DataType.I8)
+        {
+            throw new InvalidOperationException($"Pool {y.Name}: the pool of int8 codes reads {x.Type}.");
+        }
+
+        bool Lower(bool storeY, bool again)
+        {
+            List<Value> outputs = storeY ? [y] : [];
+            List<(TensorRef, string)> refs = storeY ? [(Produce(y), "a0")] : [];
+            var inline = new Dictionary<int, string> { [0] = PoolWindowMax(pool, x, 0) };
+            return TryLowerElementwiseInt8("Pool", [], BoundShape(y.Shape), y.Shape.Symbol, [x], outputs, refs, [], (y, "a0"), inline, pool)
+                   ? true
+                   : throw new InvalidOperationException($"Pool {y.Name}: the pool of int8 codes has no int8 store.");
+        }
+
+        if (_int8CodePools[pool])
+        {
+            LowerInt8ResidualProducer(y, Lower);
+        }
+        else
+        {
+            Lower(false, false);
+        }
     }
 
     /// <summary>
@@ -112,16 +205,16 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when <paramref name="pool"/> is a plain 2-D max pool over f32 [N, C, H, W] with output <paramref name="shape"/> that only
-    /// <paramref name="group"/> reads (no segment output, no concatenation slot or channels-last part).
+    /// <paramref name="readers"/> read (no segment output, no concatenation slot or channels-last part).
     /// </summary>
-    private bool PoolFoldable(Node pool, Shape shape, Dictionary<Value, List<Node>> consumers, HashSet<Node> group)
+    private bool PoolFoldable(Node pool, Shape shape, Dictionary<Value, List<Node>> consumers, HashSet<Node> readers)
     {
         var a = pool.Attributes;
         var y = pool.Output;
         return pool.Outputs.Length == 1 && pool.Writes.IsEmpty && a.Get("mode", "max") == "max" && a.Get<long[]>("kernel") is { Length: 2 }
                && pool.Inputs[0].Type == DataType.F32 && pool.Inputs[0].Rank == 4 && y.Type == DataType.F32 && y.Shape.Equals(shape)
                && !_segmentOutputs.Contains(y) && !_concatSlices.ContainsKey(y) && !_channelsLastParts.ContainsKey(y)
-               && consumers.TryGetValue(y, out var readers) && readers.All(group.Contains);
+               && consumers.TryGetValue(y, out var reads) && reads.All(readers.Contains);
     }
 
     /// <summary>
@@ -182,7 +275,7 @@ internal sealed partial class GraphLowerer
         var removed = new HashSet<LoweringUnit>();
         foreach (var tail in units)
         {
-            if (tail.PoolHead is not { } pool || !_int8Pools.Contains(pool))
+            if (FoldedPoolOf(tail) is not { } pool || !_int8Pools.Contains(pool))
             {
                 continue;
             }
@@ -205,16 +298,23 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The pool of <paramref name="tail"/> (a unit with a <see cref="LoweringUnit.PoolHead"/>) as int8 convolution <paramref name="conv"/>'s
+    /// The folded max pool of <paramref name="unit"/>: its <see cref="LoweringUnit.PoolHead"/>, or the pool of a single-node unit of
+    /// <see cref="_int8CodePools"/> (#1931); else null.
+    /// </summary>
+    private Node? FoldedPoolOf(LoweringUnit unit)
+        => unit.PoolHead ?? (unit.Node is { Op.Name: "Pool" } pool && _int8CodePools.ContainsKey(pool) ? pool : null);
+
+    /// <summary>
+    /// The pool of <paramref name="tail"/> (a unit with a <see cref="LoweringUnit.PoolHead"/>, or a pool of <see cref="_int8CodePools"/>) as int8 convolution <paramref name="conv"/>'s
     /// store (<see cref="ConvInt8Pool"/>), or null where it does not apply. The block: of 128 or 256 conv pixels (4 or 8 x 2 warps), the
     /// pooled block whose window region fits and that computes the fewest conv rows over the image (ResNet-18's stem → 56 x 56 pool:
     /// 7 x 8 pooled pixels over 15 x 17 conv pixels in 256 rows, 1.14x the conv's pixels).
     /// </summary>
     private ConvInt8Pool? ConvPoolOf(LoweringUnit tail, Node conv, Dictionary<Value, List<Node>>? consumers = null)
     {
-        var pool = tail.PoolHead!;
-        var group = tail.Fused!;
-        var outputs = tail.FusedOutputs!;
+        var pool = FoldedPoolOf(tail)!;
+        List<Node> group = tail.Fused ?? [];
+        List<Value> outputs = tail.FusedOutputs ?? [];
         var a = pool.Attributes;
         var y = pool.Output;
         if (!UseConvInt8(conv) || !_compiler.CompilesCuda(_opt.Target) || a.Get<long[]>("kernel") is not { Length: 2 } kernel
@@ -233,9 +333,17 @@ internal sealed partial class GraphLowerer
         }
 
         consumers ??= ConsumersByValue();
+        // The codes: a group output (#1904), or the pooled codes themselves (#1931, stored as they are; then no group output is codes).
         var codes = outputs.Where(v => _int8ConvInputs.ContainsKey(v) && v.Shape.Equals(shape) && QuantizedProducts.IsInt8(v)).ToList();
+        if (_int8ConvInputs.ContainsKey(y) && QuantizedProducts.IsInt8(y))
+        {
+            codes = codes.Count == 0 ? [y] : [];
+        }
+
+        // A pool of _int8CodePools whose epilogue readers may need its f32 output stores it beside the codes (Output = Codes = the pool's output).
+        bool f32 = group.Count == 0 && _int8CodePools.GetValueOrDefault(pool);
         if (codes is not [var c] || _segmentOutputs.Contains(c) || _concatSlices.ContainsKey(c) || _channelsLastParts.ContainsKey(c)
-            || !consumers[c].Where(r => !inGroup.Contains(r)).All(r => UseConvInt8(r) && r.Inputs[0] == c && r.Inputs.Skip(1).All(i => i != c)))
+            || !consumers[c].Where(r => !inGroup.Contains(r)).All(r => (UseConvInt8(r) && r.Inputs[0] == c && r.Inputs.Skip(1).All(i => i != c)) || f32))
         {
             return null;
         }
@@ -281,7 +389,8 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        var epilogue = rest is [var f] ? new ConvEpilogue(group, f, c) : new ConvEpilogue(group, c);
+        // Pooled codes without a group output: an empty group whose output is the pooled value (m0 in CI8_POOL_EPI).
+        var epilogue = rest is [var f] ? new ConvEpilogue(group, f, c) : f32 ? new ConvEpilogue(group, c, c) : new ConvEpilogue(group, c);
         return new ConvInt8Pool(pool, epilogue, chosen.Rows, chosen.Cols, chosen.WarpsM);
     }
 

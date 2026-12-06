@@ -5,12 +5,11 @@ namespace Sharplight.Graph.Optimization;
 internal sealed partial class QuantizedProducts
 {
     /// <summary>
-    /// True (<c>SHARPLIGHT_QDQ_POOLED_CODES=1</c>, default off) when max-pooled codes count as int8 codes (<see cref="CodesOf"/>) and their
-    /// requantization with the same scale drops (#1929). Off by default: the GPUs' int8 lowering keeps the post-pool QDQ as the group that
-    /// folds the pool (#1735) and, on CUDA, the stem's store (#1904); without that group the pool runs on its own and the next int8 conv
-    /// stages its input. On once the lowering folds a pool whose codes int8 convolutions read directly.
+    /// True (default; <c>SHARPLIGHT_QDQ_POOLED_CODES=0</c> off) when max-pooled codes count as int8 codes (<see cref="CodesOf"/>) and their
+    /// requantization with the same scale drops (#1929). The GPUs' int8 lowering folds such a pool whose output int8 convolutions read
+    /// directly: into the group of its dequantized reader or alone, and on CUDA into the stem's store (#1931).
     /// </summary>
-    internal static bool PooledCodesEnabled => PooledCodesOverride.Value ?? FeatureToggles.ReadBool("SHARPLIGHT_QDQ_POOLED_CODES") ?? false;
+    internal static bool PooledCodesEnabled => PooledCodesOverride.Value ?? FeatureToggles.ReadBool("SHARPLIGHT_QDQ_POOLED_CODES") ?? true;
 
     /// <summary>Tests: <see cref="PooledCodesEnabled"/> for the current async flow (feature toggles are read once per process).</summary>
     internal static readonly AsyncLocal<bool?> PooledCodesOverride = new();

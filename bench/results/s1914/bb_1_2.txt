@@ -1,0 +1,40 @@
+toggle: SHARPLIGHT_FP8_OUT_BF16=1
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 2, vocab 248320, device sampling: True, KV paged 288 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+2048x1: 163.6 ms; recorded True replayed False record 16.2 submit 0.0 wait 132.9 gpu 149.9
+[run 2] 0+2048x1: 148.3 ms; recorded False replayed True record 0.0 submit 9.1 wait 138.1 gpu 137.5
+[run 3] 0+2048x1: 143.3 ms; recorded False replayed True record 0.0 submit 0.1 wait 142.2 gpu 142.2
+[run 4] 0+2048x1: 145.5 ms; recorded False replayed True record 0.0 submit 0.1 wait 144.4 gpu 144.5
+| 0 | 2048 (1) | 163.6 | 764 / 0 | 144.78 / 146.16, 144.46; mean 146.02 ± 0.58 |  |
+--- profile mixed 0+2048x1 (greedy)
+GPU time 1431.68 ms
+   334.840 ms  23.4%    560x  min    561.5 us  matmul2 [5120→17408]x2 nvfp4p_gs fused[Silu,Mul] fp4 out gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+   271.744 ms  19.0%    480x  min    512.9 us  matmul [5120→10240+6144] f8e4m3_b128g fp8 native gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+   164.341 ms  11.5%    560x  min    274.3 us  matmul [17408→5120] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+   133.566 ms   9.3%    640x  min    200.1 us  matmul [6144→5120] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+    98.316 ms   6.9%     80x  min   1200.6 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] fp8 e4m3 out gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+    78.980 ms   5.5%    160x  min    450.8 us  matmul [5120→12288+1024+1024] f8e4m3_b128g fp8 native gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+    60.470 ms   4.2%    480x  min    121.9 us  delta_chunk delta_chunk_rows T=2048,U=1,R=1,empty_runs=0|2,3
+    59.479 ms   4.2%   1280x  min     20.1 us  fused[Add]+RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+    55.583 ms   3.9%    480x  min    112.0 us  conv1d conv1d_tokens T=2048,U=1,R=1,empty_runs=0|2,3
+    47.956 ms   3.3%    160x  min    287.0 us  attention ·gate →fp8 attn_prefill_native T=2048,U=1,R=1,empty_runs=0|2,3
+    47.144 ms   3.3%     80x  min    575.5 us  matmul [17408→5120] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=2048,U=1,R=1,empty_runs=0|2,3
+    29.166 ms   2.0%    480x  min     58.6 us  delta_chunk delta_chunk_prep T=2048,U=1,R=1,empty_runs=0|2,3
+    14.521 ms   1.0%    480x  min     29.6 us  RmsNorm+fused[Silu,Mul] main T=2048,U=1,R=1,empty_runs=0|2,3
+    12.201 ms   0.9%    480x  min     24.8 us  matmul [5120→96] f16 native narrow gemm_f16_native T=2048,U=1,R=1,empty_runs=0|2,3
+     8.041 ms   0.6%     10x  min    800.3 us  matmul [5120→248320] f8e4m3_b128g matvec_sk T=2048,U=1,R=1,empty_runs=0|2,3
+     7.319 ms   0.5%    160x  min     44.3 us  rope+qkv+cache_write rope_qkv T=2048,U=1,R=1,empty_runs=0|2,3
+     3.853 ms   0.3%    560x  min      6.5 us  matmul2 [5120→17408]x2 nvfp4p_gs fused[Silu,Mul] fp4 rescale fp4_rescale T=2048,U=1,R=1,empty_runs=0|2,3
+     1.245 ms   0.1%    480x  min      2.1 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=2048,U=1,R=1,empty_runs=0|2,3
+     0.946 ms   0.1%    480x  min      1.7 us  conv1d conv1d_state T=2048,U=1,R=1,empty_runs=0|2,3
+     0.696 ms   0.0%     20x  min      2.5 us  gather gather T=2048,U=1,R=1,empty_runs=0|2,3
+     0.637 ms   0.0%    480x  min      1.1 us  delta_rule delta_rule T=2048,U=1,R=1,empty_runs=0|2,3
+     0.359 ms   0.0%     10x  min     35.0 us  sample sample T=2048,U=1,R=1,empty_runs=0|2,3
+     0.273 ms   0.0%     10x  min     27.0 us  RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+
+clock warm-ups: 1, 0.1 s

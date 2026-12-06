@@ -100,26 +100,92 @@ internal sealed class LoweringUnit
     /// <summary>True when the unit only re-interprets memory (no launch).</summary>
     public bool IsView => Node is { Op.Category: OpCategory.View };
 
-    /// <summary>All graph nodes this unit implements, in execution order.</summary>
+    /// <summary>All graph nodes this unit implements, in execution order (a new collection on every read).</summary>
+    /// <remarks>
+    /// Filled into one list instead of spreading temporary arrays (#1952: the lowerer reads it in every pass over the units, which made this
+    /// getter the largest single cost of lowering a graph of thousands of units).
+    /// </remarks>
     public IEnumerable<Node> Nodes
     {
         get
         {
             if (Fused is null)
             {
-                return BiasAdd is null ? [.. Absorbed ?? [], Node!] : [.. Gathers ?? [], .. Absorbed ?? [], Node!, BiasAdd];
+                if (BiasAdd is null && Absorbed is null or { Count: 0 })
+                {
+                    return [Node!];
+                }
+
+                var plain = new List<Node>((Gathers?.Count ?? 0) + (Absorbed?.Count ?? 0) + 2);
+                if (BiasAdd is not null && Gathers is not null)
+                {
+                    plain.AddRange(Gathers);
+                }
+
+                if (Absorbed is not null)
+                {
+                    plain.AddRange(Absorbed);
+                }
+
+                plain.Add(Node!);
+                if (BiasAdd is not null)
+                {
+                    plain.Add(BiasAdd);
+                }
+
+                return plain;
             }
 
-            Node[] dual = Dual is { } pair ? [pair.A, pair.B] : ConvHead is not null ? [ConvHead] : MatMulHead is not null ? [MatMulHead] : [];
-            Node[] head = NormHead is null ? PoolHead is null ? [] : [PoolHead] : [NormHead];
-            Node[] tail = NormTail is null ? [] : [NormTail];
+            var nodes = new List<Node>((Gathers?.Count ?? 0) + Fused.Count + 4 + (PoolTail is null ? 0 : 4));
+            if (Gathers is not null)
+            {
+                nodes.AddRange(Gathers);
+            }
+
             if (ExpertSum is { } sum)
             {
-                return [.. Gathers ?? [], sum.Product, .. Fused, sum.Permute, sum.Reduce];
+                nodes.Add(sum.Product);
+                nodes.AddRange(Fused);
+                nodes.Add(sum.Permute);
+                nodes.Add(sum.Reduce);
+                return nodes;
             }
 
-            Node[] pooled = PoolTail is null ? [] : [.. PoolTail.Nodes];
-            return [.. Gathers ?? [], .. dual, .. head, .. Fused, .. tail, .. pooled];
+            if (Dual is { } pair)
+            {
+                nodes.Add(pair.A);
+                nodes.Add(pair.B);
+            }
+            else if (ConvHead is not null)
+            {
+                nodes.Add(ConvHead);
+            }
+            else if (MatMulHead is not null)
+            {
+                nodes.Add(MatMulHead);
+            }
+
+            if (NormHead is not null)
+            {
+                nodes.Add(NormHead);
+            }
+            else if (PoolHead is not null)
+            {
+                nodes.Add(PoolHead);
+            }
+
+            nodes.AddRange(Fused);
+            if (NormTail is not null)
+            {
+                nodes.Add(NormTail);
+            }
+
+            if (PoolTail is not null)
+            {
+                nodes.AddRange(PoolTail.Nodes);
+            }
+
+            return nodes;
         }
     }
 }

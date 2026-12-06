@@ -17,8 +17,7 @@ internal sealed class EsmFold
     private const int RecycleBins = 15;
     private const float RecycleMinBin = 3.375f;
     private const float RecycleMaxBin = 21.375f;
-    private const int AlignedErrorBins = 64;
-    private const float AlignedErrorMaxBin = 31f;
+    private const int AlignedErrorBins = FoldingTrunkGraph.AlignedErrorBins;
 
     private readonly int _sequenceChannels;
     private readonly int _pairChannels;
@@ -93,6 +92,10 @@ internal sealed class EsmFold
             FoldingMath.Add(_residueEmbedding.AsSpan(restypes[i] * cs, cs), s0.AsSpan(i * cs, cs));
         }
 
+        if (deviceTrunk is not null)
+        {
+            return RunOnDevice(s0, restypes, passes, deviceTrunk, cancellationToken);
+        }
 
         var recycleS = new float[n * cs];
         var recycleZ = new float[n * n * cz];
@@ -105,21 +108,14 @@ internal sealed class EsmFold
             FoldingMath.Add(s0, s);
             var z = _recycleZ.Apply(recycleZ, n * n);
             AddPairEmbeddings(z, bins, n);
-            if (deviceTrunk is not null)
+            foreach (var block in _blocks.Value)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                deviceTrunk.Run(s, z, n);
-            }
-            else
-            {
-                foreach (var block in _blocks.Value)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    block.Run(s, z, n);
-                }
+                block.Run(s, z, n);
             }
 
-            (atom14, state) = _structure.Run(_toStructureS.Apply(s, n), _toStructureZ.Apply(z, n * n), restypes);
+            var (pair, pairBias) = _structure.PairInputs(_toStructureZ.Apply(z, n * n), n);
+            (atom14, state) = _structure.Run(_toStructureS.Apply(s, n), pair, pairBias, restypes);
             recycleS = s;
             recycleZ = z;
             if (pass + 1 < passes)
@@ -129,6 +125,31 @@ internal sealed class EsmFold
         }
 
         return (Atom37(atom14, restypes), Plddt(state, n), Ptm(recycleZ, n, out var alignedError), alignedError);
+    }
+
+    // The passes on the model's devices (#1920, #1951): the recycling embeddings, the trunk, trunk2sm, the structure module and the aligned-error
+    // head run in the trunk graph; the host computes the distogram between passes and the pLDDT head.
+    private (float[] Atom37, float[] Plddt, float Ptm, float[] AlignedError) RunOnDevice(float[] s0, int[] restypes, int passes,
+        DeviceFoldingTrunk deviceTrunk, CancellationToken cancellationToken)
+    {
+        int n = restypes.Length;
+        deviceTrunk.Begin(s0, restypes);
+        var bins = new int[n * n];
+        float[] atom14 = [];
+        float[] state = [];
+        for (int pass = 0; pass < passes; pass++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            bool recycle = pass + 1 < passes;
+            (atom14, state) = deviceTrunk.Pass(bins, recycle);
+            if (recycle)
+            {
+                bins = Distogram(atom14, n);
+            }
+        }
+
+        float ptm = deviceTrunk.Ptm(out var alignedError);
+        return (Atom37(atom14, restypes), Plddt(state, n), ptm, alignedError);
     }
 
     // z += the recycled distogram embedding and the relative position embedding (diff = j − i clamped to ±bins, shifted by bins + 1).
@@ -142,7 +163,7 @@ internal sealed class EsmFold
             {
                 var row = z.AsSpan((i * n + j) * cz, cz);
                 FoldingMath.Add(_recycleDistogram.AsSpan(bins[i * n + j] * cz, cz), row);
-                int offset = Math.Clamp(j - i, -positionBins, positionBins) + positionBins + 1;
+                int offset = FoldingTrunkGraph.RelativePosition(i, j, positionBins);
                 FoldingMath.Add(_positionEmbedding.AsSpan(offset * cz, cz), row);
             }
         });
@@ -243,15 +264,8 @@ internal sealed class EsmFold
     private float Ptm(float[] z, int n, out float[] alignedError)
     {
         var logits = _alignedError.Apply(z, n * n);
-        float step = AlignedErrorMaxBin / (AlignedErrorBins - 2);
-        var centers = new float[AlignedErrorBins];
-        for (int b = 0; b < AlignedErrorBins; b++)
-        {
-            centers[b] = b * step + step / 2;
-        }
-
-        double clipped = Math.Max(n, 19);
-        double d0 = 1.24 * Math.Pow(clipped - 15, 1.0 / 3) - 1.8;
+        var centers = FoldingTrunkGraph.AlignedErrorCenters();
+        var weights = FoldingTrunkGraph.PtmWeights(n);
         var error = new float[n * n];
         var tm = new double[n];
         Parallel.For(0, n, i =>
@@ -265,7 +279,7 @@ internal sealed class EsmFold
                 for (int b = 0; b < AlignedErrorBins; b++)
                 {
                     expected += row[b] * centers[b];
-                    term += row[b] / (1 + centers[b] * centers[b] / (d0 * d0));
+                    term += row[b] * weights[b];
                 }
 
                 error[i * n + j] = (float)expected;

@@ -116,6 +116,7 @@ public sealed class MultiSequenceCompilation : IDisposable
             BatchInvariant = c.BatchInvariant,
             ExactSingleRowActivations = c.ExactSingleRowActivations,
             MatMulKernels = c.MatMulKernels,
+            Performance = c.Performance,
             CacheFor = c.CacheFor,
             Progress = c.Progress,
             CancellationToken = c.CancellationToken,

@@ -110,6 +110,7 @@ internal static class HostingOptionsBuilder
         defaults.IdleTimeout = settings.IdleTimeoutSeconds is { } idle ? TimeSpan.FromSeconds(idle) : defaults.IdleTimeout;
         defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
         defaults.BatchInvariant = runtime.BatchInvariant ?? defaults.BatchInvariant;
+        ApplyPerformance(defaults.Performance ??= new(), runtime);
         defaults.PackageGraphs = runtime.PackageGraphs ?? defaults.PackageGraphs;
         defaults.AudioFeatureExtraction = runtime.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction;
         defaults.WarmUp = runtime.WarmUp ?? defaults.WarmUp;
@@ -117,6 +118,15 @@ internal static class HostingOptionsBuilder
         defaults.KvCacheTokens = settings.KvCacheTokens ?? defaults.KvCacheTokens;
         defaults.Projector = settings.MmprojPath ?? defaults.Projector;
         defaults.ChatTemplate = settings.ChatTemplatePath ?? defaults.ChatTemplate;
+    }
+
+    /// <summary>Sets what the command line chose about the performance options on <paramref name="performance"/>; what it left open keeps the value already there.</summary>
+    public static void ApplyPerformance(HostedPerformanceOptions performance, RuntimeSettings runtime)
+    {
+        performance.Bf16ResidualStream = runtime.Bf16Residual ?? performance.Bf16ResidualStream;
+        performance.Bf16GatedActivations = runtime.Bf16GatedActivations ?? performance.Bf16GatedActivations;
+        performance.Bf16ProjectionOutputs = runtime.Bf16ProjectionOutputs ?? performance.Bf16ProjectionOutputs;
+        performance.FusedAttentionGate = runtime.FusedAttentionGate ?? performance.FusedAttentionGate;
     }
 
     /// <summary>Sets what the command line chose about experts on <paramref name="experts"/>; what it left open keeps the value already there (a hosting file's).</summary>

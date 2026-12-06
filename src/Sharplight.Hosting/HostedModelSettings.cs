@@ -82,6 +82,9 @@ public sealed record HostedModelSettings
     /// <summary>Batch-invariant serving of a chat model (<see cref="Llm.LlmLoadOptions.BatchInvariant"/>).</summary>
     public bool BatchInvariant { get; init; }
 
+    /// <summary>Overrides of the engine's performance defaults (<see cref="Tasks.TaskLoadOptions.Performance"/>).</summary>
+    public Runtime.PerformanceOptions Performance { get; init; } = Runtime.PerformanceOptions.Default;
+
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<see cref="Models.AdapterOptions.PackageGraphs"/>).</summary>
     public Models.PackageGraphs PackageGraphs { get; init; }
 
@@ -146,6 +149,7 @@ public sealed record HostedModelSettings
             Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
             BatchInvariant = model.BatchInvariant ?? defaults.BatchInvariant ?? false,
+            Performance = HostedPerformanceOptions.Resolve(model.Performance, defaults.Performance),
             PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs ?? Models.PackageGraphs.Auto,
             AudioFeatureExtraction = model.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction ?? Tasks.AudioFeatureExtraction.Auto,
             WarmUp = model.WarmUp ?? defaults.WarmUp ?? true,

@@ -31546,9 +31546,10 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 9e-7 (CPU) / 1.8e-5 (CUDA) relative RMS",
+        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 9e-7 (CPU) / 1.7e-5 (Vulkan, CUDA) relative RMS",
         "providers": [
           "CPU",
+          "Vulkan",
           "CUDA"
         ],
         "date": "2026-12-02",
@@ -52945,6 +52946,158 @@
           "section": "11",
           "cells": {
             "repositories": "moojink/openvla-7b-oft-finetuned-libero-spatial-object-goal-10",
+            "formats": "safetensors \u002B .pt heads; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "openvla-oft-bridge",
+      "name": "OpenVLA-OFT Bridge",
+      "kind": "robot-action",
+      "family": "OpenVLA",
+      "architecture": "openvla",
+      "level": "verified",
+      "gated": false,
+      "publisher": {
+        "name": "szang18 (community fine-tune)",
+        "url": "https://huggingface.co/szang18"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors \u002B action head",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 18172570918,
+          "companions": [],
+          "repository": "szang18/openvla-oft-bridge-150k",
+          "revision": "fba77051b055bac30a8b95ca08936d362a46d4a4",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors.index.json",
+            "model-*.safetensors",
+            "preprocessor_config.json",
+            "processor_config.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "added_tokens.json",
+            "dataset_statistics.json",
+            "action_head--150000_checkpoint.pt",
+            "proprio_projector--150000_checkpoint.pt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 60912,
+              "gitOid": "4244b0f3bc52d7ee7a6227871a0c84736eaf8923"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 136,
+              "gitOid": "2cefc1e51e6ccfe846d2b509ced403df73a8efe2"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 94764,
+              "gitOid": "bd7cc8ff8070ead248023feae55303f5a3b900d1"
+            },
+            {
+              "path": "model-00001-of-00004.safetensors",
+              "size": 4925122448,
+              "sha256": "02b787b272efcc9c2259f1cf4add66668d7a657eb84cba3847e2bd38d3bf9f25"
+            },
+            {
+              "path": "model-00002-of-00004.safetensors",
+              "size": 4947392496,
+              "sha256": "58c3e60038f31011b4326b18225b1dfe19d46a22808d9cd4767673c6e9e3c927"
+            },
+            {
+              "path": "model-00003-of-00004.safetensors",
+              "size": 4947417456,
+              "sha256": "c720c4c2d9d362f6214089356ff070cfd31d754157d34af7d72161e47c0a698a"
+            },
+            {
+              "path": "model-00004-of-00004.safetensors",
+              "size": 262668432,
+              "sha256": "a877e3fece1feafb80f59f91585ce04379ee39e2bf9a25cb7b4acf237e896e60"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 1650,
+              "gitOid": "92975ace548590d24f65f497d7610af3b92b4dcd"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 130,
+              "gitOid": "f892f8a8f53e2f3603a7cf86043a1add317c1787"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1842976,
+              "gitOid": "591f1fc6ff695d967513100f707e66d5bf731414"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 499723,
+              "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1192,
+              "gitOid": "d39defd338dee423ae0a71abfd7ea69a44fb1e52"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 552,
+              "gitOid": "ab75c8e0a22550f0667501a0c52758f071a9efd8"
+            },
+            {
+              "path": "added_tokens.json",
+              "size": 21,
+              "gitOid": "8671820d1bb0dfd4dd92d5bd0fa9b5a7773f843e"
+            },
+            {
+              "path": "dataset_statistics.json",
+              "size": 2921,
+              "gitOid": "d19100b9b90d50436e386813e2d0fc4e7719cc7a"
+            },
+            {
+              "path": "action_head--150000_checkpoint.pt",
+              "size": 302242674,
+              "sha256": "c4b7a64262ad7636f8e8ea5f2a1e4e1d55905bd4bb496cd3cab7db481695257e"
+            },
+            {
+              "path": "proprio_projector--150000_checkpoint.pt",
+              "size": 67258872,
+              "sha256": "c9593015285ec01645b2041270d7169ee1d6d51003d59cac8fb4a5d836ef035d"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "openvla-oft\u0027s get_vla_action (L1-regression head, proprio projector, bidirectional attention as its transformers 4.40.1 fork runs it; TensorFlow center crop; Bridge constants), float32 on the CPU and bfloat16 on CUDA",
+        "summary": "5 x 7 action chunk within 5.9e-4 (normalized) / 4.8e-5 (actions) max abs of the float32 reference on Vulkan and CUDA; image rows 6.8e-4 relative RMS; center crop byte-identical; ~55-80 ms per chunk on an RTX 4090",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "one 224 px third-person camera (center-cropped to 90 % of the area) \u002B a 7-value state \u002B instruction \u2192 a chunk of 5 7-D end-effector delta actions in one parallel-decoding pass (L1-regression MLP head), q01 / q99 statistics of BridgeData V2 (RobotActionOptions.Dataset: bridge_dataset); a community OFT fine-tune (no official Bridge OFT checkpoint is published); no license is declared on the Hub",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "szang18/openvla-oft-bridge-150k",
             "formats": "safetensors \u002B .pt heads; .slm"
           }
         }

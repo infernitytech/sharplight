@@ -431,6 +431,23 @@ internal sealed partial class GraphLowerer
 
                 name[v] = "a" + args.Count;
                 parameters.Add($", float a{args.Count}");
+                // A residual that dequantizes int8 codes with a channels-last form (#1924): the code times the scale, rounded once as the
+                // producer's Mul was (__fmul_rn: never contracted into the Add after it); rcl is the store's channels-last index.
+                if (cuda && macro == "CI8_EPI" && kind == 2 && _int8Residuals.TryGetValue(v, out var residual))
+                {
+                    if (_int8Staged.TryGetValue(residual.Codes, out var codes8))
+                    {
+                        reads.Add(residual.Scale is { } scale ? $"__fmul_rn((float)p.e{args.Count}[rcl], p.{scalars.Of(scale)})" : $"(float)p.e{args.Count}[rcl]");
+                        args.Add(codes8);
+                        continue;
+                    }
+
+                    if (_int8ResidualF32.ContainsKey(v))
+                    {
+                        throw new InvalidOperationException($"conv {conv.Output.Name}: the residual {v.Name} is not stored and its codes {residual.Codes.Name} have no int8 channels-last form.");
+                    }
+                }
+
                 reads.Add(kind switch
                 {
                     0 => $"p.e{args.Count}[0]",
@@ -482,7 +499,7 @@ internal sealed partial class GraphLowerer
 
         var src = new StringBuilder();
         src.Append(cuda ? NativeMmqEpilogueHelpers : "#include \"math_ext.slang\"\n");
-        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((_, i) => cuda ? $"const float* e{i}; " : $"float* e{i}; "))}");
+        src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_FIELDS {string.Concat(args.Select((a, i) => !cuda ? $"float* e{i}; " : a.Type == DataType.I8 ? $"const signed char* e{i}; " : $"const float* e{i}; "))}");
         if (cuda)
         {
             src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_SCALARS {scalars.Fields}");
@@ -516,15 +533,11 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool LowerConvInt8WithCodes(Node n, ConvEpilogue fused)
     {
-        var w = n.Inputs[1];
         var output = n.Output;
-        long o = w.Shape[0].Fixed;
-        long kp = ConvInt8GeometryOf(n).Kp;
-        long hwo = output.Shape[2].Fixed * output.Shape[3].Fixed;
         string? symbol = output.Shape[0].IsSymbolic ? output.Shape[0].Symbol : null;
         long first = symbol is null ? output.Shape[0].Fixed : 1;
         long last = symbol is null ? first : Bound(Dim.Sym(symbol));
-        bool Folds(long batch) => ChooseConvInt8(batch * hwo, o, kp / ConvInt8StepK).Split == 1;
+        bool Folds(long batch) => ConvInt8FoldsCodes(n, batch);
         bool any = false, all = true;
         for (long b = first; b <= last; b++)
         {
@@ -572,9 +585,23 @@ internal sealed partial class GraphLowerer
     {
         if (pool is not null)
         {
-            return LowerConvInt8Pooled(n, fused, pool);
+            return pool.Group.Codes is null
+                ? LowerConvInt8Pooled(n, fused, pool, true, false)
+                : LowerInt8ResidualProducer(pool.Group.Output, (storeY, again) => LowerConvInt8Pooled(n, fused, pool, storeY, again));
         }
 
+        // A group whose f32 output only residual epilogues read as codes (#1924) is stored only for the batches that need it.
+        return fused?.Codes is null
+            ? LowerConvInt8Store(n, fused, true, false)
+            : LowerInt8ResidualProducer(fused.Output, (storeY, again) => LowerConvInt8Store(n, fused, storeY, again));
+    }
+
+    /// <summary>
+    /// The launch of <see cref="LowerConvInt8Launch"/> without a pool; with <paramref name="storeY"/> false a group with codes stores only
+    /// them (<see cref="_int8ResidualF32"/>, #1924), <paramref name="again"/>: the codes' int8 form was registered by this node's other launch.
+    /// </summary>
+    private bool LowerConvInt8Store(Node n, ConvEpilogue? fused, bool storeY, bool again)
+    {
         var epilogue = fused is null ? null : ConvInt8EpilogueSource(n, fused);
         if (fused is not null && epilogue is null)
         {
@@ -595,7 +622,8 @@ internal sealed partial class GraphLowerer
         long ho = y.Shape[2], wo = y.Shape[3], hwo = ho * wo;
         // A group's codes (#1722): only their int8 channels-last form, beside y.
         var int8Out = fused?.Codes is { } codesValue
-            ? Int8OutputFor(codesValue, y, o) is { } co ? co with { Only = false }
+            ? again && _int8Staged.TryGetValue(codesValue, out var registered) ? (registered, !storeY)
+                : Int8OutputFor(codesValue, y, o) is { } co ? co with { Only = !storeY }
                 : throw new InvalidOperationException($"conv {n.Output.Name}: the int8 form of {codesValue.Name} cannot be stored by the convolution.")
             : Int8OutputFor(outputValue, y, o);
         long bound = y.Symbol is null ? y.Shape[0] : Bound(Dim.Sym(y.Symbol));
@@ -669,7 +697,9 @@ internal sealed partial class GraphLowerer
         var epilogueArgs = epilogue?.Args ?? [];
         Node[] nodes = fused is null ? [n] : [n, .. fused.Group];
         string label = $"conv {n.Output.Name} [{c}→{o} {kh}x{kw} s{st[0]} g1]{(fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(u => u.Op.Name))}]")} int8{(g.SpaceToDepth ? " s2d" : "")}"
-                       + (int8Out is { Only: true } ? " int8 out only" : fused?.Codes is not null ? " +int8 codes out" : int8Out is not null ? " +int8 out" : "");
+                       + (fused?.Codes is not null ? int8Out is { Only: true } ? " int8 codes out only" : " +int8 codes out"
+                           : int8Out is { Only: true } ? " int8 out only" : int8Out is not null ? " +int8 out" : "")
+                       + ResidualCodesLabel(epilogue?.Args);
         var writes = new List<TensorRef>();
         if (int8Out is not { Only: true })
         {
@@ -701,7 +731,7 @@ internal sealed partial class GraphLowerer
     /// Every batch takes this launch (64-value steps, no K split). The codes are the same as the separate launches': the conv's epilogue,
     /// the largest code of each window (#1735) and the group's expressions as every int8 conv store writes them.
     /// </summary>
-    private bool LowerConvInt8Pooled(Node n, ConvEpilogue? fused, ConvInt8Pool pool)
+    private bool LowerConvInt8Pooled(Node n, ConvEpilogue? fused, ConvInt8Pool pool, bool storeY, bool again)
     {
         var epilogue = ConvInt8EpilogueSource(n, fused, pool);
         if (epilogue is null)
@@ -729,22 +759,26 @@ internal sealed partial class GraphLowerer
         long tilesY = Grid.Div(pho, pool.BlockRows), tilesX = Grid.Div(pwo, pool.BlockColumns);
 
         // The pooled codes for their int8 readers, and the group's f32 output (none where the codes are the group's only output).
+        // Without storeY (#1924: residual epilogues read the codes instead) only the codes.
         var codesValue = pool.Group.Codes ?? pool.Group.Output;
-        if (_int8Staged.ContainsKey(codesValue))
+        if (_int8Staged.ContainsKey(codesValue) && !again)
         {
             throw new InvalidOperationException($"conv {n.Output.Name}: the int8 form of {codesValue.Name} is already written.");
         }
 
-        TensorRef? y = pool.Group.Codes is null ? null : Produce(pool.Group.Output);
+        TensorRef? y = pool.Group.Codes is null || !storeY ? null : Produce(pool.Group.Output);
         if (y is not null && ConvOutputGap(y) != 0)
         {
             throw new InvalidOperationException($"conv {n.Output.Name}: the pooled output {pool.Group.Output.Name} is not dense.");
         }
 
-        var bounds = BoundShape(codesValue.Shape);
         string? symbol = codesValue.Shape[0].IsSymbolic ? codesValue.Shape[0].Symbol : null;
-        var y8 = RootScratch(DataType.I8, [bounds[0], pho, pwo, o], symbol, codesValue);
-        _int8Staged[codesValue] = y8;
+        if (!_int8Staged.TryGetValue(codesValue, out var y8))
+        {
+            var bounds = BoundShape(codesValue.Shape);
+            y8 = RootScratch(DataType.I8, [bounds[0], pho, pwo, o], symbol, codesValue);
+            _int8Staged[codesValue] = y8;
+        }
 
         var cfg = new ConvInt8Config(pool.WarpsM, 2, 1, (int)steps);
         var macros = Macros(("C", g.C), ("CP", g.Cp), ("CHUNK", g.Chunk), ("H", x.Shape[1]), ("W", x.Shape[2]), ("O", o), ("HO", ho), ("WO", wo),
@@ -765,7 +799,7 @@ internal sealed partial class GraphLowerer
         Node[] nodes = [n, .. fused?.Group ?? [], pool.Pool, .. pool.Group.Group];
         string label = $"conv {n.Output.Name} [{c}→{o} {kh}x{kw} s{st[0]} g1]{(fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(u => u.Op.Name))}]")} int8{(g.SpaceToDepth ? " s2d" : "")}"
                        + $" +pool {kernel[0]}x{kernel[1]} s{pst[0]} fused[{string.Join(",", pool.Group.Group.Select(g => g.Op.Name))}] {pool.BlockRows}x{pool.BlockColumns}"
-                       + (y is null ? " int8 out only" : " +int8 codes out");
+                       + (y is null ? " int8 out only" : " +int8 codes out") + ResidualCodesLabel(epilogue.Value.Args);
         TensorRef[] writes = y is null ? [y8] : [y, y8];
         var epilogueArgs = epilogue.Value.Args;
         Emit(label, nodes, [Always(kernelCode, b => new Grid((uint)(Rows(b, sizeRef) * tilesY * tilesX), (uint)columns, 1))],

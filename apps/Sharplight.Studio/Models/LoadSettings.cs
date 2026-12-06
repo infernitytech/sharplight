@@ -107,6 +107,12 @@ internal sealed record LoadSettings
     /// </summary>
     public MatrixPrecision MatrixPrecision { get; init; }
 
+    /// <summary>
+    /// Overrides of the engine's performance choices for the graphs a load compiles (<c>TaskLoadOptions.Performance</c>: bf16 residual stream,
+    /// gated activations and projection outputs, the fused attention gate); every choice left null follows the engine's default.
+    /// </summary>
+    public PerformanceOptions Performance { get; init; } = PerformanceOptions.Default;
+
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<c>AdapterOptions.PackageGraphs</c>); other files ignore it.</summary>
     public Sharplight.Models.PackageGraphs PackageGraphs { get; init; }
 

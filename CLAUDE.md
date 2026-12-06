@@ -160,7 +160,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
   property, with the toggle at most as a measurement override. Promoted so far (#493, #1081, list in docs/api-overview.md "Feature toggles"):
   `DeviceOptions.Threads`, `TaskLoadOptions.MatrixPrecision` / `Experts.*` / `SegmentReserveBytes` / `SegmentTiming` / `LoadTiming` /
-  `WeightWarmup` / `FragmentationCheck`, `DeviceOptions.SubmissionBudget` / `ConcurrentWorkgroups` / `SubgroupSize` / `MaxSharedMemoryBytes`
+  `WeightWarmup` / `FragmentationCheck` / `Performance` (#1966: `PerformanceOptions`, nullable overrides of speed / precision defaults; a new
+  default that trades precision for speed gets a member there), `DeviceOptions.SubmissionBudget` / `ConcurrentWorkgroups` / `SubgroupSize` / `MaxSharedMemoryBytes`
   and the native library locations (`VulkanProviderOptions.LibraryPath` / `VisibleDevices`, `CudaProviderOptions.RuntimeDirectory` /
   `BlasDirectory`, `SharplightVideoOptions.FfmpegDirectory`, `NativeAudioDeviceOptions.LibraryPath`, #1091: static loaders, configured by the
   provider / codec constructor, a different value after the first load throws). Overrides of typed options are read only in `Runtime/ProcessOverrides.cs` (never in an option's

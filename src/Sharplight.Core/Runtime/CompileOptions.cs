@@ -125,6 +125,13 @@ public sealed record CompileOptions
     public MatMulKernelOptions? MatMulKernels { get; init; }
 
     /// <summary>
+    /// Overrides of the performance defaults that trade a little precision for speed (bf16 residual stream, bf16 intermediate stores, fused
+    /// attention gate; #1966). Default: <see cref="PerformanceOptions.Default"/>, every choice left to the engine. Loads set it from
+    /// <see cref="Tasks.TaskLoadOptions.Performance"/>.
+    /// </summary>
+    public PerformanceOptions Performance { get; init; } = PerformanceOptions.Default;
+
+    /// <summary>
     /// Compilation cache to use on a device (kernel binaries, pipeline caches): consulted before compiling and
     /// filled with everything the compilation used. Null = the provider's own per-user caches only.
     /// </summary>

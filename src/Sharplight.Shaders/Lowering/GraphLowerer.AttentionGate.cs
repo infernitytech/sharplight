@@ -43,11 +43,12 @@ internal sealed partial class GraphLowerer
     /// Finds the plain elementwise units that are exactly <c>Mul(o, Sigmoid(gate))</c> (either operand order) over one shape, whose o is the
     /// output of an attention node read by the Mul only, whose sigmoid is read by the Mul only and whose product leaves the unit as its only
     /// output (<see cref="AttentionGateGroup"/>, #1480). Whether the attention computes the product is decided when it is lowered
-    /// (<see cref="PlanAttentionGate"/>). <c>SHARPLIGHT_ATTN_GATE=0</c> disables it.
+    /// (<see cref="PlanAttentionGate"/>). <see cref="PerformanceOptions.FusedAttentionGate"/> = false (a load, #1966) or <c>SHARPLIGHT_ATTN_GATE=0</c>
+    /// (the process) disables it.
     /// </summary>
     private void FindAttentionGateGroups(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
-        if (!DiagnosticSwitches.AttentionGate || _opt.Compile.BatchInvariant || !_compiler.CompilesCuda(_opt.Target) || !_opt.Has(DeviceFeatures.NativeAttention))
+        if (!DiagnosticSwitches.AttentionGate || _opt.Compile.Performance.FusedAttentionGate is false || _opt.Compile.BatchInvariant || !_compiler.CompilesCuda(_opt.Target) || !_opt.Has(DeviceFeatures.NativeAttention))
         {
             return;
         }

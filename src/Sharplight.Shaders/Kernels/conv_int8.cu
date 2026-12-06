@@ -16,7 +16,8 @@
 //                    order), resets the counter and stores.
 //                    The store: v = (float)sum * scale[o] (+ bias[o]), then CI8_EPI(v, o, r) when defined (the generated epilogue, defined
 //                    before this file with CI8_EPI_FIELDS: scales, quantize / dequantize, ReLU, residual (r: the dense [N, O, HO, WO] index);
-//                    one-element constants as CI8_EPI_SCALARS (float c0; ...) after n (#1740);
+//                    one-element constants as CI8_EPI_SCALARS (float c0; ...) after n (#1740); a residual that dequantizes int8 codes
+//                    reads them (const signed char* e<i>) at the channels-last index rcl = (n * HO * WO + pix) * O + o (#1924);
 //                    with CI8_EPI_CODES it takes a fourth argument, the codes of a value inside the group that CI8_Y8 stores instead of y's),
 //                    stored into y [N, O, HO, WO] f32 (+ n * Y_GAP: a batch-strided concatenation slice) unless CI8_Y is 0, and with CI8_Y8 as
 //                    the int8 channels-last input of the next int8 convolutions (y8 [N][HO][WO][O], the value rounded and clamped: the
@@ -536,6 +537,9 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
 #endif
 #ifdef CI8_EPI
                     const ci8_u64 r = ((ci8_u64)n * O + o) * CI8_HWO + pix;
+                    // The channels-last index [N][HO][WO][O] (a residual read from int8 codes, #1924).
+                    const ci8_u64 rcl = ((ci8_u64)n * CI8_HWO + pix) * O + o;
+                    (void)rcl;
 #ifdef CI8_EPI_CODES
                     float code;
                     v = CI8_EPI(v, o, r, code);

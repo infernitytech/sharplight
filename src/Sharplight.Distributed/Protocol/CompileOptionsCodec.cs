@@ -20,6 +20,9 @@ internal static class CompileOptionsCodec
         }
 
         w.Bool(options.BatchInvariant);
+        var performance = options.Performance;
+        w.Int32(Tristate(performance.Bf16ResidualStream)).Int32(Tristate(performance.Bf16GatedActivations));
+        w.Int32(Tristate(performance.Bf16ProjectionOutputs)).Int32(Tristate(performance.FusedAttentionGate));
     }
 
     /// <summary>The options as sent; the worker adds its own weight sharing, expert store and cancellation.</summary>
@@ -44,6 +47,13 @@ internal static class CompileOptionsCodec
             }
             : null;
         bool batchInvariant = r.Bool();
+        var performance = new PerformanceOptions
+        {
+            Bf16ResidualStream = Tristate(r.Int32()),
+            Bf16GatedActivations = Tristate(r.Int32()),
+            Bf16ProjectionOutputs = Tristate(r.Int32()),
+            FusedAttentionGate = Tristate(r.Int32()),
+        };
         return new CompileOptions
         {
             MaxTokens = maxTokens,
@@ -57,6 +67,7 @@ internal static class CompileOptionsCodec
             ExactSingleRowActivations = exactSingleRow,
             MatMulKernels = kernels,
             BatchInvariant = batchInvariant,
+            Performance = performance == PerformanceOptions.Default ? PerformanceOptions.Default : performance,
             SharedWeights = sharedWeights,
             DiskExperts = diskExperts,
             CancellationToken = cancellationToken,

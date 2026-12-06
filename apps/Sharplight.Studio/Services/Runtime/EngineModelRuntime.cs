@@ -476,6 +476,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.Devices = [.. slots];
         options.DisabledFeatures.UnionWith(disabled);
         options.MatrixPrecision = request.Settings.MatrixPrecision;
+        options.Performance = request.Settings.Performance ?? PerformanceOptions.Default;
         options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
         options.Log = LoadLog(model.OnLoadMessage);
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
@@ -511,6 +512,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Fallback = offload ? new DeviceSlot { Device = Open(cpu!, disabled) } : null,
             Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
+            Performance = settings.Performance ?? PerformanceOptions.Default,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             AudioFeatureExtraction = settings.AudioFeatureExtraction,
             WarmUp = settings.WarmUp,
@@ -538,6 +540,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
             BatchInvariant = settings.BatchInvariant,
+            Performance = settings.Performance ?? PerformanceOptions.Default,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,

@@ -447,9 +447,10 @@ public sealed class QuantizedProductGemmTests
     /// <summary>
     /// A ResNet stem as an ONNX QDQ file imports it (#1735): x [T, 3, size, size] → QDQ → 7x7 stride-2 conv (64 channels) → ReLU → QDQ →
     /// 3x3 stride-2 max pool → QDQ → 3x3 conv → ReLU → QDQ; with <paramref name="residual"/> the pool's dequantized QDQ is a graph output too
-    /// (layer1's identity shortcut reads it), so its f32 values are stored beside the int8 codes.
+    /// (layer1's identity shortcut reads it), so its f32 values are stored beside the int8 codes. With <paramref name="shortcut"/> the 3x3
+    /// conv is the first of an identity block as in ResNet-18's layer1: → ReLU → QDQ → 3x3 conv → QDQ, + the pool's QDQ → ReLU → QDQ.
     /// </summary>
-    private static (ComputeGraph Graph, Value X) QdqStemPool(int size, bool residual)
+    private static (ComputeGraph Graph, Value X) QdqStemPool(int size, bool residual, bool shortcut = false)
     {
         const int O = 64;
         var tg = new TG();
@@ -486,7 +487,15 @@ public sealed class QuantizedProductGemmTests
         var h = Qdq(pooled, OutputScale);
         var conv = b.Emit1("Conv", [h, tg.WF("w2", Weights(O, O * 9, 1736), O, O, 3, 3), Constant("b2", Rnd.F(O, 9, 0.5f), O)],
             Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
-        b.Output("y", Qdq(b.Emit1("Relu", [conv]), OutputScale));
+        var y = Qdq(b.Emit1("Relu", [conv]), OutputScale);
+        if (shortcut)
+        {
+            var second = b.Emit1("Conv", [y, tg.WF("w3", Weights(O, O * 9, 1737), O, O, 3, 3), Constant("b3", Rnd.F(O, 10, 0.5f), O)],
+                Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
+            y = Qdq(b.Emit1("Relu", [b.Add(Qdq(second, 0.04f), h)]), OutputScale);
+        }
+
+        b.Output("y", y);
         if (residual)
         {
             b.Output("h", h);
@@ -496,22 +505,43 @@ public sealed class QuantizedProductGemmTests
     }
 
     [Theory]
-    [InlineData(32, true, 2)]
-    [InlineData(32, false, 3)]
-    [InlineData(28, true, 1)] // 49 pool pixels: the last 8-pixel group is partial
-    [InlineData(30, true, 2)] // 15 x 15 stem outputs, 8 x 8 pooled: the last pool windows' taps reach past the stem's output
-    [InlineData(64, true, 2)] // 16 x 16 pooled: CUDA's pooled blocks (#1904) split the pooled rows and columns, partial at the end
-    [InlineData(64, false, 1)]
-    [InlineData(31, true, 1)] // an odd image: the stem reads it without space-to-depth, the pool still in its store
-    public void QdqStemPoolReadsTheConvsInt8Codes(int size, bool residual, int t)
+    [InlineData(32, true, 2, true)]
+    [InlineData(32, false, 3, true)] // #1931: the pooled codes only the conv reads: the pool stores only their int8 form
+    [InlineData(28, true, 1, true)] // 49 pool pixels: the last 8-pixel group is partial
+    [InlineData(30, true, 2, true)] // 15 x 15 stem outputs, 8 x 8 pooled: the last pool windows' taps reach past the stem's output
+    [InlineData(64, true, 2, true)] // 16 x 16 pooled: CUDA's pooled blocks (#1904) split the pooled rows and columns, partial at the end
+    [InlineData(64, false, 1, true)]
+    [InlineData(31, true, 1, true)] // an odd image: the stem reads it without space-to-depth, the pool still in its store
+    [InlineData(32, true, 2, false)] // SHARPLIGHT_QDQ_POOLED_CODES=0: the post-pool QDQ group folds the pool (#1735)
+    [InlineData(32, false, 3, false)]
+    [InlineData(31, true, 1, false)]
+    public void QdqStemPoolReadsTheConvsInt8Codes(int size, bool residual, int t, bool pooledCodes)
     {
         Gpu.Require();
+        var before = QuantizedProducts.PooledCodesOverride.Value;
+        QuantizedProducts.PooledCodesOverride.Value = pooledCodes;
+        try
+        {
+            StemPoolReadsTheConvsInt8Codes(size, residual, t, pooledCodes);
+        }
+        finally
+        {
+            QuantizedProducts.PooledCodesOverride.Value = before;
+        }
+    }
+
+    private static void StemPoolReadsTheConvsInt8Codes(int size, bool residual, int t, bool pooledCodes)
+    {
         var (g, x) = QdqStemPool(size, residual);
-        // The pool reads the stem's codes (QuantizedProducts pools them and scales after).
-        Assert.True(QuantizedProducts.IsInt8(Assert.Single(g.Nodes, n => n.Op.Name == "Pool").Inputs[0]));
+        // The pool reads the stem's codes (QuantizedProducts pools them and scales after); with #1929 its output is the codes the conv reads.
+        var pool = Assert.Single(g.Nodes, n => n.Op.Name == "Pool");
+        Assert.True(QuantizedProducts.IsInt8(pool.Inputs[0]));
+        Assert.Equal(pooledCodes, QuantizedProducts.IsInt8(pool.Output));
+        Assert.Equal(pooledCodes, g.Nodes.Any(n => n.Op.Name == "Conv" && n.Inputs[0] == pool.Output));
         var labels = new List<string>();
         Diff.Check("Pool.qdq-int8", g, [new Step(t, 0, [(x, Rnd.F((long)t * 3 * size * size, 5, 2f))])], atol: OutputScale * 1.01, rtol: 1e-4, maxTokens: 4,
-            what: $"size {size} residual {residual} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+            what: $"size {size} residual {residual} T={t} pooled codes {pooledCodes}",
+            inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
 
         TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
         Assert.SkipUnless(Int8ConvAvailable, "The int8 convolution runs on CUDA devices with int8 MMA and Vulkan devices with int8 cooperative matrices and "
@@ -525,14 +555,66 @@ public sealed class QuantizedProductGemmTests
             // The stem reads the image space-to-depth (stride 1 over 16 channels, 16-byte copies) where its size is even.
             Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("[3→64", StringComparison.Ordinal)
                                          && l.Contains(size % 2 == 0 && Sharplight.Shaders.DiagnosticSwitches.ConvInt8SpaceToDepth ? " s2d +pool 3x3 s2" : "int8 +pool 3x3 s2", StringComparison.Ordinal) && l.Contains(residual ? "+int8 codes out" : "int8 out only", StringComparison.Ordinal));
-            Assert.DoesNotContain(labels, l => l.StartsWith("Pool+fused[", StringComparison.Ordinal));
+            Assert.DoesNotContain(labels, l => l.StartsWith("Pool", StringComparison.Ordinal));
             return;
         }
 
         Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("[3→64", StringComparison.Ordinal)
                                      && l.Contains("int8 out only", StringComparison.Ordinal));
-        // The post-pool codes are stored only in their int8 form (the dequantized residual, a separate value, in f32 where it is an output).
-        Assert.Contains(labels, l => l.StartsWith("Pool+fused[", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
+        // The post-pool codes are stored only in their int8 form (the dequantized residual, a separate value, in f32 where it is an output);
+        // #1931: pooled codes without a dequantized reader by the pool alone.
+        Assert.Contains(labels, l => l.StartsWith(pooledCodes && !residual ? "Pool int8" : "Pool+fused[", StringComparison.Ordinal)
+                                     && l.Contains("int8 out only", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(32, 2)]
+    [InlineData(64, 1)]
+    [InlineData(31, 3)]
+    public void QdqStemPoolShortcutReadsThePooledCodes(int size, int t)
+    {
+        Gpu.Require();
+        // #1931 (ResNet-18's stem + layer1): the pooled codes are the first conv's input and, dequantized in the second conv's store, the
+        // identity shortcut. The pool (CUDA: the stem's store) writes the codes' int8 form; CUDA's shortcut reads that form (#1924), so the
+        // pooled f32 values are never stored there; Vulkan stores them beside the codes.
+        var before = QuantizedProducts.PooledCodesOverride.Value;
+        QuantizedProducts.PooledCodesOverride.Value = true;
+        try
+        {
+            StemPoolShortcutReadsThePooledCodes(size, t);
+        }
+        finally
+        {
+            QuantizedProducts.PooledCodesOverride.Value = before;
+        }
+    }
+
+    private static void StemPoolShortcutReadsThePooledCodes(int size, int t)
+    {
+        var (g, x) = QdqStemPool(size, false, shortcut: true);
+        var pool = Assert.Single(g.Nodes, n => n.Op.Name == "Pool");
+        Assert.True(QuantizedProducts.IsInt8(pool.Output));
+        var labels = new List<string>();
+        Diff.Check("Pool.qdq-int8-shortcut", g, [new Step(t, 0, [(x, Rnd.F((long)t * 3 * size * size, 5, 2f))])], atol: OutputScale * 4.01, rtol: 1e-4, maxTokens: 4,
+            what: $"size {size} T={t}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        Assert.SkipUnless(Int8ConvAvailable, "The int8 convolution runs on CUDA devices with int8 MMA and Vulkan devices with int8 cooperative matrices and "
+            + "32-lane subgroups (SHARPLIGHT_CONV_INT8 not 0).");
+        Assert.DoesNotContain(labels, l => l.Contains("stage int8", StringComparison.Ordinal));
+        Assert.DoesNotContain(labels, l => l.StartsWith("pool ", StringComparison.Ordinal));
+        bool cuda = TestSwitches.Provider == "cuda";
+        bool fromCodes = cuda && Sharplight.Shaders.DiagnosticSwitches.ConvInt8ResidualCodes;
+        Assert.Equal(fromCodes, labels.Any(l => l.Contains("Add", StringComparison.Ordinal) && l.Contains("residual from codes", StringComparison.Ordinal)));
+        if (cuda && Sharplight.Shaders.DiagnosticSwitches.ConvInt8PoolConv)
+        {
+            Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("[3→64", StringComparison.Ordinal)
+                                         && l.Contains("+pool 3x3 s2 fused[]", StringComparison.Ordinal)
+                                         && l.Contains(fromCodes ? "int8 out only" : "+int8 codes out", StringComparison.Ordinal));
+            return;
+        }
+
+        Assert.Contains(labels, l => l.StartsWith(fromCodes ? "Pool int8 out only" : "Pool +int8 out", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -603,6 +685,75 @@ public sealed class QuantizedProductGemmTests
         Assert.Equal(epilogue, labels.Any(l => l.Contains("+int8 codes out", StringComparison.Ordinal)));
         Assert.Equal(!epilogue, labels.Any(l => l.StartsWith("fused[", StringComparison.Ordinal) && l.Contains("Add", StringComparison.Ordinal)
                                                 && l.Contains("int8 out only", StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// An identity residual block as ResNet's QDQ files have it (#1924): x → QDQ → 3x3 conv → ReLU → QDQ = h0 (codes for the block's first
+    /// conv, dequantized for its shortcut); h0 → conv → ReLU → QDQ → conv → QDQ, + h0 → ReLU → QDQ = h1 (an output, and the codes of a last
+    /// conv → ReLU → QDQ = y). The second conv's store reads the shortcut h0 as its int8 codes times the scale.
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqIdentityBlock(int c, int size, int o)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, c, size, size);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s)
+        {
+            var scale = Constant($"q{s:R}", [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        float[] Weights(int rows, int row, int seed)
+        {
+            var codes = Rnd.F((long)rows * row, seed, 127f);
+            var weights = new float[codes.Length];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int i = 0; i < row; i++)
+                {
+                    weights[r * row + i] = MathF.Round(codes[r * row + i]) * 0.0002f * (1 + r % 5);
+                }
+            }
+
+            return weights;
+        }
+
+        Value Conv(string name, Value input, int inputs, int seed)
+            => b.Emit1("Conv", [input, tg.WF(name, Weights(o, inputs * 9, seed), o, inputs, 3, 3), Constant(name + ".b", Rnd.F(o, seed + 1, 0.5f), o)],
+                Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
+
+        var h0 = Qdq(b.Emit1("Relu", [Conv("w0", Qdq(x, InputScale), c, 1924)]), OutputScale);
+        var main = Qdq(Conv("w2", Qdq(b.Emit1("Relu", [Conv("w1", h0, o, 1926)]), OutputScale), o, 1928), 0.04f);
+        var h1 = Qdq(b.Emit1("Relu", [b.Add(main, h0)]), OutputScale);
+        b.Output("y", Qdq(b.Emit1("Relu", [Conv("w3", h1, o, 1930)]), OutputScale));
+        b.Output("h", h1);
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    [Theory]
+    [InlineData(16, 14, 64, false)] // 9 K steps: no split at any batch, so h0's producer stores only its codes
+    [InlineData(16, 32, 128, true)] // 18 K steps: on 128 SMs the second conv splits K at 1 sequence (its group a separate launch reading h0 as f32), not at 4
+    public void QdqIdentityResidualReadsTheShortcutCodes(int c, int size, int o, bool twoBatches)
+    {
+        Gpu.Require();
+        var (g, x) = QdqIdentityBlock(c, size, o);
+        Assert.All(g.Nodes.Where(n => n.Op.Name == "Conv"), n => Assert.True(n.Attributes.Get(StandardOps.Int8CodesAttribute, false)));
+        var labels = new List<string>();
+        Step At(int t) => new(t, 0, [(x, Rnd.F((long)t * c * size * size, 5 + t, 2f))]);
+        Diff.Check("Conv.qdq-int8-identity", g, twoBatches ? [At(1), At(4)] : [At(2)], atol: OutputScale * 4.01, rtol: 1e-4, maxTokens: 4,
+            what: $"c {c} o {o} size {size}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        Assert.SkipUnless(Int8ConvAvailable && TestSwitches.Provider == "cuda" && Sharplight.Shaders.DiagnosticSwitches.ConvInt8ResidualCodes,
+            "The residual from codes is CUDA's conv_int8.cu (SHARPLIGHT_CONV_INT8_RESIDUAL_CODES not 0).");
+        Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("Add", StringComparison.Ordinal)
+                                     && l.Contains("residual from codes", StringComparison.Ordinal));
+        if (!twoBatches)
+        {
+            Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("int8 codes out only", StringComparison.Ordinal));
+        }
     }
 
     /// <summary>

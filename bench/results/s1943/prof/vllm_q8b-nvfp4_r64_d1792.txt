@@ -1,0 +1,307 @@
+W1206 19:07:26.864000 3761257 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1206 19:07:26.866000 3761257 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1206 19:07:26.866000 3761257 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
+(MainProcess pid=3761257) INFO 12-06 19:07:35 [startup.py:96] non-default args: {'max_model_len': 2112, 'enable_prefix_caching': False, 'gpu_memory_utilization': 0.9, 'max_num_seqs': 64, 'disable_log_stats': True, 'profiler_config': ProfilerConfig(profiler='torch', torch_profiler_dir='/tmp/vllm-prof-ba7ad94g', torch_profiler_activities=None, proton_profiler_dir='', proton_context='shadow', proton_data='tree', proton_backend=None, proton_mode=None, proton_hook=None, proton_output_format=None, proton_graph_attribution=False, torch_profiler_with_stack=True, torch_profiler_with_flops=False, torch_profiler_use_gzip=True, torch_profiler_dump_cuda_time_total=True, torch_profiler_record_shapes=False, torch_profiler_with_memory=False, capture_torch_profiler=False, detailed_trace_annotation=False, ignore_frontend=False, delay_iterations=0, max_iterations=0, warmup_iterations=0, active_iterations=5, wait_iterations=0), 'model': '~/models/hfsnap/Qwen3-8B-FP4'}
+(MainProcess pid=3761257) INFO 12-06 19:07:35 [model.py:761] Resolved architecture: Qwen3ForCausalLM
+(MainProcess pid=3761257) INFO 12-06 19:07:35 [model.py:2214] Using max model len 2112
+(MainProcess pid=3761257) INFO 12-06 19:07:36 [cache.py:519] Using fp8_e4m3 data type to store kv cache. It reduces the GPU memory footprint and boosts the performance. Meanwhile, it may cause accuracy drop without a proper scaling factor
+(MainProcess pid=3761257) INFO 12-06 19:07:36 [scheduler.py:354] Chunked prefill is enabled with max_num_batched_tokens=8192.
+(MainProcess pid=3761257) INFO 12-06 19:07:36 [kernel.py:517] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(MainProcess pid=3761257) INFO 12-06 19:07:36 [compilation.py:393] Enabled custom fusions: act_quant
+(MainProcess pid=3761257) INFO 12-06 19:07:39 [numa_utils.py:575] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason.
+(EngineCore pid=3761477) INFO 12-06 19:07:39 [core.py:153] Initializing a V1 LLM engine (v0.34.0) with config: model='~/models/hfsnap/Qwen3-8B-FP4', speculative_config=None, tokenizer='~/models/hfsnap/Qwen3-8B-FP4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.bfloat16, max_seq_len=2112, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=modelopt_fp4, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=fp8_e4m3, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=~/models/hfsnap/Qwen3-8B-FP4, enable_prefix_caching=False, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.VLLM_COMPILE: 3>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['none'], 'ir_enable_torch_wrap': True, 'splitting_ops': ['vllm::unified_attention_with_output', 'vllm::unified_mla_attention_with_output', 'vllm::mamba_mixer2', 'vllm::mamba_mixer', 'vllm::short_conv', 'vllm::zaya_cca', 'vllm::qwen4_exp_ple_short_conv', 'vllm::qwen4_exp_qsa_with_output', 'vllm::qwen4_exp_qsa_prepare_with_output', 'vllm::linear_attention', 'vllm::qwen_gdn_attention_core', 'vllm::qwen_gdn_attention_core_fused_norm_packed', 'vllm::gdn_attention_core_xpu', 'vllm::olmo_hybrid_gdn_full_forward', 'vllm::sparse_attn_indexer', 'vllm::rocm_aiter_sparse_attn_indexer', 'vllm::deepseek_v4_attention', 'vllm::hpc_rope_norm_forward', 'vllm::step5_csa_attention', 'vllm::unified_kv_cache_update', 'vllm::unified_mla_kv_cache_update'], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_token_budget': 5120, 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [8192], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'use_breakable_cudagraph': False, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128], 'prefill_cudagraph_capture_token_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128], 'max_prefill_cudagraph_capture_tokens': 128, 'decode_cudagraph_capture_request_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64], 'max_decode_cudagraph_capture_requests': 64, 'max_decode_cudagraph_capture_tokens': None, 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': False, 'fuse_act_quant': True, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 128, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_rocm_segmented_attn_autotune=False, enable_rocm_aiter_gemm_warmup=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, monokernel=False, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None, rdna_hybrid_w4a16_prefill_dequant='disable')
+(EngineCore pid=3761477) INFO 12-06 19:07:39 [parallel_state.py:1935] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_293cb2999c2b47e9984c0eb7503fdfdf backend=nccl
+(EngineCore pid=3761477) INFO 12-06 19:07:40 [parallel_state.py:2394] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank N/A, EPLB rank N/A
+(EngineCore pid=3761477) INFO 12-06 19:07:40 [cuda.py:239] NVIDIA Confidential Computing not detected via NVML
+(EngineCore pid=3761477) INFO 12-06 19:07:41 [model_runner.py:412] Loading model from scratch...
+(EngineCore pid=3761477) INFO 12-06 19:07:41 [__init__.py:1305] Using FlashInferCutlassNvFp4LinearKernel for NVFP4 GEMM
+(EngineCore pid=3761477) INFO 12-06 19:07:42 [cuda.py:549] Using FLASHINFER attention backend out of potential backends: ['FLASHINFER', 'TRITON_ATTN'].
+(EngineCore pid=3761477) INFO 12-06 19:07:42 [base_loader.py:95] Initializing model took 1.420814 seconds
+(EngineCore pid=3761477) INFO 12-06 19:07:42 [weight_utils.py:1154] Filesystem type for checkpoints: OVERLAY. Checkpoint size: 5.96 GiB. Available RAM: 11.37 GiB.
+(EngineCore pid=3761477) INFO 12-06 19:07:42 [weight_utils.py:1177] Auto-prefetch is disabled because the filesystem (OVERLAY) is not a recognized network FS (NFS/Lustre). If you want to force prefetching, start vLLM with --safetensors-load-strategy=prefetch.
+Loading safetensors checkpoint shards:   0% Completed | 0/2 [00:00<?, ?it/s]
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.0.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.0.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.1.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.1.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.10.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.10.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.11.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.11.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.12.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.12.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.13.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:42 [utils.py:345] Attempted to load weight layers.13.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.14.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.14.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.15.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.15.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.16.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.16.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.17.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.17.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.18.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.18.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.19.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.19.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.2.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.2.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.20.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.20.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.21.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.21.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.22.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.22.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.23.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.23.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.24.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.24.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.25.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.25.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.26.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.26.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.27.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.27.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.28.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.28.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.29.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.29.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.3.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.3.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.30.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.30.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.31.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.31.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.32.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.32.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.33.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.33.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.34.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.34.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.4.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.4.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.5.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.5.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.6.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.6.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.7.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.7.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.8.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.8.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.9.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:43 [utils.py:345] Attempted to load weight layers.9.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+Loading safetensors checkpoint shards:  50% Completed | 1/2 [00:00<00:00,  1.02it/s]
+(EngineCore pid=3761477) WARNING 12-06 19:07:44 [utils.py:345] Attempted to load weight layers.35.self_attn.attn.k_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+(EngineCore pid=3761477) WARNING 12-06 19:07:44 [utils.py:345] Attempted to load weight layers.35.self_attn.attn.v_scale with dtype torch.float32 into parameter with dtype torch.bfloat16
+Loading safetensors checkpoint shards: 100% Completed | 2/2 [00:01<00:00,  1.51it/s]
+Loading safetensors checkpoint shards: 100% Completed | 2/2 [00:01<00:00,  1.41it/s]
+
+(EngineCore pid=3761477) INFO 12-06 19:07:44 [default_loader.py:543] Loading weights took 1.49 seconds
+(EngineCore pid=3761477) WARNING 12-06 19:07:44 [kv_cache.py:141] Checkpoint does not provide a q scaling factor. Setting it to k_scale. This only matters for FP8 Attention backends (flash-attn or flashinfer).
+(EngineCore pid=3761477) WARNING 12-06 19:07:44 [kv_cache.py:158] Using KV cache scaling factor 1.0 for fp8_e4m3. If this is unintended, verify that k/v_scale scaling factors are properly set in the checkpoint.
+(EngineCore pid=3761477) INFO 12-06 19:07:45 [model_runner.py:441] Model loading took 5.98 GiB memory and 4.980037 seconds
+(EngineCore pid=3761477) INFO 12-06 19:07:45 [topk_topp_sampler.py:89] FlashInfer top-p/top-k sampling disabled via VLLM_USE_FLASHINFER_SAMPLER=0.
+(EngineCore pid=3761477) INFO 12-06 19:07:45 [torch_utils.py:301] Reducing Torch threads from 12 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override.
+(EngineCore pid=3761477) INFO 12-06 19:07:45 [utils.py:419] Using LBNHC KV cache layout.
+(EngineCore pid=3761477) INFO 12-06 19:07:47 [caching.py:368] reconstructed serializable fn from standalone compile artifacts. num_artifacts=3 num_submods=37
+(EngineCore pid=3761477) INFO 12-06 19:07:47 [decorators.py:326] [backbone] Directly load AOT compilation from path ~/.cache/vllm/torch_compile_cache/torch_aot_compile/deccd9174cdd019089e39299ad6032674e2ca18e30de7db4d2205022c9d30435/rank_0_0/model
+(EngineCore pid=3761477) INFO 12-06 19:07:47 [monitor.py:62] [backbone] torch.compile took 0.27 s in total
+(EngineCore pid=3761477) INFO 12-06 19:07:47 [monitor.py:91] [backbone] Initial profiling/warmup run took 0.06 s
+(EngineCore pid=3761477) INFO 12-06 19:07:48 [gpu_worker.py:795] Available KV cache memory: 21.46 GiB
+(EngineCore pid=3761477) INFO 12-06 19:07:48 [flashinfer.py:1110] FlashInfer resolved query dtypes: prefill=torch.bfloat16, decode=torch.bfloat16, decode_backend=xqa, kv_cache_dtype=torch.float8_e4m3fn, arch=sm120
+(EngineCore pid=3761477) INFO 12-06 19:07:48 [kernel_warmup.py:294] JIT kernel warmup starting.
+(EngineCore pid=3761477) INFO 12-06 19:07:48 [kernel_warmup.py:304] JIT kernel warmup finished in 0.00s.
+(EngineCore pid=3761477) INFO 12-06 19:07:48 [kernel_warmup.py:578] Skipping FlashInfer autotuning for ops ('trtllm_batch_decode_mla',)
+(EngineCore pid=3761477) INFO 12-06 19:07:48 [kernel_warmup.py:591] Using FlashInfer managed autotune cache (root=flashinfer default). Pass --disable-flashinfer-autotune to skip autotuning.
+2026-12-06 19:07:48,744 - INFO - autotuner.py:1121 - flashinfer.jit: [Autotuner]: Autotuning process starts ...
+2026-12-06 19:07:48,845 - INFO - autotune_cache.py:582 - flashinfer.jit: [Autotuner]: Managed autotune cache attached for this process: ManagedAutotuneCache(env_dir='~/.cache/flashinfer/autotune/v2/b1c5985fdf8f6bb2', hits=0, misses=0)
+2026-12-06 19:07:48,857 - INFO - autotune_cache.py:630 - flashinfer.jit: [Autotuner]: Preloaded 116/116 managed cache entries into memory
+(EngineCore pid=3761477) INFO 12-06 19:07:48 [kernel_warmup.py:476] Running FlashInfer autotune with 8192 tokens and token buckets (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 768, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 8192).
+2026-12-06 19:07:48,910 - INFO - autotuner.py:2368 - flashinfer.jit: [Autotuner]: Config cache hit for fp4_gemm (runner=CutlassFp4GemmRunner, source=managed cache)
+2026-12-06 19:07:49,548 - INFO - autotuner.py:1146 - flashinfer.jit: [Autotuner]: Autotuning process ends
+(EngineCore pid=3761477) INFO 12-06 19:07:49 [kernel_warmup.py:119] Warming up FlashInfer attention.
+Capturing CUDA graphs (PIECEWISE):   0%|          | 0/19 [00:00<?, ?it/s]Capturing CUDA graphs (PIECEWISE):   5%|▌         | 1/19 [00:00<00:02,  8.56it/s]Capturing CUDA graphs (PIECEWISE):  11%|█         | 2/19 [00:00<00:02,  6.99it/s]Capturing CUDA graphs (PIECEWISE):  16%|█▌        | 3/19 [00:00<00:02,  6.91it/s]Capturing CUDA graphs (PIECEWISE):  21%|██        | 4/19 [00:00<00:01,  7.57it/s]Capturing CUDA graphs (PIECEWISE):  26%|██▋       | 5/19 [00:00<00:01,  7.22it/s]Capturing CUDA graphs (PIECEWISE):  32%|███▏      | 6/19 [00:00<00:01,  6.95it/s]Capturing CUDA graphs (PIECEWISE):  37%|███▋      | 7/19 [00:00<00:01,  6.88it/s]Capturing CUDA graphs (PIECEWISE):  47%|████▋     | 9/19 [00:01<00:01,  8.43it/s]Capturing CUDA graphs (PIECEWISE):  58%|█████▊    | 11/19 [00:01<00:00,  9.53it/s]Capturing CUDA graphs (PIECEWISE):  68%|██████▊   | 13/19 [00:01<00:00, 10.15it/s]Capturing CUDA graphs (PIECEWISE):  79%|███████▉  | 15/19 [00:01<00:00, 10.69it/s]Capturing CUDA graphs (PIECEWISE):  89%|████████▉ | 17/19 [00:01<00:00, 10.95it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:02<00:00, 11.12it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:02<00:00,  9.35it/s]
+Capturing CUDA graphs (FULL):   0%|          | 0/11 [00:00<?, ?it/s]Capturing CUDA graphs (FULL):  18%|█▊        | 2/11 [00:00<00:00, 13.28it/s]Capturing CUDA graphs (FULL):  36%|███▋      | 4/11 [00:00<00:00, 13.53it/s]Capturing CUDA graphs (FULL):  55%|█████▍    | 6/11 [00:00<00:00, 13.59it/s]Capturing CUDA graphs (FULL):  73%|███████▎  | 8/11 [00:00<00:00, 13.53it/s]Capturing CUDA graphs (FULL):  91%|█████████ | 10/11 [00:00<00:00, 13.59it/s]Capturing CUDA graphs (FULL): 100%|██████████| 11/11 [00:00<00:00, 13.59it/s]
+(EngineCore pid=3761477) INFO 12-06 19:07:55 [model_runner.py:1216] Graph capturing finished in 4 secs, took 0.16 GiB
+(EngineCore pid=3761477) INFO 12-06 19:07:55 [gpu_worker.py:1175] Free memory on device (30.71/31.36 GiB) on startup. Desired GPU memory utilization is (0.9, 28.22 GiB). Actual usage is 6.17 GiB for consumed memory (weights + non-torch), 0.59 GiB for peak activation, and 0.16 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=22711277568` (21.15 GiB) to fit into requested memory, or `--kv-cache-memory=25385048064` (23.64 GiB) to fully utilize gpu memory. Current kv cache memory in use is 21.46 GiB.
+(EngineCore pid=3761477) INFO 12-06 19:07:56 [jit_monitor.py:87] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(EngineCore pid=3761477) WARNING 12-06 19:07:56 [extensible_kv_cache.py:662] gpu_memory_utilization=0.9 caps this instance at 28.22 GiB, keeping 1.49 GiB of free device memory out of the KV cache. The extensible KV cache is sized from the memory measured after warmup and CUDA graph capture, so vLLM's own use needs no headroom below 1.0. Leave gpu_memory_utilization unset unless it leaves room for memory vLLM does not measure: other processes sharing the GPU (including ones that allocate on it later), the CPU on a unified-memory device, weight transfer buffers for weight updates, or a KV connector's own device buffers.
+(EngineCore pid=3761477) INFO 12-06 19:07:56 [extensible_kv_cache.py:693] Memory after warmup: 23.41 GiB free, 0.07 GiB committed to the KV cache, 0.67 GiB kept for transient activations (0.62 GiB allocated at peak, 0.67 GiB of torch reservation growth); 4608 KV cache blocks (20.25 GiB) fit within the requested 28.22 GiB. Torch may reserve up to 9.79 GiB.
+(EngineCore pid=3761477) INFO 12-06 19:07:56 [kv_cache_utils.py:1168] GPU KV cache size: 294,912 tokens, Maximum concurrency for 2,112 tokens per request: 139.64x
+(EngineCore pid=3761477) INFO 12-06 19:07:56 [extensible_kv_cache.py:536] Extended KV cache to 4608 blocks (20.25 GiB).
+(EngineCore pid=3761477) INFO 12-06 19:07:56 [core.py:451] init engine (profile, create kv cache, warmup model) took 10.68 s (compilation: 0.27 s)
+(EngineCore pid=3761477) INFO 12-06 19:07:56 [kernel.py:517] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(MainProcess pid=3761257) INFO 12-06 19:07:56 [hf.py:743] Detected the chat template content format to be 'string'. You can set `--chat-template-content-format` to override this.
+(EngineCore pid=3761477) INFO 12-06 19:08:00 [wrapper.py:248] Torch profiling enabled. Traces will be saved to: /tmp/vllm-prof-ba7ad94g
+USDT:2026-12-06 19:08:00 3761477:3761477 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-06 19:08:04 3761477:3761477 SyncActivityProfilerHandler.cpp:46] profiler_stop
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                vllm::flashinfer_mm_fp4         1.87%      15.144ms        65.49%     529.661ms     245.213us        1.105s        42.54%        1.105s     511.705us          2160  
+_ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniv...         0.00%       0.000us         0.00%       0.000us       0.000us     583.599ms        22.46%     583.599ms       1.013ms           576  
+                 execute_context_0(0)_generation_64(64)         0.00%       0.000us         0.00%       0.000us       0.000us     468.977ms        18.05%     468.977ms       9.571ms            49  
+                    vllm::unified_attention_with_output         0.40%       3.242ms        32.11%     259.709ms     480.942us     397.918ms        15.31%     397.918ms     736.886us           540  
+_ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniv...         0.00%       0.000us         0.00%       0.000us       0.000us     376.149ms        14.48%     376.149ms     360.296us          1044  
+void flashinfer::BatchPrefillWithPagedKVCacheKernel<...         0.00%       0.000us         0.00%       0.000us       0.000us     359.282ms        13.83%     359.282ms     665.337us           540  
+kernel_mha(unsigned int, float, float const*, Vec<__...         0.00%       0.000us         0.00%       0.000us       0.000us     353.428ms        13.60%     353.428ms     127.499us          2772  
+void vllm::silu_mul_cvt_fp16_to_fp4<__nv_bfloat16, f...         0.00%       0.000us         0.00%       0.000us       0.000us     145.896ms         5.61%     145.896ms      51.957us          2808  
+_ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniv...         0.00%       0.000us         0.00%       0.000us       0.000us     141.808ms         5.46%     141.808ms     281.365us           504  
+                           _C::silu_and_mul_nvfp4_quant         0.51%       4.152ms         1.18%       9.534ms      17.655us     140.557ms         5.41%     140.557ms     260.291us           540  
+              execute_context_6(8137)_generation_55(55)         0.00%       0.000us         0.00%       0.000us       0.000us     139.073ms         5.35%     139.073ms     139.073ms             1  
+              execute_context_6(8146)_generation_46(46)         0.00%       0.000us         0.00%       0.000us       0.000us     139.047ms         5.35%     139.047ms     139.047ms             1  
+              execute_context_6(8155)_generation_37(37)         0.00%       0.000us         0.00%       0.000us       0.000us     138.403ms         5.33%     138.403ms     138.403ms             1  
+              execute_context_5(8141)_generation_51(51)         0.00%       0.000us         0.00%       0.000us       0.000us     138.385ms         5.33%     138.385ms     138.385ms             1  
+              execute_context_5(8164)_generation_28(28)         0.00%       0.000us         0.00%       0.000us       0.000us     137.571ms         5.29%     137.571ms     137.571ms             1  
+              execute_context_5(8150)_generation_42(42)         0.00%       0.000us         0.00%       0.000us       0.000us     137.174ms         5.28%     137.174ms     137.174ms             1  
+              execute_context_6(8160)_generation_32(32)         0.00%       0.000us         0.00%       0.000us       0.000us     136.579ms         5.26%     136.579ms     136.579ms             1  
+              execute_context_6(8169)_generation_23(23)         0.00%       0.000us         0.00%       0.000us       0.000us     136.446ms         5.25%     136.446ms     136.446ms             1  
+              execute_context_5(8173)_generation_19(19)         0.00%       0.000us         0.00%       0.000us       0.000us     136.302ms         5.25%     136.302ms     136.302ms             1  
+              execute_context_6(8178)_generation_14(14)         0.00%       0.000us         0.00%       0.000us       0.000us     135.242ms         5.20%     135.242ms     135.242ms             1  
+              execute_context_5(8182)_generation_10(10)         0.00%       0.000us         0.00%       0.000us       0.000us     134.153ms         5.16%     134.153ms     134.153ms             1  
+                execute_context_6(8187)_generation_5(5)         0.00%       0.000us         0.00%       0.000us       0.000us     133.297ms         5.13%     133.297ms     133.297ms             1  
+                execute_context_5(8191)_generation_1(1)         0.00%       0.000us         0.00%       0.000us       0.000us     132.950ms         5.12%     132.950ms     132.950ms             1  
+void vllm::cvt_fp16_to_fp4<__nv_bfloat16, false, fal...         0.00%       0.000us         0.00%       0.000us       0.000us     128.058ms         4.93%     128.058ms      15.202us          8424  
+              execute_context_4(6763)_generation_60(60)         0.00%       0.000us         0.00%       0.000us       0.000us     118.268ms         4.55%     118.268ms     118.268ms             1  
+                execute_context_1(1792)_generation_0(0)         0.00%       0.000us         0.00%       0.000us       0.000us     110.199ms         4.24%     110.199ms     110.199ms             1  
+triton_red_fused_fused_add_rms_norm_scaled_fp4_quant...         0.00%       0.000us         0.00%       0.000us       0.000us      99.023ms         3.81%      99.023ms      36.272us          2730  
+triton_red_fused_fused_add_rms_norm_scaled_fp4_quant...         0.61%       4.901ms         2.52%      20.372ms      38.804us      94.948ms         3.65%      94.948ms     180.853us           525  
+_ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniv...         0.00%       0.000us         0.00%       0.000us       0.000us      92.848ms         3.57%      92.848ms      14.249us          6516  
+_ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniv...         0.00%       0.000us         0.00%       0.000us       0.000us      78.819ms         3.03%      78.819ms      39.097us          2016  
+                                   _C::scaled_fp4_quant         1.87%      15.100ms         3.94%      31.892ms      19.687us      65.463ms         2.52%      65.463ms      40.409us          1620  
+                                               aten::mm         0.37%       2.973ms         0.46%       3.759ms      48.193us      58.829ms         2.26%      58.829ms     754.217us            78  
+triton_red_fused_fused_add_rms_norm_scaled_fp4_quant...         0.00%       0.000us         0.00%       0.000us       0.000us      54.728ms         2.11%      54.728ms      19.490us          2808  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      49.005ms         1.89%      49.005ms     753.928us            65  
+triton_red_fused_fused_add_rms_norm_scaled_fp4_quant...         0.63%       5.119ms         2.73%      22.108ms      40.942us      48.973ms         1.88%      48.973ms      90.692us           540  
+triton_per_fused_add_cat_index_select_mul_rms_norm_s...         0.00%       0.000us         0.00%       0.000us       0.000us      37.297ms         1.44%      37.297ms      13.282us          2808  
+triton_per_fused_add_cat_index_select_mul_rms_norm_s...         0.62%       5.037ms         2.58%      20.889ms      38.683us      33.710ms         1.30%      33.710ms      62.426us           540  
+void vllm::reshape_and_cache_flash_kernel<__nv_bfloa...         0.00%       0.000us         0.00%       0.000us       0.000us      32.984ms         1.27%      32.984ms      11.746us          2808  
+                  _C_cache_ops::reshape_and_cache_flash         0.88%       7.104ms         1.66%      13.457ms      24.921us      26.562ms         1.02%      26.562ms      49.188us           540  
+triton_per_fused_add_cat_index_select_mul_rms_norm_s...         0.00%       0.000us         0.00%       0.000us       0.000us      14.584ms         0.56%      14.584ms       5.342us          2730  
+_ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniv...         0.00%       0.000us         0.00%       0.000us       0.000us      11.656ms         0.45%      11.656ms      24.907us           468  
+triton_per_fused_add_cat_index_select_mul_rms_norm_s...         0.43%       3.447ms         1.87%      15.149ms      28.854us      11.437ms         0.44%      11.437ms      21.784us           525  
+                                  _gumbel_sample_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      11.101ms         0.43%      11.101ms     142.314us            78  
+                 execute_context_0(0)_generation_63(63)         0.00%       0.000us         0.00%       0.000us       0.000us       9.230ms         0.36%       9.230ms       9.230ms             1  
+                 execute_context_0(0)_generation_59(59)         0.00%       0.000us         0.00%       0.000us       0.000us       9.214ms         0.35%       9.214ms       9.214ms             1  
+                 execute_context_0(0)_generation_54(54)         0.00%       0.000us         0.00%       0.000us       0.000us       8.557ms         0.33%       8.557ms       8.557ms             1  
+                 execute_context_0(0)_generation_50(50)         0.00%       0.000us         0.00%       0.000us       0.000us       8.289ms         0.32%       8.289ms       8.289ms             1  
+                 execute_context_0(0)_generation_45(45)         0.00%       0.000us         0.00%       0.000us       0.000us       8.087ms         0.31%       8.087ms       8.087ms             1  
+                 execute_context_0(0)_generation_41(41)         0.00%       0.000us         0.00%       0.000us       0.000us       7.487ms         0.29%       7.487ms       7.487ms             1  
+                 execute_context_0(0)_generation_36(36)         0.00%       0.000us         0.00%       0.000us       0.000us       7.006ms         0.27%       7.006ms       7.006ms             1  
+                 execute_context_0(0)_generation_32(32)         0.00%       0.000us         0.00%       0.000us       0.000us       6.587ms         0.25%       6.587ms       6.587ms             1  
+                                        Memset (Device)         0.00%       0.000us         0.00%       0.000us       0.000us       6.334ms         0.24%       6.334ms       1.041us          6084  
+                 execute_context_0(0)_generation_27(27)         0.00%       0.000us         0.00%       0.000us       0.000us       6.323ms         0.24%       6.323ms       6.323ms             1  
+                 execute_context_0(0)_generation_22(22)         0.00%       0.000us         0.00%       0.000us       0.000us       6.237ms         0.24%       6.237ms       6.237ms             1  
+                 execute_context_0(0)_generation_18(18)         0.00%       0.000us         0.00%       0.000us       0.000us       5.558ms         0.21%       5.558ms       5.558ms             1  
+                 execute_context_0(0)_generation_13(13)         0.00%       0.000us         0.00%       0.000us       0.000us       5.220ms         0.20%       5.220ms       5.220ms             1  
+                   execute_context_0(0)_generation_9(9)         0.00%       0.000us         0.00%       0.000us       0.000us       4.691ms         0.18%       4.691ms       4.691ms             1  
+                   execute_context_0(0)_generation_4(4)         0.00%       0.000us         0.00%       0.000us       0.000us       4.577ms         0.18%       4.577ms       4.577ms             1  
+void cutlass::Kernel2<cutlass_80_wmma_tensorop_bf16_...         0.00%       0.000us         0.00%       0.000us       0.000us       4.532ms         0.17%       4.532ms     755.322us             6  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us       4.511ms         0.17%       4.511ms     751.786us             6  
+                                  cudaStreamIsCapturing         0.07%     540.817us         0.07%     540.817us       0.521us       4.079ms         0.16%       4.079ms       3.930us          1038  
+                                       cuLaunchKernelEx         0.96%       7.727ms         0.96%       7.727ms      10.807us       2.495ms         0.10%       2.495ms       3.489us           715  
+                  triton_red_fused_fused_add_rms_norm_1         0.00%       0.000us         0.00%       0.000us       0.000us       1.968ms         0.08%       1.968ms      25.237us            78  
+                  triton_red_fused_fused_add_rms_norm_1         0.02%     154.731us         0.07%     571.447us      38.096us       1.858ms         0.07%       1.858ms     123.878us            15  
+_ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniv...         0.00%       0.000us         0.00%       0.000us       0.000us       1.806ms         0.07%       1.806ms      50.164us            36  
+triton_red_fused__to_copy_embedding_rms_norm_scaled_...         0.00%       0.000us         0.00%       0.000us       0.000us       1.309ms         0.05%       1.309ms      16.787us            78  
+_ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniv...         0.00%       0.000us         0.00%       0.000us       0.000us       1.266ms         0.05%       1.266ms      17.582us            72  
+triton_per_fused_add_cat_index_select_mul_rms_norm_s...         0.00%       0.000us         0.00%       0.000us       0.000us       1.208ms         0.05%       1.208ms      15.489us            78  
+triton_per_fused_add_cat_index_select_mul_rms_norm_s...         0.02%     146.735us         0.07%     584.058us      38.937us       1.108ms         0.04%       1.108ms      73.845us            15  
+triton_red_fused__to_copy_embedding_rms_norm_scaled_...         0.02%     148.882us         0.09%     747.205us      49.814us       1.047ms         0.04%       1.047ms      69.781us            15  
+                               cudaEventRecordWithFlags         0.12%       1.004ms         0.12%       1.004ms       1.800us     997.690us         0.04%     997.690us       1.788us           558  
+std::enable_if<!(false), void>::type internal::gemvx...         0.00%       0.000us         0.00%       0.000us       0.000us     780.986us         0.03%     780.986us     780.986us             1  
+                                            aten::copy_         0.45%       3.611ms         1.02%       8.260ms      10.550us     609.912us         0.02%     609.912us       0.779us           783  
+                                    _apply_write_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     589.275us         0.02%     589.275us       9.660us            61  
+               _combine_sampled_and_draft_tokens_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     580.191us         0.02%     580.191us       7.438us            78  
+                            _gather_block_tables_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     470.240us         0.02%     470.240us       6.029us            78  
+                   _get_num_sampled_and_rejected_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     447.804us         0.02%     447.804us       5.741us            78  
+                                            aten::index         0.60%       4.815ms         1.18%       9.550ms      30.707us     444.227us         0.02%     444.227us       1.428us           311  
+                         Memcpy DtoH (Device -> Pinned)         0.00%       0.000us         0.00%       0.000us       0.000us     388.758us         0.01%     388.758us       2.492us           156  
+                                    _post_update_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     383.005us         0.01%     383.005us       4.910us            78  
+                                    cudaStreamWaitEvent         0.01%     100.484us         0.01%     100.484us       1.288us     280.318us         0.01%     280.318us       3.594us            78  
+                         Memcpy HtoD (Pinned -> Device)         0.00%       0.000us         0.00%       0.000us       0.000us     242.946us         0.01%     242.946us       0.931us           261  
+                                            aten::fill_         0.30%       2.452ms         0.64%       5.178ms       8.820us     203.605us         0.01%     203.605us       0.347us           587  
+                          _compute_slot_mappings_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     170.047us         0.01%     170.047us       2.180us            78  
+void at::native::index_elementwise_kernel<128, 4, at...         0.00%       0.000us         0.00%       0.000us       0.000us     167.683us         0.01%     167.683us       2.150us            78  
+                         _prepare_prefill_inputs_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     164.544us         0.01%     164.544us      10.970us            15  
+void at::native::index_elementwise_kernel<128, 4, at...         0.00%       0.000us         0.00%       0.000us       0.000us     159.742us         0.01%     159.742us       2.048us            78  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us     139.390us         0.01%     139.390us       0.894us           156  
+                                 _gumbel_combine_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     121.118us         0.00%     121.118us       1.553us            78  
+void at::native::vectorized_gather_kernel<16, long>(...         0.00%       0.000us         0.00%       0.000us       0.000us     111.778us         0.00%     111.778us       1.452us            77  
+                           _prepare_pos_seq_lens_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      82.851us         0.00%      82.851us       1.062us            78  
+                                          memcpy32_post         0.00%       0.000us         0.00%       0.000us       0.000us      58.660us         0.00%      58.660us       0.931us            63  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us      56.856us         0.00%      56.856us       0.720us            79  
+                                           aten::arange         0.12%     943.259us         0.56%       4.563ms      29.248us      51.043us         0.00%     102.086us       0.654us           156  
+void (anonymous namespace)::elementwise_kernel_with_...         0.00%       0.000us         0.00%       0.000us       0.000us      51.043us         0.00%      51.043us       0.654us            78  
+                              _copy_page_indices_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      19.134us         0.00%      19.134us       1.276us            15  
+                                        cudaMemcpyAsync         0.56%       4.521ms         0.56%       4.521ms      10.843us      14.016us         0.00%      14.016us       0.034us           417  
+void at::native::index_elementwise_kernel<128, 4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       5.024us         0.00%       5.024us       5.024us             1  
+void at::native::unrolled_elementwise_kernel<at::nat...         0.00%       0.000us         0.00%       0.000us       0.000us       4.480us         0.00%       4.480us       0.640us             7  
+void at::native::vectorized_elementwise_kernel<2, at...         0.00%       0.000us         0.00%       0.000us       0.000us       2.879us         0.00%       2.879us       0.720us             4  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 808.802ms
+Self CUDA time total: 2.598s
+
+(EngineCore pid=3761477) INFO 12-06 19:09:36 [wrapper.py:98] Profiler stopped successfully.
+43 distinct generations of 64; most common (11x): '  system  system  system  system  system  system  system  system  system  system  system  system  system  system  system'
+wall decode step (no profiler, best of 3): 9.96 ms
+(MainProcess pid=3761257) INFO 12-06 19:09:51 [utils.py:628] [shutdown] Process manager: send sigterm to process EngineCore
+(EngineCore pid=3761477) INFO 12-06 19:09:51 [core.py:1698] [shutdown] EngineCore: trigger received signal=SIGTERM
+(EngineCore pid=3761477) INFO 12-06 19:09:51 [core.py:1889] [shutdown] EngineCore: start mode=abort timeout=0s
+(EngineCore pid=3761477) INFO 12-06 19:09:51 [core.py:1920] [shutdown] EngineCore: request processing complete; starting resource teardown
+(EngineCore pid=3761477) INFO 12-06 19:09:51 [core.py:1746] [shutdown] EngineCore: exiting busy loop
+(EngineCore pid=3761477) INFO 12-06 19:09:51 [wrapper.py:194] Shutting down profiler
+(MainProcess pid=3761257) WARNING 12-06 19:09:56 [utils.py:648] [shutdown] Process manager: force killing remaining processes count=1
+(MainProcess pid=3761257) WARNING 12-06 19:09:56 [utils.py:653] [shutdown] Process manager: force killing remaining process EngineCore pid 3761477
+44 x execute_context_0(0)_generation_64(64) (first 5 left out): GPU time per step 9.57 ms (annotated range), kernel sum 9.94 ms
+   5.568 ms  56.0%   36.0x      154.7 us/call  kernel_mha(unsigned int, float, float const*, Vec<__nv_bfloat16, 128u>*, Vec<__nv_bfloat16, 128u> const*, float const*, KVCacheList<true>, unsigned in
+   1.526 ms  15.3%  108.0x       14.1 us/call  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMmaINS1_42MainloopSm120TmaWarpSpecializedBl
+   1.407 ms  14.2%   36.0x       39.1 us/call  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMmaINS1_42MainloopSm120TmaWarpSpecializedBl
+   0.962 ms   9.7%  108.0x        8.9 us/call  void vllm::cvt_fp16_to_fp4<__nv_bfloat16, false, false>(int, int, int, int, __nv_bfloat16 const*, float const*, unsigned int*, unsigned int*)
+   0.102 ms   1.0%   36.0x        2.8 us/call  void vllm::reshape_and_cache_flash_kernel<__nv_bfloat16, unsigned char, (vllm::Fp8KVCacheDataType)1>(__nv_bfloat16 const*, __nv_bfloat16 const*, unsig
+   0.092 ms   0.9%   36.0x        2.6 us/call  triton_red_fused_fused_add_rms_norm_scaled_fp4_quant_0
+   0.087 ms   0.9%   36.0x        2.4 us/call  void vllm::silu_mul_cvt_fp16_to_fp4<__nv_bfloat16, false>(int, int, int, int, int, __nv_bfloat16 const*, float const*, unsigned int*, unsigned int*)
+   0.065 ms   0.7%   35.0x        1.9 us/call  triton_red_fused_fused_add_rms_norm_scaled_fp4_quant_1
+   0.058 ms   0.6%   36.0x        1.6 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_2
+   0.050 ms   0.5%   35.0x        1.4 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_3
+   0.008 ms   0.1%    1.0x        7.9 us/call  _combine_sampled_and_draft_tokens_kernel
+   0.006 ms   0.1%    1.0x        6.4 us/call  _gather_block_tables_kernel
+   0.004 ms   0.0%    1.0x        4.2 us/call  triton_red_fused__to_copy_embedding_rms_norm_scaled_fp4_quant_0
+   0.002 ms   0.0%    1.0x        2.0 us/call  _compute_slot_mappings_kernel
+   0.002 ms   0.0%    1.0x        1.8 us/call  triton_red_fused_fused_add_rms_norm_1
+   0.002 ms   0.0%    1.0x        1.6 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_1
+   0.001 ms   0.0%    1.0x        1.0 us/call  _prepare_pos_seq_lens_kernel
+   0.001 ms   0.0%    1.0x        0.9 us/call  memcpy32_post
+   0.001 ms   0.0%    1.0x        0.7 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<bool>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<bool>, st
+   0.001 ms   0.0%    1.0x        0.7 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<int>, std:
+   0.001 ms   0.0%    1.0x        0.6 us/call  void (anonymous namespace)::elementwise_kernel_with_index<int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&,
+full step (range start to next range start, 43 periods): period 10.60 ms, kernel sum 10.87 ms, GPU idle 0.60 ms
+   5.567 ms  51.2%   36.0x      154.6 us/call  kernel_mha(unsigned int, float, float const*, Vec<__nv_bfloat16, 128u>*, Vec<__nv_bfloat16, 128u> const*, float const*, KVCacheList<true>, unsigned in
+   1.526 ms  14.0%  108.0x       14.1 us/call  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMmaINS1_42MainloopSm120TmaWarpSpecializedBl
+   1.407 ms  13.0%   36.0x       39.1 us/call  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMmaINS1_42MainloopSm120TmaWarpSpecializedBl
+   0.961 ms   8.8%  108.0x        8.9 us/call  void vllm::cvt_fp16_to_fp4<__nv_bfloat16, false, false>(int, int, int, int, __nv_bfloat16 const*, float const*, unsigned int*, unsigned int*)
+   0.754 ms   6.9%    1.0x      753.5 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x3_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x3_t
+   0.150 ms   1.4%    1.0x      149.9 us/call  _gumbel_sample_kernel
+   0.102 ms   0.9%   36.0x        2.8 us/call  void vllm::reshape_and_cache_flash_kernel<__nv_bfloat16, unsigned char, (vllm::Fp8KVCacheDataType)1>(__nv_bfloat16 const*, __nv_bfloat16 const*, unsig
+   0.092 ms   0.8%   36.0x        2.6 us/call  triton_red_fused_fused_add_rms_norm_scaled_fp4_quant_0
+   0.087 ms   0.8%   36.0x        2.4 us/call  void vllm::silu_mul_cvt_fp16_to_fp4<__nv_bfloat16, false>(int, int, int, int, int, __nv_bfloat16 const*, float const*, unsigned int*, unsigned int*)
+   0.065 ms   0.6%   35.0x        1.9 us/call  triton_red_fused_fused_add_rms_norm_scaled_fp4_quant_1
+   0.058 ms   0.5%   36.0x        1.6 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_2
+   0.050 ms   0.5%   35.0x        1.4 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_3
+   0.008 ms   0.1%    1.0x        7.9 us/call  _combine_sampled_and_draft_tokens_kernel
+   0.006 ms   0.1%    1.0x        6.4 us/call  _gather_block_tables_kernel
+   0.006 ms   0.1%    1.0x        6.1 us/call  _post_update_kernel
+   0.006 ms   0.1%    1.0x        6.0 us/call  _get_num_sampled_and_rejected_kernel
+   0.004 ms   0.0%    1.0x        4.2 us/call  triton_red_fused__to_copy_embedding_rms_norm_scaled_fp4_quant_0
+   0.002 ms   0.0%    1.0x        2.1 us/call  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<8> >(at::TensorIte
+   0.002 ms   0.0%    1.0x        2.0 us/call  void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIte
+   0.002 ms   0.0%    1.0x        2.0 us/call  _compute_slot_mappings_kernel
+   0.002 ms   0.0%    1.0x        1.8 us/call  triton_red_fused_fused_add_rms_norm_1
+   0.002 ms   0.0%    2.0x        0.9 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<int>, std:
+   0.002 ms   0.0%    1.0x        1.6 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_1
+   0.002 ms   0.0%    1.0x        1.6 us/call  _gumbel_combine_kernel
+   0.001 ms   0.0%    1.0x        1.3 us/call  void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long, bool)
+   0.001 ms   0.0%    1.0x        1.0 us/call  _prepare_pos_seq_lens_kernel
+   0.001 ms   0.0%    1.0x        0.9 us/call  memcpy32_post
+   0.001 ms   0.0%    1.0x        0.7 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<bool>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<bool>, st
+   0.001 ms   0.0%    1.0x        0.6 us/call  void (anonymous namespace)::elementwise_kernel_with_index<int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&,

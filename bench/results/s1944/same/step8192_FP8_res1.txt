@@ -1,0 +1,56 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 528 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+8192x1: 369.6 ms; recorded True replayed False record 3.3 submit 0.0 wait 359.1 gpu 363.0
+[run 2] 0+8192x1: 379.5 ms; recorded False replayed True record 0.0 submit 6.5 wait 371.4 gpu 371.5
+[run 3] 0+8192x1: 380.4 ms; recorded False replayed True record 0.0 submit 0.1 wait 378.8 gpu 378.7
+[run 4] 0+8192x1: 379.5 ms; recorded False replayed True record 0.0 submit 0.1 wait 378.5 gpu 378.5
+| 0 | 8192 (1) | 369.6 | 364 / 0 | 380.66 / 381.97, 380.46; mean 381.72 ± 0.79 |  |
+--- profile mixed 0+8192x1 (greedy)
+GPU time 3810.47 ms
+  1475.431 ms  38.7%    360x  min   3872.3 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] fp8 e4m3 out gemm_fp8_tma T=8192,U=1,R=1,empty_runs=0|2,3
+   891.625 ms  23.4%    360x  min   2373.0 us  attention attn_prefill_native T=8192,U=1,R=1,empty_runs=0|2,3
+   697.863 ms  18.3%    360x  min   1842.6 us  matmul [12288→4096] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=8192,U=1,R=1,empty_runs=0|2,3
+   336.842 ms   8.8%    360x  min    891.8 us  matmul [4096→4096+1024+1024] f8e4m3_b128g fp8 native gemm_fp8_tma T=8192,U=1,R=1,empty_runs=0|2,3
+   243.398 ms   6.4%    360x  min    627.9 us  matmul [4096→4096] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=8192,U=1,R=1,empty_runs=0|2,3
+    68.617 ms   1.8%    720x  min     88.2 us  fused[Add]+RmsNorm main T=8192,U=1,R=1,empty_runs=0|2,3
+    63.398 ms   1.7%    360x  min    163.7 us  rope+qkv+cache_write rope_qkv T=8192,U=1,R=1,empty_runs=0|2,3
+    25.095 ms   0.7%    360x  min     68.2 us  matmul [4096→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=8192,U=1,R=1,empty_runs=0|2,3
+     4.785 ms   0.1%     10x  min    473.5 us  matmul [4096→151936] q8_0r matvec_sk T=8192,U=1,R=1,empty_runs=0|2,3
+     2.132 ms   0.1%     20x  min      2.7 us  gather gather T=8192,U=1,R=1,empty_runs=0|2,3
+     0.941 ms   0.0%     10x  min     93.0 us  RmsNorm main T=8192,U=1,R=1,empty_runs=0|2,3
+     0.345 ms   0.0%     10x  min     33.1 us  sample sample T=8192,U=1,R=1,empty_runs=0|2,3
+
+clock warm-ups: 1, 1.1 s
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 528 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+8192x1: 372.2 ms; recorded True replayed False record 3.6 submit 0.0 wait 361.2 gpu 365.2
+[run 2] 0+8192x1: 380.9 ms; recorded False replayed True record 0.0 submit 6.9 wait 372.8 gpu 373.0
+[run 3] 0+8192x1: 381.6 ms; recorded False replayed True record 0.0 submit 0.1 wait 379.9 gpu 379.9
+[run 4] 0+8192x1: 382.9 ms; recorded False replayed True record 0.0 submit 0.1 wait 382.0 gpu 382.0
+| 0 | 8192 (1) | 372.2 | 364 / 0 | 381.73 / 382.90, 381.57; mean 382.64 ± 0.75 |  |
+--- profile mixed 0+8192x1 (greedy)
+GPU time 3832.15 ms
+  1489.296 ms  38.9%    360x  min   3885.6 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] fp8 e4m3 out gemm_fp8_tma T=8192,U=1,R=1,empty_runs=0|2,3
+   893.559 ms  23.3%    360x  min   2372.9 us  attention attn_prefill_native T=8192,U=1,R=1,empty_runs=0|2,3
+   699.277 ms  18.2%    360x  min   1847.6 us  matmul [12288→4096] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=8192,U=1,R=1,empty_runs=0|2,3
+   338.085 ms   8.8%    360x  min    897.4 us  matmul [4096→4096+1024+1024] f8e4m3_b128g fp8 native gemm_fp8_tma T=8192,U=1,R=1,empty_runs=0|2,3
+   245.648 ms   6.4%    360x  min    642.2 us  matmul [4096→4096] f8e4m3_b128g fp8 native +residual gemm_fp8_tma T=8192,U=1,R=1,empty_runs=0|2,3
+    68.838 ms   1.8%    720x  min     88.5 us  fused[Add]+RmsNorm main T=8192,U=1,R=1,empty_runs=0|2,3
+    64.129 ms   1.7%    360x  min    167.2 us  rope+qkv+cache_write rope_qkv T=8192,U=1,R=1,empty_runs=0|2,3
+    25.100 ms   0.7%    360x  min     67.6 us  matmul [4096→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=8192,U=1,R=1,empty_runs=0|2,3
+     4.770 ms   0.1%     10x  min    470.3 us  matmul [4096→151936] q8_0r matvec_sk T=8192,U=1,R=1,empty_runs=0|2,3
+     2.151 ms   0.1%     20x  min      2.5 us  gather gather T=8192,U=1,R=1,empty_runs=0|2,3
+     0.949 ms   0.0%     10x  min     93.9 us  RmsNorm main T=8192,U=1,R=1,empty_runs=0|2,3
+     0.345 ms   0.0%     10x  min     33.4 us  sample sample T=8192,U=1,R=1,empty_runs=0|2,3
+
+clock warm-ups: 1, 1.1 s

@@ -189,6 +189,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   takes Q4Z (Vulkan's `gemm_kq.slang` has no Q4Z decode); `SHARPLIGHT_NATIVE_KQ_Q4Z=0`. Also since #1448, `attn_decode_native` at head
   size 128 runs one key range per row from one block per SM when a block takes ≥ 4 query heads (`NativeDecodeOneRangeMinHeads128`; the
   combine launch costs more than the split saves, even at 1,400-4,100 keys on the RTX 4090).
+- Streams read once into registers (#1957, benchmarks/1957.md): cache rows that a thread loads and uses only from registers, as
+  `attn_decode_native`'s f16 K / V chunks, are read with `ld.global.nc.L1::no_allocate` (`nd_ld16`, plus an L2 fetch of the row).
+  Plain `ld.global` allocates L1 lines and leaves ~2-4 % of DRAM bandwidth unused: 1.55 → 1.58 TB/s at 64 rows x 1,792 keys on the
+  RTX 5090, where the blocks' span reaches the 1.61 TB/s of a plain read kernel. To find such gaps, time a kernel alone with
+  `bench/results/s1957/decode_harness.cu` (macros from `SHARPLIGHT_CUDA_DUMP_SOURCE`) against `read_ceiling.cu`.
 - Dense Q4Z_G32 projections (AWQ / compressed-tensors int4 group 32, #1652, benchmarks/1652.md) run `gemm_kq_native.cu` `KQ_FMT` 61 (eight
   20-byte blocks per 256-value step) at 5-32 rows (5-8 replace the int-dot matvec via `KQuantSkinnyFromFiveRows`, which for Q4Z_G32 holds only
   where this GEMM takes those rows), and on Blackwell the int8 MMA GEMM from 33 rows (`NativeQ4zG32MinRows`; `NativeKQuantMaxRowsFor` caps
@@ -218,6 +223,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   as bf16 rows do), not by 8K-token PPL.
   The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
   A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
+  #1953 (docs/benchmarks/1953.md): at prompt sizes the down projection's partial routing tiles cost by their tile count, not their padded rows —
+  a tile's cost is mostly fixed (16 / 64 rows: 64 / 86 % of a full tile), and that fixed part was the epilogue's dependent loads (route words →
+  activation scales, `NM_EPI1`'s router weight after each row's volatile store, weight global scales). `F4_EROWS`
+  (`SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS`) loads a routing tile's row metadata once and every row's value before the first store; `F4_EWS`
+  brings the tile's weight global scales with its last stage (stages 76 bytes per row: `NativeFp4ResidentShared(weightScales)` must match). Tried without gain: mixed / even tile heights, cost-weighted
+  block ranges, one copy cursor per ping-pong ring, L2 keep policies for multi-tile experts. Measure kernel ideas with `bench/results/s1426/harness`
+  (`bench/results/s1953/harness` adds `ROUTE=balanced` / `TILEH` / `EVEN` / `DISTINCT` routings: the padding-free bound and tile costs).
 
 - Slang kernels in their CUDA C++ form (#1711, docs/benchmarks/1711.md): read the SASS, not only the PTX (`SHARPLIGHT_CUDA_DUMP_SOURCE` with
   `SHARPLIGHT_COMPILATION_CACHE=off`, then `ptxas -arch=sm_89` / `cuobjdump -sass`; a pip `nvidia-cuda-nvcc` / triton wheel has them). Things the
@@ -480,7 +492,8 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   that output's dirty lines. The norm, `quantize_fp4` and `rope_qkv` at 8,192 rows run at ~1.7-1.9 TB/s counting that, i.e. at the DRAM
   ceiling: they only get faster by moving fewer bytes (fold a pass into the producer's store, keep values in registers instead of reading
   twice, 16-bit planes: #1483 / #1572 / #1571). No performance counters in the 9031898e6dc8 container (`ncu`: ERR_NVGPUCTRPERM).
-- bf16 down input under `MatrixPrecision.Reduced` (#1572, docs/benchmarks/1572.md, `GraphLowerer.EmitDualFp4GemmBf16`): the dense dual
+- bf16 down input (#1572, docs/benchmarks/1572.md, `GraphLowerer.EmitDualFp4GemmBf16`; under every precision since #1944, owners' decision
+  Q83 — but the dense form only runs where the `F4_QOUT` row store of #1476 does not, i.e. with `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`): the dense dual
   gate / up FP4 GEMM stores SiLU·mul as bf16 (`Y_BF16` with `DUAL`) into the first half of the f32 value's memory once every reader takes the
   FP4 rows (`ReadersUseCopy`, deferred), and `quantize_fp4` reads it (`Q4N_BF16`). It runs at every row count (`NativeFp4MinRows` 1 only),
   never mixed with f32 steps: a step-dependent precision would break batch invariance. `SHARPLIGHT_FP4_DUAL_BF16` overrides it. FP4 PPL
@@ -499,13 +512,14 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
   In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
   cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.
-- bf16 residual stream (#1483, docs/benchmarks/1483.md, `GraphLowerer.ResidualBf16.cs`, opt-in `SHARPLIGHT_RESIDUAL_BF16=1`): the residual
+- bf16 residual stream (#1483, docs/benchmarks/1483.md, `GraphLowerer.ResidualBf16.cs`; default since #1944 per store: FP8 / NVFP4 stores
+  under Strict / Fast / Reduced, the f16 / bf16-weight store only under Fast / Reduced (Strict keeps dense BF16 models f32), never under
+  `MatrixPrecision.Full` or batch-invariant loads (`ResidualBf16Stream(quantizedWeights)`), `SHARPLIGHT_RESIDUAL_BF16=0` / `=1` forces it): the residual
   stores of #1149 read / write the residual as a bf16 plane (`RES16_IN` / `RES16_OUT` row thresholds in `gemm_f16_native.cu`, `gemm_fp8_native.cu`,
-  `gemm_fp8_tma.cu`; element e = 16-bit word e) from their prompt rows on; the plane's readers (its own norm's stored form, the next residual
-  group's store or norm) are a `Bf16Plane.Readers` set that must be empty after lowering. The FP4 store (`F4_RES`) reads f32 only, so a bf16
-  residual input leaves that Add to the norm. Never let a store read and write overlapping residual planes of different widths (other
+  `gemm_fp8_tma.cu` and, since #1944, the FP4 GEMM's `F4_RES` from its 768 rows; element e = 16-bit word e) from their prompt rows on; the plane's readers (its own norm's stored form, the next residual
+  group's store or norm) are a `Bf16Plane.Readers` set that must be empty after lowering. Never let a store read and write overlapping residual planes of different widths (other
   threads' elements). Exactly "round the residual to bf16 after every add" (logits equal an emulation bit for bit); +2-19x KL to Full on
-  bf16 models, 0.5-1.2 % of a prompt step on the 4090 — kept opt-in pending a decision.
+  bf16 models, 0.5-1.2 % of a prompt step on the 4090; wikitext-2 PPL within noise on Qwen3-8B-FP4 / -FP8 (docs/benchmarks/1944.md).
 - Int8 implicit-GEMM conv (#1709, docs/benchmarks/1709.md, `conv_int8.cu`, `GraphLowerer.ConvInt8.cs`): convs with the `int8_codes` attribute
   (static int8 QDQ CNNs, `QuantizedProducts`) on `NativeGemmInt8` devices, every matrix precision (exact int32 sums). x is int8 channels-last
   [N][H][W][CP] (CP = C padded to 4 / 8 / a multiple of 16 = the cp.async size), written by the producing int8 conv's store (`CI8_Y8`, staged
@@ -551,6 +565,22 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   b32 77 → 88 µs). The stem's main loop is gather-bound (~73 µs at b32 with no output at all), not bound by its output.
   ResNet-18 QDQ b32 0.748 → 0.714 ms. `SHARPLIGHT_CONV_INT8_POOL_CONV=0` / `SHARPLIGHT_CONV_INT8_S2D=0` off,
   `SHARPLIGHT_CONV_INT8_POOL_ROWS=128|256` / `_POOL_STAGES` for A/B. The stem is otherwise bound by its QDQ → ReLU → QDQ store epilogue (#1903).
+  Residuals from codes (#1924, docs/benchmarks/1924.md, `GraphLowerer.ConvInt8Residual.cs`): a residual operand of an int8 conv's store
+  epilogue that is `codes · s` (ResNet's identity shortcuts; `Int8ResidualOf`) is read as the int8 channels-last code
+  (`const signed char* e<i>` at `rcl`, the store's [N][HO][WO][O] index) times s with `__fmul_rn` (never contracted into the Add: the
+  same rounding as the producer's Mul, so bit-identical). `PlanInt8Residuals` (after `PlanConvPools`) also lets the producer (`+int8 codes
+  out` conv or the stem's pooled group) skip the f32 store where only such epilogues read the value (label `int8 codes out only`); a reader
+  with codes of its own that splits K at some batch runs its group as a separate launch reading f32, so the producer is then emitted twice
+  under launch conditions (`LowerInt8ResidualProducer`). `ExtendInt8Residuals` keeps the codes' channels-last form alive until the last
+  residual reader. Label `residual from codes`. ResNet-18 QDQ b32 0.715 → 0.666 ms. `SHARPLIGHT_CONV_INT8_RESIDUAL_CODES=0` off.
+  Vulkan's `conv_int8.slang` still reads the f32 residual.
+  Pooled codes (#1931, docs/benchmarks/1931.md): with #1929's requantize drop (default) the pool's output is itself the codes layer1's int8
+  conv reads (no post-pool QDQ group). `PlanPoolHeads` then folds the pool into its other reader's elementwise group when that is its only
+  other reader (`Pool+fused[Mul]`, codes = the window max as it is, `TryLowerElementwiseInt8`'s `codes`), or keeps the pool's unit as an
+  `_int8CodePools` entry when the other readers are int8 conv store epilogues (ResNet: the shortcut's `Mul(P, s)` sits in layer1's second
+  conv's store): label `Pool int8 out only` / `Pool +int8 out` (f32 too). `PlanConvPools` takes either into the stem's store (`+pool 3x3 s2
+  fused[]` with `ConvEpilogue([], P, P)` where the f32 may be needed), and `Int8ResidualOf` reads such a pool's output in an epilogue as the
+  code itself (no scale), so ResNet's stem stores no f32 at all. Same launches and times as the #1904 / #1924 forms (b32 0.668 ms).
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
   kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.

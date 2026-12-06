@@ -55,6 +55,7 @@ internal static class CliModelLoader
             Experts = Experts(runtime),
             MatrixPrecision = runtime.MatrixPrecision ?? default,
             BatchInvariant = runtime.BatchInvariant ?? false,
+            Performance = runtime.Performance(),
             Adapter = { PackageGraphs = runtime.PackageGraphs ?? default },
             SegmentTiming = runtime.SegmentTiming,
             ContextLength = runtime.ContextLength,
