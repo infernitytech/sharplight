@@ -123,7 +123,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `[T, HQ · DV]` reshape: `PrefillCopyCode(..., throughReshapes: true)`). It is a launch of its own (`attention <name> fp4`, the native
   variants' `FN_F4OUT` forms, extra pointer `ys` last) selected exactly where the f32 launch would pick a native variant and no mixed-step
   decode launch writes rows (`PlanAttentionFp4`); every other step from 65 rows runs `quantize_fp4` into the same rows (`attention <name> y→fp4`).
-  Codes as `F4_QOUT` (exact scales, rescale), so off for batch-invariant loads; `SHARPLIGHT_ATTN_FP4_MIN_ROWS=0` turns it off. `FN_F4OUT`
+  Codes as `F4_QOUT` (exact scales, rescale) in `f4n_qerr`'s arithmetic (`fn_qerr`, the third copy of that text; #1900), and the attention
+  output is in `_fp4ExactRoots` wherever the plan applies, so `y→fp4` and the o projection's own quantize (≤ 64 rows) run `Q4N_EXACT`: the rows
+  are batch-invariant and the store runs for batch-invariant loads too (`Fp4BatchInvarianceTests.AttentionWrittenFp4RowsMatchSmallerSteps`,
+  a one-key window so the decode and prompt attention forms agree); `SHARPLIGHT_ATTN_FP4_MIN_ROWS=0` turns it off. `FN_F4OUT`
   needs `SL_FAMILY_ARCH` as a *macro* from the lowering: `NvrtcTranslator.FamilySpecific` matches the source text, so a `#define SL_FAMILY_ARCH 1`
   line inside an `#if` in a kernel shared with non-FP4 GPUs would make every variant family-specific. Epilogue stores: whole groups per lane
   (quad transpose of the code pieces) instead of 2-byte pieces.
@@ -133,8 +136,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`Fp4BatchInvarianceTests`, CUDA). The dual gate / up's `F4_QOUT` store codes differently from `quantize_fp4` (exact group scales, then
   `fp4_rescale`), so #1110 turned it off; since #1476 (docs/benchmarks/1476.md) it is on from 65 rows and every other step of such a value
   (smaller steps, readers needing the f32 rows) runs `quantize_fp4`'s `Q4N_EXACT` form, the store's arithmetic bit for bit (`_fp4ExactRoots`;
-  `f4n_qerr` is the same text in gemm_fp4_native.cu and quantize_fp4.cu, every rounding explicit: `__fmul_rn` / `fmaf` / `__frcp_rn`, so
-  contraction can't differ between the two; change both together). Batch-invariance checks of a
+  `f4n_qerr` is the same text in gemm_fp4_native.cu, quantize_fp4.cu and attn_prefill_native.cu (`fn_qerr`, #1900), every rounding explicit: `__fmul_rn` / `fmaf` / `__frcp_rn`, so
+  contraction can't differ between them; change all together). Batch-invariance checks of a
   server need `--provider cuda`: the CLI's default provider is Vulkan. What still depends on the step (attention forms, the 1024- vs
   256-thread norms): #1453.
 - FP4 decode GEMM tiles (#1176, benchmarks §360): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte

@@ -430,7 +430,8 @@ static __device__ __forceinline__ float2 f4n_e2m1x2_value(f4n_u32 c)
 // One lane's part of a group's choice between the scales amax / 6 and amax / 4 (i6 = 6 / amax, i4 = 4 / amax): the code bytes of its
 // values a0, b0 (byte 2 c4: values 2 c4, 2 c4 + 8) and a1, b1 (byte 2 c4 + 1) at both scales (c6, c4: the two bytes, low first), and
 // 4 s6 - 9 s4 of their squared errors in units of each scale. Every operation is explicit (no contraction left to the compiler):
-// quantize_fp4.cu (Q4N_EXACT) codes the rows of the steps without this store with this very function, bit for bit (#1476).
+// quantize_fp4.cu (Q4N_EXACT) codes the rows of the steps without this store with this very function, bit for bit (#1476), and
+// attn_prefill_native.cu's FN_F4OUT store holds the same text as fn_qerr (#1900): change the three together.
 static __device__ __forceinline__ float f4n_qerr(float a0, float b0, float a1, float b1, float i6, float i4, f4n_u32& c6, f4n_u32& c4)
 {
     const f4n_u32 p0 = f4n_e2m1x2(__fmul_rn(a0, i6), __fmul_rn(b0, i6)), p1 = f4n_e2m1x2(__fmul_rn(a1, i6), __fmul_rn(b1, i6));
