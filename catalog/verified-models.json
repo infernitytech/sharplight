@@ -31439,7 +31439,7 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 1.1e-5 (CPU) / 1.7e-3 (Vulkan, CUDA: f16 weights with f16 activations; 1e-5 with MatrixPrecision.Full) relative RMS",
+        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 1.1e-5 (CPU) / 1.4e-3 (Vulkan) / 1.7e-3 (CUDA) relative RMS (GPUs: f16 weights with f16 activations; 4e-6 with MatrixPrecision.Full on CUDA)",
         "providers": [
           "CPU",
           "Vulkan",
