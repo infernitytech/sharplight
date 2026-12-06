@@ -682,12 +682,6 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8Codes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_CODES");
 
     /// <summary>
-    /// <c>SHARPLIGHT_CONV_INT8_S2D=0</c>: a stride-2 int8 convolution over at most 8 input channels (ResNet's 7x7 stem) reads the plain
-    /// channels-last input with CP-byte copies instead of its space-to-depth form as a stride-1 convolution over 4·CP channels (#1790).
-    /// </summary>
-    public static bool ConvInt8SpaceToDepth { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_S2D");
-
-    /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_B_L1=0</c>: <c>conv_int8.cu</c> copies the weights through L2 only (<c>cp.async.cg</c>) instead of through L1
     /// too (<c>CI8_B_CA</c>, #1790).
     /// </summary>

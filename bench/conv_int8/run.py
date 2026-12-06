@@ -7,7 +7,6 @@ whole-output hashes (compare them between kernel variants for bit-identity), min
 Env: NVCC (default nvcc), NVCC_FLAGS (e.g. -allow-unsupported-compiler), ARCH (89), SMS (128), MAXSH (101376 = 99 KB), Y8ONLY=1 (int8
 output only, as most ResNet convs store), EXTRA="MACRO=1 ..." (extra -D macros), HALO_S2=1. "halo" sets CI8_HALO / CI8_HREG / CI8_HBUFS
 for the #1789 experiment kernel (artifact experiments/issue-1789-conv-int8-halo.tar.gz); main's kernel ignores them.
-Not mirrored: #1790's space-to-depth stem (the engine runs the 7x7 s2 stem as 4x4 s1 over 16 channels; this harness keeps CP = 4).
 """
 import subprocess, sys, os, math, hashlib
 HERE = os.path.dirname(os.path.abspath(__file__))

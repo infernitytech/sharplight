@@ -519,14 +519,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (C % 16 == 0) is registered as one more int8 reader of them (`_int8Pools`), so the conv stores only the int8 channels-last codes and the
   kernel reads those as 32-bit words (warps of a workgroup = the next channel quads of the same 8 pixels, so a pixel's 32-byte run is read
   once per workgroup). ResNet-18 QDQ b32 0.988 → 0.820 ms. `SHARPLIGHT_CONV_INT8_POOL=0` / `SHARPLIGHT_CONV_INT8_POOL_CODES=0` off.
-  Stem (#1790, docs/benchmarks/1790.md): an input of at most 8 channels whose int8 readers are all stride-2 undilated convs (even H, W) is
-  stored space-to-depth, [N][H/2][W/2][4·CP] with items (dy, dx, c) (`Int8SpaceToDepth`; written by `TryLowerElementwiseInt8` or
-  `conv_int8_stage` with `S2D`), and the conv runs as a stride-1 conv over 4·CP channels (`ConvInt8GeometryOf`: kernel rows padded in front by
-  pad % 2 so windows start at block boundaries; 7x7 s2 → 4x4 s1 over 16 channels, same KP = 256, 16-byte copies instead of 4). The weight
-  copies go through L1 (`CI8_B_CA`; every block of an SM reads the same weight rows: the stem's `.cg` weight stream was a third of its time),
-  and 128-value K steps need at least 8 64-value steps (`ConvInt8WideMinSteps`: fewer cost the second block per SM). The stem is then
-  bound by its QDQ → ReLU → QDQ store epilogue (~11 µs of 48 at b32 in the harness) and in the graph by its 25.7 MB int8 output's DRAM
-  write-back at b32. `SHARPLIGHT_CONV_INT8_S2D=0` / `SHARPLIGHT_CONV_INT8_B_L1=0` / `SHARPLIGHT_CONV_INT8_WIDE_MIN=<steps>` for A/B.
+  Stem (#1790, docs/benchmarks/1790.md): the weight copies go through L1 (`CI8_B_CA`; the blocks of an SM read the same weight rows, and
+  the stem's `.cg` weight stream was a third of its time), and 128-value K steps need at least 8 64-value steps (`ConvInt8WideMinSteps`:
+  fewer cost the second block per SM). ResNet-18 QDQ stem b8 30.5 → 24.3 µs, b32 101 → 77. A space-to-depth stem (7x7 s2 over CP = 4 as
+  4x4 s1 over 16 channels, 16-byte copies) won in the harness but lost in the graph (a ~76 µs floor at b32 the harness does not show), so
+  it is only a patch (`bench/results/1790/s2d-stem.patch`); re-measure it after #1904. The stem is otherwise bound by its QDQ → ReLU → QDQ
+  store epilogue (#1903). `SHARPLIGHT_CONV_INT8_B_L1=0` / `SHARPLIGHT_CONV_INT8_WIDE_MIN=<steps>` for A/B.
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
   kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.

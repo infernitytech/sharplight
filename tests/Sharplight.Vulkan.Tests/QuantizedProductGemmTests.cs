@@ -406,12 +406,12 @@ public sealed class QuantizedProductGemmTests
     }
 
     [Theory]
-    [InlineData(3, 32, 7, 2, 3, 64, false, false, 2)] // a ResNet stem: 4-channel items (CHUNK 4); CUDA: space-to-depth, 4x4 s1 over 16 channels (#1790)
-    [InlineData(3, 30, 7, 2, 3, 64, false, false, 1)] // ... 15 x 15 outputs (the last block's taps reach past the image)
-    [InlineData(3, 31, 7, 2, 3, 64, false, false, 1)] // ... an odd size: no space-to-depth
-    [InlineData(8, 16, 3, 2, 1, 32, false, false, 2)] // space-to-depth over 8-channel items (32 channels), odd pad: one front zero row
-    [InlineData(4, 20, 5, 2, 2, 16, false, false, 2)] // ... even pad: no front zero row (5x5 → 3x3)
-    [InlineData(2, 12, 1, 2, 0, 16, false, false, 3)] // ... a 1x1 stride-2 conv: one tap of each block
+    [InlineData(3, 32, 7, 2, 3, 64, false, false, 2)] // a ResNet stem: 4-channel items (CHUNK 4)
+    [InlineData(3, 30, 7, 2, 3, 64, false, false, 1)] // ... 15 x 15 outputs (#1790: 64-value K steps, the stem's 4 steps)
+    [InlineData(3, 31, 7, 2, 3, 64, false, false, 1)] // ... an odd size
+    [InlineData(8, 16, 3, 2, 1, 32, false, false, 2)] // stride 2 over 8-channel items
+    [InlineData(4, 20, 5, 2, 2, 16, false, false, 2)] // stride 2, 5x5, even pad
+    [InlineData(2, 12, 1, 2, 0, 16, false, false, 3)] // a 1x1 stride-2 conv over 4-channel items
     [InlineData(8, 16, 3, 1, 1, 32, false, false, 3)] // 8-channel items
     [InlineData(64, 14, 3, 1, 1, 64, true, false, 2)] // the second conv reads the first's int8 store only
     [InlineData(64, 14, 3, 1, 1, 64, true, true, 2)] // ... and the first's output is a graph output too
@@ -439,10 +439,6 @@ public sealed class QuantizedProductGemmTests
         {
             Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
         }
-
-        // CUDA reads a stride-2 conv over at most 8 channels of an even-sized input space-to-depth (#1790).
-        bool s2d = TestSwitches.Provider == "cuda" && stride == 2 && c <= 8 && size % 2 == 0 && Sharplight.Shaders.DiagnosticSwitches.ConvInt8SpaceToDepth;
-        Assert.Equal(s2d, labels.Any(l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains(" s2d", StringComparison.Ordinal)));
     }
 
     /// <summary>
