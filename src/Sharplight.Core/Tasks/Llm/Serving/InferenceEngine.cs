@@ -175,7 +175,9 @@ public sealed class InferenceEngine : IDisposable
     private readonly StepCostModel _cost;
     private readonly TileStepCost? _tiles;
     /// <summary>Step prices by decode and prompt rows for <see cref="LatencyBound"/> (#1555).</summary>
-    private readonly PromptRowCost _rowCost = new();
+    private readonly PromptRowCost _rowCost;
+    /// <summary>Whether latency-bounded steps are sized on token-tile edges (<see cref="EngineOptions.TileEdgeSteps"/>, #1777).</summary>
+    private readonly bool _tileEdges;
     /// <summary>Whether padding a step to a shape bucket pays (<see cref="EngineOptions.PricedStepShapes"/>), or null.</summary>
     private readonly StepShapePrice? _shapePrice;
     /// <summary>The admission policy at KV saturation (<see cref="EngineOptions.KvAdmission"/>, or the process override).</summary>
@@ -364,6 +366,8 @@ public sealed class InferenceEngine : IDisposable
         _minPromptRun = minRun > 1 && _prefillChunk >= 2 * minRun && _budget >= 2 * minRun ? minRun : 0;
         _cost = _opt.StepCost ?? new StepCostModel();
         _kvAdmission = DiagnosticSwitches.KvAdmission ?? _opt.KvAdmission;
+        _tileEdges = (DiagnosticSwitches.TileEdgeSteps ?? _opt.TileEdgeSteps) && _opt.BatchTokensGranule > 1;
+        _rowCost = new PromptRowCost(_tileEdges ? _opt.BatchTokensGranule : 0);
         _tiles = (DiagnosticSwitches.TileAwarePrompts ?? _opt.TileAwarePrompts) && _opt.BatchTokensGranule > 1 ? new TileStepCost(_opt.BatchTokensGranule) : null;
         _mediaCache = new MediaEmbeddingCache(Math.Max(0, _opt.MediaCacheBytes));
         _specRequests = new SpeculationRequest[decoder.SlotCount];
@@ -2490,9 +2494,10 @@ public sealed class InferenceEngine : IDisposable
         int granule = Math.Max(1, _opt.BatchTokensGranule);
         int minimum = Math.Max(LatencyFloorPromptRows, 2 * _minPromptRun);
         int floor = decodeRows + Math.Max(minimum, pace);
-        if (pace > minimum && floor > granule)
+        if (pace > minimum && floor > (_tileEdges ? granule / 2 : granule))
         {
-            // Whole token tiles: the rows of a started tile cost little more than the tile.
+            // Whole token tiles: the rows of a started tile cost little more than the tile (with tile edges also the first tile above
+            // the decode-sized GEMMs' half tile, #1777).
             floor = (int)Math.Min(int.MaxValue / 2, ((long)floor + granule - 1) / granule * granule);
         }
 
@@ -2511,10 +2516,16 @@ public sealed class InferenceEngine : IDisposable
             }
         }
 
-        // Whole token tiles where the bound spans one: a prompt-sized GEMM pays for the tile it starts.
+        // Whole token tiles where the bound spans one: a prompt-sized GEMM pays for the tile it starts. With tile edges (#1777) a bound
+        // inside the first tile stops at half a tile, the most rows the decode-sized GEMMs take (Qwen3.8-27B Q4_K_M on Vulkan: 4 + 60
+        // rows 51 ms, 4 + 92 rows 75 ms, 4 + 124 rows 78 ms).
         if (lo >= granule)
         {
             lo = Math.Max(floor, lo / granule * granule);
+        }
+        else if (_tileEdges && lo > granule / 2 && decodeRows < granule / 2)
+        {
+            lo = Math.Max(floor, granule / 2);
         }
 
         _latencyBound = lo < tokens;
@@ -2799,7 +2810,7 @@ public sealed class InferenceEngine : IDisposable
 
         if (_latencyBound)
         {
-            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" itl-bound (predicted {_latencyPredictedMs:F2} ms, target {_latencyTargetMs:F2} ms, floor {_latencyFloor})");
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" itl-bound (predicted {_latencyPredictedMs:F2} ms, target {_latencyTargetMs:F2} ms, floor {_latencyFloor}, tile {_rowCost.TileMs:F2} ms)");
         }
 
         Console.Error.WriteLine($"[sched] {elapsed.TotalMilliseconds,7:F2} ms rows {rows,5} decode {decode,3} active {_active.Count,3}{sb}");
@@ -3074,7 +3085,7 @@ public sealed class InferenceEngine : IDisposable
             chunk = ClipPrefillChunk(s, chunk);
             // A latency-bounded step (#1685) also takes a short rest (at most half the chunk): its own prompt step would cost the running
             // streams another prompt-bearing gap and the prompt another step without decoding, for little prompt work.
-            if (held == 0 && budgetCut && chunk < rest && (TakesWholeRest(i, chunk, rest) || (_latencyBound && rest - chunk <= chunk / 2)))
+            if (held == 0 && budgetCut && chunk < rest && (TakesWholeRest(i, chunk, rest) || (_latencyBound && rest - chunk <= chunk / 2 && RestRidesThisStep(chunk, rest))))
             {
                 chunk = rest;
                 s.TraceClip += " whole";
@@ -3281,6 +3292,38 @@ public sealed class InferenceEngine : IDisposable
         int held = budget.Tokens - ((int)prompt - over);
         budget.Tokens -= held;
         return held;
+    }
+
+    /// <summary>
+    /// Latency-bounded steps with tile edges (<see cref="EngineOptions.TileEdgeSteps"/>, #1777): whether a prompt's short rest, cut off this
+    /// step's chunk of <paramref name="chunk"/> of its <paramref name="rest"/> rows, costs no more in this step (with the token tiles it
+    /// starts) than in a later step beside the same decode rows (with that step's fixed price for prompt rows; <see cref="PromptRowCost"/>).
+    /// Without tile edges, or before the prices are fitted, true (#1685's rule: the rest rides along).
+    /// </summary>
+    private bool RestRidesThisStep(int chunk, int rest)
+    {
+        if (!_tileEdges)
+        {
+            return true;
+        }
+
+        int decodeRows = 0, rows = 0;
+        for (int i = 0; i < _inputs.Count; i++)
+        {
+            rows += _inputs[i].Tokens.Length;
+            decodeRows += !_stepReplay[i] && !_stepSeqs[i].Prefilling ? _inputs[i].Tokens.Length : 0;
+        }
+
+        int left = rest - chunk;
+        rows += chunk;
+        if (_rowCost.StepMs(decodeRows, rows - decodeRows) is not { } now || _rowCost.StepMs(decodeRows, rows + left - decodeRows) is not { } whole
+            || _rowCost.StepMs(decodeRows, left) is not { } later || _rowCost.DecodeOnlyMs(Math.Max(1, decodeRows)) is not { } plain)
+        {
+            return true;
+        }
+
+        // Prices within a thousandth of the step decide nothing: the rest rides along (#1685).
+        return whole - now <= later - plain + 1e-3 * now;
     }
 
     /// <summary>

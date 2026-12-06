@@ -51,6 +51,14 @@ public sealed class EngineOptions
     /// </summary>
     internal bool TileAwarePrompts { get; set; } = true;
     /// <summary>
+    /// Latency-bounded steps (<see cref="MaxInterTokenLatency"/>, <see cref="MaxStepStretch"/>) sized on token-tile edges (#1777, default on):
+    /// the step price has a term per token tile the prompt rows start (<see cref="BatchTokensGranule"/>; none up to half a tile, the rows of
+    /// the decode-sized GEMMs), a bounded step of more than half a tile but less than a tile stops at half a tile, a pace floor inside such
+    /// a tile fills it, and a prompt takes its short rest with its last chunk only where the prices say that costs no more than a later
+    /// step would. The environment variable <c>SHARPLIGHT_STEP_TILE_EDGES=0|1</c> overrides it for the process.
+    /// </summary>
+    internal bool TileEdgeSteps { get; set; } = true;
+    /// <summary>
     /// Prompt chunk sizes chosen on measured prices while some sequence decodes (default on): when the prompt rows of the steps measured
     /// on this engine cost less per row in smaller chunks (their price over the decode-only step grows with the chunk, as where prompt
     /// rows ride the decode rows' weight reads), the budget is <see cref="SmallChunkRowsPerSequence"/> rows per slot instead of
