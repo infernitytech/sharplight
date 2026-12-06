@@ -242,7 +242,31 @@ public static partial class CatalogValidator
             }
         }
 
-        bool primaryKnown = set.Primary.Length == 0 || paths.Contains(set.Primary) || paths.Any(path => path.StartsWith(set.Primary + "/", StringComparison.Ordinal));
+        var joined = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var join in set.Join ?? [])
+        {
+            if (join.Into.Length == 0 || join.Into.StartsWith('/') || join.Into.Contains("..", StringComparison.Ordinal) || paths.Contains(join.Into) || !joined.Add(join.Into))
+            {
+                problem($"{what}: join target '{join.Into}' is invalid, a listed file or joined twice");
+            }
+
+            if (join.Parts.Count < 2)
+            {
+                problem($"{what}: join '{join.Into}' needs at least two parts");
+            }
+
+            foreach (var part in join.Parts.Where(part => !paths.Contains(part) || !joined.Add(part)))
+            {
+                problem($"{what}: join '{join.Into}': part '{part}' is not a listed file or is joined twice");
+            }
+        }
+
+        bool primaryKnown = set.Primary.Length == 0 || paths.Contains(set.Primary) || paths.Any(path => path.StartsWith(set.Primary + "/", StringComparison.Ordinal))
+            || (set.Join ?? []).Any(join => join.Into == set.Primary);
+        if ((set.Join ?? []).Any(join => join.Parts.Contains(set.Primary, StringComparer.Ordinal)))
+        {
+            problem($"{what}: primary '{set.Primary}' is a part that is joined (name the join target)");
+        }
         if (!primaryKnown)
         {
             problem($"{what}: primary '{set.Primary}' is neither a listed file nor a directory of one");

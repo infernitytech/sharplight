@@ -169,29 +169,48 @@ public sealed class ModelPuller
         var sourceDirectory = PrepareDirectories(directory, variant.Revision);
         var filesDirectory = Path.Combine(sourceDirectory, RepoPath.Name(variant.Repository));
         var planned = Plan(variant, filesDirectory).ToList();
+        var joins = PlannedJoin.Of(variant, filesDirectory).ToList();
         var auxiliary = new List<KeyValuePair<string, string>>();
         foreach (var companion in plan.Companions)
         {
             if (companion.IntoVariantFolder)
             {
                 planned.AddRange(Plan(companion, filesDirectory));
+                joins.AddRange(PlannedJoin.Of(companion, filesDirectory));
                 continue;
             }
 
             if (companion.BesideVariantFolder)
             {
-                planned.AddRange(Plan(companion, Path.Combine(sourceDirectory, RepoPath.Name(companion.Repository))));
+                var besideDirectory = Path.Combine(sourceDirectory, RepoPath.Name(companion.Repository));
+                planned.AddRange(Plan(companion, besideDirectory));
+                joins.AddRange(PlannedJoin.Of(companion, besideDirectory));
                 continue;
             }
 
             var companionDirectory = Path.Combine(sourceDirectory, CompanionDirectoryName, companion.Id, RepoPath.Name(companion.Repository));
             planned.AddRange(Plan(companion, companionDirectory));
+            joins.AddRange(PlannedJoin.Of(companion, companionDirectory));
             auxiliary.AddRange(companion.AllRoles.Select(role => new KeyValuePair<string, string>(role, PrimaryPath(companionDirectory, companion))));
         }
 
-        EnsureFreeSpace(directory, planned);
+        foreach (var join in joins)
+        {
+            join.Resume();
+        }
+
+        // Parts of a file joined by an earlier, interrupted install are not downloaded again.
+        var joinedParts = joins.Where(join => join.IsDone).SelectMany(join => join.Parts.Select(part => part.Path)).ToHashSet(StringComparer.Ordinal);
+        var downloads = planned.Where(file => !joinedParts.Contains(file.LocalPath)).ToList();
+        EnsureFreeSpace(directory, downloads, planned.Sum(file => file.File.Size), joins.Sum(join => join.ExtraBytes));
         var stopwatch = Stopwatch.StartNew();
-        long transferred = await DownloadAsync(planned, options, cancellationToken).ConfigureAwait(false);
+        long transferred = await DownloadAsync(downloads, options, cancellationToken).ConfigureAwait(false);
+        foreach (var join in joins)
+        {
+            logger?.LogInformation("Joining {PartCount} parts into {FileName} ({Size})", join.Parts.Count, Path.GetFileName(join.Into), ByteCount.Format(join.Size));
+            await join.RunAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var downloadTime = stopwatch.Elapsed;
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -283,7 +302,14 @@ public sealed class ModelPuller
     }
 
     /// <summary>Checks that the remaining downloads plus the package (written next to the sources) fit on the volume.</summary>
-    private void EnsureFreeSpace(string directory, IReadOnlyList<PlannedFile> files)
+    private void EnsureFreeSpace(string directory, IReadOnlyList<PlannedFile> files) => EnsureFreeSpace(directory, files, files.Sum(planned => planned.File.Size), 0);
+
+    /// <summary>
+    /// Checks that the remaining downloads plus the larger of the package (from <paramref name="sourceBytes"/>) and the extra space
+    /// of joining parts (<paramref name="joinBytes"/>, <see cref="PlannedJoin.ExtraBytes"/>; the package is written after the joins)
+    /// fit on the volume.
+    /// </summary>
+    private void EnsureFreeSpace(string directory, IReadOnlyList<PlannedFile> files, long sourceBytes, long joinBytes)
     {
         long remaining = 0;
         foreach (var (_, file, local) in files)
@@ -293,8 +319,8 @@ public sealed class ModelPuller
             remaining += Math.Max(0, file.Size - onDisk);
         }
 
-        long package = (long)(files.Sum(planned => planned.File.Size) * PackageSizeFactor);
-        long needed = remaining + package + SpaceMargin;
+        long package = (long)(sourceBytes * PackageSizeFactor);
+        long needed = remaining + Math.Max(package, joinBytes) + SpaceMargin;
         long free = FreeSpace(directory);
         if (free < needed)
         {

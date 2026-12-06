@@ -28,6 +28,12 @@ public abstract record CatalogFileSet
     /// <summary>Every file to download.</summary>
     public IReadOnlyList<CatalogFile> Files { get; init; } = [];
 
+    /// <summary>
+    /// Files published in parts that are joined after the download (the parts are deleted then), or <see langword="null"/> for none
+    /// (not written then). The catalog tool keeps it on <c>resolve --refresh</c> like <see cref="Include"/>.
+    /// </summary>
+    public IReadOnlyList<CatalogFileJoin>? Join { get; init; }
+
     /// <summary>Total size of <see cref="Files"/> in bytes.</summary>
     public long TotalBytes => Files.Sum(file => file.Size);
 }
