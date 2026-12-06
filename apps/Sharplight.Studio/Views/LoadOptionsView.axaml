@@ -156,16 +156,6 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
           </StackPanel>
-          <Grid ColumnDefinitions="*,10,*">
-            <StackPanel>
-              <TextBlock Classes="label" Text="Lookup draft tokens" />
-              <NumericUpDown Value="{Binding NgramDraftTokens}" Minimum="0" Maximum="16" Increment="1" FormatString="0" ToolTip.Tip="Drafts tokens by finding them in the conversation, faster for edits and quotes; 0 = off" />
-            </StackPanel>
-            <StackPanel Grid.Column="2">
-              <TextBlock Classes="label" Text="Draft head tokens" />
-              <NumericUpDown Value="{Binding MtpDraftTokens}" Minimum="0" Maximum="8" Increment="1" FormatString="0" ToolTip.Tip="Drafts several tokens at once with the model's own prediction head (models that have one); 0 = off" />
-            </StackPanel>
-          </Grid>
           <ToggleSwitch Content="Offload to the CPU when it does not fit" IsChecked="{Binding CpuOffload}" IsEnabled="{Binding CanOffload}" />
           <ToggleSwitch Content="Read experts from disk when they do not fit memory (slow)" IsChecked="{Binding ExpertsOnDisk}" IsEnabled="{Binding CpuOffload}"
                         ToolTip.ShowOnDisabled="True"

@@ -380,6 +380,8 @@ A model is created from `sharplight_model_options` and loaded and unloaded expli
 | `projector` | found next to the model | vision projector (mmproj) |
 | `task` | `chat` | any task kind of the engine ("Tasks"), e.g. `speech-recognition`, `text-embedding`, `speech-synthesis`; an unknown name is `INVALID_ARGUMENT` (the message lists the known ones) |
 
+Speculative decoding (prompt lookup, draft heads) is a Sharplight Server feature (#1947): the C API has no option for it, and the sequential engine decodes one token per step.
+
 The engine keeps 1 GiB of every device free for other applications (the reserve) and plans against the memory that is **free now**,
 not the installed memory (`FitMemoryMode.Available`, #642).
 

@@ -100,15 +100,6 @@ public sealed record HostedModelSettings
     /// <summary>Waiting requests before new ones are refused.</summary>
     public int MaxQueue { get; init; }
 
-    /// <summary>Prompt-lookup draft length (0 = off).</summary>
-    public int NgramDraftTokens { get; init; }
-
-    /// <summary>Multi-token-prediction draft length (0 = off).</summary>
-    public int MtpDraftTokens { get; init; }
-
-    /// <summary>Smallest confidence of a draft from a block drafter with a confidence head (0 = off).</summary>
-    public float DraftMinConfidence { get; init; }
-
     /// <summary>Text shown in listings.</summary>
     public string? Description { get; init; }
 
@@ -161,9 +152,6 @@ public sealed record HostedModelSettings
             OwnVoice = model.OwnVoice ?? defaults.OwnVoice ?? true,
             IdleTimeout = idle > TimeSpan.Zero ? idle : null,
             MaxQueue = model.MaxQueue ?? defaults.MaxQueue ?? 64,
-            NgramDraftTokens = model.NgramDraftTokens ?? defaults.NgramDraftTokens ?? 0,
-            MtpDraftTokens = model.MtpDraftTokens ?? defaults.MtpDraftTokens ?? 0,
-            DraftMinConfidence = model.DraftMinConfidence ?? defaults.DraftMinConfidence ?? 0,
             Description = model.Description ?? model.Path,
         };
     }

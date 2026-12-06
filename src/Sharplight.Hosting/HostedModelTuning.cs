@@ -114,14 +114,4 @@ public class HostedModelTuning
 
     /// <summary>Waiting requests per chat model before new ones are refused (HTTP 429; built-in default 64).</summary>
     public int? MaxQueue { get; set; }
-
-    /// <summary>Draft length of prompt-lookup speculation; 0 (built-in default) disables it.</summary>
-    public int? NgramDraftTokens { get; set; }
-
-    /// <summary>Draft length of multi-token-prediction speculation (models with an MTP head); 0 (built-in default) disables it.</summary>
-    public int? MtpDraftTokens { get; set; }
-
-    /// <summary>Smallest confidence of a draft from a block drafter with a confidence head (DSpark); 0 (built-in default) disables the cutoff.</summary>
-    public float? DraftMinConfidence { get; set; }
-
 }

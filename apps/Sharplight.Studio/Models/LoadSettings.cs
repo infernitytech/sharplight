@@ -125,12 +125,6 @@ internal sealed record LoadSettings
     /// </summary>
     public bool OwnVoice { get; init; } = true;
 
-    /// <summary>Draft length of prompt-lookup (n-gram) speculative decoding; 0 disables it.</summary>
-    public int NgramDraftTokens { get; init; }
-
-    /// <summary>Draft length of multi-token-prediction speculation with the model's own draft head; 0 disables it (ignored without a head).</summary>
-    public int MtpDraftTokens { get; init; }
-
     /// <summary>
     /// The settings file's former reduced-precision switch (<c>AllowReducedPrecision</c>), read only so <see cref="Migrated"/> can turn it into
     /// <see cref="MatrixPrecision"/> <c>Reduced</c>; never written.

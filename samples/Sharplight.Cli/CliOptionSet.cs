@@ -14,6 +14,11 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
     private const string DefaultPrompt = "The capital of France is";
     private const double BytesPerGiB = 1L << 30;
 
+    private static readonly HashSet<string> RemovedOptions = new(StringComparer.Ordinal)
+    {
+        "--speculate-mtp", "--speculate-ngram", "--draft",
+    };
+
     private readonly RuntimeOptionSet _runtime = new();
     private readonly StoreOptionSet _store = new();
     private readonly PullOptionSet _pull = new(explicitPull: false);
@@ -48,12 +53,6 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
     {
         HelpName = "file",
         Description = "Vision projector file for GGUF models (Hugging Face checkpoints contain their vision tower).",
-    };
-
-    private readonly Option<string?> _draft = new("--draft")
-    {
-        HelpName = "file",
-        Description = "Draft file for speculative decoding: an MTP draft file (mtp-*.gguf with only the NextN layers), an EAGLE-3 or DFlash drafter; use with --speculate-mtp.",
     };
 
     private readonly Option<string[]> _images = new("--image")
@@ -142,12 +141,6 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         Description = "Reasoning effort of models that steer their layers by it (Raon-1: none, low, medium, high, xhigh, max; none = thinking off); default: the model's.",
     };
 
-    private readonly Option<int> _speculateMtp = OptionFactory.Integer("--speculate-mtp",
-        "Speculative decoding with the model's multi-token-prediction head: draft this many tokens per step (0 = off).", 0, minimum: 0, helpName: "tokens");
-
-    private readonly Option<int> _speculateNgram = OptionFactory.Integer("--speculate-ngram",
-        "Prompt-lookup speculative decoding: draft up to this many tokens from earlier text (0 = off).", 0, minimum: 0, helpName: "tokens");
-
     private readonly Option<string[]> _workers = OptionFactory.CommaSeparatedList(
         "--workers",
         "Segment workers (sharplight segment-worker) on other machines that run the later pipeline stages, in order: host:port,host:port. "
@@ -181,7 +174,6 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         command.Options.Add(_gpus);
         command.Options.Add(_gpuMemory);
         command.Options.Add(_mmproj);
-        command.Options.Add(_draft);
         command.Options.Add(_images);
         command.Options.Add(_audio);
         command.Options.Add(_video);
@@ -198,8 +190,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         command.Options.Add(_chat);
         command.Options.Add(_think);
         command.Options.Add(_reasoningEffort);
-        command.Options.Add(_speculateMtp);
-        command.Options.Add(_speculateNgram);
+        command.Validators.Add(ValidateRemovedOptions);
         command.Validators.Add(ValidateCombination);
         command.SetAction(HubGuard.Guard((parseResult, cancellationToken) => action(Read(parseResult), cancellationToken)));
         return command;
@@ -208,6 +199,18 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
     private static bool HasAny(CommandResult result, params Option[] options)
     {
         return options.Any(option => result.GetResult(option) is not null);
+    }
+
+    private static void ValidateRemovedOptions(CommandResult result)
+    {
+        foreach (var token in result.Tokens)
+        {
+            var name = token.Value.Split('=', 2)[0];
+            if (RemovedOptions.Contains(name))
+            {
+                result.AddError($"{name} is not supported: speculative decoding is a Sharplight Server feature (the open engine decodes one token per step).");
+            }
+        }
     }
 
     private void ValidateCombination(CommandResult result)
@@ -232,7 +235,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             result.AddError("--video cannot be combined with --bench, --logits or --trace.");
         }
 
-        if (HasAny(result, _bench, _logits, _trace, _save, _mmproj, _draft, _images, _audio, _video, _audioTower) && result.GetValue(_model) is null)
+        if (HasAny(result, _bench, _logits, _trace, _save, _mmproj, _images, _audio, _video, _audioTower) && result.GetValue(_model) is null)
         {
             result.AddError("A model is required for this command.");
         }
@@ -254,8 +257,6 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             parseResult.GetValue(_temperature),
             parseResult.GetValue(_chat),
             parseResult.GetValue(_think),
-            parseResult.GetValue(_speculateMtp),
-            parseResult.GetValue(_speculateNgram),
             parseResult.GetValue(_reasoningEffort));
 
         var runtime = _runtime.Read(parseResult);
@@ -269,7 +270,6 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             parseResult.GetValue(_gpus),
             gpuMemoryBytes,
             parseResult.GetValue(_mmproj),
-            parseResult.GetValue(_draft),
             parseResult.GetValue(_images) ?? [],
             imageTokens,
             parseResult.GetValue(_audio) ?? [],

@@ -25,7 +25,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     private static readonly HashSet<string> s_estimated = new(StringComparer.Ordinal)
     {
         nameof(SelectedDevice), nameof(ContextLength), nameof(BatchTokens), nameof(KvCache), nameof(Slots), nameof(CpuOffload),
-        nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(MatrixPrecision),
+        nameof(ExpertsOnDisk), nameof(MatrixPrecision),
         nameof(PackageGraphs), nameof(OwnVoice),
     };
 
@@ -125,8 +125,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
         WarmUp = defaults.WarmUp;
         OwnVoice = defaults.OwnVoice;
-        NgramDraftTokens = defaults.NgramDraftTokens;
-        MtpDraftTokens = defaults.MtpDraftTokens;
         BlockScaledFp8 = defaults.BlockScaledFp8;
         Fp4Activations = defaults.Fp4Activations;
         _ready = true;
@@ -307,14 +305,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool OwnVoice { get; set; }
 
-    /// <summary>Prompt-lookup draft tokens (0 = off).</summary>
-    [ObservableProperty]
-    public partial double NgramDraftTokens { get; set; }
-
-    /// <summary>Multi-token-prediction draft tokens (0 = off; only models with a draft head).</summary>
-    [ObservableProperty]
-    public partial double MtpDraftTokens { get; set; }
-
     /// <summary>Overall load progress, 0 to 1.</summary>
     [ObservableProperty]
     public partial double Progress { get; set; }
@@ -458,8 +448,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,
             WarmUp = IsSpeechRecognizer ? WarmUp : true,
             OwnVoice = !IsLanguageModel || OwnVoice,
-            NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
-            MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,
             Fp4Activations = Fp4Activations || !CanUseFp4Activations,
         };

@@ -21,6 +21,7 @@ internal sealed class ServeOptionSet
     {
         "--prefill-chunk", "--step-tokens", "--min-step-tokens", "--max-itl-ms", "--max-step-stretch", "--max-wave-hold-ms", "--kv-admission",
         "--no-prefix-cache", "--kv-snapshots", "--speculate-max-batch", "--micro-batches",
+        "--speculate-ngram", "--speculate-mtp",
     };
 
     private readonly RuntimeOptionSet _runtime = new();
@@ -93,9 +94,6 @@ internal sealed class ServeOptionSet
     {
         Description = "Accept the cache_salt request field (vLLM's prefix-cache salt) from clients; it can only narrow prefix-cache sharing.",
     };
-
-    private readonly Option<int> _draftTokens = OptionFactory.Integer("--speculate-ngram", "Prompt-lookup speculative decoding: draft up to this many tokens from earlier text (0 = off).", 0, minimum: 0, helpName: "tokens");
-    private readonly Option<int> _mtpTokens = OptionFactory.Integer("--speculate-mtp", "Multi-token-prediction speculative decoding with the model's own MTP head: draft this many tokens per step (0 = off; models without a head fall back to --speculate-ngram).", 0, minimum: 0, helpName: "tokens");
 
     private readonly Option<string?> _mmproj = new("--mmproj")
     {
@@ -188,8 +186,6 @@ internal sealed class ServeOptionSet
         command.Options.Add(_maxQueue);
         command.Options.Add(_kvTokens);
         command.Options.Add(_allowCacheSalt);
-        command.Options.Add(_draftTokens);
-        command.Options.Add(_mtpTokens);
         command.Options.Add(_mmproj);
         command.Options.Add(_audioTower);
         command.Options.Add(_chatTemplate);
@@ -218,7 +214,7 @@ internal sealed class ServeOptionSet
             var name = token.Value.Split('=', 2)[0];
             if (RemovedOptions.Contains(name))
             {
-                result.AddError($"{name} is not supported: batching is a Sharplight Server feature (sharplight serve runs the sequential engine; --slots sets how many requests run at the same time).");
+                result.AddError($"{name} is not supported: batching and speculative decoding are Sharplight Server features (sharplight serve runs the sequential engine; --slots sets how many requests run at the same time).");
             }
         }
     }
@@ -259,8 +255,6 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_slots),
             parseResult.GetValue(_maxQueue),
             parseResult.GetValue(_kvTokens),
-            parseResult.GetValue(_draftTokens),
-            parseResult.GetValue(_mtpTokens),
             parseResult.GetValue(_mmproj),
             parseResult.GetValue(_chatTemplate),
             new SamplingDefaults

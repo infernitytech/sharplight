@@ -14,7 +14,6 @@ namespace Sharplight.Cli;
 /// <param name="GpuCount">Physical GPUs the model is placed over, starting at the selected device (1: the selected device only).</param>
 /// <param name="GpuMemoryLimitBytes">Hard memory cap per device slot, or null for what the device reports as available.</param>
 /// <param name="MmprojPath">Vision projector for GGUF models, or null.</param>
-/// <param name="DraftPath">Draft file for speculative decoding (the <c>draft</c> auxiliary source), or null.</param>
 /// <param name="ImagePaths">Images to describe (the prompt is then formatted with the chat template).</param>
 /// <param name="ImageTokens">Per-image token budget, or null for the model default.</param>
 /// <param name="AudioPaths">Recordings (WAV) put in the user message after the prompt; they run through the serving engine (<see cref="MediaChat"/>).</param>
@@ -37,7 +36,6 @@ internal sealed record CliSettings(
     int GpuCount,
     long? GpuMemoryLimitBytes,
     string? MmprojPath,
-    string? DraftPath,
     IReadOnlyList<string> ImagePaths,
     ImageTokenLimits? ImageTokens,
     IReadOnlyList<string> AudioPaths,

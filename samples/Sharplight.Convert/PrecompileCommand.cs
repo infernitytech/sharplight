@@ -61,7 +61,7 @@ internal sealed class PrecompileCommand
         "Paged KV cache of the serving batch decoder in tokens, as sharplight serve --kv-tokens (K/M suffixes).", helpName: "tokens");
 
     private readonly Option<int> _drafts = OptionFactory.Integer("--drafts",
-        "Speculative decoding: also compile the draft-verifying decoders and the MTP head for this many draft tokens, as --speculate-mtp / --speculate-ngram (0 = no).",
+        "Sharplight Server speculative decoding: also compile the draft-verifying decoders and the MTP head for this many draft tokens (0 = no; the open engine never speculates).",
         0, minimum: 0, helpName: "tokens");
 
     private readonly Option<string[]> _bounds = new("--bound")
