@@ -34,9 +34,10 @@ def source(kind, w, h):
     return ((x * 2 + y * 3 + c * 40 + (hashed >> 27)) & 255).astype(np.uint8)
 
 
-dump = Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[1] == "--dump" else None
-for kind, w, h, dw, dh, f in CASES:
-    out = np.asarray(Image.fromarray(source(kind, w, h)).resize((dw, dh), FILTERS[f])).tobytes()
-    if dump:
-        (dump / f"{kind}_{w}x{h}_{dw}x{dh}_{f}.rgb").write_bytes(out)
-    print(f'    [InlineData("{kind}", {w}, {h}, {dw}, {dh}, ImageResampleFilter.{f.capitalize()}, "{hashlib.sha256(out).hexdigest()}")]')
+if __name__ == "__main__":
+    dump = Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[1] == "--dump" else None
+    for kind, w, h, dw, dh, f in CASES:
+        out = np.asarray(Image.fromarray(source(kind, w, h)).resize((dw, dh), FILTERS[f])).tobytes()
+        if dump:
+            (dump / f"{kind}_{w}x{h}_{dw}x{dh}_{f}.rgb").write_bytes(out)
+        print(f'    [InlineData("{kind}", {w}, {h}, {dw}, {dh}, ImageResampleFilter.{f.capitalize()}, "{hashlib.sha256(out).hexdigest()}")]')

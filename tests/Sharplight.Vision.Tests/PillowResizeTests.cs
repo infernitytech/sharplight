@@ -4,7 +4,8 @@ using Sharplight.Imaging;
 namespace Sharplight.Vision.Tests;
 
 /// <summary>
-/// The 8-bit resize against Pillow 13's <c>Image.resize</c> bit for bit (#1808): fixed-point coefficients, integer sums, Pillow's pass order.
+/// The 8-bit resize against Pillow 13's <c>Image.resize</c> bit for bit (#1808): fixed-point coefficients, integer sums, Pillow's pass order
+/// (<see cref="ImageResizeReference.Pillow"/>).
 /// Hashes from tools/pillow_resize_hashes.py.
 /// </summary>
 public class PillowResizeTests
@@ -23,22 +24,24 @@ public class PillowResizeTests
     public void Resize_MatchesPillowBitForBit(string kind, int w, int h, int dw, int dh, ImageResampleFilter filter, string sha256)
     {
         var src = kind == "shapes" ? ShapesCrop(w, h) : Synthetic(w, h);
-        var ours = VisionPreprocessor.Resize(src, w, h, dw, dh, filter, pillowOrder: true);
+        var ours = VisionPreprocessor.Resize(src, w, h, dw, dh, filter, ImageResizeReference.Pillow);
         Assert.Equal(sha256, Convert.ToHexStringLower(SHA256.HashData(ours)));
 
-        // The same through ImageProcessor (Pillow's processors resize with the horizontal pass first unless Pillow's order says otherwise).
-        var config = new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = dw, Height = dh, Filter = filter };
-        bool verticalFirst = h - dh > 0 && h - dh > 2 * (w - dw) && w != dw;
-        if (!verticalFirst)
+        // The same through ImageProcessor, whose default reference is Pillow 11+ (#1846; before, it always ran the horizontal pass first).
+        AssertProcessorMatches(new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = dw, Height = dh, Filter = filter }, src, w, h, ours);
+    }
+
+    /// <summary>Asserts that <paramref name="config"/>'s processor turns <paramref name="src"/> into <paramref name="expected"/> / 255 (planar).</summary>
+    internal static void AssertProcessorMatches(ImageProcessorConfig config, byte[] src, int w, int h, byte[] expected)
+    {
+        using var processed = new ImageProcessor(config).Process(new RgbImage(w, h, src));
+        var planes = processed.Planes.Span;
+        int pixels = config.Width * config.Height;
+        for (int i = 0; i < pixels; i++)
         {
-            using var processed = new ImageProcessor(config).Process(new RgbImage(w, h, src));
-            var planes = processed.Planes.Span;
-            for (int i = 0; i < dw * dh; i++)
+            for (int c = 0; c < 3; c++)
             {
-                for (int c = 0; c < 3; c++)
-                {
-                    Assert.Equal(ours[i * 3 + c] * (1f / 255f), planes[c * dw * dh + i]);
-                }
+                Assert.Equal(expected[i * 3 + c] * (1f / 255f), planes[c * pixels + i]);
             }
         }
     }
@@ -64,7 +67,7 @@ public class PillowResizeTests
         }
     }
 
-    private static byte[] ShapesCrop(int w, int h)
+    internal static byte[] ShapesCrop(int w, int h)
     {
         var shapes = Env.Shapes();
         var rgb = shapes.Rgb.Span;
@@ -78,7 +81,7 @@ public class PillowResizeTests
     }
 
     /// <summary>A gradient with wrap-around edges and hashed noise in the low bits (mirrored in tools/pillow_resize_hashes.py).</summary>
-    private static byte[] Synthetic(int w, int h)
+    internal static byte[] Synthetic(int w, int h)
     {
         var rgb = new byte[w * h * 3];
         for (uint y = 0; y < h; y++)
