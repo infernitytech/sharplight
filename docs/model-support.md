@@ -1335,7 +1335,7 @@ HTTP `video_url` data URLs, CLI `--video` / `/video`, Studio attachments) decode
 (`ChatVideoSampling`: `smart_nframes` with 2 fps, 4 … 768 frames, `linspace` indices, `fetch_video`'s `smart_resize` with the 128,000-token pixel
 budget, torchvision's antialiased bicubic; checked against qwen-omni-utils by `ChatVideoDecoderTests`), the track as mono (`use_audio_in_video: false`
 / `VideoData.UseAudio` drops it); `Qwen25OmniVideoFileTests` runs a clip with sound end to end on the tiny model. Not done:
-the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
+the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs of the video cases (audio chat on the GPU: #963, below).
 Qwen2-VL / Qwen2.5-VL video (#1068): the importers set the same keys for `qwen2_vl` / `qwen2_5_vl` checkpoints (`QwenVisionHfMapping`) and the
 `qwen2vl_merger` / `qwen2.5vl_merger` mmprojs (`ClipGgufMapping`): `video.token` `<|video_pad|>` (the release template writes
 `<|vision_start|><|video_pad|><|vision_end|>`), `video.positions_per_second` 0 for Qwen2-VL (slice t at time position t) and
@@ -1375,7 +1375,11 @@ you, ask what you can do for your country.""), top-5 log-probabilities within 7.
 at 16.6 GB): audio rows 1.9e-5 / 1.9e-5, all 32 greedy tokens identical on both ("The speaker says:\n\n"And so my fellow Americans, ask not what your
 country can do for you; ask what you can do for your country."\n\nThis is a" / "The transcription of the recording is: ..."), top-5 log-probabilities
 within 1.6e-2 / 9.5e-3; the 3B passes there too (rows 2.4e-5 / 4.3e-5, log-probabilities 6.1e-3 / 7.2e-3). Both are catalog entries (section 1.3 of
-docs/compatible-models.md; the 3B under the Qwen Research licence, the 7B Apache-2.0). Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`
+docs/compatible-models.md; the 3B under the Qwen Research licence, the 7B Apache-2.0). GPU (#963, `gpu: true` rows of
+`Chat_with_audio_matches_transformers` on the GPU under test; the per-chunk row spans go to the GPU attention kernels): Metal on the Mac mini (M6) —
+3B audio rows 1.7e-3 / 1.6e-3 relative RMS (f16 GEMMs over bf16 weights; bound 5e-3), greedy answers identical, top-5 log-probabilities within
+8.3e-3 / 8.0e-3 (bound 0.05 as on the CPU); tiny rows 3.3e-7 (f32 weights; bound 1e-4), log-probabilities 2.6e-4, ids identical. CUDA / Vulkan and the
+7B on a GPU: nightly (not run in #963). Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`
 (into `~/models/hf`; with the #964 video references, supersedes `-issue-869`), `refs/qwen25-omni-3b-refs-issue-869.tar.gz` (into `~/models/hf/Qwen2.5-Omni-3B`) and `refs/qwen25-omni-7b-refs-issue-965.tar.gz`
 (into `~/models/hf/Qwen2.5-Omni-7B`; `SHARPLIGHT_QWEN25_OMNI_7B_DIR` points the test elsewhere).
 
