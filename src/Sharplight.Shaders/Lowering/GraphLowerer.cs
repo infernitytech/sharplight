@@ -493,6 +493,12 @@ internal sealed partial class GraphLowerer
             }
 
             LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead, poolHead: unit.PoolHead);
+            if (_slicedMemberCopies.TryGetValue(unit, out var kvCopy))
+            {
+                // A column member whose f16 K / V copy the product's store writes (#1940): converted where this group ran instead.
+                EmitKvHalfConversion(kvCopy, unit.Fused, _ => true);
+            }
+
             _launchCondition = outer;
             if (gate is not null)
             {

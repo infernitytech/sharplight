@@ -1313,7 +1313,8 @@ internal static class DiagnosticSwitches
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
     /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); on Metal with tensor operations the
-    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
+    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797), and so does the Slang int8 GEMM's sliced store for the k / v
+    /// members of a QDQ encoder's merged projection (#1940); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 
