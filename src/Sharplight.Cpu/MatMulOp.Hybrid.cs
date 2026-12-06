@@ -31,6 +31,24 @@ internal sealed unsafe partial class MatMulOp
 
     private static long s_hybridCopyBytes;
 
+    /// <summary>Takes <paramref name="bytes"/> of <see cref="IntGemmAccelerateMemoryBytes"/> for a decoded copy (all ops of the process), or false.</summary>
+    internal static bool TryReserveHybridCopy(long bytes)
+    {
+        if (Interlocked.Add(ref s_hybridCopyBytes, bytes) > IntGemmAccelerateMemoryBytes)
+        {
+            Interlocked.Add(ref s_hybridCopyBytes, -bytes);
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Returns <paramref name="bytes"/> taken by <see cref="TryReserveHybridCopy"/>.</summary>
+    internal static void ReleaseHybridCopy(long bytes)
+    {
+        Interlocked.Add(ref s_hybridCopyBytes, -bytes);
+    }
+
     /// <summary>Columns [0, this) of the current integer-GEMM run computed on Accelerate (a multiple of <see cref="IntGemm.NR"/>), or 0.</summary>
     private long _hybridCols;
 
@@ -74,9 +92,8 @@ internal sealed unsafe partial class MatMulOp
         if (_whybRows != cols)
         {
             long bytes = cols * _k * sizeof(float);
-            if (Interlocked.Add(ref s_hybridCopyBytes, bytes) > IntGemmAccelerateMemoryBytes)
+            if (!TryReserveHybridCopy(bytes))
             {
-                Interlocked.Add(ref s_hybridCopyBytes, -bytes);
                 return;
             }
 
@@ -102,7 +119,7 @@ internal sealed unsafe partial class MatMulOp
         if (_whyb != null)
         {
             Mem.Free((byte*)_whyb);
-            Interlocked.Add(ref s_hybridCopyBytes, -_whybRows * _k * sizeof(float));
+            ReleaseHybridCopy(_whybRows * _k * sizeof(float));
             _whyb = null;
             _whybRows = 0;
         }

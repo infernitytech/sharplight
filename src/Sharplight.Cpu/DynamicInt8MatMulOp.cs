@@ -19,9 +19,10 @@ namespace Sharplight.Cpu;
 /// no zero point, <c>fixedShift</c> 128) run the same way, optionally requantizing the scaled product in the store (the file's output
 /// QuantizeLinear → DequantizeLinear, <c>clip(round(v / q), lo, hi) · q</c>) before the bias. On tiers without <see cref="IntGemm.ExactProducts"/>
 /// (<c>pmaddubsw</c>, the x86 <c>sdot</c> emulation) the code -128 is packed as -127 and each such code's -1 · w is subtracted from the
-/// sums afterwards (rows with one are scanned again), which keeps the sums exact on every integer tile.
+/// sums afterwards (rows with one are scanned again), which keeps the sums exact on every integer tile. On Macs with SME a share of the
+/// columns runs on Accelerate from f32 copies of the same codes (<c>DynamicInt8MatMulOp.Accelerate.cs</c>, #1812), with the same sums.
 /// </remarks>
-internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
+internal sealed unsafe partial class DynamicInt8MatMulOp : CpuOp
 {
     private const int GemmMinTilesPerBlock = 4;
 
@@ -144,6 +145,10 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         }
         _packBody = PackBody;
         _gemmBody = GemmBody;
+        _shareBody = ShareBody;
+        _shareFinishBody = ShareFinishBody;
+        _decodeShareBody = DecodeShareBody;
+        _accelerate = AppleBlas.Enabled && MatMulOp.AccelerateAllowed && !_correctLow && n <= int.MaxValue && k <= int.MaxValue;
     }
 
     /// <inheritdoc/>
@@ -161,6 +166,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         Mem.Free((byte*)_columnPostScale);
         Mem.Free((byte*)_columnRequant);
         Mem.Free((byte*)_xrows);
+        FreeShareCopy();
         if (_correctLow)
         {
             Mem.Free((byte*)_codesT);
@@ -203,8 +209,9 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         _mTiles = (int)((_m + IntGemm.MR - 1) / IntGemm.MR);
         _aTileBytes = IntGemm.ATileBytes(_k, _group);
         _aTiles = ThreadScratch.Get(ThreadScratch.Caller, _mTiles * _aTileBytes);
+        PlanShare();
         CpuParallel.For(_mTiles, _packBody);
-        _panels = (int)((_n + IntGemm.NR - 1) / IntGemm.NR);
+        _panels = (int)((_n - _shareCols + IntGemm.NR - 1) / IntGemm.NR);
         int threads = CpuParallel.Threads;
         int blocks = 1;
         while ((long)_panels * blocks < 2L * threads && _mTiles / (blocks * 2) >= GemmMinTilesPerBlock)
@@ -213,7 +220,13 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         }
 
         _tilesPerBlock = (_mTiles + blocks - 1) / blocks;
-        CpuParallel.For(_panels * blocks, _gemmBody);
+        if (_shareCols == 0)
+        {
+            CpuParallel.For(_panels * blocks, _gemmBody);
+            return;
+        }
+
+        RunShare(_panels * blocks);
     }
 
     /// <summary>Copies the column sources' run-time values into <paramref name="dst"/> [N].</summary>
@@ -235,7 +248,8 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         long r0 = (long)tile * IntGemm.MR;
         int rows = (int)Math.Min(IntGemm.MR, _m - r0);
         byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, IntGemm.PackDynamicScratchBytes(_k));
-        IntGemm.PackDynamic(_xrows + r0, rows, _k, _group, _s, _z, _aTiles + tile * _aTileBytes, scratch, _correctLow ? _lowCounts + r0 : null);
+        IntGemm.PackDynamic(_xrows + r0, rows, _k, _group, _s, _z, _aTiles + tile * _aTileBytes, scratch, _correctLow ? _lowCounts + r0 : null,
+            _shareCols > 0 ? _codesF32 + r0 * _k : null, _k);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -243,7 +257,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
     {
         int mr = IntGemm.MR;
         int nr = IntGemm.NR;
-        int panel = task % _panels;
+        int panel = task % _panels + _panel0;
         int block = task / _panels;
         int t0 = block * _tilesPerBlock;
         int t1 = Math.Min(_mTiles, t0 + _tilesPerBlock);

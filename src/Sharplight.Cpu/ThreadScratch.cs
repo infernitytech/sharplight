@@ -13,7 +13,10 @@ internal static unsafe class ThreadScratch
     /// <summary>A worker's private buffer inside a parallel body.</summary>
     public const int Worker = 1;
 
-    private const int SlotCount = 2;
+    /// <summary>A second shared buffer of an op's <c>Run</c>, beside <see cref="Caller"/> (e.g. an f32 operand next to packed tiles).</summary>
+    public const int CallerOperand = 2;
+
+    private const int SlotCount = 3;
 
     [ThreadStatic] private static nint[]? t_buffers;
     [ThreadStatic] private static long[]? t_sizes;

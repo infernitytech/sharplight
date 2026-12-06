@@ -1,0 +1,22 @@
+load before: { 7.67 11.13 9.55 }
+device: cpu:0 Apple M6 (Cpu, 16384 MiB)
+RESULT {"manifest":"dinov2-l14-int8-qdq.json","provider":"cpu","stage":"ok","model":"dinov2-l14-int8-qdq","batch":8,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 Apple M6 (Cpu, 16384 MiB)","importMs":508,"nodes":1370,"compileMs":574,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":973.228,"outputs":[{"Name":"last_hidden_state","Count":2105344,"MaxAbs":22.471593379974365,"MaxRel":40.127596116384154,"Rms":0.2589122050770779,"Scale":22.235008239746094,"Ok":true}],"parityOk":true,"worstRms":0.2589122050770779,"warmupRuns":3,"earlyRunsMs":[980.756,985.199,1000.211,1769.257,1663.047],"minMs":980.756,"medMs":1000.211,"p90Ms":1769.257,"runs":5,"readMinMs":0.173}
+cpu profile T>1: 10200.0 ms total
+  MatMul.F32 1024x4096+Bias+Add                2879.2 ms  28.2%      216 calls
+  MatMul.Q8_0 4096x1024                        1686.5 ms  16.5%      216 calls
+  MatMul.Q8_0 3072x1024                        1340.2 ms  13.1%      216 calls
+  Attention.tiled                              1274.1 ms  12.5%      216 calls
+  Binary.Mul                                    682.0 ms   6.7%     1962 calls
+  MatMul.Q8_0 1024x1024                         558.3 ms   5.5%      216 calls
+  Binary.Div                                    491.6 ms   4.8%     1746 calls
+  Binary.Add                                    359.0 ms   3.5%     1323 calls
+  Unary.Round                                   349.8 ms   3.4%     1746 calls
+  Unary.Clip                                    280.0 ms   2.7%     1746 calls
+  Unary.Gelu                                    159.9 ms   1.6%      216 calls
+  Row.LayerNorm                                  93.8 ms   0.9%      441 calls
+  MatMul.Q8_0 1024x640                           23.2 ms   0.2%        9 calls
+  Pad                                             8.1 ms   0.1%        9 calls
+  Copy                                            6.1 ms   0.1%       27 calls
+  MatMul.F32 16x37                                5.1 ms   0.1%       18 calls
+  Concat                                          2.6 ms   0.0%       18 calls
+  Fill                                            0.5 ms   0.0%        9 calls

@@ -29,9 +29,12 @@ internal static unsafe partial class IntGemm
     /// With <paramref name="lowCounts"/> (tiers without <see cref="ExactProducts"/>, #1794) the lowest code -128 is packed as -127, which
     /// every tile multiplies exactly, and <c>lowCounts[i]</c> receives how many of row i's codes were -128 (the caller adds
     /// -1 · w for each of them; <see cref="IsLowCode"/> finds them again).
+    /// With <paramref name="codesF32"/> the packed codes of row i are also written as floats to <c>codesF32 + i · ldCodes</c> (the
+    /// activation operand of an f32 GEMM of the same codes, #1812).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static void PackDynamic(float** x, int rows, long k, int group, float scale, float zeroPoint, byte* dst, byte* scratch, int* lowCounts = null)
+    public static void PackDynamic(float** x, int rows, long k, int group, float scale, float zeroPoint, byte* dst, byte* scratch, int* lowCounts = null,
+        float* codesF32 = null, long ldCodes = 0)
     {
         float lowest = lowCounts == null ? 0f : 1f;
         long rowBytes = (k + 63) & ~63L;
@@ -63,6 +66,11 @@ internal static unsafe partial class IntGemm
             if (lowCounts != null)
             {
                 lowCounts[i] = low;
+            }
+
+            if (codesF32 != null)
+            {
+                CodesToSingle(codes, k, codesF32 + i * ldCodes);
             }
         }
 
@@ -152,6 +160,31 @@ internal static unsafe partial class IntGemm
         }
 
         return total;
+    }
+
+    /// <summary>Signed byte codes as floats.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void CodesToSingle(sbyte* codes, long k, float* dst)
+    {
+        long i = 0;
+        if (Vector128.IsHardwareAccelerated)
+        {
+            for (; i + 16 <= k; i += 16)
+            {
+                var (lo, hi) = Vector128.Widen(Vector128.Load(codes + i));
+                var (a, b) = Vector128.Widen(lo);
+                var (c, d) = Vector128.Widen(hi);
+                Vector128.ConvertToSingle(a).Store(dst + i);
+                Vector128.ConvertToSingle(b).Store(dst + i + 4);
+                Vector128.ConvertToSingle(c).Store(dst + i + 8);
+                Vector128.ConvertToSingle(d).Store(dst + i + 12);
+            }
+        }
+
+        for (; i < k; i++)
+        {
+            dst[i] = codes[i];
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

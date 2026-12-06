@@ -5,8 +5,9 @@ namespace Sharplight.Cpu.Tests;
 /// <summary>
 /// Integer GEMM beside Accelerate (#1795, <c>MatMulOp.Hybrid.cs</c>; on by default on Macs with SME from 64 rows): the first
 /// <see cref="MatMulOp.IntGemmAccelerateShare"/> percent of the columns come from Accelerate on a decoded f32 copy, the rest from the
-/// integer tiles, bit for bit as without the share. Skipped where the Accelerate path or the integer GEMM is off. In the non-parallel
-/// collection because it sets process-wide MatMul statics.
+/// integer tiles, bit for bit as without the share. Static int8 QDQ products (#1812, <see cref="DynamicInt8MatMulOp"/>) take the same
+/// share from f32 copies of their integer codes, whose columns stay bit-equal to the integer tiles'. Skipped where the Accelerate path or
+/// the integer GEMM is off. In the non-parallel collection because it sets process-wide MatMul statics.
 /// </summary>
 [Collection(CpuThreadsCollection.Name)]
 public class HybridIntGemmTests
@@ -80,6 +81,70 @@ public class HybridIntGemmTests
         {
             MatMulOp.IntGemmAccelerateMemoryBytes = budget;
         }
+    }
+
+    /// <summary>
+    /// A static int8 QDQ product (requantized output, bias, residual; <see cref="DynamicInt8MatMulOp"/>) gives the same bits with the
+    /// Accelerate share as without it and as the graph without integer dots (the f32 GEMM of the codes), activation codes -128 and 127
+    /// and a partial last panel included; below the minimum rows it takes no share.
+    /// </summary>
+    [Theory]
+    [InlineData(70, 40)]
+    [InlineData(130, 25)]
+    [InlineData(97, 90)]
+    [InlineData(40, 40)]
+    public void Static_int8_share_columns_equal_the_integer_tiles(int tokens, int share)
+    {
+        Assert.SkipUnless(AppleBlas.Enabled && IntGemm.Enabled && IntGemm.ExactProducts, "Accelerate GEMM path or exact integer GEMM off on this host");
+        const int k = 576;   // two K chunks
+        const float s = 0.03f;
+        var rng = new Random(51);
+        var w = new float[N * k];
+        for (int i = 0; i < w.Length; i++)
+        {
+            int code = i % k == 0 ? (i / k % 2 == 0 ? 127 : -127) : rng.Next(-127, 128);
+            w[i] = code * 0.001f * (1 + i / k % 7);
+        }
+
+        var tg = new TestGraph();
+        var b = tg.B;
+        var xin = tg.InF("x", TestGraph.T, k);
+        var rin = tg.InF("r", TestGraph.T, N);
+        var dq = StaticInt8MatMulTests.Requantize(b, xin, s, "x");
+        var product = StaticInt8MatMulTests.Requantize(b, b.MatMul(dq, tg.WF("w", w, N, k)), 0.1f, "y");
+        b.Output("y", b.Add(b.Add(tg.WF("b", Kit.Rand(N, 52), N), product), rin));
+        var graph = Optimization.FusionKit.Optimize(b.Build());
+        var x = Kit.Rand(tokens * k, 53, 3f);
+        x[0] = -9f;   // code -128
+        x[k + 1] = 9f;   // code 127
+        var r = Kit.Rand(tokens * N, 54);
+        var p = Kit.P(tokens);
+        (float[] Values, long Share) RunGraph(bool intDot, int s)
+        {
+            int saved = MatMulOp.IntGemmAccelerateShare;
+            MatMulOp.IntGemmAccelerateShare = s;
+            try
+            {
+                using var m = Kit.Compile(graph, maxTokens: 160, intDot: intDot);
+                Kit.Set(m, graph.Inputs.Single(v => v.Name == "x"), x);
+                Kit.Set(m, graph.Inputs.Single(v => v.Name == "r"), r);
+                m.Run(p);
+                var op = m.Segments.OfType<CpuCompiledSegment>().Single().Ops.OfType<DynamicInt8MatMulOp>().SingleOrDefault();
+                return (Kit.Out(m, "y", p), op?.ShareColumns ?? -1);
+            }
+            finally
+            {
+                MatMulOp.IntGemmAccelerateShare = saved;
+            }
+        }
+
+        var (reference, _) = RunGraph(intDot: false, 0);
+        var (plain, plainShare) = RunGraph(intDot: true, 0);
+        var (hybrid, hybridShare) = RunGraph(intDot: true, share);
+        Assert.Equal(0, plainShare);
+        Assert.Equal(tokens >= MatMulOp.IntGemmAccelerateMinRows ? N * share / 100 / IntGemm.NR * IntGemm.NR : 0, hybridShare);
+        Assert.True(reference.AsSpan().SequenceEqual(plain), "integer tiles differ from the f32 GEMM of the codes");
+        Assert.True(plain.AsSpan().SequenceEqual(hybrid), "the Accelerate share differs from the integer tiles");
     }
 
     private static float[] Run(string type, byte[] data, float[] x, float[] b, float[] r, int tokens, int k, int share)

@@ -78,8 +78,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `IntGemm.ExactProducts` the code -128 is packed as -127 (`PackDynamic`'s `lowCounts`) and `CorrectLowCodes` subtracts that code's weight
   column from the sums afterwards (rows with one are scanned again; ViT-B/16 has ≤ 8 such rows of 1,576 per product). Bit-equal to the
   graph without integer dots (`StaticInt8MatMulTests`). Fake-quant chains no product absorbs (`Clip(Round(Div(x, s)))[ · d]`, e.g. the
-  patch embedding's) run as one `FakeQuantOp` pass. `SHARPLIGHT_CPU_STATIC_INT8=0` / `SHARPLIGHT_CPU_FAKE_QUANT=0` off. Not covered: #1795's
-  Accelerate share (these products left `MatMulOp`), clip bounds other than [-128, 127], codes reaching the product through views (patch rows).
+  patch embedding's) run as one `FakeQuantOp` pass. `SHARPLIGHT_CPU_STATIC_INT8=0` / `SHARPLIGHT_CPU_FAKE_QUANT=0` off. Not covered: clip bounds
+  other than [-128, 127], codes reaching the product through views (patch rows).
 
 - Accelerate GEMM on Apple silicon (#1764, benchmarks/1764.md): on macOS with `hw.optional.arm.FEAT_SME` (M4 and later) `MatMulOp`'s f32 GEMM
   path calls Accelerate's `cblas_sgemm` (`AppleBlas`, `MatMulOp.Accelerate.cs`; LibraryImport of the system framework, AOT-safe) instead of the
@@ -105,6 +105,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (same MACs per cycle), and .NET 11 exposes neither i8mm nor SME; the managed 4x8 `sdot` tile is at the C 8x8 tile's speed (~2.4 TOP/s for
   Q8_0 on all cores); SME `smopa` reaches ~4 TOP/s on raw int8 but loses most of it to the per-32-value rescaling of Q8_0 (ZA read-outs).
   The whole product on Accelerate (`SHARPLIGHT_CPU_ACCELERATE_INT=1`) ties the tiles at 1,576 rows and loses below.
+  `DynamicInt8MatMulOp` (static int8 QDQ and dynamic int8 products) takes the same share (#1812, benchmarks/1812.md,
+  `DynamicInt8MatMulOp.Accelerate.cs`; same toggles, budget, 64 rows and 40 %). `IntGemm.PackDynamic(codesF32)` also writes the packed
+  activation codes as floats into a [M, K] `ThreadScratch.CallerOperand` buffer, and the weight's first rows are decoded once to their int8
+  codes as floats. Unlike `MatMulOp`'s share, its columns are **bit-equal** to the integer tiles': products of the codes are exact in f32,
+  and so are their sums below 2^24, which the tiles also add in f32 per 32-value group. `HybridIntGemmTests.Static_int8_share_columns_equal_the_integer_tiles`
+  pins this. `Finish` (scale, requantization, bias) and the epilogue of the share's columns run as a parallel pass after the GEMMs. Running
+  them as tasks beside the integer tiles measured no faster and stalled. Only on tiers with exact products (no low-code correction).
+  **Memory**: the activation scratch is grow-only per calling thread, 4 bytes per value of the largest such product's input (DINOv2-L batch 32,
+  8,224 x 1,024: 34 MB; an int8 fc2 with K = 4,096 would take 135 MB), beside the weight copies under the budget.
+  ViT-B/16 / DINOv2-L int8-qdq at batch 8 / 32 run 1.14-1.26x faster than without the share; without it, #1794's fused store had only
+  matched the old `MatMulOp` + hybrid lowering on the M6.
 
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
   (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering
