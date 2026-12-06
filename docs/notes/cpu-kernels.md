@@ -192,6 +192,15 @@ only by an Add, whose codes have other readers too, are planned as deferred (`Pl
 tail took them as a scaled addend; one left over at the end of lowering throws. Bit-identity relies on each step rounding as the separate
 op does (no FMA contraction, true division).
 
+Both `FakeQuantOp` and the epilogue stages call `FakeQuantKernel` (#1928), so the arithmetic lives in one place. Its reciprocal path
+(`SHARPLIGHT_CPU_FAKE_QUANT_RECIPROCAL=1`, off by default: slower than `vdivps` on Zen 5, benchmarks/1928.md) is bit-identical by the proof in
+its class comment; change its thresholds (`FakeQuantKernel.Plan`) only together with that proof and `FakeQuantKernelTests`. The IEEE
+`Vector*.Min` / `Max` lower to `vrangeps` + 2× `vfixupimmps` with AVX-512 (and similar sequences elsewhere) — as costly as the division
+there; `vminps` / `vmaxps` (`Avx.Min` / `Max`) equal them only for NaN-free values and bounds without the -0 / +0 sign mismatch. With the
+bound as the *first* operand (`vminps(hi, vmaxps(lo, k))`) a NaN k propagates like IEEE, and only lo = +0 (fixed by `+ 0`) and hi = -0 differ:
+the division loops use that (#1936, `FakeQuantKernel.ChooseClip`, `IFakeQuantClip` structs; ~1.55x in cache, benchmarks/1936.md). Never
+swap the operands "because max is commutative" — `FakeQuantKernelTests.NativeClipMatchesIeeeClip` catches it.
+
 ## Per-run allocations (#1525)
 
 A warm `CompiledModel.Run` on the CPU allocates ~0 B on the calling thread; `EmbeddingBufferOwnershipTests.Batch_embed_allocates_no_vectors`

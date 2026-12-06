@@ -96,6 +96,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   placeholders). `OpenVlaOftImagePreprocessing` is TensorFlow's `crop_and_resize` center crop, byte-exact. Letterboxing (v01) pads to a square before
   the resize (`PrismaticImageEncoder.Letterbox`), unlike `ImageResizeMode.Contain`. Assets on fedora-ws: `~/models/vla/{openvla-oft-libero,
   openvla-v01-7b,tiny-openvla-oft,tiny-openvla-v01}`, openvla-oft clone `~/src/openvla-oft`, TF venv `~/venvs/tfcrop`.
+  MiniVLA (#1911, model-support/1911.md): Prismatic *training* runs (`PrismaticVlaHfMapping`, model type `prismatic_vla` for a `config.json` with a
+  `vla` object; the importer opens `checkpoints/step-*.pt` instead of shards) map onto the same `openvla` adapter; what HF OpenVLA hard-codes comes from
+  openvla-mini's registries in the mapping (base VLMs, action tokenizers). Qwen2.5's text config is built from the checkpoint's shapes (opened once more in
+  `MapHyperParameters`), the head size from the backbone id. VQ actions decode on the host (`ResidualVqActionDecoder`); new decoder config keys
+  `promptSpecialTokens`, `promptLowercase`, `actionVq`, feature-extractor `cameras` / `imageCount` for the token path. FSDP checkpoints pickle tensors
+  via `_rebuild_from_type_v2` (accepted by `RestrictedUnpickler` only as a plain `torch.Tensor`). Assets on fedora-ws: `~/models/vla/{minivla-vq-libero90,
+  minivla-libero90,tiny-minivla}` (Qwen tokenizer in `tokenizer/`, VQ-VAE in `vq/`), clones `~/src/openvla-mini`, `~/src/vq_bet_official`, venv `~/venvs/minivla`.
   pi0 (#1805, model-support/1805.md): `Pi0HfMapping` (LeRobot `config.json` with `"type": "pi0"`, model type `lerobot_pi0`; statistics from the processors'
   state files, which `SafetensorsCheckpoint` skips as shards; PaliGemma's tokenizer files must be in the folder or `tokenizer/`) + `Pi0Adapter` / `Pi0Graph`
   (`pi0_vision` per camera; `pi0_sample` = prefix KV + the unrolled Euler steps in one run; the blockwise suffix mask is two unmasked attentions, because

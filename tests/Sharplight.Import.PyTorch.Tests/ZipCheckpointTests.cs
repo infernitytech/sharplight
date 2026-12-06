@@ -86,6 +86,36 @@ public sealed unsafe class ZipCheckpointTests : IDisposable
         Assert.Equal(new Dictionary<string, long> { ["Chelsie.bos_token"] = 151872, ["Ethan.bos_token"] = 7 }, file.Integers);
     }
 
+    /// <summary>
+    /// FSDP training checkpoints (Prismatic / openvla-mini, #1911) pickle plain tensors through <c>_rebuild_from_type_v2</c> with
+    /// <c>torch.Tensor</c> and a state of plain attributes (<c>{'_has_been_cloned': True}</c>): read as the tensor.
+    /// </summary>
+    [Fact]
+    public void ReadsPlainTensorsRebuiltFromType()
+    {
+        var pickle = new PickleBuilder().Proto(2).EmptyOrderedDict()
+            .TensorFromType("cls_token", "FloatStorage", "0", 2, [1, 2], [2, 1], b => b.Raw((byte)'}').Text("_has_been_cloned").Raw(0x88).SetItem())
+            .TensorFromType("bias", "FloatStorage", "1", 1, [1], [1], null)
+            .Stop().ToArray();
+        string path = CheckpointFiles.WriteZip(_dir, pickle, ("0", CheckpointFiles.Floats(3, 4)), ("1", CheckpointFiles.Floats(5)));
+        using var file = TorchCheckpointFile.Open(path);
+        Assert.Equal(["cls_token", "bias"], file.Tensors.Keys);
+        Assert.Equal([1L, 2L], file.Tensors["cls_token"].Shape);
+        Assert.Equal(new float[] { 3, 4 }, new ReadOnlySpan<float>(file.BasePointer + file.Tensors["cls_token"].FileOffset, 2).ToArray());
+    }
+
+    /// <summary>A tensor subclass (another type) or a state that is more than plain attributes is refused.</summary>
+    [Fact]
+    public void RefusesSubclassesRebuiltFromType()
+    {
+        var subclass = new PickleBuilder().Proto(2).EmptyOrderedDict()
+            .TensorFromType("t", "FloatStorage", "0", 2, [2], [1], null, typeModule: "torch.nn.parameter", typeName: "Parameter").Stop().ToArray();
+        Assert.Throws<UnsafePickleException>(() => TorchCheckpointFile.Open(CheckpointFiles.WriteZip(_dir, subclass, ("0", CheckpointFiles.Floats(1, 2)))));
+        var state = new PickleBuilder().Proto(2).EmptyOrderedDict()
+            .TensorFromType("t", "FloatStorage", "0", 2, [2], [1], b => b.Raw((byte)'}').Text("hook").EmptyOrderedDict().SetItem()).Stop().ToArray();
+        Assert.Throws<UnsafePickleException>(() => TorchCheckpointFile.Open(CheckpointFiles.WriteZip(_dir, state, ("0", CheckpointFiles.Floats(1, 2)))));
+    }
+
     [Fact]
     public void RejectsAFileThatIsNotACheckpoint()
     {

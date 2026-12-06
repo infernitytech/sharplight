@@ -9,8 +9,12 @@ namespace Sharplight.Cpu.Tests;
 /// <c>QDQ → Relu → QDQ</c> as an importer writes it — residual Adds of dequantized codes (<c>Mul(codes, d)</c>, also read by the next conv)
 /// and a final QDQ before a max pool. Every chain ends in a conv's epilogue (only the input's QDQ stays a <see cref="FakeQuantOp"/>, no elementwise step is
 /// left), and the outputs equal bit for bit those of the same graph with a <c>· 1</c> after every conv, which keeps the chains out of the
-/// epilogues (separate <see cref="FakeQuantOp"/> / Add / Mul steps; the same conv kernels). NCHW and channels-last, direct and Winograd convs.
+/// epilogues (separate <see cref="FakeQuantOp"/> / Add / Mul steps; the same conv kernels). NCHW and channels-last, direct and Winograd convs:
+/// the tests run Winograd from a batch of <see cref="WinogradConvOp.AutoMinBatch"/> on every tier (with AVX-512 <c>auto</c> starts at
+/// <see cref="WinogradConvOp.AutoMinBatch512"/>, which no case reaches, #1932), so they toggle <see cref="WinogradConvOp.Policy"/> and run
+/// in <see cref="CpuThreadsCollection"/> with the other tests that do.
 /// </summary>
+[Collection(CpuThreadsCollection.Name)]
 public class ConvFakeQuantEpilogueTests
 {
     private const int H = 16;
@@ -25,8 +29,18 @@ public class ConvFakeQuantEpilogueTests
     public void QdqChainsAreConvEpilogues(int n, int c, bool channelsLast)
     {
         var x = Kit.Rand(n * c * H * W, 71, 4f);
-        var fused = Run(Build(c, breakFusion: false), x, n, channelsLast);
-        var reference = Run(Build(c, breakFusion: true), x, n, channelsLast);
+        var prev = WinogradConvOp.Policy;
+        WinogradConvOp.Policy = WinogradConvOp.AutoMinBatch.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        (float[] Y, CpuOp[] Ops) fused, reference;
+        try
+        {
+            fused = Run(Build(c, breakFusion: false), x, n, channelsLast);
+            reference = Run(Build(c, breakFusion: true), x, n, channelsLast);
+        }
+        finally
+        {
+            WinogradConvOp.Policy = prev;
+        }
 
         Assert.True(fused.Ops.OfType<FakeQuantOp>().Count() == 1, string.Join(", ", fused.Ops.Select(o => o.Name)));
         Assert.Empty(fused.Ops.OfType<BinaryOp>());
