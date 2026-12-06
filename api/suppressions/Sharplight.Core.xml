@@ -1102,27 +1102,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Runtime.SharedWeightLease`1</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Runtime.SharedWeights</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Runtime.WeightBufferKey</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.Speech.ISpeechLanguageList</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -3762,13 +3741,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Runtime.CompileOptions.get_SharedWeights</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Runtime.CompileOptions.MatrixPrecisionFromEnvironment</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -3777,13 +3749,6 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Runtime.CompileOptions.set_AllowReducedPrecision(System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Runtime.CompileOptions.set_SharedWeights(Sharplight.Runtime.SharedWeights)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -3931,6 +3896,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Runtime.PortableCompilationRequest.get_Stored</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.SharedWeightLease`1.WaitFilled</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -5359,6 +5331,13 @@
   <Suppression>
     <DiagnosticId>CP0017</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.TokenLogprob.Deconstruct(System.Int32@,System.String@,System.Single@,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenAlternative}@)$1</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0017</DiagnosticId>
+    <Target>M:Sharplight.Runtime.SharedWeightLease`1.WaitFilled(System.Threading.CancellationToken)$0</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

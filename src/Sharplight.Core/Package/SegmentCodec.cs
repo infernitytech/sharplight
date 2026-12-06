@@ -12,9 +12,43 @@ namespace Sharplight.Package;
 /// type and shape) and states travel whole. Like <see cref="DefinitionCodec"/> the nodes are replayed through <see cref="GraphBuilder"/>,
 /// which runs every op's type inference again; a result that differs from the recorded output types fails the read.
 /// </summary>
-internal static class SegmentCodec
+/// <remarks>
+/// Public extension point for execution providers whose devices live in other processes (open-core split, #1948: Sharplight Server's
+/// remote segment provider). Such a provider's <see cref="IComputeDevice"/> writes the segments it is asked to compile with
+/// <see cref="Write(BinaryWriter, GraphSegment)"/>, and the process hosting the segment reads them back with <see cref="Read"/>, resolving
+/// weight names against its own copy of the model (<see cref="ResolveSplitWeight"/> / <see cref="ResolveMergedWeight"/> for the weights
+/// placement derives). The format is internal to one engine version: both sides must run the same build.
+/// </remarks>
+public static class SegmentCodec
 {
     private enum Rec : byte { Weight = 1, State, Constant, Node, End }
+
+    /// <summary>The graph and the subgraphs held in attributes of its nodes, recursively (their weights are the ones a segment may name).</summary>
+    /// <param name="graph">The graph.</param>
+    public static IEnumerable<ComputeGraph> WithSubgraphs(ComputeGraph graph) => DefinitionCodec.WithSubgraphs(graph);
+
+    /// <summary>
+    /// Resolves the name of a row piece of a weight placement split because it was larger than a device's largest buffer
+    /// (<c>{weight}.rows{first}-{rows}</c>, #1529) against the reader's copy of the model; null when the name is no piece or does not resolve.
+    /// </summary>
+    /// <param name="name">The piece's name.</param>
+    /// <param name="weights">Resolves a weight's name (including pieces and merges), or null.</param>
+    public static WeightInfo? ResolveSplitWeight(string name, Func<string, WeightInfo?> weights) => Graph.Optimization.WeightSplitting.Resolve(name, weights);
+
+    /// <summary>
+    /// Resolves the name of a weight merged from narrow sibling products (member names joined by '+', #1524) against the reader's copy of
+    /// the model; null when the name is no merge or a member is missing.
+    /// </summary>
+    /// <param name="name">The merged weight's name.</param>
+    /// <param name="weights">Resolves a member's name, or null.</param>
+    public static WeightInfo? ResolveMergedWeight(string name, Func<string, WeightInfo?> weights) => Graph.Optimization.NarrowProductMerging.Resolve(name, weights);
+
+    /// <summary>
+    /// Whether <paramref name="source"/> is a view of other weight sources that the engine creates (a row slice, a stack or a concatenation,
+    /// e.g. a fused projection), so reading part of it costs no more than reading its parts.
+    /// </summary>
+    /// <param name="source">The weight source.</param>
+    public static bool IsView(IWeightSource source) => source is SliceWeightSource or StackedWeightSource or ConcatenatedWeightSource;
 
     /// <summary>The name of segment output <paramref name="index"/> in the graph <see cref="Read"/> returns: the parent graph's output name, if it is one.</summary>
     public static string OutputName(GraphSegment segment, int index) => OutputName(segment.Graph, segment.Outputs[index], index);

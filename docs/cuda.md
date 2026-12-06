@@ -548,7 +548,7 @@ checkpoints' f32 scales and the promoting GEMM, bit for bit the earlier default:
 | where | setting |
 |---|---|
 | code | `block_scaled_fp8` (`DeviceFeatures.BlockScaledFp8`) in `TaskLoadOptions.DisabledFeatures` (`LlmLoadOptions`, ...) |
-| CLI (`sharplight`, `run`, `serve`, `segment-worker`) | `--fp8-block-scaled off` (same as `--disable-features block_scaled_fp8`) |
+| CLI (`sharplight`, `run`, `serve`) | `--fp8-block-scaled off` (same as `--disable-features block_scaled_fp8`) |
 | hosting JSON (`sharplight serve --config`, Sharplight.Hosting) | `"disabledFeatures": ["block_scaled_fp8"]` in `defaults` (host level) or per model |
 | environment (process-wide override) | `SHARPLIGHT_FP8_BLOCK_SCALED=0` (off) / `=1` (on even where a load's options turned it off) |
 

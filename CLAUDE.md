@@ -260,6 +260,10 @@ prefix cache, speculative decoding) is a Sharplight Server feature in the privat
 and bench tools live there (docs/ there). This repository keeps the kernels, the multi-sequence graph support, the paged-attention ops, the
 sequential engine and the public extension points listed in docs/api-overview.md ("Extension points for a batching engine"). Notes below
 that mention BatchBench, SpecBench, `InferenceEngine` or speculators describe tools and code of that engine.
+Step 3 (#1948): distributed inference (`Sharplight.Distributed`: remote segment provider, segment workers, TCP / TLS / RDMA transports,
+hosting `workers`, the CLI's `segment-worker` / `--workers`) moved there too. Its Core hooks are public extension points (docs/api-overview.md
+"Extension points for remote segments": `SegmentCodec`, `SharedWeights`, `ExpertStore.Create`, `DeviceInfo.IsRemote`); Core never special-cases a
+provider name.
 
 User-facing docs stay in `docs/` (cuda.md, macos.md, kv-cache.md, model-format.md, native-aot.md, c-api.md, hosting.md, ...);
 measurements go into docs/benchmarks/<issue>.md (see "Test policy"), model coverage into docs/model-support.md (new sections: docs/model-support/<issue>.md).

@@ -30,7 +30,6 @@ namespace Sharplight.Cli;
 /// <param name="StoreRoot">The model store that model names are looked up in.</param>
 /// <param name="Pull">How models missing from the store are pulled.</param>
 /// <param name="AllowClientCacheSalt">Accept the <c>cache_salt</c> request field from clients.</param>
-/// <param name="Workers">Segment workers that run the later pipeline stages of the positional models on other machines; null or empty: none.</param>
 /// <param name="RestartExitCode">Exit with this code once a device loss needs a process restart (#744); null defers to the config file.</param>
 /// <param name="AudioTowerPath">Chat audio tower file (the <c>audio</c> auxiliary) of the positional models, or null.</param>
 internal sealed record ServeSettings(
@@ -58,6 +57,5 @@ internal sealed record ServeSettings(
     string StoreRoot,
     PullSettings Pull,
     bool AllowClientCacheSalt = false,
-    IReadOnlyList<string>? Workers = null,
     int? RestartExitCode = null,
     string? AudioTowerPath = null);

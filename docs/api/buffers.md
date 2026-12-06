@@ -69,7 +69,6 @@ One file per area. Each holds that area's rows and names the follow-up issue tha
 | Speech / audio | [buffers/speech-audio.md](buffers/speech-audio.md) |
 | Vision / image / video / 3D | [buffers/vision-image.md](buffers/vision-image.md) |
 | Embeddings, classification, scoring, time series | [buffers/embeddings.md](buffers/embeddings.md) |
-| Distributed protocol | [buffers/distributed.md](buffers/distributed.md) |
 | Hosting, AspNetCore, Extensions.AI, Hub, model feed | [buffers/hosting.md](buffers/hosting.md) |
 | C API and bindings | [buffers/c-api.md](buffers/c-api.md) |
 | Runtime, graph, models, packages, importers, providers | [buffers/runtime.md](buffers/runtime.md) |

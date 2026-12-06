@@ -37,7 +37,7 @@ public static class FeatureToggles
 
     /// <summary>The canonical name of a toggle: upper case, with the <c>SHARPLIGHT_</c> prefix.</summary>
     /// <param name="name">A toggle name, with or without the prefix.</param>
-    internal static string Normalize(string name)
+    public static string Normalize(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         string upper = name.Trim().ToUpperInvariant();

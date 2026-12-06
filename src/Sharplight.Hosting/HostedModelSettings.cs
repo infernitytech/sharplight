@@ -73,9 +73,6 @@ public sealed record HostedModelSettings
     /// <summary>Device features this model's compilations must not use (<see cref="HostedModelOptions.DisabledFeatures"/>).</summary>
     public IReadOnlyList<string> DisabledFeatures { get; init; } = [];
 
-    /// <summary>Segment workers (<c>host:port</c>) that run the later pipeline stages on other machines; empty for none.</summary>
-    public IReadOnlyList<string> Workers { get; init; } = [];
-
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
     public Runtime.MatrixPrecision MatrixPrecision { get; init; }
 
@@ -146,7 +143,6 @@ public sealed record HostedModelSettings
             CpuOffload = model.CpuOffload ?? defaults.CpuOffload ?? false,
             Experts = experts,
             DisabledFeatures = model.DisabledFeatures is { } disabled ? [.. disabled] : [],
-            Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
             BatchInvariant = model.BatchInvariant ?? defaults.BatchInvariant ?? false,
             Performance = HostedPerformanceOptions.Resolve(model.Performance, defaults.Performance),

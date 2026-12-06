@@ -161,11 +161,6 @@ internal sealed class ServeOptionSet
         _api.AcceptOnlyFromAmong(ApiOpenAi, ApiAnthropic, ApiBoth);
     }
 
-    private readonly Option<string[]> _workers = OptionFactory.CommaSeparatedList(
-        "--workers",
-        "Segment workers (sharplight segment-worker) that run the later pipeline stages of the positional models on other machines, in order.",
-        "host:port,...");
-
     private readonly Option<int?> _restartExitCode = OptionFactory.OptionalInteger("--restart-exit-code",
         "Exit with this code once a GPU was lost in a way the driver does not recover from within the process (CUDA after an illegal address), "
         + "so that systemd or Kubernetes restarts the server. Default: keep serving, with /health/live reporting restart_required.", helpName: "code");
@@ -199,7 +194,6 @@ internal sealed class ServeOptionSet
         command.Options.Add(_lazy);
         command.Options.Add(_idleTimeout);
         command.Options.Add(_onDemand);
-        command.Options.Add(_workers);
         command.Options.Add(_restartExitCode);
         _pull.AddTo(command);
         command.Validators.Add(ValidateRemovedOptions);
@@ -270,7 +264,6 @@ internal sealed class ServeOptionSet
             _store.ReadRoot(parseResult),
             pull,
             parseResult.GetValue(_allowCacheSalt),
-            parseResult.GetValue(_workers) ?? [],
             parseResult.GetValue(_restartExitCode),
             parseResult.GetValue(_audioTower));
     }

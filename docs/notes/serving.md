@@ -1,11 +1,12 @@
 # Serving and runtime threading
 
-Agent notes moved from CLAUDE.md (#1065): the engine seam, segment workers, multi-node RDMA, load-time threading and cancellation. User-facing docs: docs/hosting.md, docs/serving-multitenant.md, docs/multinode.md, docs/kv-cache.md.
+Agent notes moved from CLAUDE.md (#1065): the engine seam, load-time threading and cancellation. User-facing docs: docs/hosting.md, docs/serving-multitenant.md, docs/kv-cache.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 The batching engine's notes (engine lanes, step pricing, latency bound, wave hold, step shape buckets, batch decoder sizing, the scheduler
 thread under CPU contention, the vLLM comparison and the serving matrix) moved to the sharplight-server repository (docs/ there) with the
-engine (#1947).
+engine (#1947). The multi-node notes (segment protocol buffers, segment workers, RDMA transport) moved there with the
+`Sharplight.Distributed` package (#1948).
 
 - Engine seam (open-core split, #1946, #1947): everything above the engine (`ModelService`, `ModelHost`, `LlmChatModelLoader`, Hosting's
   `ChatModelLoaderFactory`, AspNetCore, CLI, Studio, C API, Extensions.AI) sees only `IGenerationEngine` and picks the engine through
@@ -16,19 +17,6 @@ engine (#1947).
   `MultiSequenceCompilation.Compile`, `PagedKvLayout`, `IBatchDecoder`, `EngineSequence` / `EngineSlot` / `EngineMetrics`,
   `StopStringFilter`, `PromptLayout`, `ChatEngineBuilder`; docs/api-overview.md). A change to one of them is a change to the
   server's engine, so it goes through a migration entry like any public break.
-- Segment protocol buffers (#1516, docs/api/buffers/distributed.md): a received `Frame` owns a pooled payload; whoever consumes the
-  message disposes it (views from `PayloadReader.Bytes` / `Rest` die with it). `PayloadWriter` is `IDisposable` over the connection's
-  pool (`ISegmentConnection.Pool`); reused writers are marked `Reused`. Don't keep a payload view past the frame: copy, or take the
-  frame's owner over as the peer mailbox does.
-- Segment workers (#57, benchmarks §214): `WorkerSession` runs each compiled segment's requests in order on a lane (thread) of its own,
-  compilations on lane 0; abort numbers are global, per-lane reply / scratch buffers. A CUDA segment waits for another's pending execution
-  only within its `StateScope` (`CudaDevice.PendingOf`): anything new that segments of *different* compiled models share on a device must
-  bring its own ordering. `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0` = one thread per connection.
-- Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
-  offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
-  Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have
-  a verbs adapter with an active port whose `ibv_create_qp` fails (EOPNOTSUPP), and the handshake treats that as no device (#384). Headers/libs without
-  root: `apt-get download libibverbs-dev libibverbs1 libnl-3-200 libnl-route-3-200` + `dpkg-deb -x` (then `LD_LIBRARY_PATH`).
 - KV cache type from the checkpoint (#1023, docs/kv-cache.md 2.4): `general.kv_cache_quantization` (`fp8` from ModelOpt `kv_cache_quant_algo` /
   compressed-tensors `kv_cache_scheme`) makes `ArchitectureCatalog.WithCheckpointKvCache` build `f8e4m3_b32` caches when the load sets no type
   (`AdapterOptions.RequireKvCacheType` false). Front ends must pass null, not "f16", for "the model's default" (CLI `--kv-type` has no default value now).

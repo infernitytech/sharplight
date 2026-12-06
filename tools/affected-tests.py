@@ -52,7 +52,6 @@ SUITE_MINUTES = {
     "Sharplight.Core.Tests": 0.2,
     "Sharplight.Cpu.Tests": 0.3,
     "Sharplight.Cuda.Tests": 7.6,  # NVRTC code generation of every kernel family (CPU)
-    "Sharplight.Distributed.Tests": 0.7,
     "Sharplight.Embeddings.Tests": 3.5,
     "Sharplight.Extensions.AI.Tests": 0.3,
     "Sharplight.Families.Tests": 5.9,

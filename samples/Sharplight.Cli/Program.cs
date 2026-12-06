@@ -10,7 +10,7 @@ if (Avx512Companion.TryRun(args) is int companionExitCode)
 
 // macOS: the long-lived commands start with MallocSpaceEfficient=1, so memory a load freed (Metal kernel compilation) goes back
 // to the system (#902, docs/macos.md "Freed memory and MallocSpaceEfficient"). One-shot runs keep the default allocator: it compiles 10-18 % faster.
-if (args.Length > 0 && args[0] is "serve" or "run" or "segment-worker")
+if (args.Length > 0 && args[0] is "serve" or "run")
 {
     Sharplight.Launch.SpaceEfficientMalloc.Relaunch();
 }

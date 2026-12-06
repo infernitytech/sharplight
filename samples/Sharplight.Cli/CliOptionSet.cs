@@ -141,17 +141,6 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         Description = "Reasoning effort of models that steer their layers by it (Raon-1: none, low, medium, high, xhigh, max; none = thinking off); default: the model's.",
     };
 
-    private readonly Option<string[]> _workers = OptionFactory.CommaSeparatedList(
-        "--workers",
-        "Segment workers (sharplight segment-worker) on other machines that run the later pipeline stages, in order: host:port,host:port. "
-            + "The model is split over the local device and the workers by their free memory (or --split, one share per stage).",
-        "host:port,...");
-
-    private readonly Option<bool> _remoteOnly = new("--remote-only")
-    {
-        Description = "With --workers: place no layers on this machine; every stage runs on the workers.",
-    };
-
     /// <summary>Creates the root command; <paramref name="action"/> receives the validated settings.</summary>
     public RootCommand BuildCommand(Func<CliSettings, CancellationToken, Task<int>> action)
     {
@@ -167,9 +156,6 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         new ServeOptionSet(_store, sampleRuntime).Configure(serve, (settings, cancellationToken) => ServeApplication.RunAsync(sampleRuntime, settings, cancellationToken));
         command.Subcommands.Add(serve);
         command.Subcommands.Add(new RunCommand(_store, sampleRuntime).Build());
-        command.Subcommands.Add(new SegmentWorkerCommand(_store, sampleRuntime).Build());
-        command.Options.Add(_workers);
-        command.Options.Add(_remoteOnly);
         command.Options.Add(_split);
         command.Options.Add(_gpus);
         command.Options.Add(_gpuMemory);
@@ -218,11 +204,6 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         if ((HasAny(result, _bench) ? 1 : 0) + (HasAny(result, _logits) ? 1 : 0) + (HasAny(result, _trace) ? 1 : 0) > 1)
         {
             result.AddError("--bench, --logits and --trace are mutually exclusive.");
-        }
-
-        if (HasAny(result, _remoteOnly) && result.GetValue(_remoteOnly) && (result.GetValue(_workers) ?? []).Length == 0)
-        {
-            result.AddError("--remote-only needs --workers.");
         }
 
         if ((result.GetValue(_audio) ?? []).Length > 0 && HasAny(result, _bench, _logits, _trace))
@@ -281,9 +262,7 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             parseResult.GetValue(_trace),
             generation,
             _store.ReadRoot(parseResult),
-            pull,
-            parseResult.GetValue(_workers) ?? [],
-            parseResult.GetValue(_remoteOnly));
+            pull);
     }
 
     private ImageTokenLimits? ReadImageTokenLimits(ParseResult parseResult)

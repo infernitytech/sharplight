@@ -109,6 +109,14 @@ public sealed record DeviceInfo
     public long PlacementReserveBytes { get; init; }
 
     /// <summary>
+    /// The device runs in another process, usually on another machine, with hardware of its own (a provider whose devices are remote
+    /// segment hosts, such as Sharplight Server's segment workers): the stages of a pipeline placed over it and other devices execute
+    /// concurrently, and only boundary values travel between them. Schedulers use it to decide how many decode micro-batches overlap;
+    /// placement treats the device like any other. False for every in-process provider.
+    /// </summary>
+    public bool IsRemote { get; init; }
+
+    /// <summary>
     /// <see cref="ConcurrentWorkgroups"/> of a device with <paramref name="computeUnits"/> compute units (SMs, CUs) that keep
     /// <paramref name="threadsPerComputeUnit"/> threads resident each: 256-thread workgroups per unit times units; 0 when either is unknown.
     /// </summary>

@@ -48,7 +48,7 @@ public sealed class HostingConfigurationTests
               "models": [
                 { "name": "qwen", "path": "/models/qwen.slm", "pinned": true, "lazy": false },
                 { "name": "whisper", "path": "/models/whisper.slm", "kind": "task", "task": "speech-recognition", "slots": 2,
-                  "auxiliary": { "vocoder": "/v.slm" }, "workers": [ "a:1", "b:2" ] }
+                  "auxiliary": { "vocoder": "/v.slm" } }
               ]
             }
             """));
@@ -65,7 +65,6 @@ public sealed class HostingConfigurationTests
         Assert.Equal(["qwen", "whisper"], options.Models.Select(model => model.Name));
         Assert.Equal(HostedModelKind.TaskModel, options.Models[1].Kind);
         Assert.Equal("/v.slm", options.Models[1].Auxiliary!["vocoder"]);
-        Assert.Equal(["a:1", "b:2"], options.Models[1].Workers!);
 
         var qwen = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
         Assert.False(qwen.Lazy);

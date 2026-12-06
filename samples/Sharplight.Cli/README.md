@@ -68,7 +68,7 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 | `--load-timing`, `--weight-warmup on\|off`, `--fragmentation-check on\|off` | Timing and memory lines of the load phases in the log; reading memory-mapped weights ahead of the upload (default `on`); warning about fragmented model files (default `on`). The `SHARPLIGHT_LOAD_TIMING` / `_WEIGHT_WARMUP` / `_FRAGMENTATION_CHECK` toggles override them. |
 | `--segment-timing` | Time every segment's runs; `--bench` prints them per step (as `SHARPLIGHT_SEGMENT_TIMING=1`). |
 | `--disable-features a,b` | Never use these device features (e.g. `matrix_f16`); for fallback testing. |
-| `--toggle NAME=VALUE` | Sets an engine feature toggle (a `SHARPLIGHT_*` switch, prefix optional); repeatable, wins over the environment variable and a `--config` file. Also on `run`, `serve`, `segment-worker` and `pull`. |
+| `--toggle NAME=VALUE` | Sets an engine feature toggle (a `SHARPLIGHT_*` switch, prefix optional); repeatable, wins over the environment variable and a `--config` file. Also on `run`, `serve` and `pull`. |
 | `--fp8-block-scaled on\|off` | Block-scaled FP8 (default `on`): models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x; about 2 % more serving throughput, perplexity +0.3 to +0.8 %, vLLM's default form). `off` keeps the checkpoints' f32 scales ([docs/cuda.md](../../docs/cuda.md)). |
 | `-p`, `-n`, `--temp`, `--chat`, `--think` | Prompt, token limit, temperature (0 = greedy), chat template, thinking mode. |
 | `--image`, `--mmproj`, `--image-min-tokens`, `--image-max-tokens` | Image input. |
@@ -77,24 +77,10 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 | `--bench N`, `--logits FILE`, `--save FILE` | Benchmark, logits dump (raw float32), package export. |
 | `--trace FILE` | Greedy decoding token by token, written as JSON (prompt ids, generated ids, each step's runner-up and logit gap, the rendered prompt) in the form `tests/Sharplight.Families.Tests/tools/llamacpp_greedy.c` prints, for comparisons with llama.cpp. |
 | `--models-dir DIR`, `--no-pull`, `--revision`, `--keep-source`, `--no-precompile` | Model store and how missing models are pulled. |
-| `--workers host:port,...`, `--remote-only` | Run the later pipeline stages on segment workers on other machines (see below); `--remote-only` places no layers here. |
 
 ### Several machines
 
-A model too large for one machine runs pipeline parallel over segment workers ([docs/multinode.md](../../docs/multinode.md)). Every
-worker serves its own copy of the same model and loads only the layers placed on it:
-
-```bash
-# On each worker node (GPU 0 by default; --cpu, --provider cuda, --cpu-offload, --experts-on-disk as usual)
-sharplight segment-worker ~/models/qwen3-8b-q4_k_m.gguf --listen 0.0.0.0:7070
-
-# On the coordinator: the first stage here, then the workers in order
-sharplight ~/models/qwen3-8b-q4_k_m.gguf --workers 10.0.0.2:7070,10.0.0.3:7070 -p "The capital of France is"
-sharplight serve ~/models/qwen3-8b-q4_k_m.gguf --workers 10.0.0.2:7070,10.0.0.3:7070
-```
-
-`segment-worker` options: `--listen host:port` (port 0 picks a free one and prints it), `--advertise host:port` (the address neighbouring
-workers use), `--gpus N`, `--memory SIZE` (memory offered per device; coordinators weight their split by it).
+Multi-node inference (pipeline parallel over several machines) is a Sharplight Server feature.
 
 Code layout (#1198): generation runs on the public serving API, a one-request sequential engine (`LlmModel.CreateEngine`; text in
 `TextGenerator.cs`, images / recordings / videos through a `ModelService` chat in `MediaChat.cs`). `--bench`, `--logits` and `--trace` must

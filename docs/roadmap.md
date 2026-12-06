@@ -522,17 +522,7 @@ time; decode of a single sequence is unchanged. Open: expert products run the f3
 
 ## Multi-node inference
 
-- **Pipeline parallel across a cluster**: done in round 1 ([multinode.md](multinode.md), benchmarks §88): `Sharplight.Distributed`'s
-  remote execution provider, whose devices are segment workers (`sharplight segment-worker`, `SegmentWorker`) that load only their own
-  layers from their local copy (fingerprint-checked), keep the KV cache of those layers and exchange only boundary activations, worker to
-  worker over persistent TCP streams (mutual TLS optional); `--workers` on the CLI and `serve`, `workers` per hosted model. Output equals
-  the single-machine run (tokens and logits); a lost or hung worker fails the request in under a second or at the heartbeat timeout.
-  Chunked prefill overlaps the stages; several decoders over one pipeline overlap their steps. Round 2 (§115): f16 / bf16 boundary
-  values (`RemoteSegmentOptions.BoundaryPrecision`, half the bytes per hop); the per-step protocol cost measured at ~0.1 ms on an idle
-  machine (round 1's 0.15-0.35 ms was a contended pod). Next: concurrent executions on a
-  worker, verifying the RDMA transport (`RdmaSegmentTransport`, #58: verbs over a TCP bootstrap, tested on an in-process fabric) on hardware.
-- Later: tensor and expert parallel across nodes for RDMA networks (InfiniBand / RoCE) and large MoE models; over TCP the
-  per-layer all-reduces cost several milliseconds per token.
+Multi-node pipeline-parallel inference (segment workers, TCP / mTLS and RDMA transports) and its next steps are a Sharplight Server feature (#1948).
 
 ## Android (later)
 

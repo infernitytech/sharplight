@@ -112,7 +112,7 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start
   returns it (prepare footprint 550 → 25 MiB). Metal frees unloaded GPU memory asynchronously (seconds): measure idle footprints after a settle
   (`SHARPLIGHT_SMOKE_SETTLE_MS`; `SHARPLIGHT_SMOKE_SMAPS` dumps zones / VM tags on macOS, `vmmap` hangs for the agent account).
-  Studio and the CLI's `serve` / `run` / `segment-worker` relaunch themselves with `MallocSpaceEfficient=1` when neither malloc variable is set
+  Studio and the CLI's `serve` / `run` relaunch themselves with `MallocSpaceEfficient=1` when neither malloc variable is set
   (#902, `apps/Shared/SpaceEfficientMalloc.cs`, `LSEnvironment` in packaging/macos/Info.plist); A/B measurements of those commands need
   `MallocSpaceEfficient=0` for the default allocator. Another process's footprint: `proc_pid_rusage(pid, RUSAGE_INFO_V2).ri_phys_footprint`.
 

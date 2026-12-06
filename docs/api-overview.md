@@ -21,7 +21,6 @@ call `services.AddSharplight()`.
 | `Sharplight.Audio` | Native audio: decoders (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), encoders (WAV, Ogg Opus), playback and capture devices | `IAudioFileDecoder`, `IAudioFileEncoder`, `IAudioDeviceProvider`, `services.AddSharplightAudio()` |
 | `Sharplight` | One registration entry point that wires up everything above | `services.AddSharplight()`, `SharplightDefaults.CreateServiceProvider()` |
 | `Sharplight.Hosting` | Model hosting for servers and apps: a `ModelHost` from options or JSON (chat, embedding, reranker and task models on shared devices), placement, fit planning, status for health checks and cluster coordinators ([hosting.md](hosting.md)) | `IModelHostManager`, `SharplightHostingOptions`, `HostedModelOptions`, `ModelHostingJson`, `HostStatus`, `FitPlanner`, `services.AddSharplightHosting()` |
-| `Sharplight.Distributed` | Multi-node pipeline parallel inference ([multinode.md](multinode.md)): the remote execution provider whose devices are segment workers on other machines, the worker, the TCP transport (mutual TLS optional) | `RemoteProvider`, `RemoteComputeDevice`, `RemoteSegmentOptions`, `SegmentWorker`, `TcpSegmentTransport`, `services.AddRemoteSegments()` |
 | `Sharplight.AspNetCore` | OpenAI- and Anthropic-compatible HTTP endpoints for ASP.NET Core | `AddSharplightServer`, `UseSharplightServer`, `MapSharplightServer`, `AddSharplightTextEmbedder`, `AddSharplightTextReranker`, `AddSharplightSpeechRecognizer` |
 | `Sharplight.Hub` | Search and pull Hugging Face models into a local store ([model-hub.md](model-hub.md)) | `HubClient`, `ModelPuller`, `ModelStore` |
 | `Sharplight.Extensions.AI` | `Microsoft.Extensions.AI` adapters | `SharplightChatClient`, `SharplightEmbeddingGenerator`, `SharplightSpeechToTextClient`, `SharplightTextToSpeechClient`, `SharplightImageGenerator` |
@@ -62,7 +61,6 @@ they need no extra `using`):
 | `Sharplight` | `AddSharplightProviders()` | Metal, Vulkan, CPU (in that order) |
 | `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
 | `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)` (`LlmLoadOptions` named `TaskLoadOptions.NameFor<IChatClient>(key)`), `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
-| `Sharplight.Distributed` | `AddSharplightRemoteSegments(o => ...)` | the `RemoteDevicePool` (segment workers as devices, reconnected after a failure) and `RemoteSegmentOptions` (transport and TLS, heartbeats, timeouts, weight verification); the remote provider stays out of the execution provider catalog |
 | `Sharplight.Hosting` | `AddSharplightHosting(o => ...)`, `AddSharplightHosting("hosting.json")` | the `IModelHostManager` and its `ModelHost`, the `DeviceInventory`, the placement policy, the chat / embedding / reranker / task loader factories and the startup loader ([hosting.md](hosting.md)) |
 | `Sharplight.AspNetCore` | `AddSharplightServer(host, o => ...)`, `AddSharplightServer(o => ...)` (the container's `ModelHost`), `AddSharplightTextEmbedder`, `AddSharplightTextReranker` | the HTTP server (then `app.UseSharplightServer()`, `app.MapSharplightServer()`) |
 
@@ -317,10 +315,9 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
 - **Every `...Async` method returns to its caller before any compute.** Compiling graphs, running them, tokenizing, decoding audio
   or images and encoding results run on a background thread; built-in clients use dedicated (long-running) threads, since a graph
   run blocks on device fences and would starve the thread pool. `Task.FromResult` over synchronous work is not allowed.
-- **Loads and segment-worker connections stay off the host's thread pool** (#386): `ModelHost` loads on a dedicated thread, the GPU
+- **Loads stay off the host's thread pool** (#386): `ModelHost` loads on a dedicated thread, the GPU
   providers load kernels / create pipelines on threads of their own while Slang / NVRTC compile (`LoadThreads` in Sharplight.Shaders),
-  weight copies and repacks run their parallel loops on its bounded scheduler (`LoadThreads.Options`), and `SegmentWorker` serves each
-  connection on its own thread with handshakes read by `TimedReceive` (no `Task.Run(Receive).WaitAsync`). A cold load used to grow a
+  weight copies and repacks run their parallel loops on its bounded scheduler (`LoadThreads.Options`). A cold load used to grow a
   server's pool to 160 threads and delay its awaited work by 4-5 s; now the pool stays at ~15 threads with sub-10 ms waits.
 - **Streams are produced by a background loop** that queues its items for the consumer and never waits for it (a slow consumer, such
   as a UI that renders every preview, does not slow generation down), and the consumer's `MoveNextAsync` never runs a step itself.
@@ -1121,8 +1118,8 @@ request the same way.
 
 ### Weight sharing between compiled models
 
-Compiled models of the same `ModelSource` use one device buffer per weight (an internal `SharedWeights` registry, passed in
-the internal `CompileOptions.SharedWeights` since #1096): buffers are keyed by device, weight source, type, size and the provider's
+Compiled models of the same `ModelSource` use one device buffer per weight (a `SharedWeights` registry, passed in
+`CompileOptions.SharedWeights`; public again since #1948): buffers are keyed by device, weight source, type, size and the provider's
 layout (repack), reference counted, filled by the first holder and freed with the last. Providers opt in through
 `IComputeDevice.SharesWeights` (CPU and Vulkan do); placement does not count weights already resident. `LlmModel` passes its
 registry to every decoder and draft head it compiles.
@@ -1137,18 +1134,21 @@ the report format are not stable.
 
 ### Several machines
 
-A model larger than one machine runs pipeline parallel over segment workers on other nodes ([multinode.md](multinode.md)): their devices
-(`RemoteComputeDevice`) go into `LlmLoadOptions.Devices` after the local ones, and everything above (sessions, decoders, the engine) is
-unchanged.
+Multi-node pipeline-parallel inference (segment workers on other machines) is a Sharplight Server feature (#1948).
 
-```csharp
-using var remote = new RemoteProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
-using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
-{
-    ModelPath = path,
-    Devices = [new DeviceSlot { Device = gpu }, .. remote.OpenAll().Select(w => new DeviceSlot { Device = w })],
-}));
-```
+### Extension points for remote segments
+
+An execution provider whose devices run in other processes (Sharplight Server's segment workers) is built on these public members of
+`Sharplight.Core`:
+
+- `DeviceInfo.IsRemote`: the provider marks its devices as running in another process; schedulers treat each such device as a stage that
+  runs concurrently with the others. Core and placement know no provider by name.
+- `SegmentCodec` (`Sharplight.Package`): `Write` / `WriteNode` serialize a placed segment, `Read` rebuilds it as a graph against the
+  reader's copy of the model, `ResolveSplitWeight` / `ResolveMergedWeight` resolve the weights placement derives (row pieces, merged
+  products), `WithSubgraphs` lists a graph's subgraphs, `IsView` tells cheap-to-read weight views. Both sides must run the same build.
+- `SharedWeights` with `CompileOptions.SharedWeights` (one device buffer per weight across the segments a worker compiles) and
+  `ExpertStore.Create` with `CompileOptions.DiskExperts` (routed experts left on disk).
+- `FeatureToggles.Normalize` (canonical toggle names, for toggles a coordinator forwards to its workers).
 
 ### Several models
 
@@ -1884,7 +1884,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`);
   Studio's load options (*Matrix precision*, *Performance overrides*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
-  Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
+  Engine toggles*.
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and
   `DeviceOptions.MemoryLimits` (or `SHARPLIGHT_LIMIT_*`) simulates smaller hardware; see [hardware.md](hardware.md) for each
   provider's requirements and fallbacks.
