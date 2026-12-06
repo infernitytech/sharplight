@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Bio;
+using Sharplight.Tasks;
 
 namespace Sharplight.AspNetCore;
 
@@ -26,8 +27,12 @@ namespace Sharplight.AspNetCore;
 /// "log_likelihood", "mean_log_likelihood", "scored_tokens" }], "usage": { "tokens" } }</c>: per sequence Σ log p(token | the tokens before it) over every
 /// token but the first (natural log) and its mean, under a causal model (<see cref="IBioSequenceModel.IsCausal"/>: Evo; 400 for masked language models,
 /// which in turn are the only ones <c>/v1/bio/predict</c> and <c>/v1/bio/contacts</c> serve).</item>
+/// <item><c>POST /v1/bio/structure</c> <c>{ "model", "sequence", "recycles": null, "pae": false }</c> → <c>{ "object": "bio.structure", "length", "sequence",
+/// "recycles", "pdb", "mean_plddt", "ptm", "plddt": [per residue, 0-100], "pae": [[L × L Å, row i = aligned on residue i]], "usage" }</c>: the structure of a
+/// protein structure predictor (kind <c>protein-structure</c>, <see cref="IProteinStructurePredictor"/>: ESMFold) as PDB text with the pLDDT as B-factor,
+/// the per-residue pLDDT (the Cα atom's), the pTM score and, with <c>"pae": true</c>, the predicted aligned error.</item>
 /// </list>
-/// The models come from the server's <c>ModelHost</c> (task kind <c>bio-sequence</c>) when <see cref="SharplightServerOptions.ServeHostModels"/> is on
+/// The models come from the server's <c>ModelHost</c> (task kinds <c>bio-sequence</c> and <c>protein-structure</c>) when <see cref="SharplightServerOptions.ServeHostModels"/> is on
 /// (<c>sharplight serve --model esm=PATH,task=bio-sequence</c>); limits in <see cref="BioSequenceApiOptions"/>.
 /// </summary>
 internal static class BioSequenceApi
@@ -49,6 +54,7 @@ internal static class BioSequenceApi
             routes.MapPost("/v1/bio/variants", http => Handle(http, () => Variants(http, limits)));
             routes.MapPost("/v1/bio/contacts", http => Handle(http, () => Contacts(http, limits)));
             routes.MapPost("/v1/bio/likelihood", http => Handle(http, () => Likelihood(http, limits)));
+            routes.MapPost("/v1/bio/structure", http => Handle(http, () => Structure(http, limits)));
             return routes;
         }
     }
@@ -350,6 +356,62 @@ internal static class BioSequenceApi
         });
     }
 
+    private static async Task Structure(HttpContext http, BioSequenceApiOptions limits)
+    {
+        using var document = await HttpJson.ReadBodyAsync(http, limits.MaxRequestBodyBytes);
+        var body = Body(document);
+        string sequence = Sequence(body);
+        int residues = sequence.Count(c => !char.IsWhiteSpace(c));
+        if (residues > limits.MaxStructureResidues)
+        {
+            throw new ApiException(400, "invalid_request_error", $"The sequence has {residues} residues; this server folds at most {limits.MaxStructureResidues}.", "context_length_exceeded", "sequence");
+        }
+
+        int? recycles = body.Int("recycles");
+        if (recycles is { } r && (r < 0 || r > limits.MaxRecycles))
+        {
+            throw ApiException.BadRequest($"'recycles' must be between 0 and {limits.MaxRecycles}.", "recycles");
+        }
+
+        bool includePae = body.Bool("pae") ?? false;
+        using var leased = await Pick<IProteinStructurePredictor>(http, body.Str("model"), "protein structure");
+        using var structure = await leased.Client.PredictStructureAsync(sequence, new ProteinStructureOptions { Recycles = recycles }, http.RequestAborted);
+        int length = structure.Length;
+        var plddt = new JsonArray();
+        for (int i = 0; i < length; i++)
+        {
+            plddt.Add((JsonNode?)Number(structure.ResiduePlddt(i)));
+        }
+
+        var response = new JsonObject
+        {
+            ["object"] = "bio.structure",
+            ["model"] = leased.Name,
+            ["length"] = length,
+            ["sequence"] = structure.Sequence,
+            ["recycles"] = recycles ?? leased.Client.DefaultRecycles,
+            ["pdb"] = structure.ToPdb(),
+            ["mean_plddt"] = Number(structure.MeanPlddt),
+            ["ptm"] = Number(structure.Ptm),
+            ["plddt"] = plddt,
+        };
+        if (includePae)
+        {
+            var rows = new JsonArray();
+            var pae = structure.PredictedAlignedError.Span;
+            for (int i = 0; i < length; i++)
+            {
+                rows.Add((JsonNode)Floats(pae.Slice(i * length, length)));
+            }
+
+            response["pae"] = rows;
+        }
+
+        response["usage"] = new JsonObject { ["tokens"] = length };
+        SharplightRequestFeature.Of(http)?.AddInput(length);
+        await HttpJson.WriteAsync(http, response);
+    }
+
     /// <summary>The <paramref name="count"/> most likely pairs i &lt; j with j − i ≥ <paramref name="separation"/> (0-based), most likely first, ties by position.</summary>
     internal static List<(int I, int J, float Probability)> TopContacts(BioContactMap map, int count, int separation)
     {
@@ -431,22 +493,25 @@ internal static class BioSequenceApi
     // Non-finite numbers (a log-probability of -inf) become null, which JSON can carry.
     private static JsonValue? Number(double value) => double.IsFinite(value) ? JsonValue.Create(value) : null;
 
-    private static async Task<Leased> Pick(HttpContext http, string? requested)
+    private static Task<Leased<IBioSequenceModel>> Pick(HttpContext http, string? requested) => Pick<IBioSequenceModel>(http, requested, "biological sequence");
+
+    private static async Task<Leased<TClient>> Pick<TClient>(HttpContext http, string? requested, string what)
+        where TClient : class, ITaskClient
     {
         if (requested is null)
         {
-            throw ApiException.BadRequest("'model' is required: name the biological sequence model.", "model");
+            throw ApiException.BadRequest($"'model' is required: name the {what} model.", "model");
         }
 
-        if (await HostTaskModels.TryAcquireAsync<IBioSequenceModel>(http, requested, "biological sequence") is { } hosted)
+        if (await HostTaskModels.TryAcquireAsync<TClient>(http, requested, what) is { } hosted)
         {
-            return new Leased(hosted.Client, hosted.Lease, requested);
+            return new Leased<TClient>(hosted.Client, hosted.Lease, requested);
         }
 
-        throw ApiException.ModelNotFound($"The biological sequence model '{requested}' does not exist.", ApiErrors.IsAnthropic(http));
+        throw ApiException.ModelNotFound($"The {what} model '{requested}' does not exist.", ApiErrors.IsAnthropic(http));
     }
 
-    private readonly record struct Leased(IBioSequenceModel Client, IDisposable Lease, string Name) : IDisposable
+    private readonly record struct Leased<TClient>(TClient Client, IDisposable Lease, string Name) : IDisposable
     {
         public void Dispose() => Lease.Dispose();
     }

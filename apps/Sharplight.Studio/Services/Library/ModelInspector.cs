@@ -414,11 +414,18 @@ internal static class ModelInspector
             return ModelKinds.TimeSeriesForecasting;   // Moirai 1.x (mixture head over several patch sizes), Moirai-MoE (same keys), Moirai 2.0 (quantile decoder): uni2ts module kwargs, no model type
         }
 
-        if (modelType == "esm" && !(root.TryGetProperty("is_folding_model", out var folding) && folding.ValueKind == System.Text.Json.JsonValueKind.True)
-            && !(root.TryGetProperty("architectures", out var esmArchitectures) && esmArchitectures.ValueKind == System.Text.Json.JsonValueKind.Array
-                && esmArchitectures.EnumerateArray().Any(entry => entry.GetString() is { } name && (name.EndsWith("Classification", StringComparison.Ordinal) || name.StartsWith("EsmFold", StringComparison.Ordinal)))))
+        if (modelType == "esm" && ((root.TryGetProperty("is_folding_model", out var foldingModel) && foldingModel.ValueKind == System.Text.Json.JsonValueKind.True)
+            || (root.TryGetProperty("architectures", out var foldingArchitectures) && foldingArchitectures.ValueKind == System.Text.Json.JsonValueKind.Array
+                && foldingArchitectures.EnumerateArray().Any(entry => entry.GetString() == "EsmForProteinFolding"))))
         {
-            return ModelKinds.BioSequence;   // ESM-2 protein language models (EsmForMaskedLM); not ESMFold or fine-tuned classifiers
+            return ModelKinds.ProteinStructure;   // ESMFold (EsmForProteinFolding: ESM-2 3B + folding trunk)
+        }
+
+        if (modelType == "esm"
+            && !(root.TryGetProperty("architectures", out var esmArchitectures) && esmArchitectures.ValueKind == System.Text.Json.JsonValueKind.Array
+                && esmArchitectures.EnumerateArray().Any(entry => entry.GetString() is { } name && name.EndsWith("Classification", StringComparison.Ordinal))))
+        {
+            return ModelKinds.BioSequence;   // ESM-2 protein language models (EsmForMaskedLM); not fine-tuned classifiers
         }
 
         if (modelType == "stripedhyena" && NamesByteTokenizer(root, System.IO.Path.GetDirectoryName(config)!))

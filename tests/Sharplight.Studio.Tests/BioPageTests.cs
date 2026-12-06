@@ -9,7 +9,10 @@ using Sharplight.Studio.ViewModels.Inference;
 
 namespace Sharplight.Studio.Tests;
 
-/// <summary>The Protein / DNA page over a fake ESM model: the sequence input, the four modes, the heat maps, the exports, the history and the library kind.</summary>
+/// <summary>
+/// The Protein / DNA page over a fake ESM model and a fake ESMFold model: the sequence input, the five modes, the heat maps, the structure view, the exports,
+/// the history and the library kinds.
+/// </summary>
 public sealed class BioPageTests
 {
     private const string Fasta = ">sp|P0|TEST Test protein\nmktay iakqr\nQISF*\n>second\nAAAA\n";
@@ -29,6 +32,15 @@ public sealed class BioPageTests
         client = new FakeBioSequenceModel { IsCausal = true, Alphabet = "dna", PredictsContacts = false, MaxSequenceLength = 8 };
         var model = new FakeModel("evo-1-8k-base") { Kind = ModelKinds.BioSequence };
         model.Clients[typeof(IBioSequenceModel)] = client;
+        services.Runtime.Add(model);
+        return model;
+    }
+
+    private static FakeModel Esmfold(TestServices services, out FakeProteinStructurePredictor client)
+    {
+        client = new FakeProteinStructurePredictor();
+        var model = new FakeModel("esmfold_v1") { Kind = ModelKinds.ProteinStructure };
+        model.Clients[typeof(IProteinStructurePredictor)] = client;
         services.Runtime.Add(model);
         return model;
     }
@@ -404,6 +416,148 @@ public sealed class BioPageTests
     }
 
     [Fact]
+    public async Task Structure_FoldsShowsTheTraceThePaeAndTheScores_ExportsAndRestores()
+    {
+        using var services = new TestServices();
+        Esmfold(services, out var client);
+        var page = await OpenAsync(services);
+        Assert.Equal("protein structure · up to 1,022 residues · 3 recycles by default", page.ModelInfo);
+        Assert.True(page.IsStructureModel);
+        Assert.False(page.IsSequenceModel);
+        Assert.True(page.IsStructureMode);
+        Assert.Equal("Predict structure", page.RunText);
+        Assert.Equal(3, page.Recycles);
+        page.Recycles = 1;
+        page.SequenceText = ">p1\nMKTAYIAKQR";
+        await RunAsync(page);
+
+        Assert.Equal(("MKTAYIAKQR", 1), Assert.Single(client.Calls));
+        Assert.True(page.HasStructure);
+        Assert.False(page.HasContacts);
+        var trace = page.Structure!;
+        Assert.Equal(10, trace.Count);
+        for (int i = 0; i < 10; i++)
+        {
+            var (x, y, z) = FakeProteinStructurePredictor.AlphaCarbon(i);
+            Assert.Equal(x, trace.Positions[3 * i], 3);
+            Assert.Equal(y, trace.Positions[(3 * i) + 1], 3);
+            Assert.Equal(z, trace.Positions[(3 * i) + 2], 3);
+            Assert.Equal(FakeProteinStructurePredictor.PlddtOf(i), trace.Plddt[i]);
+        }
+
+        Assert.Equal(["M", "K", "T", "A", "Y", "I", "A", "K", "Q", "R"], trace.Residues);
+        Assert.Equal(FakeProteinStructurePredictor.Ptm, page.Result!.Ptm);
+        Assert.Equal(71f, page.Result.MeanPlddt!.Value, 3);   // (95 + 85 + 75 + 65 + 55 + 45 + 35 + 95 + 85 + 75) / 10
+        Assert.Equal("p1 · 10 residues · mean pLDDT 71.0 · pTM 0.750 · 1 recycle", page.ResultSummary);
+
+        // The PAE heat map: square, reversed (0 Å is the strongest colour), |i − j| Å.
+        var map = page.HeatMap!;
+        Assert.True(map.Square);
+        Assert.True(map.Reversed);
+        Assert.Equal(BioPageViewModel.AlignedErrorLimit, map.Limit);
+        Assert.Equal(5f, map.At(2, 7));
+        Assert.Equal(0f, map.At(4, 4));
+        var colour = Avalonia.Media.Colors.Blue;
+        Assert.True(HeatMap.ColorOf(map, 0, colour, colour).A > HeatMap.ColorOf(map, 20, colour, colour).A);
+        Assert.StartsWith("Predicted aligned error (Å)", page.HeatMapCaption, StringComparison.Ordinal);
+
+        string pdb = Export(services, "p1.pdb");
+        await page.ExportPdbCommand.ExecuteAsync(null);
+        string pdbText = await File.ReadAllTextAsync(pdb, TestContext.Current.CancellationToken);
+        Assert.Contains("ATOM", pdbText, StringComparison.Ordinal);
+        Assert.Equal(30, PdbAlphaCarbons.Read(pdbText).Length);
+
+        string pae = Export(services, "p1-pae.npy");
+        await page.ExportAlignedErrorNpyCommand.ExecuteAsync(null);
+        var (values, height, width) = NpyMatrix.Read(await File.ReadAllBytesAsync(pae, TestContext.Current.CancellationToken));
+        Assert.Equal((10, 10), (height, width));
+        Assert.Equal(5f, values[(2 * 10) + 7]);
+
+        string csv = Export(services, "p1-plddt.csv");
+        await page.ExportCsvCommand.ExecuteAsync(null);
+        var rows = (await File.ReadAllTextAsync(csv, TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(["position,residue,plddt", "1,M,95", "2,K,85"], rows[..3]);
+        Assert.Equal(11, rows.Length);
+
+        Assert.Equal(["bio.json", "pae.npy", "structure.pdb"], Assert.Single(page.Gallery.Items).Files.Select(file => file.Name).Order());
+        Assert.All(client.Structures, structure => Assert.True(structure.IsDisposed));
+
+        // The history brings the trace back from structure.pdb and the map from pae.npy.
+        var reopened = new BioPageViewModel(services.Services, new FakeNavigator());
+        reopened.History.RestoreCommand.Execute(reopened.History.Items.Single());
+        Assert.True(reopened.IsStructureMode);
+        Assert.True(reopened.HasStructure);
+        Assert.Equal(1, reopened.Recycles);
+        Assert.Equal(trace.Positions, reopened.Structure!.Positions);
+        Assert.Equal(trace.Plddt, reopened.Structure.Plddt);
+        Assert.Equal(5f, reopened.HeatMap!.At(2, 7));
+        Assert.Equal(page.ResultSummary, reopened.ResultSummary);
+    }
+
+    [Fact]
+    public async Task Structure_ModesFollowTheModelKind()
+    {
+        using var services = new TestServices();
+        Esm(services, out _);
+        var fold = Esmfold(services, out var folder);
+        folder.MaxSequenceLength = 5;
+        var page = await OpenAsync(services);
+        Assert.False(page.IsStructureModel);
+        page.SequenceText = "MKTAY";
+        page.ModeIndex = (int)BioMode.Structure;
+        Assert.Contains("needs a protein structure model (ESMFold", page.RunHint, StringComparison.Ordinal);
+        Assert.False(page.RunCommand.CanExecute(null));
+
+        // A structure model has only the Structure mode.
+        page.ModeIndex = (int)BioMode.Embed;
+        page.SelectModel(fold);
+        await page.ModelProbe;
+        Assert.True(page.IsStructureModel);
+        Assert.True(page.IsStructureMode);
+        Assert.True(page.RunCommand.CanExecute(null), page.RunHint);
+        page.ModeIndex = (int)BioMode.Contacts;
+        Assert.Contains("predicts protein structures only", page.RunHint, StringComparison.Ordinal);
+        page.ModeIndex = (int)BioMode.Structure;
+        page.SequenceText = "MKTAYI";
+        Assert.Contains("at most 5", page.RunHint, StringComparison.Ordinal);
+        page.SequenceText = "MK<mask>A";
+        Assert.Contains("without mask tokens", page.RunHint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Structure_CancelReturnsAtOnce_AndDisposesTheLateStructure()
+    {
+        using var services = new TestServices();
+        Esmfold(services, out var client);
+        client.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var page = await OpenAsync(services);
+        page.SequenceText = "MKTAYIAKQR";
+        page.RunCommand.Execute(null);
+        var item = page.Queue.Items[^1];
+        while (client.Calls.Count == 0)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(page.IsRunning);
+        page.CancelCommand.Execute(null);
+        await item.Completion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(RunStatus.Cancelled, item.Status);
+        Assert.False(page.HasResult);
+
+        client.Gate.SetResult();
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while ((client.Structures.Count == 0 || !client.Structures[0].IsDisposed) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(Assert.Single(client.Structures).IsDisposed);
+        Assert.False(page.HasResult);
+        Assert.Empty(page.History.Items);
+    }
+
+    [Fact]
     public async Task History_RestoresTheResultTheSequenceAndTheMode()
     {
         using var services = new TestServices();
@@ -448,7 +602,9 @@ public sealed class BioPageTests
     [Theory]
     [InlineData("""{"architectures":["EsmForMaskedLM"],"model_type":"esm","hidden_size":320,"vocab_size":33}""", ModelKinds.BioSequence)]
     [InlineData("""{"model_type":"esm","hidden_size":320}""", ModelKinds.BioSequence)]
-    [InlineData("""{"architectures":["EsmForProteinFolding"],"model_type":"esm","is_folding_model":true}""", ModelKinds.TextGeneration)]
+    [InlineData("""{"architectures":["EsmForProteinFolding"],"model_type":"esm","is_folding_model":true}""", ModelKinds.ProteinStructure)]
+    [InlineData("""{"architectures":["EsmForProteinFolding"],"model_type":"esm"}""", ModelKinds.ProteinStructure)]
+    [InlineData("""{"architectures":["EsmForSequenceClassification"],"model_type":"esm"}""", ModelKinds.TextGeneration)]
     public void Inspector_RecognizesEsm2Folders(string config, string kind)
     {
         using var directory = new TempDir();

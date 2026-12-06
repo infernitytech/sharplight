@@ -1,11 +1,13 @@
 using System.Text.Json;
 using Sharplight.Bio;
+using Sharplight.Tests;
 
 namespace Sharplight.Embeddings.Tests;
 
 /// <summary>
 /// DNA language models through <see cref="IBioSequenceModel"/> against their own modeling code (Fixtures/&lt;model&gt;.json from
-/// Fixtures/make_dna_reference.py, float32 on the CPU): the Nucleotide Transformer v2 (ESM with a SwiGLU MLP and 6-mer tokens), DNABERT-2
+/// Fixtures/make_dna_reference.py, float32 on the CPU): the Nucleotide Transformer v2 (ESM with a SwiGLU MLP and 6-mer tokens) and v1 (plain HF
+/// esm: absolute positions, GELU MLP, token dropout; against transformers' EsmForMaskedLM), DNABERT-2
 /// (MosaicBERT: ALiBi, GeGLU, BPE) and DNABERT (BERT over overlapping 6-mers, which the client writes from the plain sequence). Checks identical
 /// token ids, the alphabet, mean residue-token embeddings (cosine) and the masked-LM log-probabilities of a sequence with mask tokens and without
 /// (the fixtures keep every row's 32 most likely entries; the vocabularies have 4,096+). No variant scores: these tokens are k-mers or BPE pieces,
@@ -20,6 +22,10 @@ public class DnaSequenceReferenceTests
         { "nucleotide-transformer-v2-100m-multi-species", "hf", "cpu" },
         { "nucleotide-transformer-v2-250m-multi-species", "hf", "cpu" },
         { "nucleotide-transformer-v2-500m-multi-species", "hf", "cpu" },
+        { "nucleotide-transformer-500m-human-ref", "hf", "cpu" }, { "nucleotide-transformer-500m-human-ref", "slm", "cpu" },
+        { "nucleotide-transformer-500m-1000g", "hf", "cpu" },
+        { "nucleotide-transformer-2.5b-1000g", "hf", "cpu" },
+        { "nucleotide-transformer-2.5b-multi-species", "hf", "cpu" },
         { "DNABERT-2-117M", "hf", "cpu" }, { "DNABERT-2-117M", "hf", "vulkan" }, { "DNABERT-2-117M", "slm", "cpu" },
         { "DNA_bert_6", "hf", "cpu" }, { "DNA_bert_6", "hf", "vulkan" },
     };
@@ -34,7 +40,9 @@ public class DnaSequenceReferenceTests
                 TestHost.Packages.Convert(Env.Hf(model), package);
             }
 
-            return TestHost.Load<IBioSequenceModel>(package ?? Env.Hf(model), Env.Device(device), maxBatchTokens: 2048);
+            // The 2.5B models need ~9.5 GiB on the CPU: skip where the host (or the nightly's MemoryMax) has less.
+            return HostMemoryFit.OrSkip(() => TestHost.Load<IBioSequenceModel>(package ?? Env.Hf(model), Env.Device(device), maxBatchTokens: 2048),
+                Env.Device(device).Device, model);
         }, package).Client;
     }
 
@@ -68,7 +76,8 @@ public class DnaSequenceReferenceTests
         double unmaskedError = await MaxLogProbError(dna, reference, "unmasked", ct);
         Env.Summary[$"dna {model} {format} {device}"] = $"minCos={minCos:F6} maskedErr={maskedError:F5} unmaskedErr={unmaskedError:F5}";
         Assert.True(minCos > 0.9999, $"min embedding cosine {minCos:F6}");
-        // Float32 on the CPU: <= 1e-4 nats. The RTX 4090 (Vulkan, f16 activations) gives 0.011-0.025 over these 4,096-entry rows.
+        // Float32 on the CPU: <= 1e-4 nats (2.5b-1000g 2.5e-4; 2.5b-multi-species 1.4e-3, its logits carry a common offset of ~500).
+        // The RTX 4090 (Vulkan, f16 activations) gives 0.011-0.025 over these 4,096-entry rows.
         double tolerance = device == "cpu" ? 2e-3 : 5e-2;
         Assert.True(maskedError < tolerance, $"max masked log-probability error {maskedError:F5}");
         Assert.True(unmaskedError < tolerance, $"max log-probability error {unmaskedError:F5}");

@@ -76,6 +76,8 @@ same defaults too; a `task` model without a `task` whose graphs show a span scor
 Biological sequence models (`bio-sequence`, `IBioSequenceModel`: ESM-2) are `TaskModel` models too, detected from their `predict_masked` graph; the server
 serves them on `/v1/bio/embeddings`, `/v1/bio/predict`, `/v1/bio/variants`, `/v1/bio/contacts` and, for causal DNA models (Evo, `task: "bio-sequence"`),
 `/v1/bio/likelihood` (#1832, #1847, #1865, docs/api-overview.md "Biological sequences").
+Protein structure predictors (`protein-structure`, `IProteinStructurePredictor`: ESMFold) are `TaskModel` models detected from their `predict_structure` graph,
+served on `/v1/bio/structure` (#1871).
 A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
 the `extract_entities` graph, `token-classification` for one with `classify_tokens`, with the encoder defaults; any other model fails its load
 and has to name its kind (text and zero-shot classifiers share the `classify` graph with rerankers and language models).
