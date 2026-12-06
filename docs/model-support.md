@@ -2716,11 +2716,32 @@ small phase shift over thousands of samples. The 1e-2 / 2e-2 bounds leave about 
 Real-time factor, the whole 275-token decode (11.0 s of audio) through `IAudioCodec.DecodeAsync`, model already loaded (`Decodes_speech_tokens_end_to_end`,
 one test at a time): Metal 2.05 s on the first call, which includes kernel compilation and weight upload (RTF 0.19), and 0.97 s on the second
 (RTF 0.088). On the M6 CPU it is 3.58 s / 2.68 s (RTF 0.33 / 0.24). whisper.cpp base.en hears the sentence from both. Loading the device flow's prompt
-cache takes 1.04 s on Metal, and a second stream starts in 20 ms from the resident copy. CUDA and Vulkan have not been run.
+cache takes 1.04 s on Metal, and a second stream starts in 20 ms from the resident copy.
+
+CUDA (#997, RTX 5090 + EPYC 7543, `SHARPLIGHT_TEST_PROVIDER=cuda`): all 17 `MiniCpmoToken2WavTests` pass with the tolerances unchanged. The graphs run in
+float32 on CUDA as well (no f16 GEMMs on this path), so the GPU lands as close to the reference as the CPU. The streamed-chunk case reads
+`token2wav-ref/stream/` from artifact `refs/minicpmo45-token2wav-ref-issue-993.tar.gz` (only that folder; the other files come from #781's artifact):
+
+| Check (relative RMS error) | CPU (EPYC 7543) | CUDA (RTX 5090) | Test bound |
+|---|---|---|---|
+| mu | 5.0e-7 | 5.5e-7 | 1e-4 |
+| first guided velocity pair | 3.3e-7 / 2.6e-7 | 4.6e-7 / 4.1e-7 | 1e-4 |
+| mel after 5 steps | 4.3e-7 | 5.5e-7 | 1e-3 |
+| F0 / waveform (reference mel and source noise) | 1.4e-6 / 2.2e-3 | 1.2e-6 / 2.1e-3 | 1e-4 / 1e-2 |
+| streamed chunks: mel / audio, worst of 11 | 5.8e-7 / 1.04e-2 | 4.0e-7 / 1.33e-2 | 1e-3 / 2e-2 |
+| device flow vs host caches: mel / audio, worst of 11 (two streams) | bit-identical | 3.1e-7 / 2.1e-3 | 1e-4 (1e-6 CPU) / 2e-2 |
+
+The worst streamed audio chunk is chunk 8 on both providers (CPU 1.04e-2, CUDA 1.33e-2; the other chunks stay below 5.2e-3). It is the HiFT phase effect
+described above, not a CUDA error: the mel of that chunk is 3e-7 off. It leaves 1.5x headroom under the 2e-2 bound, less than on Metal.
+
+Real-time factor on CUDA, same 11.0-s decode: 2.30 s on the first call (RTF 0.21, includes NVRTC compilation and weight upload) and 0.25 s on the second
+(RTF 0.023). On the EPYC 7543 CPU 5.64 s / 4.83 s (RTF 0.51 / 0.44). whisper.cpp base.en hears the sentence from both. Loading the device flow's prompt
+cache takes 3.25 s on CUDA, and a second stream starts in 12.5 ms from the resident copy. Vulkan has not been run (#1888; NVIDIA Vulkan does not
+initialize on the RTX 5090 container).
 
 Not done yet (follow-ups):
 - Studio's surface for token2wav voices;
-- CUDA / Vulkan runs of the GPU cases.
+- Vulkan run of the GPU cases (#1888).
 
 ### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
 
