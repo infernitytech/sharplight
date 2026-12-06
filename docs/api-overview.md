@@ -353,7 +353,10 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   `LoadProgressRealTests.CancelDuringKernelCompile_EndsTheLoadPromptly` (#694; RTX 4090, Qwen3-0.6B Q8_0, `SHARPLIGHT_COMPILATION_CACHE=off`,
   driver caches off, 3 runs each): cancelled at the first kernel compile, the load ends 48-103 ms later on NVIDIA Vulkan and 45-55 ms on CUDA;
   cancelled half-way through the pipeline / module creation (52 of 104 Vulkan, 49 of 97 CUDA), 28-37 ms on Vulkan and 39-41 ms on CUDA.
-  Metal: `SHARPLIGHT_TEST_PROVIDER=metal` runs the same test on the Apple GPU (not yet measured, #1323).
+  Metal (#1323; Apple M6 Mac mini, macOS 27.2, no Metal toolchain so every kernel compiles from MSL, `SHARPLIGHT_TEST_PROVIDER=metal`,
+  `SHARPLIGHT_COMPILATION_CACHE=off`, 3 runs each with a per-process unique declaration in front of every MSL so Metal's system
+  library cache misses, as in docs/macos.md #669): cancelled at the first kernel compile (1 of 80), the load ends 59-85 ms later;
+  cancelled half-way through the library / pipeline compiles (40 of 80), 40-88 ms. With Metal's warm system cache: 88-141 ms and 10 ms.
 - `TaskModel.LoadAsync` loads on a background thread; the synchronous `TaskModel.Load` and `CreateTokenizer`/`CompileComponent` block
   and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.Submit`, which builds and tokenizes the
   prompt) likewise.
