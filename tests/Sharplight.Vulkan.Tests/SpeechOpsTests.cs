@@ -91,6 +91,33 @@ public sealed class SpeechOpsTests
     }
 
     /// <summary>
+    /// Lstm with spans over more sequences than a GPU has SMs (#1894): on CUDA the lowering picks the K split per launch, 2 up to one sequence
+    /// per SM and 1 above, so one compiled model runs a few sequences and 300 (more than the 128-188 SMs of the RTX 4090 / 5090 / PRO 6000)
+    /// with different kernels.
+    /// </summary>
+    [Fact]
+    public void Lstm_WithSpans_AcrossTheComputeUnits_MatchesTheCpu()
+    {
+        Gpu.Require();
+        const int hidden = 96;
+        var tg = new TG();
+        var gates = tg.InF("g", TG.T, 4 * hidden);
+        var spans = tg.B.Input("spans", Models.InputRole.Other, DataType.I32, new Shape(Dim.Sym(Models.WellKnown.RunSymbol), 2));
+        var w = tg.RandW("w", DataType.F32, 0.3f, 4 * hidden, hidden);
+        tg.B.Output("y", tg.B.Emit1("Lstm", [gates, w, spans], Attributes.From(("reverse", true))));
+        int[][] lengths = [[4, 9, 2], [.. Enumerable.Range(0, 300).Select(i => 1 + i % 3)], [6]];
+        var steps = lengths.Select((l, i) =>
+        {
+            var spanData = l.SelectMany((n, s) => new[] { l.Take(s).Sum(), n }).ToArray();
+            return new Step(l.Sum(), 0, (gates, Rnd.F((long)l.Sum() * 4 * hidden, 60 + i)), (spans, spanData))
+            {
+                Symbols = new Dictionary<string, long> { [Models.WellKnown.RunSymbol] = l.Length },
+            };
+        }).ToList();
+        Diff.Check("Lstm", tg.B.Build(), steps, 5e-4, 1e-4, maxTokens: 640, what: $"spans h{hidden} {string.Join('/', lengths.Select(l => l.Length))} sequences");
+    }
+
+    /// <summary>
     /// The recurrent weight forms of the Lstm lowering (#1858; the kernel reads them transposed): a constant and a computed value (transposed by
     /// a copy kernel) against the CPU, and f16 / bf16 weights (transposed on the host; f16 is read as f16) against the CPU running the same
     /// values in f32; under <see cref="MatrixPrecision.Reduced"/> f32 weights become f16 (f16 tolerance).
