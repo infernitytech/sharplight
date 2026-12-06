@@ -12,7 +12,8 @@ namespace Sharplight.Bio;
 /// </summary>
 internal sealed class BioSequenceModelClient : IBioSequenceModel
 {
-    private const string WarmUpSequence = "MKTAYIAKQR";
+    private const string ProteinWarmUp = "MKTAYIAKQR";
+    private const string NucleotideWarmUp = "ACGTTAGCCATGGACTTAGC";
 
     private readonly TaskModel _model;
     private readonly PackedBatchRunner _runner;
@@ -21,6 +22,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     private readonly string[] _vocabulary;
     private readonly int _hidden;
     private readonly int _maskId;
+    private readonly int _kmer;
     private PackedBatchRunner? _contacts;   // compiled at the first contact prediction
     private float[]? _contactWeights;
 
@@ -58,6 +60,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
 
         MaskToken = _tokenizer.TokenString(_maskId) ?? "<mask>";
         Alphabet = def.SourceMetadata.TryGetValue(CanonicalKeys.BioSequenceAlphabet, out var alphabet) && alphabet is string a ? a : "protein";
+        _kmer = def.SourceMetadata.TryGetValue(CanonicalKeys.BioSequenceKmer, out var kmer) ? Convert.ToInt32(kmer, CultureInfo.InvariantCulture) : 0;
         MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
         PredictsContacts = def.Graphs.ContainsKey(WellKnown.PredictContactsGraph);
         Metadata = new TaskClientMetadata(ModelKinds.BioSequence, def.Name, def.Architecture);
@@ -86,7 +89,8 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     /// <remarks>Predicts one short sequence: the first run of the graph happens at load.</remarks>
     public async Task PrepareAsync(CancellationToken cancellationToken = default)
     {
-        using var prediction = await PredictAsync(WarmUpSequence, cancellationToken).ConfigureAwait(false);
+        string warmUp = Alphabet == "protein" ? ProteinWarmUp : Alphabet == "rna" ? NucleotideWarmUp.Replace('T', 'U') : NucleotideWarmUp;
+        using var prediction = await PredictAsync(warmUp, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<BioSequenceEmbeddingResult> EmbedAsync(IReadOnlyList<string> sequences, BioSequenceEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
@@ -135,7 +139,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     // The tokens of a sequence with its special tokens, and the span of its residue tokens.
     private Encoded Encode(string sequence)
     {
-        var tokens = _tokenizer.Encode(sequence, addSpecial: true, parseSpecial: true);
+        var tokens = _tokenizer.Encode(Kmers(sequence), addSpecial: true, parseSpecial: true);
         if (tokens.Length > MaxSequenceLength)
         {
             throw new ArgumentException($"The sequence has {tokens.Length} tokens (special tokens included); the model accepts at most {MaxSequenceLength}.", nameof(sequence));
@@ -149,6 +153,29 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         int first = _tokenizer.AddBos ? 1 : 0;
         int count = tokens.Length - first - (_tokenizer.AddEos ? 1 : 0);
         return new Encoded(tokens, first, Math.Max(0, count));
+    }
+
+    // Models over overlapping k-mers (DNABERT) read "ACGTAC CGTACG GTACGT ...": a sequence of plain letters is written that way; text with
+    // whitespace (already k-mers, e.g. with mask tokens in place of k-mers) is tokenized as it is.
+    private string Kmers(string sequence)
+    {
+        if (_kmer <= 1 || sequence.Length < _kmer || sequence.AsSpan().ContainsAny(" \t\r\n") || sequence.Contains(MaskToken, StringComparison.Ordinal))
+        {
+            return sequence;
+        }
+
+        var text = new System.Text.StringBuilder((sequence.Length - _kmer + 1) * (_kmer + 1));
+        for (int i = 0; i + _kmer <= sequence.Length; i++)
+        {
+            if (i > 0)
+            {
+                text.Append(' ');
+            }
+
+            text.Append(sequence, i, _kmer);
+        }
+
+        return text.ToString();
     }
 
     private PooledBuffer<float> Run(IReadOnlyList<int[]> sequences) => _runner.Run([.. sequences.Select(t => new PackedSequence(t))], _model.BufferPool);
@@ -214,7 +241,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
                 LogSoftmax(rows.Span.Slice((e.First + r) * Width, v), buffer.Span.Slice(r * v, v));
             }
 
-            return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray());
+            return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray(), _kmer);
         }
         catch
         {
@@ -299,7 +326,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
             string? piece = _tokenizer.TokenString(e.Tokens[e.First + r]);
             if (piece is not { Length: 1 } || _tokenizer.IsSpecial(e.Tokens[e.First + r]))
             {
-                throw new ArgumentException($"Variant scoring needs one token per residue letter; token {r} of the sequence is '{piece}'.", "sequence");
+                throw new ArgumentException($"Variant scoring needs one token per residue letter; token {r} of the sequence is '{piece}' (models over k-mer or BPE tokens have no per-letter scores).", "sequence");
             }
 
             letters[r] = piece[0];

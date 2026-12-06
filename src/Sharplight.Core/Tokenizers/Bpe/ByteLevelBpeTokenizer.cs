@@ -29,6 +29,8 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
     private readonly Dictionary<string, int> _tokenToId;
     private readonly Dictionary<string, int>.AlternateLookup<ReadOnlySpan<char>> _tokenToIdSpan;
     private readonly byte[]?[] _tokenBytes;
+    private readonly int _unknownId = -1;   // characters without a vocabulary entry become this token (tokenizer.bpe.unknown), else are dropped
+    private readonly bool _fuseUnknown;
     private readonly int[] _initialSymbol = new int[256]; // byte -> symbol id (may be a virtual id >= VocabSize)
     private readonly MergeTable _merges;
     private readonly PreTokenizer _splitter;
@@ -90,6 +92,12 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
         AddEos = data.AddEos ?? false;
 
         _merges = BuildMerges(data.Merges ?? []);
+        if (data.BpeUnknown is "unk" or "fused_unk" && TokenizerSetup.ValidId(data.UnkId, vocab) is int unknown)
+        {
+            _unknownId = unknown;
+            _fuseUnknown = data.BpeUnknown == "fused_unk";
+        }
+
         _specials = SpecialsLongestFirst();
         _lstrip = SpecialTokens.IdSet(data.LstripIds);
         _rstrip = SpecialTokens.IdSet(data.RstripIds);
@@ -644,6 +652,11 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
                         if (bid < vocab)
                         {
                             output.Add(bid);
+                        }
+                        else if (_unknownId >= 0 && (word[pos + k] & 0xC0) != 0x80
+                            && !(_fuseUnknown && output.Count > 0 && output.AsSpan()[^1] == _unknownId))
+                        {
+                            output.Add(_unknownId);   // one unknown token per character (UTF-8 lead byte), or per run when fused
                         }
                     }
                 }

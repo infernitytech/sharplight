@@ -21,6 +21,10 @@ namespace Sharplight.Import.HuggingFace;
 /// <see cref="WellKnown.PredictContactsGraph"/>. A sequence classifier's <c>classifier.dense</c> / <c>classifier.out_proj</c> (on the
 /// <c>&lt;cls&gt;</c> row, tanh between them) become <c>classifier.pre</c> / <c>classifier.out</c>, a token classifier's <c>classifier</c>
 /// <c>token_classifier</c>; their <c>id2label</c> are the label names. ESMFold is not supported.
+/// <para>The Nucleotide Transformer v2 (InstaDeepAI's remote <c>modeling_esm.py</c>; its config carries <c>add_bias_fnn</c>) is ESM-2 with a SwiGLU
+/// MLP: <c>intermediate.dense</c> projects to twice the intermediate size, SiLU of the first half times the second half (the gate and up rows of
+/// the canonical gated MLP), without MLP biases when <c>add_bias_fnn</c> is false, and an untied <c>lm_head.decoder</c>. Its 6-mer vocabulary makes
+/// <see cref="CanonicalKeys.BioSequenceAlphabet"/> "dna" (<see cref="HfBioAlphabet"/>); protein vocabularies keep "protein".</para>
 /// </summary>
 internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
 {
@@ -115,6 +119,28 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
     /// <inheritdoc/>
     protected override float RopeBase(HfConfig c) => 10000f;   // fixed in ESM's rotary embedding
 
+    /// <summary>Whether the config is the Nucleotide Transformer v2's (remote code with a SwiGLU MLP; only its config has <c>add_bias_fnn</c>).</summary>
+    private static bool HasGluMlp(HfConfig c) => c.Get("add_bias_fnn") is not null;
+
+    /// <inheritdoc/>
+    protected override string Activation(HfConfig c) => HasGluMlp(c) ? "silu" : base.Activation(c);
+
+    /// <inheritdoc/>
+    protected override bool TryMapSpecialLayerTensor(HfConfig c, string layerPrefix, string suffix, WeightInfo w, HfWeightCollector collector)
+    {
+        if (!HasGluMlp(c) || suffix is not ("intermediate.dense.weight" or "intermediate.dense.bias"))
+        {
+            return false;
+        }
+
+        // [2·ffn, H]: SiLU of the first half times the second half.
+        int ffn = c.Int("intermediate_size");
+        string parameter = suffix[(suffix.LastIndexOf('.') + 1)..];
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, ffn), layerPrefix + "mlp.gate." + parameter));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", ffn, ffn), layerPrefix + "mlp.up." + parameter));
+        return true;
+    }
+
     private static string PositionType(HfConfig c) => c.GetString("position_embedding_type") ?? "absolute";
 
     private static bool AbsolutePositions(HfConfig c) => PositionType(c) == "absolute";
@@ -178,7 +204,16 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
     protected override void AddHyperParameters(Dictionary<string, object> md, HfConfig c)
     {
         md["decoder.attention.causal"] = false;
-        md[CanonicalKeys.BioSequenceAlphabet] = "protein";
+        if (HasGluMlp(c))
+        {
+            md["decoder.mlp.gated"] = true;
+        }
+
+        if (!HfBioAlphabet.AddNucleotide(md, c.Directory))
+        {
+            md[CanonicalKeys.BioSequenceAlphabet] = "protein";
+        }
+
         if (AbsolutePositions(c))
         {
             md["decoder.rope.layers"] = new int[LayerCount(c)];
