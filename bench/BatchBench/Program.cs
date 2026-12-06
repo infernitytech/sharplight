@@ -1,5 +1,5 @@
 // BatchBench <model> [--slots 64] [--ctx 512] [--depth 256] [--sizes 1,2,4,8,16,32,64] [--reps 30] [--profile B[,B...]] [--profile-mode logits|greedy|sampled]
-//            [--modes logits,download,greedy,sampled,no-logits] [--profile-top 40] [--batch 512] [--mixed D+P[x N],...] [--text] [--feedback]
+//            [--modes logits,download,greedy,sampled,no-logits] [--profile-top 40] [--batch 512] [--mixed D+P[x N][@S],...] [--prefill-elsewhere] [--text] [--feedback]
 //            [--warmup 5] [--warmup-ms 1000] [--idle-ms N] [--refill] [--dump-steps <file>] [--log] [--exact-q8 0|1] [--kv-tokens N] [--window-slots N] [--cpu-fallback]
 //            [--engine N [--gen 256] [--serial] [--engine-top-p P] [--engine-out <file>] [--engine-profile]]
 // <model> is a GGUF, a .slm package or a Hugging Face safetensors directory.
@@ -28,7 +28,9 @@
 // Per batch size it also prints the dispatch / barrier count of the step and the wall time of the first step at that size in the
 // first mode (includes recording the command buffers for the new shape) next to the warm minimum.
 // --mixed D+P,... times steps that mix D decode rows (slots 0..D-1) with prompt chunks of P rows (a fresh sequence from position 0
-// in each of the last slots, as the serving engine's chunked prefill feeds them); "D+PxN" splits P*N prompt rows over N sequences.
+// in each of the last slots, as the serving engine's chunked prefill feeds them); "D+PxN" splits P*N prompt rows over N sequences;
+// "D+P@S" / "D+PxN@S" starts the chunks at prompt position S (each step first prefills S rows of fresh prompts untimed), the later
+// chunks of a chunked prompt, whose rows attend to the S rows before them (#1762); --prefill-elsewhere prefills another slot instead.
 // --batch sets the decoder's rows per step (default 512). With --mixed, --profile takes the index of the mixed entry instead.
 // --text: real-text routing instead of random tokens. Each slot is prefilled with a tokenized prompt of random English words (the
 // vocabulary of bench/loadgen.py, the serving benchmark's prompts) and, in the greedy / sampled modes, every decode step feeds back the
@@ -306,6 +308,9 @@ Console.WriteLine($"| batch | first ms | dispatches / barriers | {string.Join(" 
 Console.WriteLine($"|---|---|---|{string.Concat(modes.Select(_ => "---|"))}");
 string? mixed = Opt("--mixed");
 int holdMs = int.Parse(Opt("--hold-ms", "0")!);
+// --prefill-elsewhere (with "@S"): the untimed S rows go into another slot and the chunk starts at position 0 (the same work before each
+// timed step without the chunk's keys: what the step pays for the prefill before it rather than for its position, #1762).
+bool prefillElsewhere = argv.Contains("--prefill-elsewhere");
 if (mixed is not null)
 {
     string mode = modes[0];
@@ -318,8 +323,9 @@ if (mixed is not null)
     foreach (string spec in mixed.Split(','))
     {
         var parts = spec.Split('+');
-        var pp = parts[1].Split('x');
-        int need = int.Parse(parts[0]) + (pp.Length > 1 ? int.Parse(pp[1]) : (int.Parse(pp[0]) > 0 ? 1 : 0));
+        var pp = parts[1].Split('@')[0].Split('x');
+        int seqs = pp.Length > 1 ? int.Parse(pp[1]) : (int.Parse(pp[0]) > 0 ? 1 : 0);
+        int need = int.Parse(parts[0]) + seqs * (prefillElsewhere && parts[1].Contains('@') ? 2 : 1);
         if (need > slots)
         {
             Console.Error.WriteLine($"--mixed {spec} needs {need} slots (decode rows + prompt sequences), --slots is {slots}");
@@ -332,9 +338,11 @@ if (mixed is not null)
     {
         var parts = spec.Split('+');
         int d = int.Parse(parts[0]);
-        var pp = parts[1].Split('x');
+        var at = parts[1].Split('@');
+        var pp = at[0].Split('x');
         int p = int.Parse(pp[0]);
         int n = pp.Length > 1 ? int.Parse(pp[1]) : (p > 0 ? 1 : 0);
+        int startAt = at.Length > 1 ? int.Parse(at[1]) : 0;
         List<SequenceInput> Inputs()
         {
             var list = Enumerable.Range(0, d).Select(s => new SequenceInput(s, new[] { rng.Next(1000, 30000) }, true)).ToList();
@@ -342,6 +350,14 @@ if (mixed is not null)
             {
                 int slot = slots - 1 - j;
                 dec.Reset(slot);
+                // "@S": the chunk continues a prompt at position S (untimed prefill of S rows first), as a serving prompt's later chunks do.
+                int prefillSlot = prefillElsewhere ? slots - 1 - n - j : slot;
+                dec.Reset(prefillSlot);
+                for (int done = 0; done < startAt; done += chunk)
+                {
+                    dec.Step([new SequenceInput(prefillSlot, Toks(Math.Min(chunk, startAt - done)), false)]);
+                }
+
                 list.Add(new SequenceInput(slot, Toks(p), true));
             }
 

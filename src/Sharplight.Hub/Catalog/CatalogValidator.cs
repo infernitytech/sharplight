@@ -25,6 +25,7 @@ public static partial class CatalogValidator
         AuxiliaryRoles.Mmproj, AuxiliaryRoles.Draft, AuxiliaryRoles.Vocoder, AuxiliaryRoles.TextEncoder, AuxiliaryRoles.SecondTextEncoder,
         AuxiliaryRoles.ThirdTextEncoder, AuxiliaryRoles.Vae, AuxiliaryRoles.Lora, AuxiliaryRoles.SecondTransformer, AuxiliaryRoles.ImageEncoder,
         AuxiliaryRoles.TinyVae, AuxiliaryRoles.ControlNet, AuxiliaryRoles.TextRecognizer, AuxiliaryRoles.Audio, AuxiliaryRoles.TextLineOrientation,
+        CatalogCompanion.TokenizerRole,
     ];
 
     /// <summary>The kind of text embedding models (not a <see cref="ModelKinds"/> value).</summary>
@@ -146,6 +147,18 @@ public static partial class CatalogValidator
             }
 
             ValidateFiles($"variant {variant.Id}", variant, Problem);
+            // Unknown feature names are no problem: a newer catalog may name features this host does not have (it shows the variant as
+            // needing a newer version). Features the variant uses must be listed, so that hosts without them do not offer it.
+            foreach (var feature in CatalogHostFeatures.UsedBy(entry, variant).Where(feature => !(variant.Requires ?? []).Contains(feature, StringComparer.Ordinal)))
+            {
+                Problem($"variant {variant.Id}: uses the host feature '{feature}' but does not list it in requires");
+            }
+
+            if (variant.Requires is { } requires && (requires.Count == 0 || requires.Count != requires.Distinct(StringComparer.Ordinal).Count() || requires.Any(string.IsNullOrWhiteSpace)))
+            {
+                Problem($"variant {variant.Id}: requires must be omitted or list distinct, non-empty feature names");
+            }
+
             if (variant.Level is { } level && (level is not (CatalogLevel.Verified or CatalogLevel.Partial) || level < entry.Level))
             {
                 Problem($"variant {variant.Id}: level {level} must be verified or partial and not above the entry's level {entry.Level}");
@@ -169,9 +182,18 @@ public static partial class CatalogValidator
 
         foreach (var companion in entry.Companions)
         {
-            foreach (var role in companion.AllRoles.Where(role => !Roles.Contains(role)))
+            // A role of a later host is no problem when every variant using the companion requires a feature this host lacks: such variants
+            // are listed as needing a newer version and never installed here, so a new role does not make this host reject the catalog.
+            bool laterHostOnly = entry.Variants.Where(variant => variant.Companions.Contains(companion.Id)).ToList() is { Count: > 0 } users
+                && users.All(variant => CatalogHostFeatures.Missing(variant.Requires).Count > 0);
+            foreach (var role in companion.AllRoles.Where(role => !Roles.Contains(role) && !laterHostOnly))
             {
                 Problem($"companion {companion.Id}: unknown role '{role}'");
+            }
+
+            if (companion.AllRoles.Contains(CatalogCompanion.TokenizerRole) && !companion.IntoVariantFolder && !companion.BesideVariantFolder)
+            {
+                Problem($"companion {companion.Id}: a {CatalogCompanion.TokenizerRole} companion is no auxiliary source; it needs intoVariantFolder or besideVariantFolder");
             }
 
             if (!entry.Variants.Any(variant => variant.Companions.Contains(companion.Id)))
@@ -242,7 +264,31 @@ public static partial class CatalogValidator
             }
         }
 
-        bool primaryKnown = set.Primary.Length == 0 || paths.Contains(set.Primary) || paths.Any(path => path.StartsWith(set.Primary + "/", StringComparison.Ordinal));
+        var joined = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var join in set.Join ?? [])
+        {
+            if (join.Into.Length == 0 || join.Into.StartsWith('/') || join.Into.Contains("..", StringComparison.Ordinal) || paths.Contains(join.Into) || !joined.Add(join.Into))
+            {
+                problem($"{what}: join target '{join.Into}' is invalid, a listed file or joined twice");
+            }
+
+            if (join.Parts.Count < 2)
+            {
+                problem($"{what}: join '{join.Into}' needs at least two parts");
+            }
+
+            foreach (var part in join.Parts.Where(part => !paths.Contains(part) || !joined.Add(part)))
+            {
+                problem($"{what}: join '{join.Into}': part '{part}' is not a listed file or is joined twice");
+            }
+        }
+
+        bool primaryKnown = set.Primary.Length == 0 || paths.Contains(set.Primary) || paths.Any(path => path.StartsWith(set.Primary + "/", StringComparison.Ordinal))
+            || (set.Join ?? []).Any(join => join.Into == set.Primary);
+        if ((set.Join ?? []).Any(join => join.Parts.Contains(set.Primary, StringComparer.Ordinal)))
+        {
+            problem($"{what}: primary '{set.Primary}' is a part that is joined (name the join target)");
+        }
         if (!primaryKnown)
         {
             problem($"{what}: primary '{set.Primary}' is neither a listed file nor a directory of one");

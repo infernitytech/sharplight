@@ -701,6 +701,18 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8Codes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_CODES");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_B_L1=0</c>: <c>conv_int8.cu</c> copies the weights through L2 only (<c>cp.async.cg</c>) instead of through L1
+    /// too (<c>CI8_B_CA</c>, #1790).
+    /// </summary>
+    public static bool ConvInt8WeightsL1 { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_B_L1");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_WIDE_MIN=steps</c>: the fewest 64-value K steps for which <c>conv_int8.cu</c> takes 128-value steps (#1724,
+    /// #1790).
+    /// </summary>
+    public static int? ConvInt8WideMinSteps { get; } = ReadInt("SHARPLIGHT_CONV_INT8_WIDE_MIN");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0</c>: a product whose columns are sliced into the members of a QDQ encoder's merged q / k / v
     /// projection stores its own group's output, and each member's group (output quantize / dequantize, bias) runs as its own launch,
     /// instead of the dense int8 MMA GEMM storing every member's group output (#1710).
@@ -1527,6 +1539,18 @@ internal static class DiagnosticSwitches
     public static bool AttentionMixedSkip { get; } = IsNotZero("SHARPLIGHT_ATTN_MIXED_SKIP");
 
     /// <summary>
+    /// True (default) when the decode rows of a mixed attention step beyond the decode kernel's rows split their keys by the step's runs
+    /// (<c>DEC_MIX_PARTS</c>, #1762) instead of running one key range per row; <c>SHARPLIGHT_ATTN_MIXED_SPLIT=0</c> keeps one range (A/B runs).
+    /// </summary>
+    public static bool AttentionMixedSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_MIXED_SPLIT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_MIXED_NATIVE_SM_DIV=n</c>: the hand-written CUDA decode kernel splits the decode rows of a mixed step by the step's
+    /// runs only while runs x blocks per row stay below SMs / n (<c>DEC_MIX_ONE_RANGE_WG</c>, #1909; default 4, 0 = no limit).
+    /// </summary>
+    public static int? AttentionMixedNativeSmDivisor { get; } = ReadInt("SHARPLIGHT_ATTN_MIXED_NATIVE_SM_DIV");
+
+    /// <summary>
     /// Mean rows per run below which a multi-sequence step takes the mixed attention form (<c>SHARPLIGHT_ATTN_MIXED_RUN_ROWS=n</c>; unset:
     /// the lowering's default).
     /// </summary>
@@ -2195,8 +2219,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n</c>: the dual gate / up FP4 GEMM stores its readers' FP4 activation rows (<c>F4_QOUT</c> of
-    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (0: never; minimum 65, the 128-column tiles; #1126). Off by default since #1110:
-    /// its codes differ from <c>quantize_fp4</c>'s, so steps above and below 65 rows computed a row differently.
+    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (default 65, the 128-column tiles, also the minimum; #1126). 0: never, and the
+    /// down projection's rows are coded by plain <c>quantize_fp4</c> at every step. Off from #1110 to #1476 (its codes differed from
+    /// <c>quantize_fp4</c>'s); since #1476 every other step codes the rows as the store does (<c>Q4N_EXACT</c>), so a row computes alike at every step.
     /// </summary>
     public static long? Fp4StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
 

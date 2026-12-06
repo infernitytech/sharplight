@@ -85,6 +85,19 @@ internal sealed class DecodeAttentionPlan
             : Math.Clamp(Target(splitRows) / Math.Max(1, splitRows * Groups), 1, MaxSplitCount);
     }
 
+    /// <summary>
+    /// Key ranges per row of the decode half of a mixed step of <paramref name="rows"/> query rows in <paramref name="runs"/> runs whose
+    /// partials may fill <paramref name="parts"/> rows (split count x rows; <c>DEC_MIX_PARTS</c>, #1762): the count of a launch of
+    /// <paramref name="runs"/> rows, at most <paramref name="parts"/> / <paramref name="rows"/>, and one where that is under two or
+    /// where <paramref name="runs"/> x <see cref="Groups"/> reach <paramref name="oneRangeWorkgroups"/> (if above 0,
+    /// <c>DEC_MIX_ONE_RANGE_WG</c>, #1909); mirrors <c>decode_mix_splits</c>.
+    /// </summary>
+    public long MixedSplits(long rows, long runs, long parts, long oneRangeWorkgroups)
+    {
+        long cap = parts / Math.Max(rows, 1);
+        return cap < 2 || (oneRangeWorkgroups > 0 && runs * Groups >= oneRangeWorkgroups) ? 1 : Math.Min(MaxSplits(runs), cap);
+    }
+
     /// <summary>Workgroups the split count of a launch of <paramref name="splitRows"/> rows aims for; mirrors <c>decode_target_wg</c>.</summary>
     private long Target(long splitRows)
         => WaveWorkgroups > 0 && (WaveAtEveryRow || splitRows * Groups <= WaveWorkgroups) ? WaveWorkgroups : TargetWorkgroups;

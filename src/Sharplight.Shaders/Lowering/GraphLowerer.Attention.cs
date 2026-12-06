@@ -356,8 +356,15 @@ internal sealed partial class GraphLowerer
         }
 
         // Steps of many sequences beyond the decode kernel's rows that are not long runs only (decode rows next to prompt
-        // chunks): split-K decoding for the short runs, then flash attention for the long ones.
-        var mixed = flash && slices == 1 && decode is not null ? MixedAttention(plan, decode) : null;
+        // chunks): split-K decoding for the short runs, then flash attention for the long ones. Their decode rows' partials (#1762) go into
+        // the scratch too (from its start: the combine merges them before the flash launch).
+        long mixedParts = flash && slices == 1 && decode is not null ? MixedSplitParts(plan, decode, maxRows) : 0;
+        if (mixedParts > 0)
+        {
+            part = AttentionScratch(Math.Max(ReferenceEquals(part, o) ? 0 : part.Shape[0] * 4, mixedParts * plan.HQ * (plan.DV + 4) * 4));
+        }
+
+        var mixed = flash && slices == 1 && decode is not null ? MixedAttention(plan, decode, mixedParts) : null;
         // The mixed form's flash half is fm where the hand-written kernel doesn't serve the plan (see MixedAttention); it reads the f16 copy too.
         var fmMixedWhen = mixed is not null && !NativeFlashAttention(plan) ? mixed.Value.Decode.When : null;
 
@@ -392,7 +399,11 @@ internal sealed partial class GraphLowerer
 
         if (mixed is not null)
         {
-            EmitAttentionLaunch(plan, [mixed.Value.Decode], part, 0, true);
+            EmitAttentionLaunch(plan, [mixed.Value.Decode], part, 0, true, runCount: mixed.Value.Combine is null ? null : plan.Runs);
+            if (mixed.Value.Combine is { } mixedCombine)
+            {
+                EmitMixedDecodeCombine(plan, part, mixedCombine);
+            }
         }
 
         var scalarKernel = Lib("attention.slang", "main", plan.Macros);
@@ -2402,7 +2413,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void EmitAttentionLaunch(AttentionPlan plan, List<KernelVariant> variants, TensorRef part, long firstRow, bool split, TensorRef? arrivals = null,
         TensorRef? lookahead = null, bool readsPart = false, AttentionFp4Store? fp4 = null, TensorRef? splitRows = null, float? codeScale = null,
-        (TensorRef Half, TensorRef Flags)? halfOut = null, (TensorRef Gate, TensorRef Written)? gate = null)
+        (TensorRef Half, TensorRef Flags)? halfOut = null, (TensorRef Gate, TensorRef Written)? gate = null, TensorRef? runCount = null)
     {
         var o = plan.Output;
         var sinks = plan.Sinks;
@@ -2426,7 +2437,8 @@ internal sealed partial class GraphLowerer
              Pointer(arrivals ?? o), .. fp4 is null ? [] : (KernelArg[])[Pointer(fp4.Scales)], .. splitRows is null ? [] : (KernelArg[])[Pointer(splitRows)],
              .. halfOut is { } hp ? (KernelArg[])[Pointer(hp.Half), Pointer(hp.Flags)] : [],
              .. gate is { } gp ? (KernelArg[])[Pointer(gp.Gate)] : [],
-             .. codeScale is { } scale ? (KernelArg[])[new FloatArg(scale)] : []],
+             .. codeScale is { } scale ? (KernelArg[])[new FloatArg(scale)] : [],
+             .. runCount is null ? [] : (KernelArg[])[TokenArg(runCount)]],
             [plan.Q, plan.K, plan.V, .. gate is { } gr ? (TensorRef[])[gr.Gate] : [], .. readsPart ? (TensorRef[])[part] : [], .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
             arrivals is null ? outputs : [.. outputs, arrivals]);
     }
@@ -2492,9 +2504,10 @@ internal sealed partial class GraphLowerer
     /// when a step has more than one run and fewer than <see cref="MixedMaxMeanRunRows"/> rows per run on average: decode rows next
     /// to prompt chunks. A step whose runs are all short or all long just skips the other kernel's
     /// workgroups. Beyond <see cref="DecodeAttentionPlan.MaxRows"/> rows the decode kernel runs one key range per row
-    /// (<c>DEC_SPLIT_ROWS</c>) and writes its output directly, so no combine is needed.
+    /// (<c>DEC_SPLIT_ROWS</c>) and writes its output directly, so no combine is needed, unless <paramref name="mixedParts"/> (see
+    /// <see cref="MixedSplitParts"/>) splits the decode rows' keys by the step's runs: then <c>Combine</c> merges their partials.
     /// </summary>
-    private (KernelVariant Decode, KernelVariant Flash)? MixedAttention(AttentionPlan plan, DecodeAttentionPlan decode)
+    private (KernelVariant Decode, KernelVariant Flash, KernelVariant? Combine)? MixedAttention(AttentionPlan plan, DecodeAttentionPlan decode, long mixedParts)
     {
         var q = plan.Q;
         var runs = plan.Runs;
@@ -2513,6 +2526,18 @@ internal sealed partial class GraphLowerer
         if (!decode.PerRun)
         {
             decodeMacros["DEC_SPLIT_ROWS"] = decode.MaxRows.ToString(CultureInfo.InvariantCulture);
+        }
+
+        bool runSplit = !decode.PerRun && mixedParts > 0;
+        long mixOneRange = 0;
+        if (runSplit)
+        {
+            decodeMacros["DEC_MIX_PARTS"] = mixedParts.ToString(CultureInfo.InvariantCulture);
+            mixOneRange = decode.Kernel == "decode" && NativeDecodeAttention(plan, decode) ? NativeMixedSplitWorkgroups() : 0;
+            if (mixOneRange > 0)
+            {
+                decodeMacros["DEC_MIX_ONE_RANGE_WG"] = mixOneRange.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         var flashMacros = new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture) };
@@ -2552,18 +2577,23 @@ internal sealed partial class GraphLowerer
 
         // Batch-invariant steps without short runs (prompt chunks only) leave the decode kernel no rows: no blocks.
         var decodeVariant = new KernelVariant(when, decodeKernel, b => decode.PerRun && b[WellKnown.ShortRunsStepSymbol] == 0 ? new Grid(0, 0, 0)
-            : new Grid((uint)decode.Groups, (uint)Rows(b, q), decode.PerRun ? (uint)decode.MaxSplits(Rows(b, q)) : 1));
+            : new Grid((uint)decode.Groups, (uint)Rows(b, q), decode.PerRun ? (uint)decode.MaxSplits(Rows(b, q))
+                : runSplit ? (uint)decode.MixedSplits(Rows(b, q), Rows(b, runs), mixedParts, mixOneRange) : 1));
+        KernelVariant? combine = runSplit
+            ? new KernelVariant(b => when(b) && decode.MixedSplits(Rows(b, q), Rows(b, runs), mixedParts, mixOneRange) > 1, Lib("attention.slang", "decode_combine", decodeMacros),
+                b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))
+            : null;
         if (NativeFlashAttention(plan))
         {
             // The kernel of the flash variant (see LowerAttention), so a prompt's rows sum alike in mixed and prompt-only steps.
-            return (decodeVariant, SkipWithoutLongRuns(NativeFlashVariant(plan, when, MixedFlashMinRunRows, DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null), q, runs));
+            return (decodeVariant, SkipWithoutLongRuns(NativeFlashVariant(plan, when, MixedFlashMinRunRows, DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null), q, runs), combine);
         }
 
         if (Frag8Flash(plan))
         {
             // The kernel of the flash variant, as above.
             var mix = new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = flashMacros["MIX_RUN"] };
-            return (decodeVariant, SkipWithoutLongRuns(Frag8FlashVariant(plan, when, mix), q, runs));
+            return (decodeVariant, SkipWithoutLongRuns(Frag8FlashVariant(plan, when, mix), q, runs), combine);
         }
 
         if (causal && WorkgroupMatrixFlash(plan))
@@ -2571,13 +2601,73 @@ internal sealed partial class GraphLowerer
             // The kernel of the flash variant, as above.
             var (cm2, rows) = WorkgroupMatrixFlashMacros(new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = flashMacros["MIX_RUN"] });
             return (decodeVariant, SkipWithoutLongRuns(
-                new KernelVariant(when, Lib("attention.slang", "fc2", cm2), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), (uint)Rows(b, runs))), q, runs));
+                new KernelVariant(when, Lib("attention.slang", "fc2", cm2), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), (uint)Rows(b, runs))), q, runs), combine);
         }
 
         return (decodeVariant, SkipWithoutLongRuns(
             new KernelVariant(when, Lib("attention.slang", causal ? "fe" : "fa", flashMacros),
                 b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), causal ? FeBlockRows(plan) : 32), (uint)(Rows(b, runs) * keyRanges))),
-            q, runs));
+            q, runs), combine);
+    }
+
+    /// <summary>
+    /// Scratch budget of the decode rows' split partials in mixed steps (<see cref="MixedSplitParts"/>, #1762): 16 MiB, ~670 partial rows of
+    /// Qwen3.8-27B (24 heads x 256 values), so steps of up to ~330 rows still split their decode rows' keys in two.
+    /// </summary>
+    private const long MixedSplitScratchBytes = 16L << 20;
+
+    /// <summary>
+    /// Blocks per key range (the step's runs x blocks per row) from which the hand-written CUDA decode kernel keeps one key range per decode
+    /// row in a mixed step (<c>DEC_MIX_ONE_RANGE_WG</c>, #1909): the SMs / <see cref="NativeMixedSplitSmDivisor"/>, or 0 for no limit (unknown
+    /// SM count, <c>SHARPLIGHT_ATTN_MIXED_NATIVE_SM_DIV=0</c>).
+    /// </summary>
+    private long NativeMixedSplitWorkgroups()
+    {
+        long divisor = DiagnosticSwitches.AttentionMixedNativeSmDivisor ?? NativeMixedSplitSmDivisor;
+        return divisor > 0 && _opt.ComputeUnits > 0 ? Math.Max(1, _opt.ComputeUnits / divisor) : 0;
+    }
+
+    /// <summary>
+    /// Share of the SMs (1 / n) below which the decode rows of a mixed step on the hand-written CUDA decode kernel split their keys by the
+    /// step's runs (<see cref="NativeMixedSplitWorkgroups"/>). That kernel reads the cache near the device's bandwidth from few blocks
+    /// already, so the split's combine launch (2.5-3.6 µs per layer) pays only where one range per row leaves most SMs idle. RTX 4090
+    /// (128 SMs), BatchBench depth 1,000, GPU ms per step one range → split (docs/benchmarks/1909.md): Qwen2.5-7B (4 blocks per row) 4 + 80
+    /// rows (20 blocks) 12.31 → 12.07, at depth 4,000 13.93 → 12.81, 8 + 80 (36 blocks) 12.36 → 12.41, 16 + 80 12.90 → 13.00;
+    /// Qwen3.8-27B 4 + 80 47.20 → 47.11; Qwen3-8B / Llama-3.1-8B / Llama-3.2-1B (8 blocks per row) 4 + 80 and 8 + 80 (40 / 72 blocks)
+    /// 0.03-0.17 ms slower, Qwen3-0.6B (16 blocks per row) 16 + 80 0.15 ms slower.
+    /// </summary>
+    private const long NativeMixedSplitSmDivisor = 4;
+
+    /// <summary>
+    /// Partial rows (split count x step rows) the decode half of a mixed step may fill when it splits its rows' keys by the step's runs
+    /// (<c>DEC_MIX_PARTS</c>, #1762; the hand-written CUDA decode kernel too since #1909), or 0 where it keeps one key range per row:
+    /// batch-invariant plans (their own split rule), plans without runs or key splits, <c>SHARPLIGHT_ATTN_MIXED_SPLIT=0</c>. Without it a
+    /// step of 16 decode rows and an 80-row prompt chunk ran the decode rows' ~1,000 keys in one workgroup per row and KV head: Qwen3.8-27B
+    /// on the RTX PRO 6000 (188 SMs), fa_mqa 106 µs per layer against 34 µs in the decode-only step.
+    /// </summary>
+    private long MixedSplitParts(AttentionPlan plan, DecodeAttentionPlan decode, long maxRows)
+    {
+        if (decode.PerRun || plan.Runs is null || !DiagnosticSwitches.AttentionMixed || !DiagnosticSwitches.AttentionMixedSplit || decode.MaxSplitCount < 2
+            || decode.SingleRange || maxRows <= decode.MaxRows)
+        {
+            return 0;
+        }
+
+        long parts = Math.Min(maxRows * decode.MaxSplitCount, MixedSplitScratchBytes / (plan.HQ * (plan.DV + 4) * 4));
+        return parts >= 2 * (decode.MaxRows + 1) ? parts : 0;
+    }
+
+    /// <summary>Merges the partials of the decode rows of a mixed step that split their keys by the step's runs (<see cref="MixedSplitParts"/>).</summary>
+    private void EmitMixedDecodeCombine(AttentionPlan plan, TensorRef part, KernelVariant combine)
+    {
+        var q = plan.Q;
+        var o = plan.Output;
+        var sinks = plan.Sinks;
+        var seq = plan.Seq;
+        var rowRuns = plan.Macros.ContainsKey("ROW_WINDOW") ? plan.Runs : null;   // decode_combine reads the runs table only for per-row windows
+        Emit($"attention {plan.Node.Output.Name} combine", [plan.Node], [combine],
+            [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), TokenArg(q), TokenArg(plan.Runs!)],
+            [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o]);
     }
 
     /// <summary>

@@ -384,6 +384,9 @@ public sealed class Fp4GemmTests
     /// from it (<c>Q4N_BF16</c>). Steps of 1, 9, 64, 300 and 2,100 rows over the same leading rows: every row comes out bit for bit alike
     /// in each step (batch invariance), as close to the oracle as the Strict run's f32 rows (some percent, relative L2, from the FP4
     /// activations), and different from it (the bf16 rounding moves some codes; equal outputs would mean the f32 path ran).
+    /// Since #1476 the dual GEMM's FP4 row store (<c>F4_QOUT</c>, on from 65 rows, with <c>quantize_fp4</c>'s <c>Q4N_EXACT</c> coding at the
+    /// other steps) takes precedence: by default Reduced and Strict both run it and must agree bit for bit (still batch-invariant and as
+    /// close to the oracle); the bf16 form runs with <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>.
     /// </summary>
     [Theory]
     [InlineData("nvfp4_gs")]
@@ -392,8 +395,10 @@ public sealed class Fp4GemmTests
     {
         Gpu.RequireCuda();
         Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "The device has no block-scaled FP4 matrices.");
-        Assert.SkipWhen(FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null || FeatureToggles.Read("SHARPLIGHT_FP4_QSTORE_MIN_ROWS") is not null,
+        string? store = FeatureToggles.Read("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
+        Assert.SkipWhen(FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null || store is not null and not "0" and not "65",
             "SHARPLIGHT_FP4_DUAL_BF16 / SHARPLIGHT_FP4_QSTORE_MIN_ROWS set");
+        bool bf16Form = store == "0";
         const int K = 1024;
         const int N = 768;
         const int T = 2100;
@@ -432,7 +437,14 @@ public sealed class Fp4GemmTests
         double fromBf16 = Relative(reduced[^1]), fromF32 = Relative(strict[^1]);
         int differing = Enumerable.Range(0, T * K).Count(i => reduced[^1][i] != strict[^1][i]);
         Assert.True(fromBf16 < fromF32 * 1.05 + 1e-3, $"{fmt}: bf16 down input {fromBf16:E3} vs f32 {fromF32:E3} (relative L2 from the oracle)");
-        Assert.True(differing > 0, $"{fmt}: Reduced and Strict give the same outputs (the bf16 store did not run)");
+        if (bf16Form)
+        {
+            Assert.True(differing > 0, $"{fmt}: Reduced and Strict give the same outputs (the bf16 store did not run)");
+        }
+        else
+        {
+            Assert.True(differing == 0, $"{fmt}: Reduced and Strict differ in {differing} outputs (the FP4 row store should run under both)");
+        }
     }
 
     /// <summary>

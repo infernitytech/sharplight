@@ -32,6 +32,13 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const int ConvInt8StepK = 64;
 
+    /// <summary>
+    /// The fewest 64-value K steps for which <c>conv_int8.cu</c> takes 128-value steps (<see cref="ChooseConvInt8"/>, #1790): with fewer
+    /// (ResNet's 7x7 stem: 4, its 1x1 s2 shortcuts: 1-4) the 128-value tiles' shared memory (83 KB) allows one block per SM instead of two,
+    /// which costs more than the barriers saved (RTX 4090, ResNet-18 QDQ stem at batch 32 85 → 77 µs with the weights through L1).
+    /// </summary>
+    private const int ConvInt8WideMinSteps = 8;
+
     /// <summary>Shared memory of <c>conv_int8.cu</c>'s largest tiles with 64-value K steps (<see cref="ConvInt8Config.SharedBytes"/>: 192 rows).</summary>
     private const int ConvInt8SharedBytes = ConvInt8Config.Stages * (128 + 64) * (ConvInt8StepK + 16);
 
@@ -275,14 +282,14 @@ internal sealed partial class GraphLowerer
     private ConvInt8Config ChooseConvInt8(long pixels, long o, long steps)
     {
         var cfg = ChooseConvInt8Tiles(pixels, o, steps);
-        if (!_compiler.CompilesCuda(_opt.Target) || steps % 2 != 0)
+        if (!_compiler.CompilesCuda(_opt.Target) || steps % 2 != 0 || steps < (DiagnosticSwitches.ConvInt8WideMinSteps ?? ConvInt8WideMinSteps))
         {
             return cfg;
         }
 
         // conv_int8.cu takes 128 values per K step where KP is a multiple of 128 (#1724, RTX 4090, ResNet-18 QDQ in the harness: half the
         // barriers and waits per value; 3x3 128→128 at batch 8 10.3 → 8.6 µs, 256→256 12.2 → 9.3, 512→512 split in two 13.5 → 11.3). The
-        // split keeps its number of ways.
+        // split keeps its number of ways. Not for short reductions (ConvInt8WideMinSteps, #1790).
         long wide = steps / 2;
         long perSplit = (wide + cfg.Split - 1) / cfg.Split;
         var deep = new ConvInt8Config(cfg.WarpsM, cfg.WarpsN, (int)((wide + perSplit - 1) / perSplit), (int)perSplit, 2 * ConvInt8StepK);
@@ -541,6 +548,11 @@ internal sealed partial class GraphLowerer
             {
                 macros["CI8_BK"] = cfg.StepK.ToString(CultureInfo.InvariantCulture);
                 macros["CI8_STAGES"] = ConvInt8Config.Stages.ToString(CultureInfo.InvariantCulture);
+                if (DiagnosticSwitches.ConvInt8WeightsL1)
+                {
+                    macros["CI8_B_CA"] = "1";
+                }
+
                 kernel = _compiler.CompileCuda("conv_int8.cu", prefix, "conv_int8", cfg.Threads, cfg.SharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             }
             else

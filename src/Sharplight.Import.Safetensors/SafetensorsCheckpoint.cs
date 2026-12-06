@@ -7,7 +7,7 @@ namespace Sharplight.Import.Safetensors;
 /// <summary>
 /// All shards of a safetensors checkpoint. Shards are discovered via <c>model.safetensors.index.json</c>
 /// (<c>weight_map</c>) or, without an index, as all <c>*.safetensors</c> files in the directory except the heads that decision models keep
-/// beside the checkpoint (<c>joint_head.safetensors</c>, <c>decision_head.safetensors</c>) and weight variants beside <c>model.safetensors</c>
+/// beside the checkpoint (<c>joint_head.safetensors</c>, <c>decision_head.safetensors</c>), LeRobot's processor state (<c>policy_*processor*.safetensors</c>) and weight variants beside <c>model.safetensors</c>
 /// (<c>model.fp32.safetensors</c>, ...).
 /// </summary>
 internal sealed class SafetensorsCheckpoint : IDisposable
@@ -23,6 +23,14 @@ internal sealed class SafetensorsCheckpoint : IDisposable
 
     private SafetensorsCheckpoint()
     {
+    }
+
+    // The decision heads, and the state of LeRobot's processor pipelines (policy_preprocessor_step_5_normalizer_processor.safetensors: dataset
+    // statistics), which the policy's mapping reads on its own.
+    private static bool IsSideFile(string path)
+    {
+        string name = Path.GetFileName(path);
+        return s_sideFiles.Contains(name) || (name.StartsWith("policy_", StringComparison.Ordinal) && name.Contains("processor", StringComparison.Ordinal));
     }
 
     /// <summary>Opens every shard of the checkpoint in <paramref name="directory"/>.</summary>
@@ -140,19 +148,22 @@ internal sealed class SafetensorsCheckpoint : IDisposable
     }
 
     /// <summary>
-    /// Adds the tensors of a safetensors file kept beside the shards (KRAFTON's auxiliary MTP block in <c>mtp/model.safetensors</c>).
+    /// Adds the tensors of a checkpoint file kept beside the shards (KRAFTON's auxiliary MTP block in <c>mtp/model.safetensors</c>; OpenVLA-OFT's
+    /// action head in <c>action_head--150000_checkpoint.pt</c>, a PyTorch file), their names prefixed with <paramref name="prefix"/>.
     /// </summary>
     /// <exception cref="InvalidDataException">A tensor name is already in the checkpoint.</exception>
-    /// <param name="path">The file.</param>
-    public void AddSideFile(string path)
+    /// <param name="path">The file (<c>*.safetensors</c>, else a PyTorch checkpoint).</param>
+    /// <param name="prefix">Put in front of the file's tensor names.</param>
+    /// <param name="torch">Unpickler settings for a PyTorch file, or <see langword="null"/> for the defaults.</param>
+    public void AddSideFile(string path, string prefix = "", TorchCheckpointOptions? torch = null)
     {
-        var file = SafetensorsFile.Open(path);
+        var file = SafetensorsFile.OpenAny(path, torch);
         _files.Add(file);
         foreach (var (name, tensor) in file.Tensors)
         {
-            if (!_tensors.TryAdd(name, tensor))
+            if (!_tensors.TryAdd(prefix + name, tensor))
             {
-                throw new InvalidDataException($"Tensor '{name}' of {path} is already in the checkpoint ({_tensors[name].File.Path}).");
+                throw new InvalidDataException($"Tensor '{prefix}{name}' of {path} is already in the checkpoint ({_tensors[prefix + name].File.Path}).");
             }
         }
     }
@@ -161,7 +172,7 @@ internal sealed class SafetensorsCheckpoint : IDisposable
     public static bool HasWeights(string dir) => HasSafetensors(dir) || TorchShards(dir).Any();
 
     private static bool HasSafetensors(string dir) =>
-        Directory.EnumerateFiles(dir, "*.safetensors").Any(p => !s_sideFiles.Contains(Path.GetFileName(p)));
+        Directory.EnumerateFiles(dir, "*.safetensors").Any(p => !IsSideFile(p));
 
     // PyTorch checkpoints are read only when the directory has no safetensors, as transformers prefers safetensors.
     private static IEnumerable<string> TorchShards(string dir)
@@ -199,7 +210,7 @@ internal sealed class SafetensorsCheckpoint : IDisposable
             return TorchShards(dir);
         }
 
-        var all = Directory.EnumerateFiles(dir, "*.safetensors").Where(p => !s_sideFiles.Contains(Path.GetFileName(p)))
+        var all = Directory.EnumerateFiles(dir, "*.safetensors").Where(p => !IsSideFile(p))
             .OrderBy(p => p, StringComparer.Ordinal).ToList();
         // Mistral repositories ship the checkpoint twice: in transformers' names and as consolidated*.safetensors in Mistral's native names (with
         // their own index, which sorts first); the transformers form is the checkpoint here.

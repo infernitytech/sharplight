@@ -27,9 +27,25 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
     public const string ArchitectureId = "openvla";
 
     // OpenVLA's prompt (README, prismatic's PurePromptBuilder for the "pure" Llama-2 backbone) and the empty "▁" token (Llama id 29871) that
-    // predict_action appends after "Out:" because training prompts had it.
+    // predict_action appends after "Out:" (openvla-v01: "ASSISTANT:") because training prompts had it.
     private const string PromptTemplate = "In: What action should the robot take to {instruction}?\nOut:";
+
+    // openvla-v01's prompt for its Vicuna v1.5 backbone (README; prismatic's VicunaV15ChatPromptBuilder with the system prompt).
+    private const string VicunaPromptTemplate = "A chat between a curious user and an artificial intelligence assistant. The assistant gives helpful, detailed, and "
+        + "polite answers to the user's questions. USER: What action should the robot take to {instruction}? ASSISTANT:";
     private const int PromptSuffixToken = 29871;
+
+    // openvla-oft keeps the action head and the proprio projector beside the checkpoint (DDP state dicts, "module." names); their tensors reach
+    // MapWeights under this prefix.
+    private const string SidePrefix = "oft.";
+
+    // openvla-oft's prompt markers: the placeholders end with the stop token '</s>', the start token '<s>' leads the sequence.
+    private const int StartToken = 1;
+    private const int StopToken = 2;
+
+    // The center crop openvla-oft's evaluations apply to every camera image (center_crop=True: the policies were trained with random-crop
+    // augmentation): 90 % of the area.
+    private const float OftCropScale = 0.9f;
 
     private readonly DecoderHfMapping _text = new();
 
@@ -53,9 +69,14 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
     public IEnumerable<string> Validate(HfConfig config)
     {
         var root = config.Root;
-        if (root.StringOrNull("image_resize_strategy") is { } resize && resize != "resize-naive")
+        if (root.StringOrNull("image_resize_strategy") is { } resize && resize is not ("resize-naive" or "letterbox"))
         {
-            yield return $"openvla: image_resize_strategy '{resize}' is not supported (resize-naive).";
+            yield return $"openvla: image_resize_strategy '{resize}' is not supported (resize-naive, letterbox).";
+        }
+
+        if (root.StringOrNull("llm_backbone_id") is { } backbone && Template(backbone) is null)
+        {
+            yield return $"openvla: language model backbone '{backbone}' has no known prompt (llama2-*-pure, vicuna-v15-*).";
         }
 
         if (root.StringOrNull("arch_specifier") is { } arch && !arch.EndsWith("gelu-mlp", StringComparison.Ordinal))
@@ -75,6 +96,34 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
                 yield return $"openvla: vision backbone '{id}' is not supported ({string.Join(", ", s_vits.Keys)}).";
             }
         }
+
+        if (Directory.Exists(config.Directory))
+        {
+            if (LatestCheckpoint(config.Directory, "noisy_action_projector") is not null)
+            {
+                yield return "openvla-oft: the diffusion action head (noisy_action_projector) is not supported (L1 regression).";
+            }
+
+            if (LatestCheckpoint(config.Directory, "vision_backbone") is not null)
+            {
+                yield return "openvla-oft: FiLM (a fine-tuned vision_backbone checkpoint) is not supported.";
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<(string Path, string Prefix)> SideCheckpoints(HfConfig config, string directory)
+    {
+        var files = new List<(string Path, string Prefix)>();
+        foreach (string part in new[] { "action_head", "proprio_projector" })
+        {
+            if (LatestCheckpoint(directory, part) is { } path)
+            {
+                files.Add((path, $"{SidePrefix}{part}."));
+            }
+        }
+
+        return files;
     }
 
     /// <inheritdoc/>
@@ -104,9 +153,33 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
         int vocab = text.Int("vocab_size") - (root.IntOrNull("pad_to_multiple_of") ?? 0);
         md[a + "action.bins"] = root.Int("n_action_bins", 256);
         md[a + "action.vocab_size"] = vocab;
-        md[a + "action.statistics"] = ActionStatistics(root).ToJsonString();
-        md[a + "prompt.template"] = PromptTemplate;
+        md[a + "prompt.template"] = Template(root.StringOrNull("llm_backbone_id") ?? "llama2-7b-pure") ?? PromptTemplate;
+        if (root.StringOrNull("image_resize_strategy") == "letterbox")
+        {
+            // PrismaticImageProcessor pads to a square before it resizes, with tvf_letterbox_fill (int(mean · 255) of the last tower's mean).
+            md[a + "image.letterbox_fill"] = new JsonArray([.. LetterboxFill(config.Directory, processors[^1]).Select(v => (JsonNode)v)]).ToJsonString();
+        }
+
         md[a + "prompt.suffix_token"] = PromptSuffixToken;
+        if (IsParallel(config.Directory))
+        {
+            // openvla-oft: the dataset statistics of the fine-tuning data (dataset_statistics.json, which openvla-oft loads over config.json's
+            // norm_stats) and the robot platform's constants (prismatic/vla/constants.py).
+            var statistics = DatasetStatistics(config.Directory, root);
+            var platform = OftPlatform.Of(statistics.Select(d => d.Key));
+            md[a + "action.head"] = "l1_regression";
+            md[a + "action.horizon"] = platform.Horizon;
+            md[a + "images"] = platform.Images;
+            md[a + "image.crop_scale"] = OftCropScale;
+            md[a + "prompt.start_token"] = StartToken;
+            md[a + "prompt.stop_token"] = StopToken;
+            md[a + "action.statistics"] = ActionStatistics(statistics, platform.Bounds, proprio: true).ToJsonString();
+        }
+        else
+        {
+            md[a + "action.statistics"] = ActionStatistics(NormStats(root), bounds: false, proprio: false).ToJsonString();
+        }
+
         md["decoder.embedding_input"] = true;
         return md;
     }
@@ -134,11 +207,25 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
 
         var textTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        bool parallel = IsParallel(config.Directory);
         foreach (var (name, tensor) in tensors)
         {
             if (name.StartsWith("language_model.", StringComparison.Ordinal))
             {
-                textTensors[name["language_model.".Length..]] = tensor;
+                // OpenVLA-OFT reads the last hidden states, never the logits.
+                if (!(parallel && name == "language_model.lm_head.weight"))
+                {
+                    textTensors[name["language_model.".Length..]] = tensor;
+                }
+
+                continue;
+            }
+
+            if (name.StartsWith(SidePrefix, StringComparison.Ordinal))
+            {
+                var info = tensor.ToWeightInfo();
+                string canonical = OftWeightName(name[SidePrefix.Length..]);
+                weights[canonical] = WeightTransforms.Plain(info, canonical);
                 continue;
             }
 
@@ -278,6 +365,25 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
         });
     }
 
+    // preprocessor_config.json's tvf_letterbox_fill, else int(mean · 255) of the tower's mean as PrismaticImageProcessor computes it.
+    private static int[] LetterboxFill(string directory, ImageProcessorConfig last)
+    {
+        string path = Path.Combine(directory, "preprocessor_config.json");
+        if (File.Exists(path) && JsonValues.ReadFile(path) is { ValueKind: JsonValueKind.Object } root
+            && root.TryGetProperty("tvf_letterbox_fill", out var fill) && fill.ValueKind == JsonValueKind.Array && fill.GetArrayLength() == 3)
+        {
+            return [.. fill.EnumerateArray().Select(v => v.GetInt32())];
+        }
+
+        return last.Mean.Count == 3 ? [.. last.Mean.Select(m => (int)(m * 255))] : [127, 127, 127];
+    }
+
+    // The prompt template of a Prismatic language-model backbone id, or null.
+    private static string? Template(string backbone)
+        => backbone.EndsWith("-pure", StringComparison.Ordinal) ? PromptTemplate
+            : backbone.StartsWith("vicuna-v15", StringComparison.Ordinal) ? VicunaPromptTemplate
+            : null;
+
     // transformers' LlamaConfig defaults under the checkpoint's text_config (the remote code's PrismaticConfig builds its text config that way).
     private static HfConfig TextConfig(HfConfig config)
     {
@@ -385,40 +491,113 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
         return result;
     }
 
-    // norm_stats → {dataset: {low: q01, high: q99, mask}} for the actions (the proprio statistics are not used by OpenVLA).
-    private static JsonObject ActionStatistics(JsonElement root)
+    // config.json's norm_stats (the datasets of the pre-training mix), by dataset.
+    private static List<KeyValuePair<string, JsonElement>> NormStats(JsonElement root)
+        => root.TryGetProperty("norm_stats", out var stats) && stats.ValueKind == JsonValueKind.Object
+            ? [.. stats.EnumerateObject().Select(p => new KeyValuePair<string, JsonElement>(p.Name, p.Value.Clone()))]
+            : [];
+
+    // dataset_statistics.json beside an openvla-oft checkpoint (the fine-tuning datasets), else config.json's norm_stats.
+    private static List<KeyValuePair<string, JsonElement>> DatasetStatistics(string directory, JsonElement root)
     {
-        var result = new JsonObject();
-        if (!root.TryGetProperty("norm_stats", out var stats) || stats.ValueKind != JsonValueKind.Object)
+        string path = Path.Combine(directory, "dataset_statistics.json");
+        if (!File.Exists(path))
         {
-            return result;
+            return NormStats(root);
         }
 
-        foreach (var dataset in stats.EnumerateObject())
+        var stats = JsonValues.ReadFile(path);
+        return stats.ValueKind == JsonValueKind.Object ? [.. stats.EnumerateObject().Select(p => new KeyValuePair<string, JsonElement>(p.Name, p.Value.Clone()))] : [];
+    }
+
+    // Statistics → {dataset: {low, high, mask[, proprio: {low, high, mask}]}}: q01 / q99 (bounds: min / max) of the actions and, for openvla-oft, of the
+    // robot state.
+    private static JsonObject ActionStatistics(IEnumerable<KeyValuePair<string, JsonElement>> datasets, bool bounds, bool proprio)
+    {
+        var result = new JsonObject();
+        foreach (var (name, dataset) in datasets)
         {
-            if (!dataset.Value.TryGetProperty("action", out var action))
+            if (!dataset.TryGetProperty("action", out var action) || Range(action, bounds) is not { } range)
             {
                 continue;
             }
 
-            // float64 as in the JSON: the reference un-normalizes in numpy float64.
-            double[] low = [.. action.ArrayOrEmpty("q01").Select(v => v.GetDouble())];
-            double[] high = [.. action.ArrayOrEmpty("q99").Select(v => v.GetDouble())];
-            if (low.Length == 0 || high.Length != low.Length)
+            if (proprio && dataset.TryGetProperty("proprio", out var state) && Range(state, bounds) is { } stateRange)
             {
-                continue;
+                range["proprio"] = stateRange;
             }
 
-            bool[] mask = action.TryGetProperty("mask", out var m) && m.ValueKind == JsonValueKind.Array ? [.. m.EnumerateArray().Select(v => v.GetBoolean())] : [.. low.Select(_ => true)];
-            result[dataset.Name] = new JsonObject
-            {
-                ["low"] = new JsonArray([.. low.Select(v => (JsonNode)v)]),
-                ["high"] = new JsonArray([.. high.Select(v => (JsonNode)v)]),
-                ["mask"] = new JsonArray([.. mask.Select(v => (JsonNode)v)]),
-            };
+            result[name] = range;
         }
 
         return result;
+    }
+
+    // {low, high, mask} of one feature's statistics; null when they are missing.
+    private static JsonObject? Range(JsonElement feature, bool bounds)
+    {
+        // float64 as in the JSON: the reference un-normalizes in numpy float64.
+        double[] low = [.. feature.ArrayOrEmpty(bounds ? "min" : "q01").Select(v => v.GetDouble())];
+        double[] high = [.. feature.ArrayOrEmpty(bounds ? "max" : "q99").Select(v => v.GetDouble())];
+        if (low.Length == 0 || high.Length != low.Length)
+        {
+            return null;
+        }
+
+        bool[] mask = feature.TryGetProperty("mask", out var m) && m.ValueKind == JsonValueKind.Array ? [.. m.EnumerateArray().Select(v => v.GetBoolean())] : [.. low.Select(_ => true)];
+        return new JsonObject
+        {
+            ["low"] = new JsonArray([.. low.Select(v => (JsonNode)v)]),
+            ["high"] = new JsonArray([.. high.Select(v => (JsonNode)v)]),
+            ["mask"] = new JsonArray([.. mask.Select(v => (JsonNode)v)]),
+        };
+    }
+
+    // An openvla-oft checkpoint: an L1-regression action head beside the shards.
+    private static bool IsParallel(string directory) => Directory.Exists(directory) && LatestCheckpoint(directory, "action_head") is not null;
+
+    // openvla-oft's "<part>--<step>_checkpoint.pt" with the highest step, or null.
+    private static string? LatestCheckpoint(string directory, string part)
+        => Directory.EnumerateFiles(directory, $"{part}--*_checkpoint.pt")
+            .Select(p => (Path: p, Step: long.TryParse(Path.GetFileName(p)[(part.Length + 2)..^"_checkpoint.pt".Length], NumberStyles.None, CultureInfo.InvariantCulture, out long step) ? step : -1))
+            .OrderByDescending(f => f.Step)
+            .Select(f => f.Path)
+            .FirstOrDefault();
+
+    // The canonical name of an openvla-oft side tensor ("action_head.module.model.fc1.weight", "proprio_projector.module.fc2.bias").
+    private static string OftWeightName(string name)
+    {
+        string[] parts = name.Split('.');
+        int at = parts[1] == "module" ? 2 : 1;
+        if (parts[0] == "proprio_projector" && parts.Length == at + 2 && parts[at] is "fc1" or "fc2")
+        {
+            return $"proprio_projector.{parts[at]}.{parts[^1]}";
+        }
+
+        if (parts[0] == "action_head" && parts.Length > at + 1 && parts[at] == "model")
+        {
+            string module = string.Join('.', parts[(at + 1)..^1]);
+            string? canonical = module switch
+            {
+                "layer_norm1" => "input_norm",
+                "fc1" => "fc1",
+                "layer_norm2" => "output_norm",
+                "fc2" => "fc2",
+                _ when parts.Length == at + 6 && parts[at + 1] == "mlp_resnet_blocks" && parts[at + 3] == "ffn" => parts[at + 4] switch
+                {
+                    "0" => $"blocks.{parts[at + 2]}.norm",
+                    "1" => $"blocks.{parts[at + 2]}.fc",
+                    _ => null,
+                },
+                _ => null,
+            };
+            if (canonical is not null)
+            {
+                return $"action_head.{canonical}.{parts[^1]}";
+            }
+        }
+
+        throw new NotSupportedException($"openvla-oft: tensor '{name}' has no canonical mapping (L1-regression action head and proprio projector only).");
     }
 
     // The tower (0: featurizer, 1: fused_featurizer) and block index of a timm block tensor.

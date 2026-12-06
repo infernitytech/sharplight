@@ -97,7 +97,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   waits), no stores; the FP4 GEMM at 2,048 rows had loads ≈ compute per stage, with only two 40 KB stages fitting in 99 KB.
 - Fused FP4 activation quantization (#1126, benchmarks §352): a row norm whose every reader is the FP4 GEMM writes the FP4 rows itself above the
   wide (1024-thread) norm steps, i.e. rows > SM count (`RowNormKernelSource.Fp4Output`, `fp4_group` in e4m3.slang: quantize_fp4's arithmetic in software; the f32 rows are
-  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM can store its down projection's FP4 rows from 65 rows (off since #1110; `F4_QOUT`, then
+  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM stores its down projection's FP4 rows from 65 rows (off #1110-#1476; `F4_QOUT`, then
   `fp4_rescale.cu`; `_fp4Copies`, `SHARPLIGHT_NORM_FP4_COPY=0` / `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`). The row maximum spans the GEMM's tiles, so
   each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
   with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
@@ -128,9 +128,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   line inside an `#if` in a kernel shared with non-FP4 GPUs would make every variant family-specific. Epilogue stores: whole groups per lane
   (quad transpose of the code pieces) instead of 2-byte pieces.
 - NVFP4 batch invariance (#1110, docs/benchmarks/1110.md): dense NVFP4 matmuls run the FP4 GEMM from one row (`NativeFp4TakesAllRows`
-  keeps them off the int8 matvec, the dual matvec and the biased single-row matvec), and the dual gate / up's `F4_QOUT` store is off by
-  default (its codes differ from `quantize_fp4`'s). Every FP4 GEMM tile, `quantize_fp4` and the norm-written FP4 rows compute a row bit for
-  bit alike, so a request's products don't depend on the batch; keep it so (`Fp4BatchInvarianceTests`, CUDA). Batch-invariance checks of a
+  keeps them off the int8 matvec, the dual matvec and the biased single-row matvec). Every FP4 GEMM tile, `quantize_fp4` and the
+  norm-written FP4 rows compute a row bit for bit alike, so a request's products don't depend on the batch; keep it so
+  (`Fp4BatchInvarianceTests`, CUDA). The dual gate / up's `F4_QOUT` store codes differently from `quantize_fp4` (exact group scales, then
+  `fp4_rescale`), so #1110 turned it off; since #1476 (docs/benchmarks/1476.md) it is on from 65 rows and every other step of such a value
+  (smaller steps, readers needing the f32 rows) runs `quantize_fp4`'s `Q4N_EXACT` form, the store's arithmetic bit for bit (`_fp4ExactRoots`;
+  `f4n_qerr` is the same text in gemm_fp4_native.cu and quantize_fp4.cu, every rounding explicit: `__fmul_rn` / `fmaf` / `__frcp_rn`, so
+  contraction can't differ between the two; change both together). Batch-invariance checks of a
   server need `--provider cuda`: the CLI's default provider is Vulkan. What still depends on the step (attention forms, the 1024- vs
   256-thread norms): #1453.
 - FP4 decode GEMM tiles (#1176, benchmarks §360): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
@@ -508,7 +512,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   of `CI8_BK`) computes its input offset once, three stages, and CUDA takes 128-value K steps where KP % 128 == 0 (`ConvInt8Config.StepK`;
   Vulkan stays at 64): ResNet-18 QDQ b8 0.340 → 0.275 ms on the RTX 4090, bit-identical. Still gather-bound (removing the weight copies
   saves 0.6 of 12.6 µs, removing the gather 3.4; stages, sliced-K warps and copy/MMA interleaving change nothing) with ~3 µs fixed cost
-  per launch; next step there: the C = 3 stem (#1790). A shared-memory input halo per channel chunk (#1789, docs/benchmarks/1789.md)
+  per launch; next step there: the C = 3 stem (#1790, below). A shared-memory input halo per channel chunk (#1789, docs/benchmarks/1789.md)
   was slower at every batch (its copies sit on the first step's critical path in a ~one-wave grid; even a free halo would save only 2-7 % since the
   128-value steps). Harness: `bench/conv_int8/run.py` (ResNet-18 shapes with `ChooseConvInt8`'s configs, CPU check, output hashes). Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off;
   `SHARPLIGHT_CONV_INT8_ELEMENTWISE=0` / `SHARPLIGHT_CONV_INT8_CODES=0` turn off #1722's two parts.
@@ -519,6 +523,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (C % 16 == 0) is registered as one more int8 reader of them (`_int8Pools`), so the conv stores only the int8 channels-last codes and the
   kernel reads those as 32-bit words (warps of a workgroup = the next channel quads of the same 8 pixels, so a pixel's 32-byte run is read
   once per workgroup). ResNet-18 QDQ b32 0.988 → 0.820 ms. `SHARPLIGHT_CONV_INT8_POOL=0` / `SHARPLIGHT_CONV_INT8_POOL_CODES=0` off.
+  Stem (#1790, docs/benchmarks/1790.md): the weight copies go through L1 (`CI8_B_CA`; the blocks of an SM read the same weight rows, and
+  the stem's `.cg` weight stream was a third of its time), and 128-value K steps need at least 8 64-value steps (`ConvInt8WideMinSteps`:
+  fewer cost the second block per SM). ResNet-18 QDQ stem b8 30.5 → 24.3 µs, b32 101 → 77. A space-to-depth stem (7x7 s2 over CP = 4 as
+  4x4 s1 over 16 channels, 16-byte copies) won in the harness but lost in the graph (a ~76 µs floor at b32 the harness does not show), so
+  it is only a patch (`bench/results/1790/s2d-stem.patch`); re-measure it after #1904. The stem is otherwise bound by its QDQ → ReLU → QDQ
+  store epilogue (#1903). `SHARPLIGHT_CONV_INT8_B_L1=0` / `SHARPLIGHT_CONV_INT8_WIDE_MIN=<steps>` for A/B.
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
   kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.

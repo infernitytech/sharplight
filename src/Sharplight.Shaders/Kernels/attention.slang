@@ -450,9 +450,10 @@ uint decode_max_splits(uint T)
 // work). Launches with few workgroups (under an eighth of DEC_TARGET_WG) take one range more instead (the count rounded up), since
 // there the latency of a range, not the work, sets the time (RTX PRO 4500, one Qwen3-8B-FP8 row at ~280 keys: 2 ranges 11.40 ms
 // per step, 3 ranges 11.23). Ranges of one batch: the even split rounded up to whole batches.
-uint decode_split_keys(uint span, uint T)
+// decode_split_keys_ms: the same for a split count ms the caller chose (the mixed steps' DEC_MIX_PARTS form, below), with T the rows the
+// few-workgroup rule counts.
+uint decode_split_keys_ms(uint span, uint T, uint ms)
 {
-    uint ms = decode_max_splits(T);
 #if DEC_MIN_KEYS > DEC_BC
     uint ns = clamp(span / uint(DEC_MIN_KEYS), 1u, ms);
 #ifdef DEC_INVARIANT_ROWS
@@ -472,6 +473,35 @@ uint decode_split_keys(uint span, uint T)
     return max(per, uint(DEC_MIN_KEYS));
 #endif
 }
+
+uint decode_split_keys(uint span, uint T)
+{
+    return decode_split_keys_ms(span, T, decode_max_splits(T));
+}
+
+// DEC_MIX_PARTS (#1762; the decode half of a mixed step, MIX_RUN, beyond DEC_SPLIT_ROWS rows): the split count follows the step's runs U
+// (p.U: the decode rows are its short runs, one row each outside speculative steps) instead of all T rows, so the decode rows of a step
+// with a prompt chunk spread their keys as in a decode-only step of U rows, as far as the scratch holds DEC_MIX_PARTS partial rows
+// (split count x T; fewer splits beyond, one range under two). Without it such rows ran one key range each: Qwen3.8-27B (RTX PRO 6000),
+// 16 decode rows at ~1,000 keys next to an 80-row chunk, fa_mqa 106 µs per layer against 34 µs in the decode-only step.
+// DEC_MIX_ONE_RANGE_WG (optional, #1909; the hand-written CUDA decode kernel's mixed form, whose decode_combine this is): one range once
+// U x DEC_GROUPS reach it. DecodeAttentionPlan.MixedSplits mirrors it.
+#ifdef DEC_MIX_PARTS
+uint decode_mix_splits(uint T, uint U)
+{
+    uint cap = uint(DEC_MIX_PARTS) / max(T, 1u);
+#ifdef DEC_MIX_ONE_RANGE_WG
+    if (U * DEC_GROUPS >= uint(DEC_MIX_ONE_RANGE_WG))
+    {
+        return 1u;
+    }
+#endif
+    return cap < 2 ? 1u : min(decode_max_splits(U), cap);
+}
+#define DEC_SPLIT_KEYS(span, p) decode_split_keys_ms(span, p.U, decode_mix_splits(p.T, p.U))
+#else
+#define DEC_SPLIT_KEYS(span, p) decode_split_keys(span, p.T)
+#endif
 
 // Key range [jLo, L) of query row t and the cache base of its sequence (see kv_base).
 void decode_range(uint t, uint* rt, int* seq, int* runs, out uint jLo, out uint L, out uint64_t kvRow)
@@ -623,6 +653,9 @@ struct DecodeCombineParams
     int* runs;
 #endif
     uint T;
+#ifdef DEC_MIX_PARTS
+    uint U;   // runs of the step (DEC_MIX_PARTS)
+#endif
 };
 
 // One workgroup per (head, row): merges the row's split partials; rows that ran a single range were written by `decode`.
@@ -647,7 +680,7 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
     decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
-    uint per = decode_split_keys(span, p.T);
+    uint per = DEC_SPLIT_KEYS(span, p);
     uint ns = (span + per - 1) / per;
     if (ns <= 1)
     {
@@ -925,6 +958,9 @@ struct Params
 #endif
 #if O_Q8
     float qs;    // O_Q8: the codes' quantization scale s (codes = Clip(Round(o / s), O_Q8_LO, O_Q8_HI))
+#endif
+#ifdef DEC_MIX_PARTS
+    uint U;      // DEC_MIX_PARTS (decode / fa_mqa of a mixed step): runs of the step, the basis of its split count
 #endif
 };
 
@@ -4789,7 +4825,7 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
-    uint per = decode_split_keys(span, p.T);
+    uint per = DEC_SPLIT_KEYS(span, p);
     uint ns = (span + per - 1) / per;
     uint split = gid.z;
     if (split >= ns)
@@ -5064,7 +5100,7 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
-    uint per = decode_split_keys(span, p.T);
+    uint per = DEC_SPLIT_KEYS(span, p);
     uint ns = (span + per - 1) / per;
     uint split = gid.z;
     if (split >= ns)

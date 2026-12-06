@@ -407,6 +407,11 @@ public sealed class QuantizedProductGemmTests
 
     [Theory]
     [InlineData(3, 32, 7, 2, 3, 64, false, false, 2)] // a ResNet stem: 4-channel items (CHUNK 4)
+    [InlineData(3, 30, 7, 2, 3, 64, false, false, 1)] // ... 15 x 15 outputs (#1790: 64-value K steps, the stem's 4 steps)
+    [InlineData(3, 31, 7, 2, 3, 64, false, false, 1)] // ... an odd size
+    [InlineData(8, 16, 3, 2, 1, 32, false, false, 2)] // stride 2 over 8-channel items
+    [InlineData(4, 20, 5, 2, 2, 16, false, false, 2)] // stride 2, 5x5, even pad
+    [InlineData(2, 12, 1, 2, 0, 16, false, false, 3)] // a 1x1 stride-2 conv over 4-channel items
     [InlineData(8, 16, 3, 1, 1, 32, false, false, 3)] // 8-channel items
     [InlineData(64, 14, 3, 1, 1, 64, true, false, 2)] // the second conv reads the first's int8 store only
     [InlineData(64, 14, 3, 1, 1, 64, true, true, 2)] // ... and the first's output is a graph output too

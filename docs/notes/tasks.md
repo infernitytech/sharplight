@@ -88,6 +88,20 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Tower width and depth come from the weights, the head size (64 / 72) from the timm id. Assets on fedora-ws: `~/models/vla/{openvla-7b,tiny-openvla}` with
   `sharplight-reference/`, reference venv `~/venvs/vla` (tools/vla-reference/README.md). The shared bicubic resize rounds 6 of 150,528 values of the
   640 x 480 scene one level away from Pillow's fixed point (ties); on the reference's own planes the tiny model's projector rows match to 1e-6.
+  OpenVLA-OFT and openvla-v01 (#1807, model-support/1807.md): OFT checkpoints are recognized by `action_head--<step>_checkpoint.pt` beside the shards
+  (`IHfArchitectureMapping.SideCheckpoints` adds PyTorch side files to the checkpoint under a prefix); the platform constants openvla-oft takes from its
+  command line (chunk 8 / 25 / 5, q99 vs min-max bounds, camera count) come from the dataset keys (`OftPlatform`), the statistics from
+  `dataset_statistics.json`. `OpenVlaOftGraph` runs the Llama bidirectionally with the head's rows reordered to the front (only RoPE positions matter
+  without a mask; symbolic axes can only be sliced from 0) — openvla-oft's head reads the rows from the prompt's last token on (one row before the
+  placeholders). `OpenVlaOftImagePreprocessing` is TensorFlow's `crop_and_resize` center crop, byte-exact. Letterboxing (v01) pads to a square before
+  the resize (`PrismaticImageEncoder.Letterbox`), unlike `ImageResizeMode.Contain`. Assets on fedora-ws: `~/models/vla/{openvla-oft-libero,
+  openvla-v01-7b,tiny-openvla-oft,tiny-openvla-v01}`, openvla-oft clone `~/src/openvla-oft`, TF venv `~/venvs/tfcrop`.
+  pi0 (#1805, model-support/1805.md): `Pi0HfMapping` (LeRobot `config.json` with `"type": "pi0"`, model type `lerobot_pi0`; statistics from the processors'
+  state files, which `SafetensorsCheckpoint` skips as shards; PaliGemma's tokenizer files must be in the folder or `tokenizer/`) + `Pi0Adapter` / `Pi0Graph`
+  (`pi0_vision` per camera; `pi0_sample` = prefix KV + the unrolled Euler steps in one run; the blockwise suffix mask is two unmasked attentions, because
+  only a graph input's outermost dimension may be symbolic) + `Pi0ActionPredictor` (LeRobot's resize-with-pad and normalization on the host). Empty
+  cameras are left out of the prefix (LeRobot masks them from every attention, so the result is the same). Assets on fedora-ws: `~/models/vla/{tiny-pi0,
+  pi0-libero}` with `sharplight-reference/`, reference venv `~/venvs/pi0` (lerobot 0.7, transformers 5.22; tools/vla-reference/README.md).
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the

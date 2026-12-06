@@ -1,4 +1,4 @@
-# Robot action (VLA) references (#29)
+# Robot action (VLA) references (#29, #1805)
 
 `reference_openvla.py` runs an OpenVLA checkpoint's own remote code (`PrismaticProcessor`, `OpenVLAForActionPrediction.predict_action`, greedy)
 on one image and writes the files `tests/Sharplight.Vision.Tests/OpenVlaTests.cs` compares with: `<name>.json` (prompt ids, action tokens,
@@ -23,3 +23,68 @@ python -I tools/vla-reference/reference_openvla.py ~/models/vla/openvla-7b ~/mod
 `scene.png` is `~/models/vision/dpt-large/sharplight-sample.png` (640 x 480). The tiny checkpoint with its references is the artifact
 `models/tiny-openvla-issue-29.tar.gz` (extract into `~/models/vla`); the openvla-7b references (revision 47a0ec7f, incl. `--features-float32`) are
 `models/openvla-7b-references-issue-29.tar.gz` (extract into `~/models/vla/openvla-7b`).
+
+## pi0 (#1805)
+
+`reference_pi0.py` runs a LeRobot pi0 checkpoint with LeRobot's own code: `PI0Policy.predict_action_chunk` with the processors `make_pi0_pre_post_processors`
+builds from the checkpoint's dataset statistics (the normalizer's state file), started from `numpy.random.default_rng(seed)` noise. It writes
+`<name>.json` (instruction, image files, state, prompt tokens, normalized state, normalized and un-normalized actions), `<name>.noise.f32`,
+`<name>.pixels.f32` (the cameras' preprocessed planes) and `<name>.image0.f32` (the first camera's language-model rows), which
+`tests/Sharplight.Vision.Tests/Pi0Tests.cs` compares with (it feeds the same noise through `RobotActionOptions.InitialNoise`).
+`mk_tiny_pi0.py` writes the tiny random checkpoint `~/models/vla/tiny-pi0` (lerobot/pi0_libero_finetuned_v044's layout: two cameras and an empty
+one, an 8-value state, 7-value actions, synthetic MEAN_STD statistics; widths from `tiny_pi0.py`, which the reference script patches in when the
+folder has the `sharplight_tiny_pi0` marker).
+
+Environment: lerobot 0.7.0 with transformers 5.22. On fedora-ws `~/venvs/pi0` (Python 3.12) has them on top of the CUDA torch of
+`~/venvs/diffusers-cuda` (the same `.pth` trick as `~/venvs/vla`; `uv pip install --no-deps lerobot==0.7.0 "transformers==5.22.*" "draccus==0.11.*"`,
+then mergedeep, typing-inspect, einops, gymnasium, opencv-python-headless). LeRobot fetches the tokenizer from the gated `google/paligemma-3b-pt-224`;
+both scripts and Sharplight's importer read PaliGemma's tokenizer files from the model folder instead (copy `tokenizer.json`, `tokenizer_config.json`,
+`special_tokens_map.json`, `tokenizer.model`, `added_tokens.json` from any PaliGemma checkpoint, e.g. `~/models/hf/paligemma-3b-mix-224`). Run with `python -I`.
+
+```bash
+# tiny (float32 on the CPU)
+python -I tools/vla-reference/mk_tiny_pi0.py ~/models/hf/paligemma-3b-mix-224 ~/models/vla/tiny-pi0
+R=~/models/vla/tiny-pi0/sharplight-reference   # scene.png (640 x 480, see above) and wrist.png (its 256 x 256 crop at 300, 150)
+python -I tools/vla-reference/reference_pi0.py ~/models/vla/tiny-pi0 $R/libero --image $R/wrist.png --image $R/scene.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03 --instruction "put the bowl on the plate" --seed 1805
+# lerobot/pi0_libero_finetuned_v044 (float32 on CUDA; the checkpoint's config says bfloat16, the reference overrides it)
+R=~/models/vla/pi0-libero/sharplight-reference
+python -I tools/vla-reference/reference_pi0.py ~/models/vla/pi0-libero $R/libero --image $R/wrist.png --image $R/scene.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03 --instruction "put the bowl on the plate" --seed 1805 --device cuda
+```
+
+The tiny checkpoint with its references is the artifact `models/tiny-pi0-issue-1805.tar.gz` (extract into `~/models/vla`); the pi0-libero references
+(with the tokenizer files) are `models/pi0-libero-references-issue-1805.tar.gz` (extract into `~/models/vla/pi0-libero`).
+
+## OpenVLA-OFT and openvla-v01 (#1807)
+
+`reference_openvla_oft.py` runs an OpenVLA-OFT checkpoint with openvla-oft's own inference path (`get_vla_action`: PrismaticProcessor per camera,
+the state normalized with the dataset's q01 / q99, `predict_action` with the L1-regression `action_head` and the `proprio_projector` loaded from the
+`*--<step>_checkpoint.pt` files beside the shards). `oft_stack.py` loads the openvla-oft code (a clone of https://github.com/moojink/openvla-oft in
+`~/src/openvla-oft` or `$OPENVLA_OFT`) without its training-stack imports and makes SDPA bidirectional and unmasked, as openvla-oft's transformers fork
+(moojink/transformers-openvla-oft) runs Llama — it runs in `~/venvs/vla`. The policy's own center crop is TensorFlow's: `oft_center_crop.py` (venv
+with tensorflow-cpu + pillow, `~/venvs/tfcrop` on fedora-ws) writes the crops the reference takes; the Sharplight test feeds the uncropped images and
+checks its crop byte for byte. Outputs: `<name>.json` (prompt ids, state, normalized state, normalized and un-normalized chunk), `<name>.pixels.f32`,
+`<name>.image_rows.f32` (both cameras' projector rows) and `<name>.hidden.f32` (the rows the action head reads). Keep "libero" in the dataset key:
+openvla-oft picks its constants (chunk 8, 7 actions, 8 state values) from the command line. `mk_tiny_openvla_oft.py` writes `~/models/vla/tiny-openvla-oft`
+(tiny towers, a 2-layer Llama with grouped-query attention, random heads).
+
+```bash
+# the sample LIBERO-Spatial observation of openvla-oft (experiments/robot/libero/sample_libero_spatial_observation.pkl) as full.png / wrist.png
+R=~/models/vla/openvla-oft-libero/sharplight-reference
+~/venvs/tfcrop/bin/python -I tools/vla-reference/oft_center_crop.py $R/full.png $R/full.crop.png $R/wrist.png $R/wrist.crop.png
+S=-0.21124162683394807,-0.011090601889321502,1.1742495176982402,3.140895396142254,-0.002847819833825949,-0.08773931027790592,0.03872336505859045,-0.0387222020954563
+I="pick up the black bowl between the plate and the ramekin and place it on the plate"
+python -I tools/vla-reference/reference_openvla_oft.py ~/models/vla/openvla-oft-libero $R/libero_spatial_no_noops --image $R/full.crop.png \
+    --image $R/wrist.crop.png --state=$S --instruction "$I" --dataset libero_spatial_no_noops --dtype bfloat16 --device cuda
+# float32 on the CPU (~30 GB RAM): <name>.fp32.*
+python -I tools/vla-reference/reference_openvla_oft.py ~/models/vla/openvla-oft-libero $R/libero_spatial_no_noops.fp32 --image $R/full.crop.png \
+    --image $R/wrist.crop.png --state=$S --instruction "$I" --dataset libero_spatial_no_noops
+# tiny (float32 on the CPU), same images and arguments
+python -I tools/vla-reference/mk_tiny_openvla_oft.py ~/models/vla/openvla-oft-libero ~/models/vla/tiny-openvla-oft libero
+```
+
+openvla-v01-7b runs through `reference_openvla.py` (the Vicuna prompt is picked from `llm_backbone_id`); `mk_tiny_openvla.py ~/models/vla/openvla-v01-7b
+~/models/vla/tiny-openvla-v01` writes its tiny twin (one SigLIP tower, letterbox). Artifacts: `models/tiny-openvla-oft-issue-1807.tar.gz`,
+`models/tiny-openvla-v01-issue-1807.tar.gz` (extract into `~/models/vla`), `models/openvla-oft-libero-references-issue-1807.tar.gz` and
+`models/openvla-v01-7b-references-issue-1807.tar.gz` (extract into the model folder).

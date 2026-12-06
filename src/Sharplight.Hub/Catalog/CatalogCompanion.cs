@@ -6,10 +6,17 @@ namespace Sharplight.Hub.Catalog;
 /// </summary>
 public sealed record CatalogCompanion : CatalogFileSet
 {
+    /// <summary>
+    /// The catalog-only role of tokenizer files a checkpoint ships without (#1907: LeRobot pi0 policies load PaliGemma's tokenizer from
+    /// <c>google/paligemma-3b-pt-224</c> at run time). It is no auxiliary source an adapter takes, so such a companion goes
+    /// <see cref="IntoVariantFolder"/> (or <see cref="BesideVariantFolder"/>), and its variants require <see cref="CatalogHostFeatures.Tokenizer"/>.
+    /// </summary>
+    public const string TokenizerRole = "tokenizer";
+
     /// <summary>Unique within the entry; variants refer to it.</summary>
     public required string Id { get; init; }
 
-    /// <summary>The auxiliary role (<c>Sharplight.Vision.AuxiliaryRoles</c>: <c>text-encoder</c>, <c>vae</c>, <c>vocoder</c>, <c>mmproj</c>, ...).</summary>
+    /// <summary>The auxiliary role (<c>Sharplight.Vision.AuxiliaryRoles</c>: <c>text-encoder</c>, <c>vae</c>, <c>vocoder</c>, <c>mmproj</c>, ...) or <see cref="TokenizerRole"/>.</summary>
     public required string Role { get; init; }
 
     /// <summary>

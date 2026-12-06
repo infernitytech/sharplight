@@ -23,15 +23,16 @@ public sealed class AttentionGateTests
     private const int N = 256;
     private const int First = 64;
 
-    private static (ComputeGraph Graph, Value Q, Value K, Value V) Build(string fmt)
+    private static (ComputeGraph Graph, Value Q, Value K, Value V) Build(string fmt, string cache)
     {
         var tg = new TG();
         var b = tg.B;
         var qi = tg.InF("q", TG.T, Hq, 2 * D);
         var ki = tg.InF("k", TG.T, Hkv, D);
         var vi = tg.InF("v", TG.T, Hkv, D);
-        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
-        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        var cacheType = DataType.Get(cache);
+        var kc = tg.State("kc", cacheType, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", cacheType, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
         b.CacheWrite(kc, ki);
         b.CacheWrite(vc, vi);
         var attn = b.CachedAttention(b.Slice(qi, 2, 0, D), kc, vc, 1f / MathF.Sqrt(D));
@@ -69,19 +70,22 @@ public sealed class AttentionGateTests
     /// <summary>
     /// GPU against the CPU (the projection's E4M3 / f16 activations on the GPU only), and on CUDA with the native attention the launch that
     /// writes the product (<c>attention … ·gate</c> / <c>·gate →fp8</c>) at the prompt step; a child run also writes the outputs to a file.
+    /// The f8e4m3_b32 cache with the fp8 projection is Qwen3.8-27B-NVFP4's case: until #1476 the source of that variant did not compile
+    /// (<c>FN_F8OUT</c>'s row width and the f8 cache's code scale shared the macro name <c>FN_F8K</c>).
     /// </summary>
     [Theory]
-    [InlineData("f8e4m3_b128", 8)]
-    [InlineData("f8e4m3_b128", 300)]
-    [InlineData("bf16", 8)]
-    [InlineData("bf16", 300)]
-    [InlineData("f32", 300)]
-    public void GatedAttentionOutput(string fmt, int t)
+    [InlineData("f8e4m3_b128", 8, "f16")]
+    [InlineData("f8e4m3_b128", 300, "f16")]
+    [InlineData("f8e4m3_b128", 300, "f8e4m3_b32")]
+    [InlineData("bf16", 8, "f16")]
+    [InlineData("bf16", 300, "f16")]
+    [InlineData("f32", 300, "f16")]
+    public void GatedAttentionOutput(string fmt, int t, string cache)
     {
         Gpu.Require();
         bool fp8 = fmt.StartsWith("f8", StringComparison.Ordinal);
         Assert.SkipUnless(!fp8 || Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8), "The device has no fp8 matrices.");
-        var (graph, q, k, v) = Build(fmt);
+        var (graph, q, k, v) = Build(fmt, cache);
         var steps = Steps(q, k, v, t);
         (string Label, int Variants)[] launches = [];
         var gpu = Diff.RunVulkan(graph, steps, maxTokens: 512, ctx: 1024,
@@ -98,7 +102,7 @@ public sealed class AttentionGateTests
                 {
                     int i = (r * N) + c;
                     Assert.True(float.IsFinite(gpu[s][i]) && Math.Abs(gpu[s][i] - cpu[s][i]) <= ((fp8 ? 0.1 : 0.02) * scale) + 1e-3,
-                        $"{fmt} T={t} step {s}: [{r}, {c}] {gpu[s][i]} vs {cpu[s][i]} (largest output of the row {scale})");
+                        $"{fmt} T={t} {cache} cache step {s}: [{r}, {c}] {gpu[s][i]} vs {cpu[s][i]} (largest output of the row {scale})");
                 }
             }
         }
@@ -121,7 +125,7 @@ public sealed class AttentionGateTests
 
         if (Environment.GetEnvironmentVariable(OutVariable) is { } path)
         {
-            File.WriteAllBytes($"{path}.{fmt}.{t}", [.. gpu.SelectMany(o => MemoryMarshal.AsBytes(o.AsSpan()).ToArray())]);
+            File.WriteAllBytes(cache == "f16" ? $"{path}.{fmt}.{t}" : $"{path}.{fmt}.{t}.{cache}", [.. gpu.SelectMany(o => MemoryMarshal.AsBytes(o.AsSpan()).ToArray())]);
         }
     }
 
@@ -145,6 +149,7 @@ public sealed class AttentionGateTests
             if (Gpu.Device.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8))
             {
                 names.Add("f8e4m3_b128.300");
+                names.Add("f8e4m3_b128.300.f8e4m3_b32");
             }
 
             foreach (string name in names)
@@ -179,7 +184,7 @@ public sealed class AttentionGateTests
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains("Total: 5,", output);
+        Assert.Contains("Total: 6,", output);
         Assert.Contains("Failed: 0,", output);
     }
 }

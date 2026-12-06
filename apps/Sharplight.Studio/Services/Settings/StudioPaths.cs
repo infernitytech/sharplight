@@ -23,8 +23,11 @@ internal sealed record StudioPaths(string ConfigDirectory, string DataDirectory)
     /// <summary>The Hub's highlighted models, cached for Discover.</summary>
     public string HighlightsFile => Path.Combine(DataDirectory, "discover-highlights.json");
 
-    /// <summary>The verified-model catalog last downloaded (see <see cref="Hub.VerifiedCatalogSource"/>).</summary>
-    public string CatalogFile => Path.Combine(DataDirectory, "verified-models.json");
+    /// <summary>
+    /// The verified-model catalog last downloaded (see <see cref="Hub.VerifiedCatalogSource"/>). Not <c>verified-models.json</c>, the cache of
+    /// Studio builds before #1902, which downloaded the legacy copy (without the variants that require host features).
+    /// </summary>
+    public string CatalogFile => Path.Combine(DataDirectory, "verified-models-v2.json");
 
     /// <summary>The accepted sequence of every model feed (rollback protection).</summary>
     public string FeedStateFile => Path.Combine(DataDirectory, "feed-state.json");

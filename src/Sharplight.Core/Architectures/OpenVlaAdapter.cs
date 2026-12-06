@@ -50,6 +50,36 @@ internal sealed class OpenVlaAdapter : IModelAdapter
     /// <summary>Decoder configuration key: the token appended to the prompt unless it ends with it (-1 for none).</summary>
     public const string PromptSuffixKey = "promptSuffixToken";
 
+    /// <summary>Decoder configuration key (OpenVLA-OFT): the action head, <see cref="L1RegressionHead"/>; absent for token actions.</summary>
+    public const string ActionHeadKey = "actionHead";
+
+    /// <summary>The <see cref="ActionHeadKey"/> of OpenVLA-OFT's L1-regression MLP head (<see cref="OpenVlaOftGraph"/>).</summary>
+    public const string L1RegressionHead = "l1_regression";
+
+    /// <summary>Decoder configuration key (OpenVLA-OFT): the action chunk length.</summary>
+    public const string HorizonKey = "horizon";
+
+    /// <summary>Decoder configuration key (OpenVLA-OFT): the values per action.</summary>
+    public const string ActionDimKey = "actionDim";
+
+    /// <summary>Decoder configuration key (OpenVLA-OFT): the robot state's width (0 without a proprio projector).</summary>
+    public const string StateDimKey = "stateDim";
+
+    /// <summary>Decoder configuration key (OpenVLA-OFT): the start and stop tokens (JSON array).</summary>
+    public const string SequenceTokensKey = "sequenceTokens";
+
+    /// <summary>Feature-extractor configuration key: the number of camera images the model takes.</summary>
+    public const string ImageCountKey = "imageCount";
+
+    /// <summary>
+    /// Feature-extractor configuration key: the 8-bit RGB fill (JSON array) with which the image is padded to a square before the towers'
+    /// preprocessing (Prismatic's letterbox resize strategy, openvla-v01); absent for none.
+    /// </summary>
+    public const string LetterboxFillKey = "letterboxFill";
+
+    /// <summary>Feature-extractor configuration key (OpenVLA-OFT): the area of the center crop (0 or absent: none).</summary>
+    public const string CropScaleKey = "cropScale";
+
     /// <inheritdoc/>
     public string Name => "OpenVLA vision-language-action model";
 
@@ -60,6 +90,11 @@ internal sealed class OpenVlaAdapter : IModelAdapter
     public ModelDefinition Build(ModelSourceSet sources, AdapterOptions options)
     {
         var src = sources.Primary;
+        if (src.Arch("action.head", "tokens") == L1RegressionHead)
+        {
+            return BuildParallel(src);
+        }
+
         var metadata = new Dictionary<string, object>(src.Metadata, StringComparer.Ordinal) { ["decoder.embedding_input"] = true };
         var decoderSource = new ModelSource
         {
@@ -71,30 +106,7 @@ internal sealed class OpenVlaAdapter : IModelAdapter
             Path = src.Path,
         };
         var text = new DecoderAdapter().Build(new ModelSourceSet { Primary = decoderSource }, options);
-        int count = src.Arch<int>("vision.count");
-        var towers = new ImageTowerOptions[count];
-        var processors = new JsonArray();
-        var patchSizes = new JsonArray();
-        for (int i = 0; i < count; i++)
-        {
-            string v = $"vision.{i}.";
-            string prefix = PrismaticVisionGraph.TowerPrefix(i);
-            var patchEmbed = src.Weight(prefix + "patch_embed.weight") ?? throw new InvalidDataException($"openvla: the weight '{prefix}patch_embed.weight' is missing.");
-            int hidden = (int)patchEmbed.Shape[0].Fixed;
-            int layers = 0;
-            while (src.Weight($"{prefix}layers.{layers}.input_norm.weight") is not null)
-            {
-                layers++;
-            }
-
-            var tower = new TowerOptions(layers, hidden, hidden / src.Arch<int>(v + "attention.head_size"), src.Arch(v + "norm_eps", 1e-6f),
-                src.Arch(v + "mlp.activation", "gelu"), prefix);
-            int patch = src.Arch<int>(v + "patch_size");
-            towers[i] = new ImageTowerOptions(tower, patch, src.Arch<int>(v + "image_size"), src.Arch(v + "register_count", 0), "cls");
-            processors.Add(JsonNode.Parse(src.Arch<string>(v + "image_processor")));
-            patchSizes.Add((JsonNode)JsonValue.Create(patch));
-        }
-
+        var (towers, processors, patchSizes) = Towers(src);
         var graphs = new Dictionary<string, ComputeGraph>(text.Graphs, StringComparer.Ordinal)
         {
             [PrismaticVisionGraph.GraphName] = PrismaticVisionGraph.Build(src.Weight, towers),
@@ -123,7 +135,7 @@ internal sealed class OpenVlaAdapter : IModelAdapter
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, System.Text.Json.JsonElement> { [ImageProcessorsKey] = ComponentConfig.Element(processors) },
+                    Config = FeatureExtractorConfig(src, processors),
                 },
                 new ModelComponent
                 {
@@ -158,6 +170,132 @@ internal sealed class OpenVlaAdapter : IModelAdapter
             Description = description,
             Attachments = src.Attachments,
             OwnedResources = text.OwnedResources,
+        };
+    }
+
+    // The towers' preprocessing and, for letterboxing models, the square pad's fill.
+    private static Dictionary<string, System.Text.Json.JsonElement> FeatureExtractorConfig(ModelSource src, JsonArray processors)
+    {
+        var config = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal) { [ImageProcessorsKey] = ComponentConfig.Element(processors) };
+        if (src.Arch("image.letterbox_fill", "") is { Length: > 0 } fill)
+        {
+            config[LetterboxFillKey] = ComponentConfig.Element(JsonNode.Parse(fill));
+        }
+
+        return config;
+    }
+
+    // The vision towers (PrismaticVisionGraph), their preprocessing and patch sizes.
+    private static (ImageTowerOptions[] Towers, JsonArray Processors, JsonArray PatchSizes) Towers(ModelSource src)
+    {
+        int count = src.Arch<int>("vision.count");
+        var towers = new ImageTowerOptions[count];
+        var processors = new JsonArray();
+        var patchSizes = new JsonArray();
+        for (int i = 0; i < count; i++)
+        {
+            string v = $"vision.{i}.";
+            string prefix = PrismaticVisionGraph.TowerPrefix(i);
+            var patchEmbed = src.Weight(prefix + "patch_embed.weight") ?? throw new InvalidDataException($"openvla: the weight '{prefix}patch_embed.weight' is missing.");
+            int hidden = (int)patchEmbed.Shape[0].Fixed;
+            int layers = 0;
+            while (src.Weight($"{prefix}layers.{layers}.input_norm.weight") is not null)
+            {
+                layers++;
+            }
+
+            var tower = new TowerOptions(layers, hidden, hidden / src.Arch<int>(v + "attention.head_size"), src.Arch(v + "norm_eps", 1e-6f),
+                src.Arch(v + "mlp.activation", "gelu"), prefix);
+            int patch = src.Arch<int>(v + "patch_size");
+            towers[i] = new ImageTowerOptions(tower, patch, src.Arch<int>(v + "image_size"), src.Arch(v + "register_count", 0), "cls");
+            processors.Add(JsonNode.Parse(src.Arch<string>(v + "image_processor")));
+            patchSizes.Add((JsonNode)JsonValue.Create(patch));
+        }
+
+        return (towers, processors, patchSizes);
+    }
+
+    // OpenVLA-OFT: the vision graph and the parallel-decoding action graph over the decoder's canonical weights (no decoder graphs: the language model
+    // only runs inside OpenVlaOftGraph).
+    private static ModelDefinition BuildParallel(ModelSource src)
+    {
+        var (towers, processors, patchSizes) = Towers(src);
+        int grid = towers[0].ImageSize / towers[0].Patch;
+        int imageCount = src.Arch("images", 1);
+        var p = OpenVlaOftGraph.ParametersOf(src, src.Arch<int>("action.horizon"));
+        string[] visionPrefixes = ["vision.", PrismaticVisionGraph.ProjectorPrefix];
+        var decoderPrefixes = src.Weights.Keys
+            .Where(k => !visionPrefixes.Any(v => k.StartsWith(v, StringComparison.Ordinal)))
+            .Select(k => k.IndexOf('.', StringComparison.Ordinal) is var dot and > 0 ? k[..(dot + 1)] : k)
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        int imageRows = imageCount * grid * grid;
+        int context = src.Get("decoder.context_length", 2048);
+        var description = new ModelDescription
+        {
+            Kind = ModelKinds.RobotAction,
+            Components =
+            [
+                new ModelComponent
+                {
+                    Role = ModelComponentRoles.FeatureExtractor,
+                    Config = new Dictionary<string, System.Text.Json.JsonElement>(FeatureExtractorConfig(src, processors), StringComparer.Ordinal)
+                    {
+                        [ImageCountKey] = ComponentConfig.Element(imageCount),
+                        [CropScaleKey] = ComponentConfig.Element(JsonValue.Create(src.Arch("image.crop_scale", 0f))),
+                    },
+                },
+                new ModelComponent
+                {
+                    Role = ModelComponentRoles.VisionEncoder,
+                    Graphs = [PrismaticVisionGraph.GraphName],
+                    WeightPrefixes = visionPrefixes,
+                    Config = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
+                    {
+                        [PatchSizesKey] = ComponentConfig.Element(patchSizes),
+                        [ImageRowsKey] = ComponentConfig.Element(grid * grid),
+                    },
+                },
+                new ModelComponent
+                {
+                    Role = ModelComponentRoles.Decoder,
+                    Graphs = [OpenVlaOftGraph.GraphName],
+                    WeightPrefixes = decoderPrefixes,
+                    Config = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
+                    {
+                        [ActionHeadKey] = ComponentConfig.Element(L1RegressionHead),
+                        [HorizonKey] = ComponentConfig.Element(p.Horizon),
+                        [ActionDimKey] = ComponentConfig.Element(p.ActionDim),
+                        [StateDimKey] = ComponentConfig.Element(p.ProprioWidth),
+                        [SequenceTokensKey] = ComponentConfig.Element(new JsonArray(src.Arch("prompt.start_token", 1), src.Arch("prompt.stop_token", 2))),
+                        [PromptTemplateKey] = ComponentConfig.Element(src.Arch<string>("prompt.template")),
+                        [PromptSuffixKey] = ComponentConfig.Element(src.Arch("prompt.suffix_token", -1)),
+                        [ActionStatisticsKey] = ComponentConfig.Element(JsonNode.Parse(src.Arch("action.statistics", "{}"))),
+                    },
+                    SymbolBounds = new Dictionary<string, long>(StringComparer.Ordinal)
+                    {
+                        [OpenVlaOftGraph.ImageRowsSymbol] = imageRows,
+                        [WellKnown.TokenSymbol] = Math.Max(64, context - imageRows - OpenVlaOftGraph.FixedRows(p) - 1),
+                    },
+                },
+                new ModelComponent { Role = ModelComponentRoles.Tokenizer, MetadataPrefix = null },
+            ],
+        };
+        return new ModelDefinition
+        {
+            Architecture = Architecture,
+            Name = src.Get(CanonicalKeys.Name, Architecture),
+            Weights = src.Weights,
+            Graphs = new Dictionary<string, ComputeGraph>(StringComparer.Ordinal)
+            {
+                [PrismaticVisionGraph.GraphName] = PrismaticVisionGraph.Build(src.Weight, towers),
+                [OpenVlaOftGraph.GraphName] = OpenVlaOftGraph.Build(src.Weight, p),
+            },
+            Attachments = src.Attachments,
+            SourceMetadata = src.Metadata,
+            OwnedResources = src.OwnedResources,
+            Description = description,
         };
     }
 }
