@@ -25,6 +25,12 @@ internal sealed partial class GraphLowerer
     /// <summary>Arena offset of each panel slot, allocated at its first panel and kept for the segment.</summary>
     private readonly long?[] _panelSlotOffsets = new long?[PanelSlots];
 
+    /// <summary>
+    /// The codebook operands of each decoded panel (by its place) whose weights the hand-written f16 GEMM decodes in its tile loads
+    /// (<see cref="CodebookTileOf"/>, #1321).
+    /// </summary>
+    private readonly Dictionary<(BufferDecl Buffer, long Offset), CodebookTileSource> _codebookTiles = [];
+
     /// <summary>Most activation rows per <c>codebook_matmul</c> workgroup column (<see cref="CodebookTile"/>).</summary>
     private const int CodebookTileRows = 8;
 
@@ -188,17 +194,84 @@ internal sealed partial class GraphLowerer
 
         bool vector = inGroup == 8 && books.ByteOffset % 16 == 0 && panel.ByteOffset % 16 == 0;
         int scaleType = scales.Type == DataType.F32 ? 0 : scales.Type == DataType.F16 ? 1 : 2;
+        CodebookTileSource? tile = null;
+        if (NativeGemmF16 && CodebookTileMaxRows >= LibraryGemmMinRows && count == 1 && codes.Type.BlockBytes == 2 && outGroup == 1 && inGroup == 8
+            && size <= 65536 && books.ByteOffset % 16 == 0 && codes.ByteOffset % 16 == 0 && k % 64 == 0)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            tile = new CodebookTileSource(codes, books, scales, new Dictionary<string, string>
+            {
+                ["H_CB"] = "1",
+                ["CB_S"] = size.ToString(inv),
+                ["CB_BF16"] = books.Type == DataType.BF16 ? "1" : "0",
+                ["CB_SCALE"] = scaleType.ToString(inv),
+            }, CodebookTileMaxRows);
+            _codebookTiles[(panel.Buffer, panel.ByteOffset)] = tile;
+        }
+        else
+        {
+            // Panels reuse places (slots, freed scratch): an earlier product's entry must not describe this one.
+            _codebookTiles.Remove((panel.Buffer, panel.ByteOffset));
+        }
+
         var decode = Lib("codebook.slang", "codebook_decode", Macros(("CB_N", rows), ("CB_K", k), ("CB_C", count), ("CB_S", size),
             ("CB_OG", outGroup), ("CB_IG", inGroup), ("CB_CODE_BYTES", codes.Type.BlockBytes), ("CB_BF16", books.Type == DataType.BF16), ("CB_SCALE", scaleType),
             ("CB_TT", 1), ("CB_WARPS", CodebookWarps), ("CB_VEC", vector), ("CB_XVEC", false), ("CB_LINE", CodebookDecodeLine)));
         uint groups = Grid.Div(rows * (k / inGroup), CodebookDecodeItems);
         var outer = _launchCondition;
-        _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, x) >= minRows;
+        // The batches whose GEMMs all decode the weights in their tile loads (#1321) need no panel.
+        _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, x) >= minRows && !(tile?.Fused(Rows(b, x)) ?? false);
         Emit($"codebook-decode {n.Output.Name} [{k}→{rows}]", [n], [Always(decode, _ => new Grid(Math.Min(groups, (uint)CodebookDecodeLine), Grid.Div(groups, CodebookDecodeLine)))],
             [Pointer(codes), Pointer(books), Pointer(scales), Pointer(panel)], [codes, books, scales], [panel]);
         _launchCondition = outer;
         return panel;
     }
+
+    /// <summary>
+    /// The codebook operands of decoded panel <paramref name="weight"/> when the hand-written f16 GEMM decodes its weights in the tile
+    /// loads (<c>gemm_f16_native.cu</c> H_CB, #1321), else null. A launch of that GEMM reading the panel must take them and mark the rows
+    /// from which it serves (<see cref="CodebookTileSource.FusedFrom"/>): the panel is no longer decoded for those batches.
+    /// </summary>
+    private CodebookTileSource? CodebookTileOf(TensorRef weight)
+        => _codebookTiles.GetValueOrDefault((weight.Buffer, weight.ByteOffset));
+
+    /// <summary>
+    /// Most rows of the batches whose codebook products the hand-written f16 GEMM decodes in its weight tile loads (#1321;
+    /// <c>SHARPLIGHT_CODEBOOK_TILE_DECODE_MAX_ROWS</c>, 0: never): batches of one 128-row token tile. Each token tile decodes the whole
+    /// weight, one random 16-byte codebook row per 8 weights from the 1 MiB codebook in L2, and those gathers bound the GEMM (as they
+    /// bound <c>codebook_decode</c>: ~1.4 M rows in 25 µs for a [2048 → 5632] panel, at ~60 G rows/s). TinyLlama AQLM on an RTX 4090
+    /// (benchmarks/1321.md), ms per pass, panel → tile decode: 80 rows 5.62 → 5.47, 128 rows 5.82 → 5.68, 192 rows 6.40 → 7.37,
+    /// 256 rows 6.98 → 8.09, 512 rows 10.5 → 14.0.
+    /// </summary>
+    private static long CodebookTileMaxRows => DiagnosticSwitches.CodebookTileDecodeMaxRows ?? 128;
+
+    /// <summary>
+    /// The hand-written f16 GEMM launches of a product: <paramref name="variants"/> (given the <c>streamK</c> argument of
+    /// <see cref="NativeF16Variants"/>) as <see cref="EmitNativeF16"/> emits them, without launches no batch selects.
+    /// </summary>
+    private void EmitNativeF16Rows(string label, IEnumerable<Node> nodes, Func<bool, KernelVariant[]> variants, KernelArg[] args, TensorRef[] reads, TensorRef[] writes)
+    {
+        var whole = variants(false);
+        if (whole.Length > 0)
+        {
+            Emit(label, nodes, whole, args, reads, writes);
+        }
+
+        EmitStreamK(label, nodes, variants(true), args, reads, writes, NativeF16StreamKSlotBytes);
+    }
+
+    /// <summary>Keeps the decode of panel <paramref name="panel"/> for every batch: a launch reads it at all its row counts.</summary>
+    private void RequirePanel(TensorRef panel)
+    {
+        if (CodebookTileOf(panel) is { } tile)
+        {
+            tile.PanelRequired = true;
+        }
+    }
+
+    /// <summary>Marks <paramref name="tile"/>'s batches of <paramref name="fromRows"/> rows and more as decoded in the GEMM's tile loads.</summary>
+    private static void MarkCodebookTileRows(CodebookTileSource tile, long fromRows)
+        => tile.FusedFrom = Math.Min(tile.FusedFrom ?? long.MaxValue, fromRows);
 
     /// <summary>
     /// The dense f16 GEMMs of codebook product <paramref name="n"/> on its decoded <paramref name="panel"/>, for batches of
@@ -216,6 +289,12 @@ internal sealed partial class GraphLowerer
             ? QuantizedActivations(MatMulLabel(plan), [n], n.Inputs[0], plan.X, plan.XStride, plan.RowsPerLead, plan.K, minRows, x.Shape[0], ActivationCode.F16)
             : null;
         _launchCondition = serves;
+        if (!library)
+        {
+            // gemm_cm2 reads the panel at every row count.
+            RequirePanel(panel);
+        }
+
         if (library)
         {
             EmitLibraryGemm(plan, half);
@@ -256,15 +335,43 @@ internal sealed partial class GraphLowerer
         _launchCondition = panelRows;
         Func<long, bool> served = _ => false;
         bool library = LibraryGemmUsable(DataType.F16, n, k, 1, rowsMax);
+        if (!library)
+        {
+            // The dual gemm_cm2 reads the panels at every row count.
+            RequirePanel(panelA);
+            RequirePanel(panelB);
+        }
+
         if (library && NativeGemmF16 && DualEpilogueCudaSource(a, bNode, group, output) is { } f16Epilogue)
         {
             var half = QuantizedActivations(label, [a, bNode, .. group], a.Inputs[0], x, k, 1, k, Math.Max(minRows, LibraryGemmMinRows), rowsMax, ActivationCode.F16);
             if (!_rangeScales.ContainsKey(half))
             {
                 long from = Math.Max(minRows, LibraryGemmMinRows);
-                EmitNativeF16($"{label} native", [a, bNode, .. group], sk => NativeF16Variants(n, k, rowsMax, f16Epilogue, rows, from, streamK: sk),
+                Func<long, bool>? panelServed = null;
+                if (CodebookTileOf(panelA) is { } tileA && CodebookTileOf(panelB) is { } tileB && tileA.Macros.SequenceEqual(tileB.Macros))
+                {
+                    // #1321: up to the tile decode's rows the codes in place of the panels, each matrix's codebook and scales after y.
+                    long most = tileA.MaxRows;
+                    EmitNativeF16Rows($"{label} native tile-decode", [a, bNode, .. group],
+                        sk => NativeF16Variants(n, k, rowsMax, f16Epilogue, rows, from, extra: tileA.Macros, streamK: sk, servedRows: r => r <= most),
+                        [Pointer(half), Pointer(tileA.Codes), Pointer(tileB.Codes), Pointer(y), Pointer(tileA.Books), Pointer(tileA.Scales),
+                            Pointer(tileB.Books), Pointer(tileB.Scales), TokenArg(x)],
+                        [half, tileA.Codes, tileB.Codes, tileA.Books, tileA.Scales, tileB.Books, tileB.Scales], [y]);
+                    MarkCodebookTileRows(tileA, from);
+                    MarkCodebookTileRows(tileB, from);
+                    panelServed = r => r > most;
+                }
+                else
+                {
+                    RequirePanel(panelA);
+                    RequirePanel(panelB);
+                }
+
+                EmitNativeF16Rows($"{label} native", [a, bNode, .. group], sk => NativeF16Variants(n, k, rowsMax, f16Epilogue, rows, from, streamK: sk, servedRows: panelServed),
                     [Pointer(half), Pointer(panelA), Pointer(panelB), Pointer(y), TokenArg(x)],
                     [half, panelA, panelB], [y]);
+
                 served = r => r >= from;
             }
         }
