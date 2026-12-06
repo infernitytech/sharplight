@@ -101,6 +101,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   leave compute units idle, at least 256 keys per range. At 197-257 keys the combine cost as much as the attention. Skipping the MMAs
   of padded key fragments / row groups was slower (branches around the products). `SHARPLIGHT_ATTN_FE_ENCODER_TILES=0` restores the old form.
   The remaining gap to TensorRT's fused MHA (1.45-1.7x on the RTX 5090) is the f32 Q / K / V reads.
+- Causal prefill on `fe` (#1713, docs/benchmarks/1713.md): 64 x 32 too over f16 caches (Vulkan) and f32 caches on CUDA (`CausalTiles`;
+  at head size 128 both shapes sit at 255 registers, so 128 x 64 runs one 256-thread workgroup per SM and 64 x 32 runs two). Vulkan f32
+  caches keep 128 x 64 (no shape won across lengths). Under strict precision f32 caches run `FA_SPLIT` in 64-row blocks regardless, and
+  `SHARPLIGHT_FE_MACROS` reaches the causal `fe` of prompt steps, not the flash half of mixed steps. `SHARPLIGHT_ATTN_FE_CAUSAL_TILES=0` restores 128 x 64.
 - Encoder K / V as f16 rows (#1705, docs/benchmarks/1705.md, CUDA and Vulkan): under single f16 products a fused Q / K / V projection
   whose every reader is `Attention` (through `Slice` + `Reshape` views, queries before keys / values) gets a `KvHalfCopy`
   (`GraphLowerer.AttentionKvHalf.cs`): gemm_cm2's staged split-f16 store and `splitk_reduce` write columns `Y_HALF_C0`.. as f16 rows
@@ -117,6 +121,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   every reader takes the rows (`ReadersUseCopyFrom`, deferred) `O_SPLIT` 2 skips the f32 rows. Only where fe is selected exactly at
   `FlashRowsWhen` (the launch holds the few-row `main` forms, fe and the scalar kernel: no decode / mixed / fm / native forms) and the output
   lies in the arena (not a segment output). `SHARPLIGHT_ATTN_SPLIT_OUT=0` disables it.
+- Encoder queries from the same f16 copy (#1720, docs/benchmarks/1720.md, CUDA and Vulkan): when the query columns start on a 16-column
+  boundary the `KvHalfCopy` starts there (`Column0`; `KvColumn0` is the first K / V column) and `fe` reads its queries from it (`Q_F16`:
+  staged as they are, `QS0` / `QS1` the copy's strides; not with `FA_SPLIT`). The query pointer differs, so `QueryHalfForms`
+  (`GraphLowerer.AttentionQueryHalfCopy.cs`) moves fe — and the `O_SPLIT` / `O_Q8` forms, rebuilt through `AttentionSplitStore.FormsFor` —
+  into launches of their own at fe's steps (label "f16 q"), under the same "fe exactly at `FlashRowsWhen`" rule. The store's third form
+  (`Y_HALF` 2 with `Y_HALF_F32` = `Y_HALF_C0`) skips every f32 column at the steps where all query readers take the copy
+  (`KvHalfCopy.QueryHalfOnly`, deferred); otherwise `Y_HALF_F32` = `KvColumn0` keeps the query columns' f32 rows. The matvec steps'
+  conversion converts the query columns too (fe runs from 5 rows). `SHARPLIGHT_ATTN_Q_F16_COPY=0` disables it.
 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
@@ -126,6 +138,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   docs/benchmarks/1425.md); in a per-step path submit on the device's one queue without waiting and let barriers order it (as
   `VulkanSegment.TryCopyInputFrom`). With resizable BAR, `MemoryUsage.Upload` staging is device-local video memory (the RTX 4090 offers all
   24 GB), so a copy into the upload staging is as fast as one into a device buffer.
+- gemm_cm2's part-filled tile form (`GEMM_SKIP` and its deeper K split, #791) is CUDA-only (#1761, benchmarks/1761.md): on NVIDIA Vulkan
+  it made a step whose last 128-row tile holds a few rows cost more than the whole tile (Qwen3.8-27B Q4_K_M, 4 decode + 128 prompt rows
+  171 → 118 ms). Steps still pay a whole tile for rows past a 128-row edge (68 / 132 rows), so chunk sizes that fill tiles run cheaper.
 - Int8 GEMM token tiles (`mmq.slang` `gemm_mmq`, #1739, benchmarks/1739.md): for K ≤ 1,024 (encoders) `MmqTileRowsFor` weighs 64 vs
   128-row tiles with `MmqTileCost` (waves of workgroups on `GemmWaveTiles` compute units x (fixed + K steps of the split's slice), fitted on
   the RTX 4090); fp8 and longer K keep 64 rows only up to 64. The split probe in `EmitQuantizedGemm` still covers every (height, split):

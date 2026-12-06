@@ -109,7 +109,7 @@ internal sealed class PromptRowCost
     /// The decode-only step price of <paramref name="decodeRows"/> rows: the lowest price measured for at least as many decode rows (a step
     /// with fewer rows costs no more), else the price of the nearest count below (null before any decode-only step).
     /// </summary>
-    private double? DecodeOnlyMs(int decodeRows)
+    public double? DecodeOnlyMs(int decodeRows)
     {
         double? atLeast = null;
         int below = 0;

@@ -111,6 +111,13 @@ internal sealed class ServeOptionSet
             + "their first token. For chat streaming; set it above the decode-only step time of the expected load.",
         HelpName = "ms",
     };
+    private readonly Option<double?> _maxStepStretch = new("--max-step-stretch")
+    {
+        Description = "Relative step bound while some sequence decodes (default off): a step that carries prompt rows runs at most this multiple of the "
+            + "measured decode-only step, so prompts arriving under load enter in chunks beside the running streams instead of stalling them for "
+            + "one long step (lower ITL p99, some throughput and TTFT; 3-4 on CUDA). 0: off. --max-itl-ms replaces it.",
+        HelpName = "ratio",
+    };
     private readonly Option<string?> _kvAdmission = new("--kv-admission")
     {
         Description = "When the paged KV cache runs short: queue (default: a request waits until its prompt and some room to grow fit) or "
@@ -223,6 +230,7 @@ internal sealed class ServeOptionSet
         command.Options.Add(_stepTokens);
         command.Options.Add(_minStepTokens);
         command.Options.Add(_maxItl);
+        command.Options.Add(_maxStepStretch);
         command.Options.Add(_kvAdmission);
         command.Options.Add(_kvTokens);
         command.Options.Add(_allowCacheSalt);
@@ -291,6 +299,7 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_stepTokens),
             parseResult.GetValue(_minStepTokens),
             parseResult.GetValue(_maxItl),
+            parseResult.GetValue(_maxStepStretch),
             ParseKvAdmission(parseResult.GetValue(_kvAdmission)),
             parseResult.GetValue(_kvTokens),
             parseResult.GetValue(_draftTokens),

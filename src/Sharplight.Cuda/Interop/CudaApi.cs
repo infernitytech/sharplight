@@ -145,6 +145,16 @@ internal static unsafe partial class CudaApi
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuLaunchHostFunc(nint stream, delegate* unmanaged[Cdecl]<void*, void> function, void* userData);
 
+    /// <summary>
+    /// Makes later work on <paramref name="stream"/> wait until the 32-bit word at <paramref name="address"/> satisfies the condition
+    /// (<see cref="StreamWaitValueGeq"/>: <c>(int)(*address - value) &gt;= 0</c>); the device polls the word, so host-mapped memory written by the CPU releases it.
+    /// </summary>
+    [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuStreamWaitValue32_v2")]
+    public static partial int cuStreamWaitValue32(nint stream, ulong address, uint value, uint flags);
+
+    [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuMemHostGetDevicePointer_v2")]
+    public static partial int cuMemHostGetDevicePointer(ulong* pointer, void* host, uint flags);
+
     [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuMemHostRegister_v2")]
     public static partial int cuMemHostRegister(void* pointer, nuint bytes, uint flags);
 
@@ -263,6 +273,9 @@ internal static unsafe partial class CudaApi
 
     /// <summary><c>CU_EVENT_RECORD_EXTERNAL</c>: a record during stream capture becomes an event record node of the graph.</summary>
     public const uint EventRecordExternal = 1;
+
+    /// <summary><c>CU_STREAM_WAIT_VALUE_GEQ</c>: <see cref="cuStreamWaitValue32"/> waits until the word reaches the value (cyclically).</summary>
+    public const uint StreamWaitValueGeq = 0;
 
     /// <summary><c>CU_MEMHOSTREGISTER_READ_ONLY</c>: the device only reads the registered memory (allows read-only file mappings).</summary>
     public const uint MemHostRegisterReadOnly = 8;

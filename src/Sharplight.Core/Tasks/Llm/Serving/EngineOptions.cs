@@ -96,6 +96,16 @@ public sealed class EngineOptions
     /// </summary>
     public TimeSpan? MaxInterTokenLatency { get; set; }
     /// <summary>
+    /// Relative step bound (#1685): while some sequence decodes, a step carries no more prompt rows than the step prices measured on this
+    /// engine predict to keep it within this multiple of the decode-only step of its decode rows, so a prompt that arrives while others
+    /// stream enters in chunks beside their decode rows instead of stalling them for one long step (the closed-loop ITL tail). The waiting
+    /// prompt rows still enter within a share of a generation (larger steps where many prompts wait). 0 (the default) turns it off; ignored
+    /// where <see cref="MaxInterTokenLatency"/> is set (that target replaces it). Off by default: on the RTX PRO 6000 a stretch of 3-4 halves the
+    /// closed-loop ITL p99 of Qwen3.8-27B (CUDA) for 0-5 % throughput, but costs Vulkan K-quant models 14-24 % and small models up to 9 %
+    /// without lowering their tail (docs/benchmarks/1685.md). The environment variable <c>SHARPLIGHT_STEP_STRETCH</c> overrides it for the process.
+    /// </summary>
+    public double MaxStepStretch { get; set; }
+    /// <summary>
     /// Paged KV cache: what happens when the pool runs short of blocks. <see cref="KvAdmissionPolicy.Queue"/> (default) admits a request only
     /// with room for its prompt and some growth, so new requests wait while the pool is full; <see cref="KvAdmissionPolicy.Preempt"/> admits on
     /// the prompt alone and preempts the newest running sequences (recomputing them later) when the running ones need blocks. The

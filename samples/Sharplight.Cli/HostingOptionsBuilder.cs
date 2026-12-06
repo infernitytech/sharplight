@@ -121,6 +121,7 @@ internal static class HostingOptionsBuilder
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
         defaults.MaxInterTokenLatency = settings.MaxItlMs is > 0 ? TimeSpan.FromMilliseconds(settings.MaxItlMs.Value) : defaults.MaxInterTokenLatency;
+        defaults.MaxStepStretch = settings.MaxStepStretch is >= 0 ? settings.MaxStepStretch : defaults.MaxStepStretch;
         defaults.KvAdmission = settings.KvAdmission ?? defaults.KvAdmission;
         defaults.KvCacheTokens = settings.KvCacheTokens ?? defaults.KvCacheTokens;
         defaults.PrefixCache = settings.NoPrefixCache ? false : defaults.PrefixCache;

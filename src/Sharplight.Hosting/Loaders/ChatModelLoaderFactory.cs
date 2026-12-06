@@ -111,6 +111,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 MaxBatchTokens = settings.StepTokens ?? 0,
                 MinBatchTokens = settings.MinStepTokens ?? new EngineOptions().MinBatchTokens,
                 MaxInterTokenLatency = settings.MaxInterTokenLatency,
+                MaxStepStretch = settings.MaxStepStretch ?? new EngineOptions().MaxStepStretch,
                 KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
                 SpeculationMaxBatch = settings.SpeculationMaxBatch,
                 RequestFinished = LogFailures(context),

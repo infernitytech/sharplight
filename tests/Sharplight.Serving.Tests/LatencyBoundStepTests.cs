@@ -21,7 +21,7 @@ public class LatencyBoundStepTests
         PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
     };
 
-    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target, bool tiles = false)
+    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target, bool tiles = false, double stretch = 0)
     {
         var d = new FakeBatchDecoder(8, contextLength: LongContext, maxBatchTokens: 512)
         {
@@ -33,7 +33,7 @@ public class LatencyBoundStepTests
         {
             MinBatchTokens = 0, BatchTokensGranule = 32, TileAwarePrompts = tiles, PricedPromptChunks = false,
             StepCost = new StepCostModel(fixedMs: 2, perRowMs: 0.05, copyMs: 0, frozen: true),
-            MaxInterTokenLatency = target,
+            MaxInterTokenLatency = target, MaxStepStretch = stretch,
         });
         return (d, e);
     }
@@ -82,7 +82,8 @@ public class LatencyBoundStepTests
                     Assert.Contains(rows, r => r >= length);
                     break;
                 case 8:
-                    Assert.All(rows, r => Assert.True(r <= 96, string.Join(",", rows)));
+                    // The last chunk takes the short rest with it (#1685): 96, 96, 115.
+                    Assert.All(rows.SkipLast(1), r => Assert.True(r <= 96, string.Join(",", rows)));
                     Assert.Contains(96, rows);
                     break;
                 default:
@@ -149,6 +150,76 @@ public class LatencyBoundStepTests
             int start = d.Steps.Count;
             await e.Submit(Req(prompt, 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
             Assert.Equal(length, d.Steps.ToList()[start].Sum(x => x.Rows));
+        }
+    }
+
+    /// <summary>
+    /// <see cref="EngineOptions.MaxStepStretch"/> (#1685): the target is a multiple of the decode-only step of the decoding rows. Two sequences
+    /// decode in 2.1 ms, so a stretch of 3 allows 6.3 ms: 86 rows, rounded down to 64 (two 32-row tiles). Off (0) the prompt rides one step of
+    /// all its rows; an absolute <see cref="EngineOptions.MaxInterTokenLatency"/> replaces the stretch (8 ms: 96 rows).
+    /// </summary>
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(3, 0, 64)]
+    [InlineData(3, 8, 96)]
+    public async Task StretchBound_IsRelativeToTheDecodeStep(double stretch, int targetMs, int maxRows)
+    {
+        var (d, e) = Create(targetMs > 0 ? TimeSpan.FromMilliseconds(targetMs) : null, stretch: stretch);
+        using (e)
+        {
+            using var cts = new CancellationTokenSource();
+            var running = Enumerable.Range(0, 2).Select(i => e.Submit(Req(((char)('r' + i)).ToString(), LongContext), cts.Token)).ToList();
+            await T.WaitUntil(() => d.Steps.Count > 20);
+
+            string prompt = new('b', 300);
+            int length = T.Prompt(prompt).Length;
+            int start = d.Steps.Count;
+            var prompted = e.Submit(Req(prompt, LongContext), cts.Token);
+            Assert.True(await T.WaitUntil(() => d.Steps.Count > start + 60));
+            var rows = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).Select(s => s.Sum(x => x.Rows)).ToList();
+            Assert.NotEmpty(rows);
+            if (maxRows == 0)
+            {
+                Assert.Contains(rows, r => r >= length);
+            }
+            else
+            {
+                // The last chunk may take a short rest (at most half a chunk) with it.
+                Assert.All(rows.SkipLast(1), r => Assert.True(r <= maxRows, string.Join(",", rows)));
+                Assert.Contains(maxRows, rows);
+            }
+
+            cts.Cancel();
+            await Task.WhenAll(running.Append(prompted).Select(h => h.CompleteAsync()));
+        }
+    }
+
+    /// <summary>
+    /// A latency-bounded prompt whose rest after a chunk is at most half the chunk takes that rest in the same step (#1685): a separate step
+    /// of a few rows would cost the running streams another prompt-bearing gap.
+    /// </summary>
+    [Fact]
+    public async Task ShortRest_RidesTheLastBoundedChunk()
+    {
+        var (d, e) = Create(null, stretch: 3);
+        using (e)
+        {
+            using var cts = new CancellationTokenSource();
+            var running = Enumerable.Range(0, 2).Select(i => e.Submit(Req(((char)('r' + i)).ToString(), LongContext), cts.Token)).ToList();
+            await T.WaitUntil(() => d.Steps.Count > 20);
+
+            // 62 prompt rows per bounded step (64 rows with the two decode rows): 140 rows take 62 + 78, not 62 + 62 + 16.
+            string prompt = new('b', 139);
+            int length = T.Prompt(prompt).Length;
+            Assert.Equal(140, length);
+            int start = d.Steps.Count;
+            var prompted = e.Submit(Req(prompt, LongContext), cts.Token);
+            Assert.True(await T.WaitUntil(() => d.Steps.Count > start + 20));
+            var chunks = d.Steps.ToList().Skip(start).SelectMany(s => s.Where(x => x.Rows > 1)).Select(x => x.Rows).ToList();
+            Assert.Equal([62, 78], chunks);
+
+            cts.Cancel();
+            await Task.WhenAll(running.Append(prompted).Select(h => h.CompleteAsync()));
         }
     }
 }
