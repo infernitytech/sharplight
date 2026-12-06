@@ -141,6 +141,8 @@ internal static class Gpu
                 return (null, $"no {p.Name} device");
             }
 
+            // One GPU for every slot of the Mac mini (Metal or MoltenVK): wait until no other test run or benchmark uses it (#1898).
+            Sharplight.Testing.GpuLock.Acquire();
             return (options is null ? p.OpenDevice(dev) : p.OpenDevice(dev, options), "");
         }
         catch (Exception e)
