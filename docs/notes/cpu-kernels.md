@@ -80,6 +80,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   graph without integer dots (`StaticInt8MatMulTests`). Fake-quant chains no product absorbs (`Clip(Round(Div(x, s)))[ · d]`, e.g. the
   patch embedding's) run as one `FakeQuantOp` pass. `SHARPLIGHT_CPU_STATIC_INT8=0` / `SHARPLIGHT_CPU_FAKE_QUANT=0` off. Not covered: #1795's
   Accelerate share (these products left `MatMulOp`), clip bounds other than [-128, 127], codes reaching the product through views (patch rows).
+  Whole-chunk sums (#1802, benchmarks/1802.md): weight block scales and activation scale are all 1 there, so the op's tile sums each `KC`
+  (512) chunk in int32 and converts once (`IntGemm.Panels.WholeChunk`: `Groups = 1`, `Group = kc`, the weight chunk's first group's
+  multipliers / offsets; activation tiles packed by `PackDynamic` with group `KC` carry one scale / sum per chunk) — the generic kernels
+  run unchanged. Exact: |u · q| ≤ 255 · 128 over 512 values stays below 2^24 even as a float. ~1.2x per product on Zen 3 `pmaddubsw`;
+  `IntGemmWholeChunkTests` pins the extremes. `SHARPLIGHT_CPU_INT8_WHOLE_CHUNK=0` off.
 
 - Accelerate GEMM on Apple silicon (#1764, benchmarks/1764.md): on macOS with `hw.optional.arm.FEAT_SME` (M4 and later) `MatMulOp`'s f32 GEMM
   path calls Accelerate's `cblas_sgemm` (`AppleBlas`, `MatMulOp.Accelerate.cs`; LibraryImport of the system framework, AOT-safe) instead of the

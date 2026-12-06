@@ -24,7 +24,10 @@ internal static unsafe partial class IntGemm
     /// tile at <paramref name="dst"/> holding the codes c = clip(round(x / <paramref name="scale"/>) + <paramref name="zeroPoint"/>, 0, 255)
     /// - 128: DynamicQuantizeLinear's uint8 codes (a true division, round half to even, as the decomposed graph computes them) shifted
     /// to signed bytes, with activation scale 1 and the exact group sums. <paramref name="zeroPoint"/> must be an integer in [0, 255];
-    /// <paramref name="group"/> must be <see cref="IntDot.BlockSize"/> and <paramref name="k"/> a multiple of it.
+    /// <paramref name="k"/> must be a multiple of <see cref="IntDot.BlockSize"/>. <paramref name="group"/> is <see cref="IntDot.BlockSize"/>
+    /// (a scale and sum per 32 values, for <see cref="Panels(byte*, long, long, byte*, int, int, bool, IntGemmChunkLayout)"/>) or
+    /// <see cref="KC"/> (one per weight chunk of <see cref="KC"/> values, the last one shorter: the tile of
+    /// <see cref="Panels.WholeChunk"/>, #1802).
     /// <paramref name="scratch"/> holds <see cref="PackDynamicScratchBytes"/>(k) bytes.
     /// With <paramref name="lowCounts"/> (tiers without <see cref="ExactProducts"/>, #1794) the lowest code -128 is packed as -127, which
     /// every tile multiplies exactly, and <c>lowCounts[i]</c> receives how many of row i's codes were -128 (the caller adds
@@ -35,16 +38,17 @@ internal static unsafe partial class IntGemm
     {
         float lowest = lowCounts == null ? 0f : 1f;
         long rowBytes = (k + 63) & ~63L;
-        long groups = k / group;
+        long slots = (k + group - 1) / group;
+        int perSlot = group / IntDot.BlockSize;
         float* dx = (float*)(dst + k * MR);
-        float* gs = dx + groups * MR;
+        float* gs = dx + slots * MR;
         for (int i = 0; i < MR; i++)
         {
             sbyte* codes = (sbyte*)(scratch + i * rowBytes);
             if (i >= rows)
             {
                 new Span<byte>(codes, (int)k).Clear();
-                for (long g = 0; g < groups; g++)
+                for (long g = 0; g < slots; g++)
                 {
                     dx[g * MR + i] = 0f;
                     gs[g * MR + i] = 0f;
@@ -54,10 +58,19 @@ internal static unsafe partial class IntGemm
             }
 
             int low = 0;
-            for (long g = 0; g < groups; g++)
+            long blocks = k / IntDot.BlockSize;
+            for (long g = 0; g < slots; g++)
             {
+                // Exact: at most KC codes of magnitude <= 128 per sum.
+                int sum = 0;
+                long end = Math.Min(blocks, (g + 1) * perSlot);
+                for (long b = g * perSlot; b < end; b++)
+                {
+                    sum += QuantizeGroup(x[i] + b * IntDot.BlockSize, scale, zeroPoint, lowest, codes + b * IntDot.BlockSize, ref low);
+                }
+
                 dx[g * MR + i] = 1f;
-                gs[g * MR + i] = QuantizeGroup(x[i] + g * group, scale, zeroPoint, lowest, codes + g * group, ref low);
+                gs[g * MR + i] = sum;
             }
 
             if (lowCounts != null)

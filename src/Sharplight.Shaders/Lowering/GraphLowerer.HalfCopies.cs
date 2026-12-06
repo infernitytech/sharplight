@@ -147,14 +147,14 @@ internal sealed partial class GraphLowerer
 
                 if (throughReshapes)
                 {
-                    // Every reader takes rows of the same length, whole norm rows each.
+                    // Every reader takes rows of the same length, whole norm rows each (rank 3: rows of a batch-leading x, #1797).
                     var xShape = node.Inputs[0].Shape;
-                    if (xShape.Rank != 2 || xShape[1].IsSymbolic || xShape[1].Fixed % k != 0 || (any && xShape[1].Fixed != readerK))
+                    if (xShape.Rank is < 2 or > 3 || xShape[-1].IsSymbolic || xShape[-1].Fixed % k != 0 || (any && xShape[-1].Fixed != readerK))
                     {
                         return null;
                     }
 
-                    readerK = xShape[1].Fixed;
+                    readerK = xShape[-1].Fixed;
                 }
 
                 // The weights' stored type (repacked formats such as Q8_0R decide the GEMM), else the graph's.

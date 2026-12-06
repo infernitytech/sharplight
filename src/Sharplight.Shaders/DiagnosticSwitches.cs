@@ -1199,8 +1199,8 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
-    /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c>
-    /// keeps the f32 K / V slices.
+    /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); on Metal with tensor operations the
+    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 
@@ -1375,6 +1375,18 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_ATTN_STRIDED_KV=0</c> copies them to dense rows first.
     /// </summary>
     public static bool AttentionStridedKv { get; } = IsNotZero("SHARPLIGHT_ATTN_STRIDED_KV");
+
+    /// <summary>
+    /// True (default) when <c>fa</c> reads strided K / V rows in place on devices with 8x8 fragments only (Metal, where bidirectional
+    /// attention runs <c>fa</c> instead of <c>fe</c>; #1797); <c>SHARPLIGHT_ATTN_FA_STRIDED_KV=0</c> copies them to dense rows first.
+    /// </summary>
+    public static bool AttentionFlashStridedKv { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_STRIDED_KV");
+
+    /// <summary>
+    /// True (default) when bidirectional attention's key-range combine writes the row-ranged f16 copy of its output that the o projection
+    /// reads, on devices with 8x8 fragments only (Metal; #1797); <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
+    /// </summary>
+    public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
 
     /// <summary>True when decode attention may split the keys over several workgroups.</summary>
     public static bool AttentionSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT");

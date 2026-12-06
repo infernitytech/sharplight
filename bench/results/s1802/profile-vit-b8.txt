@@ -1,0 +1,18 @@
+== SHARPLIGHT_CPU_INT8_WHOLE_CHUNK=0
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu    70.667 ms  30.2%     12 ops
+  MatMul.StaticInt8 2304x768+Scale+QDQ+Bias    49.221 ms  21.1%     12 ops
+  MatMul.StaticInt8 768x768+Scale+QDQ+Bias+Add    19.888 ms   8.5%     12 ops
+  MatMul.StaticInt8 1000x768+Scale+Bias        0.044 ms   0.0%      1 ops
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu                                         6023.3 us
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu                                         5978.4 us
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu                                         5952.2 us
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu                                         5914.7 us
+== SHARPLIGHT_CPU_INT8_WHOLE_CHUNK=1
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu    59.333 ms  28.5%     12 ops
+  MatMul.StaticInt8 2304x768+Scale+QDQ+Bias    40.261 ms  19.3%     12 ops
+  MatMul.StaticInt8 768x768+Scale+QDQ+Bias+Add    16.037 ms   7.7%     12 ops
+  MatMul.StaticInt8 1000x768+Scale+Bias        0.042 ms   0.0%      1 ops
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu                                         5101.5 us
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu                                         5004.4 us
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu                                         4991.5 us
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu                                         4968.8 us

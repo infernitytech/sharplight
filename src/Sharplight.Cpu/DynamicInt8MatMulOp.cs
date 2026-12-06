@@ -9,7 +9,8 @@ namespace Sharplight.Cpu;
 /// f32 rows x, runtime one-element s, z (an integer) and z', and a weight of int8 codes W [N, K] (stored as <see cref="WeightFormat.Q8_0"/>
 /// blocks with scale 1), followed by the per-column scale and bias of the file (<c>Mul</c> by a [N] or one-element vector, <c>Add</c>).
 /// The rows are quantized while their <see cref="IntGemm"/> tiles are packed (<see cref="IntGemm.PackDynamic"/>: codes u - 128) and
-/// multiplied on the integer tile; the zero points go into one column term: Σ (u - z') · w = Σ (u - 128) · w + (128 - z') · Σ w.
+/// multiplied on the integer tile, which sums each <see cref="IntGemm.KC"/> chunk in int32 and converts once (<see cref="IntGemm.Panels.WholeChunk"/>,
+/// #1802: weight block scales and activation scale are all 1); the zero points go into one column term: Σ (u - z') · w = Σ (u - 128) · w + (128 - z') · Σ w.
 /// The stored tile is ((sum + (128 - z') · Σ w) · scale + bias) · post-scale (DINOv2's layer scale), then <see cref="OutputEpilogue"/>
 /// (bias, residual, activation).
 /// </summary>
@@ -24,6 +25,12 @@ namespace Sharplight.Cpu;
 internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
 {
     private const int GemmMinTilesPerBlock = 4;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CPU_INT8_WHOLE_CHUNK=0</c> converts and scales the tile's int32 sums every 32 values (the generic Q8_0 form) instead of
+    /// once per <see cref="IntGemm.KC"/> chunk (#1802; A/B).
+    /// </summary>
+    private static readonly bool s_wholeChunk = FeatureToggles.ReadBool("SHARPLIGHT_CPU_INT8_WHOLE_CHUNK") is not false;
 
     private readonly TRef _x;
     private readonly TRef _scale;
@@ -49,6 +56,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
     private readonly long _k;
     private readonly long _rowBytes;
     private readonly int _group;
+    private readonly int _aGroup;
     private readonly IntGemmChunkLayout _layout;
     private readonly float** _xrows;
     private readonly float* _offsets;
@@ -116,6 +124,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         _epilogue = epilogue;
         _group = IntGemm.GroupOf(WeightFormat.Q8_0);
         _layout = IntGemm.LayoutOf(WeightFormat.Q8_0, _group, IntGemm.NeedsSigns(false));
+        _aGroup = s_wholeChunk ? IntGemm.KC : _group;
         _rowBytes = k / Quant.BlockSize(WeightFormat.Q8_0) * Quant.BlockBytes(WeightFormat.Q8_0);
         _w = Mem.Alloc(n * _rowBytes, false);
         _columnSums = (float*)Mem.Alloc(n * sizeof(float), false);
@@ -201,7 +210,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         Fill(_postScales, _columnPostScale);
 
         _mTiles = (int)((_m + IntGemm.MR - 1) / IntGemm.MR);
-        _aTileBytes = IntGemm.ATileBytes(_k, _group);
+        _aTileBytes = IntGemm.ATileBytes(_k, _aGroup);
         _aTiles = ThreadScratch.Get(ThreadScratch.Caller, _mTiles * _aTileBytes);
         CpuParallel.For(_mTiles, _packBody);
         _panels = (int)((_n + IntGemm.NR - 1) / IntGemm.NR);
@@ -235,7 +244,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         long r0 = (long)tile * IntGemm.MR;
         int rows = (int)Math.Min(IntGemm.MR, _m - r0);
         byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, IntGemm.PackDynamicScratchBytes(_k));
-        IntGemm.PackDynamic(_xrows + r0, rows, _k, _group, _s, _z, _aTiles + tile * _aTileBytes, scratch, _correctLow ? _lowCounts + r0 : null);
+        IntGemm.PackDynamic(_xrows + r0, rows, _k, _aGroup, _s, _z, _aTiles + tile * _aTileBytes, scratch, _correctLow ? _lowCounts + r0 : null);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -267,7 +276,10 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
             bool last = kb + kc >= _k;
             for (int t = t0; t < t1; t++)
             {
-                var p = new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, signs, _layout);
+                // Every weight block has scale 1 and the activation scale is 1: the whole chunk sums in int32 (#1802).
+                var p = s_wholeChunk
+                    ? IntGemm.Panels.WholeChunk(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, signs, _layout)
+                    : new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, signs, _layout);
                 float* c = y + (long)t * mr * _n + n0;
                 int rows = (int)Math.Min(mr, _m - (long)t * mr);
                 if (rows == mr && cols == nr)

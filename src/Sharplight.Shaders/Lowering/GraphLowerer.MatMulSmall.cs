@@ -270,16 +270,18 @@ internal sealed partial class GraphLowerer
     /// The unsplit <c>gemm_sg</c> (tensor-operation form 2) with <paramref name="epilogue"/> in its store (#1757): it undoes the row-ranged
     /// copy's row scales before the group, so no <c>f16_range_unscale</c> follows, and where every reader of the group's output is an
     /// f16 GEMM it also writes that output's f16 copy (<c>MM_EPI_F16</c>, as gemm_cm2's #1708 store; the readers' <c>to_f16_ranged</c>
-    /// launch then does not run). Returns the bindings it serves.
+    /// launch then does not run). Where attention reads the group's output (<see cref="SmallMatrixKvHalfCopy"/>, #1797) it writes the f16
+    /// K / V rows instead (<c>Y_HALF</c>; 2 without their f32 rows once every reader takes the copy). Returns the bindings it serves.
     /// </summary>
     private Func<Bindings, bool> EmitSmallMatrixEpilogueGemm(MatMulPlan p, MatMulPlan halfPlan, TensorRef half, MatMulEpilogueCode epilogue, SmallMatrixTile tile)
     {
         var condition = _launchCondition;
         bool Unsplit(long rows) => rows > MatvecMaxRows && p.SplitRows(rows) == 1;
         Func<Bindings, bool> rows = b => Unsplit(p.RowCount(b));
-        var storedHalf = !_opt.Has(Runtime.DeviceFeatures.SubgroupOps) ? null : EpilogueHalfCopy(epilogue.OutputValue, epilogue.Output, Unsplit);
+        var kv = _smallMatrixKvCopies.GetValueOrDefault(p.Node);
+        var storedHalf = !_opt.Has(Runtime.DeviceFeatures.SubgroupOps) || kv is not null ? null : EpilogueHalfCopy(epilogue.OutputValue, epilogue.Output, Unsplit);
         var flags = storedHalf is not null && _rangeScales.ContainsKey(storedHalf) ? RangeFlags(p.X.Shape[0] * p.RowsPerLead) : null;
-        CompiledKernel Kernel(int copyMode)
+        CompiledKernel Kernel(int copyMode, int kvMode = 0)
         {
             var macros = new Dictionary<string, string>(halfPlan.Macros) { ["GEMM_SPLITK"] = "1", ["GEMM_TM"] = "2", ["SG_TM2_K"] = SmallMatrixTm2Step(p.K).ToString(CultureInfo.InvariantCulture) };
             foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
@@ -296,11 +298,19 @@ internal sealed partial class GraphLowerer
                 }
             }
 
-            return MatMulEpilogueKernel(epilogue, "gemm_sg", macros);
+            return MatMulEpilogueKernel(epilogue, "gemm_sg", kvMode > 0 ? kv!.With(macros, kvMode) : macros);
         }
 
         List<KernelVariant> variants;
-        if (storedHalf is not null)
+        if (kv is not null)
+        {
+            variants =
+            [
+                new KernelVariant(b => rows(b) && !kv.HalfOnly, Kernel(0, 1), b => SmallMatrixGrid(p, b, 1, tile)),
+                new KernelVariant(b => rows(b) && kv.HalfOnly, Kernel(0, 2), b => SmallMatrixGrid(p, b, 1, tile)),
+            ];
+        }
+        else if (storedHalf is not null)
         {
             // MM_EPI_F16 2 (no f32 rows below 2^15) from the row count on which every reader takes the copy.
             var copyOf = epilogue.OutputValue;
@@ -317,9 +327,9 @@ internal sealed partial class GraphLowerer
             variants = [new KernelVariant(rows, Kernel(0), b => SmallMatrixGrid(p, b, 1, tile))];
         }
 
-        KernelArg[] copyArgs = storedHalf is null ? [] : flags is null ? [Pointer(storedHalf)] : [Pointer(storedHalf), Pointer(flags)];
-        TensorRef[] copyWrites = storedHalf is null ? [] : flags is null ? [storedHalf] : [storedHalf, flags];
-        Emit(MatMulLabel(p) + epilogue.Label + (storedHalf is null ? "" : " f16 copy"), [p.Node, .. epilogue.Group], variants,
+        KernelArg[] copyArgs = kv is not null ? [Pointer(kv.Copy)] : storedHalf is null ? [] : flags is null ? [Pointer(storedHalf)] : [Pointer(storedHalf), Pointer(flags)];
+        TensorRef[] copyWrites = kv is not null ? [kv.Copy] : storedHalf is null ? [] : flags is null ? [storedHalf] : [storedHalf, flags];
+        Emit(MatMulLabel(p) + epilogue.Label + (storedHalf is null ? "" : " f16 copy") + (kv is null ? "" : " →f16 k/v"), [p.Node, .. epilogue.Group], variants,
             [Pointer(half), Pointer(p.W), Pointer(epilogue.Output), .. MatMulEpilogueArgs(epilogue), .. copyArgs, TokenArg(p.X, p.RowsPerLead)],
             [half, p.W, .. epilogue.Args], [epilogue.Output, .. copyWrites]);
         Func<Bindings, bool> served = b => (condition?.Invoke(b) ?? true) && rows(b);
@@ -394,17 +404,26 @@ internal sealed partial class GraphLowerer
 
         var stored = SmallMatrixEpilogue(p, epilogue) ? epilogue : null;
         var y = stored?.Output ?? p.Y;
-        reduceArgs = [.. reduceArgs[..^2], Pointer(y), .. MatMulEpilogueArgs(stored), reduceArgs[^1]];
-        CompiledKernel Reduce(int split)
+        // #1797: the reduction of the Q / K / V projection also writes attention's f16 K / V rows (Y_HALF 2: their f32 rows not).
+        var kv = stored is null ? null : _smallMatrixKvCopies.GetValueOrDefault(p.Node);
+        KernelArg[] kvArgs = kv is null ? [] : [Pointer(kv.Copy)];
+        reduceArgs = [.. reduceArgs[..^2], Pointer(y), .. MatMulEpilogueArgs(stored), .. kvArgs, reduceArgs[^1]];
+        CompiledKernel Reduce(int split, int kvMode)
         {
             var macros = new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+            if (kvMode > 0)
+            {
+                macros = kv!.With(macros, kvMode);
+            }
+
             return stored is null ? Lib("matmul.slang", "splitk_reduce", macros) : MatMulEpilogueKernel(stored, "splitk_reduce", macros);
         }
 
-        Emit($"matmul {p.Node.Output.Name} split-k reduce{stored?.Label}", [p.Node, .. stored?.Group ?? []],
-            [.. splits.Select(v => v.Split).Distinct().Order().Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split,
-                Reduce(split), b => new Grid(Grid.Div(p.RowCount(b) * n, 256))))],
-            reduceArgs, ranged ? [partial, activations, .. stored?.Args ?? []] : [partial, .. stored?.Args ?? []], [y]);
+        (int Mode, Func<Bindings, bool> When)[] modes = kv is null ? [(0, _ => true)] : [(1, _ => !kv.HalfOnly), (2, _ => kv.HalfOnly)];
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{stored?.Label}{(kv is null ? "" : " →f16 k/v")}", [p.Node, .. stored?.Group ?? []],
+            [.. splits.Select(v => v.Split).Distinct().Order().SelectMany(split => modes.Select(m => new KernelVariant(
+                b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && m.When(b), Reduce(split, m.Mode), b => new Grid(Grid.Div(p.RowCount(b) * n, 256)))))],
+            reduceArgs, ranged ? [partial, activations, .. stored?.Args ?? []] : [partial, .. stored?.Args ?? []], kv is null ? [y] : [y, kv.Copy]);
         if (stored is null)
         {
             return null;

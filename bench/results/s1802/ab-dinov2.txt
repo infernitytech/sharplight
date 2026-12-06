@@ -1,0 +1,8 @@
+b=1 pass=1 old min 413.5 med 513.5 rms 0.2157 runs 29
+b=1 pass=1 new min 329.0 med 410.9 rms 0.2157 runs 30
+b=1 pass=2 old min 331.9 med 389.0 rms 0.2157 runs 30
+b=1 pass=2 new min 367.6 med 490.5 rms 0.2157 runs 30
+b=8 pass=1 old min 2643.1 med 2896.6 rms 0.2615 runs 10
+b=8 pass=1 new min 2919.7 med 3004.0 rms 0.2615 runs 10
+b=8 pass=2 old min 3198.2 med 3318.0 rms 0.2615 runs 10
+b=8 pass=2 new min 2817.4 med 3105.2 rms 0.2615 runs 10
