@@ -357,6 +357,41 @@ public sealed class EncoderEpilogueGemmTests
         }
     }
 
+    /// <summary>
+    /// #1917: DeBERTa-v3-large's MLP widths (1024 → 4096 → 1024) under fast matrix precision at a dynamic row count. At 12 rows the up
+    /// projection runs on the skinny GEMM with the bias + GELU in its store, which writes no f16 copy of the group's output: the down
+    /// projection must convert its input there (#1748's split-K reduction copy had registered the copy as written at every split row
+    /// count, so the down projection read stale rows). At 40 rows gemm_cm2's split-K reduction writes the copy. Checked per row.
+    /// </summary>
+    [Theory]
+    [InlineData(12)]
+    [InlineData(40)]
+    public void SkinnyRowsMlpBlockMatchesCpu(int tokens)
+    {
+        Gpu.Require();
+        const int Hidden = 1024;
+        const int Inner = 4096;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, Hidden);
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11, 0.5f), Inner), b.MatMul(x, tg.RandW("w1", DataType.F16, 0.06f, Inner, Hidden)));
+        var gelu = b.Unary("Gelu", up);
+        var down = b.Add(tg.Const("b2", Rnd.F(Hidden, 12, 0.5f), Hidden), b.MatMul(gelu, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner)));
+        b.Output("y", b.Add(down, x));
+        var graph = b.Build();
+        // A larger step first, so the copy's rows hold other values when the skinny step runs.
+        long[] rows = [40, tokens];
+        var steps = rows.Select((t, i) => new Step(t, 0, (x, Rnd.F(t * Hidden, 5 + i)))).ToList();
+
+        var got = Diff.RunVulkan(graph, steps, maxTokens: 64, precision: MatrixPrecision.Fast);
+        var want = Diff.RunCpu(graph, steps, maxTokens: 64);
+
+        for (int s = 0; s < steps.Count; s++)
+        {
+            AssertRowsClose(got[s], want[s], Hidden, $"{rows[s]} rows: ");
+        }
+    }
+
     /// <summary>Each row of <paramref name="got"/> within 1 % of its largest reference value.</summary>
     private static void AssertRowsClose(ReadOnlySpan<float> got, ReadOnlySpan<float> want, int width, string what)
     {

@@ -27,7 +27,7 @@ internal sealed class EsmFold
     private readonly float[] _recycleDistogram;      // [15, C_z]
     private readonly FoldingLayerNorm _recycleS;
     private readonly FoldingLayerNorm _recycleZ;
-    private readonly FoldingTrunkBlock[] _blocks;
+    private readonly Lazy<FoldingTrunkBlock[]> _blocks;
     private readonly FoldingLinear _toStructureS;
     private readonly FoldingLinear _toStructureZ;
     private readonly StructureModule _structure;
@@ -55,7 +55,8 @@ internal sealed class EsmFold
             throw new InvalidDataException("ESMFold: the position or recycling embedding does not fit the configuration.");
         }
 
-        _blocks = [.. Enumerable.Range(0, config.Blocks).Select(b => new FoldingTrunkBlock(weights, $"{p}trunk.blocks.{b}", config))];
+        // The host blocks (~2.7 GB of f32 weights) are read only when a pass runs the trunk on the host.
+        _blocks = new(() => [.. Enumerable.Range(0, config.Blocks).Select(b => new FoldingTrunkBlock(weights, $"{p}trunk.blocks.{b}", config))]);
         _toStructureS = FoldingLinear.Read(weights, p + "trunk.trunk2sm_s");
         _toStructureZ = FoldingLinear.Read(weights, p + "trunk.trunk2sm_z");
         _structure = new StructureModule(weights, p + "trunk.structure_module", config);
@@ -77,9 +78,11 @@ internal sealed class EsmFold
     /// <param name="sequenceState">The graph's sequence state of the residues [L, C_s] (the special tokens' rows left out).</param>
     /// <param name="restypes">The residue types (AlphaFold order, 20 = unknown).</param>
     /// <param name="passes">Trunk passes (1 + recycles).</param>
-    /// <param name="cancellationToken">Checked between trunk blocks.</param>
+    /// <param name="deviceTrunk">Runs the trunk blocks on the model's devices, or <see langword="null"/> for the host blocks.</param>
+    /// <param name="cancellationToken">Checked between trunk blocks (between passes on a device).</param>
     /// <returns>Atom37 positions [L, 37, 3], per-atom pLDDT [L, 37] (0-1), pTM, predicted aligned error [L, L] (Å).</returns>
-    public (float[] Atom37, float[] Plddt, float Ptm, float[] AlignedError) Run(float[] sequenceState, int[] restypes, int passes, CancellationToken cancellationToken)
+    public (float[] Atom37, float[] Plddt, float Ptm, float[] AlignedError) Run(float[] sequenceState, int[] restypes, int passes, DeviceFoldingTrunk? deviceTrunk,
+        CancellationToken cancellationToken)
     {
         int n = restypes.Length;
         int cs = _sequenceChannels;
@@ -102,10 +105,18 @@ internal sealed class EsmFold
             FoldingMath.Add(s0, s);
             var z = _recycleZ.Apply(recycleZ, n * n);
             AddPairEmbeddings(z, bins, n);
-            foreach (var block in _blocks)
+            if (deviceTrunk is not null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                block.Run(s, z, n);
+                deviceTrunk.Run(s, z, n);
+            }
+            else
+            {
+                foreach (var block in _blocks.Value)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    block.Run(s, z, n);
+                }
             }
 
             (atom14, state) = _structure.Run(_toStructureS.Apply(s, n), _toStructureZ.Apply(z, n * n), restypes);

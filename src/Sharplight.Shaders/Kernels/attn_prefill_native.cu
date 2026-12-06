@@ -61,7 +61,8 @@
 // the f32 global scales) and p.ys the f32 scales of their 16-value groups (K / 16 per row, dense). A 16-value group is output fragments
 // 2m, 2m + 1 of a warp's rows: the lane holds its values 2 c4, 2 c4 + 1 and 2 c4 + 8, 2 c4 + 9, i.e. the group's code bytes 2 c4 and
 // 2 c4 + 1, as gemm_fp4_native.cu's F4_QOUT. The row's maximum spans all heads, so each group is coded against its own exact scale,
-// amax / 6 or amax / 4 (the smaller squared error; ties keep amax / 6), in F4_QOUT's arithmetic and in phases over all the lane's rows
+// amax / 6 or amax / 4 (the smaller squared error; ties keep amax / 6), in F4_QOUT's arithmetic bit for bit (fn_qerr, #1900: quantize_fp4.cu's
+// Q4N_EXACT codes the other steps' rows alike) and in phases over all the lane's rows
 // (maxima, quad shuffles, codes and errors, quad shuffles, stores); fp4_rescale.cu then sets the global scales and the E4M3 scale plane.
 // FN_GATE (#1480): the output rows are multiplied by sigmoid(gate) before they are stored (a gated attention layer's attn · sigmoid(gate),
 // Qwen3.5 / 3.8 attn_output_gate): p.gate holds f32 values, element (t, h, d) at t * GS0 + h * GS1 + d (t the row of the step, the same
@@ -329,6 +330,23 @@ __device__ __forceinline__ float2 fn_e2m1x2_value(fn_u32 c)
     asm("{\n.reg .b8 t;\n.reg .b32 h;\n.reg .b16 l, u;\ncvt.u8.u32 t, %2;\ncvt.rn.f16x2.e2m1x2 h, t;\nmov.b32 {l, u}, h;\n"
         "cvt.f32.f16 %0, l;\ncvt.f32.f16 %1, u;\n}" : "=f"(lo), "=f"(hi) : "r"(c));
     return make_float2(lo, hi);
+}
+
+// gemm_fp4_native.cu's f4n_qerr, the same text (keep the three copies alike, with quantize_fp4.cu's; #1900): one lane's part of a group's
+// choice between amax / 6 and amax / 4. Every rounding is explicit, so the codes are those quantize_fp4.cu's Q4N_EXACT form gives the
+// f32 rows of the steps without this store, bit for bit.
+__device__ __forceinline__ float fn_qerr(float a0, float b0, float a1, float b1, float i6, float i4, fn_u32& c6, fn_u32& c4)
+{
+    const fn_u32 p0 = fn_e2m1x2(__fmul_rn(a0, i6), __fmul_rn(b0, i6)), p1 = fn_e2m1x2(__fmul_rn(a1, i6), __fmul_rn(b1, i6));
+    const fn_u32 q0 = fn_e2m1x2(__fmul_rn(a0, i4), __fmul_rn(b0, i4)), q1 = fn_e2m1x2(__fmul_rn(a1, i4), __fmul_rn(b1, i4));
+    const float2 v0 = fn_e2m1x2_value(p0), v1 = fn_e2m1x2_value(p1), u0 = fn_e2m1x2_value(q0), u1 = fn_e2m1x2_value(q1);
+    const float d0 = fmaf(a0, i6, -v0.x), d1 = fmaf(b0, i6, -v0.y), d2 = fmaf(a1, i6, -v1.x), d3 = fmaf(b1, i6, -v1.y);
+    const float e0 = fmaf(a0, i4, -u0.x), e1 = fmaf(b0, i4, -u0.y), e2 = fmaf(a1, i4, -u1.x), e3 = fmaf(b1, i4, -u1.y);
+    const float s6 = fmaf(d3, d3, fmaf(d2, d2, fmaf(d1, d1, __fmul_rn(d0, d0))));
+    const float s4 = fmaf(e3, e3, fmaf(e2, e2, fmaf(e1, e1, __fmul_rn(e0, e0))));
+    c6 = p0 | (p1 << 8);
+    c4 = q0 | (q1 << 8);
+    return fmaf(4.0f, s6, __fmul_rn(-9.0f, s4));
 }
 #endif
 
@@ -1605,15 +1623,11 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     {
         const int mr = q / (2 * FN_QG), e = (q / FN_QG) % 2, mg = q % FN_QG;
         const float a0 = o[mr][2 * mg][2 * e], a1 = o[mr][2 * mg][2 * e + 1], b0 = o[mr][2 * mg + 1][2 * e], b1 = o[mr][2 * mg + 1][2 * e + 1];
-        const float ra = qm[q] > 0.0f ? 1.0f / qm[q] : 0.0f;
-        const float i6 = ra * 6.0f, i4 = ra * 4.0f;
-        const fn_u32 p0 = fn_e2m1x2(a0 * i6, b0 * i6), p1 = fn_e2m1x2(a1 * i6, b1 * i6);
-        const fn_u32 q0 = fn_e2m1x2(a0 * i4, b0 * i4), q1 = fn_e2m1x2(a1 * i4, b1 * i4);
-        const float2 v0 = fn_e2m1x2_value(p0), v1 = fn_e2m1x2_value(p1), u0 = fn_e2m1x2_value(q0), u1 = fn_e2m1x2_value(q1);
-        const float d0 = fmaf(a0, i6, -v0.x), d1 = fmaf(b0, i6, -v0.y), d2 = fmaf(a1, i6, -v1.x), d3 = fmaf(b1, i6, -v1.y);
-        const float e0 = fmaf(a0, i4, -u0.x), e1 = fmaf(b0, i4, -u0.y), e2 = fmaf(a1, i4, -u1.x), e3 = fmaf(b1, i4, -u1.y);
-        qd[q] = 4.0f * (d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3) - 9.0f * (e0 * e0 + e1 * e1 + e2 * e2 + e3 * e3);
-        qc[q] = p0 | (p1 << 8) | (q0 << 16) | (q1 << 24);
+        const float ra = qm[q] > 0.0f ? __frcp_rn(qm[q]) : 0.0f;
+        const float i6 = __fmul_rn(ra, 6.0f), i4 = __fmul_rn(ra, 4.0f);
+        fn_u32 c6, c4;
+        qd[q] = fn_qerr(a0, b0, a1, b1, i6, i4, c6, c4);
+        qc[q] = c6 | (c4 << 16);
     }
 #pragma unroll
     for (int x = 1; x <= 2; x <<= 1)
@@ -1698,7 +1712,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             for (int mg = 0; mg < FN_QG; mg++)
             {
                 const int q = r * FN_QG + mg;
-                const float v = qm[q] * (qd[q] > 0.0f ? 0.25f : (1.0f / 6.0f));
+                const float v = __fmul_rn(qm[q], qd[q] > 0.0f ? 0.25f : (1.0f / 6.0f));
                 sc[mg % FN_QG4] = (fn_u32)(mg / FN_QG4) == c4 ? v : sc[mg % FN_QG4];
             }
             if (FN_QG4 == 1)

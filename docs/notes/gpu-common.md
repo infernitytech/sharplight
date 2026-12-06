@@ -250,6 +250,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   without range scales, flags or fixup. And `splitk_reduce` applying the group writes the copy at the split row counts (`MM_EPI_F16`, one
   2-byte store per value + flags; `ReduceHalfStore`, `SplitReduceWritesHalfCopy`: the plain reduction only, not the fused split-K / slice sums /
   decode GEMMs), followed by its own fixup. Switches: `SHARPLIGHT_ATTN_O_F16_COPY=0`, `SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0`.
+  A producer copy's row predicate must leave out the row counts other launches of the same matmul serve (#1917): the skinny GEMM
+  (`gemm_sk`, up to 16 rows), the hand-written K-quant GEMM, Metal's two-tile few-row MMA and the int8 / fp8 / fp4 GEMMs from `belowFrom`
+  write no copy, so `EmitMatMulLaunches(..., elsewhere)` passes those rows to `EmitHalfActivationMatMul`. Before, the split-row copy claimed
+  DeBERTa-v3-large's 12-row up projection (1024 → 4096 on gemm_sk), and the down projection read stale f16 rows (GLiNER large models wrong
+  on CUDA and Vulkan; `EncoderEpilogueGemmTests.SkinnyRowsMlpBlockMatchesCpu`).
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:

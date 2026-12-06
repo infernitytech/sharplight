@@ -40,7 +40,9 @@ internal sealed partial class GraphLowerer
     /// <c>fp4_rescale.cu</c>; #1276): when every reader of the attention's output is the FP4 GEMM taking its rows of HQ · DV values (through the [T, HQ · DV] reshape;
     /// <see cref="PrefillCopyCode(Value, long, bool)"/>)
     /// and the output is a dense f32 root value of the arena with HQ · DV a multiple of 256, from <see cref="AttentionFp4FirstRows"/> rows
-    /// (<c>SHARPLIGHT_ATTN_FP4_MIN_ROWS</c>; off for batch-invariant loads: the codes differ from <c>quantize_fp4</c>'s). A step writes FP4 rows
+    /// (<c>SHARPLIGHT_ATTN_FP4_MIN_ROWS</c>). Since #1900 the launch codes each group in <c>f4n_qerr</c>'s arithmetic and every other step
+    /// of the rows runs <c>quantize_fp4</c>'s <c>Q4N_EXACT</c> form (<see cref="_fp4ExactRoots"/>), so the rows are batch-invariant and the
+    /// store also runs for batch-invariant loads. A step writes FP4 rows
     /// instead of f32 rows when its launch selects one of <paramref name="fp4Forms"/>' native variants first, no other launch writes rows of the
     /// output (<paramref name="otherWriters"/>: the mixed step's decode launch) and every reader is known to take the FP4 rows (checked after
     /// lowering, <see cref="ReadersUseCopy"/>). Returns the f32 launch's variants (none selected at those steps) and the store, or the
@@ -49,7 +51,7 @@ internal sealed partial class GraphLowerer
     private (List<KernelVariant> Variants, AttentionFp4Store? Store) PlanAttentionFp4(AttentionPlan plan, List<KernelVariant> variants,
         Dictionary<CompiledKernel, Func<KernelVariant>> fp4Forms, Func<Bindings, bool>? otherWriters)
     {
-        long min = DiagnosticSwitches.AttentionFp4MinRows ?? (_opt.Compile.BatchInvariant ? 0 : AttentionFp4FirstRows);
+        long min = DiagnosticSwitches.AttentionFp4MinRows ?? AttentionFp4FirstRows;
         var value = plan.Node.Output;
         var o = plan.Output;
         long k = plan.HQ * plan.DV;
@@ -62,6 +64,9 @@ internal sealed partial class GraphLowerer
             return (variants, null);
         }
 
+        // Every step codes the o projection's FP4 rows as the store does (quantize_fp4's Q4N_EXACT for y→fp4 and the projection's own
+        // quantize), also where this compile's steps never reach the store: a row's codes do not depend on the step (#1900, as #1476).
+        _fp4ExactRoots.Add(value);
         var q = plan.Q;
         long rowsMax = q.Symbol is null ? q.Shape[0] : Bound(Dim.Sym(q.Symbol));
         min = Math.Max(min, AttentionFp4FirstRows);
@@ -119,7 +124,7 @@ internal sealed partial class GraphLowerer
             [new KernelVariant(stores, Fp4RescaleKernel(store.K), b => new Grid(Grid.Div(Rows(b, q), Fp4RescaleRows)))],
             [Pointer(store.Scales), Pointer(store.Copy), TokenArg(q)], [store.Scales], [store.Copy]);
         Emit($"attention {plan.Node.Output.Name} y→fp4", [plan.Node],
-            [new KernelVariant(b => Rows(b, q) >= min && !stores(b), QuantizeFp4Kernel(store.K, store.K), b => new Grid((uint)Rows(b, q)))],
+            [new KernelVariant(b => Rows(b, q) >= min && !stores(b), QuantizeFp4Kernel(store.K, store.K, exact: true), b => new Grid((uint)Rows(b, q)))],
             [Pointer(plan.Output), Pointer(store.Copy), TokenArg(q)], [plan.Output], [store.Copy]);
         _fp4Copies[plan.Node.Output] = (store.Copy, store.K, min);
     }

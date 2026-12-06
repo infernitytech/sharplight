@@ -1,13 +1,14 @@
 using Sharplight.Embeddings;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Bio;
 
 /// <summary>
 /// The built-in <see cref="IProteinStructurePredictor"/>: runs the <see cref="WellKnown.PredictStructureGraph"/> (the language model and the projection
-/// of its mixed hidden states) on the model's devices, then ESMFold's folding trunk, structure module and confidence heads on the host
-/// (<see cref="EsmFold"/>, weights read once at construction).
+/// of its mixed hidden states) on the model's devices, then ESMFold's folding trunk (on a GPU as <see cref="DeviceFoldingTrunk"/>, #1870; else on the
+/// host), structure module and confidence heads (<see cref="EsmFold"/>, host weights read once at construction).
 /// </summary>
 internal sealed class ProteinStructurePredictorClient : IProteinStructurePredictor
 {
@@ -17,6 +18,7 @@ internal sealed class ProteinStructurePredictorClient : IProteinStructurePredict
     private readonly TaskModel _model;
     private readonly PackedBatchRunner _runner;
     private readonly EsmFold _fold;
+    private readonly DeviceFoldingTrunk? _deviceTrunk;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>Compiles the structure graph of <paramref name="model"/> onto its devices and reads the folding head's weights.</summary>
@@ -37,6 +39,15 @@ internal sealed class ProteinStructurePredictorClient : IProteinStructurePredict
         {
             _runner.Dispose();
             throw new InvalidDataException($"Model '{def.Name}': '{WellKnown.FoldingSequenceStateOutput}' has {_runner.OutputWidth} columns; the folding trunk takes {_fold.SequenceChannels}.");
+        }
+
+        // The trunk takes the devices where the audio front end does (CUDA, Metal, discrete Vulkan GPUs); on the CPU the host blocks stay (tuned f32
+        // code, no compilation per length).
+        // SHARPLIGHT_FOLDING_DEVICE_TRUNK=0|1 overrides the choice (A/B measurements, DiagnosticSwitches).
+        var first = model.Options.Devices.Count > 0 ? model.Options.Devices[0].Device : null;
+        if (first is not null && (FeatureToggles.ReadBool("SHARPLIGHT_FOLDING_DEVICE_TRUNK") ?? TaskLoadOptions.TakesGraphByDefault(first.Info)))
+        {
+            _deviceTrunk = new DeviceFoldingTrunk(graph => model.Compile(graph), name => def.Weights.GetValueOrDefault(name), config);
         }
 
         MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens) - 2;
@@ -100,7 +111,7 @@ internal sealed class ProteinStructurePredictorClient : IProteinStructurePredict
             rows.Span.Slice(cs, n * cs).CopyTo(state);
         }
 
-        var (atom37, plddt, ptm, alignedError) = _fold.Run(state, restypes, passes, cancellationToken);
+        var (atom37, plddt, ptm, alignedError) = _fold.Run(state, restypes, passes, _deviceTrunk, cancellationToken);
         var pool = _model.BufferPool;
         PooledBuffer<float>? positions = null, mask = null, confidence = null, error = null;
         try
@@ -136,6 +147,7 @@ internal sealed class ProteinStructurePredictorClient : IProteinStructurePredict
     public void Dispose()
     {
         _runner.Dispose();
+        _deviceTrunk?.Dispose();
         _gate.Dispose();
     }
 }
