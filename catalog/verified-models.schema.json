@@ -68,7 +68,8 @@
               "entity-extraction",
               "3d-generation",
               "multi-vector-embedding",
-              "bio-sequence"
+              "bio-sequence",
+              "protein-structure"
             ]
           },
           "family": {

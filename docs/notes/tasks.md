@@ -164,6 +164,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   keep compiling. Its Hyena long convolution is the `ModalScan` op (CPU only until #1864). References: `Fixtures/make_evo_reference.py` (own
   venv: torch CPU + safetensors + einops, no transformers / flash-attn; it streams the 7B block by block in f32 with ~16 GB free); the remote code
   comes from `~/models/hf/evo-1-131k-base` (the 8k repo has none). Tiny model: artifact `models/tiny-random-evo-issue-1849.tar.gz`.
+  #1851 (docs/model-support/1851.md): ESMFold (`facebook/esmfold_v1`, kind `protein-structure`, `IProteinStructurePredictor`). The ESM-2 3B trunk is the
+  graph `predict_structure` (`ProteinFoldingHead`: softmax(`esm_s_combine`) mix of `_tapValues` + final norm, then `esm_s_mlp`). Everything after it
+  (folding trunk, structure module, heads; weights `esmfold.*`, ~693M f32 params) is host code in `Tasks/Bio/Folding`, because [L, L, C] pair
+  tensors don't fit the graph IR. Pitfalls:
+  - vocab.txt is in AF2 order; the ESM token of each residue comes from `vocab_list` (`bio.folding.residue_tokens`).
+  - pLDDT is exposed ×100.
+  - Recycled outputs differ from transformers by ~0.5 Å through distogram bin flips. Compare one pass exactly (the fixture's `no_recycles` entry)
+    and the default passes loosely.
+  Checkpoint in `~/models/hf/esmfold_v1` on fedora-blackwell (15.7 GB); reference `Fixtures/make_esmfold_reference.py` with `~/.venvs/hfmain`
+  (needs no openfold: transformers vendors it).
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,

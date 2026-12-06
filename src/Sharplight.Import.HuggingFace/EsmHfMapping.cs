@@ -20,7 +20,12 @@ namespace Sharplight.Import.HuggingFace;
 /// layer's and head's symmetrized, APC-corrected attention map) becomes <c>contact_head.regression.*</c>, which gives a masked-LM model the
 /// <see cref="WellKnown.PredictContactsGraph"/>. A sequence classifier's <c>classifier.dense</c> / <c>classifier.out_proj</c> (on the
 /// <c>&lt;cls&gt;</c> row, tanh between them) become <c>classifier.pre</c> / <c>classifier.out</c>, a token classifier's <c>classifier</c>
-/// <c>token_classifier</c>; their <c>id2label</c> are the label names. ESMFold is not supported.
+/// <c>token_classifier</c>; their <c>id2label</c> are the label names.
+/// <para>ESMFold (<c>EsmForProteinFolding</c>, <c>is_folding_model</c>): the ESM-2 trunk under <c>esm.*</c> maps as above (it has no masked-LM
+/// head); every other tensor (<c>esm_s_combine</c>, <c>esm_s_mlp</c>, <c>embedding</c>, <c>trunk.*</c> with the structure module, the distogram /
+/// pTM / pLDDT heads) keeps its name under <c>esmfold.</c>, which gives the model the <see cref="WellKnown.PredictStructureGraph"/>
+/// (<c>ProteinFoldingHead</c>), and <c>esmfold_config</c> becomes the <see cref="CanonicalKeys.BioFoldingPrefix"/> keys, with the ESM token of every
+/// residue type (<c>vocab_list</c>; the checkpoint's own tokenizer writes AlphaFold residue indices, not ESM tokens).</para>
 /// <para>The Nucleotide Transformer v2 (InstaDeepAI's remote <c>modeling_esm.py</c>; its config carries <c>add_bias_fnn</c>) is ESM-2 with a SwiGLU
 /// MLP: <c>intermediate.dense</c> projects to twice the intermediate size, SiLU of the first half times the second half (the gate and up rows of
 /// the canonical gated MLP), without MLP biases when <c>add_bias_fnn</c> is false, and an untied <c>lm_head.decoder</c>. Its 6-mer vocabulary makes
@@ -151,11 +156,20 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
     /// <inheritdoc/>
     protected override bool IsIgnored(string name)
         => name.EndsWith("rotary_embeddings.inv_freq", StringComparison.Ordinal)
-        || name.EndsWith("position_ids", StringComparison.Ordinal);
+        || name.EndsWith("position_ids", StringComparison.Ordinal)
+        || name == "af2_to_esm";   // ESMFold's residue-index → ESM-token table, rebuilt from vocab_list (BioFoldingResidueTokens)
+
+    private static bool IsFolding(HfConfig c) => c.GetBool("is_folding_model") == true;
 
     /// <inheritdoc/>
     protected override bool TryMapSpecialGlobalTensor(HfConfig c, string name, WeightInfo w, HfWeightCollector collector)
     {
+        if (IsFolding(c) && !name.StartsWith("esm.", StringComparison.Ordinal))
+        {
+            collector.Add(WeightTransforms.Plain(w, Architectures.ProteinFoldingHead.Prefix + name));   // the folding head runs on the host
+            return true;
+        }
+
         if (name.EndsWith("embeddings.position_embeddings.weight", StringComparison.Ordinal))
         {
             if (AbsolutePositions(c))
@@ -194,9 +208,22 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
             yield return $"esm: position_embedding_type '{PositionType(config)}' is not supported (rotary: ESM-2, absolute: ESM-1b / ESM-1v).";
         }
 
-        if (config.GetBool("is_folding_model") == true)
+        if (IsFolding(config))
         {
-            yield return "esm: ESMFold (EsmForProteinFolding) is not supported.";
+            var esmfold = config.Get("esmfold_config");
+            if (esmfold is not { ValueKind: System.Text.Json.JsonValueKind.Object } folding)
+            {
+                yield return "esm: ESMFold (is_folding_model) without esmfold_config.";
+            }
+            else if (folding.Bool("bypass_lm", false) || folding.Bool("use_esm_attn_map", false) || folding.Bool("esm_ablate_sequence", false))
+            {
+                yield return "esm: ESMFold variants with bypass_lm, use_esm_attn_map or esm_ablate_sequence are not supported.";
+            }
+
+            if (config.GetStringArray("vocab_list") is not { } vocabulary || !FoldingVocabularyComplete(vocabulary))
+            {
+                yield return "esm: ESMFold's vocab_list lacks <cls>, <eos> or a residue letter.";
+            }
         }
     }
 
@@ -231,10 +258,53 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
             md[CanonicalKeys.ClassifierHeadActivation] = "tanh";
         }
 
+        if (IsFolding(c))
+        {
+            AddFolding(md, c);
+        }
+
         if (c.GetBool("token_dropout") == true && c.GetInt("mask_token_id") is int mask)
         {
             md["decoder.token_dropout.mask_id"] = mask;
             md["decoder.token_dropout.ratio"] = TrainingMaskRatio;
         }
     }
+
+    // The residue letters of ESMFold's residue types (AlphaFold's order, then the unknown residue X).
+    private const string FoldingResidues = "ARNDCQEGHILKMFPSTWYVX";
+
+    private static bool FoldingVocabularyComplete(string[] vocabulary)
+        => vocabulary.Contains("<cls>") && vocabulary.Contains("<eos>") && FoldingResidues.All(r => vocabulary.Contains(r.ToString()));
+
+    // esmfold_config → bio.folding.*: the hyper-parameters the host-side folding trunk and structure module need (the widths come from the weights).
+    private static void AddFolding(Dictionary<string, object> md, HfConfig c)
+    {
+        var vocabulary = c.GetStringArray("vocab_list")!;
+        md[CanonicalKeys.BioFoldingResidueTokens] = FoldingResidues.Select(r => Array.IndexOf(vocabulary, r.ToString())).ToArray();
+        md[CanonicalKeys.BioFoldingPrefix + "cls_token"] = Array.IndexOf(vocabulary, "<cls>");
+        md[CanonicalKeys.BioFoldingPrefix + "eos_token"] = Array.IndexOf(vocabulary, "<eos>");
+        var folding = c.Get("esmfold_config")!.Value;
+        var trunk = folding.Property("trunk") ?? default;
+        var structure = trunk.ValueKind == System.Text.Json.JsonValueKind.Object ? trunk.Property("structure_module") ?? default : default;
+        md[CanonicalKeys.BioFoldingPrefix + "recycles"] = Int(trunk, "max_recycles", 4);
+        md[CanonicalKeys.BioFoldingPrefix + "blocks"] = Int(trunk, "num_blocks", 48);
+        md[CanonicalKeys.BioFoldingPrefix + "sequence_head_width"] = Int(trunk, "sequence_head_width", 32);
+        md[CanonicalKeys.BioFoldingPrefix + "pairwise_head_width"] = Int(trunk, "pairwise_head_width", 32);
+        md[CanonicalKeys.BioFoldingPrefix + "position_bins"] = Int(trunk, "position_bins", 32);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.blocks"] = Int(structure, "num_blocks", 8);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.ipa_dim"] = Int(structure, "ipa_dim", 16);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.heads"] = Int(structure, "num_heads_ipa", 12);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.qk_points"] = Int(structure, "num_qk_points", 4);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.v_points"] = Int(structure, "num_v_points", 8);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.resnet_blocks"] = Int(structure, "num_resnet_blocks", 2);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.transition_layers"] = Int(structure, "num_transition_layers", 1);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.translation_scale"] = Float(structure, "trans_scale_factor", 10f);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.epsilon"] = Float(structure, "epsilon", 1e-8f);
+        md[CanonicalKeys.BioFoldingPrefix + "structure.inf"] = Float(structure, "inf", 1e5f);
+    }
+
+    private static int Int(System.Text.Json.JsonElement e, string key, int fallback) => e.ValueKind == System.Text.Json.JsonValueKind.Object ? e.Int(key, fallback) : fallback;
+
+    private static float Float(System.Text.Json.JsonElement e, string key, float fallback)
+        => e.ValueKind == System.Text.Json.JsonValueKind.Object ? (float)e.Double(key, fallback) : fallback;
 }
