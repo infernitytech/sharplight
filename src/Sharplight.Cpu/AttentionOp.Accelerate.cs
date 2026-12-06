@@ -350,7 +350,7 @@ internal sealed unsafe partial class AttentionOp
             if (_mask is not null)
             {
                 ms = MaskColumnStride;
-                mask = MaskRow(t) + (kf + lo) * ms;
+                mask = MaskRow(t, h) + (kf + lo) * ms;
             }
 
             inverse[i] = SoftmaxRow(row + lo, hi - lo, mask, ms, sinkScore);

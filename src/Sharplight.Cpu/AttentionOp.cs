@@ -50,6 +50,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly KvPages? _compressedPages;   // paged multi-sequence: the block table addressing the compressed cache
     private readonly bool _cHalf;
     private readonly bool _maskSequenceColumns;   // batched form: mask rows hold the keys of their own sequence only ([T, L])
+    private readonly bool _maskHeads;     // batched form: one mask per query head shared by all sequences ([Hq, R, L])
     private readonly long _sequenceRows;  // > 0: batched form, query rows [b·R, (b+1)·R) see key rows [b·L, (b+1)·L)
     private readonly long _sequenceKeys;  // L of the batched form
     private readonly TRef? _lookahead;    // cached attention: i32 [A], rows of the pass each query row also sees after its own (A = 1: none)
@@ -101,6 +102,13 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         _sequenceKeys = sequenceKeys;
         // A batched per-row mask of L columns holds only its sequence's keys (see BatchedAttention.HasSequenceMask).
         _maskSequenceColumns = sequenceRows > 0 && mask is { Rank: 2 } && mask.Dims[1] == sequenceKeys;
+        // A batched per-head mask [Hq, R, L]: row t mod R of head h for every sequence (see BatchedAttention.HasHeadMask).
+        _maskHeads = mask is { Rank: 3 };
+        if (_maskHeads && (sequenceRows <= 0 || mask!.Dims[0] != q.Dims[1] || mask.Dims[1] != sequenceRows || mask.Dims[2] != sequenceKeys))
+        {
+            throw new ArgumentException($"Attention: a per-head mask must be [Hq, R, L] of the batched form, got [{string.Join(", ", mask!.Dims)}].");
+        }
+
         _selection = selection;
         _compressed = compressed;
         if (compressed is not null)
@@ -444,7 +452,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 }
 
                 n = Math.Max(n, j0);
-                float* mrow = MaskRow(t);
+                float* mrow = MaskRow(t, h);
                 long mstride = _mask is null ? 0 : MaskColumnStride;
                 if (_chunk > 0)
                 {
@@ -613,11 +621,25 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     }
 
     /// <summary>
-    /// The additive mask row of query row <paramref name="t"/> (a one-row mask serves every query), or null without a mask; indexed by key row
-    /// (times <see cref="MaskColumnStride"/>), so a batched mask of the sequence's own keys is offset back by the sequence's first key row.
+    /// The additive mask row of query row <paramref name="t"/> and query head <paramref name="h"/> (a one-row mask serves every query, only a
+    /// per-head mask [Hq, R, L] depends on the head), or null without a mask; indexed by key row (times <see cref="MaskColumnStride"/>), so a
+    /// batched mask of the sequence's own keys is offset back by the sequence's first key row.
     /// </summary>
-    private float* MaskRow(long t) => _mask is null ? null
-        : (float*)_mask.P + (_mask.Dims.Length == 1 ? 0 : t * _mask.Strides[0]) - (_maskSequenceColumns ? t / _sequenceRows * _sequenceKeys * MaskColumnStride : 0);
+    private float* MaskRow(long t, long h)
+    {
+        if (_mask is null)
+        {
+            return null;
+        }
+
+        float* m = (float*)_mask.P;
+        if (_maskHeads)
+        {
+            return m + h * _mask.Strides[0] + t % _sequenceRows * _mask.Strides[1] - t / _sequenceRows * _sequenceKeys * MaskColumnStride;
+        }
+
+        return m + (_mask.Dims.Length == 1 ? 0 : t * _mask.Strides[0]) - (_maskSequenceColumns ? t / _sequenceRows * _sequenceKeys * MaskColumnStride : 0);
+    }
 
     /// <summary>Element stride between the key columns of the mask.</summary>
     private long MaskColumnStride => _mask!.Strides[^1];

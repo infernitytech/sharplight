@@ -33,8 +33,18 @@ public static class BatchedAttention
            && mask.Shape[1] == Dim.Of(SequenceKeys(node));
 
     /// <summary>
+    /// Whether the f32 mask of a batched Attention node is per query head and shared by all sequences: [Hq, R, L] (R =
+    /// <see cref="RowsAttribute"/>, L = <see cref="KeysAttribute"/>), query row t of head h reading row t mod R of head h (a pair bias of
+    /// ESMFold's triangle attentions, a relative position bias of windowed attention).
+    /// </summary>
+    /// <param name="node">An Attention node.</param>
+    public static bool HasHeadMask(Node node)
+        => SequenceRows(node) > 0 && DisentangledAttention.LeadingInputs(node) == 4 && node.Inputs[3] is { Rank: 3 } mask && mask.Type == DataType.F32
+           && mask.Shape[0] == node.Inputs[0].Shape[1] && mask.Shape[1] == Dim.Of(SequenceRows(node)) && mask.Shape[2] == Dim.Of(SequenceKeys(node));
+
+    /// <summary>
     /// Whether a batched Attention node is well formed: both lengths positive, no spans, causal mask, window or ALiBi, an optional f32 mask
-    /// (per key row [S] or per query and key row [T, S]), and a disentangled bias only for self-attention (as many key rows as query rows
+    /// (per key row [S], per query and key row [T, S] / [T, L] or per head [Hq, R, L], <see cref="HasHeadMask"/>), and a disentangled bias only for self-attention (as many key rows as query rows
     /// per sequence). A <c>position_bias</c> and the disentangled bias measure distances within each sequence (query row t at position
     /// t mod R, key row j at j mod L; see <see cref="StandardOps.Attention"/>).
     /// </summary>
@@ -44,7 +54,7 @@ public static class BatchedAttention
         var a = node.Attributes;
         bool plain = !a.Get("causal", false) && a.Get("window", 0) == 0 && a.Get<float[]?>("alibi_slopes", null) is null;
         int leading = DisentangledAttention.LeadingInputs(node);
-        bool maskOk = leading == 3 || (leading == 4 && node.Inputs[3].Type == DataType.F32 && node.Inputs[3].Rank is 1 or 2);
+        bool maskOk = leading == 3 || (leading == 4 && node.Inputs[3].Type == DataType.F32 && node.Inputs[3].Rank is 1 or 2) || HasHeadMask(node);
         bool disentangledOk = DisentangledAttention.Index(node) is null || SequenceRows(node) == SequenceKeys(node);
         return SequenceRows(node) > 0 && SequenceKeys(node) > 0 && plain && maskOk && disentangledOk;
     }
