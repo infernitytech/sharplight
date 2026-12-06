@@ -2281,6 +2281,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool ResidualGemm { get; } = IsNotZero("SHARPLIGHT_RESIDUAL_GEMM");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_RESIDUAL_BF16=1</c>: a bf16 residual stream at prompt sizes (#1483, <c>GraphLowerer.ResidualBf16MinRows</c>) — the residual
+    /// GEMM stores of #1149 read and write the residual as bf16 and the row norms load it so; a precision change (an 8-bit mantissa for the
+    /// hidden state between layers), off by default; <c>=0</c> or unset: f32.
+    /// </summary>
+    public static bool? ResidualBf16 { get; } = ReadBool("SHARPLIGHT_RESIDUAL_BF16");
+
     /// <summary>Opt-in (<c>SHARPLIGHT_FP8_SHORT_TILES=1</c>): the fp8 GEMM takes 64-row tiles above 64 rows where they pad fewer rows.</summary>
     public static bool Fp8ShortTiles { get; } = IsSet("SHARPLIGHT_FP8_SHORT_TILES");
 

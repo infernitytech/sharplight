@@ -21,7 +21,10 @@
 //
 // H_BIAS (single matrix): the store adds bias[n] (a projection's bias row). H_RES (single matrix, #1149): the store adds res[t, n]
 // (rows of Y_STRIDE, the residual stream a following row norm reads): y = res + product, one round-to-nearest f32 add (no
-// contraction), the Add the row norm's group computed before; y may be res (in place). H_XRS: x is a row-ranged f16 copy whose scale words
+// contraction), the Add the row norm's group computed before; y may be res (in place). RES16_IN / RES16_OUT (with H_RES, #1483: a bf16
+// residual stream): at steps of that many rows or more (1: every step, no runtime test; 0: never) res is read / y is written as bf16 words
+// (element (t, n) as 16-bit word t Y_STRIDE + n of the buffer, rounded to nearest even after the add), the planes the row norm and the
+// next residual store read so (RowNormKernelSource.Bf16Inputs). y and res never overlap with different widths. H_XRS: x is a row-ranged f16 copy whose scale words
 // start at byte H_XRS of x (common.slang, f16_range_scale); the store multiplies each row's products by the inverse of its scale
 // (before the bias; exact: a power of two), as the unscale launch (and the Add) would.
 //
@@ -94,6 +97,15 @@
 #endif
 #ifndef H_RES
 #define H_RES 0
+#endif
+#ifndef RES16_IN
+#define RES16_IN 0
+#endif
+#ifndef RES16_OUT
+#define RES16_OUT 0
+#endif
+#if (RES16_IN || RES16_OUT) && !H_RES
+#error "gemm_f16_native: RES16_IN / RES16_OUT without H_RES"
 #endif
 #ifndef H_EPI_ARGS
 #define H_EPI_ARGS 0
@@ -350,7 +362,14 @@ static __device__ __forceinline__ void h_st1(float* a, float v, bool live)
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((h_u32)live) : "memory");
 }
 
-#if H_Y16 || H_EPI_F16
+#if RES16_OUT
+static __device__ __forceinline__ void h_stw1(void* a, h_u32 w, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.b32 [%0], %1;\n}\n" :: "l"(a), "r"(w), "r"((h_u32)live) : "memory");
+}
+#endif
+
+#if H_Y16 || H_EPI_F16 || RES16_OUT
 static __device__ __forceinline__ void h_stw2(void* a, h_u32 w0, h_u32 w1, bool live)
 {
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n"
@@ -364,7 +383,7 @@ static __device__ __forceinline__ void h_sth(unsigned short* a, h_u32 v, bool li
 }
 #endif
 
-#if H_Y16
+#if H_Y16 || RES16_OUT
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
 static __device__ __forceinline__ h_u32 h_f2bf(float x)
 {
@@ -1016,6 +1035,13 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #endif
 
         const h_u32 g = lane >> 2, c4 = lane & 3;
+#if RES16_IN
+        // Block-uniform (1: every step, no test).
+        const bool res16 = RES16_IN == 1 || p.T >= RES16_IN;
+#endif
+#if RES16_OUT
+        const bool out16 = RES16_OUT == 1 || p.T >= RES16_OUT;
+#endif
 #if H_Y16
         // Block-uniform: the member's threshold (1: every step, no test).
         const bool y16 = m.y16 == 1u || (m.y16 != 0u && p.T >= m.y16);
@@ -1030,11 +1056,24 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                const float* rr = p.res + (h_u64)min(t0 + wm * H_TM + i * 16 + g + h * 8, p.T - 1) * Y_STRIDE;
+                const h_u64 rrow = (h_u64)min(t0 + wm * H_TM + i * 16 + g + h * 8, p.T - 1) * Y_STRIDE;
+                const float* rr = p.res + rrow;
+#if RES16_IN
+                const unsigned short* rr16 = (const unsigned short*)p.res + rrow;
+#endif
 #pragma unroll
                 for (int j = 0; j < H_FN; j++)
                 {
                     const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 2;
+#if RES16_IN
+                    if (res16)
+                    {
+                        // Two bf16 words (4-byte aligned: n and Y_STRIDE are even).
+                        const h_u32 w = n + 1 < m.rows ? *(const h_u32*)(rr16 + n) : (h_u32)rr16[min(n, m.rows - 1)];
+                        rv[h][j] = make_float2(__uint_as_float(w << 16), __uint_as_float(w & 0xffff0000u));
+                        continue;
+                    }
+#endif
                     rv[h][j] = n + 1 < m.rows ? *(const float2*)(rr + n) : make_float2(rr[min(n, m.rows - 1)], 0.0f);
                 }
             }
@@ -1184,6 +1223,16 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                     v0 = H_EPI1(v0, t, n);
                     v1 = H_EPI1(v1, t, n + 1);
 #endif
+#endif
+#if RES16_OUT
+                    if (out16)
+                    {
+                        // The sum as bf16 words (the row's element t Y_STRIDE + n as 16-bit word t Y_STRIDE + n).
+                        unsigned short* yr16 = (unsigned short*)m.y + (h_u64)t * Y_STRIDE;
+                        h_stw1(yr16 + n, h_f2bf(v0) | (h_f2bf(v1) << 16), live && n + 1 < m.rows);
+                        h_sth(yr16 + n, h_f2bf(v0), live && n + 1 == m.rows);
+                        continue;
+                    }
 #endif
                     h_st2(yr + n, v0, v1, live && n + 1 < m.rows);
                     h_st1(yr + n, v0, live && n + 1 == m.rows);
