@@ -8,13 +8,15 @@ namespace Sharplight.Bio;
 public sealed class BioSequencePrediction : IDisposable
 {
     private readonly PooledBuffer<float> _owner;
+    private readonly int _overlappingKmer;
 
     /// <summary>Creates a prediction over <paramref name="logProbabilities"/> (row-major, one row of <paramref name="vocabulary"/>.Count floats per token).</summary>
     /// <param name="logProbabilities">The rows; disposed by <see cref="Dispose"/>.</param>
     /// <param name="vocabulary">The vocabulary entries in row order.</param>
     /// <param name="tokenIds">The input's residue tokens (special tokens left out).</param>
+    /// <param name="overlappingKmer">The k of tokens that are overlapping k-mers (DNABERT; each position then adds one residue), 0 otherwise.</param>
     /// <exception cref="ArgumentException">The lengths do not fit together.</exception>
-    public BioSequencePrediction(PooledBuffer<float> logProbabilities, IReadOnlyList<string> vocabulary, IReadOnlyList<int> tokenIds)
+    public BioSequencePrediction(PooledBuffer<float> logProbabilities, IReadOnlyList<string> vocabulary, IReadOnlyList<int> tokenIds, int overlappingKmer = 0)
     {
         ArgumentNullException.ThrowIfNull(logProbabilities);
         ArgumentNullException.ThrowIfNull(vocabulary);
@@ -27,6 +29,7 @@ public sealed class BioSequencePrediction : IDisposable
         _owner = logProbabilities;
         Vocabulary = vocabulary;
         TokenIds = tokenIds;
+        _overlappingKmer = overlappingKmer;
     }
 
     /// <summary>The vocabulary entries, in the order of each row.</summary>
@@ -68,28 +71,43 @@ public sealed class BioSequencePrediction : IDisposable
     }
 
     /// <summary>
-    /// The most likely entry at every position among the entries that are one character long (the residue letters), joined: the model's
-    /// reconstruction of the sequence, with masked positions filled in.
+    /// The most likely entry at every position among the residue entries (made of letters only: ESM's amino acids, the Nucleotide Transformer's
+    /// 6-mers and single nucleotides, DNABERT-2's BPE pieces), joined: the model's reconstruction of the sequence, with masked positions filled in.
+    /// With overlapping k-mers (DNABERT) every position contributes its k-mer's first letter and the last position its whole k-mer.
     /// </summary>
     public string MostLikelySequence()
     {
-        var chars = new char[Length];
+        var text = new System.Text.StringBuilder(Length);
         for (int p = 0; p < Length; p++)
         {
             var row = Position(p);
             int best = -1;
             for (int v = 0; v < row.Length; v++)
             {
-                if (Vocabulary[v].Length == 1 && char.IsLetter(Vocabulary[v][0]) && (best < 0 || row[v] > row[best]))
+                if (IsResidueEntry(Vocabulary[v]) && (best < 0 || row[v] > row[best]))
                 {
                     best = v;
                 }
             }
 
-            chars[p] = best < 0 ? '?' : Vocabulary[best][0];
+            string piece = best < 0 ? "?" : Vocabulary[best];
+            text.Append(_overlappingKmer > 1 && p < Length - 1 ? piece[..1] : piece);
         }
 
-        return new string(chars);
+        return text.ToString();
+    }
+
+    private static bool IsResidueEntry(string entry)
+    {
+        foreach (char c in entry)
+        {
+            if (!char.IsLetter(c))
+            {
+                return false;
+            }
+        }
+
+        return entry.Length > 0;
     }
 
     private int IndexOf(string token)

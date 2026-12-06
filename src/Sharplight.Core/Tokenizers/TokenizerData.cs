@@ -38,6 +38,9 @@ public sealed record TokenizerData
     /// <summary>Byte-level BPE: prepend a space to every text fragment that does not start with one (<see cref="CanonicalKeys.TokenizerByteLevelPrefixSpace"/>).</summary>
     public bool? ByteLevelPrefixSpace { get; init; }
 
+    /// <summary>BPE: what a character without a vocabulary entry becomes (<see cref="CanonicalKeys.TokenizerBpeUnknown"/>: null = dropped, "unk", "fused_unk").</summary>
+    public string? BpeUnknown { get; init; }
+
     /// <summary>SentencePiece-style: where the space prefix goes (<see cref="CanonicalKeys.TokenizerSpacePrefixScheme"/>); null = llama.cpp's placement.</summary>
     public string? SpacePrefixScheme { get; init; }
 
@@ -175,6 +178,7 @@ public sealed record TokenizerData
             Scores = TokenizerMetadataReader.GetFloatArray(md, CanonicalKeys.TokenizerScores),
             AddSpacePrefix = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerAddSpacePrefix),
             ByteLevelPrefixSpace = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerByteLevelPrefixSpace),
+            BpeUnknown = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerBpeUnknown),
             SpacePrefixScheme = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerSpacePrefixScheme),
             SplitAtSpaceMarker = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerSplitAtSpaceMarker),
             Lowercase = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerLowercase),
