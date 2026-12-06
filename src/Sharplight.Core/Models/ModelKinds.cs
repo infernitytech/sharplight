@@ -126,6 +126,12 @@ public static class ModelKinds
     public const string ThreeDGeneration = "3d-generation";
 
     /// <summary>
+    /// Camera images, a language instruction (and the robot's state) in, the next robot action(s) out: vision-language-action policies
+    /// (<c>Sharplight.Robotics.IRobotActionPredictor</c>: OpenVLA).
+    /// </summary>
+    public const string RobotAction = "robot-action";
+
+    /// <summary>
     /// A prompt with questions and their options in, one score per option out: decision models with a span scoring head
     /// (<c>Sharplight.Scoring.ISpanScorer</c>: Clef, vLLM Decision 2.0).
     /// </summary>

@@ -59,6 +59,7 @@
               "music-generation",
               "audio-generation",
               "time-series",
+              "robot-action",
               "embeddings",
               "reranker",
               "text-classification",
