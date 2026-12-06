@@ -40,6 +40,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`DinatBackbone.Block`), and the op rejects them. Op tests: Cpu.Tests and Vulkan.Tests `NeighborhoodAttentionTests`. The GPU form is query tiles (#1152,
   `natten_tiled`: a residue class's tile streams its window union through shared memory row by row; the per-query kernel only for head sizes not a multiple
   of 4); op timing at DiNAT-L's shapes: Vulkan.Tests `BenchTests.NeighborhoodAttention` (`SHARPLIGHT_BENCH=1`).
+  Aspect-preserving input of Mask2Former / OneFormer on Swin (#1863): the importer stores the processor's `resize.shortest_edge` / `longest_edge`, the adapter
+  puts them into the encoder config `aspectResize` (`Sharplight.Vision.AspectResize`: transformers' `get_size_with_aspect_ratio`, dimensions `height` / `width`);
+  the semantic and universal clients run each image on graphs rebuilt for its size (`DefinitionFor`, last 2 sizes compiled), square images on the built square.
+  `SwinBackbone` pads like transformers' `maybe_pad` (pixels to x4, odd grids before merging). DiNAT / ResNet backbones keep the square. Non-square references:
+  `vision-reference.py MODEL IMAGE --suffix=-aspect` (fedora-blackwell `~/venvs/audioref`, transformers 5.25), `OneFormerAspectTests`.
   OneFormer (#970, `OneFormerHfMapping` → canonical `oneformer`, built by `Mask2FormerAdapter`): the task token's 77 CLIP ids are tokenized at import (needs the repo's
   `vocab.json` + `merges.txt`); `segment_semantic` bakes in the semantic token, `segment_queries` takes input `task` (ids per task in the encoder's component config
   `taskInputs`, set by `UniversalSegmenterClient`). Its processor post-processes from the mask resolution (no resample to the input size) and its instances are
@@ -288,3 +293,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   BPE applies that flag itself, `tokenizer.byte_level_prefix_space`; the GLiNER key stays for older packages). fedora-ws has the six models and `all-MiniLM-L12-v2` in `~/models/hf/gliner`.
 - Bio sequence HTTP (#1832, #1847): `/v1/bio/embeddings|predict|variants|contacts` (`BioSequenceApi`, host task models only), Sharplight.Serving.Tests `BioSequenceApiRealTests`
   (ESM-2 8M from `~/models/hf/esm2_t6_8M_UR50D`, reference fixture linked from Embeddings.Tests) and `BioSequenceApiTests` (fake model; contacts).
+- Protein structure HTTP (#1871): `/v1/bio/structure` (same `BioSequenceApi`, `IProteinStructurePredictor` host task models), Sharplight.Serving.Tests
+  `BioStructureApiTests` (fake helix predictor) and `BioStructureApiRealTests` (`~/models/hf/esmfold_v1`: config.json + the 8.4 GB `pytorch_model.bin`, the
+  only weights file on the Hub; one pass of the 33-residue sequence of Embeddings.Tests' `esmfold_v1.json` on the CPU, skipped without it).

@@ -19,7 +19,8 @@ namespace Sharplight.Studio.Tests;
 
 /// <summary>
 /// The Protein / DNA page in the headless window over a fake ESM model: every mode renders without binding errors, its result stays inside the
-/// workspace at every test window size, the heat map is as wide as its columns (scrolling inside its card) and "Insert mask" writes at the caret.
+/// workspace at every test window size, the heat map is as wide as its columns (scrolling inside its card), "Insert mask" writes at the caret and a fake
+/// ESMFold model's structure (the Cα trace and the PAE map) renders.
 /// </summary>
 public sealed class BioPageViewTests
 {
@@ -36,6 +37,9 @@ public sealed class BioPageViewTests
         var model = new FakeModel("esm2_t6_8M_UR50D") { Kind = ModelKinds.BioSequence };
         model.Clients[typeof(IBioSequenceModel)] = new FakeBioSequenceModel();
         services.Runtime.Add(model);
+        var fold = new FakeModel("esmfold_v1") { Kind = ModelKinds.ProteinStructure };
+        fold.Clients[typeof(IProteinStructurePredictor)] = new FakeProteinStructurePredictor();
+        services.Runtime.Add(fold);
         new ThemeService(Application.Current!).Apply(AppTheme.Dark, "Violet");
         var viewModel = new MainWindowViewModel(services.Services);
         var window = new MainWindow { DataContext = viewModel, Width = 1440, Height = 900 };
@@ -96,6 +100,22 @@ public sealed class BioPageViewTests
             await bio.Queue.Items[^1].Completion;
             await HeadlessApp.WaitForAsync(window, () => bio.HasEmbedding);
             await AssertLayoutAsync(window, "bio embed");
+
+            // A structure model: only the Structure mode; the Cα trace above the PAE map.
+            Assert.True(viewModel.OpenKind(ModelKinds.ProteinStructure, fold));
+            await HeadlessApp.WaitForAsync(window, () => bio.IsStructureModel && bio.ModelInfo.StartsWith("protein structure", StringComparison.Ordinal));
+            Assert.True(bio.IsStructureMode);
+            bio.SequenceText = string.Concat(Enumerable.Repeat("MKTAYIAKQR", 12));
+            bio.RunCommand.Execute(null);
+            await bio.Queue.Items[^1].Completion;
+            await HeadlessApp.WaitForAsync(window, () => bio.HasStructure);
+            await AssertLayoutAsync(window, "bio structure");
+            var structure = window.GetVisualDescendants().OfType<StructureView>().Single();
+            Assert.True(structure.IsEffectivelyVisible);
+            Assert.Equal(420, structure.Bounds.Height, 0.5);
+            Assert.True(structure.Bounds.Width > 300, $"{structure.Bounds}");
+            Assert.True(map.IsEffectivelyVisible);
+            Assert.Equal(120 * HeatMap.CellOf(bio.HeatMap!), map.Bounds.Height, 0.5 + 30);
             Assert.Empty(sink.Messages);
         }
         finally

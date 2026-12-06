@@ -16,13 +16,22 @@ namespace Sharplight.Architectures;
 /// </remarks>
 internal sealed class SwinBackbone(GraphBuilder b, ConstantCache constants, string prefix, int embed, int[] depths, int[] heads, int window, float eps)
 {
-    /// <summary>The four stage outputs [1, C·2^s, H/(4·2^s), W/(4·2^s)] of the image <paramref name="pixels"/> [1, 3, H, W] (H and W multiples of 32).</summary>
+    /// <summary>
+    /// The four stage outputs [1, C·2^s, h_s, w_s] of the image <paramref name="pixels"/> [1, 3, H, W]: h_0 = ⌈H / 4⌉, h_(s+1) = ⌈h_s / 2⌉ (likewise w). Sizes
+    /// that are not multiples of 32 are zero-padded as transformers' <c>maybe_pad</c> does: the pixels at the bottom / right to a multiple of 4 before the patch
+    /// convolution (after normalization), an odd grid by one row / column before every patch merging (#1863).
+    /// </summary>
     public Value[] Build(Value pixels, int height, int width)
     {
         var maps = new Value[depths.Length];
-        int h = height / 4;
-        int w = width / 4;
+        int h = (height + 3) / 4;
+        int w = (width + 3) / 4;
         int c = embed;
+        if (h * 4 != height || w * 4 != width)
+        {
+            pixels = b.Emit1("Pad", [pixels], Attributes.From(("pads", new long[] { 0, 0, 0, 0, 0, 0, (h * 4) - height, (w * 4) - width }), ("mode", "constant"), ("value", 0f)));
+        }
+
         var embedded = b.Emit1("Conv", [pixels, b.Weight(prefix + "patch_embed.weight"), b.Weight(prefix + "patch_embed.bias")],
             Attributes.From(("strides", new long[] { 4, 4 }), ("pads", new long[] { 0, 0, 0, 0 })));
         var x = LayerNorm(Rows(embedded, c, h, w), prefix + "patch_norm");
@@ -38,8 +47,8 @@ internal sealed class SwinBackbone(GraphBuilder b, ConstantCache constants, stri
             if (s < depths.Length - 1)
             {
                 x = Merge(x, $"{prefix}layers.{s}.merge.", h, w, c);
-                h /= 2;
-                w /= 2;
+                h = (h + 1) / 2;
+                w = (w + 1) / 2;
                 c *= 2;
             }
         }
@@ -85,11 +94,17 @@ internal sealed class SwinBackbone(GraphBuilder b, ConstantCache constants, stri
         return b.Add(x, m);
     }
 
-    // Patch merging: the cells (0, 0), (1, 0), (0, 1), (1, 1) of every 2 x 2 neighbourhood side by side, normalized and reduced to twice the channels.
+    // Patch merging: the cells (0, 0), (1, 0), (0, 1), (1, 1) of every 2 x 2 neighbourhood side by side, normalized and reduced to twice the channels; an odd
+    // grid gets a zero row / column at the bottom / right first.
     private Value Merge(Value x, string p, int height, int width, int c)
     {
-        long hh = height / 2;
-        long hw = width / 2;
+        long hh = (height + 1) / 2;
+        long hw = (width + 1) / 2;
+        if (height % 2 != 0 || width % 2 != 0)
+        {
+            x = b.Emit1("Pad", [b.Reshape(x, height, width, c)], Attributes.From(("pads", new long[] { 0, 0, 0, height % 2, width % 2, 0 }), ("mode", "constant"), ("value", 0f)));
+        }
+
         var grid = b.Reshape(x, hh, 2, hw, 2, c);
         var parts = new Value[4];
         for (int col = 0; col < 2; col++)

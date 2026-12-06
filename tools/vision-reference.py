@@ -24,11 +24,13 @@ def main() -> None:
     parser.add_argument("image")
     parser.add_argument("--text", action="append", default=[])
     parser.add_argument("--size", type=int, default=0, help="resize to a square of this side (detection models with a fixed-size graph)")
+    parser.add_argument("--suffix", default="", help="(as --suffix=-aspect) write sharplight-reference{suffix}.json / sharplight-sample{suffix}.png, e.g. a second, non-square reference")
     args = parser.parse_args()
 
     image = Image.open(args.image).convert("RGB")
-    image.save(os.path.join(args.model_dir, "sharplight-sample.png"))
-    image = Image.open(os.path.join(args.model_dir, "sharplight-sample.png")).convert("RGB")
+    sample = os.path.join(args.model_dir, f"sharplight-sample{args.suffix}.png")
+    image.save(sample)
+    image = Image.open(sample).convert("RGB")
     config = AutoConfig.from_pretrained(args.model_dir)
     processor = AutoImageProcessor.from_pretrained(args.model_dir)
     extra = {"size": {"height": args.size, "width": args.size}} if args.size else {}
@@ -171,7 +173,7 @@ def main() -> None:
             result["pooled"] = out.last_hidden_state[0, 0].tolist()
             result["patch_mean"] = out.last_hidden_state[0, 1 + getattr(config, "num_register_tokens", 0):].mean(0).tolist()
 
-    with open(os.path.join(args.model_dir, "sharplight-reference.json"), "w") as f:
+    with open(os.path.join(args.model_dir, f"sharplight-reference{args.suffix}.json"), "w") as f:
         json.dump(result, f)
     print({k: (len(v) if isinstance(v, (list, dict)) else v) for k, v in result.items()})
 

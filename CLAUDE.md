@@ -46,6 +46,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - **No "run X on GPU Y" / "re-measure after #N" follow-up issues.** Name the untested hardware or the stale measurement in
   `complete_work`; the nightly runs or a human decide. A hardware issue only for work the nightly can't do: a new reference, a new
   benchmark the issue itself asks for, or a model the nightly machine doesn't have.
+- GPU memory assertions (#1872): the nightly shares the GPU with other processes (benchmarks), so a test that bounds device memory
+  measures its own process (`NvmlApi.ProcessMemoryOf(uuid, Environment.ProcessId)`, as ManySegmentPlacementTests), not cuMemGetInfo's
+  whole-GPU figure.
 - Skipped tests are no evidence: a GPU case without a GPU, or a model case without its assets, skips. Say so instead of
   reporting it green.
 - Benchmarks (#1356, #1359): a new measurement is its own file `docs/benchmarks/<issue>.md` (first line `# #1330: <title> (<hardware>)
