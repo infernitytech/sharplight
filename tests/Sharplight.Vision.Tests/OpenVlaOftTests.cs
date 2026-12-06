@@ -83,9 +83,9 @@ public class OpenVlaOftTests
         var reference = Reference(TinyDir);
         var images = Cameras(TinyDir, reference);
         var state = Doubles(reference, "state").Select(v => (float)v).ToArray();
-        Assert.Equal(2, predictor.ImageCount);
+        Assert.Equal(["third-person", "wrist"], predictor.Cameras);
         Assert.Equal(8, predictor.Horizon);
-        Assert.Equal(8, Assert.IsType<OpenVlaOftActionPredictor>(predictor).StateDimension);
+        Assert.Equal(8, predictor.StateDimension);
         Assert.Equal(["libero_spatial_no_noops", "libero_object_no_noops", "libero_goal_no_noops", "libero_10_no_noops"], predictor.Datasets);
         Assert.Equal(7, predictor.GetActionDimension(Dataset));
         Assert.Throws<ArgumentException>(() => predictor.GetActionDimension());

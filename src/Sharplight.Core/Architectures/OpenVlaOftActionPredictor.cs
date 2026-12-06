@@ -43,6 +43,7 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
         _encoder = new PrismaticImageEncoder(model);
         var extractor = model.Description.Component(ModelComponentRoles.FeatureExtractor);
         _imageCount = extractor.Config.TryGetValue(OpenVlaAdapter.ImageCountKey, out var count) ? count.GetInt32() : 1;
+        Cameras = [.. Enumerable.Range(0, _imageCount).Select(CameraName)];
         _cropScale = extractor.Config.TryGetValue(OpenVlaAdapter.CropScaleKey, out var crop) ? crop.GetSingle() : 0f;
         var decoder = model.Description.Component(ModelComponentRoles.Decoder);
         _horizon = decoder.Config[OpenVlaAdapter.HorizonKey].GetInt32();
@@ -74,18 +75,27 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
     public IReadOnlyList<string> Datasets { get; }
 
     /// <inheritdoc/>
-    public int ImageCount => _imageCount;
+    public IReadOnlyList<string> Cameras { get; }
 
     /// <inheritdoc/>
     public int Horizon => _horizon;
 
-    /// <summary>The robot state's width (<see cref="RobotObservation.State"/>; 0 when the model takes none).</summary>
+    /// <inheritdoc/>
     public int StateDimension => _stateDim;
 
     /// <summary>Whether <paramref name="model"/> is an OpenVLA-OFT policy this predictor runs.</summary>
     /// <param name="model">A loaded robot-action model.</param>
     public static bool Handles(TaskModel model)
         => model.Description.TryGetComponent(ModelComponentRoles.Decoder, out var decoder) && decoder.Graphs.Contains(OpenVlaOftGraph.GraphName);
+
+    /// <summary>The name of camera <paramref name="index"/>: OFT's LIBERO / ALOHA order puts the third-person view first, then the wrist views.</summary>
+    private static string CameraName(int index)
+        => index switch
+        {
+            0 => "third-person",
+            1 => "wrist",
+            _ => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"wrist {index}"),
+        };
 
     /// <inheritdoc/>
     public int GetActionDimension(string? dataset = null)
@@ -127,7 +137,7 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (observation.Images is null || observation.Images.Count != _imageCount)
         {
-            throw new ArgumentException($"This model takes {_imageCount} camera images (the third-person view first, then the wrist views); {observation.Images?.Count ?? 0} given.", nameof(observation));
+            throw new ArgumentException($"This model takes {_imageCount} camera images ({string.Join(", ", Cameras)}); {observation.Images?.Count ?? 0} given.", nameof(observation));
         }
 
         if (string.IsNullOrWhiteSpace(observation.Instruction))

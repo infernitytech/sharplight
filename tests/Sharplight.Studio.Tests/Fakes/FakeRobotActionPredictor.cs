@@ -5,7 +5,8 @@ namespace Sharplight.Studio.Tests.Fakes;
 
 /// <summary>
 /// An OpenVLA-shaped action predictor (7-dimensional actions, one step, OpenVLA's dataset names): the action of dataset <c>d</c> (its index) is
-/// <c>normalized · (d + 1)</c> with <c>normalized[i] = (i - 3) / 4</c> and token <c>31999 - i</c>, so tests can check every cell. Records what it was asked.
+/// <c>normalized · (d + 1)</c> with <c>normalized[i] = (i - 3) / 4</c> and token <c>31999 - i</c>, so tests can check every cell. Records what it was asked;
+/// <see cref="StateDimension"/> makes it a state-taking policy (pi0 / OpenVLA-OFT-shaped).
 /// </summary>
 internal sealed class FakeRobotActionPredictor : IRobotActionPredictor
 {
@@ -13,7 +14,9 @@ internal sealed class FakeRobotActionPredictor : IRobotActionPredictor
 
     public IReadOnlyList<string> Datasets { get; init; } = ["fractal20220817_data", "bridge_orig", "taco_play"];
 
-    public int ImageCount { get; init; } = 1;
+    public IReadOnlyList<string> Cameras { get; init; } = ["third-person"];
+
+    public int StateDimension { get; init; }
 
     public int Horizon { get; init; } = 1;
 
@@ -38,9 +41,14 @@ internal sealed class FakeRobotActionPredictor : IRobotActionPredictor
             throw failure;
         }
 
-        if (observation.Images.Count != ImageCount)
+        if (observation.Images.Count != Cameras.Count)
         {
-            throw new ArgumentException($"This model takes exactly {ImageCount} camera images ({observation.Images.Count} given).", nameof(observation));
+            throw new ArgumentException($"This model takes exactly {Cameras.Count} camera images ({observation.Images.Count} given).", nameof(observation));
+        }
+
+        if (observation.State.Length != StateDimension)
+        {
+            throw new ArgumentException($"This model takes a state of {StateDimension} values ({observation.State.Length} given).", nameof(observation));
         }
 
         string dataset = options?.Dataset ?? Datasets[0];

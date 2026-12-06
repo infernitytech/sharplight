@@ -74,11 +74,12 @@ public class Pi0Tests
         var reference = Reference(TinyDir, "libero");
         var images = Images(TinyDir, reference);
         var state = Floats(reference, "state");
-        Assert.Equal(2, predictor.ImageCount);
+        Assert.Equal(2, predictor.Cameras.Count);
         Assert.Equal(50, predictor.Horizon);
         Assert.Equal(["sharplight/tiny-libero"], predictor.Datasets);
         Assert.Equal(7, predictor.GetActionDimension());
-        Assert.Equal(["image", "image2"], Assert.IsType<Pi0ActionPredictor>(predictor).Cameras);
+        Assert.Equal(["image", "image2"], predictor.Cameras);
+        Assert.Equal(state.Length, predictor.StateDimension);
         var ct = TestContext.Current.CancellationToken;
         var observation = new RobotObservation { Images = images, Instruction = "put the bowl on the plate", State = state };
         var a = await predictor.PredictAsync(observation, new RobotActionOptions { Seed = 7 }, ct);
@@ -135,7 +136,7 @@ public class Pi0Tests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = dir, Devices = [gpu!] }, TestContext.Current.CancellationToken);
         using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
         Assert.Empty(predictor.Datasets);
-        Assert.Equal(3, predictor.ImageCount);
+        Assert.Equal(3, predictor.Cameras.Count);
         Assert.Equal(6, predictor.GetActionDimension());
         var scene = PngCodec.Read(Path.Combine(ReferenceDir(TinyDir), "scene.png"));
         var result = await predictor.PredictAsync(new RobotObservation { Images = [scene, scene, scene], Instruction = "pick up the cube", State = new float[6] },

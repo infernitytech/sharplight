@@ -13,8 +13,15 @@ public interface IRobotActionPredictor : ITaskClient
     /// <summary>The datasets whose action statistics the model carries (the valid <see cref="RobotActionOptions.Dataset"/> values), in the model's order.</summary>
     public IReadOnlyList<string> Datasets { get; }
 
-    /// <summary>The number of camera images an observation must have.</summary>
-    public int ImageCount { get; }
+    /// <summary>
+    /// The names of the cameras whose images an observation must have, in the order <see cref="RobotObservation.Images"/> takes them (OpenVLA:
+    /// <c>third-person</c>; OpenVLA-OFT: <c>third-person</c>, then <c>wrist</c>, <c>wrist 2</c>, ...; pi0: the camera features of the policy's config,
+    /// e.g. <c>image</c>, <c>wrist_image</c>). Its count is the number of images.
+    /// </summary>
+    public IReadOnlyList<string> Cameras { get; }
+
+    /// <summary>The number of values <see cref="RobotObservation.State"/> must have (the robot's proprioceptive state; 8 for LIBERO's pi0 and OpenVLA-OFT), 0 when the model takes none.</summary>
+    public int StateDimension { get; }
 
     /// <summary>The number of actions one prediction returns (1 for single-step policies such as OpenVLA, the chunk length for action-chunking policies).</summary>
     public int Horizon { get; }
@@ -29,6 +36,6 @@ public interface IRobotActionPredictor : ITaskClient
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults (the model's only dataset).</param>
     /// <param name="cancellationToken">Stops the prediction between model passes.</param>
     /// <returns>The actions, un-normalized for the dataset.</returns>
-    /// <exception cref="ArgumentException">The observation has the wrong number of images or no instruction, or the dataset is unknown or missing.</exception>
+    /// <exception cref="ArgumentException">The observation has the wrong number of images, a state of the wrong length or no instruction, or the dataset is unknown or missing.</exception>
     public Task<RobotActionResult> PredictAsync(RobotObservation observation, RobotActionOptions? options = null, CancellationToken cancellationToken = default);
 }
