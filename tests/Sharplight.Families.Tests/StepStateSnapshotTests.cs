@@ -36,6 +36,7 @@ public class StepStateSnapshotTests
             ("gguf/tiny-random-rwkv6qwen2-f32.gguf", "Wkv6, CausalConv1d (token shift)"),
             ("hf/tiny-random-lfm2", "CausalConv1d (short conv)"),
             ("hf/tiny-random-evo", "ModalScan (StripedHyena long convolution), CausalConv1d (short filter), attention"),
+            ("hf/tiny-random-evo2", "ModalScan (HCL), CausalConv1d (short filter, 7- and 128-tap HCS / HCM filters), attention"),
             ("hf/tiny-random-kimi-linear-f32", "GatedDeltaRule (per-channel decay), CausalConv1d"),
             ("hf/tiny-random-minimax", "GatedDeltaRule (additive rule, time-invariant decay)"),
             ("gguf/tiny-random-zaya1-skip-f32.gguf", "CausalConv1d (ZAYA1 CCA: q/k windows, delayed values), skip expert"),

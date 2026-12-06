@@ -9,7 +9,11 @@ namespace Sharplight.Embeddings.Tests;
 /// long convolution by FFT): as a causal <see cref="IBioSequenceModel"/> (sequence log-likelihoods, log-likelihood-ratio variant scores) and as a
 /// language model (the prompt's last logits from one prefill, every next-token log-probability from token-by-token decoding — the modal recurrence
 /// against the remote code's FFT convolution — and the greedy continuation). tiny-random-evo is a random 4-block StripedHyena (3 Hyena blocks, one
-/// attention block with linear rope scaling, artifact <c>models/tiny-random-evo-issue-1849.tar.gz</c>). The chunked cases (#1866) load with fewer rows per
+/// attention block with linear rope scaling, artifact <c>models/tiny-random-evo-issue-1849.tar.gz</c>). Evo 2 / StripedHyena 2 (#1850) against
+/// vortex (Fixtures/make_evo2_reference.py, float32 on the CPU, the FP8 input projections in float32): tiny-random-evo2 is a random 6-block model
+/// with every block kind (HCS, HCM with a 128-tap filter, HCL, attention with linear rope scaling and bf16 rotary frequencies; vortex's .pt layout
+/// with Transformer Engine extra state, artifact <c>models/tiny-random-evo2-issue-1850.tar.gz</c>), evo2_1b_base the published 1B
+/// (arcinstitute/evo2_1b_base), evo2_7b the 7B with 1M context (linear rope scaling 128). The chunked cases (#1866) load with fewer rows per
 /// pass than the fixture sequences have tokens and a 512-token context, so every sequence runs in chunks that continue the states. Skipped when a model is missing.
 /// </summary>
 public class EvoReferenceTests
@@ -17,7 +21,10 @@ public class EvoReferenceTests
     public static TheoryData<string, string, string, int> Models => new()
     {
         { "tiny-random-evo", "hf", "cpu", 0 }, { "tiny-random-evo", "hf", "vulkan", 0 }, { "tiny-random-evo", "slm", "cpu", 0 },
-        { "evo-1-131k-base", "hf", "cpu", 0 }, { "tiny-random-evo", "hf", "cpu", Chunk }, { "tiny-random-evo", "hf", "vulkan", Chunk },
+        { "evo-1-131k-base", "hf", "cpu", 0 }, { "evo-1-131k-base", "hf", "vulkan", 0 }, { "tiny-random-evo", "hf", "cpu", Chunk },
+        { "tiny-random-evo", "hf", "vulkan", Chunk },
+        { "tiny-random-evo2", "hf", "cpu", 0 }, { "tiny-random-evo2", "slm", "cpu", 0 }, { "tiny-random-evo2", "hf", "cpu", Chunk },
+        { "evo2_1b_base", "hf", "cpu", 0 }, { "evo2_7b", "hf", "cpu", 0 },
     };
 
     // Rows per pass of the chunked cases: fewer than every fixture sequence's tokens (21, 78, 110), not a divisor of them.
@@ -25,7 +32,8 @@ public class EvoReferenceTests
 
     public static TheoryData<string, string> LanguageModels => new()
     {
-        { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" },
+        { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" }, { "evo-1-131k-base", "vulkan" },
+        { "tiny-random-evo2", "cpu" }, { "evo2_1b_base", "cpu" }, { "evo2_7b", "cpu" },
     };
 
     private static IBioSequenceModel Load(string model, string format, string device, int chunk = 0)

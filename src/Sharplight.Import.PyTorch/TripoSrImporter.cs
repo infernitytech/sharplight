@@ -74,7 +74,7 @@ public sealed partial class TripoSrImporter : IModelImporter
     public ModelSource Open(string path)
     {
         string checkpoint = CheckpointOf(path);
-        var config = ReadConfig(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(checkpoint))!, ConfigName));
+        var config = FlatYaml.Read(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(checkpoint))!, ConfigName));
         using var scope = new ImporterScope();
         var file = scope.Own(TorchCheckpointFile.Open(checkpoint, _options));
         var raw = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
@@ -302,34 +302,6 @@ public sealed partial class TripoSrImporter : IModelImporter
         => config.TryGetValue(key, out var v) && float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) ? f : fallback;
 
     // TripoSR's config.yaml is flat enough to read as "key: value" lines (the last occurrence of a key wins; interpolations such as ${...} are skipped).
-    private static Dictionary<string, string> ReadConfig(string path)
-    {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (!File.Exists(path))
-        {
-            return values;
-        }
-
-        foreach (string line in File.ReadLines(path))
-        {
-            string text = line.Split('#')[0];
-            int colon = text.IndexOf(':', StringComparison.Ordinal);
-            if (colon <= 0)
-            {
-                continue;
-            }
-
-            string key = text[..colon].Trim();
-            string value = text[(colon + 1)..].Trim().Trim('"');
-            if (value.Length > 0 && !value.StartsWith("${", StringComparison.Ordinal))
-            {
-                values[key] = value;
-            }
-        }
-
-        return values;
-    }
-
     [GeneratedRegex(@"^image_tokenizer\.model\.encoder\.layer\.(\d+)\.(.+)\.(weight|bias)$")]
     private static partial Regex VitLayer();
 
