@@ -34,7 +34,8 @@ public sealed class Conv1dTests
     }
 
     /// <summary>
-    /// Dense convolutions wide enough for the GEMMs (#939): from 16 output rows an im2col copy and the matmul kernels of the weight's type,
+    /// Dense convolutions wide enough for the GEMMs (#939): from 16 output rows (128 on Metal for weights under 2^13 elements, #1860: the
+    /// 48 → 64 k2 case's 128-row step) an im2col copy and the matmul kernels of the weight's type,
     /// fewer rows on the direct kernel. f16 kernels take f16 activations there, as matmuls on f16 weights do. With
     /// <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=1</c> the 3-row step of the k7 reflect case checks the im2col form of a signal not longer than the padding.
     /// Wide products (the 256-channel cases, #985) take the im2col form at every row count: 1-8 rows on the matvecs, 12 rows on the split-K GEMM.

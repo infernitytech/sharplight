@@ -221,6 +221,8 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet`; NVIDIA Vulkan does not initialize, so GPU work runs on CUDA.
 - 9031898e6dc8 (RTX 5090 container): same — `~/.dotnet/dotnet`, NVIDIA Vulkan does not initialize (ICD lacks `vkCreateInstance`), Vulkan cases skip; Vulkan benchmarks go to fedora-blackwell.
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.
+  One GPU for all slots (#1898): test suites take a machine-wide lock when they open a GPU device; run benchmarks and other GPU commands
+  under `python3 tools/gpu_lock.py -- <command>` (docs/notes/metal.md "Machine-wide GPU lock").
   Its 228 GB disk is shared by all slots: delete your own scratch / temp / model copies before finishing, check `df -h` before big downloads;
   `tools/infra/disk-guard.sh` cleans up every 20 min (models in `~/models`, keep list, details: docs/notes/metal.md "Mac mini disk", #1048).
   Metal's `com.apple.gpuarchiver` work folders: each written binary archive leaves one, which `MetalBinaryArchive` deletes at disposal when it is certainly its own (serialized, exactly one new entry seen; #1072).

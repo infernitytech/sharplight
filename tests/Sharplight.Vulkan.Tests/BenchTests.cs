@@ -16,6 +16,7 @@ public sealed class BenchTests
     {
         Gpu.RequireVulkan();
         Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        GpuNeighbours.WarnIfShared();
     }
 
     /// <summary>
@@ -27,6 +28,7 @@ public sealed class BenchTests
         Assert.SkipUnless(TestSwitches.Provider is "vulkan" or "cuda" or "metal", "Benchmarks the Vulkan, CUDA or Metal provider; the provider under test is " + TestSwitches.Provider);
         Gpu.Require();
         Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        GpuNeighbours.WarnIfShared();
     }
 
     private static CompiledModel Compile(ComputeGraph g, long maxTokens = 8) => CompiledModel.Compile(g, new PlacementOptions
@@ -880,6 +882,46 @@ public sealed class BenchTests
     [InlineData(128, 128, 2, 3, "f32")]
     [InlineData(128, 128, 2, 4, "f32")]
     [InlineData(128, 128, 2, 8, "f32")]
+    [InlineData(32, 32, 3, 24, "f32")]
+    [InlineData(32, 32, 3, 32, "f32")]
+    [InlineData(32, 32, 3, 48, "f32")]
+    [InlineData(32, 32, 3, 64, "f32")]
+    [InlineData(32, 32, 3, 128, "f32")]
+    [InlineData(32, 32, 3, 256, "f32")]
+    [InlineData(32, 64, 3, 24, "f32")]
+    [InlineData(32, 64, 3, 32, "f32")]
+    [InlineData(32, 64, 3, 48, "f32")]
+    [InlineData(32, 64, 3, 64, "f32")]
+    [InlineData(32, 64, 3, 128, "f32")]
+    [InlineData(32, 64, 3, 256, "f32")]
+    [InlineData(32, 32, 3, 96, "f32")]
+    [InlineData(32, 64, 3, 96, "f32")]
+    [InlineData(64, 64, 3, 24, "f32")]
+    [InlineData(64, 64, 3, 32, "f32")]
+    [InlineData(64, 64, 3, 48, "f32")]
+    [InlineData(64, 64, 3, 64, "f32")]
+    [InlineData(64, 64, 3, 96, "f32")]
+    [InlineData(64, 64, 3, 128, "f32")]
+    [InlineData(32, 32, 5, 8, "f32")]
+    [InlineData(32, 32, 5, 12, "f32")]
+    [InlineData(32, 32, 5, 16, "f32")]
+    [InlineData(32, 32, 5, 24, "f32")]
+    [InlineData(32, 32, 5, 32, "f32")]
+    [InlineData(32, 32, 5, 48, "f32")]
+    [InlineData(32, 32, 5, 64, "f32")]
+    [InlineData(32, 32, 5, 96, "f32")]
+    [InlineData(32, 32, 5, 128, "f32")]
+    [InlineData(32, 32, 5, 256, "f32")]
+    [InlineData(32, 32, 7, 8, "f32")]
+    [InlineData(32, 32, 7, 12, "f32")]
+    [InlineData(32, 32, 7, 16, "f32")]
+    [InlineData(32, 32, 7, 24, "f32")]
+    [InlineData(32, 32, 7, 32, "f32")]
+    [InlineData(32, 32, 7, 48, "f32")]
+    [InlineData(32, 32, 7, 64, "f32")]
+    [InlineData(32, 32, 7, 96, "f32")]
+    [InlineData(32, 32, 7, 128, "f32")]
+    [InlineData(32, 32, 7, 256, "f32")]
     public void Conv1dLayerStack(int channels, int outputs, int taps, int rows, string wtype)
     {
         RequireBenchVulkanOrCuda();
@@ -923,6 +965,89 @@ public sealed class BenchTests
         string form = Environment.GetEnvironmentVariable("SHARPLIGHT_CONV1D_GEMM_MIN_ROWS") switch { "0" => "direct", null => "default", var v => "gemm>=" + v };
         Console.WriteLine($"BENCH conv1dstack {TestSwitches.Provider} {form,-7} {channels}<->{outputs} k{taps} {rows,2} rows {wtype} product {(long)channels * outputs * taps}: "
             + $"{runMs * 1000 / layers,8:F2} us/layer ({layers} layers)\n{rep}");
+        GpuNeighbours.WarnIfShared();
+    }
+
+    /// <summary>
+    /// #1861: times a few Conv1d layer stacks side by side in one process for <c>SHARPLIGHT_BENCH_SECONDS</c> (default 20 s) and prints
+    /// the fastest GPU time per layer of each stack in every 1 s window, plus the execution's wall time. Shows whether the M6's slow state
+    /// (2-3x per small kernel) flips within a process and whether it hits every stack at once.
+    /// </summary>
+    [Fact]
+    public void Conv1dStackStates()
+    {
+        RequireBenchVulkanOrCuda();
+        double seconds = FeatureToggles.ReadDouble("SHARPLIGHT_BENCH_SECONDS") ?? 20;
+        // SHARPLIGHT_BENCH_STACKS=channels:taps:rows,... (square f32 layers) replaces the default stacks.
+        var stacks = FeatureToggles.Read("SHARPLIGHT_BENCH_STACKS") ?? "64:7:1,64:3:4,128:3:2,512:3:8";
+        var cases = stacks.Split(',').Select(v => v.Split(':').Select(int.Parse).ToArray()).Select(v => (Name: $"{v[0]}k{v[1]}r{v[2]}", C: v[0], K: v[1], Rows: v[2])).ToArray();
+        var models = new List<(string Name, CompiledModel M, RunParameters P, IProfiledSegment Seg, int Layers)>();
+        foreach (var (name, c, k, rows) in cases)
+        {
+            const int layers = 256;
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, c);
+            var h = x;
+            long padLeft = (k - 1) / 2, padRight = k - 1 - padLeft;
+            for (int i = 0; i < layers; i++)
+            {
+                var w = tg.RandW($"w{i}", DataType.F32, 1f / MathF.Sqrt(c * k), c, c, k);
+                var b = tg.RandW($"b{i}", DataType.F32, 0.1f, c);
+                h = tg.B.Emit1("Conv1d", [h, w, b], Attributes.From(("stride", 1L), ("pad_left", padLeft), ("pad_right", padRight), ("dilation", 1L)));
+            }
+
+            tg.B.Output("y", h);
+            var m = Compile(tg.B.Build(), rows);
+            Feed(m, x, (long)rows * c);
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            p.Scalars["n_past"] = 0;
+            models.Add((name, m, p, (IProfiledSegment)m.Segments[0], layers));
+            if (FeatureToggles.ReadBool("SHARPLIGHT_BENCH_PROFILE") is true)
+            {
+                Console.WriteLine($"{name}:\n{Profile(m, rows, 3).Report}");
+                ((IProfiledSegment)m.Segments[0]).Profile = false;
+            }
+        }
+
+        try
+        {
+            var total = System.Diagnostics.Stopwatch.StartNew();
+            var mins = new double[models.Count];
+            var walls = new double[models.Count];
+            double next = 1;
+            Console.WriteLine("BENCH conv1dstates  t[s]  " + string.Join("  ", models.Select(m => $"{m.Name,10} (wall)")) + "  us/layer");
+            while (total.Elapsed.TotalSeconds < seconds)
+            {
+                Array.Fill(mins, double.MaxValue);
+                Array.Fill(walls, double.MaxValue);
+                while (total.Elapsed.TotalSeconds < next)
+                {
+                    for (int i = 0; i < models.Count; i++)
+                    {
+                        var (_, m, p, seg, layers) = models[i];
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        m.Run(p);
+                        double gpu = seg.LastGpuMs;
+                        double wall = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                        mins[i] = Math.Min(mins[i], gpu * 1000 / layers);
+                        walls[i] = Math.Min(walls[i], wall * 1000 / layers);
+                    }
+                }
+
+                Console.WriteLine($"BENCH conv1dstates {next,5:F0}  " + string.Join("  ", mins.Select((v, i) => $"{v,6:F2} ({walls[i],5:F2})")));
+                next += 1;
+            }
+
+            GpuNeighbours.WarnIfShared();
+        }
+        finally
+        {
+            foreach (var m in models)
+            {
+                m.M.Dispose();
+            }
+        }
     }
 
     [Fact]
