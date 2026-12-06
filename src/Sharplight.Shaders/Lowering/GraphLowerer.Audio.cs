@@ -587,8 +587,8 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Lstm (see <c>StandardOps.Lstm</c>): one workgroup walks the time steps (<c>lstm.slang</c>); with spans one workgroup per sequence.
     /// The kernel reads the recurrent weights transposed (<see cref="LstmRecurrentWeights"/>), so the threads of a step read adjacent
-    /// columns (#1858). On CUDA a launch with no more sequences than SMs splits each step's recurrent product over twice the threads
-    /// (<see cref="LstmKSplit"/>, #1894).
+    /// columns (#1858). On CUDA and NVIDIA Vulkan a launch with no more sequences than SMs splits each step's recurrent product over twice
+    /// the threads (<see cref="LstmKSplit"/>, #1894, #1921).
     /// </summary>
     private void LowerLstm(Node n)
     {
@@ -602,7 +602,7 @@ internal sealed partial class GraphLowerer
         long Sequences(Bindings b) => spans is null ? 1 : Rows(b, spans);
         Grid LstmGrid(Bindings b) => new((uint)Sequences(b));
         long most = spans is null ? 1 : spans.Shape[0];
-        int split = DiagnosticSwitches.LstmKSplit ?? LstmKSplit();
+        int split = DiagnosticSwitches.LstmKSplit ?? LstmKSplit(w.Type);
         KernelVariant[] variants = DiagnosticSwitches.LstmKSplit is null && split > 1 && most > _opt.ComputeUnits
             ? [new(b => Sequences(b) <= _opt.ComputeUnits, Kernel(split), LstmGrid), new(b => Sequences(b) > _opt.ComputeUnits, Kernel(1), LstmGrid)]
             : [Always(Kernel(split), LstmGrid)];
@@ -615,10 +615,13 @@ internal sealed partial class GraphLowerer
     /// The K split of <c>lstm.slang</c> for launches with at most <see cref="LoweringOptions.ComputeUnits"/> sequences (#1894): 2 on CUDA,
     /// where one workgroup per SM is latency-bound on its step's recurrent product and 512 threads halve it (RTX 5090, gliner_small's
     /// H = 256: 230 → 121 µs per launch at 1-64 sequences, H = 512 8 x 40: 2.65 → 1.05 ms), while more sequences than SMs need a second
-    /// wave of the larger workgroups and lose (220 x 17: 281 → 394 µs), so they keep 1; 1 elsewhere (the Apple M6 lost with it, #1858;
-    /// Vulkan on NVIDIA is not measured). <c>SHARPLIGHT_LSTM_KS</c> overrides it for every launch (<see cref="LowerLstm"/>).
+    /// wave of the larger workgroups and lose (220 x 17: 281 → 394 µs), so they keep 1. 2 on NVIDIA Vulkan (<see cref="Runtime.DeviceFeatures.MatrixMmaLayout"/>)
+    /// for f16 weights only (#1921, RTX 4090, 128 SMs: H = 256 1-64 x 17 1.4-1.6x, H = 512 8 x 40 1.28x, about even at 128 sequences; f32
+    /// weights gain nothing, 0-8 % slower). 1 elsewhere (the Apple M6 lost with it, #1858). <c>SHARPLIGHT_LSTM_KS</c> overrides it for every launch
+    /// (<see cref="LowerLstm"/>).
     /// </summary>
-    private int LstmKSplit() => _opt.Target is ShaderTarget.CudaSource or ShaderTarget.Ptx && _opt.ComputeUnits > 0 ? 2 : 1;
+    private int LstmKSplit(DataType weights) => _opt.ComputeUnits > 0 && (_opt.Target is ShaderTarget.CudaSource or ShaderTarget.Ptx
+        || _opt.Target == ShaderTarget.SpirV && _opt.Has(Runtime.DeviceFeatures.MatrixMmaLayout) && weights == DataType.F16) ? 2 : 1;
 
     /// <summary>
     /// The recurrent weights of an Lstm ([4H, H]) as the dense [H, 4H] transpose <c>lstm.slang</c> reads, f32 or f16: a weight or constant

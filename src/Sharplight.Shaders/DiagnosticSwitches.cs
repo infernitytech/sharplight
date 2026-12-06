@@ -264,8 +264,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// The K split of <c>lstm.slang</c> (<c>SHARPLIGHT_LSTM_KS</c>: 1, 2 or 4): each step's recurrent product runs on 256 x KS threads, every
-    /// 256 of them over one KS-th of the hidden state (#1858), for every launch; unset = the lowering's choice (2 on CUDA for launches with
-    /// at most one sequence per SM, else 1; #1894).
+    /// 256 of them over one KS-th of the hidden state (#1858), for every launch; unset = the lowering's choice (2 on CUDA, and on NVIDIA
+    /// Vulkan with f16 weights, for launches with at most one sequence per SM, else 1; #1894, #1921).
     /// </summary>
     public static int? LstmKSplit { get; } = ReadInt("SHARPLIGHT_LSTM_KS") is 1 or 2 or 4 ? ReadInt("SHARPLIGHT_LSTM_KS") : null;
 
