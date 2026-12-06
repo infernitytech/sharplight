@@ -124,6 +124,9 @@ public sealed record HostedModelSettings
     /// <summary>The relative step bound while some sequence decodes (multiple of the decode-only step), or null (the engine's default).</summary>
     public double? MaxStepStretch { get; init; }
 
+    /// <summary>The longest gap a request's second token may be held for its wave to be prefilled, or null (off).</summary>
+    public TimeSpan? MaxWaveHold { get; init; }
+
     /// <summary>How a paged KV cache admits requests when it runs short, or null (the engine's default: queue).</summary>
     public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; init; }
 
@@ -198,6 +201,7 @@ public sealed record HostedModelSettings
             MinStepTokens = model.MinStepTokens ?? defaults.MinStepTokens,
             MaxInterTokenLatency = (model.MaxInterTokenLatency ?? defaults.MaxInterTokenLatency) is { } itl && itl > TimeSpan.Zero ? itl : null,
             MaxStepStretch = (model.MaxStepStretch ?? defaults.MaxStepStretch) is { } stretch && stretch >= 0 ? stretch : null,
+            MaxWaveHold = (model.MaxWaveHold ?? defaults.MaxWaveHold) is { } hold && hold > TimeSpan.Zero ? hold : null,
             KvAdmission = model.KvAdmission ?? defaults.KvAdmission,
             NgramDraftTokens = model.NgramDraftTokens ?? defaults.NgramDraftTokens ?? 0,
             MtpDraftTokens = model.MtpDraftTokens ?? defaults.MtpDraftTokens ?? 0,

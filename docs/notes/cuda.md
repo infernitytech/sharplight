@@ -480,6 +480,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   FP4 rows (`ReadersUseCopy`, deferred), and `quantize_fp4` reads it (`Q4N_BF16`). It runs at every row count (`NativeFp4MinRows` 1 only),
   never mixed with f32 steps: a step-dependent precision would break batch invariance. `SHARPLIGHT_FP4_DUAL_BF16` overrides it. FP4 PPL
   needs the whole wikitext-2 text (97 x 3,072 tokens) to resolve 0.1 %: on 16 sequences the same change read +0.67 %, on all of them +0.12 % ± 0.11 %.
+  The expert-grouped dual form (#1840, `EmitNativeFp4MoeBf16` / `UseMoeFp4Bf16`): `Y_BF16` with `DUAL` and `F4_MOE` stores item t's row at
+  16-bit word t · N, `quantize_fp4` (`Q4N_BF16`) codes the per-item FP4 rows (`_fp4ItemCopies`, MinRows in items = the grouped GEMM's first
+  batch, matvec max + 1) at every batch the grouped launches serve; off while the `F4_QOUT` item store is on (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE`).
 - Residual add in the GEMM's store (#1149, docs/benchmarks/1149.md, `GraphLowerer.ResidualGemm.cs`): a `fused[Add]+RmsNorm` whose Add sums a
   weight matmul's product (read nowhere else) and the f32 residual stream takes the matmul as its `MatMulHead` (`FoldResidualMatMuls`, after
   `FoldMatMulEpilogues`; f16 / bf16 weights with `native_gemm_f16`, block-scaled E4M3 with `native_gemm_fp8`, NVFP4 with the FP4 GEMM: `F4_RES`

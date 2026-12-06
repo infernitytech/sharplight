@@ -666,6 +666,45 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// The weighted routed expert MLP of <see cref="WeightedRoutedExperts"/> under <see cref="MatrixPrecision.Reduced"/> (#1840; the expert-grouped
+    /// <see cref="Bf16DownInput"/>): on CUDA with <c>block_scaled_fp4</c> the grouped dual gate / up FP4 GEMM stores the per-item SiLU · mul rows
+    /// as bf16 (<c>Y_BF16</c> with <c>DUAL</c> and <c>F4_MOE</c>) at every batch it serves and <c>quantize_fp4</c> codes the down projection's
+    /// per-item FP4 rows from them (<c>Q4N_BF16</c>). Steps of 10, 40, 300 and 640 tokens (20-1,280 items: 16-, 32- and 128-row routing tiles)
+    /// over the same leading tokens: every token's row comes out bit for bit alike in each step (batch invariance), as close to the oracle as
+    /// the Strict run's f32 rows, and different from it (equal outputs would mean the f32 path ran). Skips when the grouped FP4 row store is
+    /// on (<c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE</c>), which takes precedence.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4")]
+    [InlineData("nvfp4_gs")]
+    public void RoutedExpertsBf16DownInput(string fmt)
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "The device has no block-scaled FP4 matrices.");
+        Assert.SkipWhen(FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null || Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeStorePerExpert is > 0,
+            "SHARPLIGHT_FP4_DUAL_BF16 / SHARPLIGHT_NATIVE_FP4_MOE_QSTORE set");
+        const int K = 512;
+        const int T = 640;
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted: true);
+        int[] counts = [10, 40, 300, T];
+        Step[] steps = [.. counts.Select(t => RoutedExpertStep(t, x, ids, routeWeights))];
+        var reduced = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Reduced);
+        var strict = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Strict);
+        var cpu = Diff.RunCpu(graph, [steps[^1]], maxTokens: T)[0];
+        for (int s = 0; s < counts.Length - 1; s++)
+        {
+            int count = counts[s] * K;
+            int first = Enumerable.Range(0, count).FirstOrDefault(i => BitConverter.SingleToInt32Bits(reduced[s][i]) != BitConverter.SingleToInt32Bits(reduced[^1][i]), -1);
+            Assert.True(first < 0, $"{fmt}: output {first} (token {first / K}) of the {counts[s]}-token step {reduced[s][Math.Max(first, 0)]} vs {reduced[^1][Math.Max(first, 0)]} in the {T}-token step");
+        }
+
+        double fromBf16 = RelativeL2(reduced[^1], cpu, T * K), fromF32 = RelativeL2(strict[^1], cpu, T * K);
+        int differing = Enumerable.Range(0, T * K).Count(i => reduced[^1][i] != strict[^1][i]);
+        Assert.True(fromBf16 < fromF32 * 1.05 + 1e-3, $"{fmt}: bf16 down input {fromBf16:E3} vs f32 {fromF32:E3} (relative L2 from the oracle)");
+        Assert.True(differing > 0, $"{fmt}: Reduced and Strict give the same outputs (the bf16 store did not run)");
+    }
+
+    /// <summary>
     /// The routed expert MLP of <see cref="RoutedExperts"/>: K = 512, N = <paramref name="n"/> (256), 8 experts, 2 slots, with router weights
     /// multiplying the down product when <paramref name="weighted"/>; with <paramref name="residualNorm"/> the output is
     /// <c>RmsNorm(res + slot sum)</c> over a residual input <c>res</c> [T, K].

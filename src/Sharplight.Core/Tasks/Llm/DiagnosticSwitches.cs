@@ -29,6 +29,7 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full</c>: the serving scheduler's step-floor policy, overriding
 /// <see cref="Serving.EngineOptions.StepFloor"/> (waves, always, full).</item>
 /// <item><c>SHARPLIGHT_STEP_STRETCH=x</c>: overrides <see cref="Serving.EngineOptions.MaxStepStretch"/> (0 = off; #1685 A/B).</item>
+/// <item><c>SHARPLIGHT_WAVE_HOLD_MS=ms</c>: overrides <see cref="Serving.EngineOptions.MaxWaveHold"/> (0 = off; #1763 A/B).</item>
 /// <item><c>SHARPLIGHT_STEP_PACE_DIVISOR=n</c>: the latency-bounded steps' prompt pace, waiting prompt rows within 1 / n of a generation
 /// (default 16; #1685 A/B).</item>
 /// <item><c>SHARPLIGHT_STEP_TILE_EDGES=0|1</c>: latency-bounded steps sized on token-tile edges, overriding
@@ -57,6 +58,9 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_T2W_RESIDENT_VOICE=0</c> (#1583): MiniCPM-o's token2wav device caches keep no resident copy of the last loaded voice's prompt cache,
 /// so every stream reads and uploads it (~200 MB for openbmb's voice) instead of a device copy when the voice is the resident one; saves the copy's device
 /// memory (~190 MB). Read once per process.</item>
+/// <item><c>SHARPLIGHT_GLINER_HEAD_GROUPS=N</c> (#1859): span (or word) groups of 32 rows a GLiNER extraction pass holds, instead of the default
+/// (one full window, or 64 short windows within 128 MB of the head's widest activation); at least one full window. Measurements only. Read at each
+/// entity extractor's load.</item>
 /// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
 /// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
 /// <item><c>SHARPLIGHT_FOLDING_DEVICE_TRUNK=0</c> (#1870): ESMFold's folding trunk runs on the host (<c>Bio.FoldingTrunkBlock</c>) also when the model is on a
@@ -108,6 +112,12 @@ internal static class DiagnosticSwitches
     /// measurements), or null.
     /// </summary>
     public static double? StepStretch { get; } = FeatureToggles.ReadDouble("SHARPLIGHT_STEP_STRETCH") is { } x && x >= 0 ? x : null;
+
+    /// <summary>
+    /// The <see cref="Serving.EngineOptions.MaxWaveHold"/> forced for the process (<c>SHARPLIGHT_WAVE_HOLD_MS=ms</c>, 0 = off; for A/B
+    /// measurements), or null.
+    /// </summary>
+    public static TimeSpan? WaveHold { get; } = FeatureToggles.ReadDouble("SHARPLIGHT_WAVE_HOLD_MS") is { } ms && ms >= 0 ? TimeSpan.FromMilliseconds(ms) : null;
 
     /// <summary>
     /// The prompt-pace divisor of the latency-bounded steps forced for the process (<c>SHARPLIGHT_STEP_PACE_DIVISOR=n</c>: waiting prompt rows

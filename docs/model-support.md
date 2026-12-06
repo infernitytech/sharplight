@@ -7167,13 +7167,16 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   words from the whitespace splitter `\w+(?:[-_]\w+)*|\S` with Python's `\w` (letters, numbers, `_`; offsets are UTF-16 indices, GLiNER's
   are code points); sigmoid scores; `greedy_search` (flat: no overlap; nested: overlap only by nesting; `MultiLabel`). Texts longer than
   `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates). The windows of all texts of a request are
-  packed into passes (#1015): up to 64 windows, the model's batch tokens (`TaskLoadOptions.MaxBatchTokens`, 8192 by default) and the span groups
-  of one full window (384 · max_width spans; token-level models: 384 words), so the head's buffers stay those of a single window. Batched results
+  packed into passes (#1015): up to 64 windows, the model's batch tokens (`TaskLoadOptions.MaxBatchTokens`, 8192 by default) and the head's
+  span groups: one full window (384 · max_width spans; token-level models: 384 words) or, where the head's widest activation stays within 128 MB,
+  64 windows of 64 words (#1859; gliner_small/-medium/-large/-multi-v2.1: 512 groups of 32 spans, so 64 texts of up to ~25 words share one pass;
+  the bi-encoders with 2,048-word windows and the token-level scorer keep one full window). Batched results
   equal one-by-one results (`Batched_texts_give_the_entities_of_one_by_one`, CPU to 1e-5). Throughput on the Mac mini CPU (M6, gliner_small-v2.1,
   64 texts of ~20 words, 4 types, a loaded machine): 5.9-6.4 texts/s one window per pass → 22.5-23.8 texts/s; on the RTX 4090
   (#1166, 64 texts of 17 words, best of 10): CUDA 444-445 → 2,649-2,847 texts/s, Vulkan 426-435 → 1,967-2,134 texts/s. On the GPU the
   BiLSTM's per-pass latency (`lstm.slang`, ~2 ms per direction whatever the number of sequences, #1858) and the head-group bound (one
-  full window of spans: 64 short texts take 3 passes, #1859) are what is left (benchmarks/1166.md). `GlinerTests` pass on Vulkan; on CUDA
+  full window of spans: 64 short texts take 3 passes, #1859) were what was left (benchmarks/1166.md); with #1858 and #1859 (one pass)
+  CUDA median 5.8-6.0 k → 7.2-7.5 k texts/s, Vulkan 5.7-6.6 k → 7.3-7.4 k texts/s, no more device memory (benchmarks/1859.md). `GlinerTests` pass on Vulkan; on CUDA
   the token-level multitask models lose the device in #1283's narrow f16 GEMM ([2048 → 3], #1857).
 - **HTTP**: `POST /v1/classify/entities` (`model`, `input`, `labels`, `threshold`, `flat_ner`, `multi_label` → `entities`
   `[{"label", "score", "text", "start", "end"}]`); a hosted `task` model without a `task` is detected as `entity-extraction` by its graph (#833).

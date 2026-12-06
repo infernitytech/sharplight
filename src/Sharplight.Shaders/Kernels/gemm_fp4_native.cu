@@ -84,10 +84,11 @@
 // scale their codes were chosen for (quantize_fp4 codes against the rounded scale). Power-of-two global scales with codes against the
 // rounded scales instead cost 0.6 % PPL on Qwen3-8B-FP4 (benchmarks.md section 352): the row maximum is no longer exact.
 //
-// Y_BF16 (a single product, #1354; or the dense DUAL form, #1572): y receives the outputs as bf16 (rounded to nearest even), element e of
-// row t as the 16-bit word t * Y_STRIDE + e of y's bytes (the bf16 planes of the lowering): the down projection's per-item rows of an MoE
-// layer, which the fused residual Add + RmsNorm sums over the slots, at half the bytes; the dense gate / up pair's SiLU·mul product under
-// MatrixPrecision.Reduced, which quantize_fp4 (Q4N_BF16) codes into the down projection's FP4 rows.
+// Y_BF16 (a single product, #1354; or the DUAL form, dense #1572 and expert-grouped #1840): y receives the outputs as bf16 (rounded to
+// nearest even), element e of row t as the 16-bit word t * Y_STRIDE + e of y's bytes (the bf16 planes of the lowering; with F4_MOE t is
+// the item, yrow's output row): the down projection's per-item rows of an MoE layer, which the fused residual Add + RmsNorm sums over the
+// slots, at half the bytes; the gate / up pair's SiLU·mul product (per token, or per item with F4_MOE) under MatrixPrecision.Reduced,
+// which quantize_fp4 (Q4N_BF16) codes into the down projection's FP4 rows.
 //
 // F4_RES (#1554; a dense single product with an f32 store: not DUAL, F4_QOUT, MULTI, Y_BF16 or F4_MOE): the store adds res[t, n] (rows of
 // Y_STRIDE, the residual stream a following row norm reads; the argument after y): y = res + product, one round-to-nearest f32 add (no
@@ -146,8 +147,8 @@ typedef unsigned long long f4n_u64;
 #ifndef Y_BF16
 #define Y_BF16 0
 #endif
-#if Y_BF16 && (F4_QOUT || MULTI || (DUAL && F4_MOE))
-#error "gemm_fp4_native: Y_BF16 needs a single product or the dense dual form, without F4_QOUT"
+#if Y_BF16 && (F4_QOUT || MULTI)
+#error "gemm_fp4_native: Y_BF16 needs a single product or the dual form, without F4_QOUT"
 #endif
 #ifndef F4_RES
 #define F4_RES 0

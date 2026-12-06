@@ -69,9 +69,13 @@ lg() { # out-json args...
   timeout 2400 "$PY" -I "$BENCH/loadgen.py" --url "http://127.0.0.1:$PORT" --model m --ignore-eos --metrics --gauges --max-tokens "$MT" "$@" \
     --json "$out" | cut -c1-300
 }
+# Seeds (#1918): every phase and concurrency gets its own --seed, so no prompt repeats across phases (warm-ups included; loadgen
+# seeds the warm-up with SEED and worker i with SEED * 1000 + i, the open loop with SEED * 1000): closed 100 + N, Poisson 200 + N,
+# long 3. A shared seed made worker i of every phase resend worker i's prompts, which the Sharplight / llama-server prefix caches
+# answered (~25 % of the c4-c64 requests) while vLLM runs without one.
 has() { case " $PHASES " in *" $1 "*) return 0 ;; esac; return 1; }
 if has closed; then
-  for N in $CONCS; do echo "== closed c$N"; lg "$OUT_DIR/$LABEL.closed_c$N.json" -c "$N" --per-worker "$(per $N)" --prompt-words "$PW" --seed 1; done
+  for N in $CONCS; do echo "== closed c$N"; lg "$OUT_DIR/$LABEL.closed_c$N.json" -c "$N" --per-worker "$(per $N)" --prompt-words "$PW" --seed $((100 + N)); done
 fi
 if has poisson; then
   for N in $CONCS; do
@@ -79,7 +83,7 @@ if has poisson; then
     [ -f "$C" ] || { echo "no closed-loop result for c$N, no Poisson rate"; continue; }
     R=$(python3 -c "import json,sys; j=json.load(open(sys.argv[1])); print(f'{float(sys.argv[2]) * (j[\"requests\"] - j[\"errors\"]) / j[\"wall_s\"]:.4f}')" "$C" "$FRAC")
     echo "== poisson c$N rate $R/s"
-    lg "$OUT_DIR/$LABEL.poisson_c$N.json" -c "$N" --per-worker "$(( $(per $N) + 1 ))" --prompt-words "$PW" --rate "$R" --seed 2
+    lg "$OUT_DIR/$LABEL.poisson_c$N.json" -c "$N" --per-worker "$(( $(per $N) + 1 ))" --prompt-words "$PW" --rate "$R" --seed $((200 + N))
   done
 fi
 if has long; then
