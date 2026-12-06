@@ -65,7 +65,6 @@ public sealed record CatalogEntry
     /// </summary>
     public bool IsInstallable => Variants.Count > 0 && Level is CatalogLevel.Verified or CatalogLevel.Partial;
 
-
     /// <summary>The recommended variant, else the first; <see langword="null"/> without variants.</summary>
     public CatalogVariant? DefaultVariant => Variants.FirstOrDefault(variant => variant.Recommended) ?? Variants.FirstOrDefault();
 
