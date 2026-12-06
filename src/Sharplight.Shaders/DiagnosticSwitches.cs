@@ -262,6 +262,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool MetalKeepsLocals { get; } = ReadBool("SHARPLIGHT_MTL_SLANG_KEEP_LOCALS") is not false;
 
+    /// <summary>
+    /// The K split of <c>lstm.slang</c> (<c>SHARPLIGHT_LSTM_KS</c>: 1, 2 or 4): each step's recurrent product runs on 256 x KS threads, every
+    /// 256 of them over one KS-th of the hidden state (#1858); unset = the lowering's choice.
+    /// </summary>
+    public static int? LstmKSplit { get; } = ReadInt("SHARPLIGHT_LSTM_KS") is 1 or 2 or 4 ? ReadInt("SHARPLIGHT_LSTM_KS") : null;
+
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = ReadInt("SHARPLIGHT_COMPILE_IDLE_MS") ?? 5000;
 
