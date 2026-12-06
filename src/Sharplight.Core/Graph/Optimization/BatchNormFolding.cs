@@ -11,7 +11,8 @@ namespace Sharplight.Graph.Optimization;
 /// <c>Conv(x, W, b + t)</c>, with s and t constant or weight vectors along the output channels ([O, 1, 1], [1, O, 1, 1], [O] or one element);
 /// also through a reshape that keeps the batch and channel axes (1-D convolutions run as 2-D ones) and for a weight read through a
 /// <c>Permute</c> (the folded weight is stored permuted);</item>
-/// <item><c>MatMul(x, W) · s</c> becomes <c>MatMul(x, W·s)</c> with s along the output features (the last axis);</item>
+/// <item><c>MatMul(x, W) · s</c> becomes <c>MatMul(x, W·s)</c> with s along the output features (the last axis), for f32 weights
+/// (an f16 / bf16 weight keeps its type and the scale stays separate, see <see cref="KeepsHalfWeight"/>);</item>
 /// <item><c>(z + c) · s</c> becomes <c>z · s + c · s</c> and <c>(z + c₁) + c₂</c> becomes <c>z + (c₁ + c₂)</c> for channel vectors c, when z is
 /// such a product, so a linear layer's bias does not stop a following normalization from folding.</item>
 /// </list>
@@ -114,7 +115,8 @@ internal sealed class BatchNormFolding : IGraphPass
             return Reassociate(n, y, operand, multiply, linear, inputs, uses, rewriter, absorbed);
         }
 
-        if (ProductOf(op.Name, y.Rank) is not { } product || (reshape is not null && op.Name is not ("Conv" or "DeformConv")) || (product.BiasIndex < 0 && !multiply))
+        if (ProductOf(op.Name, y.Rank) is not { } product || (reshape is not null && op.Name is not ("Conv" or "DeformConv")) || (product.BiasIndex < 0 && !multiply)
+            || (multiply && KeepsHalfWeight(op.Name, inputs[1], rewriter)))
         {
             return false;
         }
@@ -264,7 +266,8 @@ internal sealed class BatchNormFolding : IGraphPass
             var z = addInputs[side];
             var c = addInputs[1 - side];
             if (!z.Shape.Equals(y.Shape) || rewriter.ProducerOf(z) is not { } zp || ProductOf(rewriter.OpOf(zp).Op.Name, y.Rank) is not { } product
-                || absorbed.Contains(zp) || ProductWeight(rewriter.InputsOf(zp)[1], rewriter) is null)
+                || absorbed.Contains(zp) || ProductWeight(rewriter.InputsOf(zp)[1], rewriter) is null
+                || (multiply && KeepsHalfWeight(rewriter.OpOf(zp).Op.Name, rewriter.InputsOf(zp)[1], rewriter)))
             {
                 continue;
             }
@@ -306,6 +309,29 @@ internal sealed class BatchNormFolding : IGraphPass
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Whether a scale stays out of <c>MatMul</c> weight <paramref name="w"/> because the weight is f16 / bf16 (also read through a
+    /// <c>Permute</c>): the folded weight would be an f32 copy, which every GPU provider multiplies on its slower f32 GEMM (#1758: DINOv2-L
+    /// fp16's LayerScale after the attention output and fc2 turned those f16 products into f32 split-K GEMMs on Metal, 641 µs against
+    /// ~215 µs for fc1 of the same size at 257 rows), and holds twice the bytes. The scale (and the bias it would carry) stays a
+    /// per-column multiplication, which the GEMMs fuse into their store. Convolutions still fold (their f16 forms are rarer and a
+    /// normalization after them is usually folded by the exporter).
+    /// </summary>
+    private static bool KeepsHalfWeight(string op, Value w, GraphRewriter rewriter)
+    {
+        if (op != "MatMul")
+        {
+            return false;
+        }
+
+        if (w.Kind != ValueKind.Weight && w.Kind != ValueKind.Constant && rewriter.ProducerOf(w) is { } producer && rewriter.OpOf(producer) is { Op.Name: "Permute" })
+        {
+            w = rewriter.InputsOf(producer)[0];
+        }
+
+        return (w.Kind is ValueKind.Weight or ValueKind.Constant) && (w.Type == DataType.F16 || w.Type == DataType.BF16);
     }
 
     /// <summary>

@@ -135,6 +135,34 @@ public class BatchNormFoldingTests
         AssertClose(g, optimized, RandomInputs(g));
     }
 
+    /// <summary>
+    /// A scale after a product of f16 / bf16 weights (DINOv2's LayerScale after the attention output and fc2) stays a multiplication: folded,
+    /// the weight would become an f32 copy and the product leave the f16 GEMMs (#1758). The bias is not reassociated across it either.
+    /// </summary>
+    [Theory]
+    [InlineData("f16")]
+    [InlineData("bf16")]
+    public void ScaleAfterAHalfWeightProductStays(string type)
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 4, 16);
+        var values = Kit.Rand(O * 16, 3, 0.3f);
+        var bytes = new byte[values.Length * 2];
+        var halves = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(bytes.AsSpan());
+        for (int i = 0; i < values.Length; i++)
+        {
+            halves[i] = type == "f16" ? BitConverter.HalfToUInt16Bits((Half)values[i]) : (ushort)(BitConverter.SingleToUInt32Bits(values[i]) >> 16);
+        }
+
+        var w = tg.W("w", Sharplight.Tensors.DataType.Get(type), new Sharplight.Tensors.Shape(O, 16), bytes);
+        var y = b.Add(b.MatMul(x, w), Vector(tg, "b", "weight", 4, 0, O));
+        b.Output("y", b.Mul(y, Vector(tg, "s", "weight", 5, 1, O)));
+        var g = b.Build();
+
+        Assert.Same(g, new BatchNormFolding().Run(g));
+    }
+
     [Fact]
     public void ScaleVaryingAlongASpatialAxisStays()
     {
