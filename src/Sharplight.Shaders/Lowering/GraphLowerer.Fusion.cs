@@ -816,7 +816,10 @@ internal sealed partial class GraphLowerer
                                  && UseIntDotMatvec(matmul, w.Type, k.Fixed);
             // #1691: f16 / bf16 weights too (an f16 ONNX encoder's bias + GELU / bias + residual): the split-K reduction or the hand-written
             // f16 GEMM's store applies the group, the group's own launch the other row counts (LowerMatMul).
-            bool halfWeights = (w.Type == DataType.F16 || w.Type == DataType.BF16) && DiagnosticSwitches.HalfWeightEpilogues;
+            // #1757: not where the product runs on gemm_sg without its store epilogue (Apple GPUs without tensor operations): there the
+            // folded group's own launch writes f32 rows and no f16 copy for the next GEMM, slower than the unfolded group.
+            bool halfWeights = (w.Type == DataType.F16 || w.Type == DataType.BF16) && DiagnosticSwitches.HalfWeightEpilogues
+                               && !SmallMatrixWithoutEpilogue(matmul);
             if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || (w.Type != DataType.F32 && !intDotWeights && !halfWeights && !NativeMmqEpilogueWeights(matmul) && !MmqEpilogueWeights(matmul))
                 || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic
                 || group.Any(n => !n.Output.Shape.Equals(shape) || n.Output.Type != DataType.F32 || n.Inputs.Any(i => i.Type != DataType.F32))
@@ -839,6 +842,23 @@ internal sealed partial class GraphLowerer
         }
 
         units.RemoveAll(removed.Contains);
+    }
+
+    /// <summary>
+    /// True when weight matmul <paramref name="matmul"/> runs on <c>gemm_sg</c> (Apple GPUs) in a form whose store applies no epilogue: the
+    /// simdgroup-matrix form (M1-M4, or <c>SHARPLIGHT_GEMM_TM=0</c>), the tensor-operation form 1, or <c>SHARPLIGHT_SG_EPILOGUE=0</c> (#1757).
+    /// </summary>
+    private bool SmallMatrixWithoutEpilogue(Node matmul)
+    {
+        var w = matmul.Inputs[1];
+        if (w.Shape.Rank != 2 || w.Shape[1].IsSymbolic)
+        {
+            return false;
+        }
+
+        long k = w.Shape[1].Fixed;
+        return !CoopUsable(matmul, w.Type, k) && SmallMatrixGemmUsable(matmul, w.Type, k)
+               && !(DiagnosticSwitches.SmallMatrixEpilogue && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2);
     }
 
     /// <summary>
