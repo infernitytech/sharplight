@@ -123,6 +123,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Multi-sequence `conv1d_tokens` finds the block's first run with a subgroup search (`conv_runs_of`: each lane tests one start,
   `WaveActiveCountBits`; a binary search under `CONV_SUBGROUP=0`), passes the next TOK entries between lanes and loads every window
   input before any store — a row-by-row walk over the runs (next entry, then its state) cost two dependent loads per one-row decode run.
+  Those register windows select each tap's carried value over the KS - 1 state rows (TOK x KS x (KS - 1) unrolled selects): filters
+  longer than 16 taps (Evo2's 128-tap HCL convs) take `CONV_STATE_LOADS` instead, a tap loop loading x or the run's state per tap
+  (#1955: Slang never finished the KS = 128 window form on CUDA or Vulkan). Keep compile cost in mind for any macro-sized unrolled loop.
   bf16 planes at prefill sizes (#1229, benchmarks §367): a `GatedDeltaRule` whose output only a fused head norm reads
   (`RmsNorm+fused[Silu,Mul]`, `_normHeadUnits`), with that group read only by fp8 GEMMs (the norm writes their E4M3 rows; since #1558 also
   f16 GEMMs under Reduced with `SHARPLIGHT_DELTA_OUT_BF16=1`, `NormGroupTakesBf16`), stores its
