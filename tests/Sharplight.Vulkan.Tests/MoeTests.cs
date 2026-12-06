@@ -497,9 +497,13 @@ public sealed class MoeTests
         var down = tg.B.Add(tg.B.Emit1("MatMulId", [act, tg.RandW("down", type, 0.1f, E, K, N), ids]), Bias("down_b", K));
         var summed = tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]);                    // [T, K, 1]
         tg.B.Output("y", summed);
+
+        // Above the matvec's 128 items, K-quant experts may run on CUDA's expert-grouped int8 MMA GEMM, whose q8_1 activations of
+        // all three products add up to |d| ~3.1 on outputs ~11 (#1877); the GEMM's arithmetic is checked by Int8GemmExactActivations.
+        double atol = t * s > 128 && Int8Gemm(fmt, K) ? 5.0 : 2.0;
         Diff.Check("MatMulId.routed." + fmt, tg.B.Build(),
             new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (ids, Ids("random", t, s, E)), (weights, Rnd.F((long)t * s, 5))),
-            atol: 2.0, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
+            atol: atol, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
     }
 
     /// <summary>
