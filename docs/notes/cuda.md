@@ -454,6 +454,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
   In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
   cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.
+- bf16 residual stream (#1483, docs/benchmarks/1483.md, `GraphLowerer.ResidualBf16.cs`, opt-in `SHARPLIGHT_RESIDUAL_BF16=1`): the residual
+  stores of #1149 read / write the residual as a bf16 plane (`RES16_IN` / `RES16_OUT` row thresholds in `gemm_f16_native.cu`, `gemm_fp8_native.cu`,
+  `gemm_fp8_tma.cu`; element e = 16-bit word e) from their prompt rows on; the plane's readers (its own norm's stored form, the next residual
+  group's store or norm) are a `Bf16Plane.Readers` set that must be empty after lowering. The FP4 store (`F4_RES`) reads f32 only, so a bf16
+  residual input leaves that Add to the norm. Never let a store read and write overlapping residual planes of different widths (other
+  threads' elements). Exactly "round the residual to bf16 after every add" (logits equal an emulation bit for bit); +2-19x KL to Full on
+  bf16 models, 0.5-1.2 % of a prompt step on the 4090 — kept opt-in pending a decision.
 - Int8 implicit-GEMM conv (#1709, docs/benchmarks/1709.md, `conv_int8.cu`, `GraphLowerer.ConvInt8.cs`): convs with the `int8_codes` attribute
   (static int8 QDQ CNNs, `QuantizedProducts`) on `NativeGemmInt8` devices, every matrix precision (exact int32 sums). x is int8 channels-last
   [N][H][W][CP] (CP = C padded to 4 / 8 / a multiple of 16 = the cp.async size), written by the producing int8 conv's store (`CI8_Y8`, staged
