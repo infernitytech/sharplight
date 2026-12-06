@@ -48621,6 +48621,178 @@
       ]
     },
     {
+      "id": "esmc-300m",
+      "name": "ESM C 300M",
+      "kind": "bio-sequence",
+      "family": "ESM C",
+      "architecture": "esmc",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Chan Zuckerberg Biohub (EvolutionaryScale)",
+        "countryOfOrigin": "US",
+        "url": "https://huggingface.co/biohub"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1934490600,
+          "companions": [],
+          "repository": "biohub/ESMC-300M",
+          "revision": "96a2d8d61654ac0c08881be44da6c867686449b9",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1113,
+              "gitOid": "7fe728a0eb3fb81b24491d6cc1de816bf7797c27"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1332032536,
+              "sha256": "b06a03aa359c29a889151da4a07a517f2c307c1fcc61c8b767ec5360dd40cb49"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 171,
+              "gitOid": "c907ee1dc19b24241749b32d665c291c7e6e8e4b"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2879,
+              "gitOid": "81c797f56768b22dec0301fa771f018b7e43e98c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 327,
+              "gitOid": "f49f57b24a1c93bd544974811e8ecbd61b7fae89"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "esm",
+        "summary": "3 proteins against the esm package's EsmcForMaskedLM: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 4e-5 nats, masked / wild-type marginal variant scores within 5e-5 (CPU, float32; Hugging Face folder and .slm)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "protein language model (30 layers, 960 hidden; pre-norm, rotary, SwiGLU, q/k layer norms); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; no contact head; context 2048 tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "biohub/ESMC-300M",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esmc-600m",
+      "name": "ESM C 600M",
+      "kind": "bio-sequence",
+      "family": "ESM C",
+      "architecture": "esmc",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Chan Zuckerberg Biohub (EvolutionaryScale)",
+        "countryOfOrigin": "US",
+        "url": "https://huggingface.co/biohub"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3047884738,
+          "companions": [],
+          "repository": "biohub/ESMC-600M",
+          "revision": "5e366569e675ad5ae3512f66bf0b53ffe80ee83e",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1114,
+              "gitOid": "ec29f6009b21d710f64bf1c058f3a9710833d692"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2300201352,
+              "sha256": "526573c304b7718f9cfd2a8adf79638feb6752eb38056968bf21d9036b7882ce"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 171,
+              "gitOid": "c907ee1dc19b24241749b32d665c291c7e6e8e4b"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2879,
+              "gitOid": "81c797f56768b22dec0301fa771f018b7e43e98c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 327,
+              "gitOid": "f49f57b24a1c93bd544974811e8ecbd61b7fae89"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "esm",
+        "summary": "3 proteins against the esm package's EsmcForMaskedLM: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 1e-4 nats, masked / wild-type marginal variant scores within 5e-5 (CPU, float32)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "protein language model (36 layers, 1152 hidden; pre-norm, rotary, SwiGLU, q/k layer norms); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; no contact head; context 2048 tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "biohub/ESMC-600M",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
       "id": "deberta-v3-base",
       "name": "DeBERTa-v3 base",
       "kind": "embeddings",
