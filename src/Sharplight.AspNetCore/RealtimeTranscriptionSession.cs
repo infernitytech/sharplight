@@ -33,8 +33,23 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
     /// <summary>The recognizer acquired before the upgrade (the query's model) and its name, or <see langword="null"/>.</summary>
     public (ISpeechRecognizer Recognizer, string? Name)? Bound { get; set; }
 
-    /// <summary>The request's services: an <see cref="IVoiceActivityDetector"/> registered there detects the turns (#1780) unless the bound recognizer has its own.</summary>
+    /// <summary>The request's services: an <see cref="IVoiceActivityDetector"/> registered there detects the turns (#1780) when no other detector applies.</summary>
     public IServiceProvider? Services { get; init; }
+
+    /// <summary>
+    /// The voice activity detector of the model the client named (<see cref="RealtimeTurnDetection.Model"/>) and the lease that holds it, or <see langword="null"/>;
+    /// the session replaces (and disposes) it when the client names another before the first audio. The caller disposes the last one after the session.
+    /// </summary>
+    public (IVoiceActivityDetector Detector, IDisposable? Lease)? VoiceActivity { get; set; }
+
+    /// <summary>Acquires the voice activity detector the client names (<see cref="RealtimeTurnDetection.Model"/>); throws <see cref="ApiException"/> for an unknown name.</summary>
+    public Func<string, Task<(IVoiceActivityDetector Detector, IDisposable? Lease)>>? AcquireVoiceActivity { get; init; }
+
+    /// <summary>
+    /// Acquires the server's default voice activity detector (#1786: the request context's <see cref="SharplightRequestContext.VoiceActivityModel"/> or
+    /// <see cref="SharplightServerOptions.VoiceActivityModel"/>) when it is served here, else returns <see langword="null"/>.
+    /// </summary>
+    public Func<Task<(IVoiceActivityDetector Detector, IDisposable? Lease)?>>? DefaultVoiceActivity { get; init; }
 
     /// <summary>Acquires a recognizer by the session's model name (<see langword="null"/>: the default) when none is <see cref="Bound"/>; called at the first turn.</summary>
     public required Func<string?, Task<(ISpeechRecognizer Recognizer, string? Name)>> Acquire { get; init; }
@@ -75,6 +90,8 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
                 throw ApiException.BadRequest("The input format cannot change after the first audio.", "input_audio_format");
             }
 
+            await UpdateVoiceActivityAsync(_settings.TurnDetection?.Model, updated.TurnDetection?.Model);
+
             SetInputFormat(updated.Format, updated.Rate);
             // Settings apply from the next turn on (the splitter reads them when it starts one).
             Volatile.Write(ref _settings, updated);
@@ -90,6 +107,32 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
             ["type"] = type == "transcription_session.update" ? "transcription_session.updated" : "session.updated",
             ["session"] = Describe(),
         }, Aborted);
+    }
+
+    // The client named another voice activity model (#1786): the turn detector is created with the first audio, so the model is fixed from then on.
+    private async Task UpdateVoiceActivityAsync(string? current, string? requested)
+    {
+        if (string.Equals(current, requested, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (ReceivedSamples > 0)
+        {
+            throw ApiException.BadRequest("The voice activity model cannot change after the first audio.", "turn_detection.model");
+        }
+
+        (IVoiceActivityDetector, IDisposable?)? acquired = null;
+        if (requested is not null)
+        {
+            acquired = AcquireVoiceActivity is { } acquire
+                ? await acquire(requested)
+                : throw ApiException.BadRequest("This server takes no voice activity model.", "turn_detection.model");
+        }
+
+        var previous = VoiceActivity;
+        VoiceActivity = acquired;
+        previous?.Lease?.Dispose();
     }
 
     protected override async Task RunCoreAsync(CancellationToken cancellationToken)
@@ -187,16 +230,31 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
             return;
         }
 
-        _detector ??= CreateDetector(turnDetection, buffer.SampleRate);
+        _detector ??= await CreateDetectorAsync(turnDetection, buffer.SampleRate);
         var detector = _detector;
         await detector.Push(buffer.Samples, position, TurnStarted(detector, cancellationToken), TurnAudio(detector, cancellationToken), TurnStopped(detector, cancellationToken),
             cancellationToken);
     }
 
-    // The voice activity detector of the bound recognizer (WithVoiceActivityDetector) or of the container classifies the frames when there is one (#1780); else their level.
-    private SpeechTurnDetector CreateDetector(RealtimeTurnDetection turnDetection, int rate)
+    // A voice activity detector classifies the frames when there is one, else their level (#1780, #1786): the model the client named, the bound recognizer's own
+    // (WithVoiceActivityDetector; the recognizer is bound here when the session has none yet, so its detector counts), the server's default model when it is served
+    // here, or the container's.
+    private async Task<SpeechTurnDetector> CreateDetectorAsync(RealtimeTurnDetection turnDetection, int rate)
     {
-        var vad = Bound?.Recognizer.GetService(typeof(IVoiceActivityDetector)) as IVoiceActivityDetector ?? Services?.GetService(typeof(IVoiceActivityDetector)) as IVoiceActivityDetector;
+        var vad = VoiceActivity?.Detector;
+        if (vad is null)
+        {
+            await BindAsync();
+            vad = Bound?.Recognizer.GetService(typeof(IVoiceActivityDetector)) as IVoiceActivityDetector;
+        }
+
+        if (vad is null && DefaultVoiceActivity is { } fallback && await fallback() is { } found)
+        {
+            VoiceActivity = found;
+            vad = found.Detector;
+        }
+
+        vad ??= Services?.GetService(typeof(IVoiceActivityDetector)) as IVoiceActivityDetector;
         return new SpeechTurnDetector(turnDetection, rate, vad is null ? null : new VoiceActivityFrameClassifier(vad, rate, turnDetection.Threshold));
     }
 
@@ -234,6 +292,17 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
 
     private async Task<Turn> StartAsync(CancellationToken cancellationToken)
     {
+        await BindAsync();
+        var options = Volatile.Read(ref _settings).Live.ToOptions();
+        var turn = new Turn("item_" + Hex(12), CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
+        turn.Run = Task.Run(() => TranscribeAsync(turn, Bound!.Value.Recognizer, options), CancellationToken.None);
+        _turn = turn;
+        return turn;
+    }
+
+    // Acquires the recognizer by the session's model name when none is bound yet.
+    private async Task BindAsync()
+    {
         if (Bound is null)
         {
             var settings = Volatile.Read(ref _settings);
@@ -254,12 +323,6 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
                 }
             }
         }
-
-        var options = Volatile.Read(ref _settings).Live.ToOptions();
-        var turn = new Turn("item_" + Hex(12), CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
-        turn.Run = Task.Run(() => TranscribeAsync(turn, Bound.Value.Recognizer, options), CancellationToken.None);
-        _turn = turn;
-        return turn;
     }
 
     private async Task TranscribeAsync(Turn turn, ISpeechRecognizer recognizer, SpeechRecognitionOptions options)
