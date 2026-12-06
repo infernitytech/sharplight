@@ -116,7 +116,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   GEMM's integer q8_1 rows (`ProducerQ8Copy` + `_integerQ8Copies`; scale as a `FloatArg`, bounds as `O_Q8_LO` / `O_Q8_HI`). The codes' unit runs
   only where the attention did not write them (`AttentionCodesServed`), `O_Q8` 2 skips the f32 rows where only the Div read them. The codes use
   `v · (1 / s)` plus div_ieee's correction step instead of a division (exhaustively equal to the group's codes on CUDA; the division cost `fe`
-  2-4 us per DINOv2-L layer); its rounding must stay math_ext.slang's round_even (rintf on CUDA). `SHARPLIGHT_ATTN_Q8_OUT=0` off. Not done: codes from `combine` (key-split attention; the #1491 ViTs run unsplit).
+  2-4 us per DINOv2-L layer); its rounding must stay math_ext.slang's round_even (rintf on CUDA). `SHARPLIGHT_ATTN_Q8_OUT=0` off. With key ranges (#1741, docs/benchmarks/1741.md: few heads at batch 1, e.g. DINOv2-S at
+  336 / 518 px) `fe` keeps writing partials and the `combine` launch writes the codes (`AttentionSplitStore.InCombine`, `O_Q8` in the combine
+  entry: 4 values per thread, 8 lanes per 32-value block; fixed ranges without sinks only).
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
   `Tile` the bias over heads, which `HeadInvariantSource` (Core `AttentionFusion`) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0 on CUDA C++: half blocks of 16 weights, `MV_Q4_HALF`;
