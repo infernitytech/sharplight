@@ -237,9 +237,9 @@ public sealed class EncoderEpilogueGemmTests
     /// <paramref name="tokens"/> rows: x → q / k / v
     /// [768 → 2304] + bias → 12 heads of 64, batched attention per image → o [768 → 768] + bias + x. On Apple GPUs with tensor operations the
     /// q / k / v gemm_sg store (and its split-K reduction where it splits K: images of 50 rows) writes attention's f16 K / V rows, which fa reads in place (no dense
-    /// K / V copies), and the key-range combine (197 rows) writes the o projection's row-ranged f16 input (no <c>x→ranged f16</c> launch). With
-    /// <paramref name="ranged"/> the V bias is 4·10^4, so every attention output row reaches 2^15 and goes through the combine's range flags
-    /// and fixup. Checked per row against the CPU.
+    /// K / V copies), and fa (#1813: one key range on the M6's 12 cores; with key ranges their combine, #1797) writes the o projection's
+    /// row-ranged f16 input (no <c>x→ranged f16</c> launch). With <paramref name="ranged"/> the V bias is 4·10^4, so every attention output row
+    /// reaches 2^15 and goes through the range flags and fixup. Checked per row against the CPU.
     /// </summary>
     [Theory]
     [InlineData(197, false)]
@@ -290,9 +290,10 @@ public sealed class EncoderEpilogueGemmTests
             Assert.True(names.Any(n => n.Contains("→f16 k/v", StringComparison.Ordinal)), all);
             Assert.True(tokens >= 197 || names.Any(n => n.Contains("split-k reduce", StringComparison.Ordinal) && n.Contains("→f16 k/v", StringComparison.Ordinal)), all);
             Assert.False(names.Any(n => n.Contains("attn-k", StringComparison.Ordinal) || n.Contains("attn-v", StringComparison.Ordinal)), all);
-            // The combine of key ranges (images of 197 rows; 50 keys take one range, whose fa writes the output itself) writes the copy.
-            Assert.True(tokens < 197 || names.Any(n => n.Contains("combine f16 copy", StringComparison.Ordinal)), all);
-            Assert.True(tokens < 197 || !names.Any(n => n.Contains($"[{Hidden}→{Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
+            // fa in one key range (or the combine of key ranges) writes the copy, so the o projection converts nothing.
+            Assert.True(names.Any(n => n.StartsWith("attention", StringComparison.Ordinal)
+                && (n.Contains("→ranged f16", StringComparison.Ordinal) || n.Contains("combine f16 copy", StringComparison.Ordinal))), all);
+            Assert.False(names.Any(n => n.Contains($"[{Hidden}→{Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
         }
     }
 

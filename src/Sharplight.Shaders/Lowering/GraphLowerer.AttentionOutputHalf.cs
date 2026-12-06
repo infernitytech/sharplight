@@ -36,6 +36,45 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// <see cref="AttentionHalfCopy"/> written by <c>fa</c> itself where it runs in one key range (<c>O_F16</c> in its output store, #1813: the
+    /// combine's copy of #1797 for attention without key ranges, as Metal runs ViT-B/16 / DINOv2-L): when the launch's <paramref name="variants"/>
+    /// are the few-row <c>main</c> forms, <paramref name="flash"/> (<c>fa</c>, no key ranges, sinks or split products) and the scalar kernel, without
+    /// a runs table. Returns the f32 launch's variants (none selected at <c>fa</c>'s steps) and the <c>O_F16</c> launch's variants (1 below the
+    /// step row count from which every reader takes the copy, 2 from there) with the copy, or the variants unchanged and null.
+    /// </summary>
+    private (List<KernelVariant> Variants, (List<KernelVariant> Variants, (TensorRef Half, TensorRef Rows, TensorRef Flags, Func<long, bool> Written) Copy)? Store)
+        PlanFlashHalfCopy(AttentionPlan plan, List<KernelVariant> variants, KernelVariant? flash, int keySplits)
+    {
+        if (flash is not { Kernel.EntryPoint: "fa" } || keySplits != 1 || SplitFlash(plan) || plan.Runs is not null)
+        {
+            return (variants, null);
+        }
+
+        // The launch must select fa exactly at FlashWhen's steps: only the few-row main forms (fewer rows) and the scalar kernel beside it.
+        int index = variants.IndexOf(flash);
+        if (index < 0 || index != variants.Count - 2 || variants.Take(index).Any(v => v.Kernel.EntryPoint != "main")
+            || AttentionHalfCopy(plan, FlashRowsWhen(plan)) is not { } copy)
+        {
+            return (variants, null);
+        }
+
+        var q = plan.Q;
+        var value = plan.Node.Output;
+        long skipFrom = long.MaxValue;
+        long firstRow = Math.Max(SplitMaxRows + 1, plan.FlashRows);
+        _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(value, firstRow));
+        var stores = flash.When;
+        KernelVariant Form(int mode, Func<Bindings, bool> when)
+            => FlashVariant(plan, keySplits, new Dictionary<string, string> { ["O_F16"] = mode.ToString(CultureInfo.InvariantCulture) }) with { When = when };
+        List<KernelVariant> forms =
+        [
+            Form(1, b => stores(b) && Rows(b, q) < skipFrom),
+            Form(2, b => stores(b) && Rows(b, q) >= skipFrom),
+        ];
+        return ([.. variants.Select(v => v with { When = b => v.When(b) && !stores(b) })], (forms, copy));
+    }
+
+    /// <summary>
     /// The key-range combine of <paramref name="plan"/> writing the o projection's f16 input <paramref name="copy"/> too (<c>O_F16</c>; 2 from
     /// the step row count on which every reader takes the copy: no f32 rows but the values reaching 2^15), then the copy's range fixup.
     /// </summary>

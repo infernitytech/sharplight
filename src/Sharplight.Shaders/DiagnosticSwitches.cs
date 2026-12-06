@@ -1383,8 +1383,9 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashStridedKv { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_STRIDED_KV");
 
     /// <summary>
-    /// True (default) when bidirectional attention's key-range combine writes the row-ranged f16 copy of its output that the o projection
-    /// reads, on devices with 8x8 fragments only (Metal; #1797); <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
+    /// True (default) when bidirectional attention's key-range combine (#1797), or <c>fa</c> itself in one key range (#1813), writes the
+    /// row-ranged f16 copy of its output that the o projection reads, on devices with 8x8 fragments only (Metal);
+    /// <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
     /// </summary>
     public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
 
