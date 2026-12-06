@@ -57,7 +57,7 @@
             </ItemsControl>
             <TextBlock Classes="caption" Text="{Binding Breakdown}" TextWrapping="Wrap" FontSize="11" />
             <StackPanel x:Name="FitSizing" Spacing="4" IsVisible="{Binding HasSizing}">
-              <TextBlock Classes="section" Text="CONTEXT AND KV CACHE" />
+              <TextBlock Classes="section" Text="Context and KV cache" />
               <ItemsControl ItemsSource="{Binding Sizing}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="mvm:FitSuggestionViewModel">
@@ -77,7 +77,7 @@
             <TextBlock x:Name="FitContextSummary" Classes="caption" Text="{Binding ContextSummary}" TextWrapping="Wrap" FontSize="11"
                        IsVisible="{Binding HasContextSummary}" />
             <StackPanel Spacing="4" IsVisible="{Binding HasSuggestions}">
-              <TextBlock Classes="section" Text="TO MAKE IT FIT" />
+              <TextBlock Classes="section" Text="To make it fit" />
               <ItemsControl ItemsSource="{Binding Suggestions}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="mvm:FitSuggestionViewModel">

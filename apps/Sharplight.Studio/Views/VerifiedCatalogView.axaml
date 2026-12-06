@@ -50,9 +50,6 @@
                         <TextBlock Text="{Binding KindTitle}" />
                       </StackPanel>
                     </Border>
-                    <Border Classes="badge ok" IsVisible="{Binding !IsPartial}" ToolTip.Tip="{Binding VerifiedText}">
-                      <TextBlock Text="Verified" />
-                    </Border>
                     <Border Classes="badge warn" IsVisible="{Binding IsPartial}" ToolTip.Tip="{Binding Notes}">
                       <TextBlock Text="Partial" />
                     </Border>
@@ -124,7 +121,7 @@
           </StackPanel>
           <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,8,0,0">
             <StackPanel Spacing="3" IsVisible="{Binding HasSelectedCompanions}">
-              <TextBlock Classes="section" Text="INSTALLED TOGETHER WITH" ToolTip.Tip="Downloaded and installed along with this model (a model it needs to run)" />
+              <TextBlock Classes="section" Text="Installed together with" ToolTip.Tip="Downloaded and installed along with this model (a model it needs to run)" />
               <ItemsControl ItemsSource="{Binding SelectedCompanions}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="x:String">
@@ -146,7 +143,7 @@
               </StackPanel>
             </Button>
           </StackPanel>
-          <TextBlock DockPanel.Dock="Top" Classes="section" Text="VARIANTS" Margin="0,0,0,6" />
+          <TextBlock DockPanel.Dock="Top" Classes="section" Text="Variants" Margin="0,0,0,6" />
           <ListBox x:Name="CatalogVariants" Classes="plain" ItemsSource="{Binding SelectedVariants}" SelectedItem="{Binding SelectedVariant}">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="mvm:CatalogVariantViewModel">

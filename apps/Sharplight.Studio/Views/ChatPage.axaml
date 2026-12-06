@@ -249,7 +249,7 @@
       <Panel>
       <Panel DataContext="{Binding Current}" x:DataType="chat:ConversationViewModel">
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14" MaxWidth="560" IsVisible="{Binding IsEmpty}">
-          <Border Width="56" Height="56" CornerRadius="16" Background="{DynamicResource AccentGradientBrush}" HorizontalAlignment="Center">
+          <Border Width="56" Height="56" CornerRadius="16" Background="{DynamicResource AccentBrush}" HorizontalAlignment="Center">
             <Path Data="{StaticResource IconLogo}" Fill="White" Stretch="Uniform" Width="24" Height="24" />
           </Border>
           <TextBlock Classes="h1" Text="What can I help with?" HorizontalAlignment="Center" />
@@ -397,7 +397,7 @@
       <!-- Empty state without a model: the same flow as the first start -->
       <Border x:Name="GetModelCard" Background="{DynamicResource AppBackgroundBrush}" IsVisible="{Binding ShowGetModel}">
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14" MaxWidth="560" Margin="24">
-          <Border Width="56" Height="56" CornerRadius="16" Background="{DynamicResource AccentGradientBrush}" HorizontalAlignment="Center">
+          <Border Width="56" Height="56" CornerRadius="16" Background="{DynamicResource AccentBrush}" HorizontalAlignment="Center">
             <Path Data="{StaticResource IconLogo}" Fill="White" Stretch="Uniform" Width="24" Height="24" />
           </Border>
           <TextBlock Classes="h1" Text="Get a model to start chatting" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
