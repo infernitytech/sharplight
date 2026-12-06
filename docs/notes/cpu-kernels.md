@@ -137,6 +137,22 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   ViT-B/16 / DINOv2-L int8-qdq at batch 8 / 32 run 1.06-1.35x faster than without the share; without it, #1794's fused store had only
   matched the old `MatMulOp` + hybrid lowering on the M6. Open: ViT-B/16 batch 1 (197 rows) was slower end to end in 2 of 3 noisy passes.
 
+- Native SME int8 kernel (#1803, benchmarks/1803.md): Sharplight.Cpu's only native dependency, `native/sharplight_cpu` (one C file,
+  `libsharplight_cpu.dylib`, osx-arm64 only), because .NET 11 has no SME (or i8mm) intrinsics. `slcpu_sme_gemm_s8`: `svmopa_za32_s8` on four
+  16x16 int32 ZA tiles (32x32 outputs per K step of 4), int32 sums over all of K, converted to f32 once; one `__arm_locally_streaming` entry per
+  call (all its column panels and row blocks); ~4.4 TOP/s from one thread on the M6. Operands packed [rows / 32][K / 4][32][4] int8: the weight
+  prefix once per op (`SmeInt8.PackB`, int8, no f32 copy, not under the hybrid copy budget), the activation codes by `IntGemm.PackDynamic(smeA)`
+  while it packs the tiles. Built with `-mcpu=apple-m1+sme` (M1 baseline outside the kernel; never `-march=armv9.2-a`, Apple cores SIGILL on
+  non-streaming SVE). The csproj builds it on macOS hosts (`BuildSharplightCpuNative`, Inputs/Outputs, a failed build only prints a message);
+  native.yml's macos job builds it for the packages made on Linux (`native-cpu-osx` artifact into `native/sharplight_cpu/out/`); packed as
+  `runtimes/osx-arm64/native/`, flat next to the output in osx-arm64 builds / publishes (NativeAOT, the C API package lists it in package.sh).
+  `SmeInt8` loads it with `NativeLibrary.TryLoad` + `GetExport` function pointers (no import resolver), checks FEAT_SME, ABI version and 64-byte
+  streaming vectors; anything missing = managed kernels. Use: `DynamicInt8MatMulOp.Sme.cs` replaces the Accelerate share (above) where it is
+  available: from 32 rows the first 65 % of the columns (multiple of 32) are one SME call while the other cores run the `sdot` tiles
+  (`SHARPLIGHT_CPU_INT8_SME_SHARE` / `_MIN_ROWS` / `_CALLS`; 2 calls and 55-75 % measured, 65 % / 1 call best or tied). Products 1.3-1.9x the
+  tiles alone, 1.15-1.5x the Accelerate share. Bit-equal to the tiles while partial sums stay below 2^24 (`SmeInt8Tests`). Q8_0 `MatMulOp`
+  products with real per-32 scales stay on NEON / Accelerate: per-group ZA read-outs lose SME's advantage (benchmarks/1795.md §1795.1).
+
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
   (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering
   (`PlanConvInputActivations`): an epilogue-kind unary that only this Conv1d reads and whose own input has other readers or is a Concat (so no producer epilogue

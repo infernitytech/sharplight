@@ -124,8 +124,10 @@ public class HybridIntGemmTests
         {
             int saved = MatMulOp.IntGemmAccelerateShare;
             int savedSmall = DynamicInt8MatMulOp.SmallRowsShare;
+            int savedSme = DynamicInt8MatMulOp.SmeShare;
             MatMulOp.IntGemmAccelerateShare = s;
             DynamicInt8MatMulOp.SmallRowsShare = smallRowsShare;
+            DynamicInt8MatMulOp.SmeShare = 0;   // the Accelerate form (SmeInt8Tests covers the SME one)
             try
             {
                 using var m = Kit.Compile(graph, maxTokens: 160, intDot: intDot);
@@ -139,6 +141,7 @@ public class HybridIntGemmTests
             {
                 MatMulOp.IntGemmAccelerateShare = saved;
                 DynamicInt8MatMulOp.SmallRowsShare = savedSmall;
+                DynamicInt8MatMulOp.SmeShare = savedSme;
             }
         }
 

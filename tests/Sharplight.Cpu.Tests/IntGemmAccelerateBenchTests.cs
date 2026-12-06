@@ -82,7 +82,8 @@ public class IntGemmAccelerateBenchTests
     /// <summary>
     /// Static int8 QDQ products (#1812, <see cref="DynamicInt8MatMulOp"/>) as ViT-B/16 / DINOv2-L run them (requantized output, bias, then GELU
     /// for fc1 or a residual for the output projection): integer tiles alone vs with the Accelerate share of
-    /// <c>SHARPLIGHT_BENCH_SHARES</c> (default 30, 40, 50), best of the rounds, interleaved, ms.
+    /// <c>SHARPLIGHT_BENCH_SHARES</c> (default 30, 40, 50) and, where the native SME int8 kernel is available (#1803), with the SME share of
+    /// <c>SHARPLIGHT_BENCH_SME_SHARES</c> (default 40, 50, 60, 70), best of the rounds, interleaved, ms.
     /// </summary>
     [Fact]
     public void Static_int8_products_beside_accelerate()
@@ -91,10 +92,14 @@ public class IntGemmAccelerateBenchTests
         Assert.SkipUnless(AppleBlas.Enabled && IntGemm.Enabled && IntGemm.ExactProducts, "Accelerate GEMM path or exact integer GEMM off on this host");
         int rounds = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_ROUNDS"), out int r) ? r : 15;
         int[] rows = Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_ROWS") is { } list ? list.Split(',').Select(int.Parse).ToArray() : [197, 1576];
-        int[] shares = [0, .. (Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_SHARES") is { } sl ? sl.Split(',').Select(int.Parse) : [30, 40, 50])];
+        int[] accShares = Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_SHARES") is { } sl ? sl.Split(',').Select(int.Parse).ToArray() : [30, 40, 50];
+        int[] smeShares = !SmeInt8.Available ? []
+            : Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_SME_SHARES") is { } ss ? ss.Split(',').Select(int.Parse).ToArray() : [40, 50, 60, 70];
+        (int Acc, int Sme, string Label)[] forms = [(0, 0, "int"), .. accShares.Select(a => (a, 0, $"acc {a}")), .. smeShares.Select(e => (0, e, $"sme {e}"))];
         var shapes = new (int N, int K, string Tail)[] { (3072, 768, "gelu"), (2304, 768, ""), (768, 768, "residual"), (4096, 1024, "gelu"), (1024, 4096, "residual") };
         int saved = MatMulOp.IntGemmAccelerateShare;
         int savedSmall = DynamicInt8MatMulOp.SmallRowsShare;
+        int savedSme = DynamicInt8MatMulOp.SmeShare;
         DynamicInt8MatMulOp.SmallRowsShare = 100;   // the listed share at every row count
         try
         {
@@ -121,13 +126,14 @@ public class IntGemmAccelerateBenchTests
                 foreach (int m in rows)
                 {
                     var p = Kit.P(m);
-                    var best = new double[shares.Length];
+                    var best = new double[forms.Length];
                     Array.Fill(best, double.MaxValue);
                     for (int round = 0; round < rounds; round++)
                     {
-                        for (int f = 0; f < shares.Length; f++)
+                        for (int f = 0; f < forms.Length; f++)
                         {
-                            MatMulOp.IntGemmAccelerateShare = shares[f];
+                            MatMulOp.IntGemmAccelerateShare = forms[f].Acc;
+                            DynamicInt8MatMulOp.SmeShare = forms[f].Sme;
                             model.Run(p);   // warm (f32 copy on the first)
                             long t0 = Stopwatch.GetTimestamp();
                             model.Run(p);
@@ -135,7 +141,7 @@ public class IntGemmAccelerateBenchTests
                         }
                     }
 
-                    Console.Error.WriteLine($"static int8 {n}x{k} {tail} rows {m}: " + string.Join(" | ", Enumerable.Range(0, shares.Length).Select(f => $"share {shares[f]} {best[f]:F3}")));
+                    Console.Error.WriteLine($"static int8 {n}x{k} {tail} rows {m}: " + string.Join(" | ", Enumerable.Range(0, forms.Length).Select(f => $"{forms[f].Label} {best[f]:F3}")));
                 }
             }
         }
@@ -143,6 +149,7 @@ public class IntGemmAccelerateBenchTests
         {
             MatMulOp.IntGemmAccelerateShare = saved;
             DynamicInt8MatMulOp.SmallRowsShare = savedSmall;
+            DynamicInt8MatMulOp.SmeShare = savedSme;
         }
     }
 
