@@ -158,7 +158,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   too (DNABERT / DNABERT-2), `bio.kmer` makes the client write overlapping k-mers. Their remote code (Nucleotide Transformer `modeling_esm.py`,
   DNABERT-2 `bert_layers.py`) does not load with transformers 5's `from_pretrained`: `Fixtures/make_dna_reference.py` builds the classes directly with
   shims and switches DNABERT-2's Triton attention off; run it with `python -I` from a scratch folder (fedora-ws: `~/.venvs/vllm`, transformers 5.22).
-  Models in `~/models/hf/{nucleotide-transformer-v2-{50m,100m,250m,500m}-multi-species,DNABERT-2-117M,DNA_bert_6}` on fedora-ws. DNA fixtures keep
+  The Nucleotide Transformer v1 (#1856, docs/model-support/1856.md) is a plain HF `esm` checkpoint: the script takes transformers' `EsmForMaskedLM`
+  for configs without `auto_map` (fedora-ws: `~/venvs/nemo`, transformers 5.25). Its configs have no `hidden_act`; `EsmHfMapping` uses GELU (erf)
+  regardless, as transformers' `EsmIntermediate` does. Models in `~/models/hf/{nucleotide-transformer-v2-{50m,100m,250m,500m}-multi-species,
+  nucleotide-transformer-{500m-human-ref,500m-1000g,2.5b-1000g,2.5b-multi-species},DNABERT-2-117M,DNA_bert_6}` on fedora-ws. DNA fixtures keep
   each row's 32 most likely entries (4,096+ entry vocabularies would make the full rows megabytes).
   #1849 (docs/model-support/1849.md): Evo 1 (StripedHyena, canonical `striped_hyena`) is a causal language model with `bio.alphabet` "dna": no
   `predict_masked`; `BioSequenceModelFactory` gives it `CausalBioSequenceModelClient` (decode graph over one whole sequence: likelihoods,
