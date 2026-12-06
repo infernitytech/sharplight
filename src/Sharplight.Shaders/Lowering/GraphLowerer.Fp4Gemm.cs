@@ -423,6 +423,11 @@ internal sealed partial class GraphLowerer
             [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
             [quantized, weightA, weightB], [y]);
         var store = new Dictionary<string, string> { ["Y_BF16"] = "1" };
+        if (!DiagnosticSwitches.NativeFp4Bf16Vector)
+        {
+            store["F4_YV"] = "0";
+        }
+
         Emit($"{label} fp4 bf16", nodes,
             [.. NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, rowsMax, rows, [n], store).Select(v => v with { When = b => bf16 && v.When(b) })],
             [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],

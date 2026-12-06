@@ -2341,8 +2341,6 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NativeFp4Bf16Vector { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_BF16_VEC");
 
-
-
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128</c>: the grouped FP4 GEMM's routing tile rows at every batch instead of the rule by items per
     /// expert (a measurement override; #1160).
