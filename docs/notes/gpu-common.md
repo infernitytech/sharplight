@@ -110,6 +110,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Multi-sequence `conv1d_tokens` finds the block's first run with a subgroup search (`conv_runs_of`: each lane tests one start,
   `WaveActiveCountBits`; a binary search under `CONV_SUBGROUP=0`), passes the next TOK entries between lanes and loads every window
   input before any store — a row-by-row walk over the runs (next entry, then its state) cost two dependent loads per one-row decode run.
+  Its plain form (not the planes form) also writes the new states (#1927, benchmarks/1927.md; `STATE_FUSED`, `SHARPLIGHT_CONV1D_STATE_FUSED=0`
+  off), so no `conv1d_state` launch: a run ending in its block at its last row from the row's window, the block's last run continuing past
+  it by its readers' block (three x loads with the inputs), a run whose first KS - 1 rows cross a block boundary by the second block to
+  reach the boundary's counter (`CONV_ARRIVALS` binding, zeroed `const:conv-arrivals`, one counter per boundary and 128-channel group).
+  Never read a run's old state outside its first KS - 1 rows' blocks, or write it before they have read it. A last-block loop over all
+  runs, or per-run state windows loaded up front, were slower than the second launch.
   bf16 planes at prefill sizes (#1229, benchmarks §367): a `GatedDeltaRule` whose output only a fused head norm reads
   (`RmsNorm+fused[Silu,Mul]`, `_normHeadUnits`), with that group read only by fp8 GEMMs (the norm writes their E4M3 rows; since #1558 also
   f16 GEMMs under Reduced with `SHARPLIGHT_DELTA_OUT_BF16=1`, `NormGroupTakesBf16`), stores its
