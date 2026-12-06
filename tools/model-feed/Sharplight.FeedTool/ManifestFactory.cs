@@ -4,40 +4,15 @@ using Sharplight.ModelFeed.Versioning;
 
 namespace Sharplight.FeedTool;
 
-/// <summary>Writes a package manifest from a verified-catalog variant, the built package and the feed overlay.</summary>
+/// <summary>
+/// Writes a package manifest from a verified-catalog variant, the built package and the feed overlay. The parts a catalog variant determines
+/// (model description, license, memory, kernels, provenance, verification) come from the Hub's <see cref="CatalogManifestFactory"/>, which
+/// Sharplight Server's verified-catalog installs use too (#1787).
+/// </summary>
 internal static class ManifestFactory
 {
     /// <summary>The packager name in manifests.</summary>
     public const string PackagerName = "Sharplight";
-
-    /// <summary>Runtime allowance in the overhead (command buffers, staging, tokenizer, host buffers).</summary>
-    private const long RuntimeBytes = 384L << 20;
-
-    private static readonly Dictionary<string, string> TaskOfKind = new(StringComparer.Ordinal)
-    {
-        ["speech-recognition"] = PackageTasks.Transcription,
-        ["speech-synthesis"] = PackageTasks.Speech,
-        ["voice-activity"] = PackageTasks.VoiceActivity,
-        ["image-generation"] = PackageTasks.ImageGeneration,
-        ["video-generation"] = PackageTasks.VideoGeneration,
-        ["image-embedding"] = PackageTasks.ImageEmbedding,
-        ["image-classification"] = PackageTasks.ImageClassification,
-        ["object-detection"] = PackageTasks.ObjectDetection,
-        ["image-segmentation"] = PackageTasks.ImageSegmentation,
-        ["image-segmentation-semantic"] = PackageTasks.ImageSegmentation,
-        ["depth-estimation"] = PackageTasks.DepthEstimation,
-        ["ocr"] = PackageTasks.Ocr,
-        ["image-upscaling"] = PackageTasks.ImageUpscaling,
-        ["audio-codec"] = PackageTasks.AudioCodec,
-        ["video-enhancement"] = PackageTasks.VideoEnhancement,
-        ["time-series"] = PackageTasks.TimeSeries,
-        ["text-classification"] = PackageTasks.TextClassification,
-        ["zero-shot-classification"] = PackageTasks.ZeroShotClassification,
-        ["token-classification"] = PackageTasks.TokenClassification,
-        ["3d-generation"] = PackageTasks.ThreeDGeneration,
-    };
-
-    private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision];
 
     /// <summary>Builds the manifest.</summary>
     /// <param name="plan">The feed variant with its catalog source.</param>
@@ -50,16 +25,16 @@ internal static class ManifestFactory
     /// <param name="built">Build time.</param>
     /// <param name="importance">The importance matrix the weights were quantized with (<see cref="FeedBuildPlan.Calibrate"/>), or <see langword="null"/>.</param>
     /// <returns>The manifest.</returns>
-    public static PackageManifest Create(FeedBuildPlan plan, PackageInspection inspection, PackageFile file, string version, FeedOverlayPackage? overlay, string engineVersion, string? feed, DateTimeOffset built, ImportanceCalibrationResult? importance = null)
+    public static PackageManifest Create(FeedBuildPlan plan, CatalogPackageInspection inspection, PackageFile file, string version, FeedOverlayPackage? overlay, string engineVersion, string? feed, DateTimeOffset built, ImportanceCalibrationResult? importance = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(inspection);
         var entry = plan.Entry;
         var variant = plan.Variant;
-        var (tasks, capabilities, modalities) = Describe(entry);
+        var (tasks, capabilities, modalities) = CatalogManifestFactory.Describe(entry);
         var engine = SemanticVersion.TryParse(engineVersion, out var parsedEngine) ? parsedEngine : SemanticVersion.Create(0, 0, 0);
         // The catalog's memory estimate is for the source's weights; a re-quantized package is sized from itself.
-        var memory = Memory(plan.Quantize is null ? variant.MemoryBytes : 0, inspection);
+        var memory = CatalogManifestFactory.Memory(plan.Quantize is null ? variant.MemoryBytes : 0, inspection);
         var options = new Dictionary<string, string> { ["optimize"] = "true" };
         if (plan.Quantize is { } mix)
         {
@@ -82,7 +57,7 @@ internal static class ManifestFactory
             Group = Group(plan, inspection, file),
             Publisher = entry.Publisher is { } publisher ? new PackagePublisher { Name = publisher.Name, CountryOfOrigin = publisher.CountryOfOrigin, Url = publisher.Url } : null,
             Packager = new PackagePackager { Name = PackagerName, Feed = feed },
-            License = LicenseCatalog.Describe(entry.License, entry.Gated),
+            License = CatalogLicenseTable.Describe(entry.License, entry.Gated),
             Model = new PackageModel
             {
                 Kind = entry.Kind,
@@ -102,7 +77,7 @@ internal static class ManifestFactory
                 Server = overlay?.Server,
                 Engine = $">={engine.Major}.{engine.Minor}.0",
                 PackageFormat = inspection.FormatVersion,
-                Kernels = WeightKernels.For(inspection.WeightTypes),
+                Kernels = PackageWeightKernels.For(inspection.WeightTypes),
                 Memory = memory,
                 Disk = file.Size,
             },
@@ -111,7 +86,7 @@ internal static class ManifestFactory
             {
                 CatalogEntry = entry.Id,
                 CatalogVariant = variant.Id,
-                Sources = [Source(variant.Repository, variant.Revision, variant.Files, "primary"), .. plan.Source.Companions.Select(companion => Source(companion.Repository, companion.Revision, companion.Files, string.Join(",", companion.AllRoles)))],
+                Sources = CatalogManifestFactory.Sources(plan.Source),
                 Converter = new ConverterInfo { Engine = engineVersion, Tool = $"feedtool {engineVersion}", Options = options },
                 Built = built,
             },
@@ -134,34 +109,28 @@ internal static class ManifestFactory
     public static PackageVerification Verification(FeedBuildPlan plan, ImportanceCalibrationResult? importance = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        var entry = plan.Entry;
-        var variant = plan.Variant;
-        var level = entry.LevelOf(variant);
-        var summary = variant.Verification is { Length: > 0 } note ? $"{note} Model: {entry.Verification.Summary}" : entry.Verification.Summary;
-        if (plan.Quantize is { } mix)
+        var verification = CatalogManifestFactory.Verification(plan.Entry, plan.Variant);
+        if (plan.Quantize is not { } mix)
         {
-            var matrix = importance?.Describe() ?? (plan.Calibrate ? "with an importance matrix" : "no importance matrix");
-            var quantized = $"Quantized by Sharplight to {mix.Name} (llama-quantize's rules, {matrix}) from {variant.Repository} ({variant.Label})";
-            if (plan.Verified is { Length: > 0 } comparison)
-            {
-                summary = $"{quantized}; the quantized weights were compared with the source: {comparison} Source: {summary}";
-            }
-            else
-            {
-                level = level == CatalogLevel.Verified ? CatalogLevel.Partial : level;
-                summary = $"{quantized}; the quantized weights were not compared with the reference. Source: {summary}";
-            }
+            return verification;
         }
 
-        return new PackageVerification
+        var variant = plan.Variant;
+        var level = plan.Entry.LevelOf(variant);
+        var matrix = importance?.Describe() ?? (plan.Calibrate ? "with an importance matrix" : "no importance matrix");
+        var quantized = $"Quantized by Sharplight to {mix.Name} (llama-quantize's rules, {matrix}) from {variant.Repository} ({variant.Label})";
+        string summary;
+        if (plan.Verified is { Length: > 0 } comparison)
         {
-            Level = LevelName(level),
-            Reference = entry.Verification.Reference,
-            Summary = summary,
-            Providers = entry.Verification.Providers,
-            Date = entry.Verification.Date,
-            PackageCheck = new PackageCheck { Loaded = true },
-        };
+            summary = $"{quantized}; the quantized weights were compared with the source: {comparison} Source: {verification.Summary}";
+        }
+        else
+        {
+            level = level == CatalogLevel.Verified ? CatalogLevel.Partial : level;
+            summary = $"{quantized}; the quantized weights were not compared with the reference. Source: {verification.Summary}";
+        }
+
+        return verification with { Level = CatalogManifestFactory.LevelName(level), Summary = summary };
     }
 
     /// <summary>The variant's place in its model group (the feed model).</summary>
@@ -169,12 +138,11 @@ internal static class ManifestFactory
     /// <param name="inspection">The built package.</param>
     /// <param name="file">The package file.</param>
     /// <returns>The group.</returns>
-    public static PackageGroup Group(FeedBuildPlan plan, PackageInspection inspection, PackageFile file)
+    public static PackageGroup Group(FeedBuildPlan plan, CatalogPackageInspection inspection, PackageFile file)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(inspection);
         ArgumentNullException.ThrowIfNull(file);
-        double? bits = inspection.Parameters > 0 && inspection.WeightBytes > 0 ? Math.Round(inspection.WeightBytes * 8.0 / inspection.Parameters, 2) : null;
         return new PackageGroup
         {
             Id = plan.ModelId,
@@ -183,7 +151,7 @@ internal static class ManifestFactory
             Label = plan.Label,
             Format = plan.Variant.Format,
             Quantization = plan.Quantization,
-            BitsPerWeight = bits,
+            BitsPerWeight = CatalogManifestFactory.BitsPerWeight(inspection),
             Recommended = plan.Recommended,
             Quality = plan.Quality,
             QualityNote = plan.QualityNote,
@@ -192,93 +160,4 @@ internal static class ManifestFactory
             SourceSize = plan.Source.TotalBytes,
         };
     }
-
-    /// <summary>
-    /// Memory per device kind: the package's weights, the overhead (activations of a prefill batch plus the runtime, at least what the
-    /// catalog's estimate leaves beyond the weights) and, for decoders, the per-slot state at the default and the maximum context with the
-    /// KV bytes per token. The same figures are given for <c>gpu</c> and <c>cpu</c>: the engine keeps one copy of the weights on the device
-    /// that runs them.
-    /// </summary>
-    /// <param name="catalogMemoryBytes">The catalog's memory estimate of the source (<see cref="CatalogVariant.MemoryBytes"/>), or 0.</param>
-    /// <param name="inspection">The built package.</param>
-    /// <returns>The requirements; empty when neither the package nor the catalog give a figure.</returns>
-    public static IReadOnlyList<MemoryRequirement> Memory(long catalogMemoryBytes, PackageInspection inspection)
-    {
-        ArgumentNullException.ThrowIfNull(inspection);
-        var context = inspection.Context;
-        if (catalogMemoryBytes <= 0 && context is null)
-        {
-            return [];
-        }
-
-        long catalogOverhead = Math.Max(0, catalogMemoryBytes - inspection.WeightBytes);
-        long overhead = context is null ? catalogOverhead : Math.Max(context.ActivationBytes + RuntimeBytes, catalogOverhead - context.DefaultBytes);
-        MemoryRequirement For(string device) => new()
-        {
-            Device = device,
-            Weights = inspection.WeightBytes,
-            Overhead = overhead,
-            PerSlotContext = context is null ? null : new SlotContextMemory { Tokens = context.DefaultTokens, Bytes = context.DefaultBytes },
-            PerSlotContextMax = context is null ? null : new SlotContextMemory { Tokens = context.MaxTokens, Bytes = context.MaxBytes },
-            KvBytesPerToken = context?.KvBytesPerToken,
-            StateBytesPerSlot = context?.StateBytesPerSlot,
-            ExpertWeights = inspection.Experts?.Bytes,
-            ExpertBytesPerToken = inspection.Experts?.BytesPerToken,
-        };
-        return [For("gpu"), For("cpu")];
-    }
-
-    private static string LevelName(CatalogLevel level) => level switch
-    {
-        CatalogLevel.VerifiedTiny => "verified-tiny",
-        _ => level.ToString().ToLowerInvariant(),
-    };
-
-    /// <summary>Tasks, capabilities and modalities of a catalog entry.</summary>
-    /// <param name="entry">Catalog entry.</param>
-    /// <returns>The model description parts.</returns>
-    public static (IReadOnlyList<string> Tasks, IReadOnlyList<string> Capabilities, PackageModalities Modalities) Describe(CatalogEntry entry)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        var capabilities = entry.Tags.Where(tag => CapabilityTags.Contains(tag, StringComparer.Ordinal)).ToList();
-        switch (entry.Kind)
-        {
-            case "text-generation":
-                capabilities.Add(PackageCapabilities.StructuredOutput);
-                var input = capabilities.Contains(PackageCapabilities.Vision) ? new[] { "text", "image" } : ["text"];
-                return ([PackageTasks.Chat, PackageTasks.Completion], capabilities, new PackageModalities { Input = input, Output = ["text"] });
-            case "reranker":
-                return ([PackageTasks.Rerank], capabilities, new PackageModalities { Input = ["text"], Output = ["score"] });
-            case "text-classification" or "zero-shot-classification":
-                return ([TaskOfKind[entry.Kind]], capabilities, new PackageModalities { Input = ["text"], Output = ["labels"] });
-            case "token-classification":
-                return ([PackageTasks.TokenClassification], capabilities, new PackageModalities { Input = ["text"], Output = ["entities"] });
-            case "embeddings":
-                return ([PackageTasks.Embedding], capabilities, new PackageModalities { Input = ["text"], Output = ["embedding"] });
-            case "multi-vector-embedding":
-                // Late interaction is served on the embedding routes; visual models (ColPali) embed page images.
-                var sources = capabilities.Contains(PackageCapabilities.Vision) ? new[] { "text", "image" } : ["text"];
-                return ([PackageTasks.Embedding], capabilities, new PackageModalities { Input = sources, Output = ["embedding"] });
-            case "speech-recognition":
-                return ([PackageTasks.Transcription], capabilities, new PackageModalities { Input = ["audio"], Output = ["text"] });
-            case "speech-synthesis":
-                return ([PackageTasks.Speech], capabilities, new PackageModalities { Input = ["text"], Output = ["audio"] });
-            case "voice-activity":
-                return ([PackageTasks.VoiceActivity], capabilities, new PackageModalities { Input = ["audio"], Output = ["segments"] });
-            case "video-enhancement":
-                return ([PackageTasks.VideoEnhancement], capabilities, new PackageModalities { Input = ["video", "image"], Output = ["video", "image"] });
-            case "3d-generation":
-                return ([PackageTasks.ThreeDGeneration], capabilities, new PackageModalities { Input = ["image"], Output = ["mesh"] });
-            default:
-                return ([TaskOfKind.GetValueOrDefault(entry.Kind, entry.Kind)], capabilities, new PackageModalities());
-        }
-    }
-
-    private static ProvenanceSource Source(string repository, string revision, IReadOnlyList<CatalogFile> files, string role) => new()
-    {
-        Repository = repository,
-        Revision = revision,
-        Role = role,
-        Files = [.. files.Select(file => new ProvenanceFile { Path = file.Path, Size = file.Size, Sha256 = file.Sha256, GitOid = file.GitOid })],
-    };
 }

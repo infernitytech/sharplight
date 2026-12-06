@@ -3,7 +3,9 @@
 A model feed is "NuGet for models": preconverted, immutable `.slm` packages with signed manifests, listed in a static, paged and
 signed JSON index. A feed is a folder: serve it from object storage, any HTTPS server, or a local or network folder (air-gapped
 sites). Hosts (Studio, servers built on Sharplight) install from it without talking to the model hub, converting or needing any
-importer. The framework library is `Sharplight.ModelFeed`; the builder is `tools/model-feed` (`feedtool`).
+importer. The framework library is `Sharplight.ModelFeed`; the builder is `tools/model-feed` (`feedtool`). The manifest of a
+converted catalog variant (model description, license, verification, memory and kernel requirements) comes from `Sharplight.Hub`'s
+`CatalogManifestFactory` / `CatalogPackageInspector` (#1787), which hosts that convert catalog variants themselves (Sharplight Server) use too.
 
 ## Relation to the verified catalog
 
