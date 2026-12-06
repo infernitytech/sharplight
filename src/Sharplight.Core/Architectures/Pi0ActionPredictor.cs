@@ -76,15 +76,12 @@ internal sealed class Pi0ActionPredictor : IRobotActionPredictor
     public IReadOnlyList<string> Datasets { get; }
 
     /// <inheritdoc/>
-    public int ImageCount => _cameras.Length;
-
-    /// <inheritdoc/>
     public int Horizon => _horizon;
 
-    /// <summary>The camera names in the order <see cref="RobotObservation.Images"/> takes them.</summary>
+    /// <inheritdoc/>
     public IReadOnlyList<string> Cameras => _cameras;
 
-    /// <summary>The robot's state width (<see cref="RobotObservation.State"/>).</summary>
+    /// <inheritdoc/>
     public int StateDimension => _stateDim;
 
     /// <summary>Whether <paramref name="model"/> is a pi0 policy this predictor runs.</summary>

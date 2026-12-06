@@ -55,3 +55,36 @@ python -I tools/vla-reference/reference_pi0.py ~/models/vla/pi0-libero $R/libero
 
 The tiny checkpoint with its references is the artifact `models/tiny-pi0-issue-1805.tar.gz` (extract into `~/models/vla`); the pi0-libero references
 (with the tokenizer files) are `models/pi0-libero-references-issue-1805.tar.gz` (extract into `~/models/vla/pi0-libero`).
+
+## OpenVLA-OFT and openvla-v01 (#1807)
+
+`reference_openvla_oft.py` runs an OpenVLA-OFT checkpoint with openvla-oft's own inference path (`get_vla_action`: PrismaticProcessor per camera,
+the state normalized with the dataset's q01 / q99, `predict_action` with the L1-regression `action_head` and the `proprio_projector` loaded from the
+`*--<step>_checkpoint.pt` files beside the shards). `oft_stack.py` loads the openvla-oft code (a clone of https://github.com/moojink/openvla-oft in
+`~/src/openvla-oft` or `$OPENVLA_OFT`) without its training-stack imports and makes SDPA bidirectional and unmasked, as openvla-oft's transformers fork
+(moojink/transformers-openvla-oft) runs Llama — it runs in `~/venvs/vla`. The policy's own center crop is TensorFlow's: `oft_center_crop.py` (venv
+with tensorflow-cpu + pillow, `~/venvs/tfcrop` on fedora-ws) writes the crops the reference takes; the Sharplight test feeds the uncropped images and
+checks its crop byte for byte. Outputs: `<name>.json` (prompt ids, state, normalized state, normalized and un-normalized chunk), `<name>.pixels.f32`,
+`<name>.image_rows.f32` (both cameras' projector rows) and `<name>.hidden.f32` (the rows the action head reads). Keep "libero" in the dataset key:
+openvla-oft picks its constants (chunk 8, 7 actions, 8 state values) from the command line. `mk_tiny_openvla_oft.py` writes `~/models/vla/tiny-openvla-oft`
+(tiny towers, a 2-layer Llama with grouped-query attention, random heads).
+
+```bash
+# the sample LIBERO-Spatial observation of openvla-oft (experiments/robot/libero/sample_libero_spatial_observation.pkl) as full.png / wrist.png
+R=~/models/vla/openvla-oft-libero/sharplight-reference
+~/venvs/tfcrop/bin/python -I tools/vla-reference/oft_center_crop.py $R/full.png $R/full.crop.png $R/wrist.png $R/wrist.crop.png
+S=-0.21124162683394807,-0.011090601889321502,1.1742495176982402,3.140895396142254,-0.002847819833825949,-0.08773931027790592,0.03872336505859045,-0.0387222020954563
+I="pick up the black bowl between the plate and the ramekin and place it on the plate"
+python -I tools/vla-reference/reference_openvla_oft.py ~/models/vla/openvla-oft-libero $R/libero_spatial_no_noops --image $R/full.crop.png \
+    --image $R/wrist.crop.png --state=$S --instruction "$I" --dataset libero_spatial_no_noops --dtype bfloat16 --device cuda
+# float32 on the CPU (~30 GB RAM): <name>.fp32.*
+python -I tools/vla-reference/reference_openvla_oft.py ~/models/vla/openvla-oft-libero $R/libero_spatial_no_noops.fp32 --image $R/full.crop.png \
+    --image $R/wrist.crop.png --state=$S --instruction "$I" --dataset libero_spatial_no_noops
+# tiny (float32 on the CPU), same images and arguments
+python -I tools/vla-reference/mk_tiny_openvla_oft.py ~/models/vla/openvla-oft-libero ~/models/vla/tiny-openvla-oft libero
+```
+
+openvla-v01-7b runs through `reference_openvla.py` (the Vicuna prompt is picked from `llm_backbone_id`); `mk_tiny_openvla.py ~/models/vla/openvla-v01-7b
+~/models/vla/tiny-openvla-v01` writes its tiny twin (one SigLIP tower, letterbox). Artifacts: `models/tiny-openvla-oft-issue-1807.tar.gz`,
+`models/tiny-openvla-v01-issue-1807.tar.gz` (extract into `~/models/vla`), `models/openvla-oft-libero-references-issue-1807.tar.gz` and
+`models/openvla-v01-7b-references-issue-1807.tar.gz` (extract into the model folder).

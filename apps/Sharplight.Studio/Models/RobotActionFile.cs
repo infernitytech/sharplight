@@ -4,7 +4,7 @@ using System.Text;
 namespace Sharplight.Studio.Models;
 
 /// <summary>
-/// A predicted action as the Robotics page stores and exports it (<c>action.json</c> of a run): the instruction and dataset it was predicted for,
+/// A predicted action as the Robotics page stores and exports it (<c>action.json</c> of a run): the instruction, robot state and dataset it was predicted for,
 /// the actions in the robot's units, the normalized values and the raw action tokens (all <see cref="Horizon"/> × <see cref="Dimension"/>, step-major),
 /// with the labels of the dimensions and the CSV rendering.
 /// </summary>
@@ -15,6 +15,9 @@ internal sealed class RobotActionFile
 
     /// <summary>The dataset whose statistics un-normalized the action.</summary>
     public string Dataset { get; set; } = "";
+
+    /// <summary>The robot state the action was predicted from (<c>RobotObservation.State</c>); empty when the model takes none.</summary>
+    public float[] State { get; set; } = [];
 
     /// <summary>The names of the camera images, in the order the model took them.</summary>
     public List<string> Images { get; set; } = [];

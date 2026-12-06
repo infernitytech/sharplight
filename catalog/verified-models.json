@@ -52795,6 +52795,291 @@
       ]
     },
     {
+      "id": "openvla-oft-libero",
+      "name": "OpenVLA-OFT LIBERO (4 suites)",
+      "kind": "robot-action",
+      "family": "OpenVLA",
+      "architecture": "openvla",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "OpenVLA-OFT (Stanford)",
+        "countryOfOrigin": "US",
+        "url": "https://openvla-oft.github.io"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors \u002B action head",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 18172589760,
+          "companions": [],
+          "repository": "moojink/openvla-7b-oft-finetuned-libero-spatial-object-goal-10",
+          "revision": "638918f3d1c2e43a39a8a20772bdb8b91835e4b7",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors.index.json",
+            "model-*.safetensors",
+            "preprocessor_config.json",
+            "processor_config.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "added_tokens.json",
+            "dataset_statistics.json",
+            "action_head--300000_checkpoint.pt",
+            "proprio_projector--300000_checkpoint.pt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 60712,
+              "gitOid": "42ea81c7c783049559839e305afdfe97e30581a3"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 136,
+              "gitOid": "2cefc1e51e6ccfe846d2b509ced403df73a8efe2"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 94764,
+              "gitOid": "bd7cc8ff8070ead248023feae55303f5a3b900d1"
+            },
+            {
+              "path": "model-00001-of-00004.safetensors",
+              "size": 4925122448,
+              "sha256": "8b30a7951e68703e1731957190d9f1d6e1eaa82f05b53909608eb0510875b11d"
+            },
+            {
+              "path": "model-00002-of-00004.safetensors",
+              "size": 4947392496,
+              "sha256": "af4773166950ddda1da6b3c5367796a52e7d5e7216f97041d9ad0721a25e53fe"
+            },
+            {
+              "path": "model-00003-of-00004.safetensors",
+              "size": 4947417456,
+              "sha256": "5a62791dd46ec4a85b353920aa07eff3582ceb5e9b6b853ad0f38de36fcab75d"
+            },
+            {
+              "path": "model-00004-of-00004.safetensors",
+              "size": 262668432,
+              "sha256": "a877e3fece1feafb80f59f91585ce04379ee39e2bf9a25cb7b4acf237e896e60"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 1650,
+              "gitOid": "92975ace548590d24f65f497d7610af3b92b4dcd"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 130,
+              "gitOid": "f892f8a8f53e2f3603a7cf86043a1add317c1787"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1842976,
+              "gitOid": "591f1fc6ff695d967513100f707e66d5bf731414"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 499723,
+              "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1192,
+              "gitOid": "d39defd338dee423ae0a71abfd7ea69a44fb1e52"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 552,
+              "gitOid": "ab75c8e0a22550f0667501a0c52758f071a9efd8"
+            },
+            {
+              "path": "added_tokens.json",
+              "size": 21,
+              "gitOid": "8671820d1bb0dfd4dd92d5bd0fa9b5a7773f843e"
+            },
+            {
+              "path": "dataset_statistics.json",
+              "size": 11871,
+              "gitOid": "abde7987899224c1931d3c456d9729a469d72952"
+            },
+            {
+              "path": "action_head--300000_checkpoint.pt",
+              "size": 302242674,
+              "sha256": "f9647226ca9a1ee64ff8ed1ec380c89110afc6fc2bf6d0ae463cc4023165b4dc"
+            },
+            {
+              "path": "proprio_projector--300000_checkpoint.pt",
+              "size": 67275256,
+              "sha256": "1792c6e19381d3c7c814e2d49836a855d3a38b0693919416f52b3c5af39505c8"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "openvla-oft\u0027s get_vla_action (L1-regression head, proprio projector, bidirectional attention as its transformers 4.40.1 fork runs it; TensorFlow center crop), float32 on the CPU and bfloat16 on CUDA",
+        "summary": "8 x 7 action chunk within 3.1e-4 (normalized) / 2.6e-4 (actions) max abs of the float32 reference on Vulkan and CUDA; center crops byte-identical; ~100 ms per chunk on an RTX 4090",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "two 224 px cameras (third-person, wrist; center-cropped to 90 % of the area) \u002B an 8-value state \u002B instruction \u2192 a chunk of 8 7-D end-effector delta actions in one parallel-decoding pass (L1-regression MLP head), q01 / q99 statistics of the four LIBERO suites (RobotActionOptions.Dataset: libero_spatial_no_noops, libero_object_no_noops, libero_goal_no_noops, libero_10_no_noops)",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "moojink/openvla-7b-oft-finetuned-libero-spatial-object-goal-10",
+            "formats": "safetensors \u002B .pt heads; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "openvla-v01-7b",
+      "name": "OpenVLA v0.1 7B",
+      "kind": "robot-action",
+      "family": "OpenVLA",
+      "architecture": "openvla",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "OpenVLA (Stanford, UC Berkeley, Toyota Research Institute)",
+        "countryOfOrigin": "US",
+        "url": "https://openvla.github.io"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 16935433272,
+          "companions": [],
+          "repository": "openvla/openvla-v01-7b",
+          "revision": "da55c88642c014781c0caa7ba5ad0e05fd01771f",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors.index.json",
+            "model-*.safetensors",
+            "preprocessor_config.json",
+            "processor_config.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "added_tokens.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 55398,
+              "gitOid": "033ac69d26431d500e41245a2a2eccd399be63b6"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 136,
+              "gitOid": "2cefc1e51e6ccfe846d2b509ced403df73a8efe2"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 60458,
+              "gitOid": "1433ff4b74b2211625556e108b472e043dee7ae8"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 4938210264,
+              "sha256": "0ac7b51ba58d2e155290c6ef24ead3e8550aecb5c44f944e75a25a87bc057461"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 4947392512,
+              "sha256": "c0bef503bd175c4c18aa6c21cb278dd38db77ab1d3449782ad7b4d1c1e980c3b"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 4490727736,
+              "sha256": "1073eb5edd3a46d23397fbb88e61433cd0c68eaec83906534b548e313e3270cd"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 1074,
+              "gitOid": "05d6007309817cb58583f3339a3e2360dcbb8d31"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 130,
+              "gitOid": "f892f8a8f53e2f3603a7cf86043a1add317c1787"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1842976,
+              "gitOid": "591f1fc6ff695d967513100f707e66d5bf731414"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 499723,
+              "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1234,
+              "gitOid": "fe42bbdbdae49d14c78faf70efa078586a8af440"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 552,
+              "gitOid": "ab75c8e0a22550f0667501a0c52758f071a9efd8"
+            },
+            {
+              "path": "added_tokens.json",
+              "size": 21,
+              "gitOid": "8671820d1bb0dfd4dd92d5bd0fa9b5a7773f843e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "the checkpoint\u0027s remote code (OpenVLAForActionPrediction.predict_action, transformers 4.40.1, bfloat16 on CUDA)",
+        "summary": "the 7 action tokens and actions identical (bridge_orig and fractal20220817_data); projector rows within 1.2e-3 relative RMS of the float32 vision reference",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "one 224 px camera image (letterboxed: padded to a square with gray before the resize) \u002B instruction (Vicuna chat prompt) \u2192 one 7-D end-effector delta action, un-normalized with one of 23 datasets\u0027 statistics (RobotActionOptions.Dataset); the early OpenVLA on Vicuna v1.5 with a single SigLIP tower",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "openvla/openvla-v01-7b",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
       "id": "pi0-libero",
       "name": "pi0 LIBERO (LeRobot)",
       "kind": "robot-action",
