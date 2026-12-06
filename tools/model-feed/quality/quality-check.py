@@ -15,7 +15,7 @@ and prints a markdown table plus a JSON summary (<work>/<model>.json).
 
   python3 tools/model-feed/quality/quality-check.py gemma4-e2b --work $SHARPLIGHT_SCRATCH/1368 --text wikitext2_test.txt \
       [--llama ~/llama.cpp] [--hf-python ~/.venvs/vllm/bin/python] [--provider cuda] [--seq 512 --sequences 16]
-      [--packages <folder>] [--models <feed definition>] [--variants q4-k-m,q8-0] [--hf <checkpoint dir>]
+      [--packages <folder>] [--models <feed definition>] [--variants q4-k-m,q8-0] [--hf <checkpoint dir>] [--cpu-offload]
 
 The HF checkpoint is downloaded at the catalog's pinned revision into <work>/hf/<repo> (set HF_TOKEN for gated repositories) unless --hf
 names it. Dumps are rows x vocab f16 (16 x 512 rows of a 262,144 vocabulary: 4.3 GB each); large files are deleted at the end unless --keep.
@@ -115,6 +115,8 @@ def main():
     parser.add_argument("--hf-device", default=None)
     parser.add_argument("--hf-dtype", default="float32")
     parser.add_argument("--provider", help="PplBench --provider (default: the first GPU provider)")
+    parser.add_argument("--cpu-offload", action="store_true",
+                        help="PplBench --cpu-offload: what does not fit on the GPU runs on the CPU (BF16 references larger than the GPU, #1393)")
     parser.add_argument("--seq", type=int, default=512)
     parser.add_argument("--sequences", type=int, default=16, help="PPL and KL over this many contexts of --seq tokens (all three tools)")
     parser.add_argument("--prefix", help="PplBench / hf_logits --prefix: every context starts with this chat turn (special tokens parsed) and the text "
@@ -172,7 +174,7 @@ def main():
     def bench(package, name, extra=()):
         output = run(ppl + [package, "--text", args.text, "--seq", str(args.seq), "--tokens", str(args.seq * args.sequences), "--score-from", str(score_from),
                             "--bos", "auto", "--dump", os.path.join(work, f"{name}.f16"), "--dump-seqs", str(args.sequences)]
-                     + (["--provider", args.provider] if args.provider else []) + (["--prefix", args.prefix] if args.prefix is not None else []) + list(extra), log=os.path.join(work, f"ppl-{name}.log"))
+                     + (["--provider", args.provider] if args.provider else []) + (["--cpu-offload"] if args.cpu_offload else []) + (["--prefix", args.prefix] if args.prefix is not None else []) + list(extra), log=os.path.join(work, f"ppl-{name}.log"))
         return ppl_figures(output)
 
     def compare(a, b, vocab):

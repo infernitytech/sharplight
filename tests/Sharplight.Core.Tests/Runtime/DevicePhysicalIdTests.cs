@@ -44,6 +44,18 @@ public sealed class DevicePhysicalIdTests
         Assert.True(a.IsSamePhysicalDevice(a with { }));
     }
 
+    [Theory]
+    [InlineData("00000000000000000000000000000000")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public void AnAllZeroUuid_IsNoIdentity(string uuid)
+    {
+        var a = Gpu("vulkan", 1, uuid);
+        var b = Gpu("vulkan", 2, uuid);
+
+        Assert.Equal("vulkan:1", a.PhysicalId);
+        Assert.False(a.IsSamePhysicalDevice(b));
+    }
+
     private static DeviceInfo Gpu(string provider, int index, string? uuid) =>
         new() { Provider = provider, Index = index, Name = "GPU", Kind = DeviceKind.DiscreteGpu, Uuid = uuid };
 }

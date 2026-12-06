@@ -26,7 +26,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #1293). Its source checkout (`convert_hf_to_gguf.py`, Gemma 4 / Qwen3.5-family converters) is `~/src/llama.cpp-b12948`; for
   `quality-check.py --llama` link its top-level entries and `build/bin -> ~/llama-ref/b12948/runtime.llama-b12948-cuda12` into one folder
   (#1375). Single-stream downloads from huggingface.co run at ~1-2 MB/s here, 16 range requests at ~100 MB/s: fetch big checkpoints with
-  `aria2c -x16 -s16` (#1430). The #1292 checkpoints are in `~/models/s1292`. fedora-blackwell has no `/usr/local/cuda`: vLLM's FlashInfer JIT uses the venv's
+  `aria2c -x16 -s16` (#1430). The #1292 checkpoints are in `~/models/s1292`. #1393: `huggingface_hub.snapshot_download` with `hf_xet` and 16 workers reached 84-130 MB/s; the BF16 `Qwen/Qwen4-35B-A3B` is in `~/models/hf/Qwen4-35B-A3B`, llama.cpp b13023 (CUDA 12.8 release build with its cudart copied in; reads `qwen4exp`) in `~/llama-ref/b13023/runtime.llama-b13023-cuda12/llama-b13023`, transformers main (5.27.0.dev0, `qwen4_moe`) with CUDA torch in `~/.venvs/hfmain`. `~/.local/cuda-13.2`'s nvcc rejects the host gcc 16, so llama.cpp CUDA builds from source need `-allow-unsupported-compiler` or a release build. fedora-blackwell has no `/usr/local/cuda`: vLLM's FlashInfer JIT uses the venv's
   `nvidia/cu13` nvcc (13.5 against 13.0 runtime headers; `bench/s1251_matrix.sh` sets CUDA_HOME, the CCCL check flag and a libcudart link).
   The GPU also drives the desktop: measure in two passes and keep the faster one per engine (`bench/s1292/best_pass.py`).
 
