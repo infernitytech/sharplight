@@ -16,8 +16,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself
   moves 3-8 % under 8-bit-sized noise) are compared on an image already at the processor size, since the host resize rounds to 8 bits per pass.
   The host resize (`VisionPreprocessor.ResizeInto`, `ImageProcessor`) is Pillow's fixed-point 8-bit resample bit for bit (#1808, `ImageResampling.FixedCoefficients`;
-  Vision `PillowResizeTests` against hashes from `tests/Sharplight.Vision.Tests/tools/pillow_resize_hashes.py`); torchvision's uint8 resize (int16 taps) still
-  differs from it in single values by one level (#1846).
+  Vision `PillowResizeTests` against hashes from `tests/Sharplight.Vision.Tests/tools/pillow_resize_hashes.py`) and, with
+  `ImageResizeReference.Torchvision`, torchvision's antialiased uint8 resize bit for bit (#1846, `ImageResampling.Int16Coefficients`: int16 taps with
+  per-axis fraction bits, horizontal first; `TorchvisionResizeTests`, hashes from `tools/torchvision_resize_hashes.py`; the two differ in single values by
+  one level). Pick the reference by what the Python reference resizes: PIL images (HF slow processors, timm / torchvision transforms on PIL) →
+  `Pillow` (11+ pass order, `ImageProcessorConfig`'s default), uint8 tensors (HF fast image processors, every HF video processor, qwen-vl-utils) →
+  `Torchvision` (`HfImageProcessorConfig.ResizeReference` reads `image_processor_type` `...Fast`; towers: `resize.arithmetic`, video frames
+  `video.resize.arithmetic`, default `torchvision`). torchvision's uint8 bilinear is native only with AVX2 (else it resizes in float).
   transformers' `SwinBackbone` passes `always_partition` (windows and shifts also on grids not larger than the window); `SwinBackbone` (Core) follows it.
   Mask2Former instance / panoptic (#723): `IUniversalSegmenter` over graph `segment_queries`, host post-processing in `Mask2FormerPostProcessing` (a port of
   transformers' processor, including `compute_segments`' id reuse for fused classes); kind stays `image-segmentation-semantic` and `UniversalSegmenterFactory`
@@ -38,6 +43,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `taskInputs`, set by `UniversalSegmenterClient`). Its processor post-processes from the mask resolution (no resample to the input size) and its instances are
   `compute_segments` segments (`QueryOutputs.Direct`, `OneFormerInstances`). The Mac mini has `~/models/vision/oneformer-ade20k-swin-tiny` with the reference
   (`vision-reference.py` with `~/venvs/diffusers` on a 512 px image; artifact `refs/oneformer-swin-tiny-ref-issue-970.tar.gz`).
+  Swin-L references (#1047, artifact `refs/oneformer-swin-large-refs-issue-1047.tar.gz`, extract into `~/models/vision`): `vision-reference.py` (fedora-ws
+  `~/venvs/ppocr`, transformers 5.25; needs `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_TOKEN=`, the processor fetches its class-info JSON) on a square image of the
+  processor's shortest edge (ADE20K 640, COCO 800, Cityscapes 1024), so transformers' aspect-keeping resize sees the same pixels as the fixed-square graph. OneFormer's
+  raw outputs are ill-conditioned for some images / task tokens (the masked attention's 0.5 cut: transformers itself moves 1e-2 under 1e-5 input noise on Cityscapes),
+  so judge a deviation by the post-processed outputs and by perturbing the reference's input before calling it a bug.
   PaddleOCR PP-OCRv5 (#725): `pp_ocr_det` / `pp_ocr_rec` (`PpOcrAdapter`; a detector loads only with its recognizer: auxiliary `text-recognizer`, auto-found as the
   sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
   and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
@@ -137,6 +147,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   scaled queries and keys; the graph IR has no [T, T] values), the maps and the regression on the host (`Tasks/Bio/BioContactHead`). On
   fedora-blackwell: `~/models/hf/{esm1b_t33_650M_UR50S,esm1v_t33_650M_UR90S_1,esm2_t12_35M_UR50D,esm2_t12_35M_UR50D-finetuned-*}`; references
   with `~/.venvs/hfmain` (transformers 5.27 dev; the script loads EsmForMaskedLM with eager attention for `predict_contacts`).
+  #1831 (docs/model-support/1831.md): ESM C (`EsmcHfMapping`, model type `esmc`, the biohub/ESMC-* repositories; the old `esm`-package `.pth`
+  releases hold the same weights and are not read). Its head pads the logits to 64 rows for 33 tokens: `BioSequenceModelClient` normalizes over every
+  row and exposes only the tokenizer's tokens. Its tokenizer.json (BPE without merges / pre-tokenizer) becomes `greedy` too
+  (`IsCharacterVocabularyBpe`). References with the `esm` pip package (`pip install esm torch`; no transformers class), checkpoints in
+  `~/models/hf/ESMC-{300M,600M}` on fedora-ws.
   #1829 (docs/model-support/1829.md): DNA models — `bio.alphabet` comes from the vocabulary (`HfBioAlphabet`), the encoder builds `predict_masked`
   too (DNABERT / DNABERT-2), `bio.kmer` makes the client write overlapping k-mers. Their remote code (Nucleotide Transformer `modeling_esm.py`,
   DNABERT-2 `bert_layers.py`) does not load with transformers 5's `from_pretrained`: `Fixtures/make_dna_reference.py` builds the classes directly with
@@ -254,5 +269,5 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   ModernBERT / Ettin text encoders (#1167, gliner-bi-*-v2.0, modern-gliner-bi-*-v1.0): the canonical bidirectional `decoder`, GLiNER graphs from
   `DecoderGraphBuilder` / `DecoderAdapter`; `gliner.word_prefix_space` for tokenizers with ByteLevel `add_prefix_space` (since #1212 the byte-level
   BPE applies that flag itself, `tokenizer.byte_level_prefix_space`; the GLiNER key stays for older packages). fedora-ws has the six models and `all-MiniLM-L12-v2` in `~/models/hf/gliner`.
-- Bio sequence HTTP (#1832): `/v1/bio/embeddings|predict|variants` (`BioSequenceApi`, host task models only), Sharplight.Serving.Tests `BioSequenceApiRealTests`
-  (ESM-2 8M from `~/models/hf/esm2_t6_8M_UR50D`, reference fixture linked from Embeddings.Tests).
+- Bio sequence HTTP (#1832, #1847): `/v1/bio/embeddings|predict|variants|contacts` (`BioSequenceApi`, host task models only), Sharplight.Serving.Tests `BioSequenceApiRealTests`
+  (ESM-2 8M from `~/models/hf/esm2_t6_8M_UR50D`, reference fixture linked from Embeddings.Tests) and `BioSequenceApiTests` (fake model; contacts).

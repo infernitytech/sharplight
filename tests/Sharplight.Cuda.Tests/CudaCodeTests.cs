@@ -1058,6 +1058,40 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
+    /// Odd output widths (#1857): GLiNER's token-level scorer ends in a [2048 → 3] (+ bias) f16 product, whose rows of 3 floats the narrow
+    /// form's 8-byte pair stores cannot address ("misaligned address", device lost). Odd widths stay on gemm_cm2 at every batch size, and
+    /// the results match the CPU and the generated GEMM.
+    /// </summary>
+    [Theory]
+    [InlineData(2048, 3, true)]
+    [InlineData(1000, 3, true)]
+    [InlineData(128, 5, false)]
+    [InlineData(48, 3, true)]
+    public void NativeF16GemmLeavesOddWidthsToTheGeneratedGemm(int rows, int width, bool bias)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmF16), "The GPU has no hand-written f16 GEMM (compute capability below 8.0).");
+        var cpuProvider = new Cpu.CpuProvider();
+
+        int[] widths = [width];
+        var expected = RunBiasProjections(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), rows, widths, maxTokens: 2048, bias: bias, k: 2048, weightType: DataType.F16);
+        var launches = new List<string>();
+        var actual = RunBiasProjections(provider.OpenDevice(info), rows, widths, maxTokens: 2048, bias: bias, launches: launches, k: 2048, weightType: DataType.F16);
+        var generated = new DeviceOptions();
+        generated.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
+        var reference = RunBiasProjections(provider.OpenDevice(info, generated), rows, widths, maxTokens: 2048, bias: bias, k: 2048, weightType: DataType.F16);
+        Assert.DoesNotContain(launches, l => l.Contains(" native", StringComparison.Ordinal));
+        double scale = expected[0].Max(MathF.Abs);
+        for (int i = 0; i < expected[0].Length; i++)
+        {
+            Assert.True(Math.Abs(expected[0][i] - actual[0][i]) <= 2e-3 * scale, $"y[{i}]: {actual[0][i]} vs {expected[0][i]}");
+            Assert.True(Math.Abs(reference[0][i] - actual[0][i]) <= 1e-4 * scale, $"y[{i}]: {actual[0][i]} vs the generated GEMM's {reference[0][i]}");
+        }
+    }
+
+    /// <summary>
     /// The narrow form's accuracy (#1349) at the MoE router's shape (Qwen3-30B-A3B's [2048 → 128] f16 router at 1,024-2,048-row prompt
     /// steps), Qwen3.8's β / α [5120 → 96] and [1024 → 32]: x and W hold values that f16 (and bf16) represent exactly, so every product
     /// is exact and the GPU forms differ from the exact sums only by their f32 accumulation. The narrow form (K chunks of its tensor-core
@@ -1788,18 +1822,19 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
-    /// y_o = x · W_oᵀ + b_o for bf16 weights [<paramref name="widths"/>[o], 2880] and f32 bias rows of the same activations (the
+    /// y_o = x · W_oᵀ + b_o for bf16 (or <paramref name="weightType"/>) weights [<paramref name="widths"/>[o], <paramref name="k"/>] and f32 bias rows of the same activations (the
     /// projections of <see cref="NativeF16DecodeGemmMatchesTheCpu"/>) on <paramref name="rows"/> rows.
     /// </summary>
-    private static float[][] RunBiasProjections(IComputeDevice device, int rows, int[] widths, int maxTokens = 256, bool bias = true, List<string>? launches = null)
+    private static float[][] RunBiasProjections(IComputeDevice device, int rows, int[] widths, int maxTokens = 256, bool bias = true, List<string>? launches = null,
+        int k = 2880, DataType? weightType = null)
     {
         using (device)
         {
             var tg = new TG("cuda-f16-decode-gemm");
-            var x = tg.InF("x", TG.T, 2880);
+            var x = tg.InF("x", TG.T, k);
             for (int o = 0; o < widths.Length; o++)
             {
-                var y = tg.B.MatMul(x, tg.RandW("w" + o, DataType.BF16, 0.05f, widths[o], 2880));
+                var y = tg.B.MatMul(x, tg.RandW("w" + o, weightType ?? DataType.BF16, 0.05f, widths[o], k));
                 tg.B.Output("y" + o, bias ? tg.B.Add(y, tg.RandW("b" + o, DataType.F32, 0.5f, widths[o])) : y);
             }
 
@@ -1810,7 +1845,7 @@ public sealed class CudaCodeTests
                 Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = maxTokens },
                 DeviceReserveBytes = 0,
             });
-            var input = new float[rows * 2880];
+            var input = new float[rows * k];
             for (int i = 0; i < input.Length; i++)
             {
                 input[i] = (i % 7 - 3) * 0.25f;

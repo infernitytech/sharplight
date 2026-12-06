@@ -28,11 +28,14 @@
               <TabItem Header="Embed" />
               <TabItem Header="Predict masked" />
               <TabItem Header="Variant scan" />
+              <TabItem Header="Contacts" />
             </TabControl>
             <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsEmbedMode}"
                        Text="The embedding is the model's last hidden state averaged over the residues; the per-residue matrix has one row per residue." />
             <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsPredictMode}"
                        Text="Mask the residues to predict (Insert mask); the model gives a distribution at every position, masked or not." />
+            <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsContactsMode}"
+                       Text="Predicts which residues touch in the folded protein (from the model's attention; ESM-2 and ESM-1b). The first run compiles the contact graph; long sequences take a while on the CPU." />
             <StackPanel Spacing="8" IsVisible="{Binding IsScanMode}">
               <CheckBox Content="Every single substitution (deep mutational scan)" IsChecked="{Binding ScanAll}" />
               <TextBox Classes="mono" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160" IsVisible="{Binding !ScanAll}"
@@ -61,6 +64,8 @@
                 <Button Classes="small" Content="Residues .npy" Command="{Binding ExportResiduesNpyCommand}" IsVisible="{Binding HasResidueRows}" ToolTip.Tip="Save the per-residue embeddings as a NumPy matrix (residues × dimensions, float32)" />
                 <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasPrediction}" ToolTip.Tip="Save the most likely residue and the probabilities at every position" />
                 <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasScan}" ToolTip.Tip="Save the scores" />
+                <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasContacts}" ToolTip.Tip="Save every residue pair and its contact probability" />
+                <Button Classes="small" Content="Contacts .npy" Command="{Binding ExportContactsNpyCommand}" IsVisible="{Binding HasContacts}" ToolTip.Tip="Save the contact map as a NumPy matrix (residues × residues, float32)" />
               </StackPanel>
             </Grid>
             <TextBlock Classes="muted" Text="Run the model on a sequence; the result appears here." IsVisible="{Binding !HasResult}" />
@@ -109,12 +114,17 @@
                 </ItemsControl>
               </ScrollViewer>
             </StackPanel>
-            <!-- Heat map (prediction probabilities, full scan scores) -->
+            <!-- Heat map (prediction probabilities, full scan scores, contact map) -->
             <StackPanel Spacing="6" IsVisible="{Binding HasHeatMap}">
               <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                 <c:HeatMap x:Name="HeatMapView" Data="{Binding HeatMap}" HorizontalAlignment="Left" />
               </ScrollViewer>
               <TextBlock Classes="caption" Text="{Binding HeatMapCaption}" TextWrapping="Wrap" />
+            </StackPanel>
+            <!-- Contacts: the most likely long-range pairs (under the contact map) -->
+            <StackPanel Spacing="4" IsVisible="{Binding HasContacts}">
+              <TextBlock Classes="caption" Text="Most likely contacts (at least 6 residues apart)" />
+              <SelectableTextBlock x:Name="TopContactsText" Classes="mono" Text="{Binding TopContactsText}" TextWrapping="Wrap" />
             </StackPanel>
           </StackPanel>
         </Border>

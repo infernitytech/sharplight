@@ -18,6 +18,10 @@ namespace Sharplight.AspNetCore;
 /// position with <c>all_positions</c> (or when the sequence has no mask token).</item>
 /// <item><c>POST /v1/bio/variants</c> <c>{ "model", "sequence", "variants": ["K2R", "A4G:Y5F"], "method": "masked_marginal" | "wild_type_marginal" | "log_likelihood_ratio" }</c> (default: the model's own; causal models such as Evo score log-likelihood ratios) →
 /// <c>{ "object": "bio.variants", "method", "scores": [{ "index", "variant", "score" }], "usage" }</c>.</item>
+/// <item><c>POST /v1/bio/contacts</c> <c>{ "model", "sequence", "map": true, "top": 0, "min_separation": 6 }</c> → <c>{ "object": "bio.contacts", "length",
+/// "contacts": [[L × L probabilities, row i = residue i]], "top": [{ "i", "j" (1-based, i &lt; j), "probability" }], "usage" }</c>: residue contact
+/// probabilities of a model with a contact head (<see cref="IBioSequenceModel.PredictsContacts"/>; 400 otherwise). <c>top</c> lists the K most likely
+/// pairs at least <c>min_separation</c> apart (the contact-precision convention: 6), <c>"map": false</c> leaves the full map out.</item>
 /// </list>
 /// The models come from the server's <c>ModelHost</c> (task kind <c>bio-sequence</c>) when <see cref="SharplightServerOptions.ServeHostModels"/> is on
 /// (<c>sharplight serve --model esm=PATH,task=bio-sequence</c>); limits in <see cref="BioSequenceApiOptions"/>.
@@ -39,6 +43,7 @@ internal static class BioSequenceApi
             routes.MapPost("/v1/bio/embeddings", http => Handle(http, () => Embeddings(http, limits)));
             routes.MapPost("/v1/bio/predict", http => Handle(http, () => Predict(http, limits)));
             routes.MapPost("/v1/bio/variants", http => Handle(http, () => Variants(http, limits)));
+            routes.MapPost("/v1/bio/contacts", http => Handle(http, () => Contacts(http, limits)));
             return routes;
         }
     }
@@ -226,6 +231,112 @@ internal static class BioSequenceApi
             ["scores"] = data,
             ["usage"] = new JsonObject { ["tokens"] = residues, ["variants"] = variants.Count },
         });
+    }
+
+    private static async Task Contacts(HttpContext http, BioSequenceApiOptions limits)
+    {
+        using var document = await HttpJson.ReadBodyAsync(http, limits.MaxRequestBodyBytes);
+        var body = Body(document);
+        string sequence = Sequence(body);
+        bool includeMap = body.Bool("map") ?? true;
+        int top = body.Int("top") ?? 0;
+        if (top < 0 || top > limits.MaxTopContacts)
+        {
+            throw ApiException.BadRequest($"'top' must be between 0 and {limits.MaxTopContacts}.", "top");
+        }
+
+        int separation = body.Int("min_separation") ?? 6;
+        if (separation < 1)
+        {
+            throw ApiException.BadRequest("'min_separation' must be at least 1.", "min_separation");
+        }
+
+        if (!includeMap && top == 0)
+        {
+            throw ApiException.BadRequest("Nothing to return: ask for the map (\"map\": true) or the most likely pairs (\"top\" > 0).", "top");
+        }
+
+        using var leased = await Pick(http, body.Str("model"));
+        if (!leased.Client.PredictsContacts)
+        {
+            throw ApiException.BadRequest($"The model '{leased.Name}' has no contact-prediction head (ESM-2 and ESM-1b checkpoints have one).", "model");
+        }
+
+        using var map = await leased.Client.PredictContactsAsync(sequence, http.RequestAborted);
+        int length = map.Length;
+        var response = new JsonObject
+        {
+            ["object"] = "bio.contacts",
+            ["model"] = leased.Name,
+            ["length"] = length,
+        };
+        if (includeMap)
+        {
+            var rows = new JsonArray();
+            for (int i = 0; i < length; i++)
+            {
+                rows.Add((JsonNode)Floats(map.Row(i)));
+            }
+
+            response["contacts"] = rows;
+        }
+
+        if (top > 0)
+        {
+            var pairs = new JsonArray();
+            foreach (var (i, j, probability) in TopContacts(map, top, separation))
+            {
+                pairs.Add((JsonNode)new JsonObject { ["i"] = i + 1, ["j"] = j + 1, ["probability"] = probability });
+            }
+
+            response["top"] = pairs;
+        }
+
+        response["usage"] = new JsonObject { ["tokens"] = length };
+        SharplightRequestFeature.Of(http)?.AddInput(length);
+        await HttpJson.WriteAsync(http, response);
+    }
+
+    /// <summary>The <paramref name="count"/> most likely pairs i &lt; j with j − i ≥ <paramref name="separation"/> (0-based), most likely first, ties by position.</summary>
+    internal static List<(int I, int J, float Probability)> TopContacts(BioContactMap map, int count, int separation)
+    {
+        // A bounded min-heap over the upper triangle: L²/2 candidates, count kept.
+        var heap = new PriorityQueue<(int I, int J, float P), (float P, int I, int J)>(Comparer<(float P, int I, int J)>.Create((a, b) =>
+        {
+            int c = a.P.CompareTo(b.P);
+            // Among equal probabilities the later pair is "smaller", so the earlier pair survives.
+            return c != 0 ? c : (b.I, b.J).CompareTo((a.I, a.J));
+        }));
+        for (int i = 0; i < map.Length; i++)
+        {
+            var row = map.Row(i);
+            for (int j = i + separation; j < map.Length; j++)
+            {
+                float p = row[j];
+                if (!float.IsFinite(p))
+                {
+                    continue;
+                }
+
+                if (heap.Count < count)
+                {
+                    heap.Enqueue((i, j, p), (p, i, j));
+                }
+                else if (heap.TryPeek(out _, out var least) && (p > least.P || (p == least.P && (i, j).CompareTo((least.I, least.J)) < 0)))
+                {
+                    heap.EnqueueDequeue((i, j, p), (p, i, j));
+                }
+            }
+        }
+
+        var result = new List<(int I, int J, float Probability)>(heap.Count);
+        while (heap.TryDequeue(out var pair, out _))
+        {
+            result.Add((pair.I, pair.J, pair.P));
+        }
+
+        result.Reverse();
+        return result;
     }
 
     private static JsonElement Body(JsonDocument document)

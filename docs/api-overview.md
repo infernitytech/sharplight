@@ -842,10 +842,16 @@ HTTP (#1832; Sharplight.AspNetCore `BioSequenceApi`, no OpenAI convention exists
   token or `all_positions` is true; the candidates are the residue letters (single-letter vocabulary entries).
 - `POST /v1/bio/variants` `{ "model", "sequence", "variants": ["K2R", "A4G:Y5F"], "method": "masked_marginal" | "wild_type_marginal" }` →
   `{ "object": "bio.variants", "model", "method", "scores": [{ "index", "variant", "score" }], "usage": { "tokens", "variants" } }`.
+- `POST /v1/bio/contacts` (#1847) `{ "model", "sequence", "map": true, "top": 0, "min_separation": 6 }` → `{ "object": "bio.contacts", "model",
+  "length": L, "contacts": [[L floats], ... L rows] (row i = residue i, symmetric), "top": [{ "i", "j" (1-based, i < j), "probability" }],
+  "usage": { "tokens": L } }` — `PredictContactsAsync` of a model with a contact head (`PredictsContacts`: ESM-2, ESM-1b; others get a 400 with
+  `param` "model"). `top` = K lists the K most likely pairs with j − i ≥ `min_separation` (6 is the usual contact-precision convention), most likely
+  first; `"map": false` leaves the L × L map out (then `top` must be > 0). The first call compiles the contact graph; the host part costs
+  layers · heads · L² · D multiply-adds (ESM-2 650M, 300 residues: ~4 GFLOP).
 
-Malformed variants, wild-type letters that differ from the sequence and too long sequences are 400 errors. Limits (sequences per request, variants,
-`top_k`, body size) are `BioSequenceApiOptions` (register an instance); `SharplightEndpointOptions.Bio` switches the endpoints off. Usage records name
-them `bio.embeddings`, `bio.predict` and `bio.variants`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
+Malformed variants, wild-type letters that differ from the sequence and too long sequences (`code` "context_length_exceeded") are 400 errors. Limits (sequences per request, variants,
+`top_k`, contact pairs `MaxTopContacts`, body size) are `BioSequenceApiOptions` (register an instance); `SharplightEndpointOptions.Bio` switches the endpoints off. Usage records name
+them `bio.embeddings`, `bio.predict`, `bio.variants` and `bio.contacts`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
 `Embedding` ones (host the checkpoint as an `embedding` model to get `ITextEmbedder`'s mean over all rows there).
 
 ```csharp

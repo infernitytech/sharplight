@@ -131,7 +131,7 @@ public sealed class ImageProcessor(ImageProcessorConfig config)
         byte[] src = MemoryArrays.Indexable(image.Rgb);
         if (Config.Filter != ImageResampleFilter.Nearest)
         {
-            VisionPreprocessor.ResizeInto(src, image.Width, image.Height, dw, dh, Config.Filter, dst);
+            VisionPreprocessor.ResizeInto(src, image.Width, image.Height, dw, dh, Config.Filter, dst, Config.ResizeReference);
             return;
         }
 

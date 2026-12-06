@@ -21,6 +21,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string[] _vocabulary;
     private readonly int _hidden;
+    private readonly int _logitRows;   // the head's vocabulary rows; ESM C pads them past the tokenizer's vocabulary (64 for 33 tokens)
     private readonly int _maskId;
     private readonly int _kmer;
     private PackedBatchRunner? _contacts;   // compiled at the first contact prediction
@@ -44,12 +45,13 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         try
         {
             _hidden = def.Property(WellKnown.EmbeddingLength, 0);
-            int vocabularyRows = _runner.OutputWidth - _hidden;
-            if (_hidden <= 0 || vocabularyRows <= 0)
+            _logitRows = _runner.OutputWidth - _hidden;
+            if (_hidden <= 0 || _logitRows <= 0)
             {
                 throw new InvalidDataException($"Model '{def.Name}': '{WellKnown.TokenFeaturesOutput}' has {_runner.OutputWidth} columns for a hidden size of {_hidden}.");
             }
 
+            int vocabularyRows = Math.Min(_logitRows, _tokenizer.VocabSize);
             _vocabulary = [.. Enumerable.Range(0, vocabularyRows).Select(i => _tokenizer.TokenString(i) ?? $"<{i}>")];
         }
         catch
@@ -80,7 +82,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
 
     public bool PredictsContacts { get; }
 
-    private int Width => _vocabulary.Length + _hidden;
+    private int Width => _logitRows + _hidden;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
@@ -201,7 +203,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
                 Array.Clear(mean);
                 for (int r = 0; r < e.Count; r++)
                 {
-                    var hidden = block.Slice((e.First + r) * Width + _vocabulary.Length, _hidden);
+                    var hidden = block.Slice((e.First + r) * Width + _logitRows, _hidden);
                     for (int h = 0; h < _hidden; h++)
                     {
                         mean[h] += hidden[h];
@@ -243,7 +245,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         {
             for (int r = 0; r < e.Count; r++)
             {
-                BioResidues.LogSoftmax(rows.Span.Slice((e.First + r) * Width, v), buffer.Span.Slice(r * v, v));
+                BioResidues.LogSoftmax(rows.Span.Slice((e.First + r) * Width, _logitRows), buffer.Span.Slice(r * v, v));
             }
 
             return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray(), _kmer);

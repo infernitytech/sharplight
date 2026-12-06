@@ -142,7 +142,7 @@ public class TinyQwenVlVideoTests
         for (int f = 0; f < frameCount; f++)
         {
             var ours = VisionPreprocessor.Resize(original[f].Rgb.ToArray(), width, height, resizedWidth, resizedHeight, p.ResizeFilter,
-                p.ResizePassOrder == VisionParameters.PillowResizePassOrder);
+                p.VideoResizeReference);
             var theirs = resized[f].Rgb.Span;
             for (int i = 0; i < ours.Length; i++)
             {
@@ -154,7 +154,8 @@ public class TinyQwenVlVideoTests
 
         double share = differing / (double)(frameCount * resizedWidth * resizedHeight * 3);
         Console.Error.WriteLine($"{checkpoint} {name}: resized frames differ in {share:P2} of the bytes, by at most {largest}");
-        Assert.True(largest <= 2 && share < 0.05, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
+        // torchvision's uint8 arithmetic (#1846): the frames match bit for bit.
+        Assert.True(largest == 0, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
 
         // The rest runs on the processor's resized frames, so the tower and the answer see the same pixels as the reference.
         var chat = new ChatRequest

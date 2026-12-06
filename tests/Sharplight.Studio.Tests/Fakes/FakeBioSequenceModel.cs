@@ -6,7 +6,8 @@ namespace Sharplight.Studio.Tests.Fakes;
 /// <summary>
 /// A protein model with ESM-2's vocabulary and simple, checkable outputs: the embedding mean is <c>[residues, 1, 2, 3]</c> and residue row r is
 /// <c>[r, r + 0.5, 0, 0]</c>; the prediction gives the input letter (L at a mask) 80 % and the rest evenly; a substitution scores
-/// (mutant − wild type) / 10 in character codes. It records the calls.
+/// (mutant − wild type) / 10 in character codes; the contact probability of residues i and j is 1 / (1 + |i − j|) (while <see cref="PredictsContacts"/>).
+/// It records the calls.
 /// </summary>
 internal sealed class FakeBioSequenceModel : IBioSequenceModel
 {
@@ -113,10 +114,45 @@ internal sealed class FakeBioSequenceModel : IBioSequenceModel
 
     private static List<string> Residues(string sequence) => Sharplight.Studio.Models.BioSequenceInput.Residues(sequence);
 
-    public bool PredictsContacts => false;
+    public bool PredictsContacts { get; set; } = true;
 
-    public Task<BioContactMap> PredictContactsAsync(string sequence, CancellationToken cancellationToken = default)
-        => throw new NotSupportedException("The fake model has no contact head.");
+    /// <summary>The sequences of every contact prediction.</summary>
+    public List<string> ContactCalls { get; } = [];
+
+    /// <summary>When set, a contact prediction waits for it (to test cancelling a slow map).</summary>
+    public TaskCompletionSource? ContactGate { get; set; }
+
+    /// <summary>Contact maps returned so far (to check that an abandoned one is disposed).</summary>
+    public List<BioContactMap> ContactMaps { get; } = [];
+
+    public async Task<BioContactMap> PredictContactsAsync(string sequence, CancellationToken cancellationToken = default)
+    {
+        if (!PredictsContacts)
+        {
+            throw new NotSupportedException("The fake model has no contact head.");
+        }
+
+        ContactCalls.Add(sequence);
+        if (ContactGate is { } gate)
+        {
+            // Like the engine: the token only cancels before the work runs.
+            await gate.Task.ConfigureAwait(false);
+        }
+
+        int count = Residues(sequence).Count;
+        var values = new float[count * count];
+        for (int i = 0; i < count; i++)
+        {
+            for (int j = 0; j < count; j++)
+            {
+                values[(i * count) + j] = 1f / (1 + Math.Abs(i - j));
+            }
+        }
+
+        var map = new BioContactMap(PooledBuffer<float>.FromArray(values), [.. Enumerable.Range(4, count)]);
+        ContactMaps.Add(map);
+        return map;
+    }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 

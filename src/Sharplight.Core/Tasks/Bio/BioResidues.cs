@@ -55,11 +55,14 @@ internal static class BioResidues
         => tokenizer.TokenId(letter.ToString()) is int id && id < vocabulary ? id
             : throw new ArgumentException($"Variant '{variant}': '{letter}' is not in the model's vocabulary.", nameof(variant));
 
-    /// <summary>Writes log softmax(<paramref name="logits"/>) to <paramref name="destination"/>.</summary>
+    /// <summary>
+    /// Writes the first <c>destination.Length</c> entries of log softmax(<paramref name="logits"/>) to <paramref name="destination"/>: normalized over
+    /// every logit row (padding rows of the head included, like torch's log_softmax over the head's output).
+    /// </summary>
     public static void LogSoftmax(ReadOnlySpan<float> logits, Span<float> destination)
     {
         float logSum = LogSumExp(logits);
-        for (int i = 0; i < logits.Length; i++)
+        for (int i = 0; i < destination.Length; i++)
         {
             destination[i] = logits[i] - logSum;
         }

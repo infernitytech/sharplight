@@ -480,8 +480,20 @@ internal sealed partial class GraphLowerer
                 _launchCondition = b => (before?.Invoke(b) ?? true) && !codesServed(b);
             }
 
+            // A gated attention output runs only for the batches whose attention did not write the product (#1480).
+            var gate = AttentionGateServed(unit);
+            if (gate?.Served is { } gateServed)
+            {
+                var before = _launchCondition;
+                _launchCondition = b => (before?.Invoke(b) ?? true) && !gateServed(b);
+            }
+
             LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead);
             _launchCondition = outer;
+            if (gate is not null)
+            {
+                EmitAttentionGateCodes(gate);
+            }
         }
         else if (unit.Halves is { } halves && unit.Node!.Op.Name == "MatMulId")
         {
