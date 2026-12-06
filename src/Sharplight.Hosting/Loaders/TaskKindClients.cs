@@ -5,6 +5,7 @@ using Sharplight.Embeddings;
 using Sharplight.ImageGeneration;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
+using Sharplight.Robotics;
 using Sharplight.Scoring;
 using Sharplight.Speech;
 using Sharplight.Tasks;
@@ -53,6 +54,7 @@ public static class TaskKindClients
         [ModelKinds.SpanScoring] = typeof(ISpanScorer),
         [ModelKinds.TimeSeriesForecasting] = typeof(ITimeSeriesForecaster),
         [ModelKinds.ThreeDGeneration] = typeof(IMeshGenerator),
+        [ModelKinds.RobotAction] = typeof(IRobotActionPredictor),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>

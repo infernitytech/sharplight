@@ -70,7 +70,8 @@ internal static class ModelKindCatalog
         // 3D runs image-to-mesh models (TripoSR, #27).
         new(ModelKinds.ThreeDGeneration, "3D", "IconCube", [ModelTask.ThreeD], Runnable: true),
         new("bio", "Bio", "IconBio", [ModelTask.Bio], Runnable: false),
-        new("robotics", "Robotics", "IconChip", [ModelTask.Robotics], Runnable: false),
+        // Vision-language-action policies (OpenVLA, #29): no Studio page yet.
+        new(ModelKinds.RobotAction, "Robotics", "IconChip", [ModelTask.Robotics], Runnable: false),
         new(Other, "Other", "IconModels", [ModelTask.Other], Runnable: false),
     ];
 

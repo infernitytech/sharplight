@@ -7,6 +7,7 @@ using Sharplight.Embeddings;
 using Sharplight.ImageGeneration;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Robotics;
 using Sharplight.Scoring;
 using Sharplight.Speech;
 using Sharplight.Tasks;
@@ -322,6 +323,13 @@ public static class TaskServiceCollectionExtensions
         /// <returns>The service collection.</returns>
         public IServiceCollection AddTimeSeriesForecaster(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<ITimeSeriesForecaster>(configure, serviceKey);
+
+        /// <summary>Adds an <see cref="IRobotActionPredictor"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddRobotActionPredictor(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+            => services.AddTaskClient<IRobotActionPredictor>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="IMeshGenerator"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
