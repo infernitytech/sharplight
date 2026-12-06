@@ -247,6 +247,12 @@ internal static class DiagnosticSwitches
     public static bool NoSplitReduce { get; } = ReadBool("SHARPLIGHT_SPLIT_REDUCE") is false;
 
     /// <summary>
+    /// True (<c>SHARPLIGHT_MINMAX_REDUCE=0</c>) when a Reduce max and a Reduce min of the same tensor over the same axes (DynamicQuantizeLinear's
+    /// pair) stay two split reductions instead of one pass computing both (#1726).
+    /// </summary>
+    public static bool NoMinMaxReduce { get; } = ReadBool("SHARPLIGHT_MINMAX_REDUCE") is false;
+
+    /// <summary>
     /// Metal code keeps Slang's named locals (#827): Slang's MSL emitter folds a local that is used once into its use, also past a
     /// <c>GroupMemoryBarrierWithGroupSync</c> (stores stop the folding, barriers do not; its CUDA emitter keeps the order). A reduction that
     /// reads its result from groupshared memory before the barrier that lets other threads overwrite it

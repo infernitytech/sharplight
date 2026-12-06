@@ -48,6 +48,11 @@ internal sealed partial class GraphLowerer
             FoldSoftmaxWeightedSums(units, consumers);
         }
 
+        if (!DiagnosticSwitches.NoMinMaxReduce)
+        {
+            FoldMinMaxReduces(units, consumers);
+        }
+
         if (!DiagnosticSwitches.NoGatherFold)
         {
             FoldRowGathers(units, consumers);

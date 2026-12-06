@@ -56,6 +56,40 @@ public sealed class GeneralNumericTests
         }
     }
 
+    /// <summary>
+    /// A Reduce max and a Reduce min of the same tensor over the same axes (DynamicQuantizeLinear's pair, #1726): one split pass computes both,
+    /// bit-identical to the CPU.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReduceMaxAndMinOfOneTensor(bool keptAxis)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, 2, 1024);
+        long[] axes = keptAxis ? [0, 2] : [0, 1, 2];
+        tg.B.Output("hi", tg.B.Emit1("Reduce", [x], Attributes.From(("mode", "max"), ("axes", axes), ("keepdims", true))));
+        tg.B.Output("lo", tg.B.Emit1("Reduce", [x], Attributes.From(("mode", "min"), ("axes", axes), ("keepdims", false))));
+        var g = tg.B.Build();
+        foreach (long t in new long[] { 300, 3, 37 })
+        {
+            long n = t * 2 * 1024;
+            var data = Rnd.F(n, (int)t, 5f);
+            data[n - 1] = 9f;   // the extremes in the last workgroup's share and in the middle
+            data[n / 2] = -9f;
+            IEnumerable<string>? labels = null;
+            Diff.Check("Reduce.minmax.split", g, [new Step(t, 0, (x, data))], atol: 0, rtol: 0, maxTokens: 512, what: $"T={t} kept axis {keptAxis}",
+                inspect: m => labels = ConvChannelsLastTests.LaunchLabels(m.Segments[0]));
+            if (labels is not null && FeatureToggles.ReadBool("SHARPLIGHT_SPLIT_REDUCE") is not false
+                && FeatureToggles.ReadBool("SHARPLIGHT_MINMAX_REDUCE") is not false)
+            {
+                Assert.Contains(labels, l => l.StartsWith("reduce-minmax-split", StringComparison.Ordinal));
+                Assert.DoesNotContain(labels, l => l.StartsWith("reduce-max", StringComparison.Ordinal) || l.StartsWith("reduce-min-", StringComparison.Ordinal));
+            }
+        }
+    }
+
     [Fact]
     public void ReduceLogSumExpLargeAxis()
     {
