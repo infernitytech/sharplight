@@ -12,7 +12,7 @@ namespace Sharplight.Cpu.Tests;
 /// </summary>
 public unsafe class VectorClipTests
 {
-    private static readonly (float Lo, float Hi)[] s_bounds =
+    internal static readonly (float Lo, float Hi)[] Bounds =
     [
         (0f, float.PositiveInfinity), (0f, 6f), (-1f, 1f), (-128f, 127f), (0f, 255f), (-3.7f, 2.2f), (float.NegativeInfinity, float.PositiveInfinity),
         (5f, -5f), (-0f, 127f), (-128f, 0f), (-128f, -0f), (0f, 0f), (0f, -0f), (-0f, -0f), (-0f, 0f), (float.NaN, 127f), (-128f, float.NaN),
@@ -42,7 +42,7 @@ public unsafe class VectorClipTests
     public void ChosenClipMatchesScalarAtEveryWidth()
     {
         var k = SpecialValues();
-        foreach (var (lo, hi) in s_bounds)
+        foreach (var (lo, hi) in Bounds)
         {
             foreach (bool native in new[] { true, false })
             {
@@ -74,7 +74,7 @@ public unsafe class VectorClipTests
         var x = SpecialValues();
         var y = new float[x.Length];
         var ieee = new float[x.Length];
-        foreach (var (lo, hi) in s_bounds)
+        foreach (var (lo, hi) in Bounds)
         {
             fixed (float* px = x, py = y, pi = ieee)
             {
@@ -144,7 +144,7 @@ public unsafe class VectorClipTests
         foreach (var kernel in Kernels())
         {
             ran++;
-            foreach (var (lo, hi) in s_bounds)
+            foreach (var (lo, hi) in Bounds)
             {
                 foreach (bool native in new[] { true, false })
                 {
@@ -418,7 +418,7 @@ public unsafe class VectorClipTests
     }
 
     /// <summary>Special values (a multiple of 16): ±0, NaNs with payloads and both signs, ±∞, subnormals, values at and around common bounds.</summary>
-    private static float[] SpecialValues()
+    internal static float[] SpecialValues()
     {
         var v = new List<float>
         {
@@ -472,7 +472,7 @@ public unsafe class VectorClipTests
     }
 
     /// <summary>Mutant: the operands of the native clip swapped (<c>vminps(vmaxps(k, lo), hi)</c>) — a NaN k then gives the bound.</summary>
-    private readonly struct SwappedClip : IVectorClip
+    internal readonly struct SwappedClip : IVectorClip
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Vector512<float> Clip(Vector512<float> k, Vector512<float> lo, Vector512<float> hi)
