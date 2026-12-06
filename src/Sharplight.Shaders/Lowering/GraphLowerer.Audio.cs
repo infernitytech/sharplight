@@ -80,6 +80,16 @@ internal sealed partial class GraphLowerer
     private const long Conv1dGemmDefaultMinRows = 16;
 
     /// <summary>
+    /// Metal's bound in place of <see cref="Conv1dGemmDefaultMinRows"/> (#1860, Apple M6, docs/benchmarks/1860.md): below
+    /// <see cref="Conv1dMidRowMinProduct"/> the direct kernel takes about the same time per layer from 16 to 96 rows (32 ↔ 32 k3 4.4-4.6 µs),
+    /// and the im2col GEMM's time steps up from 48 rows (5.1 → 7.3 µs), so at 48-96 rows the GEMM is 1.1-1.6x slower on every 32-channel shape.
+    /// From 128 rows the direct kernel's time steps up too and the GEMM wins or ties (32 ↔ 64 k3 1.42x, 32 ↔ 32 k5 1.48x, 32 ↔ 32 k3 1.00x at
+    /// 128 rows, 1.4-2.3x at 256). At 16-32 rows the GEMM is 4-22 % faster on 32 ↔ 64 k3 and 32 ↔ 32 k5 / k7 but 13 % slower on 32 ↔ 32 k3:
+    /// a single bound gives up the former for the 48-96-row losses.
+    /// </summary>
+    private const long Conv1dMetalSmallMinRows = 128;
+
+    /// <summary>
     /// Weight elements (outputs · channels · taps) from which a dense Conv1d takes the im2col form at every row count (#985): below 16 rows
     /// its product runs on the matvec kernels (up to 8 rows) or the split-K GEMM, which read the weight once for all rows, while the direct
     /// kernel reads it once per row. RTX 5090, CUDA (#1045, docs/benchmarks/1045.md): from 2^16 the im2col form wins at 1 row too
@@ -112,7 +122,10 @@ internal sealed partial class GraphLowerer
     {
         long product = outputs * reduction;
         long first = DiagnosticSwitches.Conv1dGemmMinRows
-            ?? (product >= Conv1dFewRowMinProduct ? 1 : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows : Conv1dGemmDefaultMinRows);
+            ?? (product >= Conv1dFewRowMinProduct ? 1
+                : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows
+                : _opt.Target == ShaderTarget.Metal ? Conv1dMetalSmallMinRows
+                : Conv1dGemmDefaultMinRows);
         if (first <= 0 || outputs < 32 || reduction < 64 || reduction % 32 != 0 || WeightFormat(weightType) is null)
         {
             return null;
@@ -163,7 +176,10 @@ internal sealed partial class GraphLowerer
         EmitGen($"conv1d-im2col {n.Output.Name}", [n], [y.Shape[0], channels], y.Symbol, [x], [columns], body, scalars: [("tin", tin)]);
         var weight = w with { Shape = [outputs, k], Strides = [k, 1] };
         var plan = PlanMatMul(n, columns, weight, gemmOnly: minRows > MatvecMaxRows);
+        // Rows 9-16 on Metal's two-tile matvec_mma, as LowerMatMul's (#1897: the GEMMs' f16 copy starts above them).
+        EmitWideFewRowMma(plan);
         EmitMatMulLaunches(plan, half: null);
+        _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, y) >= minRows;
         if (bias is not null)
         {
             EmitGen($"conv1d-bias {n.Output.Name}", [n], y.Shape, y.Symbol, [bias], [y], "p.out0[idx] = p.out0[idx] + p.in0[d1];", outsAreReads: true);
@@ -251,7 +267,11 @@ internal sealed partial class GraphLowerer
         var product = Temp(DataType.F32, [y.Shape[0], width, outputs], y.Symbol);
         var weight = w with { Shape = [outputs, channels], Strides = [channels, 1] };
         var plan = WithDenseOutput(PlanMatMul(n, rows, weight, gemmOnly: width > MatvecMaxRows), product);
+        // Rows 9-16 on Metal's two-tile matvec_mma, as LowerMatMul's (#1897: the GEMMs' f16 copy starts above them).
+        var outer = _launchCondition;
+        EmitWideFewRowMma(plan);
         EmitMatMulLaunches(plan, half: null);
+        _launchCondition = outer;
         string biasTerm = bias is null ? "" : " + p.in1[d1]";
         TensorRef[] inputs = bias is null ? [product] : [product, bias];
         EmitGen($"seqconv2d-cols {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y],

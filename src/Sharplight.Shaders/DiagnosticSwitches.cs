@@ -2365,6 +2365,19 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool MmqEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_EPILOGUE");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_SLICED_EPILOGUE=0</c>: on Vulkan, a product whose columns are sliced into the members of a QDQ encoder's merged
+    /// q / k / v projection stores its own group's output and each member's group (output quantize / dequantize, bias) runs as its own
+    /// launch, instead of the Slang int8 GEMM (and its split-K reduction) storing every member's group output (<c>MM_EPI_YSPLIT</c>, #1746).
+    /// </summary>
+    public static bool MmqSlicedEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_SLICED_EPILOGUE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMQ_REDUCE_EPILOGUE=0</c>: the split-K launches of the Slang int8 GEMM's integer products reduce into the product and
+    /// the elementwise group after it runs as its own launch, instead of the reduction (<c>splitk_reduce</c>) applying it (#1746).
+    /// </summary>
+    public static bool MmqReduceEpilogue { get; } = IsNotZero("SHARPLIGHT_MMQ_REDUCE_EPILOGUE");
+
     /// <summary><c>SHARPLIGHT_MMQ_PAIRS=0</c>: the Slang int8 GEMM stores its accumulators one element at a time, not as 8-byte column pairs (#1704).</summary>
     public static bool MmqStorePairs { get; } = IsNotZero("SHARPLIGHT_MMQ_PAIRS");
 

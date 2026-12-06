@@ -16,12 +16,15 @@ internal sealed partial class GraphLowerer
     /// read only by one plain elementwise group of the slice's shape whose operations the GEMM's store expresses and whose other inputs
     /// are scalars, vectors over the slice's columns or tensors of its shape, with one value leaving the group
     /// (<see cref="LoweringUnit.SlicedEpilogues"/>, #1710): a QDQ encoder's merged q / k / v projection (<c>ProjectionMerge</c>), whose
-    /// members each requantize their own output and add their bias. Only for matmuls the GEMM's store epilogue serves on CUDA C++
-    /// compiles (<see cref="NativeMmqEpilogueWeights"/>). The member units stay in place.
+    /// members each requantize their own output and add their bias. Only for matmuls the GEMM's store epilogue serves: the hand-written
+    /// GEMM on CUDA C++ compiles (<see cref="NativeMmqEpilogueWeights"/>), the Slang integer form elsewhere (<see cref="MmqEpilogueWeights"/>,
+    /// <see cref="MmqSlicedEpilogueSource"/>, #1746; member starts at multiples of its 64-column tiles, any elementwise operation). The member
+    /// units stay in place.
     /// </summary>
     private void FindSlicedProductEpilogues(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
-        if (!_compiler.CompilesCuda(_opt.Target))
+        bool cuda = _compiler.CompilesCuda(_opt.Target);
+        if (!cuda && !DiagnosticSwitches.MmqSlicedEpilogue)
         {
             return;
         }
@@ -39,7 +42,7 @@ internal sealed partial class GraphLowerer
         foreach (var head in units)
         {
             if (head is not { MatMulHead: { } matmul, Fused: { } g0, NormHead: null, NormTail: null, Dual: null, ConvHead: null, ExpertSum: null, Gathers: null, Absorbed: null }
-                || head.SliceHead is not null || !NativeMmqEpilogueWeights(matmul))
+                || head.SliceHead is not null || !(cuda ? NativeMmqEpilogueWeights(matmul) : MmqEpilogueWeights(matmul)))
             {
                 continue;
             }
@@ -57,11 +60,13 @@ internal sealed partial class GraphLowerer
             long width = whole.Shape[rank - 1].Fixed;
             var slices = readers.Select(r => (Node: r, Axis: NormAxis(r.Attributes.Get("axis", 0L), rank), Start: r.Attributes.Get("start", 0L),
                 Length: r.Attributes.Get("length", 0L))).OrderBy(r => r.Start).ToList();
+            // Members start at column tiles: the CUDA GEMM's 128 columns, the Slang integer form's 64 (#1746).
+            long tile = cuda ? NativeMmqColumns : Math.Max(MmqColumns(64, integer: true), MmqColumns(128, integer: true));
             long end = 0;
             bool fits = true;
             foreach (var (_, axis, start, length) in slices)
             {
-                fits &= axis == rank - 1 && start == end && length > 0 && start % NativeMmqColumns == 0;
+                fits &= axis == rank - 1 && start == end && length > 0 && start % tile == 0;
                 end = start + length;
             }
 
@@ -78,7 +83,7 @@ internal sealed partial class GraphLowerer
                     || !unitOf.TryGetValue(partReaders[0], out var unit) || partReaders.Any(r => !unit.Fused!.Contains(r))
                     || !IsPlainElementwiseUnit(unit) || unit.Gathers is not null || unit.Absorbed is not null || unit.SliceHead is not null
                     || halves.Contains(unit) || members.Any(m => m.Group == unit) || units.IndexOf(unit) < units.IndexOf(head)
-                    || !SlicedMemberGroupFits(unit.Fused!, part, consumers))
+                    || !SlicedMemberGroupFits(unit.Fused!, part, consumers, cuda))
                 {
                     break;
                 }
@@ -102,15 +107,16 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when <paramref name="group"/> over column slice <paramref name="part"/> can be a member's store epilogue
     /// (<see cref="FindSlicedProductEpilogues"/>): operations of the GEMM's store, every node f32 of the slice's shape, the other inputs
-    /// one-element constants, scalars, vectors over its columns or tensors of its shape, one value leaving the group.
+    /// one-element constants, scalars, vectors over its columns or tensors of its shape, one value leaving the group. The operation
+    /// list binds only the CUDA form (<paramref name="cuda"/>); the Slang form takes every elementwise expression.
     /// </summary>
-    private bool SlicedMemberGroupFits(List<Node> group, Value part, Dictionary<Value, List<Node>> consumers)
+    private bool SlicedMemberGroupFits(List<Node> group, Value part, Dictionary<Value, List<Node>> consumers, bool cuda)
     {
         var shape = part.Shape;
         var columns = shape[shape.Rank - 1];
         var inGroup = group.ToHashSet();
         var produced = group.Select(n => n.Output).ToHashSet();
-        return group.All(n => s_nativeMmqEpilogueOps.Contains(n.Op.Name) && n.Output.Shape.Equals(shape) && n.Output.Type == DataType.F32
+        return group.All(n => (!cuda || s_nativeMmqEpilogueOps.Contains(n.Op.Name)) && n.Output.Shape.Equals(shape) && n.Output.Type == DataType.F32
                               && n.Inputs.All(i => i.Type == DataType.F32))
                && group.SelectMany(n => n.Inputs).Where(v => v != part && !produced.Contains(v))
                    .All(v => EpilogueLiteral(v) is not null || MatMulEpilogueArgKind(v, shape, columns) >= 0)
