@@ -117,8 +117,8 @@ public class OpenVlaTests
         string pixelsPath = Path.Combine(ReferenceDir(modelDir), name + ".pixels.f32");
         if (File.Exists(pixelsPath))
         {
-            // PrismaticImageProcessor: a Pillow resize to 224², ToTensor and each tower's Normalize. The shared resize computes in float where Pillow
-            // uses fixed point, so a few rounding ties land one 8-bit level apart (6 of 150,528 values for scene.png).
+            // PrismaticImageProcessor: a Pillow resize to 224², ToTensor and each tower's Normalize. The shared resize is Pillow's fixed point bit for
+            // bit (#1808; before, 6 of 150,528 values of scene.png landed one 8-bit level apart).
             var expected = Env.ReadFloats(pixelsPath);
             int plane = expected.Length / 2;
             var towers = new ProcessedImage[2];
@@ -132,8 +132,8 @@ public class OpenVlaTests
                 if (reference.GetProperty("dtype").GetString() == "float32")
                 {
                     // (A bfloat16 reference rounds the planes to bfloat16 before the towers.)
-                    Assert.True(pixelAbs < 0.0181, $"tower {tower} pixels max abs {pixelAbs} (more than one 8-bit level)");
-                    Assert.True(off <= plane / 10000, $"tower {tower}: {off} pixel values off");
+                    Assert.True(pixelAbs < 1e-5, $"tower {tower} pixels max abs {pixelAbs} (an 8-bit level apart)");
+                    Assert.Equal(0, off);
                 }
 
                 towers[tower] = new ProcessedImage(want, 224, 224, image.Width, image.Height, 1, 1, 0, 0);
