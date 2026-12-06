@@ -1,3 +1,4 @@
+using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Graph.Optimization;
 using Sharplight.Models;
@@ -127,9 +128,16 @@ public sealed class QuantizedProductGemmTests
         {
             Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? layerScale ? "Add,Mul,Add]" : "Add,Add]" : "Gelu]", StringComparison.Ordinal));
         }
-        else if (Gpu.Device.Info.Features.Contains(DeviceFeatures.MatrixInt8) && t >= 33 && !layerScale)
+        else if (Gpu.Device.Info.Features.Contains(DeviceFeatures.NativeGemmInt8) && !layerScale)
         {
-            // #1704: the Slang int8 GEMM's integer form applies the group (up to three tensors) in its store.
+            // CUDA Blackwell (#1826): the hand-written int8 MMA GEMM serves the integer product without being preferred and applies the group
+            // (up to three tensors) in its store (#1692); the layer-scale group (four tensors) stays its own launch there.
+            Assert.Contains(labels, l => l.Contains("native mmq", StringComparison.Ordinal) && l.Contains(residual ? "Add,Add]" : "Gelu]", StringComparison.Ordinal));
+        }
+        else if (Gpu.Device.Info.Features.Contains(DeviceFeatures.MatrixInt8) && Gpu.Device.Info.Provider != CudaProvider.ProviderName && t >= 33 && !layerScale)
+        {
+            // #1704: the Slang int8 GEMM's integer form applies the group (up to three tensors) in its store — SPIR-V compiles only
+            // (MmqEpilogueWeights), so not on CUDA devices without the native int8 GEMM (#1826).
             Assert.Contains(labels, l => l.Contains("mmq fused[", StringComparison.Ordinal) && l.Contains(residual ? "Add,Add]" : "Gelu]", StringComparison.Ordinal));
         }
     }
