@@ -112,7 +112,7 @@ public class Qwen25OmniToken2WavTests
         double error = RelativeError(reference[..half], conditional);
         double uncondError = RelativeError(reference[half..], unconditional);
         ParityReport.Write($"Qwen2.5-Omni token2wav {model} {Provider(gpu)}: DiT velocity at t = 0 relative RMS error {error:E2} (unconditional {uncondError:E2})");
-        double bound = Bound(gpu, 1e-4, 5e-3);
+        const double bound = 1e-4;
         Assert.True(error < bound, $"conditional velocity relative RMS error {error:E2}");
         Assert.True(uncondError < bound, $"unconditional velocity relative RMS error {uncondError:E2}");
     }
@@ -127,7 +127,7 @@ public class Qwen25OmniToken2WavTests
         var mel = codec.Mel(Ints(model, "codes.i32"), "Chelsie", Floats(model, "noise.f32"), TestContext.Current.CancellationToken);
         double error = RelativeError(Floats(model, "mel.f32"), mel);
         ParityReport.Write($"Qwen2.5-Omni token2wav {model} {Provider(gpu)}: flow mel relative RMS error {error:E2}");
-        Assert.True(error < Bound(gpu, 1e-4, 1e-2), $"mel relative RMS error {error:E2}");
+        Assert.True(error < 1e-4, $"mel relative RMS error {error:E2}");
     }
 
     [Theory]
@@ -142,7 +142,7 @@ public class Qwen25OmniToken2WavTests
         Assert.Equal(reference.Length, audio.Length);
         double error = RelativeError(reference, audio);
         ParityReport.Write($"Qwen2.5-Omni token2wav {model} {Provider(gpu)}: BigVGAN waveform relative RMS error {error:E2}");
-        Assert.True(error < Bound(gpu, 5e-4, 1e-2), $"waveform relative RMS error {error:E2}");
+        Assert.True(error < 5e-4, $"waveform relative RMS error {error:E2}");
     }
 
     /// <summary>Overlapping BigVGAN windows give the single pass's waveform (the tiny model's receptive field is far below the window context).</summary>
@@ -220,11 +220,8 @@ public class Qwen25OmniToken2WavTests
 
     private static string Provider(bool gpu) => gpu ? TestGpu.ProviderName : "cpu";
 
-    /// <summary>
-    /// CUDA and Metal run these graphs in float32 like the CPU (#1030 on the RTX 5090, #1867 on the M6: every error within 2x the CPU's, waveform 9.6e-5 / 3.2e-5),
-    /// so they get the CPU bound; Vulkan keeps #870's looser bounds until it is measured (#1868).
-    /// </summary>
-    private static double Bound(bool gpu, double cpu, double otherGpu) => gpu && TestGpu.ProviderName is not ("cuda" or "metal") ? otherGpu : cpu;
+    // Every GPU provider runs these graphs in float32 like the CPU and has the CPU bounds: CUDA (#1030, RTX 5090), Metal (#1867, M6) and Vulkan
+    // (#1868, RTX 4090) are all within 2x the CPU's errors (3B waveform 9.6e-5 / 3.2e-5 / 9.3e-5, every other check below 1e-6).
 
     private static double RelativeError(float[] reference, float[] actual)
     {
