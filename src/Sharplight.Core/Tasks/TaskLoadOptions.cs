@@ -246,6 +246,13 @@ public class TaskLoadOptions
     public bool? ExactSingleRowActivations { get; set; }
 
     /// <summary>
+    /// Overrides of the engine's performance defaults (<see cref="Runtime.PerformanceOptions"/>: bf16 residual stream, bf16 intermediate stores,
+    /// fused attention gate; #1966). Default: <see cref="Runtime.PerformanceOptions.Default"/>, every choice left to the engine's rules for the
+    /// <see cref="MatrixPrecision"/> and weight format. Set a property to true or false to force that choice for this load.
+    /// </summary>
+    public Runtime.PerformanceOptions Performance { get; set; } = Runtime.PerformanceOptions.Default;
+
+    /// <summary>
     /// How F32 matrices are stored (<see cref="Tasks.WeightStorage"/>): as stored (default), as F16, or as F16 when the first device is a GPU.
     /// </summary>
     public WeightStorage WeightStorage { get; set; }

@@ -563,6 +563,7 @@ public sealed class TaskModel : IDisposable
                 TimingLog = Options.CompileTimingLog(),
                 WeightWarmup = Options.EffectiveWeightWarmup(),
                 ExactSingleRowActivations = Options.ExactSingleRowActivations,
+                Performance = Options.Performance,
                 ActivationPrecision = ActivationPrecisionOf(graph.Name),
                 CacheFor = Artifacts.For,
                 Progress = Statistics,

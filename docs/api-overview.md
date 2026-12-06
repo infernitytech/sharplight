@@ -1886,17 +1886,21 @@ foreach (var set in store?.ArtifactSets ?? [])
   (`SHARPLIGHT_FRAGMENTATION_CHECK`), `.Adapter.OptimizeGraphs` (`SHARPLIGHT_NO_GRAPH_OPT`), `.AudioFeatureExtraction` `Auto` / `Host` /
   `Graph` (speech recognizers' log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on
   CUDA, #817, Metal, #1170, and discrete Vulkan GPUs, #1546), next to `DeviceReserveBytes`,
+  `.Performance` (`PerformanceOptions`, #1966: per-load overrides of the speed / precision defaults of the vLLM comparisons, null = the
+  engine's rule — `.Bf16ResidualStream` `SHARPLIGHT_RESIDUAL_BF16`, `.Bf16GatedActivations` `SHARPLIGHT_FP4_DUAL_BF16`,
+  `.Bf16ProjectionOutputs` `SHARPLIGHT_QKV_OUT_BF16`, `.FusedAttentionGate` `SHARPLIGHT_ATTN_GATE`; carried as `CompileOptions.Performance`),
   `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling` and `EngineOptions.KvAdmission` (the step-floor, rows-per-sequence,
   tile-aware and shape-bucket switches are toggles only since #1093: `SHARPLIGHT_STEP_FLOOR_WAVES`, `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE`,
   `SHARPLIGHT_STEP_TILE_AWARE`, `SHARPLIGHT_STEP_SHAPE_BUCKETS`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
-  `reduced`), `batchInvariant` (`LlmLoadOptions.BatchInvariant`, #1453), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
+  `reduced`), `batchInvariant` (`LlmLoadOptions.BatchInvariant`, #1453), `performance` (`{ "bf16ResidualStream": false, ... }`, member by member over the defaults', #1966), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
   `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `warmUp` (`TaskLoadOptions.WarmUp`, #1463), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
-  `cpuThreads`; the CLIs' `--matrix-precision`, `--batch-invariant on|off`, `--expert-read-depth`,
+  `cpuThreads`; the CLIs' `--matrix-precision`, `--batch-invariant on|off`, `--bf16-residual` / `--bf16-gated-activations` /
+  `--bf16-projection-outputs` / `--fused-attention-gate on|off` (serve `--model` keys of the same names), `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features`, `--warm-up on|off` (both also `sharplight-transcribe`; `serve --model` keys `precision`,
   `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`);
-  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
+  Studio's load options (*Matrix precision*, *Performance overrides*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and

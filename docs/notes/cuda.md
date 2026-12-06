@@ -187,6 +187,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   takes Q4Z (Vulkan's `gemm_kq.slang` has no Q4Z decode); `SHARPLIGHT_NATIVE_KQ_Q4Z=0`. Also since #1448, `attn_decode_native` at head
   size 128 runs one key range per row from one block per SM when a block takes ≥ 4 query heads (`NativeDecodeOneRangeMinHeads128`; the
   combine launch costs more than the split saves, even at 1,400-4,100 keys on the RTX 4090).
+- Streams read once into registers (#1957, benchmarks/1957.md): cache rows that a thread loads and uses only from registers, as
+  `attn_decode_native`'s f16 K / V chunks, are read with `ld.global.nc.L1::no_allocate` (`nd_ld16`, plus an L2 fetch of the row).
+  Plain `ld.global` allocates L1 lines and leaves ~2-4 % of DRAM bandwidth unused: 1.55 → 1.58 TB/s at 64 rows x 1,792 keys on the
+  RTX 5090, where the blocks' span reaches the 1.61 TB/s of a plain read kernel. To find such gaps, time a kernel alone with
+  `bench/results/s1957/decode_harness.cu` (macros from `SHARPLIGHT_CUDA_DUMP_SOURCE`) against `read_ceiling.cu`.
 - Dense Q4Z_G32 projections (AWQ / compressed-tensors int4 group 32, #1652, benchmarks/1652.md) run `gemm_kq_native.cu` `KQ_FMT` 61 (eight
   20-byte blocks per 256-value step) at 5-32 rows (5-8 replace the int-dot matvec via `KQuantSkinnyFromFiveRows`, which for Q4Z_G32 holds only
   where this GEMM takes those rows), and on Blackwell the int8 MMA GEMM from 33 rows (`NativeQ4zG32MinRows`; `NativeKQuantMaxRowsFor` caps
