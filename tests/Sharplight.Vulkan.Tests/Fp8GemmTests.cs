@@ -269,7 +269,7 @@ public sealed class Fp8GemmTests
     /// Decode-sized batches of weights in the hand-written FP8 GEMM's 128-row groups (N % 128 == 0, K % 512 == 0): on CUDA, 9-16 rows
     /// run the register-streaming <c>gemm_fp8_decode.cu</c> (K split over 4-8 warps by shape, two or four weight fragments per warp:
     /// four for N = 4096, K = 1024), 17-64 rows the decode form of
-    /// <c>gemm_fp8_native.cu</c>; with exactly representable activations they must match the f32 reference (to f16 rounding: the
+    /// <c>gemm_fp8_native.cu</c> (33-64 rows of products whose column tiles fill less than a wave: its K-split launch, #1943); with exactly representable activations they must match the f32 reference (to f16 rounding: the
     /// skinny GEMM, which serves these rows on Vulkan, reads an f16 copy of x).
     /// </summary>
     [Theory]
@@ -281,6 +281,8 @@ public sealed class Fp8GemmTests
     [InlineData(11, 4096, 1536)]
     [InlineData(20, 256, 1536)]
     [InlineData(40, 384, 1024)]
+    [InlineData(48, 512, 4096)]   // CUDA: the K-split launch (8 column tiles, 8 slices; #1943)
+    [InlineData(64, 2560, 10240)]   // CUDA: Gemma 4 E4B's down shape on the K-split launch (40 column tiles, 4 slices on 170 SMs)
     public void DecodeRowsGroupedWeights(int t, int n, int k)
         => Run("f8e4m3_b128", t, n, k, Rnd.ExactFp8((long)t * k, 7), atol: 1e-2, rtol: 1e-2);
 

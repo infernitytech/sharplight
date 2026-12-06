@@ -139,18 +139,20 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private long NativeMmqMinRowsFor(DataType type)
         => DiagnosticSwitches.NativeMmqMinRows ?? (NativeMmqPreferred ? (type == ShaderTypes.Q8_0R ? Math.Min(MmqMinRows, NativeQ8DecodeMinRows) : 65) : type == ShaderTypes.Q8_0R ? 128 : type == DataType.Q6_K ? 1024
-            : type == DataType.Q4Z_G32 && DiagnosticSwitches.NativeKQuantQ4z ? NativeQ4zG32MinRows
+            : (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128) && DiagnosticSwitches.NativeKQuantQ4z ? NativeQ4zMinRows
             : _opt.ComputeUnits > NativeMmqWideUnits ? NativeMmqWideMinRows : 65);
 
     /// <summary>
-    /// First rows of Q4Z_G32 weights (AWQ / compressed-tensors int4, group 32) on the hand-written int8 MMA GEMM where it is not preferred
+    /// First rows of Q4Z_G32 and Q4Z_G128 weights (AWQ / GPTQ / compressed-tensors int4, groups of 32 and 128) on the hand-written int8 MMA GEMM where it is not preferred
     /// (Blackwell; #1652, docs/benchmarks/1652.md): the K-quant decode GEMM (<c>gemm_kq_native.cu</c> <c>KQ_FMT</c> 61) takes 9-32 rows on its
     /// 16- and 32-row tiles (<see cref="NativeKQuantMaxRowsFor"/>), its 48- and 64-row tiles lose to the int8 GEMM. RTX PRO 6000,
     /// Qwen3.8-27B-AWQ-INT4 decode step wall ms, K-quant GEMM against int8 GEMM for every Q4Z_G32 product: 32 rows 26.5-27.1 vs 28.0-28.2,
     /// 36 28.6-31.0 vs 30.2-30.6, 40 31.8-32.5 vs 31.6-31.9, 48 35.1 vs 34.3, 64 43.8 vs 40.6 (split-K gemm_cm2 before: 56.1).
+    /// Q4Z_G128 (AWQ / GPTQ group 128) the same since #1943: its K-quant GEMM's 64-row tiles lost alike (RTX 5090, Qwen3-8B-AWQ decode step
+    /// wall ms, K-quant GEMM against int8 GEMM: 40 rows 12.93 vs 12.72, 64 rows 18.76 vs 17.55; benchmarks/1943.md).
     /// <c>SHARPLIGHT_NATIVE_KQ_Q4Z=0</c> restores the old rows (96 above 128 SMs, else 65).
     /// </summary>
-    private const long NativeQ4zG32MinRows = 33;
+    private const long NativeQ4zMinRows = 33;
 
     /// <summary>
     /// SMs above which Blackwell's Q4_K / Q5_K batches take the hand-written int8 MMA GEMM from <see cref="NativeMmqWideMinRows"/> rows

@@ -8,6 +8,9 @@
 //     4 q + c of the row for lane c), and these chunks are the B operands of S = Q · Kᵀ as they are: the head dimensions are permuted
 //     consistently between Q and K (slot 2c + e of K step kk holds the dimension of word 2kk of lane c's chunks, slot 2c + 8 + e that of
 //     word 2kk + 1), which a dot product does not see;
+//   * the next tile's rows are in flight while a warp computes the current one (#1943): its keys are loaded once the current keys are
+//     used (S; FP8: converted), its values once the current values are (O; FP8: converted), so the registers that hold a tile's rows
+//     carry the next one's loads (RTX 5090, Qwen3-8B at 64 rows x 1,792 keys: f16 305 → 297, FP8 rows 192 → 171 µs per layer);
 //   * the scores' accumulators are the A operands of O += P · V (converted to f16, the FlashAttention-2 register reuse), and the value
 //     words become B operands by an in-register 8 x 8 transpose (movmatrix), so value dimension word f of lane c is output column 2c of
 //     fragment f; the outputs are stored in that permuted order's inverse.
@@ -139,9 +142,21 @@ __device__ __forceinline__ nd_u32 nd_pack(float lo, float hi)
 #if ND_KVF8
 // Two E4M3 codes (bits 0..15 of x) times d256 = 256 * the block scale, as f16x2: the codes' sign and 7 exponent / mantissa bits placed as
 // half bits are the values * 2^-8, exact (subnormals included), so the result is d * e4m3(q) rounded once to f16.
+// From compute capability 8.9 the codes convert in one instruction (cvt.rn.f16x2.e4m3x2, exact: every E4M3 value is an f16 value) and
+// the products take d256 / 256 (ND_F8_DS): the same f32 products (both factors scaled by powers of two), so the same f16 words (#1943).
+#if __CUDA_ARCH__ >= 890
+#define ND_F8_DS 1.0f
+#else
+#define ND_F8_DS 256.0f
+#endif
 __device__ __forceinline__ nd_u32 nd_f8x2(nd_u32 x, float d256)
 {
+#if __CUDA_ARCH__ >= 890
+    nd_u32 h;
+    asm("cvt.rn.f16x2.e4m3x2 %0, %1;\n" : "=r"(h) : "h"((unsigned short)(x & 0xFFFFu)));
+#else
     nd_u32 h = ((x & 0x7Fu) << 7) | ((x & 0x80u) << 8) | ((x & 0x7F00u) << 15) | ((x & 0x8000u) << 16);
+#endif
     float lo, hi;
     asm("cvt.f32.f16 %0, %1;\n" : "=f"(lo) : "h"((unsigned short)(h & 0xFFFFu)));
     asm("cvt.f32.f16 %0, %1;\n" : "=f"(hi) : "h"((unsigned short)(h >> 16)));
@@ -166,7 +181,7 @@ __device__ __forceinline__ NdF8 nd_f8_load(const unsigned char* row, nd_u32 q, n
 {
     NdF8 r;
     const unsigned char* blk = row + q * 36;
-    r.d256 = in ? *(const float*)blk * 256.0f : 0.0f;
+    r.d256 = in ? *(const float*)blk * ND_F8_DS : 0.0f;
     r.q = in ? make_uint2(*(const nd_u32*)(blk + 4 + c4 * 8), *(const nd_u32*)(blk + 8 + c4 * 8)) : make_uint2(0, 0);
     return r;
 }
@@ -354,6 +369,88 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
 #if ND_PF
     const bool prefetch = jEnd - jBeg >= (nd_u32)(ND_PF_MIN_TILES * ND_WARPS * ND_TK);
 #endif
+#if ND_KVF8
+    // The raw rows of the warp's next tile are in flight while it computes the current one (#1943): the next tile's keys are loaded as
+    // soon as the current keys are converted, its values as soon as the current values are (the raw chunks are small, so the loads add
+    // few registers). Rows past the range are zero and masked; vrow / vin carry the rows of the keys last loaded to their values' loads.
+    NdF8 kf[ND_R][ND_NCH], vf[ND_R][ND_NCH];
+    nd_u64 vrow[ND_R];
+    bool vin[ND_R];
+    auto loadKeys = [&](nd_u32 jt) {
+#pragma unroll
+        for (int r = 0; r < ND_R; r++)
+        {
+            nd_u32 j = jt + 8 * r + g;
+            bool in = j < jEnd;
+            nd_u64 row = nd_kv_row(p, kvBase, in ? j : jBeg) + hk;
+            vrow[r] = row;
+            vin[r] = in;
+            const unsigned char* kr = (const unsigned char*)p.kc + row * ND_ROWB;
+#pragma unroll
+            for (int q = 0; q < ND_NCH; q++)
+            {
+                kf[r][q] = nd_f8_load(kr, q, c4, in);
+            }
+        }
+    };
+    auto loadValues = [&]() {
+#pragma unroll
+        for (int r = 0; r < ND_R; r++)
+        {
+            const unsigned char* vr = (const unsigned char*)p.vc + vrow[r] * ND_VROWB;
+#pragma unroll
+            for (int q = 0; q < ND_NCH; q++)
+            {
+                vf[r][q] = nd_f8_load(vr, q, c4, vin[r]);
+            }
+        }
+    };
+    if (jBeg + warp * ND_TK < jEnd)
+    {
+        loadKeys(jBeg + warp * ND_TK);
+        loadValues();
+    }
+#else
+    // f16 caches the same way (#1943): the rows are the MMA operands as loaded, so the next tile's keys go into kw once S is computed and
+    // its values into vw once O is.
+    uint4 kw[ND_R][ND_NCH], vw[ND_R][ND_NCH];
+    nd_u64 vrow[ND_R];
+    bool vin[ND_R];
+    auto loadKeys = [&](nd_u32 jt) {
+#pragma unroll
+        for (int r = 0; r < ND_R; r++)
+        {
+            nd_u32 j = jt + 8 * r + g;
+            bool in = j < jEnd;
+            nd_u64 row = nd_kv_row(p, kvBase, in ? j : jBeg) + hk;
+            vrow[r] = row;
+            vin[r] = in;
+            const uint4* kr = (const uint4*)(p.kc + row * D);
+#pragma unroll
+            for (int q = 0; q < ND_NCH; q++)
+            {
+                kw[r][q] = in ? kr[q * 4 + c4] : make_uint4(0, 0, 0, 0);
+            }
+        }
+    };
+    auto loadValues = [&]() {
+#pragma unroll
+        for (int r = 0; r < ND_R; r++)
+        {
+            const uint4* vr = (const uint4*)(p.vc + vrow[r] * VRS);
+#pragma unroll
+            for (int q = 0; q < ND_NCH; q++)
+            {
+                vw[r][q] = vin[r] ? vr[q * 4 + c4] : make_uint4(0, 0, 0, 0);
+            }
+        }
+    };
+    if (jBeg + warp * ND_TK < jEnd)
+    {
+        loadKeys(jBeg + warp * ND_TK);
+        loadValues();
+    }
+#endif
     for (nd_u32 j0 = jBeg + warp * ND_TK; j0 < jEnd; j0 += ND_WARPS * ND_TK)
     {
 #if ND_PF
@@ -380,25 +477,10 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
             }
         }
 #endif
-        // Key and value rows j0 + 8r + g (rows past the range are zero and masked).
-        uint4 kw[ND_R][ND_NCH], vw[ND_R][ND_NCH];
+        // Key and value rows j0 + 8r + g, loaded during the warp's previous tile (rows past the range are zero and masked).
+        const nd_u32 jNext = j0 + ND_WARPS * ND_TK;
 #if ND_KVF8
-        NdF8 kf[ND_R][ND_NCH], vf[ND_R][ND_NCH];
-#pragma unroll
-        for (int r = 0; r < ND_R; r++)
-        {
-            nd_u32 j = j0 + 8 * r + g;
-            bool in = j < jEnd;
-            nd_u64 row = nd_kv_row(p, kvBase, in ? j : jBeg) + hk;
-            const unsigned char* kr = (const unsigned char*)p.kc + row * ND_ROWB;
-            const unsigned char* vr = (const unsigned char*)p.vc + row * ND_VROWB;
-#pragma unroll
-            for (int q = 0; q < ND_NCH; q++)
-            {
-                kf[r][q] = nd_f8_load(kr, q, c4, in);
-                vf[r][q] = nd_f8_load(vr, q, c4, in);
-            }
-        }
+        uint4 kw[ND_R][ND_NCH], vw[ND_R][ND_NCH];
 #pragma unroll
         for (int r = 0; r < ND_R; r++)
         {
@@ -408,21 +490,9 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
                 kw[r][q] = nd_f8_half8(kf[r][q]);
             }
         }
-#else
-#pragma unroll
-        for (int r = 0; r < ND_R; r++)
+        if (jNext < jEnd)
         {
-            nd_u32 j = j0 + 8 * r + g;
-            bool in = j < jEnd;
-            nd_u64 row = nd_kv_row(p, kvBase, in ? j : jBeg) + hk;
-            const uint4* kr = (const uint4*)(p.kc + row * D);
-            const uint4* vr = (const uint4*)(p.vc + row * VRS);
-#pragma unroll
-            for (int q = 0; q < ND_NCH; q++)
-            {
-                kw[r][q] = in ? kr[q * 4 + c4] : make_uint4(0, 0, 0, 0);
-                vw[r][q] = in ? vr[q * 4 + c4] : make_uint4(0, 0, 0, 0);
-            }
+            loadKeys(jNext);
         }
 #endif
 
@@ -444,6 +514,12 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
             }
         }
 
+#if !ND_KVF8
+        if (jNext < jEnd)
+        {
+            loadKeys(jNext);
+        }
+#endif
         // Online softmax over the tile (row g's statistics are shared by its four lanes).
         float mx = ND_NEG;
 #pragma unroll
@@ -496,6 +572,10 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
                 vw[r][q] = nd_f8_half8(vf[r][q]);
             }
         }
+        if (jNext < jEnd)
+        {
+            loadValues();
+        }
 #endif
         // O += P · V over the tile's 16-key steps: P from the score accumulators, V transposed in registers.
 #pragma unroll
@@ -511,6 +591,12 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
                 nd_mma(o[f], a0, a2, b0, b1);
             }
         }
+#if !ND_KVF8
+        if (jNext < jEnd)
+        {
+            loadValues();
+        }
+#endif
     }
 
     // The warp's state into shared memory: row sums over the four lanes of a row; output word f of lane c is dimensions
