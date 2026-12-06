@@ -682,8 +682,10 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
     is OpenAI's edit form: `image` (or `image[]`) is required; an image with transparency and no mask is its own mask; without a mask, the
     images of an editing model (`MaxReferenceImages` > 0: FLUX.1 Kontext, FLUX.2) become its reference images.
   - `reference_images` (array) → `ReferenceImages`, at most the model's `MaxReferenceImages`.
-  - `controls: [{"image", "scale", "mode", "start", "end"}]` → `Controls` (condition k runs ControlNet k), or the single-condition shorthand
-    `control_image` + `control_scale` / `control_mode` / `control_start` / `control_end`. With an inpainting ControlNet
+  - `controls: [{"image", "scale", "mode", "start", "end", "encoding"}]` → `Controls` (condition k runs ControlNet k), or the single-condition
+    shorthand `control_image` + `control_scale` / `control_mode` / `control_start` / `control_end` / `control_encoding`. `encoding` is
+    `ControlCondition.Encoding`: `"signed"` (default, 2x − 1 into the VAE encoder) or `"half-byte-range"` (x · 255 · 0.5 + 0.5, what
+    stabilityai/stable-diffusion-3.5-large-controlnet-canny was trained on). With an inpainting ControlNet
     (`SupportsInpaintingControl`) the ControlNet's input is `image` + `mask`: a control image is refused, and the control settings without an
     image set the scale and step range of that condition.
   PNG inputs need no codec; other formats use the host's `IImageDecoder` (`AddImageCodecs()`). Limits: `ImageApiOptions.MaxRequestBodyBytes`

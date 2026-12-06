@@ -11,6 +11,6 @@ internal unsafe struct NativeImageControl
     public float Scale;
     public float Start;
     public float End;
-    public uint Reserved;
+    public uint Encoding;
     public NativeImage* Image;
 }

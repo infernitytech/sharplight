@@ -488,9 +488,9 @@ internal static unsafe partial class Exports
         {
             string name = $"options.controls[{i}]";
             var read = ReadSized<NativeImageControl>((byte*)controls + ((long)i * stride), stride, name);
-            if (read.Reserved != 0)
+            if (read.Encoding > (uint)ControlImageEncoding.HalfByteRange)
             {
-                throw NativeApiException.InvalidArgument($"{name}.reserved is not 0.");
+                throw NativeApiException.InvalidArgument($"{name}.encoding {read.Encoding} is not a SHARPLIGHT_CONTROL_ENCODING_* value.");
             }
 
             CheckNotNegative(read.Mode, $"{name}.mode");
@@ -506,6 +506,7 @@ internal static unsafe partial class Exports
                 Mode = read.Mode > 0 ? read.Mode - 1 : null,
                 Start = read.Start > 0 ? read.Start : null,
                 End = read.End > 0 ? read.End : null,
+                Encoding = read.Encoding > 0 ? (ControlImageEncoding)read.Encoding : null,
             };
         }
 
