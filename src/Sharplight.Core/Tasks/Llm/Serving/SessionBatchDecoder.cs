@@ -124,13 +124,16 @@ internal sealed class SessionBatchDecoder(InferenceSession session, bool ownsSes
     }
 
     /// <inheritdoc/>
-    public int MaxLogitsRows => 1;
+    /// <remarks>The session's <see cref="InferenceSession.MaxLogitsRows"/> (<see cref="LlmModel.CreateBatchDecoder"/>'s <c>maxLogitsRows</c>; 1 by default).</remarks>
+    public int MaxLogitsRows => session.MaxLogitsRows;
 
     /// <inheritdoc/>
     bool IDeviceSamplingDecoder.SamplesOnDevice => session.SamplesOnDevice;
 
     /// <inheritdoc/>
-    /// <exception cref="NotSupportedException">An input asks for more than one logits row.</exception>
+    /// <exception cref="NotSupportedException">
+    /// An input asks for more logits rows than <see cref="MaxLogitsRows"/>, or for more than one with media rows or device sampling.
+    /// </exception>
     public IReadOnlyList<Memory<float>> Step(IReadOnlyList<SequenceInput> inputs, IReadOnlyList<SamplingRow?> sampling, Span<int> tokens, Span<float> logprobs)
     {
         var res = new Memory<float>[inputs.Count];
@@ -164,9 +167,24 @@ internal sealed class SessionBatchDecoder(InferenceSession session, bool ownsSes
     private bool StepInput(SequenceInput input, SamplingRow? sample, Span<int> tokens, Span<float> logprobs, int row0, Memory<float>[] res, int i)
     {
         Check(input.Slot);
+        if (input.OutputRows > MaxLogitsRows)
+        {
+            throw new NotSupportedException(MaxLogitsRows == 1
+                ? "This decoder returns the logits of the last row only (create it with maxLogitsRows for more)."
+                : $"This decoder returns the logits of at most {MaxLogitsRows} rows per step.");
+        }
+
         if (input.OutputRows > 1)
         {
-            throw new NotSupportedException("This decoder returns the logits of the last row only.");
+            if (input.HasMultimodalRows || sample is not null)
+            {
+                throw new NotSupportedException("Several logits rows are returned for text inputs without device sampling only.");
+            }
+
+            // Every row of the input's last OutputRows rows (a prompt chunk scored row by row, #1972): borrowed until the next step.
+            var rows = session.ProcessRows(input.Tokens.Span, input.OutputRows);
+            res[i] = MemoryMarshal.AsMemory(rows);
+            return true;
         }
 
         if (session.ReasoningEfforts is { } efforts)
@@ -233,7 +251,7 @@ internal sealed class SessionBatchDecoder(InferenceSession session, bool ownsSes
     }
 
     /// <inheritdoc/>
-    /// <exception cref="NotSupportedException">An input asks for more than one logits row.</exception>
+    /// <exception cref="NotSupportedException">An input asks for more logits rows than <see cref="MaxLogitsRows"/>, or for more than one with media rows.</exception>
     public IReadOnlyList<Memory<float>> Step(IReadOnlyList<SequenceInput> inputs) => Step(inputs, [], [], []);
 
     /// <summary>

@@ -59,9 +59,8 @@
     <!-- DiffusionGraphs / VideoDiffusionGraphs (graph builders the kernel benches compile directly). -->
     <InternalsVisibleTo Include="ConvBench" />
     <InternalsVisibleTo Include="VideoEnhancementBench" />
-    <!-- Benchmarks of Sharplight Server (its bench/ folder) that also reach Core internals (sessions, generators, image prompts). -->
+    <!-- bench/SplitHeadBench profiles the session's compiled segments (InferenceSession). Sharplight Server's tools build against public API only (#1972). -->
     <InternalsVisibleTo Include="SplitHeadBench" />
-    <InternalsVisibleTo Include="ImageChatBench" />
     <InternalsVisibleTo Include="ParitySweep" />
     <InternalsVisibleTo Include="sharplight-convert" />
     <InternalsVisibleTo Include="feedtool" />
