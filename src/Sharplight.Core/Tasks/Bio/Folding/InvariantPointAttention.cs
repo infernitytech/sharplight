@@ -45,14 +45,21 @@ internal sealed class InvariantPointAttention
         _pointWeights = [.. headWeights.Select(w => (float)Math.Log(1 + Math.Exp(w)) * factor)];
     }
 
+    /// <summary>The pair bias <c>linear_b</c> of the (normed) pair representation, the same in every block.</summary>
+    /// <param name="z">The normed pair representation [L, L, C_z].</param>
+    /// <param name="n">L.</param>
+    /// <returns>The bias [L, L, H].</returns>
+    public float[] PairBias(float[] z, int n) => _pairBias.Apply(z, n * n);
+
     /// <summary>The attention's update of the single representation.</summary>
     /// <param name="s">The single representation [L, C_s].</param>
     /// <param name="z">The (normed) pair representation [L, L, C_z].</param>
+    /// <param name="bias">The pair bias [L, L, H] (<see cref="PairBias"/>).</param>
     /// <param name="rotations">The residues' frame rotations [L, 9].</param>
     /// <param name="translations">The residues' frame translations [L, 3].</param>
     /// <param name="n">L.</param>
     /// <returns>The update [L, C_s].</returns>
-    public float[] Run(float[] s, float[] z, float[] rotations, float[] translations, int n)
+    public float[] Run(float[] s, float[] z, float[] bias, float[] rotations, float[] translations, int n)
     {
         int h = _heads, d = _dim, pq = _qkPoints, pv = _vPoints;
         int cz = _pairBias.Inputs;
@@ -60,12 +67,11 @@ internal sealed class InvariantPointAttention
         var kv = _keyValue.Apply(s, n);             // [n, h, 2d]: k, v per head
         var qPoints = GlobalPoints(_queryPoints.Apply(s, n), rotations, translations, n, h * pq);            // [n, h·pq, 3]
         var kvPoints = GlobalPoints(_keyValuePoints.Apply(s, n), rotations, translations, n, h * (pq + pv)); // [n, h·(pq+pv), 3]
-        var bias = _pairBias.Apply(z, n * n);       // [i, j, h]
         float scalarScale = MathF.Sqrt(1f / (3f * d));
         float biasScale = MathF.Sqrt(1f / 3f);
         int width = h * (d + 4 * pv + cz);
         var concat = new float[n * width];
-        Parallel.For(0, n, () => new float[n], (i, _, a) =>
+        Parallel.For(0, n, () => new float[h * n], (i, _, weights) =>
         {
             var row = concat.AsSpan(i * width, width);
             Span<float> point = stackalloc float[3];
@@ -73,6 +79,7 @@ internal sealed class InvariantPointAttention
             Span<float> global = stackalloc float[3 * pv];
             for (int head = 0; head < h; head++)
             {
+                var a = weights.AsSpan(head * n, n);
                 var qi = q.AsSpan((i * h + head) * d, d);
                 for (int j = 0; j < n; j++)
                 {
@@ -95,13 +102,11 @@ internal sealed class InvariantPointAttention
                 FoldingMath.Softmax(a);
                 // Scalar values [h·d], points x / y / z [h·pv] each, point norms [h·pv], pair rows [h·cz].
                 var scalars = row.Slice(head * d, d);
-                var pair = row.Slice(h * (d + 4 * pv) + head * cz, cz);
                 global.Clear();
                 for (int j = 0; j < n; j++)
                 {
                     float w = a[j];
                     FoldingMath.Axpy(w, kv.AsSpan((j * h + head) * 2 * d + d, d), scalars);
-                    FoldingMath.Axpy(w, z.AsSpan((i * n + j) * cz, cz), pair);
                     for (int p = 0; p < pv; p++)
                     {
                         int vp = ((j * h + head) * (pq + pv) + pq + p) * 3;
@@ -124,7 +129,10 @@ internal sealed class InvariantPointAttention
                 }
             }
 
-            return a;
+            // The attended pair rows of every head at once: [h, n] · z[i] [n, cz], z[i] read once per four heads instead of an Axpy per head and
+            // key (#1920: 0.47 -> 0.42 s per pass at 1000 residues).
+            FoldingMath.MatMulRows(weights, z.AsSpan(i * n * cz, n * cz), [], row.Slice(h * (d + 4 * pv), h * cz), 0, h, n, cz);
+            return weights;
         }, _ => { });
 
         return _output.Apply(concat, n);
