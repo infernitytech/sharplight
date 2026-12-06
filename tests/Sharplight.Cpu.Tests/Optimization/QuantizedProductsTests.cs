@@ -304,4 +304,60 @@ public class QuantizedProductsTests
         Assert.False(conv.Attributes.Get(StandardOps.Int8CodesAttribute, false));
         Assert.Single(optimized.Nodes, n => n.Op.Name == "Mul");
     }
+
+    /// <summary>
+    /// x [2, 4, 6, 6] → quantize (s₁, [lo₁, hi₁]) → dequantize (s₁) → optional ReLU → quantize (s₂, [lo₂, hi₂]) → dequantize (s₂), the
+    /// output epilogue of every int8 conv of a QDQ CNN (#1903).
+    /// </summary>
+    private static ComputeGraph Requantize(bool relu, float s2, float lo1 = -128, float hi1 = 127, float lo2 = -128, float hi2 = 127)
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, 4, 6, 6);
+        Value Quantize(Value v, float scale, float lo, float hi)
+            => b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, Scalar(b, scale))])], Attributes.From(("min", lo), ("max", hi)));
+
+        var dequantized = b.Mul(Quantize(x, ActivationScale, lo1, hi1), Scalar(b, ActivationScale));
+        if (relu)
+        {
+            dequantized = b.Emit1("Relu", [dequantized]);
+        }
+
+        b.Output("y", b.Mul(Quantize(dequantized, s2, lo2, hi2), Scalar(b, s2)));
+        return b.Build();
+    }
+
+    [Theory]
+    [InlineData(true, -128, 127, -128, 127, 0, 127)] // QDQ → ReLU → QDQ: max(q, 0)
+    [InlineData(false, -128, 127, -128, 127, -128, 127)] // Q(DQ(q)) = q
+    [InlineData(true, -128, 127, 5, 100, 5, 100)]
+    [InlineData(false, -100, 50, -128, 127, -100, 50)]
+    public void RequantizeWithTheSameScaleIsOneClipOfTheCodes(bool relu, float lo1, float hi1, float lo2, float hi2, float lo, float hi)
+    {
+        var g = Requantize(relu, ActivationScale, lo1, hi1, lo2, hi2);
+
+        var optimized = Optimize(g);
+
+        // #1903: one quantize with the intersected bounds, bit for bit the same values (inputs saturate both ends of the codes).
+        var clip = Assert.Single(optimized.Nodes, n => n.Op.Name == "Clip");
+        Assert.Equal(lo, clip.Attributes.Get("min", float.NaN));
+        Assert.Equal(hi, clip.Attributes.Get("max", float.NaN));
+        Assert.Single(optimized.Nodes, n => n.Op.Name == "Round");
+        Assert.DoesNotContain(optimized.Nodes, n => n.Op.Name == "Relu");
+        AssertClose(g, optimized, RandomInputs(g, 2.5f), 0);
+    }
+
+    [Theory]
+    [InlineData(true, 0.0175f, -128, 127)] // another scale
+    [InlineData(true, 0.0125001f, -128, 127)] // a scale within PatternValues.Close is still another f32
+    [InlineData(true, ActivationScale, -128, -1)] // the ReLU's interval does not meet [lo₂, hi₂]
+    public void OtherRequantizationsKeepBothQuantizes(bool relu, float s2, float lo2, float hi2)
+    {
+        var g = Requantize(relu, s2, lo2: lo2, hi2: hi2);
+
+        var optimized = Optimize(g);
+
+        Assert.Equal(2, optimized.Nodes.Count(n => n.Op.Name == "Clip"));
+        AssertClose(g, optimized, RandomInputs(g, 2.5f), 0);
+    }
 }

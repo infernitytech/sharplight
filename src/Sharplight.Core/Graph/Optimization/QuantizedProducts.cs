@@ -29,7 +29,8 @@ namespace Sharplight.Graph.Optimization;
 /// (DynamicQuantizeLinear → MatMulInteger, runtime scale and zero point) become int8 products of the shifted codes plus a zero-point
 /// correction per column (<see cref="RewriteDynamic"/>, #1716). Patch convolutions become int8 products
 /// (#1703); every other convolution a convolution of the codes marked <see cref="StandardOps.Int8CodesAttribute"/> (#1709). Max pools of
-/// fake-quantized activations pool the codes and scale after (<see cref="RewriteMaxPool"/>, #1735).
+/// fake-quantized activations pool the codes and scale after (<see cref="RewriteMaxPool"/>, #1735). A quantize of a dequantize (through an
+/// optional ReLU) with the same scale becomes one clip of the first quantize's rounding (<see cref="RewriteRequantize"/>, #1903).
 /// </para>
 /// </remarks>
 internal sealed partial class QuantizedProducts : IGraphPass
@@ -66,6 +67,12 @@ internal sealed partial class QuantizedProducts : IGraphPass
         {
             if (n.Op.Name == "MatMul" && !deferred.Contains(n.Inputs[0]) && RewriteDynamic(n, rewriter, integerWeights, dynamicCodes))
             {
+                continue;
+            }
+
+            if (n.Op.Name == "Clip")
+            {
+                RewriteRequantize(n, rewriter);
                 continue;
             }
 
