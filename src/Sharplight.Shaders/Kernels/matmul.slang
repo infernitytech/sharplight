@@ -2200,6 +2200,9 @@ static inline void sl_tm2_step(device XT* x, int tokens, int xs, threadgroup hal
     mm.run(tA, tB, c);
     for (int i = 0; i < c.get_capacity(); i++) acc[i] = c[i];
 }
+static inline void sl_tg_store4(threadgroup half* b, int at, float4 v) { *(threadgroup float4*)((threadgroup float*)b + at) = v; }
+static inline void sl_tg_store1(threadgroup half* b, int at, float v) { ((threadgroup float*)b)[at] = v; }
+static inline float4 sl_tg_load4(threadgroup half* b, int at) { return *(threadgroup float4*)((threadgroup float*)b + at); }
 template <int BM, int BN, int BK, int S, int SG, typename XT>
 static inline int sl_tm2_at(device XT*, int i)
 {
@@ -2265,6 +2268,19 @@ int sg_tm2_at(SgXT* x, int i)
 void sg_tm2_store2(SgXT* x, float acc[SGT_CAP], float* y, int rows, int columns, int stride)
 {
     __target_switch { case metal: __requirePrelude(SGT2_PRELUDE); __intrinsic_asm SGT2_STORE; }
+}
+// f32 views of a staged half tile (float index `at`; the store epilogue's staging, #1814).
+void sg_tg_store4<let NB : int>(__ref groupshared half[NB] b, int at, float4 v)
+{
+    __target_switch { case metal: __requirePrelude(SGT2_PRELUDE); __intrinsic_asm "sl_tg_store4(&(*($0))[0], $1, $2)"; }
+}
+void sg_tg_store1<let NB : int>(__ref groupshared half[NB] b, int at, float v)
+{
+    __target_switch { case metal: __requirePrelude(SGT2_PRELUDE); __intrinsic_asm "sl_tg_store1(&(*($0))[0], $1, $2)"; }
+}
+float4 sg_tg_load4<let NB : int>(__constref groupshared half[NB] b, int at)
+{
+    __target_switch { case metal: __requirePrelude(SGT2_PRELUDE); __intrinsic_asm "sl_tg_load4(&(*($0))[0], $1)"; }
 }
 #endif
 // acc += sgA (64 tokens x 32, row stride SGS) x sgB (128 rows x 32)^T.
@@ -2480,6 +2496,26 @@ void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
 }
 #endif
 
+// SG_EPI_STAGED (#1814): the unsplit store epilogue goes through the W staging buffer in passes of SG_ST_ROWS tile rows x 32 columns
+// (f32, rows of SG_ST_S floats): each thread writes its destination elements of the pass there, then every thread takes four adjacent
+// columns of one row (eight threads per 128-byte row), so the operand loads and the stores cover whole lines, where a SIMD-group's
+// runs of four columns (8 rows x 16 columns per access) write 32 bytes of each of 8 rows. On by default with the f16 copy (MM_EPI_F16),
+// whose 8-byte runs gain most: ViT-B/16's up projection (bias + GELU + copy) 5-7 % faster on the M6; the bias + residual stores and
+// the K / V rows (Y_HALF) measured the same either way (docs/benchmarks/1814.md). SG_EPI_STAGED=0|1 in SHARPLIGHT_GEMM_SG_MACROS forces it.
+#ifndef SG_EPI_STAGED
+#if MM_EPI_F16
+#define SG_EPI_STAGED 1
+#else
+#define SG_EPI_STAGED 0
+#endif
+#endif
+#define SG_ST_S 36
+#if SG_BSIZE * 2 >= 64 * SG_ST_S * 4
+#define SG_ST_ROWS 64
+#else
+#define SG_ST_ROWS 32
+#endif
+#define SG_EPI_STAGED_ON (SG_EPI_STAGED && GEMM_TM == 2 && N % 4 == 0 && SBN % 32 == 0 && SG_BSIZE * 2 >= 32 * SG_ST_S * 4)
 #if GEMM_TM == 2 && MM_EPI && !SG_SPLIT && !DUAL
 // gemm_sg's store epilogue (#1757): epilogue operand e for the four outputs (t, n .. n + 3), n % 4 == 0 (mm_epi_arg's kinds).
 float4 sg_epi_arg4(float* e, uint kind, uint64_t t, uint n)
@@ -2512,6 +2548,51 @@ void sg_epi_store(Params p, float* yb, uint yStride, uint t, uint n, float s)
 #endif
 #else
     *yr = v;
+#endif
+}
+// The four outputs (t, n .. n + 3) of products s through the store epilogue (n % 4 == 0, n + 3 < N), stored as one float4 / four halves
+// with float4 operand loads.
+void sg_epi_store4(Params p, float* yb, uint yStride, uint t, uint n, float4 s, float inverse)
+{
+    float4 a0 = 0, a1 = 0, a2 = 0;
+#if MM_EPI_ARGS > 0
+    a0 = sg_epi_arg4(p.e0, MM_EPI_K0, t, n);
+#endif
+#if MM_EPI_ARGS > 1
+    a1 = sg_epi_arg4(p.e1, MM_EPI_K1, t, n);
+#endif
+#if MM_EPI_ARGS > 2
+    a2 = sg_epi_arg4(p.e2, MM_EPI_K2, t, n);
+#endif
+    float4 v;
+    [ForceUnroll] for (int j = 0; j < 4; j++) v[j] = mm_epi(s[j] * inverse, a0[j], a1[j], a2[j]);
+    float* yr = yb + uint64_t(t) * yStride + n;
+#if Y_HALF
+    // #1797: attention's f16 K / V rows of the columns from Y_HALF_C0 (a multiple of 16, N % 8 == 0: the run lies on one side
+    // and its four halves are 8-byte aligned), the f32 values with Y_HALF 1 or below Y_HALF_F32.
+    if (n >= Y_HALF_C0)
+    {
+        *(uint2*)(p.yh + (uint64_t(t) * (N - Y_HALF_C0) + (n - Y_HALF_C0)) * 2)
+            = uint2(f32tof16(v.x) | (f32tof16(v.y) << 16), f32tof16(v.z) | (f32tof16(v.w) << 16));
+    }
+    if (Y_HALF == 1 || n < Y_HALF_F32) *(float4*)yr = v;
+#elif MM_EPI_F16
+    uint h0 = f32tof16(v.x), h1 = f32tof16(v.y), h2 = f32tof16(v.z), h3 = f32tof16(v.w);
+    *(uint2*)(p.yh16 + (uint64_t(t) * N + n) * 2) = uint2(h0 | (h1 << 16), h2 | (h3 << 16));
+#if MM_EPI_F16_RANGE
+    float big = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
+    if (big >= 32768.0) InterlockedMax(p.yh16_flags[t], asuint(big));
+#endif
+#if MM_EPI_F16 == 2
+    if ((h0 & 0x7FFFu) >= 0x7800u) yr[0] = v.x;
+    if ((h1 & 0x7FFFu) >= 0x7800u) yr[1] = v.y;
+    if ((h2 & 0x7FFFu) >= 0x7800u) yr[2] = v.z;
+    if ((h3 & 0x7FFFu) >= 0x7800u) yr[3] = v.w;
+#else
+    *(float4*)yr = v;
+#endif
+#else
+    *(float4*)yr = v;
 #endif
 }
 #endif
@@ -2726,7 +2807,50 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     // MM_EPI_F16 (#1708) also the f16 copy of the group's output the next f16 GEMM reads (row-ranged with MM_EPI_F16_RANGE: rows
     // reaching 2^15 raise their flag; MM_EPI_F16 2: y keeps only the values whose f16 reaches 2^15). The destination's elements come in
     // runs of four adjacent columns of one row (elements 4j .. 4j + 3 on the M6), stored as one float4 / four halves with float4
-    // operand loads; per element where a run is not (sg_epi_store).
+    // operand loads; per element where a run is not (sg_epi_store). SG_EPI_STAGED: through the staging buffer (see its macro).
+#if SG_EPI_STAGED_ON
+    [ForceUnroll]
+    for (uint q = 0; q < SBM / SG_ST_ROWS * (SBN / 32); q++)
+    {
+        uint rb = q / (SBN / 32) * SG_ST_ROWS, cb = q % (SBN / 32) * 32;
+        if (q > 0)
+        {
+            GroupMemoryBarrierWithGroupSync();
+        }
+        [ForceUnroll]
+        for (int i = 0; i < SGT_CAP; i += 4)
+        {
+            int at = sg_tm2_at(xt, i);
+            uint r = uint(at) / SBN - rb, c = uint(at) % SBN - cb;
+            if (at >= 0 && r < SG_ST_ROWS && c < 32 && c % 4 == 0 && sg_tm2_at(xt, i + 3) == at + 3)
+            {
+                sg_tg_store4(sgB, int(r * SG_ST_S + c), float4(tacc[i], tacc[i + 1], tacc[i + 2], tacc[i + 3]));
+                continue;
+            }
+            [ForceUnroll]
+            for (int j = 0; j < 4; j++)
+            {
+                int aj = sg_tm2_at(xt, i + j);
+                uint rj = uint(aj) / SBN - rb, cj = uint(aj) % SBN - cb;
+                if (aj >= 0 && rj < SG_ST_ROWS && cj < 32) sg_tg_store1(sgB, int(rj * SG_ST_S + cj), tacc[i + j]);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [ForceUnroll]
+        for (uint u = 0; u < SG_ST_ROWS * 8 / SG_THREADS; u++)
+        {
+            uint g = tid + u * SG_THREADS;
+            uint t = t0 + rb + g / 8, n = n0 + cb + g % 8 * 4;
+            if (t >= p.T || n >= N) continue;
+#ifdef X_RS
+            float inverse = f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
+#else
+            float inverse = 1.0;
+#endif
+            sg_epi_store4(p, yb, yStride, t, n, sg_tg_load4(sgB, int(g / 8 * SG_ST_S + g % 8 * 4)), inverse);
+        }
+    }
+#else
     [ForceUnroll]
     for (int i = 0; i < SGT_CAP; i += 4)
     {
@@ -2741,46 +2865,7 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 #endif
         if (N % 4 == 0 && n % 4 == 0 && n + 3 < N && sg_tm2_at(xt, i + 3) == at + 3)
         {
-            float4 a0 = 0, a1 = 0, a2 = 0;
-#if MM_EPI_ARGS > 0
-            a0 = sg_epi_arg4(p.e0, MM_EPI_K0, t, n);
-#endif
-#if MM_EPI_ARGS > 1
-            a1 = sg_epi_arg4(p.e1, MM_EPI_K1, t, n);
-#endif
-#if MM_EPI_ARGS > 2
-            a2 = sg_epi_arg4(p.e2, MM_EPI_K2, t, n);
-#endif
-            float4 v;
-            [ForceUnroll] for (int j = 0; j < 4; j++) v[j] = mm_epi(tacc[i + j] * inverse, a0[j], a1[j], a2[j]);
-            float* yr = yb + uint64_t(t) * yStride + n;
-#if Y_HALF
-            // #1797: attention's f16 K / V rows of the columns from Y_HALF_C0 (a multiple of 16, N % 8 == 0: the run lies on one side
-            // and its four halves are 8-byte aligned), the f32 values with Y_HALF 1 or below Y_HALF_F32.
-            if (n >= Y_HALF_C0)
-            {
-                *(uint2*)(p.yh + (uint64_t(t) * (N - Y_HALF_C0) + (n - Y_HALF_C0)) * 2)
-                    = uint2(f32tof16(v.x) | (f32tof16(v.y) << 16), f32tof16(v.z) | (f32tof16(v.w) << 16));
-            }
-            if (Y_HALF == 1 || n < Y_HALF_F32) *(float4*)yr = v;
-#elif MM_EPI_F16
-            uint h0 = f32tof16(v.x), h1 = f32tof16(v.y), h2 = f32tof16(v.z), h3 = f32tof16(v.w);
-            *(uint2*)(p.yh16 + (uint64_t(t) * N + n) * 2) = uint2(h0 | (h1 << 16), h2 | (h3 << 16));
-#if MM_EPI_F16_RANGE
-            float big = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
-            if (big >= 32768.0) InterlockedMax(p.yh16_flags[t], asuint(big));
-#endif
-#if MM_EPI_F16 == 2
-            if ((h0 & 0x7FFFu) >= 0x7800u) yr[0] = v.x;
-            if ((h1 & 0x7FFFu) >= 0x7800u) yr[1] = v.y;
-            if ((h2 & 0x7FFFu) >= 0x7800u) yr[2] = v.z;
-            if ((h3 & 0x7FFFu) >= 0x7800u) yr[3] = v.w;
-#else
-            *(float4*)yr = v;
-#endif
-#else
-            *(float4*)yr = v;
-#endif
+            sg_epi_store4(p, yb, yStride, t, n, float4(tacc[i], tacc[i + 1], tacc[i + 2], tacc[i + 3]), inverse);
             continue;
         }
         [ForceUnroll]
@@ -2792,8 +2877,9 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
             if (tj < p.T && nj < N) sg_epi_store(p, yb, yStride, tj, nj, tacc[i + j]);
         }
     }
-#if SGT_CAP % 4 != 0
-#error "gemm_sg's store epilogue takes the destination's elements in fours"
+#endif
+#if SGT_CAP % 4 != 0 || (SG_EPI_STAGED_ON && SG_ST_ROWS * 8 % SG_THREADS != 0)
+#error "gemm_sg's store epilogue takes the destination's elements in fours (staged: whole passes per thread)"
 #endif
 #elif GEMM_TM == 2
     sg_tm2_store2(xt, tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));

@@ -283,7 +283,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   sentencepiece wheel is for the wrong Python).
   Kyutai's delayed-streams STT (#875, section 45.1): folders with the package's `config.json` (`MoshiConfig`) import through `MoshiImporter`; `dep_q` 0 gives a
   `speech-recognition` model served by `MoshiSpeechRecognizer` (shared helpers in `MoshiStreams`). The Mac mini has `~/models/s2s/stt-1b-en_fr` + `stt-1b-en_fr-ref`
-  (`tools/make_moshi_stt_reference.py`, moshi package in `~/venvs/moshi-pkgs`, torch from `~/venvs/diffusers`) and `~/models/audio/jfk.wav`; `MoshiSttTests`; refs artifact `refs/moshi-stt-1b-ref-issue-875.tar.gz` (into `~/models/s2s`).
+  (`tools/make_moshi_stt_reference.py`, moshi package in `~/venvs/moshi-pkgs`, torch from `~/venvs/diffusers`) and `~/models/audio/jfk.wav`; `MoshiSttTests`; refs artifact `refs/moshi-stt-1b-ref-issue-875.tar.gz` (into `~/models/s2s`). 9031898e6dc8 has `stt-1b-en_fr` and `stt-2.6b-en` (+ `-ref`, made with `~/venvs/moshi`) since #931; both references: artifact `refs/moshi-stt-refs-issue-931.tar.gz` (into `~/models/s2s`). The live test's source is paced by `ObserveLiveStep` (the 2.6b steps slower than real time on a loaded CPU).
   Kyutai TTS (#930, section 45.3): `model_type` `tts` folders give a `speech-synthesis` model (`MoshiTtsGraph` temporal step with cross-attention states, the depformer
   graphs with weight schedule / low-rank / demuxed text, Mimi decoder) served by `MoshiSpeechSynthesizer` (`MoshiTtsMachine` = the package's state machine); voices are
   kyutai/tts-voices files under the release's `voices/` (attachments `voices/<name>.f32`). Tiny model `tools/make-tiny-moshi-tts.py` → `~/models/s2s/tiny-moshi-tts`

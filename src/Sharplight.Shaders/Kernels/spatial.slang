@@ -289,7 +289,7 @@ void resize(uint3 dtid : SV_DispatchThreadID, uniform ResizeParams p)
 }
 #endif
 
-#ifdef KERNEL_REDUCE
+#if defined(KERNEL_REDUCE) || defined(KERNEL_REDUCE_MINMAX)
 // ---------------------------------------------------------------------------------------------
 // General reduction. Input dims are split into kept dims (KN, shapes KSH / strides KST, outermost
 // may be symbolic and is then the quotient) and reduced dims (RN, shapes RSH / strides RST).
@@ -349,6 +349,7 @@ float reduce_threads(float v, uint tid, int cls)
 #endif
 }
 
+#ifdef KERNEL_REDUCE
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void reduce(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ReduceParams p)
@@ -444,6 +445,87 @@ void reduce(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Reduc
 #endif
     }
 }
+#endif
+
+#ifdef KERNEL_REDUCE_MINMAX
+// Max and min of the same input over the same axes in one pass (#1726: DynamicQuantizeLinear's whole-tensor Reduce max / min pair).
+// Same macros as reduce (MODE unused). Stage 1 (SPLIT > 1, TPO 256): x read once, partials to ymax / ymin[o * SPLIT + part]. Stage 2
+// (MM_PAIR): x holds the max partials and x2 the min partials (same layout), reduced to ymax / ymin[o]. Without SPLIT and MM_PAIR it
+// is the one-workgroup form. Max / min are exact in any order, so both values equal reduce's.
+#ifndef MM_PAIR
+#define MM_PAIR 0
+#endif
+struct ReduceMinMaxParams { float* x; float* x2; float* ymax; float* ymin; uint nOut; uint nRed; };
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void reduce_minmax(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ReduceMinMaxParams p)
+{
+    uint tid = ltid.x;
+#if SPLIT > 1
+    uint o = gid.x / SPLIT;
+    uint part = gid.x % SPLIT;
+    uint lane = tid;
+#elif TPO == 256
+    uint o = gid.x;
+    uint lane = tid;
+#else
+    uint o = gid.x * (256 / TPO) + tid / TPO;
+    uint lane = tid % TPO;
+#endif
+    bool active = o < p.nOut;
+    uint64_t base = 0;
+    if (active)
+    {
+        uint rem = o;
+        [ForceUnroll]
+        for (int d = KN - 1; d >= 0; d--)
+        {
+            uint c;
+            if (d > 0) { c = rem % uint(R_KSH[d]); rem /= uint(R_KSH[d]); } else c = rem;
+            base += uint64_t(c) * uint64_t(R_KST[d]);
+        }
+    }
+    float hi = init_cls(1);
+    float lo = init_cls(2);
+    if (active)
+    {
+#if SPLIT > 1
+        for (uint r = part * 256 + lane; r < R_TOTAL; r += SPLIT * 256)
+#else
+        for (uint r = lane; r < R_TOTAL; r += TPO)
+#endif
+        {
+            uint rem = r;
+            uint64_t off = base;
+            [ForceUnroll]
+            for (int d = RN - 1; d >= 0; d--)
+            {
+                uint c = d > 0 ? rem % uint(R_RSH[d]) : rem;
+                if (d > 0) rem /= uint(R_RSH[d]);
+                off += uint64_t(c) * uint64_t(R_RST[d]);
+            }
+#if MM_PAIR
+            hi = max(hi, p.x[off]);
+            lo = min(lo, p.x2[off]);
+#else
+            float v = p.x[off];
+            hi = max(hi, v);
+            lo = min(lo, v);
+#endif
+        }
+    }
+    hi = reduce_threads(hi, tid, 1);
+    lo = reduce_threads(lo, tid, 2);
+#if SPLIT > 1
+    if (tid == 0 && active) { p.ymax[o * SPLIT + part] = hi; p.ymin[o * SPLIT + part] = lo; }
+#elif TPO == 256
+    if (tid == 0 && active) { p.ymax[o] = hi; p.ymin[o] = lo; }
+#else
+    if (lane == 0 && active) { p.ymax[o] = hi; p.ymin[o] = lo; }
+#endif
+}
+#endif
 #endif
 
 #ifdef KERNEL_SOFTMAX_WSUM
