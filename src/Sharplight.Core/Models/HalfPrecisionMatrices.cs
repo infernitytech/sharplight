@@ -36,10 +36,10 @@ internal static class HalfPrecisionMatrices
         };
     }
 
-    // F32 matrices, except the short-conv kernels of recurrent layers (decision models on hybrid trunks; Hyena's hyena.conv.weight), the
+    // F32 matrices, except the short-conv kernels of recurrent layers (decision models on hybrid trunks; Hyena's hyena.conv.weight, Evo 2's hyena.filter.weight), the
     // per-state decays of Mamba-1 mixers (ssm.a / ssm_rev.a [inner, N]: Caduceus, Jamba, Falcon-Mamba) and the modal filters of Hyena layers
     // (hyena.poles / hyena.residues [C, N, 2]: StripedHyena / Evo; poles near the unit circle need f32), which backends take in f32.
-    private static readonly string[] s_f32Suffixes = [".conv1d.weight", ".hyena.conv.weight", ".hyena.poles", ".hyena.residues"];
+    private static readonly string[] s_f32Suffixes = [".conv1d.weight", ".hyena.conv.weight", ".hyena.filter.weight", ".hyena.poles", ".hyena.residues"];
 
     private static bool IsHalved(WeightInfo w) => w.Type == DataType.F32 && w.Shape.Rank >= 2
         && !s_f32Suffixes.Any(suffix => w.Name.EndsWith(suffix, StringComparison.Ordinal)) && !IsScanDecay(w.Name);
