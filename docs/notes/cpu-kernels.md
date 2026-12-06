@@ -111,7 +111,20 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   64 -> 64 lost up to 1.8x per conv in YOLO26n. Channels-last convs run as a pipeline of 8 MB blocks (GEMM of block s beside the im2col gather
   of s + 1 and the epilogue of s - 1); 2 MB blocks were 1.3x slower. NCHW convs read in place (1x1) run one whole (image, group) product per
   call; splitting one such product by columns was 3x slower. **Memory**: those convs keep a dense f32 weight copy beside the NEON packed one
-  (2x conv weights). Still on NEON: `Attention.tiled`, Winograd (x86 only), depthwise convs.
+  (2x conv weights). Still on NEON: Winograd (x86 only), depthwise convs.
+  Prompt attention (#1887, benchmarks/1887.md, `AttentionOp.Accelerate.cs`): tiled attention passes (`InitTiled`'s plain cases minus DeBERTa /
+  T5 position biases) of ≥ `AccelerateMinRows` (128) query rows per sequence run per (sequence, query head, block of ≤ 256 rows) task:
+  S = scale · Q·Kᵀ (cblas, K read in place; f16 caches through the tiled pass's f32 copy), a two-pass softmax per row over its visible keys
+  (mask, causal / window / packed spans, sinks; `ExpNonPositive`), O = P·V into the output rows, then each row × 1 / sum. Each task runs its
+  two calls and its softmax on one thread; the softmax (~0.4 ns per score on one M6 core) costs as much as the two SME calls, so the SME unit
+  only stays busy with several tasks at once: one thread per two tasks (up to all) beat 2 / 6 / 12 fixed threads or tied at every measured
+  shape (2 threads lost to the tiled kernel everywhere). Profile name `Attention.accelerate`. Not bit-identical to the tiled kernel (online
+  vs two-pass softmax; `AcceleratedAttentionTests` checks both against the reference). Scratch: a grow-only 4 MB score block
+  (`ThreadScratch.Worker`) per thread that runs tasks. Toggles `SHARPLIGHT_CPU_ACCELERATE_ATTENTION=0|1`, `_MIN_ROWS=n`, `_CALLS=n`.
+  64-128 rows tie the tiled kernel; decode (≤ 2 rows) stays on the row kernel. Packed spans: tasks split at the sequence boundaries (rows
+  sharing one first key row) so each block scores its own sequence's keys only, and the pass takes the path only when sequences of
+  ≥ `AccelerateMinRows` cover ≥ 3/4 of its rows; packed batches of short sequences stay tiled (a per-batch threshold scoring the union of
+  a block's key ranges made them 2.4-3.2x slower, benchmarks/1887.md §1887.1b).
   Integer GEMM beside Accelerate (#1795, benchmarks/1795.md, `MatMulOp.Hybrid.cs`): integer-GEMM products (Q8_0 / qdq, Q4_0, K-quants) of static
   weights from `IntGemmAccelerateMinRows` (64) rows give their first `IntGemmAccelerateShare` (40) % of columns to one `cblas_sgemm` call on
   a decoded f32 copy of those weight rows (item 0 of the loop; that thread then claims `sdot` tasks like the others, through an `Interlocked`
