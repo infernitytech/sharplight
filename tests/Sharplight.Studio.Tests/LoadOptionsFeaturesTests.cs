@@ -8,6 +8,7 @@ using Sharplight.Studio.Models;
 using Sharplight.Studio.Platform;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Runtime;
+using Sharplight.Studio.Services.Settings;
 using Sharplight.Studio.Tests.Fakes;
 using Sharplight.Studio.ViewModels;
 using Sharplight.Studio.ViewModels.Inference;
@@ -238,6 +239,40 @@ public sealed class LoadOptionsFeaturesTests
         Assert.Equal(Sharplight.Runtime.MatrixPrecision.Fast, settings.MatrixPrecision);
         Assert.Equal(24, settings.ExpertReadDepth);
         Assert.Equal(2, settings.ExpertPredictionLayers);
+    }
+
+    [Fact]
+    public async Task PerformanceOverrides_DefaultToTheEngine_AndReachTheRequestAndTheSettingsFile()
+    {
+        using var services = new TestServices();
+        var panel = await OpenAsync(services);
+        Assert.Equal(PerformanceOptions.Default, panel.ToRequest().Settings.Performance);
+
+        panel.Bf16ResidualStream = TriStateChoice.For(true);
+        panel.Bf16GatedActivations = TriStateChoice.For(false);
+        panel.FusedAttentionGate = TriStateChoice.For(true);
+        var settings = panel.ToRequest().Settings;
+        Assert.True(settings.Performance.Bf16ResidualStream);
+        Assert.False(settings.Performance.Bf16GatedActivations);
+        Assert.Null(settings.Performance.Bf16ProjectionOutputs);
+        Assert.True(settings.Performance.FusedAttentionGate);
+
+        using var dir = new TempDir();
+        var path = dir.File("settings.json");
+        JsonSettingsService.Save(path, new AppSettings { DefaultLoad = settings });
+        var loaded = JsonSettingsService.Load(path).DefaultLoad;
+        Assert.Equal(settings.Performance, loaded.Performance);
+
+        // A panel opened on saved settings shows them.
+        using var saved = new TestServices(new AppSettings { DefaultLoad = loaded });
+        var reopened = await OpenAsync(saved);
+        Assert.Equal(true, reopened.Bf16ResidualStream.Value);
+        Assert.Equal(false, reopened.Bf16GatedActivations.Value);
+        Assert.Null(reopened.Bf16ProjectionOutputs.Value);
+
+        // A settings file of an earlier version has none.
+        File.WriteAllText(path, """{ "DefaultLoad": { "ContextLength": 4096 } }""");
+        Assert.Equal(PerformanceOptions.Default, JsonSettingsService.Load(path).DefaultLoad.Performance);
     }
 
     [Fact]

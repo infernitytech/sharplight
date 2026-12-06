@@ -18,11 +18,12 @@ internal sealed partial class GraphLowerer
     /// in no other operand), when the conv input may be stored as bf16: under <see cref="MatrixPrecision.Reduced"/> (x feeds the
     /// conv state and, in a gated DeltaNet layer, the recurrent state, which the other precisions keep as accurate as the writer), or when
     /// the writer is the hand-written FP8 GEMM (<paramref name="fp8"/>, #1914) under every precision but <see cref="MatrixPrecision.Full"/>
-    /// (<see cref="Fp8OutputBf16Allowed"/>: its E4M3 product already rounds x more than bf16 does); null otherwise.
+    /// (<see cref="Fp8OutputBf16Allowed"/>: its E4M3 product already rounds x more than bf16 does), or as
+    /// <see cref="PerformanceOptions.Bf16ProjectionOutputs"/> forces (<see cref="ProjectionOutputsBf16"/>); null otherwise.
     /// </summary>
     private Node? ConvInputReader(Value y, bool fp8)
     {
-        if (!DiagnosticSwitches.ConvInputBf16 || !(_opt.Compile.AllowReducedPrecision || Fp8OutputBf16Allowed(fp8)) || y.Shape.Rank != 2)
+        if (!DiagnosticSwitches.ConvInputBf16 || !ProjectionOutputsBf16(fp8) || y.Shape.Rank != 2)
         {
             return null;
         }

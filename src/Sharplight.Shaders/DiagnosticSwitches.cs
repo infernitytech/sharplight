@@ -1359,6 +1359,7 @@ internal static class DiagnosticSwitches
     /// epilogue of the CUDA prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_GATE</c>, #1480) at the steps it runs, which then writes
     /// the product's rows (or the o projection's E4M3 rows, <see cref="AttentionGateFp8"/>) instead of the attention's f32 rows, and the
     /// <c>fused[Sigmoid,Mul]</c> launch runs only at the other steps; <c>SHARPLIGHT_ATTN_GATE=0</c> keeps the launch at every step.
+    /// Per load: <c>TaskLoadOptions.Performance.FusedAttentionGate</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool AttentionGate { get; } = IsNotZero("SHARPLIGHT_ATTN_GATE");
 
@@ -1776,6 +1777,7 @@ internal static class DiagnosticSwitches
     /// stores that output as bf16 at prefill sizes, and those readers load it so (#1373: Qwen3.5 / 3.8's q / k / v projections; #1558: every
     /// bf16 LLM's; the q / k / v GEMM then writes 2 bytes per output instead of 4, as vLLM's bf16 GEMMs do). Unset: under <c>MatrixPrecision.Reduced</c> only (FP8 writers: every precision but Full, <see cref="Fp8OutputBf16"/>); <c>SHARPLIGHT_QKV_OUT_BF16=1</c> under every precision, <c>=0</c> never.
     /// Needs <see cref="GemmOutputBf16"/> too.
+    /// Per load: <c>TaskLoadOptions.Performance.Bf16ProjectionOutputs</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool? QkvOutputBf16 { get; } = ReadBool("SHARPLIGHT_QKV_OUT_BF16");
 
@@ -1806,6 +1808,7 @@ internal static class DiagnosticSwitches
     /// 652.6 → 630.4 µs and the in-projection 766.6 → 755.4 µs per 2,048-row launch on Qwen3.8-27B (docs/benchmarks/1899.md). Default on;
     /// <c>SHARPLIGHT_FP8_OUT_BF16=0</c> keeps those outputs f32 outside Reduced. <c>SHARPLIGHT_QKV_OUT_BF16</c> / <c>SHARPLIGHT_CONV_IN_BF16=0</c>
     /// still switch each reader off, and both need <see cref="GemmOutputBf16"/>.
+    /// A load that sets <c>TaskLoadOptions.Performance.Bf16ProjectionOutputs</c> (<see cref="PerformanceOptions"/>, #1966) decides instead of this rule.
     /// </summary>
     public static bool Fp8OutputBf16 { get; } = IsNotZero("SHARPLIGHT_FP8_OUT_BF16");
 
@@ -2303,6 +2306,7 @@ internal static class DiagnosticSwitches
     /// same for its per-item rows at every batch it serves (#1840). On under every precision (#1944, the owners' decision Q83; before: under
     /// <c>MatrixPrecision.Reduced</c> only); <c>SHARPLIGHT_FP4_DUAL_BF16=0</c> keeps the f32 product. The dense dual GEMM's FP4 row store
     /// (<c>F4_QOUT</c>, on from 65 rows since #1476) takes precedence where it applies.
+    /// Per load: <c>TaskLoadOptions.Performance.Bf16GatedActivations</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool? Fp4DualBf16 { get; } = ReadBool("SHARPLIGHT_FP4_DUAL_BF16");
 
@@ -2506,6 +2510,7 @@ internal static class DiagnosticSwitches
     /// (wikitext-2 PPL within noise on Qwen3-8B-FP4 / -FP8), the f16 / bf16-weight store only under Fast / Reduced (under Strict dense BF16 models
     /// keep the f32 stream: #1483 measured 10-19x the KL to Full), none under <c>MatrixPrecision.Full</c> or for batch-invariant loads;
     /// <c>=0</c> f32 for every store under every precision, <c>=1</c> bf16 for every store under every precision.
+    /// Per load: <c>TaskLoadOptions.Performance.Bf16ResidualStream</c> (<see cref="PerformanceOptions"/>, #1966); this switch is the process-wide override.
     /// </summary>
     public static bool? ResidualBf16 { get; } = ReadBool("SHARPLIGHT_RESIDUAL_BF16");
 

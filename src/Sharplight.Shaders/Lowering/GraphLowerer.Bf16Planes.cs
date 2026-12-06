@@ -271,6 +271,14 @@ internal sealed partial class GraphLowerer
         => fp8 && DiagnosticSwitches.Fp8OutputBf16 && _opt.Compile.MatrixPrecision != MatrixPrecision.Full;
 
     /// <summary>
+    /// Whether the outputs of a weight matmul (a hand-written FP8 GEMM when <paramref name="fp8"/>) that only an attention layer's q / k / v readers
+    /// or a causal conv1d read may be bf16 planes: as <see cref="PerformanceOptions.Bf16ProjectionOutputs"/> forces for the load (#1966), else under
+    /// <see cref="MatrixPrecision.Reduced"/> or where <see cref="Fp8OutputBf16Allowed"/>.
+    /// </summary>
+    private bool ProjectionOutputsBf16(bool fp8)
+        => _opt.Compile.Performance.Bf16ProjectionOutputs ?? (_opt.Compile.AllowReducedPrecision || Fp8OutputBf16Allowed(fp8));
+
+    /// <summary>
     /// <paramref name="variants"/> of a launch of <paramref name="nodes"/> writing <paramref name="writes"/>: where it writes a plane whose
     /// matmul writer is checked (<see cref="Bf16Plane.Writer"/>), the variants whose kernels do not store bf16 throw when they would run at
     /// a step from the plane's rows on (a lowering error: the norm would read f32 bytes as bf16).

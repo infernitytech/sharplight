@@ -43,6 +43,15 @@ public class CompileOptionsCodecTests
         Assert.Null(kernels.PreferWorkgroupMatrixGemm);
     }
 
+    /// <summary>The per-load performance overrides of #1966 reach the worker's compilation, unset ones as unset.</summary>
+    [Fact]
+    public void PerformanceOverridesRoundTrip()
+    {
+        Assert.Equal(PerformanceOptions.Default, RoundTrip(new CompileOptions()).Performance);
+        var performance = new PerformanceOptions { Bf16ResidualStream = false, Bf16ProjectionOutputs = true, FusedAttentionGate = false };
+        Assert.Equal(performance, RoundTrip(new CompileOptions { Performance = performance }).Performance);
+    }
+
     private static CompileOptions RoundTrip(CompileOptions options)
     {
         var w = new PayloadWriter();

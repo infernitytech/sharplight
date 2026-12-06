@@ -56,6 +56,7 @@ internal sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             options.Experts = settings.Experts.Clone();
             options.DisabledFeatures.UnionWith(settings.DisabledFeatures);
             options.MatrixPrecision = settings.MatrixPrecision;
+            options.Performance = settings.Performance;
             options.Adapter.PackageGraphs = settings.PackageGraphs;
             options.AudioFeatureExtraction = settings.AudioFeatureExtraction;
             options.WarmUp = settings.WarmUp;

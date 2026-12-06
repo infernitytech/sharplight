@@ -31,6 +31,41 @@ public sealed class ResidualGemmCodeTests
     {
         Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
         Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.ResidualGemm && !Sharplight.Shaders.DiagnosticSwitches.NoMatMulEpilogue, "SHARPLIGHT_RESIDUAL_GEMM=0");
+        bool bf16Store = LowerTwoSublayers(computeCapability, format, k, new CompileOptions { MaxTokens = 2048, MatrixPrecision = precision });
+
+        // #1483 / #1944: the first projection's residual store rounds the sum to bf16 (the only bf16 conversion in a residual form) — by
+        // default on FP8 / NVFP4 weights, on bf16 weights not under Strict.
+        Assert.Equal(Sharplight.Shaders.DiagnosticSwitches.ResidualBf16 ?? (format != "bf16" || precision != MatrixPrecision.Strict), bf16Store);
+    }
+
+    /// <summary>
+    /// #1966: a load's <see cref="PerformanceOptions.Bf16ResidualStream"/> forces the residual stream either way against the precision's default
+    /// (f32 for FP8 weights under Strict, bf16 for bf16 weights under Strict), unless <c>SHARPLIGHT_RESIDUAL_BF16</c> overrides the process.
+    /// </summary>
+    [Theory]
+    [InlineData("f8e4m3_b128", false)]
+    [InlineData("bf16", true)]
+    public void LoadOptionForcesTheResidualStream(string format, bool bf16)
+    {
+        Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.ResidualGemm && !Sharplight.Shaders.DiagnosticSwitches.NoMatMulEpilogue, "SHARPLIGHT_RESIDUAL_GEMM=0");
+        Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.ResidualBf16 is not null, "SHARPLIGHT_RESIDUAL_BF16 overrides the load option.");
+        var options = new CompileOptions
+        {
+            MaxTokens = 2048,
+            MatrixPrecision = MatrixPrecision.Strict,
+            Performance = new PerformanceOptions { Bf16ResidualStream = bf16 },
+        };
+        Assert.Equal(bf16, LowerTwoSublayers(120, format, 4096, options));
+    }
+
+    /// <summary>
+    /// Lowers two chained sublayers (projection + residual add + RmsNorm) for compute capability <paramref name="computeCapability"/>, checks that
+    /// both projections add the residual in their store and every residual form compiles, and returns whether the first projection's residual
+    /// store rounds the sum to bf16.
+    /// </summary>
+    private static bool LowerTwoSublayers(int computeCapability, string format, int k, CompileOptions compile)
+    {
         const int Hidden = 512;
         var tg = new TG();
         var b = tg.B;
@@ -54,7 +89,7 @@ public sealed class ResidualGemmCodeTests
                 : CudaDeviceProperties.FeaturesFor(computeCapability)),
             MaxSharedMemory = 101376,
             ComputeUnits = computeCapability == 89 ? 128 : 188,
-            Compile = new CompileOptions { MaxTokens = 2048, MatrixPrecision = precision },
+            Compile = compile,
         });
 
         var names = program.Launches.Select(l => l.Name).ToList();
@@ -70,11 +105,8 @@ public sealed class ResidualGemmCodeTests
             Assert.NotEmpty(variant.Kernel.Code);
         }
 
-        // #1483 / #1944: the first projection's residual store rounds the sum to bf16 (the only bf16 conversion in a residual form) — by
-        // default on FP8 / NVFP4 weights, on bf16 weights not under Strict.
-        bool bf16Store = program.Launches.Where(l => l.Name.Contains($"[{k}→{Hidden}]", StringComparison.Ordinal) && l.Name.Contains("+residual", StringComparison.Ordinal))
+        return program.Launches.Where(l => l.Name.Contains($"[{k}→{Hidden}]", StringComparison.Ordinal) && l.Name.Contains("+residual", StringComparison.Ordinal))
             .SelectMany(l => l.Variants).Any(v => Encoding.UTF8.GetString(v.Kernel.Code).Contains("cvt.rn.bf16.f32", StringComparison.Ordinal));
-        Assert.Equal(Sharplight.Shaders.DiagnosticSwitches.ResidualBf16 ?? (format != "bf16" || precision != MatrixPrecision.Strict), bf16Store);
     }
 
     /// <summary>

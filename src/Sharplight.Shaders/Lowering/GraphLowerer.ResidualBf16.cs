@@ -23,10 +23,10 @@ internal sealed partial class GraphLowerer
     /// for quantized weights unless <see cref="MatrixPrecision.Full"/> (#1944: wikitext-2 PPL within noise on Qwen3-8B-FP4 and -FP8, as #1483
     /// found on FP8 models), for f16 / bf16 weights only under <see cref="MatrixPrecision.Fast"/> / <see cref="MatrixPrecision.Reduced"/>
     /// (<see cref="MatrixPrecision.Strict"/> promises float32 accuracy for dense BF16 models; #1483: KL to Full 4-6e-6 -> 6-8e-5 with bf16);
-    /// <c>SHARPLIGHT_RESIDUAL_BF16</c> overrides.
+    /// <see cref="PerformanceOptions.Bf16ResidualStream"/> forces it for a load (#1966), <c>SHARPLIGHT_RESIDUAL_BF16</c> for the process.
     /// </summary>
     private bool ResidualBf16Stream(bool quantizedWeights)
-        => DiagnosticSwitches.ResidualBf16 ?? _opt.Compile.MatrixPrecision switch
+        => DiagnosticSwitches.ResidualBf16 ?? _opt.Compile.Performance.Bf16ResidualStream ?? _opt.Compile.MatrixPrecision switch
         {
             MatrixPrecision.Full => false,
             MatrixPrecision.Strict => quantizedWeights,

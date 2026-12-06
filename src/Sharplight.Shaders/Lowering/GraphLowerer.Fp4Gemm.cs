@@ -396,14 +396,14 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the dual FP4 GEMM writing <paramref name="output"/> (f32 rows <paramref name="y"/> of <paramref name="n"/> values) may store
-    /// the product as bf16 for the down projection's <c>quantize_fp4</c> (#1572, <see cref="EmitDualFp4GemmBf16"/>): under
-    /// <see cref="MatrixPrecision.Reduced"/> (<c>SHARPLIGHT_FP4_DUAL_BF16</c> overrides), the GEMM serving every row count
+    /// the product as bf16 for the down projection's <c>quantize_fp4</c> (#1572, <see cref="EmitDualFp4GemmBf16"/>): under every precision
+    /// (#1944; <see cref="PerformanceOptions.Bf16GatedActivations"/> and <c>SHARPLIGHT_FP4_DUAL_BF16</c> override), the GEMM serving every row count
     /// (<paramref name="minRows"/> 1, so each row is coded alike alone and in a batch), every reader an FP4 GEMM (checked once more after
     /// lowering), the value a dense f32 root of the arena and no segment output. Only where the FP4 row store does not apply
     /// (<see cref="Fp4StoreMinRows"/>; since #1476 it does wherever this would, unless <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>).
     /// </summary>
     private bool UseDualFp4Bf16(Value? output, TensorRef y, long n, long minRows)
-        => (DiagnosticSwitches.Fp4DualBf16 ?? true) && minRows <= 1 && output is not null && n % 256 == 0
+        => (DiagnosticSwitches.Fp4DualBf16 ?? _opt.Compile.Performance.Bf16GatedActivations ?? true) && minRows <= 1 && output is not null && n % 256 == 0
            && y.Type == DataType.F32 && y.IsDense && y.Buffer == _arena && RootOf(output) == output && !_fp4Copies.ContainsKey(output)
            && !_seg.Outputs.Any(o => RootOf(o) == output) && PrefillCopyCode(output, n)?.Code == ActivationCode.Fp4;
 
@@ -1026,12 +1026,12 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when the grouped dual FP4 GEMM writing <paramref name="output"/> (f32 rows <paramref name="y"/> of <paramref name="n"/> values per item)
     /// may store its SiLU·mul product as bf16 for the down projection's <c>quantize_fp4</c> (#1840, <see cref="EmitNativeFp4MoeBf16"/>; the
-    /// expert-grouped form of <see cref="UseDualFp4Bf16"/>): under <see cref="MatrixPrecision.Reduced"/> (<c>SHARPLIGHT_FP4_DUAL_BF16</c>
-    /// overrides), every reader an expert product on the grouped FP4 GEMM (<see cref="ExpertFp4Readers"/>; checked once more after lowering),
+    /// expert-grouped form of <see cref="UseDualFp4Bf16"/>): under every precision (#1944; <see cref="PerformanceOptions.Bf16GatedActivations"/>
+    /// and <c>SHARPLIGHT_FP4_DUAL_BF16</c> override), every reader an expert product on the grouped FP4 GEMM (<see cref="ExpertFp4Readers"/>; checked once more after lowering),
     /// the value a dense f32 root of the arena and no segment output. Only where the FP4 row store is off (<see cref="Fp4MoeStoreMinItems"/>).
     /// </summary>
     private bool UseMoeFp4Bf16(Value? output, TensorRef y, long n)
-        => (DiagnosticSwitches.Fp4DualBf16 ?? true) && output is not null && n % 256 == 0 && y.Type == DataType.F32
+        => (DiagnosticSwitches.Fp4DualBf16 ?? _opt.Compile.Performance.Bf16GatedActivations ?? true) && output is not null && n % 256 == 0 && y.Type == DataType.F32
            && y.IsDense && y.Buffer == _arena && RootOf(output) == output && !_fp4Copies.ContainsKey(output) && !_seg.Outputs.Any(o => RootOf(o) == output)
            && ExpertFp4Readers(output, n);
 

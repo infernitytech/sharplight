@@ -529,6 +529,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             BatchInvariant = c.BatchInvariant,
             ExactSingleRowActivations = c.ExactSingleRowActivations,
             MatMulKernels = c.MatMulKernels,
+            Performance = c.Performance,
             CacheFor = c.CacheFor,
             Progress = c.Progress,
             CancellationToken = c.CancellationToken,
