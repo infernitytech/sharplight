@@ -2105,6 +2105,15 @@ internal static class DiagnosticSwitches
     public static long? Fp4StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
 
     /// <summary>
+    /// Whether the dense dual gate / up FP4 GEMM whose every reader takes its FP4 activation rows (the down projection) stores the SiLU·mul
+    /// product as bf16 (<c>Y_BF16</c> of gemm_fp4_native.cu, round to nearest even) at every row count and <c>quantize_fp4</c> codes the down
+    /// projection's FP4 rows from those bf16 rows (<c>Q4N_BF16</c>; #1572: half the bytes of the 403 MB f32 product per 8,192-row Qwen3-8B
+    /// layer, written and read; the codes change slightly, the same at every row count). Unset: under <c>MatrixPrecision.Reduced</c> only;
+    /// <c>SHARPLIGHT_FP4_DUAL_BF16=1</c> under every precision, <c>=0</c> never.
+    /// </summary>
+    public static bool? Fp4DualBf16 { get; } = ReadBool("SHARPLIGHT_FP4_DUAL_BF16");
+
+    /// <summary>
     /// <c>SHARPLIGHT_ATTN_FP4_MIN_ROWS=n</c>: the prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_F4OUT</c>, then <c>fp4_rescale.cu</c>)
     /// writes the o projection's FP4 activation rows from n rows on instead of f32 rows that <c>quantize_fp4</c> converts (0: never; minimum 65;
     /// #1276). Unset: from 65 rows, unless the load is batch-invariant (its codes differ from <c>quantize_fp4</c>'s, as the dual GEMM's store's).
