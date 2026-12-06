@@ -81,6 +81,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `QUIET_LOAD=n` waits for a 1-minute load average below n before each run, `BB=<dll>` runs one arm on another BatchBench build, e.g. main's) and
   `summary.py`. `matvec_mma`'s per-block form per format and row range: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n` (bits 1 Q4_0, 2 Q8_0,
   4 Q4_K, 8 Q6_K, 16 Q8_0R (repacked Q8_0, #1256); matmul.slang `MM_BLK`).
+  GPU neighbours (#1861, benchmarks/1861.md): another process's GPU work that fills the cores makes every small dependent launch wait
+  behind its workgroups. 64-channel Conv1d stacks went from 3.2-4.1 to 14-20 µs per layer, im2col matvecs and the direct kernel alike,
+  for as long as the other process runs. That is the "second speed" of #1046. Other small-kernel processes cost nothing, and full CPU load
+  costs ~1.65x. The GPU reservation covers only GPU issues, but `tools/affected-tests.py` picks Metal on every Mac session. So check before
+  trusting small-launch timings: `BenchTests` prints `BENCH warning: other processes use the GPU` (`GpuNeighbours`, from
+  `ioreg -r -c AGXDeviceUserClient -l`), and `BenchTests.Conv1dStackStates` shows per-second states. The `Device Utilization %` of
+  `IOAccelerator` is stale and no substitute.
 
 - Largest buffer (#758 / #766, docs/macos.md "Weight splitting under a largest buffer"): weights, the activation arena and Metal's wrapped mapped-file
   runs are each one buffer of at most `IComputeDevice.LargestWeightBuffer`; weights split at placement, automatic rows per pass shrink to fit the arena
