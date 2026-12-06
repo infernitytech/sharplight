@@ -848,6 +848,11 @@ HTTP (#1832; Sharplight.AspNetCore `BioSequenceApi`, no OpenAI convention exists
   `param` "model"). `top` = K lists the K most likely pairs with j − i ≥ `min_separation` (6 is the usual contact-precision convention), most likely
   first; `"map": false` leaves the L × L map out (then `top` must be > 0). The first call compiles the contact graph; the host part costs
   layers · heads · L² · D multiply-adds (ESM-2 650M, 300 residues: ~4 GFLOP).
+- `POST /v1/bio/likelihood` (#1865) `{ "model", "sequences": [...] (or one string) }` → `{ "object": "bio.likelihood", "model", "data": [{ "index",
+  "log_likelihood", "mean_log_likelihood", "scored_tokens" }], "usage": { "tokens" } }` — `ScoreSequencesAsync` of a causal model (`IsCausal`: Evo 1,
+  `sharplight serve --model evo=PATH,task=bio-sequence`): Σ log p(token | the tokens before it) over every token but the first (natural log), its mean
+  and the tokens scored; usage counts every token (scored + 1 per sequence). Masked language models get a 400 (`param` "model"), and causal models
+  get a 400 on `/v1/bio/predict` and `/v1/bio/contacts` (no masked-LM or contact head); their `/v1/bio/variants` default is `log_likelihood_ratio`.
 - `POST /v1/bio/structure` (#1871) `{ "model", "sequence", "recycles": null, "pae": false }` → `{ "object": "bio.structure", "model", "length": L,
   "sequence" (upper case, whitespace removed), "recycles" (as run: the model's `DefaultRecycles` when null), "pdb": PDB text (`ProteinStructure.ToPdb()`,
   chain A, pLDDT as B-factor), "mean_plddt", "ptm", "plddt": [L floats, 0-100: each residue's Cα], "pae": [[L floats], ... L rows] (Å; row i = aligned on
@@ -856,9 +861,9 @@ HTTP (#1832; Sharplight.AspNetCore `BioSequenceApi`, no OpenAI convention exists
   CPU: ~2 s per trunk pass at 72 residues, ~13 s at 256; `recycles` + 1 passes), so `BioSequenceApiOptions.MaxStructureResidues` (1022) and
   `MaxRecycles` (12) bound a request; longer sequences are 400 `context_length_exceeded`. A client that disconnects cancels the fold between trunk blocks.
 
-Malformed variants, wild-type letters that differ from the sequence and too long sequences (`code` "context_length_exceeded") are 400 errors. Limits (sequences per request, variants,
+Malformed variants, wild-type letters that differ from the sequence and too long sequences (`code` "context_length_exceeded") are 400 errors. Limits (sequences per embeddings / likelihood request, variants,
 `top_k`, contact pairs `MaxTopContacts`, structure residues `MaxStructureResidues` and `MaxRecycles`, body size) are `BioSequenceApiOptions` (register an instance); `SharplightEndpointOptions.Bio` switches the endpoints off. Usage records name
-them `bio.embeddings`, `bio.predict`, `bio.variants`, `bio.contacts` and `bio.structure`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
+them `bio.embeddings`, `bio.predict`, `bio.variants`, `bio.contacts`, `bio.likelihood` and `bio.structure`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
 `Embedding` ones (host the checkpoint as an `embedding` model to get `ITextEmbedder`'s mean over all rows there).
 
 ```csharp

@@ -23,6 +23,10 @@ namespace Sharplight.AspNetCore;
 /// "contacts": [[L × L probabilities, row i = residue i]], "top": [{ "i", "j" (1-based, i &lt; j), "probability" }], "usage" }</c>: residue contact
 /// probabilities of a model with a contact head (<see cref="IBioSequenceModel.PredictsContacts"/>; 400 otherwise). <c>top</c> lists the K most likely
 /// pairs at least <c>min_separation</c> apart (the contact-precision convention: 6), <c>"map": false</c> leaves the full map out.</item>
+/// <item><c>POST /v1/bio/likelihood</c> <c>{ "model", "sequences": [...] }</c> → <c>{ "object": "bio.likelihood", "data": [{ "index",
+/// "log_likelihood", "mean_log_likelihood", "scored_tokens" }], "usage": { "tokens" } }</c>: per sequence Σ log p(token | the tokens before it) over every
+/// token but the first (natural log) and its mean, under a causal model (<see cref="IBioSequenceModel.IsCausal"/>: Evo; 400 for masked language models,
+/// which in turn are the only ones <c>/v1/bio/predict</c> and <c>/v1/bio/contacts</c> serve).</item>
 /// <item><c>POST /v1/bio/structure</c> <c>{ "model", "sequence", "recycles": null, "pae": false }</c> → <c>{ "object": "bio.structure", "length", "sequence",
 /// "recycles", "pdb", "mean_plddt", "ptm", "plddt": [per residue, 0-100], "pae": [[L × L Å, row i = aligned on residue i]], "usage" }</c>: the structure of a
 /// protein structure predictor (kind <c>protein-structure</c>, <see cref="IProteinStructurePredictor"/>: ESMFold) as PDB text with the pLDDT as B-factor,
@@ -49,6 +53,7 @@ internal static class BioSequenceApi
             routes.MapPost("/v1/bio/predict", http => Handle(http, () => Predict(http, limits)));
             routes.MapPost("/v1/bio/variants", http => Handle(http, () => Variants(http, limits)));
             routes.MapPost("/v1/bio/contacts", http => Handle(http, () => Contacts(http, limits)));
+            routes.MapPost("/v1/bio/likelihood", http => Handle(http, () => Likelihood(http, limits)));
             routes.MapPost("/v1/bio/structure", http => Handle(http, () => Structure(http, limits)));
             return routes;
         }
@@ -131,6 +136,11 @@ internal static class BioSequenceApi
         bool allPositions = body.Bool("all_positions") ?? false;
         using var leased = await Pick(http, body.Str("model"));
         var model = leased.Client;
+        if (model.IsCausal)
+        {
+            throw ApiException.BadRequest($"The model '{leased.Name}' is a causal language model without a masked-LM head: it predicts no residues. Score whole sequences with /v1/bio/likelihood or variants with /v1/bio/variants.", "model");
+        }
+
         using var prediction = await model.PredictAsync(sequence, http.RequestAborted);
         var vocabulary = prediction.Vocabulary;
 
@@ -263,6 +273,11 @@ internal static class BioSequenceApi
         }
 
         using var leased = await Pick(http, body.Str("model"));
+        if (leased.Client.IsCausal)
+        {
+            throw ApiException.BadRequest($"The model '{leased.Name}' is a causal language model: it has no contact-prediction head.", "model");
+        }
+
         if (!leased.Client.PredictsContacts)
         {
             throw ApiException.BadRequest($"The model '{leased.Name}' has no contact-prediction head (ESM-2 and ESM-1b checkpoints have one).", "model");
@@ -301,6 +316,44 @@ internal static class BioSequenceApi
         response["usage"] = new JsonObject { ["tokens"] = length };
         SharplightRequestFeature.Of(http)?.AddInput(length);
         await HttpJson.WriteAsync(http, response);
+    }
+
+    private static async Task Likelihood(HttpContext http, BioSequenceApiOptions limits)
+    {
+        using var document = await HttpJson.ReadBodyAsync(http, limits.MaxRequestBodyBytes);
+        var body = Body(document);
+        var sequences = Sequences(body, limits.MaxSequences);
+        using var leased = await Pick(http, body.Str("model"));
+        if (!leased.Client.IsCausal)
+        {
+            throw ApiException.BadRequest($"The model '{leased.Name}' is a masked language model: it has no sequence likelihood. /v1/bio/likelihood needs a causal model such as Evo; score variants with /v1/bio/variants.", "model");
+        }
+
+        var likelihoods = await leased.Client.ScoreSequencesAsync(sequences, http.RequestAborted);
+        long tokens = 0;
+        var data = new JsonArray();
+        for (int i = 0; i < likelihoods.Count; i++)
+        {
+            var likelihood = likelihoods[i];
+            // Every token of the sequence runs through the model; the first one is not scored (it has no context).
+            tokens += likelihood.ScoredTokens + 1;
+            data.Add((JsonNode)new JsonObject
+            {
+                ["index"] = i,
+                ["log_likelihood"] = Number(likelihood.LogLikelihood),
+                ["mean_log_likelihood"] = Number(likelihood.MeanLogLikelihood),
+                ["scored_tokens"] = likelihood.ScoredTokens,
+            });
+        }
+
+        SharplightRequestFeature.Of(http)?.AddInput(tokens);
+        await HttpJson.WriteAsync(http, new JsonObject
+        {
+            ["object"] = "bio.likelihood",
+            ["model"] = leased.Name,
+            ["data"] = data,
+            ["usage"] = new JsonObject { ["tokens"] = tokens },
+        });
     }
 
     private static async Task Structure(HttpContext http, BioSequenceApiOptions limits)
