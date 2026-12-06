@@ -693,7 +693,7 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
   `sharplight` extension of `GET /v1/models[/{id}]`, and in `/admin/models`) with its `ImageGenerationDefaults` and
   `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `classifier_free_guidance`,
   `image_guidance_scale` / `aesthetic_score` (null when the model has none), `reference_images` (the maximum), `controlnet`, `controlnets`,
-  `control_modes`, `inpainting_controlnet`, `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
+  `control_modes`, `inpainting_controlnet`, `control_encoding` (`SupportsControlImageEncoding`: the ControlNet takes `encoding`), `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
 
 ### Video generation
 

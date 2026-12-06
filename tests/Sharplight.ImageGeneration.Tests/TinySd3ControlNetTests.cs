@@ -63,6 +63,7 @@ public sealed class TinySd3ControlNetTests
         using var generator = Env.Clients.Create<IImageGenerator>(model);
         Assert.True(generator.Capabilities.SupportsControl);
         Assert.Equal(folder == Inpaint, generator.Capabilities.SupportsInpaintingControl);
+        Assert.Equal(folder != Inpaint, generator.Capabilities.SupportsControlImageEncoding);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         var result = await generator.GenerateAsync(request with { Prompt = index.GetProperty("prompt").GetString()! }, options with

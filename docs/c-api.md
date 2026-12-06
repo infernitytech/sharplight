@@ -911,7 +911,7 @@ sharplight_free(result);
   stabilityai/stable-diffusion-3.5-large-controlnet-canny, `ControlCondition.Encoding`); an inpainting ControlNet takes the request's `image` when its `image`
   is NULL). SDXL refiners: `aesthetic_score`, `negative_aesthetic_score`, `refiner_start`.
 - **Info**: `sharplight_model_get_image_generation_info` gives the defaults (size, steps, guidance, sampler, image guidance, aesthetic
-  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags, `max_reference_images`, `control_nets`, `control_modes`), the same as
+  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags — `SHARPLIGHT_IMAGE_GENERATION_CONTROL_ENCODING`: the ControlNet takes `encoding` —, `max_reference_images`, `control_nets`, `control_modes`), the same as
   the server's `image_generation` model info.
 - Not exposed: explicit initial noise (`ImageGenerationOptions.InitialNoise`, for reproducing other implementations).
 
