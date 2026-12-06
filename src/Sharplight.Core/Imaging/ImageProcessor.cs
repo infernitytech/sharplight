@@ -3,7 +3,7 @@ using Sharplight.Vision;
 namespace Sharplight.Imaging;
 
 /// <summary>
-/// Applies an <see cref="ImageProcessorConfig"/> to images: antialiased resize (Pillow semantics: 8-bit passes, rounding and clamping like
+/// Applies an <see cref="ImageProcessorConfig"/> to images: antialiased resize (Pillow semantics: its fixed-point 8-bit passes, rounding and clamping bit for bit, like
 /// Hugging Face's image processors and torchvision), center crop, rescale and normalization to planar floats. Thread-safe.
 /// </summary>
 /// <param name="config">The preprocessing configuration.</param>
