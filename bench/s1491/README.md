@@ -104,6 +104,50 @@ python3 bench/s1491/report.py bench/results/s1491/<host> --md docs/benchmarks/14
 `matrix.py --dry-run` prints the plan. The int8 QDQ calibration of DINOv2-L peaks at ~20 GB RAM (`run.sh prepare` caps it at 45 GB);
 ORT's percentile / entropy calibrators keep every histogram and need > 50 GB there, hence MinMax.
 
+## Mac mini (#1493): Sharplight Metal / CPU vs ONNX Runtime CoreML EP / CPU EP
+
+The same files, inputs and references on the Mac mini (Apple M6, 16 GB unified memory). On macOS `matrix.py` runs `MAC_ENGINES`:
+
+| engine id | what |
+| --- | --- |
+| `sharplight-metal` | OnnxBench `metal` (`MetalProvider`), `--fast-precision` like the other GPU cells |
+| `sharplight-cpu-arm64` | OnnxBench `cpu` on the M6 (NEON) |
+| `ort-coreml` | `ort_cell.py ... coreml`: ORT's CoreML EP, MLProgram, `MLComputeUnits=ALL` (CoreML places ops on GPU / ANE / CPU), static shapes |
+| `ort-cpu-arm64` | `ort_cell.py ... cpu` on the M6 |
+
+TensorRT and the TensorRT EP are NVIDIA-only (status `n/a`, engine `tensorrt-mac`). Notes:
+
+- **CoreML needs static shapes.** The exports name every input dimension (`batch_size`, `num_channels`, `height`, `width`); with any of
+  them symbolic every later shape stays dynamic and the EP takes 6 of 615 nodes. `ort_cell.py` fixes all four with free-dimension
+  overrides, then CoreML takes the whole ViT-B graph. CoreML's compile is part of `loadS` (no model cache), ~1-2 min for ViT-B.
+  The cell JSON records `coremlNodes` / `graphNodes` / `coremlPartitions` (the report prints them in the load column).
+- **Quiet gate**: there is no nvidia-smi; `matrix.py` reads the GPU's `Device Utilization %` (ioreg, all processes together). A GPU
+  cell starts after <= `--limit` % over 5 s and is not retried as disturbed; the cell JSON keeps `gpuUtil` (median while it ran). CPU
+  cells wait for a 1-minute load <= 4 (12 cores). macOS' `mediaanalysisd` (Photos analysis, often a whole core for hours) was paused with
+  `kill -STOP` for the runs and resumed (`kill -CONT`) afterwards.
+- **Inputs**: `ref/` and `qdq/` come from fedora-blackwell's prepare run (artifacts `models/s1491-ref.tar.gz`, `models/s1491-qdq.tar.gz`;
+  extract into `$SHARPLIGHT_ONNX_MODELS/s1491/`): DINOv2-L's QDQ calibration needs ~20 GB RAM, and the references must come from one
+  ORT build. Fetch only the Hub files on the Mac (`prepare.download`, see run below). Recomputing ViT-B's inputs on the Mac gave
+  byte-identical files.
+- **Disk**: the Mac's disk is nearly full. CoreML's compile of DINOv2-L writes up to 5.5 GB to the temp folder (plus swap); below ~5 GB
+  free it fails ("volume is out of space"). A killed CoreML process leaves its `onnxruntime-*` temp folders behind: delete those whose pid
+  is gone. DINOv2-L's Hub files were deleted and re-downloaded between passes.
+- **Memory**: DINOv2-L at batch 32 under CoreML swaps (fp16 2.2 img/s) or is killed by macOS (SIGKILL, int8 files); `matrix.py` records a
+  SIGKILLed Mac cell as `n/a` ("does not fit"), not as a failure.
+
+```bash
+# venv with onnxruntime 1.32 (macOS wheel: CoreML EP), onnx, numpy, pillow, huggingface_hub
+ORT_PY=~/venvs/<venv>/bin/python
+$ORT_PY -c "import sys; sys.path.insert(0, 'bench/s1491'); import prepare, common; prepare.download(common.manifest())"
+mgent artifact get models/s1491-ref.tar.gz -x ~/models/onnx/s1491; mgent artifact get models/s1491-qdq.tar.gz -x ~/models/onnx/s1491
+ORT_PY=$ORT_PY MATRIX_ARGS="--budget-s 30 --cpu-budget-s 30" bench/s1491/run.sh pass1 pass2 merge
+# Sharplight-only re-run after an engine change (the ORT rows stay): passes pass1b / pass2b, merged over the folder
+ORT_PY=$ORT_PY MATRIX_ARGS="--engines sharplight-metal,sharplight-cpu-arm64 --budget-s 30 --cpu-budget-s 30" bench/s1491/run.sh pass1b pass2b
+$ORT_PY bench/s1491/best_pass.py bench/results/s1491/Mac-mini $PASS_ROOT/pass1b/Mac-mini $PASS_ROOT/pass2b/Mac-mini
+$ORT_PY bench/s1491/report.py bench/results/s1491/fedora-blackwell bench/results/s1491/Mac-mini --md docs/benchmarks/1493.md \
+  --svg-dir docs/benchmarks/1493
+```
+
 Profiles of the gap cells (batch 8): `ONNXBENCH_PROFILE_TOP=40 OnnxBench <manifest> cuda --batch 8 --profile` (Sharplight per-kernel
 times), `kernel_profile.py <model> <precision> ort-cuda|ort-trt|tensorrt 8` (CUPTI kernel records through the `cupti-python`
 wheel; no nsys on the host) for the references; see docs/benchmarks/1491.md "Gaps".

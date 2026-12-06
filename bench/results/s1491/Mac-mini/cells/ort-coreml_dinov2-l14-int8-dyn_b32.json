@@ -1,0 +1,16 @@
+{
+ "foreignSm": 0,
+ "gpuUtil": 0.0,
+ "loadBefore": 6.0,
+ "loadAfter": 2.8,
+ "cell": "ort-coreml_dinov2-l14-int8-dyn_b32",
+ "engine": "ort-coreml",
+ "model": "dinov2-l14",
+ "precision": "int8-dyn",
+ "batch": 32,
+ "attempt": 1,
+ "wallS": 242.6,
+ "quietNote": "",
+ "status": "n/a",
+ "note": "does not fit: killed by macOS under memory pressure (16 GB unified memory, SIGKILL)"
+}
