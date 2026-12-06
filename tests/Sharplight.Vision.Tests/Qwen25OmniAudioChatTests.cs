@@ -225,7 +225,7 @@ public class Qwen25OmniAudioChatTests
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen2.5-omni" }, images, audio);
         Assert.True(service.SupportsAudioInVideo);
         // The processor's resize (torchvision's antialiased bicubic on uint8 frames, fixed-point weights): ours against its frames, recovered from its
-        // patches. The shared image resize computes in float, so upscaled frames differ by a level or two in about 1 % of the bytes.
+        // patches. VisionParameters.VideoResizeArithmetic (torchvision, #1846) reproduces it bit for bit.
         int resizedWidth = v.GetProperty("resized_width").GetInt32();
         int resizedHeight = v.GetProperty("resized_height").GetInt32();
         var original = Frames(Path.Combine(refs, name + ".video.rgb"), frameCount, width, height);
@@ -238,7 +238,7 @@ public class Qwen25OmniAudioChatTests
         for (int f = 0; f < frameCount; f++)
         {
             var ours = VisionPreprocessor.Resize(original[f].Rgb.ToArray(), width, height, resizedWidth, resizedHeight, p.ResizeFilter,
-                p.ResizePassOrder == VisionParameters.PillowResizePassOrder);
+                p.VideoResizeReference);
             var theirs = resized[f].Rgb.Span;
             for (int i = 0; i < ours.Length; i++)
             {
@@ -250,7 +250,8 @@ public class Qwen25OmniAudioChatTests
 
         double share = differing / (double)(frameCount * resizedWidth * resizedHeight * 3);
         Console.Error.WriteLine($"Qwen2.5-Omni tiny {name}: resized frames differ in {share:P2} of the bytes, by at most {largest}");
-        Assert.True(largest <= 2 && share < 0.05, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
+        // torchvision's uint8 arithmetic (#1846): the frames match bit for bit.
+        Assert.True(largest == 0, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
 
         // The rest runs on the processor's resized frames, so the tower and the answer see the same pixels as the reference.
         var video = new VideoClip(resized, v.GetProperty("fps").GetDouble())
