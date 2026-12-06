@@ -96,6 +96,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   placeholders). `OpenVlaOftImagePreprocessing` is TensorFlow's `crop_and_resize` center crop, byte-exact. Letterboxing (v01) pads to a square before
   the resize (`PrismaticImageEncoder.Letterbox`), unlike `ImageResizeMode.Contain`. Assets on fedora-ws: `~/models/vla/{openvla-oft-libero,
   openvla-v01-7b,tiny-openvla-oft,tiny-openvla-v01}`, openvla-oft clone `~/src/openvla-oft`, TF venv `~/venvs/tfcrop`.
+  OFT variants (#1912, model-support/1912.md): FiLM's `vision_backbone--*.pt` replaces the shards' towers (peft LoRA merged at import with alpha
+  min(rank, 16); `layers.{l}.film.scale/shift`), `PrismaticVisionGraph` then takes `film_tokens` (prompt + stop token, averaged over
+  `token_embedding.weight`, which the vision component shares) and modulates after the attention residual (`TowerBlocks.Layers(afterAttention)`).
+  `OftPlatform` falls back to the checkpoint path for datasets without a platform keyword. `~/venvs/vla` has peft 0.11.1 for the FiLM reference.
+  Assets: `~/models/vla/{openvla-oft-bridge,openvla-oft-xarm-film-bridge,tiny-openvla-oft-film,tiny-openvla-oft-aloha}`.
   MiniVLA (#1911, model-support/1911.md): Prismatic *training* runs (`PrismaticVlaHfMapping`, model type `prismatic_vla` for a `config.json` with a
   `vla` object; the importer opens `checkpoints/step-*.pt` instead of shards) map onto the same `openvla` adapter; what HF OpenVLA hard-codes comes from
   openvla-mini's registries in the mapping (base VLMs, action tokenizers). Qwen2.5's text config is built from the checkpoint's shapes (opened once more in

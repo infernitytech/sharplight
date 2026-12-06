@@ -13,7 +13,8 @@ namespace Sharplight.Architectures;
 /// The <see cref="IRobotActionPredictor"/> of OpenVLA-OFT policies (<see cref="OpenVlaAdapter"/> with an L1-regression head), as openvla-oft's
 /// <c>get_vla_action</c> runs them: every camera image is center-cropped (<see cref="OpenVlaOftImagePreprocessing"/>), preprocessed per tower and
 /// encoded (<see cref="PrismaticImageEncoder"/>); the robot state is normalized with the dataset's range (<c>2 (s − low) / (high − low + 1e-8) − 1</c>
-/// where the mask is set, clipped to [−1, 1]); <see cref="OpenVlaOftGraph"/> predicts the whole action chunk in one pass, which is mapped back with
+/// where the mask is set, clipped to [−1, 1]); FiLM towers (#1912) take the prompt's mean token embedding (<see cref="FilmTokens"/>);
+/// <see cref="OpenVlaOftGraph"/> predicts the whole action chunk in one pass, which is mapped back with
 /// <c>(x + 1) / 2 · (high − low + 1e-8) + low</c> where the dataset's action mask is set.
 /// </summary>
 internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
@@ -43,7 +44,7 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
         _encoder = new PrismaticImageEncoder(model);
         var extractor = model.Description.Component(ModelComponentRoles.FeatureExtractor);
         _imageCount = extractor.Config.TryGetValue(OpenVlaAdapter.ImageCountKey, out var count) ? count.GetInt32() : 1;
-        Cameras = [.. Enumerable.Range(0, _imageCount).Select(CameraName)];
+        Cameras = [.. Enumerable.Range(0, _imageCount).Select(i => CameraName(i, _imageCount))];
         _cropScale = extractor.Config.TryGetValue(OpenVlaAdapter.CropScaleKey, out var crop) ? crop.GetSingle() : 0f;
         var decoder = model.Description.Component(ModelComponentRoles.Decoder);
         _horizon = decoder.Config[OpenVlaAdapter.HorizonKey].GetInt32();
@@ -88,12 +89,19 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
     public static bool Handles(TaskModel model)
         => model.Description.TryGetComponent(ModelComponentRoles.Decoder, out var decoder) && decoder.Graphs.Contains(OpenVlaOftGraph.GraphName);
 
-    /// <summary>The name of camera <paramref name="index"/>: OFT's LIBERO / ALOHA order puts the third-person view first, then the wrist views.</summary>
-    private static string CameraName(int index)
-        => index switch
+    /// <summary>
+    /// The name of camera <paramref name="index"/> of <paramref name="count"/>: openvla-oft's LIBERO / Bridge order puts the third-person view first,
+    /// then the wrist view; ALOHA's three cameras are the high camera, then the left and right wrists (<c>get_aloha_image</c>, <c>get_left_wrist_img</c>,
+    /// <c>get_right_wrist_img</c>).
+    /// </summary>
+    private static string CameraName(int index, int count)
+        => (index, count) switch
         {
-            0 => "third-person",
-            1 => "wrist",
+            (0, 3) => "high",
+            (1, 3) => "left wrist",
+            (2, 3) => "right wrist",
+            (0, _) => "third-person",
+            (1, _) => "wrist",
             _ => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"wrist {index}"),
         };
 
@@ -174,6 +182,13 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
     /// <summary>The prompt's tokens for an instruction: the start token, the template's text and the suffix token.</summary>
     /// <param name="instruction">The instruction.</param>
     internal int[] PromptTokens(string instruction) => OpenVlaPrompt.Tokens(_tokenizer, _template, _suffix, instruction);
+
+    /// <summary>
+    /// The tokens whose mean embedding conditions FiLM towers: openvla-oft averages the embeddings of every row that is not an action placeholder —
+    /// the prompt (<see cref="PromptTokens"/>) and the stop token.
+    /// </summary>
+    /// <param name="tokens">The prompt's tokens.</param>
+    internal int[] FilmTokens(int[] tokens) => [.. tokens, _stopToken];
 
     /// <summary>The normalized state openvla-oft feeds the proprio projector.</summary>
     /// <param name="state">The robot state.</param>
@@ -273,6 +288,8 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
         CancellationToken cancellationToken)
     {
         Compile(cancellationToken);
+        var tokens = PromptTokens(observation.Instruction);
+        var filmTokens = _encoder.Film ? FilmTokens(tokens) : null;
         int rows = _encoder.ImageRows * _encoder.Hidden;
         var imageRows = new float[_imageCount * rows];
         for (int c = 0; c < _imageCount; c++)
@@ -282,7 +299,7 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
             var cropped = Crop(image);
             try
             {
-                _encoder.Encode(cropped, cancellationToken).CopyTo(imageRows, c * rows);
+                _encoder.Encode(cropped, filmTokens, cancellationToken).CopyTo(imageRows, c * rows);
             }
             finally
             {
@@ -294,7 +311,7 @@ internal sealed class OpenVlaOftActionPredictor : IRobotActionPredictor
         }
 
         var normalizedState = _stateDim > 0 ? NormalizeState(state, dataset) : [];
-        var (normalized, _) = Run(imageRows, PromptTokens(observation.Instruction), normalizedState, cancellationToken);
+        var (normalized, _) = Run(imageRows, tokens, normalizedState, cancellationToken);
         var action = statistics.Action;
         var actions = new float[normalized.Length];
         for (int i = 0; i < normalized.Length; i++)

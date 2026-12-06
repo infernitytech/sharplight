@@ -45,6 +45,7 @@ def _bidirectional(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=F
 F.scaled_dot_product_attention = _bidirectional
 
 from prismatic.models.action_heads import L1RegressionActionHead  # noqa: E402,F401
+from prismatic.models.film_vit_wrapper import FiLMedPrismaticVisionBackbone  # noqa: E402,F401
 from prismatic.models.projectors import ProprioProjector  # noqa: E402,F401
 from prismatic.vla import constants  # noqa: E402,F401
 

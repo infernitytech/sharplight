@@ -31,6 +31,7 @@ internal sealed class PrismaticImageEncoder : IDisposable
         ImageRows = vision.Config[OpenVlaAdapter.ImageRowsKey].GetInt32();
         Hidden = EmbeddingWidth(model.Definition);
         ImageSize = ImageProcessorConfig.FromJson(extractor.Config[OpenVlaAdapter.ImageProcessorsKey][0]).Width;
+        Film = vision.Config.TryGetValue(OpenVlaAdapter.FilmKey, out var film) && film.ValueKind == System.Text.Json.JsonValueKind.True;
         if (extractor.Config.TryGetValue(OpenVlaAdapter.LetterboxFillKey, out var fill) && fill.ValueKind == System.Text.Json.JsonValueKind.Array)
         {
             _letterboxFill = [.. fill.EnumerateArray().Select(v => (byte)v.GetInt32())];
@@ -46,6 +47,9 @@ internal sealed class PrismaticImageEncoder : IDisposable
     /// <summary>The square side the first tower's preprocessing resizes to.</summary>
     public int ImageSize { get; }
 
+    /// <summary>Whether the towers are FiLM-modulated by the prompt (OpenVLA-OFT, #1912): <see cref="Encode(RgbImage, IReadOnlyList{int}?, CancellationToken)"/> then needs the prompt's tokens.</summary>
+    public bool Film { get; }
+
     /// <summary>Compiles the vision graph.</summary>
     /// <param name="cancellationToken">Cancels the compilation.</param>
     public void Compile(CancellationToken cancellationToken)
@@ -54,7 +58,13 @@ internal sealed class PrismaticImageEncoder : IDisposable
     /// <summary>The image's language-model rows [image rows, hidden] (compiles the vision graph on first use).</summary>
     /// <param name="image">The camera image.</param>
     /// <param name="cancellationToken">Cancels the lazy compilation.</param>
-    public float[] Encode(RgbImage image, CancellationToken cancellationToken = default)
+    public float[] Encode(RgbImage image, CancellationToken cancellationToken = default) => Encode(image, null, cancellationToken);
+
+    /// <summary>The image's language-model rows [image rows, hidden] (compiles the vision graph on first use).</summary>
+    /// <param name="image">The camera image.</param>
+    /// <param name="filmTokens">FiLM models (<see cref="Film"/>): the tokens whose mean embedding modulates the towers; else ignored.</param>
+    /// <param name="cancellationToken">Cancels the lazy compilation.</param>
+    public float[] Encode(RgbImage image, IReadOnlyList<int>? filmTokens, CancellationToken cancellationToken = default)
     {
         var processed = new ProcessedImage[_processors.Length];
         var square = Letterbox(image);
@@ -65,7 +75,7 @@ internal sealed class PrismaticImageEncoder : IDisposable
                 processed[i] = _processors[i].Process(square, _model.BufferPool);
             }
 
-            return EncodeProcessed(processed, cancellationToken);
+            return EncodeProcessed(processed, filmTokens, cancellationToken);
         }
         finally
         {
@@ -117,8 +127,9 @@ internal sealed class PrismaticImageEncoder : IDisposable
 
     /// <summary>The language-model rows of already preprocessed planes, one <see cref="ProcessedImage"/> per tower.</summary>
     /// <param name="processed">The towers' planes.</param>
+    /// <param name="filmTokens">FiLM models (<see cref="Film"/>): the tokens whose mean embedding modulates the towers; else ignored.</param>
     /// <param name="cancellationToken">Cancels the lazy compilation.</param>
-    public float[] EncodeProcessed(IReadOnlyList<ProcessedImage> processed, CancellationToken cancellationToken = default)
+    public float[] EncodeProcessed(IReadOnlyList<ProcessedImage> processed, IReadOnlyList<int>? filmTokens = null, CancellationToken cancellationToken = default)
     {
         Compile(cancellationToken);
         var vision = _vision!;
@@ -129,7 +140,19 @@ internal sealed class PrismaticImageEncoder : IDisposable
             vision.SetInput<float>(vision.Graph.Inputs.First(v => v.Input!.Name == name), (ReadOnlySpan<float>)patches.Span);
         }
 
-        vision.Run(new RunParameters());
+        var run = new RunParameters();
+        if (Film)
+        {
+            if (filmTokens is not { Count: > 0 })
+            {
+                throw new ArgumentException("This model's vision towers are FiLM-modulated by the prompt: pass its tokens.", nameof(filmTokens));
+            }
+
+            vision.SetInput<int>(vision.Graph.Inputs.First(v => v.Input!.Name == PrismaticVisionGraph.FilmTokensInput), filmTokens.ToArray());
+            run.Symbols[PrismaticVisionGraph.FilmTokenSymbol] = filmTokens.Count;
+        }
+
+        vision.Run(run);
         var rows = new float[ImageRows * Hidden];
         vision.GetOutput<float>(PrismaticVisionGraph.EmbeddingsOutput, rows);
         return rows;
