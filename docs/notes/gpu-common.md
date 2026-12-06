@@ -9,6 +9,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
 
+- Transposing copies (#1950): `EmitCopy` sends a same-type dense copy of a view whose unit-stride axis is not the destination's innermost axis
+  (after dropping size-1 axes and merging axes both sides walk together) to `TryEmitTiledTranspose` — 32 x 32 tiles through shared memory,
+  launch `<name>-tiled`, from 64K elements, 2- / 4-byte elements, static shapes. The generic copy reads such views one sector per element
+  (ESMFold's [P, P, 128] permutes: 4.7 vs ~1.05 ms per launch at P = 1024). Copies whose innermost axis stays contiguous keep the generic
+  (batchable) copy. `SHARPLIGHT_TILED_TRANSPOSE=0` for A/B; `TiledTransposeTests`.
+
 - Unit order and arena (#1273): `GraphLowerer.Schedule` sorts units by dependency level so independent launches share a batch, which
   hoists every independent branch's first steps together. `PrefersGraphOrder` estimates the activation peak of both orders
   (`EstimatePeakActivations`) and keeps graph order (levels still set) when the level order's is above 2x and 256 MiB more
