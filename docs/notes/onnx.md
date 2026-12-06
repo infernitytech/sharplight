@@ -99,6 +99,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the same values, no dequantizing Mul in front), which CUDA runs on `conv_int8.cu` (docs/notes/cuda.md), Vulkan with int8 cooperative matrices on `conv_int8.slang`
   (#1723, docs/notes/vulkan.md) and every other backend as a plain f32 conv; `QuantizedProducts.ConvCodes` gives the backends the codes and row scales back. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
   from the producer (#1702, below); a faster Vulkan int8 GEMM (#1704).
+  Requantization with the same scale (#1903, docs/benchmarks/1903.md): `Clip(Round(Relu?(Clip(Round(x / s)) · s) / s))` (the output QDQ →
+  ReLU → input QDQ every int8 conv of a QDQ CNN ends in, also after the residual Add) becomes one `Clip(Round(x / s))` with the intersected
+  bounds ([0, 127] with the ReLU): exact for f32 s in [1e-30, 1e30], so the conv epilogue does one division / rounding / clamp. The divisor and
+  the dequantize constant must be the same f32 (not merely `PatternValues.Close`).
   CPU (#1794, cpu-kernels.md "Dynamic int8 products"): the codes' Div / Round / Clip, the column scale, the output QDQ and the bias run inside
   `DynamicInt8MatMulOp` (codes packed from the f32 rows), leftover chains as one `FakeQuantOp`.
 - QDQ activation codes from their producer (#1702, docs/benchmarks/1702.md): the row kernel computing `Clip(Round(x / s))` (a LayerNorm folds
