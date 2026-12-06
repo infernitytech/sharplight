@@ -49177,6 +49177,75 @@
       ]
     },
     {
+      "id": "evo2-7b",
+      "name": "Evo 2 7B (StripedHyena 2, 1M context)",
+      "kind": "bio-sequence",
+      "family": "Evo",
+      "architecture": "striped_hyena",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Arc Institute",
+        "countryOfOrigin": "US",
+        "url": "https://arcinstitute.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-pytorch",
+          "label": "BF16 PyTorch",
+          "format": "pytorch",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 16234267563,
+          "companions": [],
+          "repository": "arcinstitute/evo2_7b",
+          "revision": "bda0089f92582d5baabf0f22d9fc85f3588f6b58",
+          "include": [
+            "config.json",
+            "evo2_7b.pt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 87,
+              "gitOid": "9fcc468be76feea193bc080d6255d9f646046731"
+            },
+            {
+              "path": "evo2_7b.pt",
+              "size": 13766621200,
+              "sha256": "c66645929dc1b9c631f5be656da8726f38946315dc9167000a615dd626fcecf4"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "vortex (github.com/Zymrael/vortex), the evo2 package\u0027s reference implementation (float32, CPU; Transformer Engine FP8 input projections in float32, flash-attn / triton kernels replaced by torch, Hyena convolutions by FFT)",
+        "summary": "3 DNA sequences (21-110 bases): sequence log-likelihoods within 6.5e-5 nats per base, 6 log-likelihood-ratio variant scores within 0.002 nats, prompt logits within 4.2e-5 of the logit scale, token-by-token decoding (FIR / modal recurrences) within 1.6e-4, the greedy continuation identical at all 16 steps (CPU, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "EvoReferenceTests.ScoresLikeTheRemoteCode",
+          "EvoReferenceTests.GeneratesLikeTheRemoteCode"
+        ]
+      },
+      "notes": "Causal DNA language model: StripedHyena 2 (32 blocks: 9 short-FIR HCS, 9 medium-FIR HCM with 128-tap filters, 9 modal long-convolution HCL, 5 rotary attention blocks with 128x linear position scaling); byte tokens, one per base; a language model (sequence generation) and an IBioSequenceModel (alphabet dna, causal): sequence log-likelihoods, log-likelihood-ratio variant scores, embeddings; context 1,048,576 bases (evo2-7b-1m config); the architecture comes from the evo2 package\u0027s published config (the repository ships only the torch checkpoint); CPU only until the GPU ModalScan kernel (#1864)",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "arcinstitute/evo2_7b",
+            "formats": "PyTorch"
+          }
+        }
+      ]
+    },
+    {
       "id": "esmc-300m",
       "name": "ESM C 300M",
       "kind": "bio-sequence",

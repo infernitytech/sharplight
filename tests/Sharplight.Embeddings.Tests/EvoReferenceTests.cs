@@ -13,7 +13,7 @@ namespace Sharplight.Embeddings.Tests;
 /// vortex (Fixtures/make_evo2_reference.py, float32 on the CPU, the FP8 input projections in float32): tiny-random-evo2 is a random 6-block model
 /// with every block kind (HCS, HCM with a 128-tap filter, HCL, attention with linear rope scaling and bf16 rotary frequencies; vortex's .pt layout
 /// with Transformer Engine extra state, artifact <c>models/tiny-random-evo2-issue-1850.tar.gz</c>), evo2_1b_base the published 1B
-/// (arcinstitute/evo2_1b_base). Skipped when a model is missing.
+/// (arcinstitute/evo2_1b_base), evo2_7b the 7B with 1M context (linear rope scaling 128). Skipped when a model is missing.
 /// </summary>
 public class EvoReferenceTests
 {
@@ -21,13 +21,13 @@ public class EvoReferenceTests
     {
         { "tiny-random-evo", "hf", "cpu" }, { "tiny-random-evo", "hf", "vulkan" }, { "tiny-random-evo", "slm", "cpu" },
         { "evo-1-131k-base", "hf", "cpu" },
-        { "tiny-random-evo2", "hf", "cpu" }, { "tiny-random-evo2", "slm", "cpu" }, { "evo2_1b_base", "hf", "cpu" },
+        { "tiny-random-evo2", "hf", "cpu" }, { "tiny-random-evo2", "slm", "cpu" }, { "evo2_1b_base", "hf", "cpu" }, { "evo2_7b", "hf", "cpu" },
     };
 
     public static TheoryData<string, string> LanguageModels => new()
     {
         { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" },
-        { "tiny-random-evo2", "cpu" }, { "evo2_1b_base", "cpu" },
+        { "tiny-random-evo2", "cpu" }, { "evo2_1b_base", "cpu" }, { "evo2_7b", "cpu" },
     };
 
     private static IBioSequenceModel Load(string model, string format, string device)

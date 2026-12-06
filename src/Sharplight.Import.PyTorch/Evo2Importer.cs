@@ -34,7 +34,7 @@ namespace Sharplight.Import.PyTorch;
 /// </para>
 /// <para>The 40B ships as <c>evo2_40b.pt.part0</c> / <c>.part1</c>, byte ranges of one file: concatenate them into <c>evo2_40b.pt</c> first, as the evo2 package does.</para>
 /// </remarks>
-public sealed partial class Evo2Importer : IModelImporter
+internal sealed partial class Evo2Importer : IModelImporter
 {
     /// <summary>The format id.</summary>
     public const string FormatName = "evo2";
@@ -102,7 +102,8 @@ public sealed partial class Evo2Importer : IModelImporter
     {
         string checkpoint = CheckpointOf(path) ?? throw new NotSupportedException($"{path}: no Evo 2 checkpoint (.pt) found.");
         var config = Evo2Config.Find(checkpoint) ?? throw new NotSupportedException(
-            $"{Path.GetFileName(checkpoint)}: no Evo 2 config — put the evo2 package's YAML for this checkpoint (evo2/configs/*.yml) beside it, or use one of the published names (evo2_1b_base, evo2_7b, evo2_40b, ...).");
+            $"{Path.GetFileName(checkpoint)}: no Evo 2 config — put the evo2 package's YAML for this checkpoint (evo2/configs/*.yml) beside it, "
+            + "or use one of the published names (evo2_1b_base, evo2_7b, evo2_40b, ...).");
         if (config.Unsupported().ToList() is { Count: > 0 } unsupported)
         {
             throw new NotSupportedException($"{Path.GetFileName(checkpoint)}: {string.Join("; ", unsupported)} not supported.");
