@@ -211,12 +211,6 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #endif
 #define MQN_RXS (MQN_BM * 128)
 #define MQN_RXST (MQN_RXS + MQN_XD)
-// The raw ring's activation block scales: row r's two 16-byte chunks (blocks 0-1, 2-3) swapped where MQN_XSW(r) is 1, so the eight rows
-// g of a fragment's scale reads (32-byte row stride: rows g and g + 4 on the same banks) hit different banks (MQN_XSWZ 1, #1387).
-#ifndef MQN_XSWZ
-#define MQN_XSWZ 0
-#endif
-#define MQN_XSW(r) (MQN_XSWZ ? (((r) >> 2) & 1u) : 0u)
 #define MQN_RWS (MQN_BN * 64)
 #define MQN_RWST (MQN_RWS + MQN_BN * 16)
 #define MQN_RW0 (MQN_RXN * MQN_RXST)
@@ -1346,7 +1340,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
         else if (u < xitems)
         {
             const mq_u32 v = u - MQN_BM * 8, r = v >> 1, c = v & 1;
-            rdst[i] = MQN_RXS + r * 32 + ((c ^ MQN_XSW(r)) << 4);
+            rdst[i] = MQN_RXS + r * 32 + c * 16;
             rsrc[i] = MQN_XROW(r) + K + c * 16;
             xdead |= (MQN_SKIP && t0 + r >= rowsT ? 1u : 0u) << i;
             rab[i] = 32;
@@ -1570,8 +1564,7 @@ MQN_UNROLL(MQN_RKB_UNROLL)
 #pragma unroll
                     for (int h = 0; h < 2; h++)
                     {
-                        const mq_u32 r = MQN_FROW(i) + g + h * 8;
-                        xsc[i][h] = *(const float2*)(xdp + r * 8 + ((((kb >> 1) ^ MQN_XSW(r)) << 2) | ((kb & 1) << 1)));
+                        xsc[i][h] = *(const float2*)(xdp + (MQN_FROW(i) + g + h * 8) * 8 + kb * 2);
                     }
                 }
 #if MQN_FMT == 5
