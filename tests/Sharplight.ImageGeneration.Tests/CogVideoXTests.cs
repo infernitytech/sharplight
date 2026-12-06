@@ -205,11 +205,11 @@ public sealed class CogVideoXTests
         for (int k = 0; k < preview.Count; k++)
         {
             var frame = result.Video.Frames[Math.Max(4 * k - 3, 0)];
-            var small = BoxDownscale(frame, preview[k].Width, preview[k].Height);
+            var small = PreviewColours.BoxDownscale(frame, preview[k].Width, preview[k].Height);
             byte[] rgb = preview[k].Rgb.AsArray();
             double psnr = Env.Psnr(rgb, small.Rgb.AsArray());
             // Mean colour per channel, 0..255: the tint a viewer sees.
-            double meanError = Enumerable.Range(0, 3).Max(c => Math.Abs(ChannelMean(rgb, c) - ChannelMean(small.Rgb.AsArray(), c)));
+            double meanError = Enumerable.Range(0, 3).Max(c => Math.Abs(PreviewColours.ChannelMean(rgb, c) - PreviewColours.ChannelMean(small.Rgb.AsArray(), c)));
             worst = Math.Min(worst, psnr);
             worstMean = Math.Max(worstMean, meanError);
             if (output.Length > 0)
@@ -226,46 +226,6 @@ public sealed class CogVideoXTests
         // the linear fit lifts by 22.1 / 255 (24.6 dB), right hue and structure.
         Assert.True(worstMean < 25, $"preview tint: a channel mean is {worstMean:F1} / 255 off");
         Assert.True(worst > 15, $"preview: worst PSNR {worst:F1} dB");
-    }
-
-    private static double ChannelMean(byte[] rgb, int channel)
-    {
-        double sum = 0;
-        for (int i = channel; i < rgb.Length; i += 3)
-        {
-            sum += rgb[i];
-        }
-
-        return sum / (rgb.Length / 3);
-    }
-
-    /// <summary>An RGB image box-filtered down by whole factors.</summary>
-    private static RgbImage BoxDownscale(RgbImage image, int width, int height)
-    {
-        int fx = image.Width / width, fy = image.Height / height;
-        byte[] source = image.Rgb.AsArray();
-        var target = new byte[width * height * 3];
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                for (int c = 0; c < 3; c++)
-                {
-                    int sum = 0;
-                    for (int dy = 0; dy < fy; dy++)
-                    {
-                        for (int dx = 0; dx < fx; dx++)
-                        {
-                            sum += source[((y * fy + dy) * image.Width + x * fx + dx) * 3 + c];
-                        }
-                    }
-
-                    target[(y * width + x) * 3 + c] = (byte)((sum + fx * fy / 2) / (fx * fy));
-                }
-            }
-        }
-
-        return new RgbImage(width, height, target);
     }
 
     private static async Task RunAgainstReference(string variant, string reference, Runtime.DeviceSlot slot, string device, bool? tiledDecode)

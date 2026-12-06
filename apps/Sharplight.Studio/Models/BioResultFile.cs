@@ -55,6 +55,22 @@ internal sealed class BioResultFile
     [System.Text.Json.Serialization.JsonIgnore]
     public float[]? Contacts { get; set; }
 
+    /// <summary>The likelihood: Σ log p(token | the tokens before it) over the scored tokens (natural log).</summary>
+    public double? LogLikelihood { get; set; }
+
+    /// <summary>The likelihood: the tokens scored (all but the first).</summary>
+    public int ScoredTokens { get; set; }
+
+    /// <summary>The mean log-probability per scored token (0 when none is scored).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double MeanLogLikelihood => ScoredTokens == 0 ? 0 : (LogLikelihood ?? 0) / ScoredTokens;
+
+    /// <summary>The likelihood as CSV: <c>name,tokens,scored_tokens,log_likelihood,mean_log_likelihood</c>.</summary>
+    public string LikelihoodCsv()
+        => "name,tokens,scored_tokens,log_likelihood,mean_log_likelihood\n"
+           + $"{Escape(Name)},{Residues.Count.ToString(CultureInfo.InvariantCulture)},{ScoredTokens.ToString(CultureInfo.InvariantCulture)},"
+           + $"{(LogLikelihood ?? 0).ToString("R", CultureInfo.InvariantCulture)},{MeanLogLikelihood.ToString("R", CultureInfo.InvariantCulture)}\n";
+
     /// <summary>Structure: the trunk recycles of the prediction.</summary>
     public int? Recycles { get; set; }
 

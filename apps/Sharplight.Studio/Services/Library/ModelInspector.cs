@@ -50,6 +50,13 @@ internal static class ModelInspector
 
             string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null,
                 definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionQueryMarker) || definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionImagePrompt), ClassifierLabelsOf(definition));
+            if (kind == ModelKinds.TextGeneration && graphs.Contains(WellKnown.DecodeGraph) && definition.Metadata.TryGetValue(CanonicalKeys.BioSequenceAlphabet, out var alphabet) && alphabet is string)
+            {
+                // A causal DNA language model (Evo 1 / StripedHyena: a language model marked with its alphabet) runs on the Bio page, as the engine's
+                // BioSequenceModelFactory serves it (sequence likelihoods, log-likelihood-ratio variant scores, embeddings).
+                kind = ModelKinds.BioSequence;
+            }
+
             if (kind == ModelKinds.TextGeneration && graphs.Contains(AudioEncodeGraph) && graphs.Contains(WellKnown.DecodeMultimodalGraph))
             {
                 // A package built with a chat audio tower (MiniCPM-o's audio GGUF as the audio auxiliary): LlmModel.SupportsAudio.
@@ -68,6 +75,40 @@ internal static class ModelInspector
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             return new InspectedModel(ModelCapabilities.None, null, null, ModelKinds.TextGeneration, KindInferred: true, Precompiled: []);
+        }
+    }
+
+    /// <summary>
+    /// Whether the checkpoint's tokenizer is Evo's remote-code <c>ByteTokenizer</c> (<c>auto_map.AutoTokenizer</c> of <c>tokenizer_config.json</c> or
+    /// <c>config.json</c>), the HF importer's mark of a DNA model (<c>HfTokenizerTranslator.IsByteTokenizer</c>).
+    /// </summary>
+    private static bool NamesByteTokenizer(System.Text.Json.JsonElement config, string directory)
+    {
+        static bool Names(System.Text.Json.JsonElement root)
+            => root.ValueKind == System.Text.Json.JsonValueKind.Object && root.TryGetProperty("auto_map", out var map) && map.ValueKind == System.Text.Json.JsonValueKind.Object
+               && map.TryGetProperty("AutoTokenizer", out var entry)
+               && (entry.ValueKind == System.Text.Json.JsonValueKind.Array ? entry.EnumerateArray().FirstOrDefault() : entry) is { ValueKind: System.Text.Json.JsonValueKind.String } name
+               && name.GetString()!.EndsWith(".ByteTokenizer", StringComparison.Ordinal);
+
+        if (Names(config))
+        {
+            return true;
+        }
+
+        try
+        {
+            string path = System.IO.Path.Combine(directory, "tokenizer_config.json");
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+            return Names(document.RootElement);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return false;
         }
     }
 
@@ -385,6 +426,11 @@ internal static class ModelInspector
                 && esmArchitectures.EnumerateArray().Any(entry => entry.GetString() is { } name && name.EndsWith("Classification", StringComparison.Ordinal))))
         {
             return ModelKinds.BioSequence;   // ESM-2 protein language models (EsmForMaskedLM); not fine-tuned classifiers
+        }
+
+        if (modelType == "stripedhyena" && NamesByteTokenizer(root, System.IO.Path.GetDirectoryName(config)!))
+        {
+            return ModelKinds.BioSequence;   // Evo 1 (StripedHyena with Evo's ByteTokenizer): a causal DNA model, served as IBioSequenceModel (#1849, #1865)
         }
 
         if (modelType == "openvla")

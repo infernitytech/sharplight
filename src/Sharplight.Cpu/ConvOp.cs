@@ -168,6 +168,7 @@ internal sealed unsafe partial class ConvOp : CpuOp
             }
         }
 
+        InitAccelerate(weights);
         if (weights != wDense)
         {
             Mem.Free((byte*)weights);
@@ -189,6 +190,7 @@ internal sealed unsafe partial class ConvOp : CpuOp
         Mem.Free((byte*)_tapOffsets);
         Mem.Free((byte*)_kOffsets);
         Mem.Free((byte*)_xsub);
+        Mem.Free((byte*)_wacc);
     }
 
     public override void Run(RunParameters p)
@@ -210,6 +212,12 @@ internal sealed unsafe partial class ConvOp : CpuOp
             return;
         }
 
+        if (AccelerateRun())
+        {
+            RunAccelerate();
+            return;
+        }
+
         FillBiasPanels();
         Plan();
         if (_shifted)
@@ -227,15 +235,7 @@ internal sealed unsafe partial class ConvOp : CpuOp
 
         if (_subsample)
         {
-            long floats = _n * _c * _hw;
-            if (floats > _xsubFloats)
-            {
-                Mem.Free((byte*)_xsub);
-                _xsub = (float*)Mem.Alloc(floats * 4, false);
-                _xsubFloats = floats;
-            }
-
-            CpuParallel.For((int)(_n * _c), _subsampleBody);
+            Subsample();
         }
 
         CpuParallel.For(_g * _mBlocks * _cBlocks, _gemmBody);

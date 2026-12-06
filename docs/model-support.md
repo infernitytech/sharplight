@@ -1335,7 +1335,7 @@ HTTP `video_url` data URLs, CLI `--video` / `/video`, Studio attachments) decode
 (`ChatVideoSampling`: `smart_nframes` with 2 fps, 4 … 768 frames, `linspace` indices, `fetch_video`'s `smart_resize` with the 128,000-token pixel
 budget, torchvision's antialiased bicubic; checked against qwen-omni-utils by `ChatVideoDecoderTests`), the track as mono (`use_audio_in_video: false`
 / `VideoData.UseAudio` drops it); `Qwen25OmniVideoFileTests` runs a clip with sound end to end on the tiny model. Not done:
-the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
+the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs of the video cases (audio chat on the GPU: #963, below).
 Qwen2-VL / Qwen2.5-VL video (#1068): the importers set the same keys for `qwen2_vl` / `qwen2_5_vl` checkpoints (`QwenVisionHfMapping`) and the
 `qwen2vl_merger` / `qwen2.5vl_merger` mmprojs (`ClipGgufMapping`): `video.token` `<|video_pad|>` (the release template writes
 `<|vision_start|><|video_pad|><|vision_end|>`), `video.positions_per_second` 0 for Qwen2-VL (slice t at time position t) and
@@ -1375,7 +1375,11 @@ you, ask what you can do for your country.""), top-5 log-probabilities within 7.
 at 16.6 GB): audio rows 1.9e-5 / 1.9e-5, all 32 greedy tokens identical on both ("The speaker says:\n\n"And so my fellow Americans, ask not what your
 country can do for you; ask what you can do for your country."\n\nThis is a" / "The transcription of the recording is: ..."), top-5 log-probabilities
 within 1.6e-2 / 9.5e-3; the 3B passes there too (rows 2.4e-5 / 4.3e-5, log-probabilities 6.1e-3 / 7.2e-3). Both are catalog entries (section 1.3 of
-docs/compatible-models.md; the 3B under the Qwen Research licence, the 7B Apache-2.0). Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`
+docs/compatible-models.md; the 3B under the Qwen Research licence, the 7B Apache-2.0). GPU (#963, `gpu: true` rows of
+`Chat_with_audio_matches_transformers` on the GPU under test; the per-chunk row spans go to the GPU attention kernels): Metal on the Mac mini (M6) —
+3B audio rows 1.7e-3 / 1.6e-3 relative RMS (f16 GEMMs over bf16 weights; bound 5e-3), greedy answers identical, top-5 log-probabilities within
+8.3e-3 / 8.0e-3 (bound 0.05 as on the CPU); tiny rows 3.3e-7 (f32 weights; bound 1e-4), log-probabilities 2.6e-4, ids identical. CUDA / Vulkan and the
+7B on a GPU: nightly (not run in #963). Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`
 (into `~/models/hf`; with the #964 video references, supersedes `-issue-869`), `refs/qwen25-omni-3b-refs-issue-869.tar.gz` (into `~/models/hf/Qwen2.5-Omni-3B`) and `refs/qwen25-omni-7b-refs-issue-965.tar.gz`
 (into `~/models/hf/Qwen2.5-Omni-7B`; `SHARPLIGHT_QWEN25_OMNI_7B_DIR` points the test elsewhere).
 
@@ -2694,9 +2698,29 @@ Checked by `MiniCpmoToken2WavSavedVoiceTests` (TextToSpeech.Tests, CPU, GGUF set
 built-in voice and a voice from a 30-token prompt decode bit-identically after a round trip through the library (streamed) and through a profile in
 memory; the chat speech output lists, speaks with and forgets a saved voice.
 
+Metal (#996, Apple M6, `SHARPLIGHT_TEST_PROVIDER=metal`): all 17 `MiniCpmoToken2WavTests` pass, the GPU cases included, with the tolerances
+unchanged. The graphs run in float32 on Metal, so the GPU lands as close to the reference as the CPU does, and loosening was not needed:
+
+| Check (relative RMS error) | CPU (M6) | Metal (M6) | Test bound |
+|---|---|---|---|
+| mu | 4.9e-7 | 3.2e-7 | 1e-4 |
+| first guided velocity pair | 4.1e-7 / 3.9e-7 | 2.1e-7 / 1.9e-7 | 1e-4 |
+| mel after 5 steps | 5.0e-7 | 3.4e-7 | 1e-3 |
+| F0 / waveform (reference mel and source noise) | 1.5e-6 / 7.8e-3 | 1.2e-6 / 5.6e-3 | 1e-4 / 1e-2 |
+| streamed chunks: mel / audio, worst of 11 | 5.9e-7 / 7.1e-3 | 4.4e-7 / 5.8e-3 | 1e-3 / 2e-2 |
+| device flow vs host caches: mel / audio, worst of 11 (two streams) | bit-identical | 2.7e-7 / 5.5e-3 | 1e-4 (1e-6 CPU) / 2e-2 |
+
+The waveform errors (1e-3 to 8e-3, on both providers) come from HiFT's phase: the source is a sine of the summed F0, so a 1e-6 F0 difference becomes a
+small phase shift over thousands of samples. The 1e-2 / 2e-2 bounds leave about 2x headroom over the worst chunk.
+
+Real-time factor, the whole 275-token decode (11.0 s of audio) through `IAudioCodec.DecodeAsync`, model already loaded (`Decodes_speech_tokens_end_to_end`,
+one test at a time): Metal 2.05 s on the first call, which includes kernel compilation and weight upload (RTF 0.19), and 0.97 s on the second
+(RTF 0.088). On the M6 CPU it is 3.58 s / 2.68 s (RTF 0.33 / 0.24). whisper.cpp base.en hears the sentence from both. Loading the device flow's prompt
+cache takes 1.04 s on Metal, and a second stream starts in 20 ms from the resident copy. CUDA and Vulkan have not been run.
+
 Not done yet (follow-ups):
 - Studio's surface for token2wav voices;
-- GPU runs.
+- CUDA / Vulkan runs of the GPU cases.
 
 ### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
 
@@ -4445,12 +4469,27 @@ Design notes:
     the release VAE's encodings of 8 photos and 8 colour fields (tools/fit-cogvideox-latent-rgb.py; 0.083 RMS error on targets of 0.53 RMS in
     [−1, 1]), divided by the VAE's scaling factor (2B 1.15258426, 5B 0.7). Before, no video model described latent colours, so Studio showed no
     previews for any of them.
-  - Previews of the other video families (#837): ComfyUI's latent RGB factors and biases (comfy/latent_formats.py `Wan21`, `Wan22` (48
-    channels), `HunyuanVideo`, `LTXV` (128), `Mochi`; `VideoLatentRgbFactors`) on the Wan / HunyuanVideo / LTX-Video / Mochi adapters' VAE
-    configs. ComfyUI applies them after its `process_in` ((x − mean) / std for Wan and Mochi, x · 0.476986 for HunyuanVideo, LTX's VAE
-    normalizes itself), which is the model space the sampler steps on here, so they are used unchanged. They are given only when the VAE has
-    the release's channel count (Wan 2.2 A14B: the Wan 2.1 VAE's 16); an importer can override them with `<arch>.vae.latent_rgb_factors`.
+  - Previews of the other video families (#837, #1010): latent RGB factors and biases on the Wan / HunyuanVideo / LTX-Video / Mochi adapters'
+    VAE configs (`VideoLatentRgbFactors`), applied to the model-space latents the sampler steps on (ComfyUI's `process_in` space: (x − mean) / std
+    for Wan and Mochi, x · 0.476986 for HunyuanVideo, LTX normalized by its VAE). HunyuanVideo, LTX-Video 0.9.0 and Mochi use ComfyUI's
+    (comfy/latent_formats.py `HunyuanVideo`, `LTXV`, `Mochi`); Wan 2.1 / 2.2 and the LTX-Video 0.9.5 VAE (also 0.9.7 / 0.9.8: the same latent
+    space) use tables fitted on the release VAEs by `tools/fit-video-latent-rgb.py` (#1010: static 9 / 17-frame clips of 96 Imagenette photos at
+    256 px plus 8 colour fields, least squares against the block means; numbers below on 96 held-out photos, RMS error / worst channel-mean error
+    in 0..255). ComfyUI's `Wan21` / `Wan22` fit the first latent frame (one video frame) but tint the later ones (four frames each): Wan 2.1
+    18.2 / 4.8 first, 22.1 / 10.3 later; Wan 2.2 19.2 / 8.1 first, 23.5 / 16.7 later (green lifted). One table cannot serve both (a single fit
+    weighted to the later frames: first-frame RMS 31.5 / 28.3), so Wan has a first-frame table plus `VideoConfigKeys.LaterFrameRgbFactors`:
+    Wan 2.1 15.7 / 0.7 and 18.2 / 0.5, Wan 2.2 14.6 / 1.0 and 15.0 / 0.8. ComfyUI's `LTXV` belongs to the 0.9.0 VAE (21.1 / 4.9) and gives
+    noise on the 0.9.5+ VAE (51.1 / 6.0); its own table reaches 12.5 / 0.4 (`LtxvFor` picks it by the residual upsamplers, `vae.upsample_residual`).
+    HunyuanVideo's ComfyUI table: 13.9 / 2.9 (a refit would give 11.7, kept). They are given only when the VAE has the release's channel count (Wan 2.2 A14B: the Wan 2.1 VAE's 16); an importer can override them with `<arch>.vae.latent_rgb_factors` (then for every latent frame).
     The tiny pipelines' VAEs have fewer channels (except Mochi's 12), so `VideoPreviewTests` passes them its own factors.
+    Real runs (`VideoPreviewColourTests`, #1010; CUDA on the RTX 5090, seed 42, "A red fox runs through a snowy forest under a bright blue sky,
+    ...", the last step's preview of each latent frame with `PreviewInterval = 1` against the decoded frames it covers, averaged and box-filtered
+    to latent size; worst PSNR, worst channel-mean error / 255, before → after #1010): Wan 2.1 1.3B (832 × 480, 17 frames, 20 steps)
+    18.2 dB / 23.4 → 20.7 dB / 6.7; Wan 2.2 TI2V-5B (same) 18.2 / 34.6 → 21.0 / 19.4 (later frames' blue 8-19 low); HunyuanVideo Q4_K_M
+    (same) 23.2 / 11.7 (red 11 high); LTX-Video 0.9.5 (768 × 512, 17 frames, 30 steps) 10.0 dB / 68.3 (noise) → 20.1 / 23.0 (where the
+    decoded sky clips at 233, the preview stays ~16-23 lower). Every family shows the scene in the right hues, no channel swap or inverted
+    brightness (per-channel correlation 0.85-0.99). Not run: Mochi (genmo/mochi-1-preview is gated; the real model is #824), Vulkan (no
+    NVIDIA Vulkan in the RTX 5090 container).
   - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
     of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
     its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the

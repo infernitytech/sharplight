@@ -116,7 +116,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Split `MatMul` products store their columns in place into the joining `Concat` (marked `split_products`, #759, `GraphLowerer.SplitProducts.cs`):
   `Y_STRIDE` = the concatenation's width; split-K partials stay dense rows of N (only reductions store with `Y_STRIDE`); paths not audited
   for it (int8 / fp8 / fp4 / library / split-f16 / gemm_sg / fused split-K) compute densely and copy (`→columns` launch); off with
-  `SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`. `SplitProductColumnsTests` (Vulkan: lowering without a device + in-place vs copy form bit for bit).
+  `SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`. Only concatenations with strided slices (`StridedProductColumns`: more than one row) take their
+  products out of the multi-output groups; a single row (last-row logits) keeps one `matvec_sk_multi` (#1001). `SplitProductColumnsTests` (Vulkan: lowering
+  without a device + in-place vs copy form bit for bit, incl. gemm_cm2 split-K at long K); `bench/SplitHeadBench` (split LM head, phone-like profile, logits SHA).
   The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
   disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
   `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.

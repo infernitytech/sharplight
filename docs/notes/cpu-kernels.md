@@ -97,7 +97,21 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `AppleBlasTests` pins it and row-count invariance). `SHARPLIGHT_CPU_ACCELERATE=0|1` off / on for any macOS (M1-M3 AMX: unmeasured),
   `SHARPLIGHT_CPU_ACCELERATE_SPLIT=n` concurrent calls per product (default 2), `SHARPLIGHT_CPU_ACCELERATE_MIN_ROWS=n` the f32 threshold. ORT 1.32's CPU EP on the M6 runs KleidiAI SME kernels
   (`kai_run_*_sme` under `ArmKleidiAI::MlasGemmBatch`, macOS `sample`), not Accelerate. Accelerate's sgemm is single-threaded (user time =
-  wall time); two concurrent calls add ~10-30 %, more add nothing. Still on NEON: `BatchMatMulOp`, im2col convs.
+  wall time); two concurrent calls add ~10-30 %, more add nothing.
+  `BatchMatMulOp`, `ChannelsLastConvOp`, `ConvOp` (NCHW) and `Conv1dOp` (im2col GEMM path) take Accelerate too (#1796, benchmarks/1796.md;
+  `*.Accelerate.cs`, shared call splitting in `AppleBlasProduct`). Bit-identical to their NEON paths (`AcceleratedProductsTests` compiles each
+  case with and without): cblas with beta = 1 continues each output's FMA chain from the value in C, so the convs fill C with the bias and
+  accumulate (the NEON tiles start their chains at the bias), and Conv1d adds its bias afterwards as its NEON path does. Pitfalls found:
+  (1) Accelerate takes another, not in-order kernel for calls under 16 rows or columns or tiny ones; `AppleBlas.InOrder` (m, n ≥ 16,
+  m·n·k ≥ 32768) gates every call, and blocks / chunks are split evenly (`AppleBlasProduct.EvenBlock`) so no remainder block falls below it.
+  (2) cblas **exits the process** (`cblas_xerbla`) on a leading dimension below the row length, so overlapping im2col rows (Conv1d stride
+  < kernel) cannot be read in place; `AppleBlas.Gemm` checks and throws. (3) alpha is applied to the finished sum, so `BatchMatMulOp` takes
+  Accelerate only for alpha 1 or a power of two (its NEON path scales A first). (4) Two concurrent calls only beat the NEON tiles on all
+  cores for wide products: convs take Accelerate where `AppleBlas.Pays` (≥ 32 outputs and K · outputs ≥ 8192); 16-output convs and 1x1
+  64 -> 64 lost up to 1.8x per conv in YOLO26n. Channels-last convs run as a pipeline of 8 MB blocks (GEMM of block s beside the im2col gather
+  of s + 1 and the epilogue of s - 1); 2 MB blocks were 1.3x slower. NCHW convs read in place (1x1) run one whole (image, group) product per
+  call; splitting one such product by columns was 3x slower. **Memory**: those convs keep a dense f32 weight copy beside the NEON packed one
+  (2x conv weights). Still on NEON: `Attention.tiled`, Winograd (x86 only), depthwise convs.
   Integer GEMM beside Accelerate (#1795, benchmarks/1795.md, `MatMulOp.Hybrid.cs`): integer-GEMM products (Q8_0 / qdq, Q4_0, K-quants) of static
   weights from `IntGemmAccelerateMinRows` (64) rows give their first `IntGemmAccelerateShare` (40) % of columns to one `cblas_sgemm` call on
   a decoded f32 copy of those weight rows (item 0 of the loop; that thread then claims `sdot` tasks like the others, through an `Interlocked`

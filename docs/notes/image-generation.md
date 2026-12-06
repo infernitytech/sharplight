@@ -47,8 +47,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `tiled/` folder whose VAE sample size gives 48 × 40 tiles and the dynamic-guidance / tiled references (no artifact needed: it runs in seconds).
   Spatial decode tiles are rebuilt per tile size through the adapter dimension `VideoDiffusionGraphs.DecodeTileDimension` (VAE graphs only,
   unclamped frames: diffusers blends tiles before clamping). Preview factors: `tools/fit-cogvideox-latent-rgb.py` (fits any VAE the same way).
-  Wan / HunyuanVideo / LTX / Mochi previews use ComfyUI's factors unchanged (`VideoLatentRgbFactors`, #837: its `process_in` space is our
-  model space); `VideoPreviewTests` checks one preview per latent frame on the tiny pipelines (tiny HunyuanVideo / LTX: `tools/make-tiny-hunyuan-video.py`
+  HunyuanVideo / LTX 0.9.0 / Mochi previews use ComfyUI's factors unchanged (`VideoLatentRgbFactors`, #837: its `process_in` space is our
+  model space); Wan (one table for the first latent frame, one for the later ones: `VideoConfigKeys.LaterFrameRgbFactors`) and the LTX 0.9.5+
+  VAE are refitted (#1010) with `tools/fit-video-latent-rgb.py FAMILY VAE_FOLDER IMAGE_DIR --factors <C# array body>` (static clips of photos, e.g.
+  Imagenette 320 px; prints the given table's error on the first / later latent frames, training and held-out, and the fitted tables).
+  `VideoPreviewColourTests` compares the last step's previews with the decoded frames on the real models (CUDA / Vulkan; no references needed).
+  `VideoPreviewTests` checks one preview per latent frame on the tiny pipelines (tiny HunyuanVideo / LTX: `tools/make-tiny-hunyuan-video.py`
   with the tokenizers of hunyuanvideo-community/HunyuanVideo, `make-tiny-ltx.py --tokenizer <any T5 spiece folder>`, seconds each).
 
 - Mochi 1 (#764, docs/model-support.md 18): tiny pipeline from `tools/make-tiny-mochi.py` (~/venvs/diffusers; `--tokenizer` = genmo/mochi-1-preview's

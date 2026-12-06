@@ -30,6 +30,13 @@ public sealed class VideoPreviewTests
         Assert.Equal((16 + 1) * 3, VideoLatentRgbFactors.HunyuanVideo.Length);
         Assert.Equal((128 + 1) * 3, VideoLatentRgbFactors.Ltxv.Length);
         Assert.Equal((12 + 1) * 3, VideoLatentRgbFactors.Mochi.Length);
+        Assert.Equal(VideoLatentRgbFactors.Wan21.Length, VideoLatentRgbFactors.Wan21LaterFrames.Length);
+        Assert.Equal(VideoLatentRgbFactors.Wan22.Length, VideoLatentRgbFactors.Wan22LaterFrames.Length);
+        Assert.Equal(VideoLatentRgbFactors.Ltxv.Length, VideoLatentRgbFactors.Ltxv095.Length);
+        // LTX-Video: the 0.9.5+ VAEs (residual upsamplers) have their own latent space (#1010).
+        Assert.Same(VideoLatentRgbFactors.Ltxv, VideoLatentRgbFactors.LtxvFor([]));
+        Assert.Same(VideoLatentRgbFactors.Ltxv, VideoLatentRgbFactors.LtxvFor([false, false, false]));
+        Assert.Same(VideoLatentRgbFactors.Ltxv095, VideoLatentRgbFactors.LtxvFor([true, true, true]));
         // A VAE with another channel count (tiny test VAEs, fine-tunes with other latents) gets none; metadata factors win.
         Assert.Same(VideoLatentRgbFactors.Wan21, VideoLatentRgbFactors.For(VideoLatentRgbFactors.Wan21, 16));
         Assert.Null(VideoLatentRgbFactors.For(VideoLatentRgbFactors.Wan21, 4));
@@ -41,8 +48,11 @@ public sealed class VideoPreviewTests
     public void Wan21FactorsGiveGreyForTheMeanLatent()
     {
         // Sanity check of the latent space: a zero (= the VAE's mean) latent maps to the bias, a dim neutral colour.
-        var image = LatentPreview.Render(new float[16], 16, 1, 1, VideoLatentRgbFactors.Wan21);
-        Assert.All(image.Rgb.ToArray(), b => Assert.InRange(b, 64, 160));
+        foreach (var factors in new[] { VideoLatentRgbFactors.Wan21, VideoLatentRgbFactors.Wan21LaterFrames })
+        {
+            var image = LatentPreview.Render(new float[16], 16, 1, 1, factors);
+            Assert.All(image.Rgb.ToArray(), b => Assert.InRange(b, 64, 160));
+        }
     }
 
     [Theory]

@@ -191,6 +191,8 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
             _hi = epilogue.Bias;
             _inlineActivation = true;
         }
+
+        InitAccelerate(wDense);
     }
 
     /// <inheritdoc />
@@ -217,6 +219,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
         Mem.Free((byte*)_biasPad);
         Mem.Free((byte*)_zero);
         Mem.Free((byte*)_xpad);
+        Mem.Free((byte*)_wacc);
     }
 
     /// <inheritdoc />
@@ -245,6 +248,12 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
             }
 
             CpuParallel.For((int)(_n * _hp), _padBody);
+        }
+
+        if (AccelerateRun())
+        {
+            RunAccelerate();
+            return;
         }
 
         if (_m != _plannedM)
