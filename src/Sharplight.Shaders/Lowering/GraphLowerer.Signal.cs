@@ -9,16 +9,19 @@ internal sealed partial class GraphLowerer
     private const long MaxDeviceDftLength = 1 << 16;
 
     /// <summary>
-    /// Dft (see <c>StandardOps.Dft</c>): the workgroup FFT (<see cref="LowerDftFft"/>) for lengths up to <see cref="FftMaxLength"/> (the
-    /// row fits the device's workgroup memory, #1172) whose prime factors are 2, 3, 5 and 7, the direct transform (<see cref="LowerDftDirect"/>) otherwise.
+    /// Dft (see <c>StandardOps.Dft</c>): FFTs (<see cref="LowerDftFft"/>, <see cref="FftShapeFor"/>) for every length up to
+    /// <see cref="MaxDeviceDftLength"/> — in one workgroup where the row fits the device's workgroup memory (#1172), four-step through a global
+    /// scratch row beyond that, Bluestein for prime factors above 7 (#1242) — and the direct transform (<see cref="LowerDftDirect"/>) with
+    /// <c>SHARPLIGHT_DFT_DIRECT</c>, more output bins than the length or a four-step scratch beyond 32-bit float indices.
     /// </summary>
     private void LowerDft(Node n)
     {
         var x = AsDenseF32(Ref(n.Inputs[0]), "dft");
-        if (!DiagnosticSwitches.DirectDft && FftRadices(n.Attributes.Get<long>("length"), _opt.MaxSharedMemory) is { } radices
-            && n.Attributes.Get<long>("out_bins") <= n.Attributes.Get<long>("length") && (x.Symbol is null || x.Rank > 2))
+        if (!DiagnosticSwitches.DirectDft && FftShapeFor(n.Attributes.Get<long>("length"), _opt.MaxSharedMemory) is { } shape
+            && n.Attributes.Get<long>("out_bins") <= n.Attributes.Get<long>("length") && (x.Symbol is null || x.Rank > 2)
+            && (shape.Columns == 0 || ElementwiseCodegen.ElementCount(x.Shape[..^2]) * shape.Size * 4 <= uint.MaxValue))
         {
-            LowerDftFft(n, x, radices);
+            LowerDftFft(n, x, shape);
             return;
         }
 
