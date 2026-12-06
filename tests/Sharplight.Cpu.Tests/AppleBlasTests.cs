@@ -147,4 +147,36 @@ public class AppleBlasTests
 
         Assert.Equal(Run(false), Run(true));
     }
+
+    /// <summary>
+    /// f32 weights run the NEON GEMM below <see cref="MatMulOp.AccelerateF32MinRows"/> rows and Accelerate from it on: a row's result
+    /// does not change when its product crosses the threshold (one row below, at it, well above), with the default two concurrent calls.
+    /// </summary>
+    [Theory]
+    [InlineData(768, 300)]
+    [InlineData(600, 200)]
+    public void Rows_do_not_change_across_the_f32_threshold(int k, int n)
+    {
+        Assert.SkipUnless(AppleBlas.Enabled, "Accelerate GEMM path is off on this host");
+        int below = MatMulOp.AccelerateF32MinRows - 1;
+        int above = MatMulOp.AccelerateF32MinRows + 25;
+        var x = Kit.Rand(above * k, 73);
+        var w = Kit.Rand(n * k, 74, 0.1f);
+        var tg = new TestGraph();
+        var xin = tg.InF("x", TestGraph.T, k);
+        tg.B.Output("y", tg.B.MatMul(xin, tg.WF("w", w, n, k)));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: above);
+        Kit.Set(m, xin, x);
+        float[] Rows(int rows)
+        {
+            var p = Kit.P(rows);
+            m.Run(p);
+            return Kit.Out(m, "y", p);
+        }
+
+        var many = Rows(above);
+        Assert.Equal(many.AsSpan(0, below * n).ToArray(), Rows(below));
+        Assert.Equal(many.AsSpan(0, (below + 1) * n).ToArray(), Rows(below + 1));
+        Assert.Equal(many.AsSpan(0, 8 * n).ToArray(), Rows(8));
+    }
 }

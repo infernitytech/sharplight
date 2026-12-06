@@ -204,7 +204,7 @@ internal sealed unsafe partial class MatMulOp : CpuOp
         _staticWeight = staticWeight;
         _decodeRowsBody = DecodeRowsBody;
         _splitBody = SplitBody;
-        _prepack = !_accelerate && staticWeight && !DiagnosticSwitches.NoPrepack && fmt == WeightFormat.F32 && _n * _k * sizeof(float) <= PrepackMaxBytes;
+        _prepack = staticWeight && !DiagnosticSwitches.NoPrepack && fmt == WeightFormat.F32 && _n * _k * sizeof(float) <= PrepackMaxBytes;
     }
 
     public override void Dispose()
@@ -238,7 +238,7 @@ internal sealed unsafe partial class MatMulOp : CpuOp
 
         if (!_intGemm && _m >= (_intDot ? IntDotGemmMinRows : GemmMinRows))
         {
-            if (_accelerate)
+            if (_accelerate && _m >= AccelerateMinRowsFor(_fmt))
             {
                 RunAccelerate();   // applies the epilogue afterwards
                 return;

@@ -72,13 +72,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 
 - Accelerate GEMM on Apple silicon (#1764, benchmarks/1764.md): on macOS with `hw.optional.arm.FEAT_SME` (M4 and later) `MatMulOp`'s f32 GEMM
   path calls Accelerate's `cblas_sgemm` (`AppleBlas`, `MatMulOp.Accelerate.cs`; LibraryImport of the system framework, AOT-safe) instead of the
-  NEON tile: one call on the calling thread runs on the SME unit at ~1.4-1.6 TF/s (the NEON GEMM on all 12 M6 cores: ~0.6). f32 weights are
-  read in place (no packed copy), other formats are decoded to an f32 copy once when static and ≤ `PrepackMaxBytes`, else 8 MB row chunks per
-  run; the epilogue is a parallel pass afterwards. Outputs are bit-identical to the NEON GEMM (both sum in-order FMA chains over K;
+  NEON tile: one call on the calling thread runs on the SME unit at ~1.4-1.6 TF/s (the NEON GEMM on all 12 M6 cores: ~0.6). f32 weights take it
+  from `AccelerateF32MinRows` (32) rows and are read in place there; 8-31 rows stay on the NEON GEMM with its prepacked copy (Accelerate runs on
+  1-2 threads and loses while the product streams the weight; §1764.4). Other formats take it from `GemmMinRows` (8) and are decoded to an f32
+  copy once when static and ≤ `PrepackMaxBytes`, else 8 MB row chunks per run. **Memory**: that f32 copy stays allocated, so every static
+  f16 / bf16 matrix under 64 MB costs 3x its size after the first GEMM-sized run (an f32 weight that runs both small and large products keeps
+  the NEON packed copy, 2x). Two concurrent calls per product by default (column halves). The epilogue is a parallel pass afterwards. Outputs are bit-identical to the NEON GEMM (both sum in-order FMA chains over K;
   `AppleBlasTests` pins it and row-count invariance). `SHARPLIGHT_CPU_ACCELERATE=0|1` off / on for any macOS (M1-M3 AMX: unmeasured),
-  `SHARPLIGHT_CPU_ACCELERATE_SPLIT=n` concurrent calls per product. ORT 1.32's CPU EP on the M6 runs KleidiAI SME kernels
+  `SHARPLIGHT_CPU_ACCELERATE_SPLIT=n` concurrent calls per product (default 2), `SHARPLIGHT_CPU_ACCELERATE_MIN_ROWS=n` the f32 threshold. ORT 1.32's CPU EP on the M6 runs KleidiAI SME kernels
   (`kai_run_*_sme` under `ArmKleidiAI::MlasGemmBatch`, macOS `sample`), not Accelerate. Accelerate's sgemm is single-threaded (user time =
-  wall time); several concurrent calls add only ~10-20 %. Still on NEON: `BatchMatMulOp`, im2col convs, the integer GEMM (qdq / Q8_0).
+  wall time); two concurrent calls add ~10-30 %, more add nothing. Still on NEON: `BatchMatMulOp`, im2col convs, the integer GEMM (qdq / Q8_0).
 
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
   (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering

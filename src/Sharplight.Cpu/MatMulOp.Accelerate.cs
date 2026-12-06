@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
 
@@ -17,6 +18,29 @@ internal sealed unsafe partial class MatMulOp
     /// <summary>Tests: false builds new MatMul ops without the Accelerate path even where <see cref="AppleBlas.Enabled"/>.</summary>
     internal static bool AccelerateAllowed = true;
 
+    /// <summary>
+    /// Rows from which f32 weights take the Accelerate path instead of the NEON GEMM on their prepacked copy
+    /// (<c>SHARPLIGHT_CPU_ACCELERATE_MIN_ROWS</c> overrides). Below it the product is bound by streaming the weight, which the NEON GEMM
+    /// does on all cores and Accelerate on two (benchmarks/1764.md §1764.4, M6: 768x3072 at 8 rows NEON 0.085 ms vs 0.132, at 24 rows
+    /// 0.143 vs 0.165, at 32 rows 0.250 vs 0.168; 4096x4096 at 16 rows 0.96 vs 1.08 ms, at 32 rows 1.54 vs 1.14). Other formats take
+    /// Accelerate from <see cref="GemmMinRows"/>: the NEON GEMM decodes them per run, Accelerate reads their f32 copy (f16 / bf16
+    /// 4096x4096 at 8 rows 2.1 / 1.9 ms vs 1.2 / 1.3).
+    /// </summary>
+    public static readonly int AccelerateF32MinRows = FeatureToggles.ReadInt("SHARPLIGHT_CPU_ACCELERATE_MIN_ROWS") is { } a && a > 0 ? a : 32;
+
+    /// <summary>Tests / benchmarks: the minimum row count of the Accelerate path for every format when positive.</summary>
+    internal static int AccelerateMinRowsOverride;
+
+    /// <summary>Tests / benchmarks: concurrent calls per product when positive, instead of <see cref="AppleBlas.Splits"/>.</summary>
+    internal static int AccelerateSplitsOverride;
+
+    private static int AccelerateMinRowsFor(WeightFormat fmt)
+    {
+        return AccelerateMinRowsOverride > 0 ? AccelerateMinRowsOverride : fmt == WeightFormat.F32 ? AccelerateF32MinRows : 0;
+    }
+
+    private static int AccelerateSplits => AccelerateSplitsOverride > 0 ? AccelerateSplitsOverride : AppleBlas.Splits;
+
     /// <summary>Whether this product's GEMM path runs on Accelerate (<see cref="AppleBlas.Enabled"/>, no row decoder, int-sized dims).</summary>
     private readonly bool _accelerate;
     private readonly bool _staticWeight;
@@ -24,8 +48,8 @@ internal sealed unsafe partial class MatMulOp
     private readonly Action<int> _splitBody;
 
     /// <summary>
-    /// A static non-f32 weight decoded to f32 rows [N, K] once (up to <see cref="PrepackMaxBytes"/>, like the NEON GEMM's packed copy
-    /// of f32 weights, which the Accelerate path does not keep), or null.
+    /// A static non-f32 weight decoded to f32 rows [N, K] once (up to <see cref="PrepackMaxBytes"/>, like the NEON GEMM's packed copy of
+    /// f32 weights; it stays allocated, so such a weight then takes its own size in f32 on top: 3x for f16 / bf16), or null.
     /// </summary>
     private float* _wf32;
 
@@ -110,7 +134,7 @@ internal sealed unsafe partial class MatMulOp
         _accB = b;
         _accN0 = n0;
         _accCols = cols;
-        int splits = (int)Math.Min(AppleBlas.Splits, (cols + 63) / 64);
+        int splits = (int)Math.Min(AccelerateSplits, (cols + 63) / 64);
         if (splits <= 1)
         {
             AppleBlas.GemmTransB((int)_m, (int)cols, (int)_k, _accA, (int)_accLda, b, (int)_k, _accC + n0, (int)_n);
@@ -123,7 +147,7 @@ internal sealed unsafe partial class MatMulOp
     /// <summary>One of <see cref="AppleBlas.Splits"/> column ranges (multiples of 16) of the current call.</summary>
     private void SplitBody(int part)
     {
-        int splits = (int)Math.Min(AppleBlas.Splits, (_accCols + 63) / 64);
+        int splits = (int)Math.Min(AccelerateSplits, (_accCols + 63) / 64);
         long c0 = _accCols * part / splits / 16 * 16;
         long c1 = part == splits - 1 ? _accCols : _accCols * (part + 1) / splits / 16 * 16;
         if (c1 > c0)

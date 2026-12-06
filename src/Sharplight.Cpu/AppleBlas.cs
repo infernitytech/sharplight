@@ -23,14 +23,15 @@ internal static unsafe partial class AppleBlas
     private const int NoTrans = 111;
     private const int Trans = 112;
 
-    /// <summary>Whether <see cref="MatMulOp"/>'s f32 GEMMs call Accelerate (see the class remarks).</summary>
+    /// <summary>Whether <see cref="MatMulOp"/>'s GEMMs call Accelerate (f32 weights from <see cref="MatMulOp.AccelerateF32MinRows"/> rows) (see the class remarks).</summary>
     public static readonly bool Enabled = Detect(FeatureToggles.ReadBool("SHARPLIGHT_CPU_ACCELERATE"));
 
     /// <summary>
     /// Number of concurrent <c>cblas_sgemm</c> calls one product is split into by columns (<c>SHARPLIGHT_CPU_ACCELERATE_SPLIT=n</c>,
-    /// default 1): each call runs on one thread on one matrix unit.
+    /// default 2): each call runs on one thread. Two calls were the fastest or tied at every measured size on the M6 (8-1,576 rows,
+    /// f32 / f16 / bf16; benchmarks/1764.md §1764.4), 4-12 slower again.
     /// </summary>
-    public static readonly int Splits = FeatureToggles.ReadInt("SHARPLIGHT_CPU_ACCELERATE_SPLIT") is { } s && s > 0 ? s : 1;
+    public static readonly int Splits = FeatureToggles.ReadInt("SHARPLIGHT_CPU_ACCELERATE_SPLIT") is { } s && s > 0 ? s : 2;
 
     private static bool Detect(bool? toggle)
     {
