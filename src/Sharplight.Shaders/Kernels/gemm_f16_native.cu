@@ -821,8 +821,14 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         auto mainLoop = [&](auto partial) {
             constexpr bool Partial = decltype(partial)::value;
 #if H_TMA
-            // Every warp has read the ring step's stage (its last fragments are in registers): thread 0 refills it.
+            // Every warp has read the ring step's stage (its last fragments are in registers): thread 0 refills it. The reads are the
+            // generic proxy's (ldmatrix) and the refill writes through the async proxy (tensor copy): the block barrier alone does not
+            // order them, so a copy could land before a late ldmatrix of another warp, which then multiplied the next K step's values
+            // (#1438: whole 16 x 32 output fragments wrong now and then where other kernels share the SMs, e.g. Gemma 4 26B-A4B's dense
+            // MLP beside its experts). The proxy fence (MEMBAR.ALL.CTA: waits for the thread's outstanding loads) orders them, as in
+            // gemm_fp8_tma.cu and gemm_fp4_native.cu (benchmarks.md sections 93 and 348).
             auto release = [&](h_u32 ringStep) {
+                asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
                 __syncthreads();
                 if (tid == 0 && ringStep + H_STAGES < total)
                 {

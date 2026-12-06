@@ -552,6 +552,136 @@ public sealed class CudaCodeTests
         Assert.True(f16);
     }
 
+    /// <summary>
+    /// The dual f16 GEMM with tensor copies (<c>H_TMA</c>) at Gemma 4 26B-A4B's dense MLP (gate / up [2816 -> 2112] x 2 on BF16 weights,
+    /// GELU (tanh) · up, 512 rows) gives the same bits run after run while another model's launches share the SMs: two models on two
+    /// threads, each run compared with the model's first run. The kernel used to release a ring stage to the next tensor copy without the
+    /// proxy fence after its fragment loads, so where other kernels slowed the loads (the model's experts beside its dense MLP) a copy now
+    /// and then landed first and a warp multiplied the next K step's values: whole 16 x 32 output fragments wrong, prompt logits that
+    /// differed from run to run (#1438).
+    /// </summary>
+    [Fact]
+    public void NativeF16TensorCopiesRepeatBitForBitBesideOtherLaunches()
+    {
+        var (provider, info) = NativeF16TensorCopyDevice();
+        using var device = provider.OpenDevice(info);
+        const int Rows = 512;
+        const int K = 2816;
+        const int N = 2112;
+        // Dual products per run (one chain in the captured step), so that the two models' launches overlap often.
+        const int Products = 4;
+        const int Norms = 8;
+        var models = new (CompiledModel Model, float[] Expected)[2];
+        try
+        {
+            for (int m = 0; m < models.Length; m++)
+            {
+                var tg = new TG($"cuda-f16-tma-repeat-{m}");
+                var x = tg.InF("x", TG.T, K);
+                // An independent branch the step runs beside the dual products, as the expert branch's row norms beside the dense MLP:
+                // a chain of RMS norms (small blocks that share the SMs with the GEMM's persistent blocks).
+                var z = tg.InF("z", TG.T, K);
+                for (int p = 0; p < Products; p++)
+                {
+                    var gate = tg.B.MatMul(x, tg.RandW($"gate{m}.{p}", DataType.BF16, 0.05f, N, K));
+                    var up = tg.B.MatMul(x, tg.RandW($"up{m}.{p}", DataType.BF16, 0.05f, N, K));
+                    tg.B.Output("y" + p, tg.B.Mul(tg.B.Unary("GeluTanh", gate), up));
+                    for (int r = 0; r < Norms; r++)
+                    {
+                        z = tg.B.RmsNorm(tg.B.Scale(z, 1.5f, 0.25f), tg.RandW($"n{m}.{p}.{r}", DataType.F32, 1f, K), 1e-6f);
+                    }
+
+                    tg.B.Output("v" + p, z);
+                }
+
+                var graph = tg.B.Build();
+                var model = CompiledModel.Compile(graph, new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows },
+                    DeviceReserveBytes = 0,
+                });
+                var input = new float[Rows * K];
+                for (int i = 0; i < input.Length; i++)
+                {
+                    input[i] = MathF.Sin(i * (0.37f + 0.11f * m));
+                }
+
+                model.SetInput(graph.Inputs[0], System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+                model.SetInput(graph.Inputs[1], System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+                models[m] = (model, RunOnce(model));
+            }
+
+            // The products ran on the hand-written GEMM (its profile label), not on a fallback.
+            var segments = models[0].Model.Segments.OfType<CudaSegment>().ToArray();
+            foreach (var segment in segments)
+            {
+                segment.Profile = true;
+                segment.ResetProfile();
+            }
+
+            RunOnce(models[0].Model);
+            Assert.Contains(segments.SelectMany(s => s.ProfileData.Keys), l => l.Contains("gemm_f16_native", StringComparison.Ordinal));
+            foreach (var segment in segments)
+            {
+                segment.Profile = false;
+            }
+
+            var errors = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var threads = models.Select((entry, m) => new Thread(() =>
+            {
+                try
+                {
+                    for (int run = 0; run < 200; run++)
+                    {
+                        var actual = RunOnce(entry.Model);
+                        int differing = actual.Where((v, i) => v != entry.Expected[i]).Count();
+                        if (differing > 0)
+                        {
+                            errors.Enqueue($"model {m}, run {run}: {differing} of {actual.Length} outputs differ from the model's first run");
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    errors.Enqueue($"model {m}: {e}");
+                }
+            })).ToArray();
+            foreach (var thread in threads)
+            {
+                thread.Start();
+            }
+
+            foreach (var thread in threads)
+            {
+                thread.Join();
+            }
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            foreach (var entry in models)
+            {
+                entry.Model?.Dispose();
+            }
+        }
+
+        static float[] RunOnce(CompiledModel model)
+        {
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = Rows;
+            model.Run(parameters);
+            var output = new float[Products * Rows * N];
+            for (int p = 0; p < Products; p++)
+            {
+                model.GetOutput<float>("y" + p, output.AsSpan(p * Rows * N, Rows * N));
+            }
+
+            return output;
+        }
+    }
+
     private static (CudaProvider Provider, DeviceInfo Info) NativeF16TensorCopyDevice()
     {
         var provider = new CudaProvider();

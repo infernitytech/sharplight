@@ -64,9 +64,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
   layout (groups of 128 rows: K-contiguous codes, a 1 KB scale block per 128 values, row scales; `quantize_fp4.cu` writes it, every FP4 form reads
-  it) and 96-byte weight boxes over the unchanged blocks (112-byte rows copy at 5.5 TB/s: partial sectors). **Any tensor-copy ring of three or more
-  stages needs `fence.proxy.async.shared::cta` before the consumers' empty-barrier arrive** (without it stale K steps were read now and then;
-  check a pipeline change with repeated runs at 4,096 rows, `bench/results/s1125/harness`). #1188 (§361): dense NVFP4 weights in the planar
+  it) and 96-byte weight boxes over the unchanged blocks (112-byte rows copy at 5.5 TB/s: partial sectors). **Every tensor-copy ring needs
+  `fence.proxy.async.shared::cta` after the consumers' last reads of a stage and before its release** — an empty-barrier arrive, or the block
+  barrier after which one thread issues the refill (`gemm_f16_native.cu` H_TMA's `release`, #1438) — whatever the stage count: `ldmatrix` reads
+  through the generic proxy, the tensor copy writes through the async proxy, and neither barrier orders the two (without it stale K steps were read
+  now and then; check a pipeline change with repeated runs at 4,096 rows, `bench/results/s1125/harness`). The race may only show while other
+  kernels share the SMs (#1438: the f16 GEMM was bit-stable alone but read the next K step in ~5 % of the dual launches beside Gemma 4 26B-A4B's
+  expert-branch row norms, so that model's prompt logits differed run to run): test with launches beside it, as
+  `CudaCodeTests.NativeF16TensorCopiesRepeatBitForBitBesideOtherLaunches` (two models on two threads, a chain of RMS norms beside the GEMMs). #1188 (§361): dense NVFP4 weights in the planar
   128-row groups (`WeightRepack.Nvfp4Planar` / `Nvfp4GsPlanar`, types `nvfp4p` / `nvfp4p_gs`, `F4_WP`); every kernel that may read such a weight
   decodes it (FP4 GEMM, `mmvq`, `load8`, `load16h`), so a new NVFP4 reader must handle `FMT_NVFP4P*` too or the weight must fail
   `NativeFp4PlanarWeight` (`bench/results/s1188/harness`: `sweep.sh` = every tile planar vs blocks, `perf.sh`). #1269: `nvfp4p_gs` groups take 128 · (K/2 + K/16 + 4) bytes, not the type's 40 per 64 values (`WeightRepacker.RepackedRowBytes`, buffers sized by `RepackedBytes`, uploads at `WeightCopier.DeviceBytes` offsets); expert / matrix / group strides of a planar weight come from `WeightRepacker.DeviceRowsBytes`, never `type.ByteSize(k) * rows` (kernels: `F4_WGB`, `nvfp4p_group`). #1267 (§375): expert stacks too (N % 128 == 0,
