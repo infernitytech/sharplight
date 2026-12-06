@@ -1,13 +1,14 @@
 using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Families.Tests;
 
 /// <summary>
-/// An encoder-decoder model (T5) behind the serving engine: the engine gets a session decoder, prompt chunks of a new context are
+/// An encoder-decoder model (T5) behind the open sequential engine: the engine gets a session decoder, prompt chunks of a new context are
 /// collected and encoded together, and a finished context is never continued by the next request (its prompt is a new source sequence).
 /// </summary>
 public class EncoderDecoderServingTests
@@ -26,13 +27,13 @@ public class EncoderDecoderServingTests
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 8 }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.IsEncoderDecoder);
-        var decoder = model.CreateBatchDecoder(slots: 4);
+        var decoder = model.CreateBatchDecoder();
         Assert.IsType<SessionBatchDecoder>(decoder);
         Assert.False(decoder.ReusesPrefixes);
 
         var prompt = model.Tokenizer.Encode("The capital of France is a city that, in the year 1900 and beyond, was known for many things such as art", addSpecial: true);
         Assert.True(prompt.Length > 8, "the prompt must span several batches");
-        using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions());
+        using var engine = new SequentialEngine([decoder], model.Tokenizer, new ChatModelOptions());
         var ct = TestContext.Current.CancellationToken;
         for (int round = 0; round < 2; round++)
         {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
 using Sharplight.Video;
@@ -120,7 +121,7 @@ public class TinyQwenVlVideoTests
             Assert.Equal((VisionParameters.DefaultVideoMinPixels, VisionParameters.DefaultVideoMaxPixels), (p.VideoMinPixels, p.VideoMaxPixels));
         }
 
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         // A release renders its own template (the reference used the release's, "chat_template": "model"); the tiny checkpoints carry Qwen2.5's
         // text-only template, so their reference renders the Qwen2-VL release template and stores it.
         bool release = reference.TryGetProperty("chat_template", out var templateSource) && templateSource.GetString() == "model";

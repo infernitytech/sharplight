@@ -511,7 +511,12 @@ internal sealed class SequentialEngine : IGenerationEngine
         {
             if (keep == 0)
             {
-                Reset(session);
+                // A failed reset fails the request (never a run on the previous context); the next request resets again.
+                context.Tokens.Clear();
+                session.Tokens = 0;
+                context.NeedsReset = true;
+                decoder.Reset(0);
+                context.NeedsReset = false;
             }
             else
             {

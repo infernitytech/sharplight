@@ -17,7 +17,7 @@ public sealed class RetrievalApiTests : IAsyncLifetime
     private HttpClient _client = null!;
     private HttpClient _standaloneClient = null!;
     private readonly FakeEmbedder _embedder = new();
-    private Sharplight.Llm.Serving.InferenceEngine? _engine;
+    private Sharplight.Llm.Serving.SequentialEngine? _engine;
 
     public async ValueTask InitializeAsync()
     {
@@ -33,7 +33,7 @@ public sealed class RetrievalApiTests : IAsyncLifetime
         b.Logging.ClearProviders();
         if (full)
         {
-            _engine = new Sharplight.Llm.Serving.InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
+            _engine = T.Sequential(new FakeBatchDecoder(1));
             b.Services.AddSharplightServer(ApiHost.SingleModelHost(new Sharplight.Llm.Serving.Chat.ModelService(_engine, ApiHost.Template, new() { ModelName = "fake-model" })),
                 o => o.UnknownModelFallsBackToDefault = true);
         }

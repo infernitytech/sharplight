@@ -538,9 +538,19 @@ public sealed class LlmModel : IDisposable
     /// <summary>
     /// The bytes <see cref="FitDecoder"/> fits a multi-sequence decoder by: weights (as the devices hold them, <see cref="IComputeDevice.ResidentWeightBytes"/>; #1836), state (KV pool of <paramref name="pool"/> rows with the
     /// window-sized caches steps of <paramref name="rows"/> rows need, recurrent-state snapshots, rollback records) and the rows-dependent part
-    /// of the activation estimate (the granule and resident share are left to the reserve).
+    /// of the activation estimate (the granule and resident share are left to the reserve). Public for the batching engine's fitting tests.
     /// </summary>
-    internal long DecoderNeed(ComputeGraph graph, int slots, int ctx, long rowBound, int rows, long pool, int? stateSnapshots, int draftTokens,
+    /// <param name="graph">The single-sequence decode graph.</param>
+    /// <param name="slots">Sequences decoded together.</param>
+    /// <param name="ctx">Context per sequence.</param>
+    /// <param name="rowBound">Logits rows one step may return.</param>
+    /// <param name="rows">Rows per step.</param>
+    /// <param name="pool">Paged KV pool rows (0: contiguous).</param>
+    /// <param name="stateSnapshots">Recurrent-state snapshots (null: the default).</param>
+    /// <param name="draftTokens">Draft tokens per sequence and step.</param>
+    /// <param name="windowSlots">Slots the window pool is sized for (null: all).</param>
+    /// <returns>Device bytes the decoder needs.</returns>
+    public long DecoderNeed(ComputeGraph graph, int slots, int ctx, long rowBound, int rows, long pool, int? stateSnapshots, int draftTokens,
         int? windowSlots = null)
     {
         long window = pool > 0 && !IsWindowKvDisabled

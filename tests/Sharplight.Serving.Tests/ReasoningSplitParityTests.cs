@@ -121,7 +121,7 @@ public sealed class ReasoningSplitParityTests
     private static string Join(IEnumerable<ChatOutputPiece> pieces, ChatOutputPieceKind kind)
         => string.Concat(pieces.Where(piece => piece.Kind == kind).Select(piece => piece.Text));
 
-    private static (InferenceEngine Engine, ModelService Service) CreateService(string template, string output)
+    private static (SequentialEngine Engine, ModelService Service) CreateService(string template, string output)
     {
         var decoder = new FakeBatchDecoder(1);
         // The scripted reply is indexed from the prompt's marker: an opened reasoning block in the prompt is part of the script.
@@ -132,7 +132,7 @@ public sealed class ReasoningSplitParityTests
             Gemma4ThinkingOff => "<|channel>thought\n<channel|>" + output,
             _ => output,
         });
-        var engine = new InferenceEngine(decoder, new FakeTokenizer(), new EngineOptions());
+        var engine = T.Sequential(decoder);
         return (engine, new ModelService(engine, template, new ModelServiceOptions { ModelName = "fake", DefaultMaxTokens = 1024 }));
     }
 

@@ -24,9 +24,9 @@ public sealed class ChatSpeechConversationTests : IAsyncLifetime
     private readonly FakeChatSpeechOutput _voice = new();
     private readonly FakeChatAudioEncoder _tower = new(Width);
     private FakeBatchDecoder _decoder = null!;
-    private InferenceEngine _engine = null!;
+    private SequentialEngine _engine = null!;
     private ModelService _service = null!;
-    private InferenceEngine _plainEngine = null!;
+    private SequentialEngine _plainEngine = null!;
     private ModelHost _host = null!;
     private WebApplication _app = null!;
 
@@ -37,12 +37,12 @@ public sealed class ChatSpeechConversationTests : IAsyncLifetime
         _decoder = new FakeBatchDecoder(2) { HiddenSize = Width, EmbeddingWidth = Width };
         _decoder.Script("hello");
         var tokenizer = new FakeTokenizer();
-        _engine = new InferenceEngine(_decoder, tokenizer);
+        _engine = new SequentialEngine([_decoder], tokenizer, new ChatModelOptions());
         var audio = new AudioPrompts(_tower, tokenizer, ownsEncoder: true, FakeChatAudioEncoder.Layout);
         _service = new ModelService(_engine, ApiHost.Template, new ModelServiceOptions { ModelName = "omni", DefaultMaxTokens = 64, SpeechOutput = _voice }, audio: audio);
 
         // A chat model without audio input: no conversation.
-        _plainEngine = new InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
+        _plainEngine = T.Sequential(new FakeBatchDecoder(1));
         var plain = new ModelService(_plainEngine, ApiHost.Template, new ModelServiceOptions { ModelName = "plain", SpeechOutput = new FakeChatSpeechOutput() });
 
         _host = new ModelHost(new ModelHostOptions { ReserveBytes = 0 });
@@ -93,7 +93,7 @@ public sealed class ChatSpeechConversationTests : IAsyncLifetime
     {
         Assert.True(ChatSpeechConversation.Supports(_service));
         Assert.Same(ChatSpeechConversation.For(_service), ChatSpeechConversation.For(_service));
-        using var engine = new InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
+        using var engine = T.Sequential(new FakeBatchDecoder(1));
         var mute = new ModelService(engine, ApiHost.Template, new ModelServiceOptions { ModelName = "mute" }, audio: new AudioPrompts(new FakeChatAudioEncoder(Width), new FakeTokenizer(), true, FakeChatAudioEncoder.Layout));
         Assert.False(ChatSpeechConversation.Supports(mute));
         Assert.Throws<NotSupportedException>(() => ChatSpeechConversation.For(mute));
@@ -150,7 +150,7 @@ public sealed class ChatSpeechConversationTests : IAsyncLifetime
             return script(ctx);
         };
         var tokenizer = new FakeTokenizer();
-        using var engine = new InferenceEngine(decoder, tokenizer);
+        using var engine = new SequentialEngine([decoder], tokenizer, new ChatModelOptions());
         var audio = new AudioPrompts(new FakeChatAudioEncoder(Width), tokenizer, ownsEncoder: true, FakeChatAudioEncoder.Layout);
         var service = new ModelService(engine, ApiHost.Template, new ModelServiceOptions { ModelName = "omni-streaming", DefaultMaxTokens = 64, SpeechOutput = voice }, audio: audio);
         using var conversation = new ChatSpeechConversation(service);

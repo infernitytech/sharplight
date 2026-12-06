@@ -31,11 +31,36 @@ speculators already reuse their buffers.
 | `AudioData.Bytes` | `ReadOnlyMemory<byte>` | input | caller-supplied media |
 | `ChatVideoSampling.FrameIndices(long, int)` | `int[]` | keep | a few frame indices |
 | `CompletionRequest.PromptTokens` | `ReadOnlyMemory<int>` | input | caller-supplied prompt |
+| `DiffusionBatchDecoder.Denoise(IReadOnlyList<DiffusionSequence>)` | `float[][]` | keep | per-request diffusion result rows, one array per sequence |
+| `DiffusionBatchDecoder.Step(IReadOnlyList<SequenceInput>)` | `IReadOnlyList<Memory<float>>` | borrowed | engine logits views, valid until the next Step (IBatchDecoder contract) |
+| `DiffusionSequence.Generated` | `ReadOnlyMemory<int>` | borrowed | view of the sequence's token array, valid while the sequence lives |
+| `DiffusionSequence.Tokens` | `int[]` | keep | per-sequence token state |
+| `DraftHeadPlan.TokenMap` | `int[]?` | keep | load-time vocabulary map |
+| `EmbeddingRun.Values` | `ReadOnlyMemory<float>` | input | media embedding rows the caller hands in for one step |
+| `EngineSequence.Input` | `int[]` | keep | per-sequence scheduler state |
+| `EngineSequence.Prompt` | `int[]` | keep | per-sequence scheduler state |
+| `EngineSequence.RawLogits` | `float[]?` | keep | per-sequence scratch, reused across steps |
+| `EngineSequence.Replay` | `int[]?` | keep | per-sequence scheduler state |
+| `GenerationRequest.PromptLookahead` | `ReadOnlyMemory<int>` | input |  |
+| `GenerationRequest.PromptMediaWeights` | `ReadOnlyMemory<bool>` | input |  |
+| `GenerationRequest.PromptPositions` | `ReadOnlyMemory<int>` | input |  |
 | `GenerationRequest.PromptTokens` | `ReadOnlyMemory<int>` | input | caller-supplied prompt |
+| `IBatchDecoder.HiddenStates(int, int)` | `ReadOnlyMemory<float>` | borrowed | engine buffer view, valid until the next Step |
+| `IBatchDecoder.Step(IReadOnlyList<SequenceInput>)` | `IReadOnlyList<Memory<float>>` | borrowed | engine logits views, valid until the next Step |
+| `IDeviceSamplingDecoder.Step(IReadOnlyList<SequenceInput>, IReadOnlyList<SamplingRow?>, Span<int>, Span<float>)` | `IReadOnlyList<Memory<float>>` | borrowed | engine logits views, valid until the next Step |
+| `IMediaEncoder.Encode(IReadOnlyList<MediaContent>)` | `IReadOnlyList<float[]>` | keep | per-request media embeddings, cold path relative to decode |
 | `ITokenizer.DecodeBytes(ReadOnlySpan<int>, bool)` | `byte[]` | keep | convenience; hot paths use `DecodeBytes(ReadOnlySpan<int>, IBufferWriter<byte>, bool)` (#1512) |
 | `ITokenizer.Encode(string, bool, bool)` | `int[]` | keep | convenience (and the owner of a request's prompt tokens); hot paths use `Encode(string, IBufferWriter<int>, bool, bool)` (#1512) |
 | `ITokenizer.TokenBytes(int)` | `ReadOnlySpan<byte>` | borrowed | view of the vocabulary, valid as long as the tokenizer; no copy per token (#1512) |
 | `ImageData.Bytes` | `ReadOnlyMemory<byte>` | input | caller-supplied media |
+| `MediaEmbeddingCache.Get(UInt128)` | `float[]?` | borrowed | cached embeddings, the cache owns them; callers do not modify |
+| `PromptLayout.Rows(int)` | `float[]?` | keep | per-prompt media rows, built once per request |
+| `SequenceInput.Lookahead` | `ReadOnlyMemory<int>` | input |  |
+| `SequenceInput.MediaWeights` | `ReadOnlyMemory<bool>` | input |  |
+| `SequenceInput.Positions` | `ReadOnlyMemory<int>` | input |  |
+| `SequenceInput.Tokens` | `ReadOnlyMemory<int>` | input |  |
+| `StepViewGuard.Guard(IReadOnlyList<Memory<float>>)` | `IReadOnlyList<Memory<float>>` | borrowed | debug guard over a step view, valid until the next Step |
+| `StepViewGuard.Guard(ReadOnlyMemory<float>)` | `ReadOnlyMemory<float>` | borrowed | debug guard over a step view, valid until the next Step |
 | `TextDiffusionGenerator.Generate(ReadOnlySpan<int>, TextGenerationOptions, Action<ReadOnlyMemory<int>>?)` | `int[]` | keep | generated tokens (hundreds); the callback's `ReadOnlyMemory<int>` is borrowed for the call only |
 | `TokenMask.Words` | `ReadOnlySpan<uint>` | borrowed | view of the mask's bits; valid while the mask is |
 | `TokenizerData.EosIds` | `int[]` | keep | a few ids |

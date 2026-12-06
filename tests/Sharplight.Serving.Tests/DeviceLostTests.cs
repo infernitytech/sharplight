@@ -43,7 +43,7 @@ public sealed class DeviceLostTests
                 throw new AggregateException(new DeviceLostException("fake GPU", "The driver reported VK_ERROR_DEVICE_LOST."));
             }
         };
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var running = e.Submit(Req("first", 100000), TestContext.Current.CancellationToken);
         var waiting = e.Submit(Req("second"), TestContext.Current.CancellationToken);
         Assert.True(await T.WaitUntil(() => e.GetMetrics().ActiveSequences == 1));
@@ -76,7 +76,7 @@ public sealed class DeviceLostTests
                 throw new DeviceExecutionException("fake GPU", "command buffer failed");
             }
         };
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var failed = await e.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.IsType<DeviceExecutionException>(failed.Failure);
         Assert.Null(e.DeviceLost);

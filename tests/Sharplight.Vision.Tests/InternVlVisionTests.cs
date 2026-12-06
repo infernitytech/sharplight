@@ -2,6 +2,7 @@ using System.Text;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Models;
 using Sharplight.Tasks;
@@ -180,7 +181,7 @@ public class InternVlVisionTests
         Assert.False(new ChatTemplate(model.ChatTemplate!, "", "").TakesImageParts);
         using var vision = model.CreateVisionEncoder();
         using var images = new ImagePrompts(vision, model.Tokenizer);
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "internvl3" }, images);
         var request = new ChatRequest
         {
