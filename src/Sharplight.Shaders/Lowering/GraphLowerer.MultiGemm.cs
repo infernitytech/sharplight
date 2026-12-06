@@ -36,14 +36,17 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void FindMultiGemmGroups(List<LoweringUnit> units)
     {
+        // The products of a split weight store into their columns of the concatenation joining them instead (#759), grouped for the
+        // multi-output matvec only (#1885).
+        var strided = StridedSplitProducts(units);
+        FindSplitProductMatvecGroups(units, strided);
         if (!DiagnosticSwitches.MultiGemm)
         {
             return;
         }
 
         var byInput = new Dictionary<Value, List<(Node MatMul, bool Bias)>>();
-        // The products of a split weight store into their columns of the concatenation joining them instead (#759).
-        var splitProducts = SplitProductMatMuls(units);
+        var splitProducts = strided.SelectMany(pieces => pieces).ToHashSet();
         foreach (var unit in units)
         {
             if (unit.Node is not { Op.Name: "MatMul" } matmul || unit.Fused is not null || unit.Absorbed is not null || unit.Halves is not null
@@ -115,7 +118,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private KernelVariant[] MemberMatvecVariants(MatMulPlan p, Dictionary<string, string> macros, IEnumerable<KernelVariant> variants)
     {
-        if (!DiagnosticSwitches.MultiMatvec || p.RowsPerLead != 1 || p.K < 1024 || p.K % 8 != 0 || !_multiGemmOf.TryGetValue(p.Node, out var group))
+        if (!DiagnosticSwitches.MultiMatvec || p.RowsPerLead != 1 || p.K < 1024 || p.K % 8 != 0 || !TryGetMatvecGroup(p.Node, out var group))
         {
             return [.. variants];
         }
@@ -418,6 +421,14 @@ internal sealed partial class GraphLowerer
     /// <summary>Marks matmul <paramref name="matmul"/> as lowered; after a group's last member, emits its multi-output GEMM.</summary>
     private void NoteMatMulLowered(Node matmul)
     {
+        if (_multiMatvecOf.TryGetValue(matmul, out var matvecGroup) && ++matvecGroup.Lowered == matvecGroup.Members.Count)
+        {
+            // A split weight's strided products (#1885): only the matvec forms, which store each member with its own row stride.
+            EmitMultiMatvec(matvecGroup);
+            EmitIntDotMultiMatvec(matvecGroup);
+            return;
+        }
+
         if (_multiGemmOf.TryGetValue(matmul, out var group) && ++group.Lowered == group.Members.Count)
         {
             EmitMultiMatvec(group);

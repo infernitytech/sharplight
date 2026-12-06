@@ -220,7 +220,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   folded into f16 / bf16 weight products (`FoldMatMulEpilogues`) go into the split-K reduction, the hand-written GEMM's `H_EPI1` store
   (`GraphLowerer.NativeEpilogue.cs`, from the same rows), unsplit gemm_cm2's store on the f16 copy (#1707, `EmitHalfActivationMatMul`: MM_EPI
   without GEMM_SPLIT undoes the row-ranged copy's `X_RS` row scale before the group, so no `f16_range_unscale` launch is emitted then;
-  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off), Metal's gemm_sg store / its splitk_reduce (#1757, docs/notes/metal.md) or their own launch
+  `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE=0` off; on CUDA and MatrixMmaLayout Vulkan devices `MM_EPI_DIRECT` (#1745) applies scale + group on the
+  accumulator elements and keeps the cooperative-matrix stores, `SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT=0` stages through shared memory instead), Metal's gemm_sg store / its splitk_reduce (#1757, docs/notes/metal.md) or their own launch
   (gemm_nv2, the matvec rows). A gemm_cm2 store that applies a nonlinear group must see unscaled rows. No fold where no launch at prompt sizes
   would apply the group (`SmallMatrixWithoutEpilogue`, #1757): the group's own launch then writes f32 rows where the unfolded group writes
   only the next GEMM's f16 copy, 4-10 % slower end to end.
@@ -489,4 +490,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - `Reduce` (spatial.slang `reduce`) puts one workgroup (or one subgroup) on each output. Max / min of at most 16 outputs over at least
   64 Ki values split over 4-256 workgroups per output plus a second `reduce` over the partials (#1716, `ReduceSplit`; exact in any order,
   `SHARPLIGHT_SPLIT_REDUCE=0` off); sum-like modes keep one workgroup (their summation order would change). A whole-tensor max of 1.2 M
-  values took ~270 µs on one workgroup.
+  values took ~270 µs on one workgroup. A max and a min of the same value over the same axes (DynamicQuantizeLinear's pair) are one
+  lowering unit (#1726, `FoldMinMaxReduces`: the earlier unit absorbs the later one): when they split, `reduce_minmax` reads x once into
+  both partial rows and a second `reduce_minmax` (MM_PAIR) writes both outputs (`SHARPLIGHT_MINMAX_REDUCE=0` off).

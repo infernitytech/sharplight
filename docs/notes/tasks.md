@@ -251,7 +251,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   gliner 0.2.30, torch CPU; `--tiny` writes the tiny models); models in `~/models/hf/gliner`, artifact `models/gliner-issue-771.tar.gz`.
   Batching (#1015): the windows of all texts share passes; span (token-level: word) rows go in groups of `WellKnown.EntityGroupRows` (32) of
   one sequence, so per-sequence types meet them in one `BatchMatMul` without a [rows, 64, D] gather; the BiLSTM runs per sequence through the
-  `Lstm` op's optional `spans` input. Head buffers are bounded by one full window, not by the batch. A batched pass must give the one-by-one
+  `Lstm` op's optional `spans` input. The GPU kernel reads the recurrent weights as their [H, 4H] transpose (made at upload; f16 under
+  `MatrixPrecision.Reduced`, #1858, benchmarks/1858.md) — keep that layout when touching `lstm.slang`. Head buffers are bounded by one full window, not by the batch. A batched pass must give the one-by-one
   results (`GlinerTests.Batched_texts_give_the_entities_of_one_by_one`). `.slm` files with packaged graphs from before #1015 lack the new inputs.
 
 - Span scoring (decision models, `ISpanScorer`, #1086): HTTP `POST /v1/score/spans` (#1115, `SpanScoringApi`) takes the prompt as segments in the

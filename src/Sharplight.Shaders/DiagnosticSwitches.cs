@@ -247,6 +247,12 @@ internal static class DiagnosticSwitches
     public static bool NoSplitReduce { get; } = ReadBool("SHARPLIGHT_SPLIT_REDUCE") is false;
 
     /// <summary>
+    /// True (<c>SHARPLIGHT_MINMAX_REDUCE=0</c>) when a Reduce max and a Reduce min of the same tensor over the same axes (DynamicQuantizeLinear's
+    /// pair) stay two split reductions instead of one pass computing both (#1726).
+    /// </summary>
+    public static bool NoMinMaxReduce { get; } = ReadBool("SHARPLIGHT_MINMAX_REDUCE") is false;
+
+    /// <summary>
     /// Metal code keeps Slang's named locals (#827): Slang's MSL emitter folds a local that is used once into its use, also past a
     /// <c>GroupMemoryBarrierWithGroupSync</c> (stores stop the folding, barriers do not; its CUDA emitter keeps the order). A reduction that
     /// reads its result from groupshared memory before the barrier that lets other threads overwrite it
@@ -255,6 +261,12 @@ internal static class DiagnosticSwitches
     /// where the kernel assigns it; Metal's compiler optimizes the code as before. <c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c> turns it off.
     /// </summary>
     public static bool MetalKeepsLocals { get; } = ReadBool("SHARPLIGHT_MTL_SLANG_KEEP_LOCALS") is not false;
+
+    /// <summary>
+    /// The K split of <c>lstm.slang</c> (<c>SHARPLIGHT_LSTM_KS</c>: 1, 2 or 4): each step's recurrent product runs on 256 x KS threads, every
+    /// 256 of them over one KS-th of the hidden state (#1858); unset = the lowering's choice.
+    /// </summary>
+    public static int? LstmKSplit { get; } = ReadInt("SHARPLIGHT_LSTM_KS") is 1 or 2 or 4 ? ReadInt("SHARPLIGHT_LSTM_KS") : null;
 
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = ReadInt("SHARPLIGHT_COMPILE_IDLE_MS") ?? 5000;
@@ -373,6 +385,13 @@ internal static class DiagnosticSwitches
     /// concatenation, row stride the full width (#759; off with <c>SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1</c>: the concatenation copies them).
     /// </summary>
     public static bool SplitProductsInPlace { get; } = ConcatInPlace && !IsSet("SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE");
+
+    /// <summary>
+    /// Strided products of a split <c>MatMul</c> weight (#1885: the pieces of an LM head compiled for several logits rows) keep one multi-output
+    /// matvec (<c>matvec_sk_multi</c> / <c>mmvq_multi</c>) for their single-row and row-invariant steps, each piece storing its rows with the
+    /// concatenation's row stride; off with <c>SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC=0</c> (one matvec per piece).
+    /// </summary>
+    public static bool SplitProductsMultiMatvec { get; } = ReadBool("SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC") is not false;
 
     /// <summary>
     /// The activation arena avoids bytes freed within this many dependency levels where other free memory fits (<c>ActivationAllocator</c>,
@@ -642,6 +661,18 @@ internal static class DiagnosticSwitches
     /// the readers stage their int8 channels-last input (<c>conv_int8_stage</c>) instead (#1722).
     /// </summary>
     public static bool ConvInt8Elementwise { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_ELEMENTWISE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL=0</c>: a max pool whose output only a fused elementwise group storing int8 convolution codes reads
+    /// (ResNet's QDQ after the stem's pool) runs as its own launch writing f32, instead of inside the group's kernel (#1735).
+    /// </summary>
+    public static bool ConvInt8Pool { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL_CODES=0</c>: such a pool over int8 codes an int8 convolution produces reads their f32 values instead of
+    /// the int8 channels-last form the convolution would then store in their place (#1735).
+    /// </summary>
+    public static bool ConvInt8PoolCodes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CODES");
 
     /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_CODES=0</c>: an elementwise group that materializes both codes read by int8 convolutions and another value
@@ -1800,6 +1831,13 @@ internal static class DiagnosticSwitches
     /// the batches whose gemm_cm2 on the f16 activation copy does not split K, instead of applying it in that GEMM's store (#1707).
     /// </summary>
     public static bool UnsplitGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT=0</c>) stages each accumulator of gemm_cm2's unsplit store epilogue (#1707) through
+    /// shared memory on every device instead of applying the group on the accumulator registers where their layout is known (CUDA, Vulkan
+    /// with the mma layout; #1745).
+    /// </summary>
+    public static bool UnsplitGemmEpilogueDirect { get; } = IsNotZero("SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>) keeps a 16-bit-weight matmul's static leading axes ([B, T, K] of a fixed-batch encoder)

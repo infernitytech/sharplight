@@ -169,6 +169,7 @@ internal sealed partial class GraphLowerer
         PlanConvConcatInputs(units);
         PlanScaledConvInputs(units);
         PlanInt8ConvInputs(units);
+        PlanPoolHeads(units);
         PlanScaledConcatTargets(units);
         PlanConcatSlices(units);
         if (_permutedSliceInputs.Count > 0)
@@ -488,7 +489,7 @@ internal sealed partial class GraphLowerer
                 _launchCondition = b => (before?.Invoke(b) ?? true) && !gateServed(b);
             }
 
-            LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead);
+            LowerElementwise(unit.Fused, unit.FusedOutputs!, unit.NormTail, unit.NormHead, poolHead: unit.PoolHead);
             _launchCondition = outer;
             if (gate is not null)
             {
