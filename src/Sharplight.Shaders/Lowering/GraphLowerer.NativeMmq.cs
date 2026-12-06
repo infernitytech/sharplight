@@ -99,13 +99,6 @@ internal sealed partial class GraphLowerer
         => DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RXN", out var rxn) && rxn == "3" ? 3 : 2;
 
     /// <summary>
-    /// True when Q4_K / Q5_K / Q6_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191 / §196: 10-18 % fewer cycles than
-    /// the staged form on the RTX 4090, bit-identical output; §197: 21-30 % fewer for Q4_K / Q5_K on Blackwell sm_120, so no
-    /// compute-capability gate), Q4Z_G32 (#1330; its 80 raw bytes per row and step fill Q4_K's weight stage) and Q4Z_G128 (#1345; the five
-    /// 16-byte chunks around its 4-byte aligned 68-byte block, read at the block's offset): when its 128-token tiles fit the shared
-    /// memory; <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps the staged form.
-    /// </summary>
-    /// <summary>
     /// True when the int8 MMA GEMM takes <paramref name="weights"/> (one launch's matrices) as signed codes q - z (<c>MQN_ZINT</c>, #1387):
     /// Q4Z_G32 / Q4Z_G128 whose zero points are all integer codes (<see cref="Models.WeightInfo.IntegerZero"/>: GPTQ / AWQ /
     /// compressed-tensors). The zero point then needs no minimum-term FFMA (two FFMAs per accumulator and 32-value block instead of three):
@@ -117,6 +110,13 @@ internal sealed partial class GraphLowerer
         => DiagnosticSwitches.NativeMmqZint
            && weights.All(w => (w.Type == DataType.Q4Z_G32 || w.Type == DataType.Q4Z_G128) && w.Buffer.Weight is { IntegerZero: true });
 
+    /// <summary>
+    /// True when Q4_K / Q5_K / Q6_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191 / §196: 10-18 % fewer cycles than
+    /// the staged form on the RTX 4090, bit-identical output; §197: 21-30 % fewer for Q4_K / Q5_K on Blackwell sm_120, so no
+    /// compute-capability gate), Q4Z_G32 (#1330; its 80 raw bytes per row and step fill Q4_K's weight stage) and Q4Z_G128 (#1345; the five
+    /// 16-byte chunks around its 4-byte aligned 68-byte block, read at the block's offset): when its 128-token tiles fit the shared
+    /// memory; <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps the staged form.
+    /// </summary>
     private bool NativeMmqRaw(DataType type)
         => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128) && NativeMmqSharedBytes(128, raw: true, type) <= _opt.MaxSharedMemory
            && (!DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RAW", out var raw) || raw != "0");
