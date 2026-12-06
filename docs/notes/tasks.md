@@ -15,6 +15,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Vision task models (#20, docs/model-support.md section 14): references from `tools/vision-reference.py <dir> <image>` (68a2a82ba96a: venv `~/venvs/internvl`,
   transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself
   moves 3-8 % under 8-bit-sized noise) are compared on an image already at the processor size, since the host resize rounds to 8 bits per pass.
+  The host resize (`VisionPreprocessor.ResizeInto`, `ImageProcessor`) is Pillow's fixed-point 8-bit resample bit for bit (#1808, `ImageResampling.FixedCoefficients`;
+  Vision `PillowResizeTests` against hashes from `tests/Sharplight.Vision.Tests/tools/pillow_resize_hashes.py`); torchvision's uint8 resize (int16 taps) still
+  differs from it in single values by one level (#1846).
   transformers' `SwinBackbone` passes `always_partition` (windows and shifts also on grids not larger than the window); `SwinBackbone` (Core) follows it.
   Mask2Former instance / panoptic (#723): `IUniversalSegmenter` over graph `segment_queries`, host post-processing in `Mask2FormerPostProcessing` (a port of
   transformers' processor, including `compute_segments`' id reuse for fused classes); kind stays `image-segmentation-semantic` and `UniversalSegmenterFactory`

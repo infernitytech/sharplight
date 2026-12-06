@@ -29,6 +29,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `aria2c -x16 -s16` (#1430). The #1292 checkpoints are in `~/models/s1292`. #1393: `huggingface_hub.snapshot_download` with `hf_xet` and 16 workers reached 84-130 MB/s; the BF16 `Qwen/Qwen4-35B-A3B` is in `~/models/hf/Qwen4-35B-A3B`, llama.cpp b13023 (CUDA 12.8 release build with its cudart copied in; reads `qwen4exp`) in `~/llama-ref/b13023/runtime.llama-b13023-cuda12/llama-b13023`, transformers main (5.27.0.dev0, `qwen4_moe`) with CUDA torch in `~/.venvs/hfmain`. `~/.local/cuda-13.2`'s nvcc rejects the host gcc 16, so llama.cpp CUDA builds from source need `-allow-unsupported-compiler` or a release build. fedora-blackwell has no `/usr/local/cuda`: vLLM's FlashInfer JIT uses the venv's
   `nvidia/cu13` nvcc (13.5 against 13.0 runtime headers; `bench/s1251_matrix.sh` sets CUDA_HOME, the CCCL check flag and a libcudart link).
   The GPU also drives the desktop: measure in two passes and keep the faster one per engine (`bench/s1292/best_pass.py`).
+  Disk (#1400, 2026-12-06, 1042 → 1083 GB free of 3.7 TB): `/home` is btrfs (zstd, async discard), so `df` catches up with deletions only
+  after `sync` and ~30 s. Most of the disk is the owner's own data (Steam, Documents, Downloads, other projects' workspaces and `~/.cache`
+  folders), so leave it alone. The project uses `~/models` (~1.1 TB), the HF hub cache (~120 GB: image / 3D models that docs reference, no
+  copies of `~/models`), `~/.cache/uv` (`uv cache prune` is safe) and `~/scratch`. The sweep deleted `~/scratch` entries of done issues
+  (~38 GB), `gguf/ZAYA1-8B-prezaya`, NuGet's http-cache and the bin/obj of idle slots. `~/scratch` keeps what main references
+  (`llama.cpp-up`, `llama.cpp-b12774`, `nightly`, `tok`, `i80`, `i245`, `i471`, `i559`, `minicpmv-stage`) plus `gliner` (#1166 / #1168).
+  `~/models/gguf/inkling2-mini-i557` holds this machine's copy of the Inkling-2-Mini IQ4_NL / DSpark GGUFs from docs/notes/llm-families.md.
 
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
   initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`, `SpecBench --provider cuda`; Vulkan suites skip).

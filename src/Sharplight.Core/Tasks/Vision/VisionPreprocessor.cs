@@ -1327,8 +1327,13 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
     /// <summary>Antialiased bicubic resize of interleaved 8-bit RGB (rounded and clamped to 8 bits like the reference).</summary>
     internal static byte[] ResizeBicubic(byte[] src, int sw, int sh, int dw, int dh) => Resize(src, sw, sh, dw, dh, ImageResampleFilter.Bicubic);
 
-    /// <summary>Antialiased resize of interleaved 8-bit RGB with PIL's bilinear or bicubic filter (rounded and clamped to 8 bits after each pass).</summary>
+    /// <summary>Antialiased resize of interleaved 8-bit RGB with Pillow's bilinear, bicubic or Lanczos filter (rounded and clamped to 8 bits after each pass).</summary>
     /// <remarks>
+    /// Pillow's arithmetic bit for bit (#1808): coefficients in fixed point with 22 fraction bits, integer sums from the rounding offset, a pass whose
+    /// size stays is skipped. Float taps and sums (before #1808) put values within float error of a .5 boundary one level off (6 of 150,528 values
+    /// for a 640 x 480 photo to 224², which moved OpenVLA's projector rows by 9e-5). <see cref="ImageResampleFilter.BilinearNoAntialias"/> (a
+    /// torchvision mode, not Pillow's) keeps the float form. torchvision's antialiased uint8 resize uses its own fixed point (int16 taps with a
+    /// per-size precision), so against it single values can be a level apart either way.
     /// The horizontal pass runs first (torchvision, Pillow before 11); with <paramref name="pillowOrder"/> the vertical one does when the height
     /// shrinks by more than twice as many pixels as the width, as Pillow 11+ decides (Resample.c). With the 8-bit rounding after each pass the order
     /// shows next to sharp edges (up to ~25 steps).
@@ -1349,13 +1354,107 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
         if (pillowOrder && sh - dh > 0 && sh - dh > 2 * (sw - dw) && sw != dw)
         {
             // The vertical pass first: the first call's horizontal pass is the identity.
-            using var vertical = BufferPool.Shared.Rent<byte>(checked(sw * dh * 3));
-            var array = MemoryArrays.Indexable<byte>(vertical.Memory);
+            using var firstPass = BufferPool.Shared.Rent<byte>(checked(sw * dh * 3));
+            var array = MemoryArrays.Indexable<byte>(firstPass.Memory);
             ResizeInto(src, sw, sh, sw, dh, filter, array);
             ResizeInto(array, sw, dh, dw, dh, filter, dst);
             return;
         }
 
+        if (filter == ImageResampleFilter.BilinearNoAntialias)
+        {
+            ResizeFloat(src, sw, sh, dw, dh, filter, dst);
+            return;
+        }
+
+        // Pillow's 8-bit resampling (libImaging/Resample.c, ImagingResampleHorizontal_8bpc / ImagingResampleVertical_8bpc): fixed-point
+        // coefficients with 22 fraction bits, integer sums that start at the rounding offset, then shifted and clamped to 8 bits after each pass.
+        // A pass whose size does not change is skipped, as Pillow does (its coefficients are the identity anyway).
+        bool horizontal = sw != dw;
+        bool vertical = sh != dh;
+        if (!horizontal && !vertical)
+        {
+            Array.Copy(src, dst, (long)dw * dh * 3);
+            return;
+        }
+
+        if (!vertical)
+        {
+            ResampleHorizontal8(src, sw, sh, dw, dst);
+            return;
+        }
+
+        if (!horizontal)
+        {
+            ResampleVertical8(src, sw, sh, dh, dst);
+            return;
+        }
+
+        using var tmpBuffer = BufferPool.Shared.Rent<byte>(checked(sh * dw * 3));
+        var tmp = MemoryArrays.Indexable<byte>(tmpBuffer.Memory);
+        ResampleHorizontal8(src, sw, sh, dw, tmp);
+        ResampleVertical8(tmp, dw, sh, dh, dst);
+
+        void ResampleHorizontal8(byte[] input, int iw, int rows, int ow, byte[] output)
+        {
+            var (start, count, k, max) = ImageResampling.FixedCoefficients(iw, ow, filter);
+            Parallel.For(0, rows, y =>
+            {
+                for (int x = 0; x < ow; x++)
+                {
+                    int r = Round8;
+                    int g = Round8;
+                    int b = Round8;
+                    int s = (y * iw + start[x]) * 3;
+                    int kk = x * max;
+                    for (int i = 0; i < count[x]; i++, s += 3)
+                    {
+                        int w = k[kk + i];
+                        r += input[s] * w;
+                        g += input[s + 1] * w;
+                        b += input[s + 2] * w;
+                    }
+
+                    int o = (y * ow + x) * 3;
+                    output[o] = Clip8(r);
+                    output[o + 1] = Clip8(g);
+                    output[o + 2] = Clip8(b);
+                }
+            });
+        }
+
+        void ResampleVertical8(byte[] input, int width, int ih, int oh, byte[] output)
+        {
+            var (start, count, k, max) = ImageResampling.FixedCoefficients(ih, oh, filter);
+            int stride = width * 3;
+            Parallel.For(0, oh, y =>
+            {
+                int kk = y * max;
+                int n = count[y];
+                int first = start[y] * stride;
+                int o = y * stride;
+                for (int c = 0; c < stride; c++)
+                {
+                    int sum = Round8;
+                    int s = first + c;
+                    for (int i = 0; i < n; i++, s += stride)
+                    {
+                        sum += input[s] * k[kk + i];
+                    }
+
+                    output[o + c] = Clip8(sum);
+                }
+            });
+        }
+    }
+
+    private const int Round8 = 1 << (ImageResampling.PillowPrecisionBits - 1);
+
+    private static byte Clip8(int v) => v <= 0 ? (byte)0 : v >= 255 << ImageResampling.PillowPrecisionBits ? (byte)255 : (byte)(v >> ImageResampling.PillowPrecisionBits);
+
+    /// <summary>The float form of <see cref="ResizeInto"/> (float taps and sums, rounded half away from zero and clamped after each pass), for the non-antialiased bilinear filter.</summary>
+    private static void ResizeFloat(byte[] src, int sw, int sh, int dw, int dh, ImageResampleFilter filter, byte[] dst)
+    {
         var (hs, hc, hw, hm) = ImageResampling.Coefficients(sw, dw, filter);
         var (vs, vc, vw, vm) = ImageResampling.Coefficients(sh, dh, filter);
         // Both passes round and clamp to 8 bits, as PIL (and torchvision's antialiased resize of uint8 images) does; the intermediate clamp

@@ -60,42 +60,69 @@ public static class ImageResampling
         return m;
     }
 
-    private static double Lanczos3(double x)
+    // Pillow's filters (libImaging/Resample.c), expression for expression so the coefficients match it to the last bit.
+    private static double Sinc(double x)
     {
-        x = Math.Abs(x);
-        if (x >= 3)
+        if (x == 0.0)
         {
-            return 0;
+            return 1.0;
         }
 
-        if (x < 1e-12)
-        {
-            return 1;
-        }
-
-        double px = Math.PI * x;
-        return 3 * Math.Sin(px) * Math.Sin(px / 3) / (px * px);
+        x *= Math.PI;
+        return Math.Sin(x) / x;
     }
+
+    private static double Lanczos3(double x) => x >= -3.0 && x < 3.0 ? Sinc(x) * Sinc(x / 3) : 0.0;
 
     private static double Cubic(double x)
     {
         const double a = -0.5;
-        x = Math.Abs(x);
-        if (x < 1)
+        if (x < 0.0)
         {
-            return ((a + 2) * x - (a + 3)) * x * x + 1;
+            x = -x;
         }
 
-        if (x < 2)
+        if (x < 1.0)
+        {
+            return ((a + 2.0) * x - (a + 3.0)) * x * x + 1;
+        }
+
+        if (x < 2.0)
         {
             return (((x - 5) * x + 8) * x - 4) * a;
         }
 
-        return 0;
+        return 0.0;
+    }
+
+    private static double Triangle(double x)
+    {
+        if (x < 0.0)
+        {
+            x = -x;
+        }
+
+        return x < 1.0 ? 1.0 - x : 0.0;
     }
 
     /// <summary>Sparse antialiased bicubic (or bilinear, also without antialiasing) taps: per output, the first source index, the tap count and the weights (Max per output).</summary>
     internal static (int[] Start, int[] Count, float[] Weights, int Max) Coefficients(int inSize, int outSize, ImageResampleFilter filter = ImageResampleFilter.Bicubic)
+    {
+        var (start, count, w, max) = Coefficients64(inSize, outSize, filter);
+        var single = new float[w.Length];
+        for (int i = 0; i < w.Length; i++)
+        {
+            single[i] = (float)w[i];
+        }
+
+        return (start, count, single, max);
+    }
+
+    /// <summary>
+    /// <see cref="Coefficients"/> in double precision: Pillow's <c>precompute_coeffs</c> (libImaging/Resample.c) for the box (0, inSize) — the same
+    /// support, rounding of the tap range, kernel arguments ((i + xmin − center + 0.5) · (1 / filterscale)) and normalization. Taps past Count are 0.
+    /// </summary>
+    internal static (int[] Start, int[] Count, double[] Weights, int Max) Coefficients64(int inSize, int outSize, ImageResampleFilter filter)
     {
         double scale = (double)inSize / outSize;
         double filterScale = filter == ImageResampleFilter.BilinearNoAntialias ? 1.0 : Math.Max(scale, 1.0);
@@ -105,27 +132,51 @@ public static class ImageResampling
         int max = (int)Math.Ceiling(support) * 2 + 1;
         var start = new int[outSize];
         var count = new int[outSize];
-        var w = new float[outSize * max];
+        var w = new double[outSize * max];
+        double ss = 1.0 / filterScale;
         for (int x = 0; x < outSize; x++)
         {
             double center = (x + 0.5) * scale;
             int xmin = Math.Max((int)(center - support + 0.5), 0);
-            int xmax = Math.Min((int)(center + support + 0.5), inSize);
+            int xmax = Math.Min((int)(center + support + 0.5), inSize) - xmin;
             double sum = 0;
-            var tmp = new double[xmax - xmin];
-            for (int i = 0; i < tmp.Length; i++)
+            var k = w.AsSpan(x * max, max);
+            for (int i = 0; i < xmax; i++)
             {
-                double distance = (xmin + i - center + 0.5) / filterScale;
-                tmp[i] = bilinear ? Math.Max(0, 1 - Math.Abs(distance)) : lanczos ? Lanczos3(distance) : Cubic(distance);
-                sum += tmp[i];
+                double distance = (i + xmin - center + 0.5) * ss;
+                k[i] = bilinear ? Triangle(distance) : lanczos ? Lanczos3(distance) : Cubic(distance);
+                sum += k[i];
             }
+
+            for (int i = 0; i < xmax && sum != 0.0; i++)
+            {
+                k[i] /= sum;
+            }
+
             start[x] = xmin;
-            count[x] = tmp.Length;
-            for (int i = 0; i < tmp.Length; i++)
-            {
-                w[x * max + i] = (float)(tmp[i] / sum);
-            }
+            count[x] = Math.Max(xmax, 0);
         }
+
         return (start, count, w, max);
+    }
+
+    /// <summary>Bits of the fixed-point coefficients of Pillow's 8-bit resampling (<c>PRECISION_BITS</c> = 32 − 8 − 2).</summary>
+    internal const int PillowPrecisionBits = 32 - 8 - 2;
+
+    /// <summary>
+    /// <see cref="Coefficients64"/> as Pillow's 8-bit fixed-point coefficients (<c>normalize_coeffs_8bpc</c>: scaled by 2^22 and rounded half away
+    /// from zero, each tap on its own, so a row's taps need not sum to exactly 2^22).
+    /// </summary>
+    internal static (int[] Start, int[] Count, int[] Weights, int Max) FixedCoefficients(int inSize, int outSize, ImageResampleFilter filter)
+    {
+        var (start, count, w, max) = Coefficients64(inSize, outSize, filter);
+        var fixedPoint = new int[w.Length];
+        for (int i = 0; i < w.Length; i++)
+        {
+            double v = w[i] * (1 << PillowPrecisionBits);
+            fixedPoint[i] = (int)(v < 0 ? -0.5 + v : 0.5 + v);
+        }
+
+        return (start, count, fixedPoint, max);
     }
 }
