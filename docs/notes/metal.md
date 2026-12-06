@@ -305,6 +305,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Per-kernel sums leave out the sustained-load slowdown (#1296, benchmarks §387): the profile mode idles the GPU between launches, while
   15+ s of back-to-back prompt passes on the M6 slow identical passes down by up to 7 %. So a profile sum below a long prompt's wall time
   is not host overhead. `--bench --segment-timing` prints the host vs device time per prompt pass.
+  The opposite holds for microsecond layers (#1046, benchmarks/1046.md): executions of a few µs, each followed by a host wait, leave the
+  M6 at a lower clock. The same kernel then times 1.4-3x slower, and which clock a case gets depends on the cases before it (128 → 128 k3
+  Conv1d at 1 row: 16 or 5 µs). Even 300 ms of warmup runs doesn't fix it, and 64 layers per execution still runs at the low clock.
+  Compare small-layer forms inside a long execution instead (`BenchTests.Conv1dLayerStack`: 256 dependent layers, ≥ ms per execution,
+  `SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1`) and divide the execution's `LastGpuMs` by the layer count. The per-launch profile puts each
+  launch in its own command buffer, so it also leaves out the barriers between a form's launches. A multi-launch form pays them in a pass
+  (Conv1d im2col: ~1-2 µs per extra dependent launch).
 - Decode attention (#1005, benchmarks/1005.md): GQA groups of more than 4 heads get a few-row form (`DecodeAttentionPlan.FewRows`, at most
   4 heads per workgroup, up to 16 rows); larger launches keep the whole group with 512-key ranges. Both forms share the scratch and the
   fused-combine counters; a form whose width is over the fused limit gets its own combine launch, restricted to its rows. An attention

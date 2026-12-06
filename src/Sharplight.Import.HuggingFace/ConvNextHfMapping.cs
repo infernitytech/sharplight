@@ -226,10 +226,12 @@ internal sealed partial class ConvNextHfMapping : IHfArchitectureMapping
         var std = root.FloatsOrNull("image_std") ?? ImageNormalization.ImageNetStd;
         if (size >= 384)
         {
-            return new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = size, Height = size, Filter = filter, Mean = mean, Std = std };
+            return new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = size, Height = size, Filter = filter, ResizeReference = HfImageProcessorConfig.ResizeReference(root),
+                Mean = mean, Std = std };
         }
 
-        return new ImageProcessorConfig { ResizeMode = ImageResizeMode.ShortestEdge, ShortestEdge = (int)(size / cropPct), CropWidth = size, CropHeight = size, Filter = filter, Mean = mean, Std = std };
+        return new ImageProcessorConfig { ResizeMode = ImageResizeMode.ShortestEdge, ShortestEdge = (int)(size / cropPct), CropWidth = size, CropHeight = size, Filter = filter,
+            ResizeReference = HfImageProcessorConfig.ResizeReference(root), Mean = mean, Std = std };
     }
 
     private static ImageProcessorConfig TimmProcessor(HfConfig c)

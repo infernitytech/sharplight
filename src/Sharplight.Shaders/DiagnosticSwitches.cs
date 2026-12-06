@@ -1241,6 +1241,20 @@ internal static class DiagnosticSwitches
     public static bool AttentionQ8Output { get; } = IsNotZero("SHARPLIGHT_ATTN_Q8_OUT");
 
     /// <summary>
+    /// True (default): a gated attention output <c>Mul(o, Sigmoid(gate))</c> (Qwen3.5 / 3.6 / 3.8's <c>attn_output_gate</c>) is computed in the
+    /// epilogue of the CUDA prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_GATE</c>, #1480) at the steps it runs, which then writes
+    /// the product's rows (or the o projection's E4M3 rows, <see cref="AttentionGateFp8"/>) instead of the attention's f32 rows, and the
+    /// <c>fused[Sigmoid,Mul]</c> launch runs only at the other steps; <c>SHARPLIGHT_ATTN_GATE=0</c> keeps the launch at every step.
+    /// </summary>
+    public static bool AttentionGate { get; } = IsNotZero("SHARPLIGHT_ATTN_GATE");
+
+    /// <summary>
+    /// True (default): with <see cref="AttentionGate"/>, the prompt attention writes the gated product as the E4M3 rows of the fp8 GEMM
+    /// reading it (<c>FN_F8OUT</c>, #1480) when every reader takes them; <c>SHARPLIGHT_ATTN_GATE_FP8=0</c> keeps its f32 rows.
+    /// </summary>
+    public static bool AttentionGateFp8 { get; } = IsNotZero("SHARPLIGHT_ATTN_GATE_FP8");
+
+    /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
     /// <c>SHARPLIGHT_ATTN_FE_KCHUNK</c>, default 4096; 0 = one workgroup per query block, as before): a block whose last query sees L keys
     /// splits them into ceil(L / chunk) ranges, at most <see cref="AttentionCausalKeyRanges"/>.

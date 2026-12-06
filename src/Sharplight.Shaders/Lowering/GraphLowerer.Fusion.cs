@@ -96,6 +96,7 @@ internal sealed partial class GraphLowerer
 
         FindFusedOutputs(units, consumers);
         FindAttentionCodeGroups(units, consumers);
+        FindAttentionGateGroups(units, consumers);
         if (!DiagnosticSwitches.NoSlotSumFold)
         {
             FindSlotSumReaders(units, consumers);

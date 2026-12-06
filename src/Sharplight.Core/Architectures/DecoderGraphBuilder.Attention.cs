@@ -175,7 +175,8 @@ internal sealed partial class DecoderGraphBuilder
         var x = projection;
         if (normWeight is { } wholeNorm && wholeNorm.Shape.Rank == 1 && wholeNorm.Shape.Elements() == (long)heads * headDim && wholeNorm.Shape[0].Fixed != headDim)
         {
-            x = b.RmsNorm(x, wholeNorm, _hp.QkNormEps);
+            // Full-width q/k norm (OLMo 2: RMS; ESM C: a layer norm with attention.qk_norm_type "layer").
+            x = _hp.QkNormType == "layer" ? QkNorm(b, x, wholeNorm, normBias) : b.RmsNorm(x, wholeNorm, _hp.QkNormEps);
         }
 
         x = b.Reshape(x, 0, heads, headDim);

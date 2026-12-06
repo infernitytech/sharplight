@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Imaging;
+using Sharplight.Models;
 using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
@@ -27,6 +28,7 @@ internal static class HfImageProcessorConfig
             Width = defaultSize,
             Height = defaultSize,
             Filter = Has("resample") ? Filter(root.GetProperty("resample").GetInt32()) : ImageResampleFilter.Bilinear,
+            ResizeReference = ResizeReference(root),
             Rescale = Flag("do_rescale", true) ? (Has("rescale_factor") ? root.GetProperty("rescale_factor").GetSingle() : 1f / 255f) : 1f,
             Mean = Flag("do_normalize", true) ? Floats(root, Has("image_mean"), "image_mean", 0.5f) : [],
             Std = Flag("do_normalize", true) ? Floats(root, Has("image_std"), "image_std", 0.5f) : [],
@@ -59,6 +61,15 @@ internal static class HfImageProcessorConfig
 
         return config;
     }
+
+    /// <summary>
+    /// Whose resize the processor of a <c>preprocessor_config.json</c> runs: a fast processor (<c>image_processor_type</c> "...ImageProcessorFast")
+    /// resizes uint8 tensors with torchvision, a slow one PIL images (Pillow 11+).
+    /// </summary>
+    /// <param name="root">The file's root object, or <c>default</c> without a file.</param>
+    public static ImageResizeReference ResizeReference(JsonElement root)
+        => root.ValueKind == JsonValueKind.Object && root.StringOrNull("image_processor_type") is { } type && type.EndsWith("Fast", StringComparison.Ordinal)
+            ? ImageResizeReference.Torchvision : ImageResizeReference.Pillow;
 
     /// <summary>The side of the square model input the configuration produces for a square source: the center crop, the exact size, or <paramref name="fallback"/> for the aspect-preserving modes without crop.</summary>
     /// <param name="config">The configuration.</param>
