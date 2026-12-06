@@ -19,6 +19,13 @@ public static class VideoConfigKeys
     /// <summary>VAE: frames per latent frame after the first (temporal compression).</summary>
     public const string TemporalDownscale = "temporalDownscale";
 
+    /// <summary>
+    /// VAE: optional latent RGB factors for the latent frames after the first, in the layout of
+    /// <see cref="ImageGeneration.DiffusionConfigKeys.LatentRgbFactors"/> (which then covers the first latent frame only). For causal VAEs whose
+    /// first latent frame encodes one frame and the later ones several, where one map gives the later frames a tint (#1010).
+    /// </summary>
+    public const string LaterFrameRgbFactors = "laterFrameRgbFactors";
+
     /// <summary>Transformer: the timestep is an input per token (the tokens of a conditioning first frame take 0).</summary>
     public const string TokenTimesteps = "tokenTimesteps";
 

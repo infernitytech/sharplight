@@ -1,5 +1,6 @@
 using Sharplight.ImageGeneration;
 using Sharplight.Models;
+using Sharplight.VideoGeneration;
 
 namespace Sharplight.Architectures;
 
@@ -8,11 +9,15 @@ namespace Sharplight.Architectures;
 /// <see cref="DiffusionConfigKeys.LatentRgbFactors"/> on the VAE component (#837).
 /// </summary>
 /// <remarks>
-/// The numbers are ComfyUI's <c>latent_rgb_factors</c> / <c>latent_rgb_factors_bias</c> (comfy/latent_formats.py: <c>Wan21</c>, <c>Wan22</c>,
+/// HunyuanVideo, LTX-Video 0.9.0 and Mochi use ComfyUI's <c>latent_rgb_factors</c> / <c>latent_rgb_factors_bias</c> (comfy/latent_formats.py:
 /// <c>HunyuanVideo</c>, <c>LTXV</c>, <c>Mochi</c>). ComfyUI applies them to the latents after its <c>process_in</c>: (x − mean) / std for
 /// Wan and Mochi, x · 0.476986 for HunyuanVideo, unchanged for LTX-Video, whose ComfyUI VAE normalizes by its per-channel statistics itself.
 /// Those are exactly the model-space latents the sampler steps on here (the diffusers pipelines' normalization, undone inside the decode
-/// graphs), so the factors apply without conversion. They hold for the released VAEs only: <see cref="For"/> gives them when the latent
+/// graphs), so the factors apply without conversion. The Wan and LTX-Video 0.9.5 tables are fitted on the release VAEs in that space
+/// (tools/fit-video-latent-rgb.py, #1010): ComfyUI's <c>Wan21</c> / <c>Wan22</c> fit the first latent frame (one video frame) and tint the
+/// later ones (four frames each; Wan 2.2 green by ~17 / 255 on photos), so Wan has one table per kind of latent frame
+/// (<see cref="VideoConfigKeys.LaterFrameRgbFactors"/>), and ComfyUI's <c>LTXV</c> belongs to the 0.9.0 VAE, not the 0.9.5 one (51 / 255 RMS
+/// error on photos, 12.5 after the fit). They hold for the released VAEs only: <see cref="For"/> gives them when the latent
 /// channel count matches, and an importer can override them through the <c>&lt;arch&gt;.vae.latent_rgb_factors</c> metadata key.
 /// </remarks>
 internal static class VideoLatentRgbFactors
@@ -33,92 +38,175 @@ internal static class VideoLatentRgbFactors
 
     /// <summary>
     /// Adds the preview factors of <see cref="For"/> to a VAE component config (metadata key <paramref name="vaePrefix"/> +
-    /// <c>latent_rgb_factors</c> first); nothing when there are none.
+    /// <c>latent_rgb_factors</c> first); nothing when there are none. <paramref name="laterFrames"/> (same layout) goes in as
+    /// <see cref="VideoConfigKeys.LaterFrameRgbFactors"/> when the built-in factors are used (metadata factors cover every latent frame).
     /// </summary>
-    public static ComponentConfigBuilder AddTo(ComponentConfigBuilder config, ModelSource src, string vaePrefix, float[] builtIn, int channels)
+    public static ComponentConfigBuilder AddTo(ComponentConfigBuilder config, ModelSource src, string vaePrefix, float[] builtIn, int channels,
+        float[]? laterFrames = null)
     {
-        if (For(builtIn, channels, src.Get<float[]?>(vaePrefix + "latent_rgb_factors", null)) is { } factors)
+        float[]? fromMetadata = src.Get<float[]?>(vaePrefix + "latent_rgb_factors", null);
+        if (For(builtIn, channels, fromMetadata) is { } factors)
         {
             config.Add(DiffusionConfigKeys.LatentRgbFactors, factors);
+            if (ReferenceEquals(factors, builtIn) && laterFrames is not null && laterFrames.Length == builtIn.Length)
+            {
+                config.Add(VideoConfigKeys.LaterFrameRgbFactors, laterFrames);
+            }
         }
 
         return config;
     }
 
-    /// <summary>ComfyUI's <c>Wan21</c> factors (16 latent channels) and bias.</summary>
+    /// <summary>Wan 2.1 VAE (16 latent channels): factors and bias for the first latent frame (one video frame) (tools/fit-video-latent-rgb.py, #1010).</summary>
     public static readonly float[] Wan21 =
     [
-        -0.1299f, -0.1692f, 0.2932f,
-        0.0671f, 0.0406f, 0.0442f,
-        0.3568f, 0.2548f, 0.1747f,
-        0.0372f, 0.2344f, 0.142f,
-        0.0313f, 0.0189f, -0.0328f,
-        0.0296f, -0.0956f, -0.0665f,
-        -0.3477f, -0.4059f, -0.2925f,
-        0.0166f, 0.1902f, 0.1975f,
-        -0.0412f, 0.0267f, -0.1364f,
-        -0.1293f, 0.074f, 0.1636f,
-        0.068f, 0.3019f, 0.1128f,
-        0.0032f, 0.0581f, 0.0639f,
-        -0.1251f, 0.0927f, 0.1699f,
-        0.006f, -0.0633f, 0.0005f,
-        0.3477f, 0.2275f, 0.295f,
-        0.1984f, 0.0913f, 0.1861f,
-        -0.1835f, -0.0868f, -0.336f,
+        -0.0309f, -0.1287f, 0.3890f,
+        0.0090f, -0.0125f, 0.0121f,
+        0.2964f, 0.1976f, 0.1668f,
+        0.1975f, 0.3948f, 0.1504f,
+        -0.0278f, -0.0374f, -0.0752f,
+        0.1234f, -0.1112f, -0.0515f,
+        -0.2189f, -0.3228f, -0.1703f,
+        -0.0096f, 0.1725f, 0.1648f,
+        -0.2272f, -0.1532f, -0.3800f,
+        -0.1528f, 0.0663f, 0.1659f,
+        -0.0669f, 0.2931f, 0.0076f,
+        -0.0212f, 0.0766f, 0.0384f,
+        -0.0871f, 0.1134f, 0.1782f,
+        0.0082f, -0.0424f, 0.0212f,
+        0.3362f, 0.1042f, 0.2649f,
+        0.1116f, -0.0026f, 0.0853f,
+        -0.1939f, -0.1207f, -0.3964f,
     ];
 
-    /// <summary>ComfyUI's <c>Wan22</c> factors (48 latent channels) and bias.</summary>
+    /// <summary>Wan 2.1 VAE: factors and bias for the latent frames after the first (four video frames each) (tools/fit-video-latent-rgb.py, #1010).</summary>
+    public static readonly float[] Wan21LaterFrames =
+    [
+        -0.0821f, -0.0255f, 0.3041f,
+        -0.0128f, -0.0352f, -0.0117f,
+        0.2110f, 0.1075f, 0.1064f,
+        0.0559f, 0.2779f, 0.1452f,
+        -0.0097f, -0.0563f, -0.0450f,
+        0.1228f, -0.0826f, 0.0059f,
+        -0.0737f, -0.1721f, -0.0453f,
+        0.0077f, 0.0948f, 0.0919f,
+        -0.1360f, -0.1362f, -0.2735f,
+        -0.0591f, 0.0671f, 0.1820f,
+        -0.1035f, 0.1389f, -0.0321f,
+        -0.0291f, 0.0648f, -0.0119f,
+        -0.0034f, 0.0830f, 0.1393f,
+        -0.0001f, -0.0233f, 0.0057f,
+        0.2837f, -0.0033f, 0.1401f,
+        0.0866f, 0.0180f, 0.0319f,
+        -0.1835f, -0.2019f, -0.3066f,
+    ];
+
+    /// <summary>Wan 2.2 VAE (48 latent channels): factors and bias for the first latent frame (tools/fit-video-latent-rgb.py, #1010).</summary>
     public static readonly float[] Wan22 =
     [
-        0.0119f, 0.0103f, 0.0046f,
-        -0.1062f, -0.0504f, 0.0165f,
-        0.014f, 0.0409f, 0.0491f,
-        -0.0813f, -0.0677f, 0.0607f,
-        0.0656f, 0.0851f, 0.0808f,
-        0.0264f, 0.0463f, 0.0912f,
-        0.0295f, 0.0326f, 0.059f,
-        -0.0244f, -0.027f, 0.0025f,
-        0.0443f, -0.0102f, 0.0288f,
-        -0.0465f, -0.009f, -0.0205f,
-        0.0359f, 0.0236f, 0.0082f,
-        -0.0776f, 0.0854f, 0.1048f,
-        0.0564f, 0.0264f, 0.0561f,
-        0.0006f, 0.0594f, 0.0418f,
-        -0.0319f, -0.0542f, -0.0637f,
-        -0.0268f, 0.0024f, 0.026f,
-        0.0539f, 0.0265f, 0.0358f,
-        -0.0359f, -0.0312f, -0.0287f,
-        -0.0285f, -0.1032f, -0.1237f,
-        0.1041f, 0.0537f, 0.0622f,
-        -0.0086f, -0.0374f, -0.0051f,
-        0.039f, 0.067f, 0.2863f,
-        0.0069f, 0.0144f, 0.0082f,
-        0.0006f, -0.0167f, 0.0079f,
-        0.0313f, -0.0574f, -0.0232f,
-        -0.1454f, -0.0902f, -0.0481f,
-        0.0714f, 0.0827f, 0.0447f,
-        -0.0304f, -0.0574f, -0.0196f,
-        0.0401f, 0.0384f, 0.0204f,
-        -0.0758f, -0.0297f, -0.0014f,
-        0.0568f, 0.1307f, 0.1372f,
-        -0.0055f, -0.031f, -0.038f,
-        0.0239f, -0.0305f, 0.0325f,
-        -0.0663f, -0.0673f, -0.014f,
-        -0.0416f, -0.0047f, -0.0023f,
-        0.0166f, 0.0112f, -0.0093f,
-        -0.0211f, 0.0011f, 0.0331f,
-        0.1833f, 0.1466f, 0.225f,
-        -0.0368f, 0.037f, 0.0295f,
-        -0.3441f, -0.3543f, -0.2008f,
-        -0.0479f, -0.0489f, -0.042f,
-        -0.066f, -0.0153f, 0.08f,
-        -0.0101f, 0.0068f, 0.0156f,
-        -0.069f, -0.0452f, -0.0927f,
-        -0.0145f, 0.0041f, 0.0015f,
-        0.0421f, 0.0451f, 0.0373f,
-        0.0504f, -0.0483f, -0.0356f,
-        -0.0837f, 0.0168f, 0.0055f,
-        0.0317f, -0.0878f, -0.1388f,
+        -0.0079f, -0.0324f, -0.0300f,
+        -0.0734f, -0.0301f, 0.0001f,
+        0.0176f, 0.0305f, 0.0207f,
+        -0.0303f, -0.1151f, -0.0361f,
+        0.0175f, 0.0334f, 0.0240f,
+        -0.0284f, -0.0186f, 0.0228f,
+        0.0060f, 0.0121f, 0.0251f,
+        0.0045f, -0.0061f, 0.0266f,
+        -0.0049f, -0.0195f, 0.0241f,
+        -0.0784f, -0.0283f, -0.0392f,
+        0.0328f, 0.0261f, 0.0113f,
+        -0.1142f, 0.0941f, 0.0694f,
+        0.0603f, 0.0027f, 0.0448f,
+        -0.0177f, 0.0214f, -0.0092f,
+        -0.0366f, -0.0026f, 0.0040f,
+        -0.0344f, -0.0084f, 0.0011f,
+        0.0620f, 0.0290f, 0.0032f,
+        -0.0126f, -0.0134f, -0.0072f,
+        0.0145f, -0.0496f, -0.0724f,
+        0.0790f, 0.0015f, 0.0301f,
+        -0.0276f, -0.0539f, -0.0224f,
+        0.1526f, 0.0705f, 0.3488f,
+        0.0045f, 0.0246f, -0.0520f,
+        0.0021f, -0.0113f, -0.0001f,
+        -0.0087f, -0.0532f, -0.0015f,
+        -0.1263f, -0.0694f, -0.0398f,
+        0.0450f, 0.0509f, -0.0099f,
+        -0.0520f, -0.0836f, -0.0402f,
+        0.0200f, 0.0306f, 0.0239f,
+        -0.0306f, -0.0057f, 0.0035f,
+        0.0507f, 0.0680f, 0.0883f,
+        0.0115f, -0.0142f, -0.0297f,
+        0.0562f, -0.0151f, 0.0678f,
+        0.0460f, 0.0043f, 0.0701f,
+        -0.0371f, 0.0194f, 0.0056f,
+        0.0167f, 0.0274f, -0.0094f,
+        -0.0572f, -0.0191f, 0.0101f,
+        0.1012f, 0.1669f, 0.1906f,
+        -0.0227f, 0.0207f, 0.0209f,
+        -0.2280f, -0.2122f, -0.0527f,
+        -0.0148f, 0.0021f, 0.0052f,
+        0.0433f, 0.0880f, 0.1674f,
+        0.0022f, 0.0185f, 0.0121f,
+        0.0159f, 0.0442f, -0.0329f,
+        0.0142f, 0.0316f, 0.0025f,
+        -0.0091f, -0.0056f, -0.0001f,
+        -0.0006f, -0.0817f, -0.0439f,
+        -0.0599f, 0.0259f, 0.0108f,
+        -0.0504f, -0.1628f, -0.1548f,
+    ];
+
+    /// <summary>Wan 2.2 VAE: factors and bias for the latent frames after the first (tools/fit-video-latent-rgb.py, #1010).</summary>
+    public static readonly float[] Wan22LaterFrames =
+    [
+        -0.0094f, -0.0273f, -0.0238f,
+        -0.0620f, -0.0249f, 0.0018f,
+        0.0198f, 0.0328f, 0.0232f,
+        -0.0221f, -0.0712f, -0.0202f,
+        0.0110f, 0.0256f, 0.0165f,
+        -0.0149f, -0.0088f, 0.0127f,
+        0.0006f, 0.0055f, 0.0178f,
+        0.0024f, -0.0036f, 0.0186f,
+        -0.0123f, -0.0253f, 0.0164f,
+        -0.0233f, 0.0188f, 0.0003f,
+        0.0145f, 0.0128f, 0.0046f,
+        -0.0430f, 0.1041f, 0.0731f,
+        0.0513f, 0.0144f, 0.0429f,
+        -0.0119f, 0.0146f, -0.0012f,
+        -0.0106f, 0.0134f, 0.0149f,
+        -0.0314f, -0.0185f, -0.0076f,
+        0.0363f, 0.0206f, 0.0062f,
+        -0.0072f, -0.0053f, -0.0029f,
+        0.0055f, -0.0319f, -0.0437f,
+        0.0583f, 0.0088f, 0.0229f,
+        -0.0188f, -0.0320f, -0.0175f,
+        0.1076f, 0.0578f, 0.2315f,
+        -0.0103f, -0.0067f, -0.0369f,
+        0.0014f, -0.0029f, 0.0067f,
+        0.0171f, -0.0132f, 0.0185f,
+        -0.0861f, -0.0535f, -0.0371f,
+        0.0309f, 0.0320f, -0.0012f,
+        -0.0386f, -0.0645f, -0.0305f,
+        0.0181f, 0.0233f, 0.0191f,
+        -0.0344f, -0.0109f, -0.0078f,
+        0.0345f, 0.0534f, 0.0607f,
+        0.0009f, -0.0149f, -0.0260f,
+        0.0229f, -0.0227f, 0.0246f,
+        0.0114f, -0.0157f, 0.0358f,
+        -0.0340f, 0.0022f, -0.0033f,
+        0.0121f, 0.0200f, -0.0029f,
+        -0.0378f, -0.0161f, 0.0119f,
+        0.0794f, 0.1312f, 0.1527f,
+        -0.0218f, 0.0075f, 0.0048f,
+        -0.1201f, -0.1031f, 0.0069f,
+        -0.0145f, -0.0112f, 0.0001f,
+        0.0066f, 0.0315f, 0.1000f,
+        -0.0031f, 0.0145f, 0.0015f,
+        0.0065f, 0.0246f, -0.0250f,
+        0.0115f, 0.0238f, 0.0044f,
+        -0.0095f, -0.0126f, -0.0047f,
+        0.0061f, -0.0430f, -0.0236f,
+        -0.0317f, 0.0185f, 0.0036f,
+        -0.0917f, -0.2083f, -0.2001f,
     ];
 
     /// <summary>ComfyUI's <c>HunyuanVideo</c> factors (16 latent channels) and bias.</summary>
@@ -143,7 +231,7 @@ internal static class VideoLatentRgbFactors
         0.0259f, -0.0192f, -0.0761f,
     ];
 
-    /// <summary>ComfyUI's <c>LTXV</c> factors (128 latent channels) and bias.</summary>
+    /// <summary>ComfyUI's <c>LTXV</c> factors (128 latent channels) and bias: the LTX-Video 0.9.0 VAE.</summary>
     public static readonly float[] Ltxv =
     [
         0.011202f, -0.00063815f, -0.010021f,
@@ -276,6 +364,146 @@ internal static class VideoLatentRgbFactors
         -0.014605f, -0.0067032f, 0.0039675f,
         -0.0571f, -0.1657f, -0.2512f,
     ];
+
+    /// <summary>The LTX-Video 0.9.5 VAE (also 0.9.7 / 0.9.8, the same latent space; 128 latent channels): factors and bias (tools/fit-video-latent-rgb.py, #1010).</summary>
+    public static readonly float[] Ltxv095 =
+    [
+        0.0107f, 0.0060f, 0.0058f,
+        -0.0017f, -0.0038f, 0.0008f,
+        0.0043f, -0.0197f, 0.0061f,
+        0.0125f, -0.0031f, -0.0042f,
+        -0.0153f, 0.0054f, -0.0136f,
+        -0.0018f, 0.0035f, -0.0105f,
+        -0.0006f, -0.0008f, -0.0006f,
+        -0.0017f, 0.0079f, -0.0268f,
+        0.0019f, 0.0044f, 0.0063f,
+        0.0035f, 0.0068f, 0.0003f,
+        -0.0081f, -0.0045f, -0.0076f,
+        0.0002f, 0.0028f, -0.0018f,
+        -0.0069f, 0.0000f, 0.0073f,
+        0.0194f, 0.0144f, 0.0026f,
+        0.0218f, -0.0112f, 0.0051f,
+        -0.0020f, -0.0038f, 0.0003f,
+        -0.0054f, -0.0110f, -0.0037f,
+        -0.0107f, 0.0041f, 0.0011f,
+        0.0302f, 0.0323f, 0.0413f,
+        0.0128f, -0.0121f, 0.0132f,
+        0.0002f, -0.0027f, 0.0022f,
+        -0.0015f, 0.0010f, 0.0030f,
+        -0.0407f, -0.0330f, -0.0131f,
+        0.0046f, 0.0045f, 0.0053f,
+        -0.0014f, 0.0012f, 0.0051f,
+        0.0221f, -0.0034f, -0.0155f,
+        0.0043f, -0.0063f, 0.0113f,
+        0.0074f, -0.0036f, 0.0053f,
+        -0.0053f, 0.0035f, 0.0122f,
+        0.0008f, -0.0013f, -0.0020f,
+        0.0191f, 0.0141f, 0.0110f,
+        0.0014f, -0.0053f, -0.0030f,
+        0.0041f, -0.0049f, -0.0018f,
+        0.0010f, 0.0049f, -0.0045f,
+        0.0013f, -0.0002f, 0.0045f,
+        -0.0062f, -0.0045f, -0.0024f,
+        -0.0006f, 0.0030f, 0.0029f,
+        0.0132f, 0.0021f, -0.0055f,
+        0.0031f, -0.0003f, 0.0018f,
+        0.0052f, 0.0026f, 0.0074f,
+        -0.0002f, 0.0052f, -0.0013f,
+        -0.0016f, 0.0027f, 0.0017f,
+        0.0022f, 0.0074f, 0.0142f,
+        0.0089f, -0.0053f, -0.0542f,
+        -0.0169f, -0.0114f, -0.0004f,
+        0.0032f, -0.0144f, 0.0035f,
+        -0.0020f, 0.0030f, 0.0004f,
+        0.0126f, 0.0407f, 0.0217f,
+        -0.0083f, 0.0020f, -0.0035f,
+        0.0099f, 0.0069f, 0.0156f,
+        -0.0076f, -0.0078f, -0.0141f,
+        -0.0011f, -0.0024f, -0.0015f,
+        -0.0014f, -0.0033f, -0.0032f,
+        0.0189f, -0.0055f, 0.0005f,
+        -0.0013f, -0.0133f, -0.0030f,
+        0.0261f, -0.0069f, -0.0060f,
+        -0.0038f, -0.0068f, 0.0030f,
+        -0.0019f, 0.0118f, 0.0007f,
+        -0.0139f, -0.0100f, -0.0027f,
+        0.0056f, 0.0034f, 0.0079f,
+        0.0050f, 0.0067f, 0.0059f,
+        0.0097f, -0.0073f, 0.0052f,
+        -0.0212f, -0.0372f, -0.0291f,
+        0.0029f, -0.0004f, 0.0002f,
+        0.0834f, 0.0667f, 0.0289f,
+        -0.0010f, 0.0044f, 0.0044f,
+        0.0024f, 0.0008f, -0.0029f,
+        0.0007f, 0.0004f, -0.0008f,
+        0.0187f, 0.0277f, 0.0156f,
+        0.0016f, 0.0011f, 0.0008f,
+        0.0034f, -0.0032f, 0.0063f,
+        -0.0199f, 0.0046f, 0.0036f,
+        -0.0095f, -0.0233f, -0.0149f,
+        -0.0112f, 0.0041f, -0.0057f,
+        -0.0005f, -0.0014f, -0.0005f,
+        -0.0020f, 0.0027f, -0.0041f,
+        0.0006f, 0.0096f, 0.0035f,
+        -0.0133f, -0.0187f, -0.0182f,
+        0.0035f, -0.0012f, -0.0001f,
+        0.0011f, -0.0010f, -0.0030f,
+        -0.0032f, 0.0008f, -0.0050f,
+        0.0013f, 0.0073f, 0.0050f,
+        -0.0235f, -0.0403f, -0.0440f,
+        -0.0039f, 0.0006f, -0.0026f,
+        0.0271f, 0.0177f, 0.0279f,
+        0.0015f, 0.0015f, -0.0003f,
+        0.0040f, 0.0061f, -0.0010f,
+        -0.0019f, -0.0049f, -0.0082f,
+        -0.0005f, 0.0004f, 0.0005f,
+        -0.0012f, -0.0022f, -0.0007f,
+        0.0066f, 0.0058f, 0.0084f,
+        0.0216f, -0.0111f, -0.0235f,
+        -0.1131f, -0.1155f, -0.1109f,
+        0.0027f, 0.0059f, 0.0032f,
+        0.0105f, 0.0212f, -0.0001f,
+        0.0135f, -0.0079f, 0.0034f,
+        0.0062f, -0.0009f, -0.0011f,
+        0.0041f, 0.0051f, 0.0067f,
+        0.0016f, 0.0045f, -0.0002f,
+        0.0051f, 0.0039f, 0.0068f,
+        0.0025f, 0.0036f, 0.0019f,
+        -0.0010f, 0.0032f, 0.0030f,
+        -0.0127f, 0.0167f, -0.0063f,
+        0.0009f, 0.0056f, 0.0044f,
+        0.0050f, -0.0044f, -0.0029f,
+        0.0033f, -0.0000f, 0.0057f,
+        -0.0015f, -0.0007f, 0.0035f,
+        -0.0006f, -0.0043f, -0.0012f,
+        0.0299f, 0.0473f, 0.0557f,
+        -0.0007f, 0.0020f, -0.0002f,
+        -0.0047f, -0.0008f, -0.0037f,
+        -0.0299f, 0.0066f, 0.0442f,
+        0.0037f, -0.0044f, 0.0114f,
+        -0.0111f, -0.0058f, -0.0070f,
+        0.0085f, 0.0128f, 0.0103f,
+        -0.0152f, -0.0016f, -0.0102f,
+        -0.0020f, -0.0040f, 0.0089f,
+        -0.0012f, -0.0027f, -0.0008f,
+        -0.0020f, 0.0010f, -0.0061f,
+        -0.0021f, -0.0059f, -0.0007f,
+        -0.0047f, -0.0022f, -0.0035f,
+        0.0079f, 0.0044f, 0.0050f,
+        -0.0109f, 0.0028f, 0.0012f,
+        -0.0119f, -0.0014f, 0.0071f,
+        0.0099f, 0.0027f, -0.0013f,
+        -0.0021f, 0.0003f, -0.0026f,
+        -0.0296f, -0.0130f, -0.0585f,
+        -0.0014f, 0.0028f, -0.0018f,
+        -0.0472f, -0.1355f, -0.1673f,
+    ];
+
+    /// <summary>
+    /// The LTX-Video factors for a VAE: <see cref="Ltxv095"/> for the 0.9.5 and later VAEs, recognized by their residual upsamplers
+    /// (<paramref name="upsampleResidual"/>, the <c>vae.upsample_residual</c> metadata), else ComfyUI's <see cref="Ltxv"/> (0.9.0).
+    /// </summary>
+    public static float[] LtxvFor(bool[] upsampleResidual) => upsampleResidual.Any(r => r) ? Ltxv095 : Ltxv;
 
     /// <summary>ComfyUI's <c>Mochi</c> factors (12 latent channels) and bias.</summary>
     public static readonly float[] Mochi =
