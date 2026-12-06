@@ -67,6 +67,18 @@ internal sealed partial class DecoderGraphBuilder
         {
             // Packed sequences: causal within each sequence unless the model is bidirectional (then a sliding window is symmetric).
             var (packedK, packedV) = packedKv[sourceSlot];
+            if (_contactTaps is { } taps)
+            {
+                // The contact graph: the client computes the attention maps from the layer's queries and keys.
+                if (_hp.Causal || _hp.Windowed(il) || _hp.SoftCap > 0 || _hp.AlibiSlopes(heads) is not null || _hp.KvHeadsOf(il) != heads)
+                {
+                    throw new NotSupportedException("decoder: the contact head needs plain bidirectional attention with a key / value head per query head.");
+                }
+
+                taps.Add(ContactPredictionHead.Tap(b, q, packedK, _hp.AttnScaleOf(il), heads, headDim));
+                _contactChannels += heads;
+            }
+
             var packed = PackedSequences.Attention(b, q, packedK, packedV, rowSpans, _hp.AttnScaleOf(il), _hp.Causal, _hp.SoftCap, $"{p}attn", _hp.AlibiSlopes(heads),
                 _hp.Windowed(il) ? _hp.Window : 0);
             return AttentionOutput(b, ExclusiveAttention(b, packed, ownValues, p, heads), h, p, heads, _hp.ValueDimOf(il));
