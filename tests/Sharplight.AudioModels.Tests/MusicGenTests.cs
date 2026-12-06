@@ -1,4 +1,5 @@
 using Sharplight.Audio;
+using Sharplight.Tasks;
 
 namespace Sharplight.AudioModels.Tests;
 
@@ -29,13 +30,17 @@ public class MusicGenTests
     [InlineData(true, "musicgen-melody")]
     [InlineData(false, "musicgen-stereo-melody")]
     [InlineData(true, "musicgen-stereo-melody")]
+    [InlineData(false, "musicgen-melody-large")]
+    [InlineData(true, "musicgen-melody-large")]
+    [InlineData(false, "musicgen-stereo-melody-large")]
+    [InlineData(true, "musicgen-stereo-melody-large")]
     public async Task Greedy_codes_and_audio_match_the_reference(bool gpu, string name)
     {
         // Stereo models predict 8 codebooks (left and right alternating) and decode two channels, interleaved in the reference audio.
         int channels = name.Contains("stereo", StringComparison.Ordinal) ? 2 : 1;
         AudioModels.Require(AudioModels.Model(name), AudioModels.Reference(ReferenceOf(name, "codes.i32")), AudioModels.Reference(ReferenceOf(name, "audio.f32")));
         using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(name));
-        using var generator = AudioModels.Client<IMusicGenerator>(model);
+        using var generator = ClientOrSkip(model, name);
         Assert.Equal(32000, generator.SampleRate);
         var expected = AudioModels.Ints(ReferenceOf(name, "codes.i32"));
         int frames = expected.Length / (4 * channels);
@@ -106,6 +111,23 @@ public class MusicGenTests
         Assert.True(pieces >= 1);
         double error = AudioModels.RelativeRms(samples.ToArray(), reference);
         Assert.True(error < 0.2, $"relative RMS {error}");
+    }
+
+    /// <summary>
+    /// The music generator of a model; skips the 3.3 B melody models where they do not fit: at the default MatrixPrecision.Strict a GPU holds
+    /// ~20 GB for their decoder, more than a 24 GB GPU has next to the codec (#935; SHARPLIGHT_MATRIX_PRECISION=reduced takes ~15 GB).
+    /// </summary>
+    private static IMusicGenerator ClientOrSkip(TaskModel model, string name)
+    {
+        try
+        {
+            return AudioModels.Client<IMusicGenerator>(model);
+        }
+        catch (InsufficientMemoryException error) when (name.EndsWith("-melody-large", StringComparison.Ordinal))
+        {
+            Assert.Skip($"{name} does not fit the device at this precision (SHARPLIGHT_MATRIX_PRECISION=reduced fits 24 GB): {error.Message}");
+            throw;
+        }
     }
 
     /// <summary>The reference melody of a melody model (<c>&lt;model&gt;_melody.f32</c>, 32 kHz mono), or null for the other models.</summary>
