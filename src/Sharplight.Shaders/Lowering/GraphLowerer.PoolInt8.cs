@@ -1,0 +1,162 @@
+using System.Text;
+using Sharplight.Graph;
+using Sharplight.Graph.Optimization;
+using Sharplight.Tensors;
+
+namespace Sharplight.Shaders.Lowering;
+
+internal sealed partial class GraphLowerer
+{
+    /// <summary>
+    /// Folded max pools (<see cref="LoweringUnit.PoolHead"/>) over int8 codes that an int8 convolution stores in their int8 channels-last
+    /// form (#1735): registered as that value's int8 readers, so the convolution stores only the int8 form and the pool reads it.
+    /// </summary>
+    private readonly HashSet<Node> _int8Pools = [];
+
+    /// <summary>
+    /// Folds a 2-D max pool into the fused elementwise group that is its only reader when that group stores the int8 channels-last codes
+    /// of int8 convolutions (<see cref="TryLowerElementwiseInt8"/>, #1735: ResNet's stem Relu → QDQ → MaxPool → QDQ → int8 conv). The group's
+    /// kernel then takes each element's window maximum from the pool's input itself (<see cref="PoolWindowMax"/>, the expression of
+    /// spatial.slang's <c>pool_output</c>), so the pool's f32 output is neither stored nor read back. Runs after <see cref="PlanInt8ConvInputs"/>
+    /// (which values int8 convolutions read) and before liveness; the pool then runs at the group's place, so no unit in between may write
+    /// state.
+    /// </summary>
+    private void PlanPoolHeads(List<LoweringUnit> units)
+    {
+        if (!DiagnosticSwitches.ConvInt8Pool || !DiagnosticSwitches.ConvInt8Producers || !DiagnosticSwitches.ConvInt8Elementwise || _int8ConvInputs.Count == 0)
+        {
+            return;
+        }
+
+        var consumers = ConsumersByValue();
+        var position = new Dictionary<Node, int>();
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (units[i].Node is { Op.Name: "Pool" } pool)
+            {
+                position[pool] = i;
+            }
+        }
+
+        var removed = new HashSet<LoweringUnit>();
+        for (int j = 0; j < units.Count; j++)
+        {
+            var unit = units[j];
+            if (unit.Fused is not { } group || unit.Dual is not null || unit.NormHead is not null || unit.NormTail is not null || unit.Gathers is not null
+                || unit.Absorbed is not null || unit.ConvHead is not null || unit.MatMulHead is not null || unit.ExpertSum is not null
+                || unit.SlicedEpilogues is not null || unit.SliceHead is not null || unit.FusedOutputs is null)
+            {
+                continue;
+            }
+
+            var inGroup = group.ToHashSet();
+            var shape = group[0].Output.Shape;
+            var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
+            var pools = external.Where(v => v.Producer is { Op.Name: "Pool" } p && position.ContainsKey(p)).ToList();
+            if (pools is not [var pooled] || pooled.Producer is not { } node || !PoolFoldable(node, shape, consumers, inGroup)
+                || external.Any(v => v.Type != DataType.F32) || group.Any(n => n.Outputs.Any(o => o.Type != DataType.F32))
+                || !unit.FusedOutputs.Any(v => _int8ConvInputs.ContainsKey(v) && v.Shape.Equals(shape)))
+            {
+                continue;
+            }
+
+            int at = position[node];
+            if (at > j || removed.Contains(units[at]) || units.Skip(at + 1).Take(j - at - 1).Any(u => u.Nodes.Any(n => !n.Writes.IsEmpty)))
+            {
+                continue;
+            }
+
+            unit.PoolHead = node;
+            removed.Add(units[at]);
+            if (DiagnosticSwitches.ConvInt8PoolCodes && Int8PoolInput(node, units, consumers) is { } x)
+            {
+                // The pool reads the codes' int8 channels-last form: one more int8 reader of the value (PlanInt8ConvInputs).
+                if (!_int8ConvInputs.TryGetValue(x, out var readers))
+                {
+                    _int8ConvInputs[x] = readers = [];
+                }
+
+                readers.Add(node);
+                _int8ConvInputReads[x] = consumers[x].Count;
+                if (consumers[x].Count == readers.Count && !_segmentOutputs.Contains(x))
+                {
+                    _int8ConvInputsOnly.Add(x);
+                }
+
+                _int8Pools.Add(node);
+            }
+        }
+
+        units.RemoveAll(removed.Contains);
+    }
+
+    /// <summary>
+    /// The input of folded max pool <paramref name="pool"/> when it is int8 codes (<see cref="QuantizedProducts.IsInt8"/>, a pool of the codes:
+    /// <c>QuantizedProducts.RewriteMaxPool</c>) of fixed [C, H, W] with C a multiple of 16, produced by an int8 convolution (alone or with its
+    /// store epilogue), which then stores their int8 channels-last form (<see cref="Int8OutputFor"/>); else null.
+    /// </summary>
+    private Value? Int8PoolInput(Node pool, List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
+    {
+        var x = pool.Inputs[0];
+        if (!QuantizedProducts.IsInt8(x) || x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) || x.Shape[1].Fixed % 16 != 0 || !consumers.ContainsKey(x))
+        {
+            return null;
+        }
+
+        return units.Any(u => (u.Node is { } conv && conv.Output == x && UseConvInt8(conv))
+                              || (u.ConvHead is { } head && UseConvInt8(head) && u.FusedOutputs is [var only] && only == x)) ? x : null;
+    }
+
+    /// <summary>
+    /// True when <paramref name="pool"/> is a plain 2-D max pool over f32 [N, C, H, W] with output <paramref name="shape"/> that only
+    /// <paramref name="group"/> reads (no segment output, no concatenation slot or channels-last part).
+    /// </summary>
+    private bool PoolFoldable(Node pool, Shape shape, Dictionary<Value, List<Node>> consumers, HashSet<Node> group)
+    {
+        var a = pool.Attributes;
+        var y = pool.Output;
+        return pool.Outputs.Length == 1 && pool.Writes.IsEmpty && a.Get("mode", "max") == "max" && a.Get<long[]>("kernel") is { Length: 2 }
+               && pool.Inputs[0].Type == DataType.F32 && pool.Inputs[0].Rank == 4 && y.Type == DataType.F32 && y.Shape.Equals(shape)
+               && !_segmentOutputs.Contains(y) && !_concatSlices.ContainsKey(y) && !_channelsLastParts.ContainsKey(y)
+               && consumers.TryGetValue(y, out var readers) && readers.All(group.Contains);
+    }
+
+    /// <summary>
+    /// The statements defining <c>a{index}</c> as max pool <paramref name="pool"/>'s value at element (d0, d1, d2, d3) of its output, read
+    /// from its input <paramref name="x"/> (<c>p.in{index}</c>): spatial.slang's <c>pool_output</c> for MODE 0, so every value is the pool's.
+    /// </summary>
+    /// <param name="pool">The pool.</param>
+    /// <param name="x">Its input: f32 [N, C, H, W] (any strides), or int8 channels-last [N][H][W][C] of codes read as 32-bit words
+    /// (<see cref="_int8Pools"/>), whose largest code in the window is the value (the lowest f32 for a window without taps, as the pool).</param>
+    /// <param name="index">The input's index.</param>
+    private static string PoolWindowMax(Node pool, TensorRef x, int index)
+    {
+        var a = pool.Attributes;
+        var kernel = a.Get<long[]>("kernel");
+        var st = a.Get("strides", new long[] { 1, 1 });
+        var pd = a.Get("pads", new long[] { 0, 0, 0, 0 });
+        var dl = a.Get("dilations", new long[] { 1, 1 });
+        string v = "a" + index;
+        var sb = new StringBuilder();
+        if (x.Type == DataType.I8)
+        {
+            long h = x.Shape[1], w = x.Shape[2], c = x.Shape[3];
+            sb.Append($"float {v} = -3.4028235e38; ");
+            sb.Append($"{{ int m{index} = -129; uint px{index} = d0 * {h * w}u; uint sh{index} = 24u - 8u * (d1 & 3u); ");
+            sb.Append($"int hs{index} = int(d2) * {st[0]} - {pd[0]}; int ws{index} = int(d3) * {st[1]} - {pd[1]}; ");
+            sb.Append($"for (int kh = 0; kh < {kernel[0]}; kh++) {{ int ih = hs{index} + kh * {dl[0]}; if (uint(ih) >= {h}u) {{ continue; }} ");
+            sb.Append($"for (int kw = 0; kw < {kernel[1]}; kw++) {{ int iw = ws{index} + kw * {dl[1]}; if (uint(iw) >= {w}u) {{ continue; }} ");
+            sb.Append($"uint word = p.in{index}[((px{index} + uint(ih) * {w}u + uint(iw)) * {c}u + d1) >> 2]; m{index} = max(m{index}, int(word << sh{index}) >> 24); }} }} ");
+            sb.Append($"if (m{index} > -129) {{ {v} = float(m{index}); }} }}");
+            return sb.ToString();
+        }
+
+        sb.Append($"float {v} = -3.4028235e38; ");
+        sb.Append($"{{ float* xp{index} = p.in{index} + uint64_t(d0) * {x.Strides[0]}u + uint64_t(d1) * {x.Strides[1]}u; ");
+        sb.Append($"int hs{index} = int(d2) * {st[0]} - {pd[0]}; int ws{index} = int(d3) * {st[1]} - {pd[1]}; ");
+        sb.Append($"for (int kh = 0; kh < {kernel[0]}; kh++) {{ int ih = hs{index} + kh * {dl[0]}; if (uint(ih) >= {x.Shape[2]}u) {{ continue; }} ");
+        sb.Append($"for (int kw = 0; kw < {kernel[1]}; kw++) {{ int iw = ws{index} + kw * {dl[1]}; if (uint(iw) >= {x.Shape[3]}u) {{ continue; }} ");
+        sb.Append($"{v} = max({v}, xp{index}[ih * {x.Strides[2]} + iw * {x.Strides[3]}]); }} }} }}");
+        return sb.ToString();
+    }
+}

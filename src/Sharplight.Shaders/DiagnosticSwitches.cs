@@ -650,6 +650,18 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8Elementwise { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_ELEMENTWISE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL=0</c>: a max pool whose output only a fused elementwise group storing int8 convolution codes reads
+    /// (ResNet's QDQ after the stem's pool) runs as its own launch writing f32, instead of inside the group's kernel (#1735).
+    /// </summary>
+    public static bool ConvInt8Pool { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL_CODES=0</c>: such a pool over int8 codes an int8 convolution produces reads their f32 values instead of
+    /// the int8 channels-last form the convolution would then store in their place (#1735).
+    /// </summary>
+    public static bool ConvInt8PoolCodes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CODES");
+
+    /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_CODES=0</c>: an elementwise group that materializes both codes read by int8 convolutions and another value
     /// (a ResNet stage's first residual block: the quantized output and its dequantized value) stays its own launch instead of an int8
     /// convolution's store epilogue that writes the codes' int8 channels-last form (#1722).
