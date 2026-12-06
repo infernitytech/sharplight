@@ -17,7 +17,8 @@ public class EvoReferenceTests
     public static TheoryData<string, string, string, int> Models => new()
     {
         { "tiny-random-evo", "hf", "cpu", 0 }, { "tiny-random-evo", "hf", "vulkan", 0 }, { "tiny-random-evo", "slm", "cpu", 0 },
-        { "evo-1-131k-base", "hf", "cpu", 0 }, { "tiny-random-evo", "hf", "cpu", Chunk }, { "tiny-random-evo", "hf", "vulkan", Chunk },
+        { "evo-1-131k-base", "hf", "cpu", 0 }, { "evo-1-131k-base", "hf", "vulkan", 0 }, { "tiny-random-evo", "hf", "cpu", Chunk },
+        { "tiny-random-evo", "hf", "vulkan", Chunk },
     };
 
     // Rows per pass of the chunked cases: fewer than every fixture sequence's tokens (21, 78, 110), not a divisor of them.
@@ -25,7 +26,7 @@ public class EvoReferenceTests
 
     public static TheoryData<string, string> LanguageModels => new()
     {
-        { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" },
+        { "tiny-random-evo", "cpu" }, { "tiny-random-evo", "vulkan" }, { "evo-1-131k-base", "cpu" }, { "evo-1-131k-base", "vulkan" },
     };
 
     private static IBioSequenceModel Load(string model, string format, string device, int chunk = 0)
