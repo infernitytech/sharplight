@@ -144,6 +144,20 @@ public sealed class ModelHostingJsonTests
     }
 
     [Fact]
+    public void MaxWaveHoldRoundTripsAndReachesTheEngine()
+    {
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
+        Assert.Null(unset.MaxWaveHold);
+        Assert.Null(EngineOf(unset).MaxWaveHold);
+
+        var options = ModelHostingJson.Parse("""{ "defaults": { "maxWaveHold": "10s" }, "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "maxWaveHold": 0 } ] }""");
+        Assert.Equal(TimeSpan.FromSeconds(10), options.Defaults.MaxWaveHold);
+        Assert.Equal(TimeSpan.FromSeconds(10), EngineOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults)).MaxWaveHold);
+        Assert.Null(EngineOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults)).MaxWaveHold);
+        Assert.Equal(TimeSpan.FromSeconds(10), ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.MaxWaveHold);
+    }
+
+    [Fact]
     public void MaxStepStretchRoundTripsAndReachesTheEngine()
     {
         var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());

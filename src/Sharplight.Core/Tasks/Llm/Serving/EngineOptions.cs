@@ -114,6 +114,16 @@ public sealed class EngineOptions
     /// </summary>
     public double MaxStepStretch { get; set; }
     /// <summary>
+    /// Wave hold (#1763; null, the default: off): while the engine prefills a wave of prompts that arrived at an idle engine (no sequence
+    /// decoding), a sequence whose prompt is done emits its first token at once but decodes only when the wave's prompts are all in, so
+    /// the wave's streams decode in step as vLLM's do (no later prompt of the wave stalls them: the closed-loop ITL tail). Each request of
+    /// such a wave gets one longer gap between its first and second token, at most this long: the hold ends when it has lasted this long,
+    /// or when the engine's measured step prices predict that its remaining prompt rows would make it last longer. Prompts that arrive
+    /// while others decode are not affected. The environment variable <c>SHARPLIGHT_WAVE_HOLD_MS</c> overrides it for the process
+    /// (0 = off).
+    /// </summary>
+    public TimeSpan? MaxWaveHold { get; set; }
+    /// <summary>
     /// Paged KV cache: what happens when the pool runs short of blocks. <see cref="KvAdmissionPolicy.Queue"/> (default) admits a request only
     /// with room for its prompt and some growth, so new requests wait while the pool is full; <see cref="KvAdmissionPolicy.Preempt"/> admits on
     /// the prompt alone and preempts the newest running sequences (recomputing them later) when the running ones need blocks. The

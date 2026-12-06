@@ -64,6 +64,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Chunked prompts cost the closed loop throughput through idle streams (a prefilling stream does not decode), not through per-row price
   (flat at ~0.11 ms/row on the 27B from 64 to 1,024 rows). Turning it on by default needs #1761 (Vulkan K-quant 64-256-row chunks cost 2x
   per row) and #1762 (prompt-bearing steps pay ~8-10 ms extra in serving). The closed-loop p99 gap to vLLM is wave synchrony (#1763).
+  Wave hold (#1763, `EngineOptions.MaxWaveHold`, off by default; `SHARPLIGHT_WAVE_HOLD_MS` for A/Bs; `InferenceEngine.UpdateWaveHold`):
+  a wave starts when prompts are prefilled and nothing decodes; finished prompts get `EngineSequence.WaveHeld` (first token out, no decode)
+  until no prompt is left / the hold elapsed / `StepCostModel` predicts the rest past the hold. Held sequences are "not decoding" for every
+  scheduler rule (`Decodes(s)`: ScheduleDecode, AdaptiveStepTokens' wave floor, LatencyBound, ProposeDrafts). Predict with the fitted step
+  prices, never the wave's own rate: a first step of prefix-cache hits (80 rows in 31 ms) predicted 22 s and released the wave, and one
+  early release desynchronizes a closed loop for good (docs/benchmarks/1763.md). The trace prints `wave-held N (ms)`.
   Tile edges (#1777, `EngineOptions.TileEdgeSteps`, default on, `SHARPLIGHT_STEP_TILE_EDGES=0` for A/Bs): the bound's `PromptRowCost` has a
   third, fitted term per token tile the prompt rows start beyond the decode rows' (`PromptRowCost.Tiles`: none up to half a
   `BatchTokensGranule` tile — the decode-sized GEMMs, Vulkan K-quant `gemm_kq` ≤ 64 rows — then one per 128-row tile; ridge to 0 when the

@@ -118,6 +118,13 @@ internal sealed class ServeOptionSet
             + "one long step (lower ITL p99, some throughput and TTFT; 3-4 on CUDA). 0: off. --max-itl-ms replaces it.",
         HelpName = "ratio",
     };
+    private readonly Option<double?> _maxWaveHold = new("--max-wave-hold-ms")
+    {
+        Description = "Wave hold (default off, #1763): prompts arriving together at an idle engine stream their first token at once but decode only "
+            + "when the whole wave is prefilled, so the wave's streams stay in step (vLLM-like closed-loop ITL p99); each request gets one gap of at "
+            + "most MS between token 1 and 2. 0: off.",
+        HelpName = "ms",
+    };
     private readonly Option<string?> _kvAdmission = new("--kv-admission")
     {
         Description = "When the paged KV cache runs short: queue (default: a request waits until its prompt and some room to grow fit) or "
@@ -231,6 +238,7 @@ internal sealed class ServeOptionSet
         command.Options.Add(_minStepTokens);
         command.Options.Add(_maxItl);
         command.Options.Add(_maxStepStretch);
+        command.Options.Add(_maxWaveHold);
         command.Options.Add(_kvAdmission);
         command.Options.Add(_kvTokens);
         command.Options.Add(_allowCacheSalt);
@@ -300,6 +308,7 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_minStepTokens),
             parseResult.GetValue(_maxItl),
             parseResult.GetValue(_maxStepStretch),
+            parseResult.GetValue(_maxWaveHold),
             ParseKvAdmission(parseResult.GetValue(_kvAdmission)),
             parseResult.GetValue(_kvTokens),
             parseResult.GetValue(_draftTokens),

@@ -104,6 +104,10 @@ public sealed class InferenceEngine : IDisposable
     private bool _smallChunks;
     /// <summary>Whether <see cref="LatencyBound"/> cut the current step's budget (for the trace).</summary>
     private bool _latencyBound;
+    /// <summary>Wave hold (<see cref="EngineOptions.MaxWaveHold"/>): when the current wave began (0: no wave).</summary>
+    private long _waveStart;
+    /// <summary>Wave hold: sequences held now.</summary>
+    private int _waveHeld;
     /// <summary>The predicted milliseconds of the step <see cref="LatencyBound"/> cut (for the trace).</summary>
     private double _latencyPredictedMs;
     /// <summary>The target and the floor (rows) of the step <see cref="LatencyBound"/> cut (for the trace).</summary>
@@ -2448,7 +2452,7 @@ public sealed class InferenceEngine : IDisposable
         long waiting = 0, maxTokens = 0;
         foreach (var s in _active)
         {
-            if (!s.Prefilling && s.Replay is null)
+            if (Decodes(s))
             {
                 decodeRows++;
             }
@@ -2566,7 +2570,7 @@ public sealed class InferenceEngine : IDisposable
         // The floor policy (EngineOptions.StepFloor, SHARPLIGHT_STEP_FLOOR_WAVES): while some sequence decodes, no floor (Waves), the
         // whole budget (Full), or the floor as in a wave (Always).
         var policy = DiagnosticSwitches.StepFloor ?? _opt.StepFloor;
-        bool decoding = policy != StepFloorPolicy.Always && _active.Exists(s => !s.Prefilling && s.Replay is null);
+        bool decoding = policy != StepFloorPolicy.Always && _active.Exists(Decodes);
         if (decoding && policy == StepFloorPolicy.Full)
         {
             return _budget;
@@ -2622,6 +2626,90 @@ public sealed class InferenceEngine : IDisposable
         return _smallChunks ? small : large;
     }
 
+    /// <summary>Whether the sequence decodes in the next step: its prompt and replay are done and no wave holds it.</summary>
+    private static bool Decodes(EngineSequence s) => !s.Prefilling && s.Replay is null && !s.WaveHeld;
+
+    /// <summary>The wave hold in effect (<see cref="EngineOptions.MaxWaveHold"/> or its process override; null: off).</summary>
+    private TimeSpan? WaveHold => (DiagnosticSwitches.WaveHold ?? _opt.MaxWaveHold) is { } t && t > TimeSpan.Zero ? t : null;
+
+    /// <summary>
+    /// Wave hold (<see cref="EngineOptions.MaxWaveHold"/>, #1763), before each step: a wave begins when prompts are prefilled and nobody
+    /// decodes (an idle engine's burst; prompts admitted while it lasts join it). While it lasts, a sequence whose prompt is done (its first
+    /// token is out) is held from decoding. The wave ends, and its held sequences decode together, when no prompt is left, when it has lasted
+    /// the hold, or when the prompt rows still waiting would, at the engine's measured step prices (<see cref="StepCostModel"/>), make it last
+    /// longer.
+    /// </summary>
+    private void UpdateWaveHold()
+    {
+        if (WaveHold is not { } hold)
+        {
+            if (_waveStart != 0)
+            {
+                ReleaseWave();
+            }
+
+            return;
+        }
+
+        bool decoding = false;
+        long waiting = 0;
+        foreach (var s in _active)
+        {
+            decoding |= Decodes(s);
+            waiting += s.Prefilling && s.Replay is null ? s.Prompt.Length - s.PromptPos : 0;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        if (_waveStart == 0)
+        {
+            if (decoding || waiting == 0)
+            {
+                return;
+            }
+
+            _waveStart = now;
+            return;
+        }
+
+        // Sequences whose prompt finished in the last step join the hold (counted anew: held sequences may have been cancelled).
+        _waveHeld = 0;
+        foreach (var s in _active)
+        {
+            if (!s.Prefilling && s.Replay is null)
+            {
+                s.WaveHeld = true;
+                _waveHeld++;
+            }
+        }
+
+        // The rest of the wave's prefill at the measured step prices, in whole steps of the full budget (not the wave's own rate so far: its
+        // first step may be a few rows of prompts that hit the prefix cache, whose fixed price would predict the rest many times too long).
+        double elapsed = Stopwatch.GetElapsedTime(_waveStart, now).TotalMilliseconds;
+        double rest = 0;
+        if (_cost.Warm && waiting > 0)
+        {
+            int rows = (int)Math.Min(_budget, waiting);
+            rest = Math.Ceiling((double)waiting / rows) * _cost.StepMs(rows);
+        }
+
+        if (waiting == 0 || elapsed + rest > hold.TotalMilliseconds)
+        {
+            ReleaseWave();
+        }
+    }
+
+    /// <summary>Ends the wave: its held sequences decode from this step on.</summary>
+    private void ReleaseWave()
+    {
+        foreach (var s in _active)
+        {
+            s.WaveHeld = false;
+        }
+
+        _waveHeld = 0;
+        _waveStart = 0;
+    }
+
     private void StepOnce()
     {
         if (_diffusion is not null)
@@ -2635,6 +2723,7 @@ public sealed class InferenceEngine : IDisposable
         _stepSeqs.Clear();
         _stepBaseLength.Clear();
         _stepReplay.Clear();
+        UpdateWaveHold();
         if (_speculator is not null)
         {
             ProposeDrafts();
@@ -2647,6 +2736,13 @@ public sealed class InferenceEngine : IDisposable
         ScheduleDecode(ref budget);
         ScheduleReplay(ref budget);
         ScheduleChunkedPrefill(ref budget);
+
+        if (_inputs.Count == 0 && _waveHeld > 0)
+        {
+            // The wave's prompts cannot progress (e.g. waiting for KV blocks): its held sequences decode instead.
+            ReleaseWave();
+            return;
+        }
 
         if (_inputs.Count == 0)
         {
@@ -2806,6 +2902,11 @@ public sealed class InferenceEngine : IDisposable
         if (_smallChunks)
         {
             sb.Append(" small");
+        }
+
+        if (_waveHeld > 0)
+        {
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" wave-held {_waveHeld} ({Stopwatch.GetElapsedTime(_waveStart).TotalMilliseconds:F0} ms)");
         }
 
         if (_latencyBound)
@@ -2985,7 +3086,7 @@ public sealed class InferenceEngine : IDisposable
         for (int k = 0; k < count && budget.Tokens > 0 && budget.LogitsRows > 0; k++)
         {
             var s = _active[(k + _rr) % count];
-            if (s.Prefilling || s.Replay is not null)
+            if (!Decodes(s))
             {
                 continue;
             }
@@ -3958,7 +4059,7 @@ public sealed class InferenceEngine : IDisposable
         foreach (var s in _active)
         {
             s.InputLength = 1;
-            decoding += s.Prefilling ? 0 : 1;
+            decoding += s.Prefilling || s.WaveHeld ? 0 : 1;
         }
 
         if (decoding == 0 || decoding > _opt.SpeculationMaxBatch)
@@ -3972,7 +4073,7 @@ public sealed class InferenceEngine : IDisposable
         {
             var slot = s.Slot!;
             int room = Math.Min(Math.Min(perSequence, _decoder.ContextLength - slot.Tokens.Count - 1), s.MaxTokens - s.Generated - 1);
-            if (s.Prefilling || room <= 0 || s.Matcher is not null)
+            if (s.Prefilling || s.WaveHeld || room <= 0 || s.Matcher is not null)
             {
                 continue;
             }
