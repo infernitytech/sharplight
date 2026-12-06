@@ -49,6 +49,42 @@ public sealed class NeighborhoodAttentionTests
         Assert.Equal(2, portable.Entries.Count(e => e.Key.StartsWith("kernel/", StringComparison.Ordinal)));
     }
 
+    /// <summary>
+    /// q / k / v as column slices of one fused qkv projection are read in place at its row stride (#1839): the compiled model holds only the attention
+    /// kernels, no <c>dense_f32:natten-*</c> copies — tiled (head size 32, aligned and off a 16-byte boundary) and per-query (head size 6).
+    /// </summary>
+    [Fact]
+    public async Task FusedQkvSlicesNeedNoCopies()
+    {
+        var provider = new VulkanProvider();
+        var profile = new DeviceProfile { Provider = provider.Name, Name = "profile", CodeTarget = "spirv_1_6", SubgroupSize = 32, MaxSharedMemory = 49152 };
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(profile, FusedQkvWorkload), TestContext.Current.CancellationToken);
+        Assert.Equal(3, portable.Entries.Count(e => e.Key.StartsWith("kernel/", StringComparison.Ordinal)));
+    }
+
+    private static void FusedQkvWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        var tg = new TG("natten-qkv");
+        foreach (var (name, heads, dim, offset) in new (string, long, long, long)[] { ("a", 2, 32, 0), ("b", 2, 32, 1), ("c", 3, 6, 0) })
+        {
+            long c = heads * dim;
+            var qkv = tg.InF($"qkv{name}", 1600, offset + (3 * c));
+            var rpb = tg.InF($"rpb{name}", heads, 21, 21);
+            var q = tg.B.Slice(qkv, 1, offset, c);
+            var k = tg.B.Slice(qkv, 1, offset + c, c);
+            var v = tg.B.Slice(qkv, 1, offset + (2 * c), c);
+            tg.B.Output($"y{name}", tg.B.Emit1("NeighborhoodAttention2D", [q, k, v, rpb], Attributes.From(("height", 40L), ("width", 40L), ("kernel", 11L),
+                ("dilation", 1L), ("heads", heads))));
+        }
+
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+    }
+
     private static void Workload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
     {
         var tg = new TG("natten");
