@@ -149,18 +149,23 @@ public sealed class DeviceExtendedOpsTests
 
     /// <summary>
     /// Real DFTs longer than 1024 points: 1500 = 4·3·5³ runs the workgroup FFT where its 24 KiB row fits the workgroup memory (#1172),
-    /// 1210 = 2·5·11² (a prime factor above 7) the direct transform on every device.
+    /// 1210 = 2·5·11² (a prime factor above 7) Bluestein over 2430 terms (four-step on 32 KiB devices, one workgroup on NVIDIA's 48 KiB;
+    /// #1242), 4096 the four-step FFT (64 · 64) on every device.
     /// </summary>
     [Theory]
     [InlineData(1500)]
     [InlineData(1210)]
+    [InlineData(4096)]
     public void LongRealDft_MatchesCpu(int length) => Compare(LongDft(length), [Rnd(Batch * length, 1)], 2e-4);
 
     /// <summary>
     /// The workgroup FFT (#1022) on every radix (840 = 4·2·3·5·7, 960 = 4³·3·5, 1024 = 4⁵), forward and inverse, complex input zero-padded
     /// to the length, a one-sided forward spectrum and the real output of an inverse one-sided transform (the vocoders' iSTFT). Rows above
     /// 1024 terms where the device's workgroup memory holds them (#1172; 32 KiB on llvmpipe and Metal, 48 KiB on NVIDIA): WavTokenizer's
-    /// 1280-point iSTFT (4⁴·5) and 2048 = 4⁵·2 forward and inverse.
+    /// 1280-point iSTFT (4⁴·5) and 2048 = 4⁵·2 forward and inverse. Longer rows run the four-step FFT through a global scratch row (#1242:
+    /// 4096 inverse, complex and one-sided, 6000 = 75 · 80 forward); lengths with a prime factor above 7 run Bluestein's chirp-z over a smooth
+    /// size ≥ 2L − 1 (1018 = 2·509 over 2048 terms, 997 prime over 2000, 1210 = 2·5·11² over 2430 = 45 · 54 and 2003 prime over 4032 = 63 · 64 four-step
+    /// on 32 KiB devices).
     /// </summary>
     [Theory]
     [InlineData(840, 840, 2, false, false)]
@@ -171,6 +176,13 @@ public sealed class DeviceExtendedOpsTests
     [InlineData(1280, 641, 2, true, true)]
     [InlineData(2048, 2048, 2, false, false)]
     [InlineData(2048, 1025, 2, true, true)]
+    [InlineData(4096, 4000, 2, true, false)]
+    [InlineData(4096, 2049, 2, true, true)]
+    [InlineData(6000, 6000, 2, false, false)]
+    [InlineData(1018, 1018, 2, false, false)]
+    [InlineData(1210, 606, 2, true, true)]
+    [InlineData(997, 997, 2, true, false)]
+    [InlineData(2003, 1500, 1, false, true)]
     public void FftDft_MatchesCpu(int length, int inLength, int components, bool inverse, bool oneSided)
         => Compare(FftDft(length, inLength, components, inverse, oneSided), [Rnd(Batch * inLength * components, 1)], 1e-5);
 

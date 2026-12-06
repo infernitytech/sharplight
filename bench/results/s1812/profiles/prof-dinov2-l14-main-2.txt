@@ -1,0 +1,20 @@
+load before: { 9.12 11.10 9.63 }
+device: cpu:0 Apple M6 (Cpu, 16384 MiB)
+RESULT {"manifest":"dinov2-l14-int8-qdq.json","provider":"cpu","stage":"ok","model":"dinov2-l14-int8-qdq","batch":8,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 Apple M6 (Cpu, 16384 MiB)","importMs":533,"nodes":1370,"compileMs":816,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":932.482,"outputs":[{"Name":"last_hidden_state","Count":2105344,"MaxAbs":22.600518703460693,"MaxRel":41.884675878802945,"Rms":0.2617148429324849,"Scale":22.235008239746094,"Ok":true}],"parityOk":true,"worstRms":0.2617148429324849,"warmupRuns":3,"earlyRunsMs":[1027.761,1039.048,1037.677,1035.232,1039.259],"minMs":1027.761,"medMs":1039.048,"p90Ms":1071.565,"runs":6,"readMinMs":0.195}
+cpu profile T>1: 10175.3 ms total
+  MatMul.F32 1024x4096+Bias+Add                3316.3 ms  32.6%      240 calls
+  MatMul.StaticInt8 4096x1024+Scale+QDQ+Bias+Gelu     2865.9 ms  28.2%      240 calls
+  MatMul.StaticInt8 3072x1024+Scale+QDQ+Bias     1874.3 ms  18.4%      240 calls
+  Attention.tiled                              1252.9 ms  12.3%      240 calls
+  MatMul.StaticInt8 1024x1024+Scale+QDQ+Bias+Scale+Add      734.4 ms   7.2%      240 calls
+  Row.LayerNorm                                  67.9 ms   0.7%      490 calls
+  MatMul.Q8_0 1024x640                           26.8 ms   0.3%       10 calls
+  Binary.Mul                                      6.8 ms   0.1%       10 calls
+  Copy                                            6.7 ms   0.1%       30 calls
+  MatMul.F32 16x37                                6.0 ms   0.1%       20 calls
+  Binary.Add                                      5.2 ms   0.1%       30 calls
+  Pad                                             4.2 ms   0.0%       10 calls
+  FakeQuant                                       4.1 ms   0.0%       10 calls
+  Concat                                          2.7 ms   0.0%       20 calls
+  FakeQuant+Dequant                               0.8 ms   0.0%       10 calls
+  Fill                                            0.4 ms   0.0%       10 calls

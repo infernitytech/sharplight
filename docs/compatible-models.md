@@ -672,6 +672,24 @@ Time series page (CSV in, forecast chart and CSV out; covariate columns for Chro
 | Chronos-2 | amazon/chronos-2 | safetensors; .slm | quantile forecasts within 8e-6 of the forecast range (10 cases: univariate incl. missing values and empty patches, an 8500-value context, a 1100-step horizon; two targets forecast jointly; past-only and known-future covariates, also over a 1050-step horizon) | 21 quantiles x up to 1024 steps per pass, context 8192; several targets and past-only / known-future numeric covariates forecast as one group (ForecastAsync(TimeSeriesForecastRequest)); longer horizons unroll as the reference pipeline | 2026-11-27 |
 <!-- verified-catalog:end -->
 
+### 9.1 Biological sequence models
+
+Kind `bio-sequence` (`IBioSequenceModel`, api-overview.md "Biological sequences"): protein language models as bidirectional encoders with their masked-LM head —
+mean residue embeddings (special tokens left out, optionally one vector per residue), masked-LM log-probabilities at every position (mask tokens
+mark the residues to predict) and zero-shot variant effect scores (ESM-1v's masked and wild-type marginals). Reference: transformers'
+`EsmForMaskedLM` in float32 on the same sequences (tests/Sharplight.Embeddings.Tests/Fixtures/make_bio_reference.py). Supported: `.slm`.
+Not supported yet: ESM-1b / ESM-1v and the ESM classification / contact heads (#1828), the Nucleotide Transformer and DNABERT (#1829), Caduceus and Evo (#1830),
+ESM C / ESM-3 / ESMFold (#1831); no Studio page (#1827) or HTTP endpoint (#1832) yet.
+
+<!-- verified-catalog:table 9.1 (generated from catalog/verified-models.json; edit the catalog, then run tools/catalog docs) -->
+| Model | Hub repository | Formats | Verification | Notes | Verified |
+|---|---|---|---|---|---|
+| ESM-2 8M | facebook/esm2_t6_8M_UR50D | safetensors; .slm | 3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 6.5e-4 nats, masked / wild-type marginal variant scores within 5e-4 (CPU, float32) | protein language model (6 layers, 320 hidden); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; context 1026 tokens | 2026-12-06 |
+| ESM-2 35M | facebook/esm2_t12_35M_UR50D | safetensors; .slm | 3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 1.5e-4 nats, masked / wild-type marginal variant scores within 5e-4 (CPU, float32) | protein language model (12 layers, 480 hidden); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; context 1026 tokens | 2026-12-06 |
+| ESM-2 150M | facebook/esm2_t30_150M_UR50D | safetensors; .slm | 3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 2.4e-3 nats, masked / wild-type marginal variant scores within 5e-4 (CPU, float32) | protein language model (30 layers, 640 hidden); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; context 1026 tokens | 2026-12-06 |
+| ESM-2 650M | facebook/esm2_t33_650M_UR50D | safetensors; .slm | 3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 2.2e-3 nats, masked / wild-type marginal variant scores within 5e-4 (CPU, float32) | protein language model (33 layers, 1280 hidden); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; context 1026 tokens | 2026-12-06 |
+<!-- verified-catalog:end -->
+
 ## 10. Known unsupported or not working
 
 Popular models tried that do not work today, with the reason. These are tracked; most are a matter of days of work, not of principle.

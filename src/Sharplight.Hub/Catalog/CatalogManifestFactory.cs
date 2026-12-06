@@ -36,6 +36,7 @@ public static class CatalogManifestFactory
         ["zero-shot-classification"] = PackageTasks.ZeroShotClassification,
         ["token-classification"] = PackageTasks.TokenClassification,
         ["3d-generation"] = PackageTasks.ThreeDGeneration,
+        ["bio-sequence"] = PackageTasks.BioSequence,
     };
 
     private static readonly string[] CapabilityTags = [PackageCapabilities.Tools, PackageCapabilities.Reasoning, PackageCapabilities.Vision];
@@ -231,6 +232,8 @@ public static class CatalogManifestFactory
                 return ([PackageTasks.VideoEnhancement], capabilities, new PackageModalities { Input = ["video", "image"], Output = ["video", "image"] });
             case "3d-generation":
                 return ([PackageTasks.ThreeDGeneration], capabilities, new PackageModalities { Input = ["image"], Output = ["mesh"] });
+            case "bio-sequence":
+                return ([PackageTasks.BioSequence], capabilities, new PackageModalities { Input = ["sequence"], Output = ["embedding", "scores"] });
             default:
                 return ([TaskOfKind.GetValueOrDefault(entry.Kind, entry.Kind)], capabilities, new PackageModalities());
         }

@@ -116,6 +116,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Studio (#810): the 3D page's *Track points* (`ThreeDPageViewModel.PlaceTrackPoint`, `TrackDrawing`, `TrackPointsView`, `MeshViewer.Markers`); tests use
   `Fakes/FakeSceneReconstructor` (an `ISceneReconstructor` returning `Tracks`).
 
+- Biological sequence models (#28, docs/model-support/28.md): ESM-2 (`EsmHfMapping` → canonical decoder, bidirectional) with kind `bio-sequence`
+  (`IBioSequenceModel`, `BioSequenceModelClient`). The graph contract is `predict_masked` → `token_features` [T, V + H] (logits, then hidden), built by
+  `DecoderGraphBuilder` when `bio.alphabet` is set and `mlm_head.*` exists (`MaskedLmHead`); token dropout is `MaskedTokenDropout` (keys
+  `decoder.token_dropout.mask_id` / `.ratio`). Tokenizer model `greedy` (`GreedyMatchTokenizer`) for EsmTokenizer vocab.txt files. Checkpoints in
+  `~/models/hf/esm2_t{6_8M,12_35M,30_150M,33_650M}_UR50D` on 9031898e6dc8; references: `Fixtures/make_bio_reference.py` with any venv that has
+  torch + transformers (set `OMP_NUM_THREADS=16` on big machines: unbounded torch threads made the 8M reference take 9 minutes on 120 cores).
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
@@ -221,3 +227,5 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   ModernBERT / Ettin text encoders (#1167, gliner-bi-*-v2.0, modern-gliner-bi-*-v1.0): the canonical bidirectional `decoder`, GLiNER graphs from
   `DecoderGraphBuilder` / `DecoderAdapter`; `gliner.word_prefix_space` for tokenizers with ByteLevel `add_prefix_space` (since #1212 the byte-level
   BPE applies that flag itself, `tokenizer.byte_level_prefix_space`; the GLiNER key stays for older packages). fedora-ws has the six models and `all-MiniLM-L12-v2` in `~/models/hf/gliner`.
+- Bio sequence HTTP (#1832): `/v1/bio/embeddings|predict|variants` (`BioSequenceApi`, host task models only), Sharplight.Serving.Tests `BioSequenceApiRealTests`
+  (ESM-2 8M from `~/models/hf/esm2_t6_8M_UR50D`, reference fixture linked from Embeddings.Tests).

@@ -79,6 +79,12 @@ internal static partial class HfTokenizerTranslator
             return;
         }
 
+        if (!File.Exists(tokenizerPath) && IsEsmVocabulary(dir, config))
+        {
+            AddEsmVocabulary(md, dir, config);
+            return;
+        }
+
         if (!File.Exists(tokenizerPath) && IsDebertaSpm(dir, config))
         {
             AddFromJson(md, ConvertDebertaSpm(dir), dir, config);

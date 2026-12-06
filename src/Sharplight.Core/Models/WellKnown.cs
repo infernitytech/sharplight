@@ -181,6 +181,14 @@ public static class WellKnown
     /// indices (as floats); the embedder activates, folds (<see cref="SparseFoldIndexWeight"/>) and pools them.
     /// </summary>
     public const string SparseEmbedGraph = "sparse_embed";
+    /// <summary>
+    /// Packed-sequence graph of a masked language model over biological sequences (<see cref="Models.CanonicalKeys.BioSequenceAlphabet"/> set: ESM-2)
+    /// with the inputs of <see cref="EmbedGraph"/>: output <see cref="TokenFeaturesOutput"/> [T, V + H], per token the masked-LM logits over the
+    /// V vocabulary entries followed by the H values of the final (normed) hidden state.
+    /// </summary>
+    public const string PredictMaskedGraph = "predict_masked";
+    /// <summary>Name of the output of <see cref="PredictMaskedGraph"/>.</summary>
+    public const string TokenFeaturesOutput = "token_features";
     /// <summary>Name of the output of <see cref="SparseEmbedGraph"/>.</summary>
     public const string SparseEmbeddingsOutput = "sparse_embeddings";
     /// <summary>

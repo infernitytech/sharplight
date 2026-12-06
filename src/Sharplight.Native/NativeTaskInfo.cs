@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Sharplight.Audio;
+using Sharplight.Bio;
 using Sharplight.Classification;
 using Sharplight.Embeddings;
 using Sharplight.Hosting.Loaders;
@@ -90,6 +91,7 @@ internal unsafe struct NativeTaskInfo
         ModelKinds.SpanScoring => model.FindClient<ISpanScorer>(),
         ModelKinds.TimeSeriesForecasting => model.FindClient<ITimeSeriesForecaster>(),
         ModelKinds.ThreeDGeneration => model.FindClient<IMeshGenerator>(),
+        ModelKinds.BioSequence => model.FindClient<IBioSequenceModel>(),
         _ => null,
     };
 

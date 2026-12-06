@@ -117,6 +117,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
   groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
   The M6 reports `MTLGPUFamilyApple11`.
+  `matmul2d` rates on the M6 (#1481, `bench/results/1481/*.swift`): f16 / bf16 operands 16-21 TFLOPS, f32 operands ~4.5-4.8 (the 8x8
+  `simdgroup_float8x8` rate, ~5), 8-row products (`execution_simdgroups<1>`) half rate; 16-row products on 2 SIMD-groups 18-21, 32 rows and up full rate.
   `gemm_sg` form 2 (#1310, benchmarks §381, default; `SHARPLIGHT_GEMM_TM_FORM=1` = the 64 x 128 form): 128 tokens x 64 rows on 4
   SIMD-groups, only W staged (dequantized f16), `matmul2d` reads x from device memory (the f16 copy, as llama.cpp's tensor kernel); K steps of
   64 where K allows (`SG_TM2_K`); tiles in groups of 8 token tiles (`SG_TM2_G`; column-fastest order re-reads x: ffn_down 10.1 → 8.5 ms).
@@ -150,7 +152,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   projection's `MM_EPI` store (and its `splitk_reduce`) writes the f16 K / V rows (`Y_HALF` 2, `SmallMatrixKvHalfCopy`, planned in
   `LowerMatMul` before the few-row launches' conditions; rows the store does not serve convert after the group). The key-range `combine`
   writes the o projection's row-ranged f16 input (`O_F16` 1 / 2, flags + `f16_range_fixup`, `AttentionHalfCopy`; `SHARPLIGHT_ATTN_O_F16_COPY=0`).
-  Not yet in `fa`'s own store, which serves attention without key ranges (e.g. 50-key images).
+  Without key ranges `fa` writes the same copy in its output store (`O_F16` in `fa`, `PlanFlashHalfCopy`, a launch of its own labelled
+  `→ranged f16`, #1813). Key ranges on Metal follow the GPU cores (`MetalFlashKeySplits`, #1813; single f16 products, strict keeps the old target): only while `fa`'s blocks leave cores idle, so
+  ViT-B/16 / DINOv2-L run one range at every batch (the old 768-workgroup target split ViT's 197 keys in 2-3 and the combine cost more than
+  it saved). `fa` with single f16 products stores P · 2^14 (`FA_PH`): P is relative to the block's running maximum, and f16 subnormals are
+  multiples of 2^-24, so keys far below a dominant one lost precision (ViT-B/16 b8 error vs the CPU 5.6e-4 -> 3.3e-4;
+  `FullAttentionTests.FastPrecisionKeepsProbabilitiesFarBelowTheMaximum`). ORT's fp32 reference of the fp16 ViT files is itself ~1.6e-3 RMS off an exact run: compare attention changes against Sharplight
+  CPU outputs (`ONNXBENCH_DUMP_OUTPUTS`), not the ORT parity column (benchmarks/1813.md).
   f16 / bf16 weights that keep f32-accurate activations (`F32AccurateHalfWeights`: full precision or `F32Activations` nodes) take the same
   form with `SPLIT_W16` (#999, benchmarks/999.md): W staged whole by `sg_load_w` (bf16 → f16 as in gemm_cm2), two `matmul2d` (lo·w, hi·w),
   no W row scales; 8.5-9.1 vs 3.0 TFLOPS. `SplitReaderCode` still announces norm-written split rows for f32 weights only. The 8x8-fragment split form (`GEMM_FRAG8`) stays for devices without tensor operations; fast precision's f32 weights take the tensor-operation single-product form (`SPLIT_PARTS` 1) since #1758 (~3x, same error; benchmarks/1758.md).

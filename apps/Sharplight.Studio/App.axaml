@@ -16,6 +16,7 @@
              xmlns:classify="using:Sharplight.Studio.ViewModels.Classify"
              xmlns:timeseries="using:Sharplight.Studio.ViewModels.TimeSeries"
              xmlns:threed="using:Sharplight.Studio.ViewModels.ThreeD"
+             xmlns:bio="using:Sharplight.Studio.ViewModels.Bio"
              xmlns:vision="using:Sharplight.Studio.ViewModels.Vision"
              x:Class="Sharplight.Studio.App"
              RequestedThemeVariant="Dark">
@@ -64,6 +65,9 @@
     </DataTemplate>
     <DataTemplate DataType="timeseries:TimeSeriesPageViewModel">
       <views:TimeSeriesPage />
+    </DataTemplate>
+    <DataTemplate DataType="bio:BioPageViewModel">
+      <views:BioPage />
     </DataTemplate>
     <DataTemplate DataType="threed:ThreeDPageViewModel">
       <views:ThreeDPage />

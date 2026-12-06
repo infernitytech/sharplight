@@ -65,7 +65,10 @@ namespace Sharplight.Architectures;
 /// (+ <c>.bias</c>) project the pooled embedding (sentence-transformers Dense modules). A GLiNER head (<see cref="GlinerSpanHead"/>, ModernBERT / Ettin
 /// backbones) adds <see cref="WellKnown.ExtractEntitiesGraph"/> on the normed final hidden states, and for a bi-encoder
 /// <see cref="WellKnown.EncodeEntityTypesGraph"/> (its label encoder built by <see cref="EncoderAdapter"/>). A bidirectional model that declares
-/// <c>diffusion.shift_logits</c> is a masked-diffusion language model (Dream: true, LLaDA: false) and also gets <see cref="WellKnown.DenoiseGraph"/>.</item>
+/// <c>diffusion.shift_logits</c> is a masked-diffusion language model (Dream: true, LLaDA: false) and also gets <see cref="WellKnown.DenoiseGraph"/>.
+/// A biological sequence model (<see cref="CanonicalKeys.BioSequenceAlphabet"/> set, with <c>mlm_head.*</c>; ESM-2) also gets
+/// <see cref="WellKnown.PredictMaskedGraph"/> (<see cref="MaskedLmHead"/>). <c>token_dropout.mask_id</c> / <c>token_dropout.ratio</c> apply ESM's token
+/// dropout to the packed graphs' token embeddings (<see cref="MaskedTokenDropout"/>).</item>
 /// <item>Attention temperature (Llama 4, Mistral 3): <c>attention.temperature_scale</c> (β, 0 = off), <c>attention.temperature_length</c> (L),
 /// <c>attention.temperature_offset</c> (o, default 0) and optional <c>attention.temperature_layers</c> (int[layer_count], default all): queries of
 /// those layers are multiplied by log(floor((pos + o) / L) + 1)·β + 1, or with <c>attention.temperature_power</c> (Beam) by (1 + (pos + o) / L)^β. <c>attention.qk_norm_layers</c> (int[layer_count]) limits the

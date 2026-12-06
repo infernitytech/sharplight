@@ -121,7 +121,10 @@ internal sealed partial class GraphLowerer
     /// runs only at the other steps, or at every step when a reader of the codes takes their f32 rows (decided after lowering,
     /// <see cref="ReadersUseCopy"/>); where it does not run and the Div is the only reader of the f32 output, the epilogue skips those rows
     /// (<c>O_Q8</c> 2). Returns the f32 launch's variants (none selected at the steps of the <c>O_Q8</c> launch) and the store, or the
-    /// variants unchanged and null. <c>SHARPLIGHT_ATTN_Q8_OUT=0</c> or <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c> disable it.
+    /// variants unchanged and null. With key ranges (<paramref name="keySplits"/> &gt; 1, fixed ranges without sinks; #1741) <c>fe</c> keeps
+    /// writing partials and the store's variants are <c>combine</c> forms (<see cref="AttentionSplitStore.InCombine"/>, emitted by
+    /// <see cref="EmitFlashCombine"/>) that write the codes from the merged rows; the returned variants are then unchanged.
+    /// <c>SHARPLIGHT_ATTN_Q8_OUT=0</c> or <c>SHARPLIGHT_INTEGER_Q8_COPY=0</c> disable it.
     /// </summary>
     private (List<KernelVariant> Variants, AttentionSplitStore? Store) PlanAttentionQ8Output(AttentionPlan plan, List<KernelVariant> variants,
         KernelVariant? flash, int keySplits)
@@ -130,7 +133,8 @@ internal sealed partial class GraphLowerer
         var o = plan.Output;
         var q = plan.Q;
         long k = plan.HQ * plan.DV;
-        if (!_attentionCodeGroups.TryGetValue(value, out var group) || flash is null || keySplits != 1 || plan.Runs is not null
+        if (!_attentionCodeGroups.TryGetValue(value, out var group) || flash is null || (keySplits != 1 && (CausalKeyRanges(plan) > 1 || plan.Sinks is not null))
+            || plan.Runs is not null
             || _launchCondition is not null || _opt.MatMulInputStatistics is not null || _opt.SubgroupSize != 32 || !EncoderFlash(plan)
             || CausalFlash(plan) || !RegisterSoftmax(plan) || FeDimensionSplit(plan) != 1 || plan.DV % 32 != 0 || plan.Cross
             || !(_compiler.CompilesCuda(_opt.Target) || _opt.Has(DeviceFeatures.MatrixMmaLayout)) || !_opt.Has(DeviceFeatures.SubgroupOps)
@@ -204,6 +208,31 @@ internal sealed partial class GraphLowerer
             Form(forPlan, 1, b => Stores(b) && !CodesOnly(b)),
             Form(forPlan, 2, b => Stores(b) && CodesOnly(b)),
         ];
+
+        if (keySplits > 1)
+        {
+            // #1741: with key ranges fe writes the partials at every step as before, and the combine that merges them writes the codes.
+            KernelVariant Combine(int mode, Func<Bindings, bool> when) => FlashCombineVariant(plan, keySplits, when, new Dictionary<string, string>
+            {
+                ["O_Q8"] = mode.ToString(CultureInfo.InvariantCulture),
+                ["O_Q8_LO"] = F(group.Lo),
+                ["O_Q8_HI"] = F(group.Hi),
+            });
+            List<KernelVariant> combine =
+            [
+                Combine(1, b => Stores(b) && !CodesOnly(b)),
+                Combine(2, b => Stores(b) && CodesOnly(b)),
+            ];
+            return (variants, new AttentionSplitStore
+            {
+                Copy = copy,
+                Stores = Stores,
+                Variants = combine,
+                FormsFor = _ => throw new InvalidOperationException("the combine writes the codes of key-split attention"),
+                CodeScale = group.Scale,
+                InCombine = true,
+            });
+        }
 
         var store = new AttentionSplitStore
         {

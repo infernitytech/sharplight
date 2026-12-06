@@ -507,6 +507,35 @@
           "title": "Verified"
         }
       ]
+    },
+    {
+      "id": "9.1",
+      "columns": [
+        {
+          "key": "model",
+          "title": "Model"
+        },
+        {
+          "key": "repositories",
+          "title": "Hub repository"
+        },
+        {
+          "key": "formats",
+          "title": "Formats"
+        },
+        {
+          "key": "verification",
+          "title": "Verification"
+        },
+        {
+          "key": "notes",
+          "title": "Notes"
+        },
+        {
+          "key": "date",
+          "title": "Verified"
+        }
+      ]
     }
   ],
   "entries": [
@@ -47116,6 +47145,350 @@
           "section": "9",
           "cells": {
             "repositories": "amazon/chronos-2",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm2-t6-8m-ur50d",
+      "name": "ESM-2 8M",
+      "kind": "bio-sequence",
+      "family": "ESM-2",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 438745119,
+          "companions": [],
+          "repository": "biohub/esm2_t6_8M_UR50D",
+          "revision": "c731040fcd8d73dceaa04b0a8e6329b345b0f5df",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 775,
+              "gitOid": "c2c6e65a87d9d20d47699ae236d605b80c741dd3"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 31384292,
+              "sha256": "24c5fa474c48f3b754b86efe752d5f189d2bcd88190fa2270fc92b2ef3034189"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 95,
+              "gitOid": "3f0d47e841e1cb75257aeaf76d156802899a217e"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 6.5e-4 nats, masked / wild-type marginal variant scores within 5e-4 (CPU, float32)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "protein language model (6 layers, 320 hidden); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; context 1026 tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm2_t6_8M_UR50D",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm2-t12-35m-ur50d",
+      "name": "ESM-2 35M",
+      "kind": "bio-sequence",
+      "family": "ESM-2",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 559063301,
+          "companions": [],
+          "repository": "biohub/esm2_t12_35M_UR50D",
+          "revision": "6fbf070e65b0b7291e7bbcd451118c216cff79d8",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 778,
+              "gitOid": "3f64131bb610ed1ce482c4b5421fc358c785278f"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 136008798,
+              "sha256": "e35647818e0e064351d4531ed480d225a002567b4b2b93ad3a9246d753150fc0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 95,
+              "gitOid": "3f0d47e841e1cb75257aeaf76d156802899a217e"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 1.5e-4 nats, masked / wild-type marginal variant scores within 5e-4 (CPU, float32)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "protein language model (12 layers, 480 hidden); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; context 1026 tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm2_t12_35M_UR50D",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm2-t30-150m-ur50d",
+      "name": "ESM-2 150M",
+      "kind": "bio-sequence",
+      "family": "ESM-2",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1087199545,
+          "companions": [],
+          "repository": "biohub/esm2_t30_150M_UR50D",
+          "revision": "a695f6045e2e32885fa60af20c13cb35398ce30c",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 779,
+              "gitOid": "52e04179e6fbad6663a94ea5cc44f09d764c5cd4"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 595257706,
+              "sha256": "c3f1da8aea53bddd32c246c86168c23b9fd72341fb9db9a94436f855f5053566"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 95,
+              "gitOid": "3f0d47e841e1cb75257aeaf76d156802899a217e"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 2.4e-3 nats, masked / wild-type marginal variant scores within 5e-4 (CPU, float32)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "protein language model (30 layers, 640 hidden); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; context 1026 tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm2_t30_150M_UR50D",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm2-t33-650m-ur50d",
+      "name": "ESM-2 650M",
+      "kind": "bio-sequence",
+      "family": "ESM-2",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3403585534,
+          "companions": [],
+          "repository": "biohub/esm2_t33_650M_UR50D",
+          "revision": "08e4846e537177426273712802403f7ba8261b6c",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 724,
+              "gitOid": "a956a25d277f30bd870d3760b9a116f19ead885e"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2609506392,
+              "sha256": "a08adabb949fa67ad3c14b509d04fd60368b35007b0095e3358f81200c4f4db0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 95,
+              "gitOid": "3f0d47e841e1cb75257aeaf76d156802899a217e"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 2.2e-3 nats, masked / wild-type marginal variant scores within 5e-4 (CPU, float32)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "protein language model (33 layers, 1280 hidden); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores; context 1026 tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm2_t33_650M_UR50D",
             "formats": "safetensors; .slm"
           }
         }

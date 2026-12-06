@@ -1,0 +1,70 @@
+using Sharplight.Tasks;
+
+namespace Sharplight.Bio;
+
+/// <summary>
+/// Biological sequence language models (kind <see cref="Models.ModelKinds.BioSequence"/>): masked language models over protein (ESM-2) or nucleotide
+/// sequences, run as bidirectional encoders (the model's <see cref="Models.WellKnown.PredictMaskedGraph"/>). Three uses: sequence embeddings (the
+/// final hidden states, averaged over the residues — the special tokens left out — and optionally per residue), masked-LM predictions (the
+/// log-probabilities of every vocabulary entry at every position; write the mask token, e.g. <c>&lt;mask&gt;</c>, where a residue is unknown) and
+/// zero-shot variant effect scores (log-likelihood ratios of mutant against wild-type residues, <see cref="BioVariantScoring"/>). Sequences are
+/// tokenized the way the checkpoint's tokenizer does it (ESM: one token per residue letter, whitespace ignored, the classifier token in front and the
+/// end token at the end). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>); requests are serialized.
+/// </summary>
+/// <example>
+/// <code>
+/// services.AddBioSequenceModel(o => { o.ModelPath = "facebook/esm2_t33_650M_UR50D"; o.Devices = [slot]; });
+/// var esm = provider.GetRequiredService&lt;IBioSequenceModel&gt;();
+/// using var embeddings = await esm.EmbedAsync(["MKTAYIAKQRQISFVKSHFSRQ"]);
+/// var scores = await esm.ScoreVariantsAsync("MKTAYIAKQRQISFVKSHFSRQ", ["K2R", "A4G:Y5F"]);
+/// </code>
+/// </example>
+public interface IBioSequenceModel : ITaskClient
+{
+    /// <summary>The residue alphabet the model was trained on: "protein", "dna" or "rna".</summary>
+    public string Alphabet { get; }
+
+    /// <summary>The vocabulary entries in the order of the masked-LM log-probabilities (ESM-2: <c>&lt;cls&gt;</c>, <c>&lt;pad&gt;</c>, ..., L, A, G, ...).</summary>
+    public IReadOnlyList<string> Vocabulary { get; }
+
+    /// <summary>The mask token's text (ESM: <c>&lt;mask&gt;</c>), to write where a residue should be predicted.</summary>
+    public string MaskToken { get; }
+
+    /// <summary>Floats per embedding (the model's hidden size).</summary>
+    public int EmbeddingLength { get; }
+
+    /// <summary>Longest sequence in tokens, special tokens included: the model's limit, at most <see cref="TaskLoadOptions.MaxBatchTokens"/>.</summary>
+    public int MaxSequenceLength { get; }
+
+    /// <summary>Embeds every sequence (batched); results are in input order.</summary>
+    /// <param name="sequences">The sequences (residue letters; the mask token may appear).</param>
+    /// <param name="options">Per-residue output, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">Cancels the request before it runs.</param>
+    /// <returns>One embedding per sequence; dispose the result to return its buffers.</returns>
+    /// <exception cref="ArgumentException">A sequence is longer than <see cref="MaxSequenceLength"/>.</exception>
+    public Task<BioSequenceEmbeddingResult> EmbedAsync(IReadOnlyList<string> sequences, BioSequenceEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+
+    /// <summary>The masked-LM log-probabilities of every vocabulary entry at every residue position of <paramref name="sequence"/>.</summary>
+    /// <param name="sequence">The sequence; mask tokens mark the residues to predict (every position gets a distribution either way).</param>
+    /// <param name="cancellationToken">Cancels the request before it runs.</param>
+    /// <returns>The prediction; dispose it to return its buffer.</returns>
+    /// <exception cref="ArgumentException">The sequence is longer than <see cref="MaxSequenceLength"/>.</exception>
+    public Task<BioSequencePrediction> PredictAsync(string sequence, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Zero-shot effect scores of <paramref name="variants"/> of <paramref name="sequence"/>: per variant the sum over its substitutions of
+    /// log p(mutant) − log p(wild type) at the substituted position (ESM-1v's scoring; higher is more likely to be tolerated).
+    /// </summary>
+    /// <param name="sequence">The wild-type sequence (one token per residue letter).</param>
+    /// <param name="variants">
+    /// Variants in the usual notation: wild-type letter, 1-based position, mutant letter (<c>K2R</c>); several substitutions joined by <c>:</c>
+    /// (<c>A4G:Y5F</c>) are scored additively.
+    /// </param>
+    /// <param name="options">The scoring method, or <see langword="null"/> for masked marginals.</param>
+    /// <param name="cancellationToken">Cancels the request before it runs.</param>
+    /// <returns>One score per variant, in input order.</returns>
+    /// <exception cref="FormatException">A variant is not in the notation above.</exception>
+    /// <exception cref="ArgumentException">A variant's position is outside the sequence, its wild-type letter differs from the sequence, or a letter is not in the vocabulary.</exception>
+    public Task<IReadOnlyList<BioVariantScore>> ScoreVariantsAsync(string sequence, IReadOnlyList<string> variants, BioVariantScoringOptions? options = null,
+        CancellationToken cancellationToken = default);
+}

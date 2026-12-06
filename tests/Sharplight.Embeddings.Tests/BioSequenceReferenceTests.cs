@@ -1,0 +1,125 @@
+using Sharplight.Bio;
+
+namespace Sharplight.Embeddings.Tests;
+
+/// <summary>
+/// ESM-2 protein language models through <see cref="IBioSequenceModel"/> against transformers' EsmForMaskedLM (Fixtures/esm2_*.json from
+/// Fixtures/make_bio_reference.py, float32 on the CPU): identical token ids, mean residue embeddings (cosine), masked-LM log-probabilities of a
+/// sequence with mask tokens (ESM's token dropout rescales its embeddings) and without, and masked / wild-type marginal variant scores. Each model
+/// also runs from a converted <c>.slm</c> package. Skipped when a model is missing.
+/// </summary>
+public class BioSequenceReferenceTests
+{
+    public static TheoryData<string, string, string> Models => new()
+    {
+        { "esm2_t6_8M_UR50D", "hf", "cpu" }, { "esm2_t6_8M_UR50D", "hf", "vulkan" }, { "esm2_t6_8M_UR50D", "slm", "cpu" },
+        { "esm2_t12_35M_UR50D", "hf", "cpu" }, { "esm2_t12_35M_UR50D", "hf", "vulkan" },
+        { "esm2_t30_150M_UR50D", "hf", "cpu" }, { "esm2_t30_150M_UR50D", "hf", "vulkan" }, { "esm2_t30_150M_UR50D", "slm", "cpu" },
+        { "esm2_t33_650M_UR50D", "hf", "cpu" }, { "esm2_t33_650M_UR50D", "hf", "vulkan" },
+    };
+
+    private static IBioSequenceModel Load(string model, string format, string device)
+    {
+        string? package = format == "slm" ? Path.Combine(Path.GetTempPath(), $"sharplight-bio-{model}.slm") : null;
+        return LoadedModels.Get($"bio/{model}/{format}", Env.Device(device), () =>
+        {
+            if (package is not null && !File.Exists(package))
+            {
+                TestHost.Packages.Convert(Env.Hf(model), package);
+            }
+
+            return TestHost.Load<IBioSequenceModel>(package ?? Env.Hf(model), Env.Device(device), maxBatchTokens: 2048);
+        }, package).Client;
+    }
+
+    [Theory, MemberData(nameof(Models))]
+    public async Task MatchesTransformers(string model, string format, string device)
+    {
+        Env.Init();
+        Env.RequireModel(Env.Hf(model));
+        _ = Env.Device(device);
+        var reference = Env.Reference(model);
+        var esm = Load(model, format, device);
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(reference.GetProperty("vocabulary").EnumerateArray().Select(v => v.GetString()!), esm.Vocabulary);
+
+        // Embeddings: the residue tokens and their mean hidden state.
+        var sequences = reference.GetProperty("sequences").EnumerateArray().Select(s => s.GetString()!).ToList();
+        var tokens = reference.GetProperty("tokens").EnumerateArray().Select(Env.Ints).ToList();
+        var embeddings = reference.GetProperty("embeddings").EnumerateArray().Select(Env.Floats).ToList();
+        using var embedded = await esm.EmbedAsync(sequences, new BioSequenceEmbeddingOptions { IncludeResidues = true }, ct);
+        double minCos = 1;
+        for (int i = 0; i < sequences.Count; i++)
+        {
+            var e = embedded.Embeddings[i];
+            Assert.Equal(tokens[i][1..^1], e.TokenIds);
+            Assert.Equal(e.TokenIds.Count * e.Dimensions, e.Residues.Length);
+            minCos = Math.Min(minCos, Env.Cosine(e.Vector.Span, embeddings[i]));
+        }
+
+        // Log-probabilities with and without mask tokens.
+        double maskedError = await MaxLogProbError(esm, reference, "masked", ct);
+        double unmaskedError = await MaxLogProbError(esm, reference, "unmasked", ct);
+
+        // Variant scores.
+        string wildType = reference.GetProperty("unmasked").GetString()!;
+        var variants = reference.GetProperty("variants").EnumerateArray().Select(v => v.GetString()!).ToList();
+        double scoreError = 0;
+        foreach (var (method, key) in new[] { (BioVariantScoring.MaskedMarginal, "masked_marginal"), (BioVariantScoring.WildTypeMarginal, "wild_type_marginal") })
+        {
+            var expected = Env.Floats(reference.GetProperty(key));
+            var scores = await esm.ScoreVariantsAsync(wildType, variants, new BioVariantScoringOptions { Method = method }, ct);
+            for (int i = 0; i < variants.Count; i++)
+            {
+                Assert.Equal(variants[i], scores[i].Variant);
+                scoreError = Math.Max(scoreError, Math.Abs(scores[i].Score - expected[i]));
+            }
+        }
+
+        Env.Summary[$"bio {model} {format} {device}"] = $"minCos={minCos:F6} maskedErr={maskedError:F5} unmaskedErr={unmaskedError:F5} scoreErr={scoreError:F5}";
+        Assert.True(minCos > 0.9999, $"min embedding cosine {minCos:F6}");
+        // Float32 on the CPU: 1e-4 (35M) to 2.4e-3 (150M) nats, spread over all positions (accumulation order over up to 33 layers).
+        double tolerance = device == "cpu" ? 5e-3 : 3e-2;
+        Assert.True(maskedError < tolerance, $"max masked log-probability error {maskedError:F5}");
+        Assert.True(unmaskedError < tolerance, $"max log-probability error {unmaskedError:F5}");
+        Assert.True(scoreError < 2 * tolerance, $"max variant score error {scoreError:F5}");
+    }
+
+    private static async Task<double> MaxLogProbError(IBioSequenceModel esm, System.Text.Json.JsonElement reference, string key, CancellationToken ct)
+    {
+        var expected = reference.GetProperty(key + "_log_probs").EnumerateArray().Select(Env.Floats).ToList();
+        using var prediction = await esm.PredictAsync(reference.GetProperty(key).GetString()!, ct);
+        Assert.Equal(Env.Ints(reference.GetProperty(key + "_tokens"))[1..^1], prediction.TokenIds);
+        Assert.Equal(expected.Count, prediction.Length);
+        double error = 0;
+        for (int p = 0; p < prediction.Length; p++)
+        {
+            var row = prediction.Position(p);
+            for (int v = 0; v < row.Length; v++)
+            {
+                // Rows of the special tokens the model never predicts sit near -20 and are noisy; compare what carries probability.
+                if (expected[p][v] > -12)
+                {
+                    error = Math.Max(error, Math.Abs(row[v] - expected[p][v]));
+                }
+            }
+        }
+
+        return error;
+    }
+
+    [Fact]
+    public async Task RejectsVariantsThatDoNotMatchTheSequence()
+    {
+        Env.Init();
+        Env.RequireModel(Env.Hf("esm2_t6_8M_UR50D"));
+        var esm = Load("esm2_t6_8M_UR50D", "hf", "cpu");
+        var ct = TestContext.Current.CancellationToken;
+        await Assert.ThrowsAsync<ArgumentException>(() => esm.ScoreVariantsAsync("MKTAYIAK", ["A2R"], cancellationToken: ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => esm.ScoreVariantsAsync("MKTAYIAK", ["K20R"], cancellationToken: ct));
+        await Assert.ThrowsAsync<FormatException>(() => esm.ScoreVariantsAsync("MKTAYIAK", ["2R"], cancellationToken: ct));
+        using var prediction = await esm.PredictAsync("MKTAYIAK" + esm.MaskToken + "QR", ct);
+        Assert.Equal(11, prediction.Length);
+        Assert.Equal(11, prediction.MostLikelySequence().Length);
+    }
+}

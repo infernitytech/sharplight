@@ -1,0 +1,32 @@
+run 1 (merged with #1802) load { 10.28 9.12 8.77 }
+static int8 3072x768 gelu rows 197: share 0 0.527 | share 30 0.456 | share 40 0.419 | share 50 0.390
+static int8 3072x768 gelu rows 1576: share 0 4.212 | share 30 3.327 | share 40 3.050 | share 50 2.737
+static int8 3072x768 gelu rows 6304: share 0 21.846 | share 30 16.611 | share 40 15.581 | share 50 16.809
+static int8 2304x768  rows 197: share 0 0.377 | share 30 0.331 | share 40 0.422 | share 50 0.524
+static int8 2304x768  rows 1576: share 0 2.862 | share 30 2.238 | share 40 2.307 | share 50 2.787
+static int8 2304x768  rows 6304: share 0 12.396 | share 30 9.820 | share 40 9.506 | share 50 11.409
+static int8 768x768 residual rows 197: share 0 0.139 | share 30 0.127 | share 40 0.149 | share 50 0.171
+static int8 768x768 residual rows 1576: share 0 1.020 | share 30 0.876 | share 40 0.933 | share 50 1.096
+static int8 768x768 residual rows 6304: share 0 5.005 | share 30 4.222 | share 40 4.181 | share 50 4.434
+static int8 4096x1024 gelu rows 197: share 0 0.972 | share 30 0.804 | share 40 0.966 | share 50 1.175
+static int8 4096x1024 gelu rows 1576: share 0 7.520 | share 30 5.867 | share 40 5.432 | share 50 6.322
+static int8 4096x1024 gelu rows 6304: share 0 33.869 | share 30 26.726 | share 40 25.534 | share 50 27.818
+static int8 1024x4096 residual rows 197: share 0 0.809 | share 30 0.819 | share 40 1.004 | share 50 1.176
+static int8 1024x4096 residual rows 1576: share 0 6.421 | share 30 5.835 | share 40 5.499 | share 50 6.622
+static int8 1024x4096 residual rows 6304: share 0 44.279 | share 30 33.998 | share 40 30.856 | share 50 28.267
+run 2 (merged with #1802) load { 10.47 9.26 8.83 }
+static int8 3072x768 gelu rows 197: share 0 0.613 | share 30 0.499 | share 40 0.459 | share 50 0.440
+static int8 3072x768 gelu rows 1576: share 0 4.261 | share 30 3.326 | share 40 3.032 | share 50 3.061
+static int8 3072x768 gelu rows 6304: share 0 18.884 | share 30 14.870 | share 40 14.769 | share 50 13.594
+static int8 2304x768  rows 197: share 0 0.378 | share 30 0.330 | share 40 0.422 | share 50 0.521
+static int8 2304x768  rows 1576: share 0 2.890 | share 30 2.241 | share 40 2.280 | share 50 2.790
+static int8 2304x768  rows 6304: share 0 12.425 | share 30 9.904 | share 40 9.435 | share 50 11.412
+static int8 768x768 residual rows 197: share 0 0.153 | share 30 0.139 | share 40 0.166 | share 50 0.189
+static int8 768x768 residual rows 1576: share 0 1.123 | share 30 0.965 | share 40 1.045 | share 50 1.223
+static int8 768x768 residual rows 6304: share 0 4.814 | share 30 4.199 | share 40 4.136 | share 50 4.403
+static int8 4096x1024 gelu rows 197: share 0 0.973 | share 30 0.794 | share 40 0.947 | share 50 1.171
+static int8 4096x1024 gelu rows 1576: share 0 7.615 | share 30 5.902 | share 40 5.538 | share 50 6.330
+static int8 4096x1024 gelu rows 6304: share 0 33.993 | share 30 27.465 | share 40 25.928 | share 50 26.724
+static int8 1024x4096 residual rows 197: share 0 0.808 | share 30 0.800 | share 40 1.108 | share 50 1.308
+static int8 1024x4096 residual rows 1576: share 0 7.173 | share 30 6.739 | share 40 6.152 | share 50 6.521
+static int8 1024x4096 residual rows 6304: share 0 43.940 | share 30 31.833 | share 40 30.965 | share 50 28.751

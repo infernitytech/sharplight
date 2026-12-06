@@ -26,6 +26,10 @@ Converted in #1515:
 <!-- inventory:begin -->
 | Member | Type | Class | Note |
 | --- | --- | --- | --- |
+| `BioSequenceEmbedding.Residues` | `ReadOnlyMemory<float>` | borrowed | view of the embedding's pooled buffer (`BioSequenceEmbedding` is the `IDisposable` owner, disposed with its `BioSequenceEmbeddingResult`); valid until `Dispose`, throws afterwards |
+| `BioSequenceEmbedding.Vector` | `ReadOnlyMemory<float>` | borrowed | view of the embedding's pooled buffer; valid until `Dispose`, throws afterwards |
+| `BioSequencePrediction.LogProbabilities` | `ReadOnlyMemory<float>` | borrowed | view of the prediction's pooled buffer (`BioSequencePrediction` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
+| `BioSequencePrediction.Position(int)` | `ReadOnlySpan<float>` | borrowed | view of `LogProbabilities`, valid until `Dispose` |
 | `MultiVectorEmbedding.Values` | `ReadOnlyMemory<float>` | borrowed | view of the embedding's pooled token vectors (`MultiVectorEmbedding` is the `IDisposable` owner, disposed with its `MultiVectorEmbeddingResult`); valid until `Dispose`, throws afterwards |
 | `MultiVectorEmbedding.Vector(int)` | `ReadOnlySpan<float>` | borrowed | view of `Values`, valid until `Dispose` |
 | `SpanScoringResult.Probabilities()` | `float[]` | keep | one value per candidate span, small |

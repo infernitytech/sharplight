@@ -103,6 +103,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   skips weights the compiled segments or other models already hold). Keeping only the lack free re-placed the same groups (Hy4-flash CUDA: 744 MiB
   headroom, ~0.66 GiB of kernel code growth, three identical failures); counting a shared 34 GiB weight twice put 32 of 79 GiB on Vulkan.
   `PlacementRetryTests` simulate it with byte-counting devices; `SHARPLIGHT_LOAD_TIMING=1` (`TaskLoadOptions.LoadTiming`) prints lack, headroom and the new reserve.
+  Resident weight bytes (#1576): pipeline devices are filled with `IComputeDevice.ResidentWeightBytes(weight, readers, options)` (largest answer of
+  the pipeline devices, at most the stored size; default the stored size), the fallback, streamed / sparse banks and `PagedBytes` keep the stored
+  bytes. CUDA answers with the lowering's own rule (`GraphLowerer.ResidentWeightBytes`): NVFP4_GS weights taking the planar repack (#1269) count
+  ~9 % less. A new size-changing repack must be reported there too. `PlacementPlanner.Estimate` (no device) and `WeightSplitting` still count stored bytes.
 
 - Weight splitting (#747, #758, #768): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
   profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /

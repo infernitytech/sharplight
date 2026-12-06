@@ -1,0 +1,20 @@
+load before: { 8.52 11.40 9.63 }
+device: cpu:0 Apple M6 (Cpu, 16384 MiB)
+RESULT {"manifest":"vit-b16-int8-qdq.json","provider":"cpu","stage":"ok","model":"vit-b16-int8-qdq","batch":8,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 Apple M6 (Cpu, 16384 MiB)","importMs":328,"nodes":690,"compileMs":192,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":287.347,"outputs":[{"Name":"logits","Count":8000,"MaxAbs":0.6449556350708008,"MaxRel":3.3446693941235535,"Rms":0.08034630054064869,"Scale":15.753678321838379,"Ok":true}],"parityOk":true,"worstRms":0.08034630054064869,"warmupRuns":10,"earlyRunsMs":[226.888,241.393,232.928,232.702,239.362],"minMs":223.271,"medMs":236.502,"p90Ms":261.458,"runs":26,"readMinMs":0.003}
+cpu profile T>1: 8695.1 ms total
+  MatMul.F32 768x3072+Bias+Add                 2676.1 ms  30.8%      444 calls
+  MatMul.Q8_0 3072x768                         1584.2 ms  18.2%      444 calls
+  MatMul.Q8_0 2304x768                         1177.7 ms  13.5%      444 calls
+  Attention.tiled                               863.8 ms   9.9%      444 calls
+  MatMul.Q8_0 768x768                           633.6 ms   7.3%      481 calls
+  Binary.Mul                                    513.7 ms   5.9%     3700 calls
+  Binary.Div                                    341.2 ms   3.9%     3700 calls
+  Binary.Add                                    273.6 ms   3.1%     2812 calls
+  Unary.Round                                   224.9 ms   2.6%     3700 calls
+  Unary.Clip                                    175.9 ms   2.0%     3700 calls
+  Unary.Gelu                                    137.5 ms   1.6%      444 calls
+  Row.LayerNorm                                  79.0 ms   0.9%      925 calls
+  Copy                                            8.1 ms   0.1%       37 calls
+  Concat                                          4.4 ms   0.1%       37 calls
+  MatMul.Q8_0 1000x768                            0.8 ms   0.0%       37 calls
+  Fill                                            0.5 ms   0.0%       37 calls
