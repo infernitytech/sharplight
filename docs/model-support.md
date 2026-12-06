@@ -7419,17 +7419,20 @@ schedule, low rank 32, conditioners and second stream; Mimi from `stt-1b-en_fr`,
 per step the 33 inputs, text logits, temporal output, sampled and state-machine tokens, the depformer's inputs, tokens and first logits, the frames and the package's
 audio). On the Mac mini: `~/models/s2s/tiny-moshi-tts` with `tiny-moshi-tts-ref`. `MoshiTtsTests` (`SHARPLIGHT_MOSHI_TTS` / `_REF` for the real model):
 
-| check (tiny random, "Hello world, this is a test of the speech: one two three.", 130 steps) | CPU (Apple M6) |
-|---|---|
-| script entries (tokens, paddings) | identical |
-| summed conditions, voice cross-attention rows (relative RMS) | 9.1e-8, 2.4e-7 |
-| teacher forced with the package's sampled tokens: input tokens, depformer inputs, frames, end step, transcript | identical |
-| worst text logits / temporal output / depformer logits relative RMS | 2.4e-4 / 2.4e-4 / 3.5e-4 |
-| Mimi decode of the frames vs the package's audio | 2.6e-6 |
-| streamed vs whole synthesis, `.slm` round trip | equal |
+| check (tiny random, "Hello world, this is a test of the speech: one two three.", 130 steps) | CPU (Apple M6) | Metal (Apple M6, #1041) |
+|---|---|---|
+| script entries (tokens, paddings) | identical | (CPU-only test) |
+| summed conditions, voice cross-attention rows (relative RMS) | 9.1e-8, 2.4e-7 | (CPU-only test) |
+| teacher forced with the package's sampled tokens: input tokens, depformer inputs, frames, end step, transcript | identical | identical |
+| worst text logits / temporal output / depformer logits relative RMS | 2.4e-4 / 2.4e-4 / 3.5e-4 | 2.5e-4 / 2.5e-4 / 4.1e-4 |
+| Mimi decode of the frames vs the package's audio | 2.6e-6 (2.2e-6 on #1041's commit) | 2.3e-6 |
+| streamed vs whole synthesis, `.slm` round trip | equal | (CPU-only tests) |
+| streamed Mimi decode, 110 frames in chunks of 25 (#1429 / #1435): windowed / one frame per run / up to 25 frames per run, ms per frame | 3.6 / 4.0 / 1.8 | 32-35 / 8.0 / 12.6 |
 
 Artifact `models/tiny-moshi-tts-and-ref-issue-930.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says). The real `kyutai/tts-1.6b-en_fr`, the
-CUDA / Vulkan rows and the catalog entry: #1040 ([model-support/1040.md](model-support/1040.md): the real model on CPU and CUDA, catalog voices); Metal: #1041; real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042 (section 45.3.1).
+CUDA / Vulkan rows and the catalog entry: #1040 ([model-support/1040.md](model-support/1040.md): the real model on CPU and CUDA, catalog voices); Metal: #1041 (the column above: `MoshiTtsTests` with `SHARPLIGHT_TEST_PROVIDER=metal`, 9 passed, the 2 real-model cases skipped; the
+graphs — `MoshiTtsGraph`'s windowed `CachedAttention` and `SourcePastScalar` cross-attention states, the depformer's Gather + MatMul embeddings — needed no change;
+the Mimi decode on Metal is slower than on the M6's CPU and its 25-frame step slower than its one-frame step: #1869); real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042 (section 45.3.1).
 
 ### 45.3.1 Kyutai TTS: real CFG, audio-prefix voices, voice files by path (2026-12-02, issue #1042)
 
