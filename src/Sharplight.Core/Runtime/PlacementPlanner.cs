@@ -51,7 +51,7 @@ public static class PlacementPlanner
 
         bool splitExperts = fallbackSlot >= 0 && (ProcessOverrides.SplitExperts ?? options.SplitExperts);
         var groupOf = GroupKeys(graph, fallbackSlot >= 0, splitExperts);
-        var (groupOrder, groupBytes, mappedBytes, deviceBytes) = MeasureGroups(graph, options.Compile, groupOf, ResidentWeightBytes(graph, options));
+        var (groupOrder, groupBytes, mappedBytes, deviceBytes) = MeasureGroups(graph, options.Compile, groupOf, ResidentWeightBytes(graph, options.Devices.Select(d => d.Device), options.Compile));
         var transfers = splitExperts ? MeasureExpertTransfers(graph, options.Compile, groupOf) : [];
         bool stream = splitExperts && options.StreamExpertsMinRows > 0 && slots[fallbackSlot].Device.Info.Kind == DeviceKind.Cpu
             && options.Devices.Any(d => d.Device.StreamsWeights);
@@ -452,9 +452,9 @@ public static class PlacementPlanner
     /// Bytes a pipeline device holds for each weight (<see cref="IComputeDevice.ResidentWeightBytes"/>, #1576): the largest answer of the
     /// pipeline devices (a group may land on any of them), at most the stored bytes; the stored bytes without pipeline devices.
     /// </summary>
-    private static Func<WeightInfo, long> ResidentWeightBytes(ComputeGraph graph, PlacementOptions options)
+    private static Func<WeightInfo, long> ResidentWeightBytes(ComputeGraph graph, IEnumerable<IComputeDevice> pipeline, CompileOptions compile)
     {
-        var devices = options.Devices.Select(d => d.Device).Distinct().ToList();
+        var devices = pipeline.Distinct().ToList();
         if (devices.Count == 0)
         {
             return w => w.ByteSize;
@@ -480,7 +480,7 @@ public static class PlacementPlanner
             }
         }
 
-        return w => Math.Min(w.ByteSize, devices.Max(d => d.ResidentWeightBytes(w, readers.TryGetValue(w, out var r) ? r : [], options.Compile)));
+        return w => Math.Min(w.ByteSize, devices.Max(d => d.ResidentWeightBytes(w, readers.TryGetValue(w, out var r) ? r : [], compile)));
     }
 
     /// <summary>
@@ -968,10 +968,28 @@ public static class PlacementPlanner
     /// <paramref name="kvCacheRows"/> &gt; 0 sizes the KV caches of a paged multi-sequence compilation instead (rows shared by all slots; with
     /// one slot, a session's one-slot paged form);
     /// <paramref name="windowCacheRows"/> &gt; 0 sizes the caches only sliding-window attention reads (<see cref="MultiSequence.WindowedCaches"/>)
-    /// at that many rows.
+    /// at that many rows. Weights count their stored bytes (<see cref="WeightInfo.ByteSize"/>).
     /// </summary>
     public static ModelFootprint Estimate(ComputeGraph graph, CompileOptions options, int slots = 1, long kvCacheRows = 0, long windowCacheRows = 0)
+        => Estimate(graph, options, [], slots, kvCacheRows, windowCacheRows);
+
+    /// <summary>
+    /// <see cref="Estimate(ComputeGraph, CompileOptions, int, long, long)"/> for a placement on <paramref name="devices"/>: weights count the bytes
+    /// the devices hold for them (<see cref="IComputeDevice.ResidentWeightBytes"/>, the largest answer of the devices, at most the stored bytes,
+    /// as <see cref="Plan"/> fills them; #1836), so that NVFP4_GS weights a CUDA device repacks to the planar layout count ~9 % less. The device
+    /// answers depend on the compile settings that select the kernels (<see cref="CompileOptions.DisabledFeatures"/>,
+    /// <see cref="CompileOptions.MatrixPrecision"/>), which <paramref name="options"/> should carry as the compilation will. No devices: the stored bytes.
+    /// </summary>
+    /// <param name="graph">The graph.</param>
+    /// <param name="options">The compile options.</param>
+    /// <param name="devices">The pipeline devices the graph will be placed on (<see cref="PlacementOptions.Devices"/>).</param>
+    /// <param name="slots">Sequences of a multi-sequence compilation.</param>
+    /// <param name="kvCacheRows">Rows of a paged KV cache shared by all slots, or 0.</param>
+    /// <param name="windowCacheRows">Rows of the window-sized caches, or 0.</param>
+    public static ModelFootprint Estimate(ComputeGraph graph, CompileOptions options, IEnumerable<DeviceSlot> devices, int slots = 1, long kvCacheRows = 0,
+        long windowCacheRows = 0)
     {
+        var resident = ResidentWeightBytes(graph, devices.Select(d => d.Device), options);
         var windowed = windowCacheRows > 0 && kvCacheRows > 0 ? MultiSequence.WindowedCaches(graph).Caches : [];
         long weights = 0;
         long states = 0;
@@ -984,7 +1002,7 @@ public static class PlacementPlanner
             {
                 if (v.Weight is { } w && seenW.Add(w))
                 {
-                    weights += w.ByteSize;
+                    weights += resident(w);
                 }
 
                 if (v.State is { } st && seenS.Add(st))

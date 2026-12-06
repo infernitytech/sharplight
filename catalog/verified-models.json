@@ -48461,6 +48461,166 @@
       ]
     },
     {
+      "id": "caduceus-ps-131k-d256-l16",
+      "name": "Caduceus-PS 131k (d256, 16 layers)",
+      "kind": "bio-sequence",
+      "family": "Caduceus",
+      "architecture": "caduceus",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Kuleshov Group (Cornell)",
+        "countryOfOrigin": "US",
+        "url": "https://www.cs.cornell.edu/~kuleshov/"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 438231608,
+          "companions": [],
+          "repository": "kuleshov-group/caduceus-ps_seqlen-131k_d_model-256_n_layer-16",
+          "revision": "d89eeb853136ea64da7feb3d0c8e909771b17ae6",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1375,
+              "gitOid": "aa2cae6bbf5667a71e7eab78fa8d5bd422b125dc"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 30937760,
+              "sha256": "a3e6976fe90460ff5d90d371b457d0263dc65e156ea5651b4a452e98228daef2"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 173,
+              "gitOid": "cb07cd4618f0653064315668f403b091f8287734"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1485,
+              "gitOid": "26a76102ebe3e6115abfd7fdfd4de5ee4a30f8d0"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "the authors\u0027 remote code (modeling_caduceus.py / modeling_rcps.py) on mamba-ssm 1.2.2\u0027s PyTorch reference kernels",
+        "summary": "3 DNA sequences: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities and masked / wild-type marginal variant scores within 1e-5 (CPU, float32, HF and .slm)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "DNA language model: bidirectional Mamba (BiMamba) encoder, reverse-complement parameter sharing (RCPS: 512-wide hidden state, both strands); character tokens A/C/G/T/N; IBioSequenceModel (alphabet dna): embeddings, masked-base predictions, zero-shot variant scores; context 131,072 bases",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "kuleshov-group/caduceus-ps_seqlen-131k_d_model-256_n_layer-16",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "caduceus-ph-131k-d256-l16",
+      "name": "Caduceus-PH 131k (d256, 16 layers)",
+      "kind": "bio-sequence",
+      "family": "Caduceus",
+      "architecture": "caduceus",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Kuleshov Group (Cornell)",
+        "countryOfOrigin": "US",
+        "url": "https://www.cs.cornell.edu/~kuleshov/"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 438228130,
+          "companions": [],
+          "repository": "kuleshov-group/caduceus-ph_seqlen-131k_d_model-256_n_layer-16",
+          "revision": "b0477522ac5d044ad03578aa724ec8e4bdbd405b",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1376,
+              "gitOid": "28c5e3ce5e1d10bfcefa9f81d68653e3b2447d4e"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 30934736,
+              "sha256": "1ab95562b7ee254d4fcbb559585550c3fed11177b82f813816ca5404493cd2f0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 173,
+              "gitOid": "cb07cd4618f0653064315668f403b091f8287734"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1485,
+              "gitOid": "26a76102ebe3e6115abfd7fdfd4de5ee4a30f8d0"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "the authors\u0027 remote code (modeling_caduceus.py / modeling_rcps.py) on mamba-ssm 1.2.2\u0027s PyTorch reference kernels",
+        "summary": "3 DNA sequences: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities and masked / wild-type marginal variant scores within 1e-5 (CPU, float32)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "DNA language model: bidirectional Mamba (BiMamba) encoder, post-hoc conjoining variant (no RCPS: 256-wide hidden state); character tokens A/C/G/T/N; IBioSequenceModel (alphabet dna): embeddings, masked-base predictions, zero-shot variant scores; context 131,072 bases",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "kuleshov-group/caduceus-ph_seqlen-131k_d_model-256_n_layer-16",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "deberta-v3-base",
       "name": "DeBERTa-v3 base",
       "kind": "embeddings",
@@ -49611,11 +49771,13 @@
       ],
       "verification": {
         "reference": "gliner",
-        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 1.8e-7 and span logits within 1.8e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 1.8e-7 and span logits within 1.8e-6 of the largest on the CPU, 1.4e-4 / 9.9e-4 on CUDA and 1.3e-4 / 2.0e-3 on Vulkan (RTX 4090); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU) / 1e-2 (GPUs)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": [
           "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
           "GlinerTests.Entities_match_predict_entities",
@@ -49735,11 +49897,13 @@
       ],
       "verification": {
         "reference": "gliner",
-        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 7.8e-7 and span logits within 1.7e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 7.8e-7 and span logits within 1.7e-6 of the largest on the CPU, 2.0e-4 / 4.0e-4 on CUDA and 2.3e-4 / 4.4e-4 on Vulkan (RTX 4090); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU) / 1e-2 (GPUs)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": [
           "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
           "GlinerTests.Entities_match_predict_entities",
@@ -49859,11 +50023,13 @@
       ],
       "verification": {
         "reference": "gliner",
-        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 2.4e-7 and span logits within 1.3e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 2.4e-7 and span logits within 1.3e-6 of the largest on the CPU, 2.3e-4 / 1.0e-3 on CUDA and 1.7e-4 / 6.1e-4 on Vulkan (RTX 4090); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU) / 1e-2 (GPUs)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": [
           "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
           "GlinerTests.Entities_match_predict_entities",
@@ -49984,11 +50150,13 @@
       ],
       "verification": {
         "reference": "gliner",
-        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 3.7e-7 and span logits within 4.9e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 3.7e-7 and span logits within 4.9e-6 of the largest on the CPU, 1.6e-4 / 1.5e-3 on CUDA and 2.1e-4 / 2.0e-3 on Vulkan (RTX 4090); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU) / 1e-2 (GPUs)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": [
           "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
           "GlinerTests.Entities_match_predict_entities",

@@ -154,6 +154,10 @@ public static class CanonicalKeys
     public const string TokenizerPairStyle = "tokenizer.pair_style";
     /// <summary>WordPiece / text normalization: lowercase the input (bool).</summary>
     public const string TokenizerLowercase = "tokenizer.lowercase";
+    /// <summary>Greedy-match tokenizers: upper-case the text before matching (bool; Caduceus' character tokenizer).</summary>
+    public const string TokenizerUppercase = "tokenizer.uppercase";
+    /// <summary>Greedy-match tokenizers: every unmatched character becomes an unknown token of its own instead of one per unmatched run (bool).</summary>
+    public const string TokenizerUnknownPerCharacter = "tokenizer.unknown_per_character";
     /// <summary>WordPiece / text normalization: strip accents (bool; defaults to the lowercase setting like BERT).</summary>
     public const string TokenizerStripAccents = "tokenizer.strip_accents";
 

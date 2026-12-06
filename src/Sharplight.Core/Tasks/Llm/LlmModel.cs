@@ -485,7 +485,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// The bytes <see cref="FitDecoder"/> fits a multi-sequence decoder by: weights, state (KV pool of <paramref name="pool"/> rows with the
+    /// The bytes <see cref="FitDecoder"/> fits a multi-sequence decoder by: weights (as the devices hold them, <see cref="IComputeDevice.ResidentWeightBytes"/>; #1836), state (KV pool of <paramref name="pool"/> rows with the
     /// window-sized caches steps of <paramref name="rows"/> rows need, recurrent-state snapshots, rollback records) and the rows-dependent part
     /// of the activation estimate (the granule and resident share are left to the reserve).
     /// </summary>
@@ -501,7 +501,9 @@ public sealed class LlmModel : IDisposable
             MaxTokens = stepRows,
             ContextLength = ctx,
             SymbolBounds = new Dictionary<string, long> { ["R"] = Math.Min(rowBound, stepRows) },
-        }, slots, pool, window);
+            DisabledFeatures = _options.CompileDisabledFeatures(),
+            MatrixPrecision = _options.CompileMatrixPrecision(),
+        }, _options.Devices, slots, pool, window);
         var fp = At(rows);
         long snapshots = pool > 0 ? RecurrentStateBytesPerSlot * (stateSnapshots ?? DefaultStateSnapshots(slots, pool)) : 0;
         long records = draftTokens > 0 ? Graph.RecurrentRollback.RecordStateBytes(graph, slots, draftTokens + 1) : 0;
@@ -831,7 +833,7 @@ public sealed class LlmModel : IDisposable
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>, or when that is 0 (the default of <see cref="LlmLoadOptions"/>) the largest of
     /// <c>AutomaticMaxBatchTokens</c>, 1024 and <c>AutomaticMinBatchTokens</c> (at most the context length times
     /// <see cref="LlmLoadOptions.Slots"/>) whose
-    /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
+    /// estimated footprint (<see cref="PlacementPlanner.Estimate(Graph.ComputeGraph, CompileOptions, IEnumerable{DeviceSlot}, int, long, long)"/>: weights, one sequence's state, activations) fits the devices'
     /// available memory and whose activations fit the devices' largest buffer (<see cref="IComputeDevice.LargestWeightBuffer"/>: the activation
     /// arena is one buffer). With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
     /// or the footprint at the smallest choice exceeds the devices), the largest (<c>AutomaticMaxBatchTokens</c>): every prompt pass
@@ -941,19 +943,22 @@ public sealed class LlmModel : IDisposable
     {
         var graph = Definition.Graph(WellKnown.DecodeGraph);
         var layout = SessionLayout(graph, contextLength, rows);
-        return PlacementPlanner.Estimate(graph, SessionCompileOptions(rows, contextLength), 1, layout?.CacheRows ?? 0, layout?.WindowRows ?? 0);
+        return PlacementPlanner.Estimate(graph, SessionCompileOptions(rows, contextLength), _options.Devices, 1, layout?.CacheRows ?? 0, layout?.WindowRows ?? 0);
     }
 
     /// <summary>
     /// Compile options of <see cref="SessionFootprint(int, int)"/>: passes of <paramref name="rows"/> rows that read the logits of one row per slot,
     /// as sessions (R = 1) and batch decoders (R = slots, more only when speculating) bind them. Logits for every row of a pass (R = rows) counted
-    /// 2 GiB of f32 logits for Gemma 3's 262K vocabulary at 2048 rows that no decoder allocates (#1153).
+    /// 2 GiB of f32 logits for Gemma 3's 262K vocabulary at 2048 rows that no decoder allocates (#1153). The disabled features and matrix
+    /// precision of the compilation select the kernels, and with them the bytes a device holds for a weight (#1836).
     /// </summary>
     private CompileOptions SessionCompileOptions(int rows, int contextLength) => new()
     {
         MaxTokens = rows,
         ContextLength = contextLength,
         SymbolBounds = new Dictionary<string, long> { ["R"] = Math.Clamp(_options.Slots, 1, rows) },
+        DisabledFeatures = _options.CompileDisabledFeatures(),
+        MatrixPrecision = _options.CompileMatrixPrecision(),
     };
 
     /// <summary>

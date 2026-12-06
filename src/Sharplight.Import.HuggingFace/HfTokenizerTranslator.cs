@@ -85,6 +85,12 @@ internal static partial class HfTokenizerTranslator
             return;
         }
 
+        if (!File.Exists(tokenizerPath) && IsCaduceusTokenizer(dir))
+        {
+            AddCaduceusVocabulary(md, dir);
+            return;
+        }
+
         if (!File.Exists(tokenizerPath) && IsSlowWordPiece(dir, config))
         {
             AddFromJson(md, ConvertSlowWordPiece(dir), dir, config);

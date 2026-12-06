@@ -4,15 +4,15 @@ namespace Sharplight.Bio;
 
 /// <summary>
 /// Biological sequence language models (kind <see cref="Models.ModelKinds.BioSequence"/>): masked language models over protein (ESM-2, ESM-1b,
-/// ESM-1v) or nucleotide sequences, run as bidirectional encoders (the model's <see cref="Models.WellKnown.PredictMaskedGraph"/>). Four uses: sequence embeddings (the
+/// ESM-1v) or nucleotide sequences (Caduceus), run as bidirectional encoders (the model's <see cref="Models.WellKnown.PredictMaskedGraph"/>). Four uses: sequence embeddings (the
 /// final hidden states, averaged over the residues — the special tokens left out — and optionally per residue), masked-LM predictions (the
 /// log-probabilities of every vocabulary entry at every position; write the mask token, e.g. <c>&lt;mask&gt;</c>, where a residue is unknown) and
 /// zero-shot variant effect scores (log-likelihood ratios of mutant against wild-type residues, <see cref="BioVariantScoring"/>; ESM-1v's five
 /// checkpoints are an ensemble: score with each and average the scores) and, with a contact head, residue contact maps. Sequences are
 /// tokenized the way the checkpoint's tokenizer does it (ESM: one token per residue letter, whitespace ignored, the classifier token in front and the
-/// end token at the end; DNA models: 6-mers (Nucleotide Transformer), BPE pieces (DNABERT-2) or overlapping k-mers (DNABERT, written from a plain
-/// sequence by the client) — their positions are tokens, not nucleotides, and they have no variant scores). Follows the task-client pattern of every
-/// model kind (<see cref="ITaskClient"/>); requests are serialized.
+/// end token at the end; Caduceus: one token per base, upper-cased, [SEP] at the end; other DNA models: 6-mers (Nucleotide Transformer), BPE pieces
+/// (DNABERT-2) or overlapping k-mers (DNABERT, written from a plain sequence by the client) — their positions are tokens, not nucleotides, and they
+/// have no variant scores). Follows the task-client pattern of every model kind (<see cref="ITaskClient"/>); requests are serialized.
 /// </summary>
 /// <example>
 /// <code>

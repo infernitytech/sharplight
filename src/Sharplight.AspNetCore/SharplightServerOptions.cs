@@ -82,4 +82,12 @@ public sealed class SharplightServerOptions
     /// name. <see langword="null"/> (default) = the default registered synthesizer, if any.
     /// </summary>
     public string? ChatSpeechModel { get; set; }
+
+    /// <summary>
+    /// The voice activity model whose speech probabilities split OpenAI Realtime transcription sessions into turns (<c>/v1/realtime</c>, <c>server_vad</c>; #1786) when the
+    /// client names none (<c>turn_detection.model</c> / <c>?vad_model=</c>) and the recognizer has no detector attached: a <c>voice-activity</c> model of the host (with
+    /// <see cref="ServeHostModels"/>) or an <see cref="Audio.IVoiceActivityDetector"/> registered under that key. A name this server does not serve is skipped (the
+    /// container's unkeyed detector, else the energy rule). The request context's <see cref="SharplightRequestContext.VoiceActivityModel"/> overrides it.
+    /// </summary>
+    public string? VoiceActivityModel { get; set; }
 }
