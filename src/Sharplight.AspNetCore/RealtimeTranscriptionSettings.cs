@@ -53,6 +53,12 @@ internal sealed record RealtimeTranscriptionSettings
             };
         }
 
+        // Sharplight's extension (#1786): the voice activity model of server turn detection.
+        if (get("vad_model") is { } vadModel && settings.TurnDetection is { } turns)
+        {
+            settings = settings with { TurnDetection = turns with { Model = string.IsNullOrWhiteSpace(vadModel) ? null : vadModel } };
+        }
+
         return settings;
     }
 
@@ -136,6 +142,7 @@ internal sealed record RealtimeTranscriptionSettings
                 ["threshold"] = td.Threshold,
                 ["prefix_padding_ms"] = (int)td.PrefixPadding.TotalMilliseconds,
                 ["silence_duration_ms"] = (int)td.SilenceDuration.TotalMilliseconds,
+                ["model"] = td.Model,
             }
             : null;
         var extensions = Live.Describe();
@@ -216,8 +223,17 @@ internal sealed record RealtimeTranscriptionSettings
             throw ApiException.BadRequest("'turn_detection.threshold' must be between 0 and 1.", "turn_detection.threshold");
         }
 
+        // Sharplight's extension (#1786): "model" names the voice activity model; null or "" = the server's choice.
+        string? model = Get(detection, "model") switch
+        {
+            null => current.Model,
+            { ValueKind: JsonValueKind.Null } => null,
+            { ValueKind: JsonValueKind.String } name => string.IsNullOrWhiteSpace(name.GetString()) ? null : name.GetString(),
+            _ => throw ApiException.BadRequest("'turn_detection.model' must be a string or null.", "turn_detection.model"),
+        };
+
         return new RealtimeTurnDetection(type, threshold, Milliseconds(detection, "prefix_padding_ms", current.PrefixPadding, 0, 10_000),
-            Milliseconds(detection, "silence_duration_ms", current.SilenceDuration, 10, 60_000));
+            Milliseconds(detection, "silence_duration_ms", current.SilenceDuration, 10, 60_000), model);
     }
 
     private static TimeSpan Milliseconds(JsonElement parent, string name, TimeSpan fallback, int min, int max)

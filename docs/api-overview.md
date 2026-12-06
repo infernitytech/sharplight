@@ -1246,13 +1246,19 @@ another `intent` is 400, another session type an `error` event (spoken conversat
   (`audio_start_ms` / `audio_end_ms`, `item_id`). With `turn_detection: null` the client ends each turn with `input_audio_buffer.commit`
   (an empty buffer: `error` `input_audio_buffer_commit_empty`); `input_audio_buffer.clear` drops the open turn (`input_audio_buffer.cleared`).
   A commit also closes a server-detected turn early.
-- **Turns with a voice activity model** (#1780): when the bound recognizer has a detector attached (`recognizer.WithVoiceActivityDetector(detector)`)
-  or the container has an `IVoiceActivityDetector` (`services.AddVoiceActivityDetector(...)`, e.g. Silero), `server_vad` classifies the 10 ms
-  frames by the detector's speech probability instead of the level: a frame is speech when a detector frame overlapping it reaches `threshold`
+- **Turns with a voice activity model** (#1780, #1786): when a voice activity detector applies, `server_vad` classifies the 10 ms
+  frames by the detector's speech probability instead of the level. The detector is, first that exists: the model the client names
+  (Sharplight's extension `turn_detection.model`, or the query's `vad_model`: a `voice-activity` model of the host, leased for the session as a
+  companion of the recognizer without a second admission, or an `IVoiceActivityDetector` registered under that key; an unknown name is 404
+  `model_not_found` before the upgrade, an `error` event in a `session.update`; it can change only before the first audio); the recognizer's
+  attached detector (`recognizer.WithVoiceActivityDetector(detector)`; without `?model=` the recognizer is bound at the first audio, so this
+  counts for `transcription.model` too); the server's default model (`SharplightServerOptions.VoiceActivityModel`, per request
+  `SharplightRequestContext.VoiceActivityModel`, same lookup) when this server serves it — a default it does not serve (another node of a
+  cluster holds it) is skipped silently; the container's `IVoiceActivityDetector` (`services.AddVoiceActivityDetector(...)`, e.g. Silero).
+  `session.*` events echo the client's name as `turn_detection.model`. With a detector a frame is speech when a detector frame overlapping it reaches `threshold`
   (a probability, as OpenAI defines it; default 0.5), so loud background noise opens no turn. The detector analyzes 100 ms of audio at a time
   behind 500 ms of the previous audio (its state restarts with every call), so turn events lag the input by up to 100 ms; a commit or the end of
-  the input classifies what is held back first. Without a detector the energy rule above applies. A recognizer attached to a detector counts
-  only when the session is bound to it before the first audio (`?model=`); later sessions resolve the container's detector.
+  the input classifies what is held back first. Without a detector the energy rule above applies.
 - **Text**: each turn (item, `item_…` id) is its own live transcription. `conversation.item.input_audio_transcription.delta` (`item_id`,
   `content_index` 0, `delta`) carries confirmed text as soon as it is confirmed, so text streams while the speaker talks (OpenAI's own models send
   deltas only after the commit); deltas concatenate to the transcript. At the turn's end the server sends `input_audio_buffer.committed`
