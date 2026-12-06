@@ -73,6 +73,9 @@ public class OneFormerAspectTests
             Assert.Equal([(height + 3) / 4, (width + 3) / 4], scoresShape[1..]);
 
             var config = ImageProcessorConfig.FromJson(model.Description.Component(ModelComponentRoles.FeatureExtractor).Config[ImageProcessor.ComponentKey]);
+            // The importer picks transformers 5.x's torchvision resize for OneFormerImageProcessor (#1883); the client and the graph checks use the imported
+            // config as is (#1884), so a Pillow resize here would move the crop's scores by 1.6e-2.
+            Assert.Equal(ImageResizeReference.Torchvision, config.ResizeReference);
             using (var semantic = model.CompileComponent(ModelComponentRoles.VisionEncoder, WellKnown.SemanticSegmentGraph, null, AspectResize.Dimensions(height, width),
                 TestContext.Current.CancellationToken))
             {
