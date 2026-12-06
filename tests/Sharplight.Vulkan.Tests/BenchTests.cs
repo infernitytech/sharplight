@@ -1441,4 +1441,51 @@ public sealed class BenchTests
         Console.WriteLine($"BENCH natten {TestSwitches.Provider} {height}x{width} heads {heads}x{Dim} k{Kernel} d{dilation}: {ms * 1000,8:F1} us, "
             + $"{gb / (ms * 1e-3),6:F0} GB/s q/k/v/out, {gflop / ms,6:F2} TFLOP/s\n{seg.ProfileReport(4)}");
     }
+
+    /// <summary>
+    /// The packed Lstm recurrence (<c>lstm.slang</c>, one workgroup per sequence; #1894): minimum time per launch over
+    /// <paramref name="sequences"/> sequences of <paramref name="steps"/> steps at hidden size <paramref name="hidden"/>, f16 or f32 recurrent
+    /// weights. <c>SHARPLIGHT_LSTM_KS</c> overrides the lowering's K split (the bench prints the chosen one).
+    /// </summary>
+    [Theory]
+    [InlineData(256, 1, 17, "f16")]
+    [InlineData(256, 28, 17, "f16")]
+    [InlineData(256, 64, 17, "f16")]
+    [InlineData(256, 64, 17, "f32")]
+    [InlineData(256, 170, 17, "f16")]
+    [InlineData(256, 220, 17, "f16")]
+    [InlineData(256, 340, 17, "f16")]
+    [InlineData(256, 512, 17, "f16")]
+    [InlineData(512, 8, 40, "f16")]
+    [InlineData(512, 8, 40, "f32")]
+    [InlineData(512, 170, 40, "f16")]
+    [InlineData(512, 220, 40, "f16")]
+    [InlineData(512, 256, 40, "f16")]
+    public void Lstm(int hidden, int sequences, int steps, string weights)
+    {
+        RequireBenchVulkanOrCuda();
+        var tg = new TG();
+        var gates = tg.InF("g", TG.T, 4 * hidden);
+        var spans = tg.B.Input("spans", InputRole.Other, DataType.I32, new Shape(Dim.Sym(WellKnown.RunSymbol), 2));
+        var w = tg.RandW("w", weights == "f16" ? DataType.F16 : DataType.F32, 0.1f, 4 * hidden, hidden);
+        tg.B.Output("y", tg.B.Emit1("Lstm", [gates, w, spans], null));
+        long rows = (long)sequences * steps;
+        using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions { MaxTokens = rows, SymbolBounds = new Dictionary<string, long> { [WellKnown.RunSymbol] = sequences } },
+            DeviceReserveBytes = 0,
+        });
+        Feed(m, gates, rows * 4 * hidden);
+        int[] spanData = [.. Enumerable.Range(0, sequences).SelectMany(s => new[] { s * steps, steps })];
+        m.SetInput(spans, MemoryMarshal.AsBytes(spanData.AsSpan()));
+        var p = new RunParameters();
+        p.Symbols["T"] = rows;
+        p.Symbols[WellKnown.RunSymbol] = sequences;
+        p.Scalars["n_past"] = 0;
+        m.Run(p);
+        var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 30);
+        double us = data.Where(e => e.Key.StartsWith("lstm", StringComparison.Ordinal)).Sum(e => e.Value.MinMs) * 1e3;
+        Console.WriteLine($"BENCH lstm {TestSwitches.Provider} H={hidden} {sequences}x{steps} {weights} KS={Environment.GetEnvironmentVariable("SHARPLIGHT_LSTM_KS") ?? "default"}: {us,8:F1} us\n{report}");
+    }
 }

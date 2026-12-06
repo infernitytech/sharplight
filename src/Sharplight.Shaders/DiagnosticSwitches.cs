@@ -264,7 +264,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// The K split of <c>lstm.slang</c> (<c>SHARPLIGHT_LSTM_KS</c>: 1, 2 or 4): each step's recurrent product runs on 256 x KS threads, every
-    /// 256 of them over one KS-th of the hidden state (#1858); unset = the lowering's choice.
+    /// 256 of them over one KS-th of the hidden state (#1858), for every launch; unset = the lowering's choice (2 on CUDA for launches with
+    /// at most one sequence per SM, else 1; #1894).
     /// </summary>
     public static int? LstmKSplit { get; } = ReadInt("SHARPLIGHT_LSTM_KS") is 1 or 2 or 4 ? ReadInt("SHARPLIGHT_LSTM_KS") : null;
 
@@ -2244,7 +2245,8 @@ internal static class DiagnosticSwitches
     /// Whether the dense dual gate / up FP4 GEMM whose every reader takes its FP4 activation rows (the down projection) stores the SiLU·mul
     /// product as bf16 (<c>Y_BF16</c> of gemm_fp4_native.cu, round to nearest even) at every row count and <c>quantize_fp4</c> codes the down
     /// projection's FP4 rows from those bf16 rows (<c>Q4N_BF16</c>; #1572: half the bytes of the 403 MB f32 product per 8,192-row Qwen3-8B
-    /// layer, written and read; the codes change slightly, the same at every row count). Unset: under <c>MatrixPrecision.Reduced</c> only;
+    /// layer, written and read; the codes change slightly, the same at every row count). The expert-grouped dual GEMM of an MoE layer does the
+    /// same for its per-item rows at every batch it serves (#1840). Unset: under <c>MatrixPrecision.Reduced</c> only;
     /// <c>SHARPLIGHT_FP4_DUAL_BF16=1</c> under every precision, <c>=0</c> never.
     /// </summary>
     public static bool? Fp4DualBf16 { get; } = ReadBool("SHARPLIGHT_FP4_DUAL_BF16");

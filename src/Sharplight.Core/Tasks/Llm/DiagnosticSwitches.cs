@@ -29,6 +29,7 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full</c>: the serving scheduler's step-floor policy, overriding
 /// <see cref="Serving.EngineOptions.StepFloor"/> (waves, always, full).</item>
 /// <item><c>SHARPLIGHT_STEP_STRETCH=x</c>: overrides <see cref="Serving.EngineOptions.MaxStepStretch"/> (0 = off; #1685 A/B).</item>
+/// <item><c>SHARPLIGHT_WAVE_HOLD_MS=ms</c>: overrides <see cref="Serving.EngineOptions.MaxWaveHold"/> (0 = off; #1763 A/B).</item>
 /// <item><c>SHARPLIGHT_STEP_PACE_DIVISOR=n</c>: the latency-bounded steps' prompt pace, waiting prompt rows within 1 / n of a generation
 /// (default 16; #1685 A/B).</item>
 /// <item><c>SHARPLIGHT_STEP_TILE_EDGES=0|1</c>: latency-bounded steps sized on token-tile edges, overriding
@@ -108,6 +109,12 @@ internal static class DiagnosticSwitches
     /// measurements), or null.
     /// </summary>
     public static double? StepStretch { get; } = FeatureToggles.ReadDouble("SHARPLIGHT_STEP_STRETCH") is { } x && x >= 0 ? x : null;
+
+    /// <summary>
+    /// The <see cref="Serving.EngineOptions.MaxWaveHold"/> forced for the process (<c>SHARPLIGHT_WAVE_HOLD_MS=ms</c>, 0 = off; for A/B
+    /// measurements), or null.
+    /// </summary>
+    public static TimeSpan? WaveHold { get; } = FeatureToggles.ReadDouble("SHARPLIGHT_WAVE_HOLD_MS") is { } ms && ms >= 0 ? TimeSpan.FromMilliseconds(ms) : null;
 
     /// <summary>
     /// The prompt-pace divisor of the latency-bounded steps forced for the process (<c>SHARPLIGHT_STEP_PACE_DIVISOR=n</c>: waiting prompt rows

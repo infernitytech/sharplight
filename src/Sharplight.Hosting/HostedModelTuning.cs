@@ -159,6 +159,14 @@ public class HostedModelTuning
     public double? MaxStepStretch { get; set; }
 
     /// <summary>
+    /// Wave hold (<see cref="Llm.Serving.EngineOptions.MaxWaveHold"/>): prompts arriving together at an idle engine stream their first token at once
+    /// but decode only when the whole wave is prefilled, so the wave's streams stay in step; each request gets one gap of at most this long between
+    /// its first and second token. Zero or unset = off (the default). JSON: a span such as <c>"10s"</c> (a plain number is seconds).
+    /// </summary>
+    [JsonConverter(typeof(NullableSecondsTimeSpanJsonConverter))]
+    public TimeSpan? MaxWaveHold { get; set; }
+
+    /// <summary>
     /// Paged KV cache: how requests are admitted when the pool runs short (<see cref="Llm.Serving.EngineOptions.KvAdmission"/>: <c>queue</c> waits for
     /// room, <c>preempt</c> admits and preempts the newest running sequences); unset = the engine's default (<c>queue</c>).
     /// </summary>
