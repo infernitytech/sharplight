@@ -1,0 +1,19 @@
+load before: { 9.45 11.23 9.66 }
+device: cpu:0 Apple M6 (Cpu, 16384 MiB)
+RESULT {"manifest":"vit-b16-int8-qdq.json","provider":"cpu","stage":"ok","model":"vit-b16-int8-qdq","batch":8,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 Apple M6 (Cpu, 16384 MiB)","importMs":323,"nodes":690,"compileMs":249,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":272.248,"outputs":[{"Name":"logits","Count":8000,"MaxAbs":0.9303393363952637,"MaxRel":3.3446693941235535,"Rms":0.083861818293214,"Scale":15.753678321838379,"Ok":true}],"parityOk":true,"worstRms":0.083861818293214,"warmupRuns":9,"earlyRunsMs":[228.209,228.259,228.477,236.033,235.303],"minMs":228.209,"medMs":235.303,"p90Ms":243.839,"runs":26,"readMinMs":0.003}
+cpu profile T>1: 8466.2 ms total
+  MatMul.F32 768x3072+Bias+Add                 2879.5 ms  34.0%      432 calls
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu     2420.4 ms  28.6%      432 calls
+  MatMul.StaticInt8 2304x768+Scale+QDQ+Bias     1480.8 ms  17.5%      432 calls
+  Attention.tiled                               904.4 ms  10.7%      432 calls
+  MatMul.StaticInt8 768x768+Scale+QDQ+Bias+Add      606.7 ms   7.2%      432 calls
+  Row.LayerNorm                                  82.8 ms   1.0%      900 calls
+  MatMul.Q8_0 768x768                            54.9 ms   0.6%       36 calls
+  Copy                                            9.5 ms   0.1%       36 calls
+  Binary.Mul                                      9.0 ms   0.1%       36 calls
+  FakeQuant                                       6.1 ms   0.1%       36 calls
+  Binary.Add                                      5.4 ms   0.1%      108 calls
+  Concat                                          4.1 ms   0.0%       36 calls
+  FakeQuant+Dequant                               1.0 ms   0.0%       72 calls
+  MatMul.StaticInt8 1000x768+Scale+Bias           0.9 ms   0.0%       36 calls
+  Fill                                            0.7 ms   0.0%       36 calls
