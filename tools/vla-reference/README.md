@@ -17,8 +17,9 @@ python -I tools/vla-reference/reference_openvla.py ~/models/vla/tiny-openvla ~/m
     ~/models/vla/tiny-openvla/sharplight-reference/bridge_orig --dataset bridge_orig
 # openvla/openvla-7b (bfloat16 on CUDA, as deployed)
 python -I tools/vla-reference/reference_openvla.py ~/models/vla/openvla-7b ~/models/vla/openvla-7b/sharplight-reference/scene.png \
-    ~/models/vla/openvla-7b/sharplight-reference/bridge_orig --dataset bridge_orig --dtype bfloat16 --device cuda
+    ~/models/vla/openvla-7b/sharplight-reference/bridge_orig --dataset bridge_orig --dtype bfloat16 --device cuda --features-float32
 ```
 
 `scene.png` is `~/models/vision/dpt-large/sharplight-sample.png` (640 x 480). The tiny checkpoint with its references is the artifact
-`models/tiny-openvla-issue-29.tar.gz` (extract into `~/models/vla`).
+`models/tiny-openvla-issue-29.tar.gz` (extract into `~/models/vla`); the openvla-7b references (revision 47a0ec7f, incl. `--features-float32`) are
+`models/openvla-7b-references-issue-29.tar.gz` (extract into `~/models/vla/openvla-7b`).

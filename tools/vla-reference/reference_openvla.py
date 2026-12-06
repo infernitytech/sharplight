@@ -24,6 +24,7 @@ ap.add_argument("--instruction", default="pick up the remote")
 ap.add_argument("--dataset", default="bridge_orig")
 ap.add_argument("--dtype", default="float32")
 ap.add_argument("--device", default="cpu")
+ap.add_argument("--features-float32", action="store_true", help="also write <out>.fp32.f32: the projector rows with the vision side in float32 on float32 planes")
 args = ap.parse_args()
 dtype = getattr(torch, args.dtype)
 if (Path(args.model) / "sharplight_tiny_vits").exists():
@@ -75,6 +76,13 @@ result = {
     "features_shape": list(features.shape),
 }
 features.astype(np.float32).tofile(args.out + ".f32")
+if args.features_float32:
+    # The towers and projector upcast (exact for bfloat16 weights) on the processor's float32 planes: the network's own numbers, free of bf16 activations.
+    model.vision_backbone.float()
+    model.projector.float()
+    planes = processor(prompt, image)["pixel_values"].to(args.device, dtype=torch.float32)
+    with torch.no_grad():
+        model.projector(model.vision_backbone(planes))[0].float().cpu().numpy().astype(np.float32).tofile(args.out + ".fp32.f32")
 pixel[0].float().cpu().numpy().astype(np.float32).tofile(args.out + ".pixels.f32")   # [3 · towers, H, W], the towers' planes in order
 with open(args.out + ".json", "w") as f:
     json.dump(result, f, indent=1)

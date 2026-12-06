@@ -703,3 +703,16 @@ Popular models tried that do not work today, with the reason. These are tracked;
 | Files without `general.architecture`, shards missing, `-noPLE` Gyro files | MiniMax-H3 pruned, some imatrix / patch files | malformed or incomplete at the source |
 
 Detailed numbers and the full per-repository sweep table: [model-support.md](model-support.md).
+
+## 11. Robot actions
+
+Kind `robot-action` (`IRobotActionPredictor`, api-overview.md): vision-language-action policies; a camera image and an instruction in, the robot's next action out,
+un-normalized with the statistics of the dataset (robot) named in `RobotActionOptions.Dataset`. Reference: the checkpoint's own remote code
+(`OpenVLAForActionPrediction.predict_action`, greedy, transformers 4.40.1) on the same image (tools/vla-reference/reference_openvla.py); details in
+model-support/29.md. Supported: `.slm`; no Studio page yet (#1806). pi0 is planned (#1805).
+
+<!-- verified-catalog:table 11 (generated from catalog/verified-models.json; edit the catalog, then run tools/catalog docs) -->
+| Model | Hub repository | Formats | Providers | Verification | Notes | Verified |
+|---|---|---|---|---|---|---|
+| OpenVLA 7B | openvla/openvla-7b | safetensors; .slm | Vulkan, CUDA | the 7 action tokens and actions identical (bridge_orig and fractal20220817_data); projector rows within 1.1e-3 relative RMS of the float32 vision reference | one 224 px camera image + instruction → one 7-D end-effector delta action (x, y, z, roll, pitch, yaw, gripper), un-normalized with one of 25 datasets' statistics (RobotActionOptions.Dataset) | 2026-12-06 |
+<!-- verified-catalog:end -->

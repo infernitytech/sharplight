@@ -102,10 +102,11 @@ public class OpenVlaTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = RealDir, Devices = [gpu!] }, TestContext.Current.CancellationToken);
         using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
         Assert.Equal(7, predictor.GetActionDimension("bridge_orig"));
-        await CheckAgainstReference(predictor, RealDir, "bridge_orig", featureRms: 2e-2, networkRms: 2e-2, exactActions: false);
+        await CheckAgainstReference(predictor, RealDir, "bridge_orig", featureRms: 2e-2, networkRms: 2e-2, exactActions: false, float32Rms: 3e-3);
+        await CheckAgainstReference(predictor, RealDir, "fractal20220817_data", featureRms: 2e-2, networkRms: 2e-2, exactActions: false, float32Rms: 3e-3);
     }
 
-    private static async Task CheckAgainstReference(IRobotActionPredictor predictor, string modelDir, string name, double featureRms, double networkRms, bool exactActions)
+    private static async Task CheckAgainstReference(IRobotActionPredictor predictor, string modelDir, string name, double featureRms, double networkRms, bool exactActions, double float32Rms = 1e-3)
     {
         var (reference, features) = Reference(modelDir, name);
         var client = Assert.IsType<OpenVlaActionPredictor>(predictor);
@@ -128,8 +129,13 @@ public class OpenVlaTests
                 var (pixelAbs, _, _) = Env.Compare(pixels, want);
                 int off = pixels.Where((v, i) => Math.Abs(v - want[i]) > 1e-4).Count();
                 TestContext.Current.SendDiagnosticMessage($"openvla {Path.GetFileName(modelDir)}: tower {tower} pixels max abs {pixelAbs:g4}, {off} of {plane} values off");
-                Assert.True(pixelAbs < 0.0181, $"tower {tower} pixels max abs {pixelAbs} (more than one 8-bit level)");
-                Assert.True(off <= plane / 10000, $"tower {tower}: {off} pixel values off");
+                if (reference.GetProperty("dtype").GetString() == "float32")
+                {
+                    // (A bfloat16 reference rounds the planes to bfloat16 before the towers.)
+                    Assert.True(pixelAbs < 0.0181, $"tower {tower} pixels max abs {pixelAbs} (more than one 8-bit level)");
+                    Assert.True(off <= plane / 10000, $"tower {tower}: {off} pixel values off");
+                }
+
                 towers[tower] = new ProcessedImage(want, 224, 224, image.Width, image.Height, 1, 1, 0, 0);
             }
 
@@ -140,6 +146,15 @@ public class OpenVlaTests
         }
 
         var rows = client.EncodeImage(image, TestContext.Current.CancellationToken);
+        string float32Path = Path.Combine(ReferenceDir(modelDir), name + ".fp32.f32");
+        if (File.Exists(float32Path))
+        {
+            // The reference's towers and projector in float32 (bfloat16 weights upcast) on its float32 planes.
+            var (f32Abs, _, f32Rms) = Env.Compare(rows, Env.ReadFloats(float32Path));
+            TestContext.Current.SendDiagnosticMessage($"openvla {Path.GetFileName(modelDir)} {name}: projector rows vs the float32 vision reference max abs {f32Abs:g4}, rel rms {f32Rms:g4}");
+            Assert.True(f32Rms < float32Rms, $"projector rows vs the float32 vision reference rel rms {f32Rms}");
+        }
+
         var (maxAbs, _, rms) = Env.Compare(rows, features);
         TestContext.Current.SendDiagnosticMessage($"openvla {Path.GetFileName(modelDir)} {name}: projector rows max abs {maxAbs:g4}, rel rms {rms:g4}");
         Assert.True(rms < featureRms, $"projector rows rel rms {rms}");
