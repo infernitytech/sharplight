@@ -81,7 +81,7 @@ public unsafe class VectorClipTests
                 long done = ClipLoops.Clip(px, py, x.Length, lo, hi, VectorClip.Choose(lo, hi, native: true));
                 long doneIeee = ClipLoops.Clip(px, pi, x.Length, lo, hi, ClipKind.Ieee);
                 Assert.Equal(done, doneIeee);
-                Assert.True(done > 0 || !Vector128.IsHardwareAccelerated);
+                Assert.True(done > 0 || !(CpuIsa.Use256 || CpuIsa.UseNeon)); // no x86 V128 loop (SHARPLIGHT_CPU_ISA=v128 / scalar): scalar tail only
                 for (long i = 0; i < done; i++)
                 {
                     AssertSame(Math.Min(Math.Max(x[i], lo), hi), py[i], $"Clip x={x[i]:R} [{lo}, {hi}]");
