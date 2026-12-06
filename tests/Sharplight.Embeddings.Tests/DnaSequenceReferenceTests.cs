@@ -20,6 +20,10 @@ public class DnaSequenceReferenceTests
         { "nucleotide-transformer-v2-100m-multi-species", "hf", "cpu" },
         { "nucleotide-transformer-v2-250m-multi-species", "hf", "cpu" },
         { "nucleotide-transformer-v2-500m-multi-species", "hf", "cpu" },
+        { "nucleotide-transformer-500m-human-ref", "hf", "cpu" }, { "nucleotide-transformer-500m-human-ref", "slm", "cpu" },
+        { "nucleotide-transformer-500m-1000g", "hf", "cpu" },
+        { "nucleotide-transformer-2.5b-1000g", "hf", "cpu" },
+        { "nucleotide-transformer-2.5b-multi-species", "hf", "cpu" },
         { "DNABERT-2-117M", "hf", "cpu" }, { "DNABERT-2-117M", "hf", "vulkan" }, { "DNABERT-2-117M", "slm", "cpu" },
         { "DNA_bert_6", "hf", "cpu" }, { "DNA_bert_6", "hf", "vulkan" },
     };

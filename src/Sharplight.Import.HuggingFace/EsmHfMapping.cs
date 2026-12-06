@@ -123,7 +123,9 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
     private static bool HasGluMlp(HfConfig c) => c.Get("add_bias_fnn") is not null;
 
     /// <inheritdoc/>
-    protected override string Activation(HfConfig c) => HasGluMlp(c) ? "silu" : base.Activation(c);
+    /// <remarks>transformers' <c>EsmIntermediate</c> always applies ESM's erf GELU and never reads <c>hidden_act</c>, which the Nucleotide Transformer v1
+    /// configs leave out (the generic default would be SiLU).</remarks>
+    protected override string Activation(HfConfig c) => HasGluMlp(c) ? "silu" : "gelu";
 
     /// <inheritdoc/>
     protected override bool TryMapSpecialLayerTensor(HfConfig c, string layerPrefix, string suffix, WeightInfo w, HfWeightCollector collector)

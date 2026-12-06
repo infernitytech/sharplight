@@ -47696,6 +47696,378 @@
       ]
     },
     {
+      "id": "nucleotide-transformer-500m-human-ref",
+      "name": "Nucleotide Transformer 500M human ref",
+      "kind": "bio-sequence",
+      "family": "Nucleotide Transformer",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "InstaDeep",
+        "countryOfOrigin": "GB",
+        "url": "https://www.instadeep.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2637027671,
+          "companions": [],
+          "repository": "InstaDeepAI/nucleotide-transformer-500m-human-ref",
+          "revision": "f87b5d7233295242e79c951873d290f4cf992045",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 706,
+              "gitOid": "7b8be58045a83c22f28df7e1cdae5311e267355a"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 1942934337,
+              "sha256": "971cb721bd8cc8134d3665b5d94b195fffb18a1480ad5925d6dcc9290bf1c17f"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 101,
+              "gitOid": "ac47d8ff84d2793441964824395dba33d5146227"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 129,
+              "gitOid": "92d80022f64afe90016dbd9969eb6b143282feef"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28718,
+              "gitOid": "684854703561af16e9fb7d33ab67e1f105942e71"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "TODO",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, 6-mer tokens (24 layers, 1280 hidden, GELU MLP, learned absolute positions); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 1000 tokens (~6 kb); trained on the human reference genome (GRCh38); non-commercial license",
+      "licenseNotice": "Nucleotide Transformer weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "InstaDeepAI/nucleotide-transformer-500m-human-ref",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nucleotide-transformer-500m-1000g",
+      "name": "Nucleotide Transformer 500M 1000G",
+      "kind": "bio-sequence",
+      "family": "Nucleotide Transformer",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "InstaDeep",
+        "countryOfOrigin": "GB",
+        "url": "https://www.instadeep.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2637027671,
+          "companions": [],
+          "repository": "InstaDeepAI/nucleotide-transformer-500m-1000g",
+          "revision": "a1fcafab929cf0f835adeb6fb7dd305607dc6349",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 706,
+              "gitOid": "7b8be58045a83c22f28df7e1cdae5311e267355a"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 1942934337,
+              "sha256": "7a0f67012c2c92009663a561617e980386893f55e595169d9ee3dac840a66c50"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 101,
+              "gitOid": "ac47d8ff84d2793441964824395dba33d5146227"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 129,
+              "gitOid": "92d80022f64afe90016dbd9969eb6b143282feef"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28718,
+              "gitOid": "684854703561af16e9fb7d33ab67e1f105942e71"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "TODO",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, 6-mer tokens (24 layers, 1280 hidden, GELU MLP, learned absolute positions); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 1000 tokens (~6 kb); trained on 3,202 human genomes of the 1000 Genomes Project; non-commercial license",
+      "licenseNotice": "Nucleotide Transformer weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "InstaDeepAI/nucleotide-transformer-500m-1000g",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nucleotide-transformer-2.5b-1000g",
+      "name": "Nucleotide Transformer 2.5B 1000G",
+      "kind": "bio-sequence",
+      "family": "Nucleotide Transformer",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "InstaDeep",
+        "countryOfOrigin": "GB",
+        "url": "https://www.instadeep.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 12122758046,
+          "companions": [],
+          "repository": "InstaDeepAI/nucleotide-transformer-2.5b-1000g",
+          "revision": "46f2210107b149b19cc8fe5605533f89eadcda61",
+          "include": [
+            "config.json",
+            "pytorch_model-00001-of-00002.bin",
+            "pytorch_model-00002-of-00002.bin",
+            "pytorch_model.bin.index.json",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 707,
+              "gitOid": "fdaa94f940bcb1182833af2903811c60c23bf55d"
+            },
+            {
+              "path": "pytorch_model-00001-of-00002.bin",
+              "size": 9913283486,
+              "sha256": "dc2b71529762aa209c3546b27b40acf09fdc093a1e18f077870fd0c8c13ca20a"
+            },
+            {
+              "path": "pytorch_model-00002-of-00002.bin",
+              "size": 278112047,
+              "sha256": "fff92660a1e96d9235e078f5b68f346c42bbdff5fba20268c6f5dba5f63203d3"
+            },
+            {
+              "path": "pytorch_model.bin.index.json",
+              "size": 46039,
+              "gitOid": "36a10115eb85add90c9c550625177abf4d783290"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 101,
+              "gitOid": "ac47d8ff84d2793441964824395dba33d5146227"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 129,
+              "gitOid": "92d80022f64afe90016dbd9969eb6b143282feef"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28718,
+              "gitOid": "684854703561af16e9fb7d33ab67e1f105942e71"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "TODO",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, 6-mer tokens (32 layers, 2560 hidden, GELU MLP, learned absolute positions); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 1000 tokens (~6 kb); trained on 3,202 human genomes of the 1000 Genomes Project; non-commercial license",
+      "licenseNotice": "Nucleotide Transformer weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "InstaDeepAI/nucleotide-transformer-2.5b-1000g",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nucleotide-transformer-2.5b-multi-species",
+      "name": "Nucleotide Transformer 2.5B multi-species",
+      "kind": "bio-sequence",
+      "family": "Nucleotide Transformer",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "InstaDeep",
+        "countryOfOrigin": "GB",
+        "url": "https://www.instadeep.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 12122758046,
+          "companions": [],
+          "repository": "InstaDeepAI/nucleotide-transformer-2.5b-multi-species",
+          "revision": "b746b125aacd1b0970c05a32fd71ba726754542e",
+          "include": [
+            "config.json",
+            "pytorch_model-00001-of-00002.bin",
+            "pytorch_model-00002-of-00002.bin",
+            "pytorch_model.bin.index.json",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 707,
+              "gitOid": "fdaa94f940bcb1182833af2903811c60c23bf55d"
+            },
+            {
+              "path": "pytorch_model-00001-of-00002.bin",
+              "size": 9913283486,
+              "sha256": "9333a3ceaf85e027547e73068476ecb79b1ac4e5bae91abcdae7f7f7619d7092"
+            },
+            {
+              "path": "pytorch_model-00002-of-00002.bin",
+              "size": 278112047,
+              "sha256": "d599e301221170496d93158cf46f8e5872621f31fc16e570bc947b27f9917979"
+            },
+            {
+              "path": "pytorch_model.bin.index.json",
+              "size": 46039,
+              "gitOid": "36a10115eb85add90c9c550625177abf4d783290"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 101,
+              "gitOid": "ac47d8ff84d2793441964824395dba33d5146227"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 129,
+              "gitOid": "92d80022f64afe90016dbd9969eb6b143282feef"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28718,
+              "gitOid": "684854703561af16e9fb7d33ab67e1f105942e71"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "TODO",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, 6-mer tokens (32 layers, 2560 hidden, GELU MLP, learned absolute positions); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 1000 tokens (~6 kb); trained on 850 genomes of many species; non-commercial license",
+      "licenseNotice": "Nucleotide Transformer weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "InstaDeepAI/nucleotide-transformer-2.5b-multi-species",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
       "id": "esm2-t6-8m-ur50d",
       "name": "ESM-2 8M",
       "kind": "bio-sequence",
