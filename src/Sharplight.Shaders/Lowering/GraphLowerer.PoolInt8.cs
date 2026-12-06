@@ -13,6 +13,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private readonly HashSet<Node> _int8Pools = [];
 
+    /// <summary>Int8 convolutions with a max pool in their store (<see cref="PlanConvPools"/>, #1904).</summary>
+    private readonly HashSet<Node> _pooledConvs = [];
+
     /// <summary>
     /// Folds a 2-D max pool into the fused elementwise group that is its only reader when that group stores the int8 channels-last codes
     /// of int8 convolutions (<see cref="TryLowerElementwiseInt8"/>, #1735: ResNet's stem Relu → QDQ → MaxPool → QDQ → int8 conv). The group's
@@ -195,6 +198,7 @@ internal sealed partial class GraphLowerer
 
             head.PoolTail = tail;
             removed.Add(tail);
+            _pooledConvs.Add(head.ConvHead);
         }
 
         units.RemoveAll(removed.Contains);

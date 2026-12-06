@@ -538,10 +538,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   once per workgroup). ResNet-18 QDQ b32 0.988 → 0.820 ms. `SHARPLIGHT_CONV_INT8_POOL=0` / `SHARPLIGHT_CONV_INT8_POOL_CODES=0` off.
   Stem (#1790, docs/benchmarks/1790.md): the weight copies go through L1 (`CI8_B_CA`; the blocks of an SM read the same weight rows, and
   the stem's `.cg` weight stream was a third of its time), and 128-value K steps need at least 8 64-value steps (`ConvInt8WideMinSteps`:
-  fewer cost the second block per SM). ResNet-18 QDQ stem b8 30.5 → 24.3 µs, b32 101 → 77. A space-to-depth stem (7x7 s2 over CP = 4 as
-  4x4 s1 over 16 channels, 16-byte copies) won in the harness but lost in the graph (a ~76 µs floor at b32 the harness does not show), so
-  it is only a patch (`bench/results/1790/s2d-stem.patch`); re-measure it after #1904. The stem is otherwise bound by its QDQ → ReLU → QDQ
-  store epilogue (#1903). `SHARPLIGHT_CONV_INT8_B_L1=0` / `SHARPLIGHT_CONV_INT8_WIDE_MIN=<steps>` for A/B.
+  fewer cost the second block per SM). ResNet-18 QDQ stem b8 30.5 → 24.3 µs, b32 101 → 77. `SHARPLIGHT_CONV_INT8_B_L1=0` /
+  `SHARPLIGHT_CONV_INT8_WIDE_MIN=<steps>` for A/B.
+  Stem + max pool in one launch (#1904, docs/benchmarks/1904.md): `PlanConvPools` (after the concat planning, before liveness) moves a folded
+  pool over an int8 conv's codes and its group into the conv's store (`LoweringUnit.PoolTail`, `ConvInt8Pool`, `LowerConvInt8Pooled`, label
+  `... +pool 3x3 s2 fused[...] 7x8`): `CI8_POOL` tiles are the conv region under a block of pooled pixels (overlap recomputed, rows past it
+  dead), the codes go through shared memory, `__vmaxs4` takes the window max and `CI8_POOL_EPI` (the pool group, generated beside `CI8_EPI`
+  with shared scalars) stores the pooled f32 / int8 codes. Such stems read the image space-to-depth (`Int8SpaceToDepth`, only for convs in
+  `_pooledConvs`: [N][H/2][W/2][4·CP], the conv as stride 1 over 4·CP channels, 16-byte copies; without the fold it is slower in the graph,
+  b32 77 → 88 µs). The stem's main loop is gather-bound (~73 µs at b32 with no output at all), not bound by its output.
+  ResNet-18 QDQ b32 0.764 → 0.737 ms. `SHARPLIGHT_CONV_INT8_POOL_CONV=0` / `SHARPLIGHT_CONV_INT8_S2D=0` off,
+  `SHARPLIGHT_CONV_INT8_POOL_ROWS=128|256` / `_POOL_STAGES` for A/B. The stem is otherwise bound by its QDQ → ReLU → QDQ store epilogue (#1903).
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
   kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.

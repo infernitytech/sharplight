@@ -406,12 +406,12 @@ public sealed class QuantizedProductGemmTests
     }
 
     [Theory]
-    [InlineData(3, 32, 7, 2, 3, 64, false, false, 2)] // a ResNet stem: 4-channel items (CHUNK 4); CUDA: space-to-depth, 4x4 s1 over 16 channels (#1904)
-    [InlineData(3, 30, 7, 2, 3, 64, false, false, 1)] // ... 15 x 15 outputs (#1790: 64-value K steps, the stem's 4 steps; the last block's taps reach past the image)
-    [InlineData(3, 31, 7, 2, 3, 64, false, false, 1)] // ... an odd size: no space-to-depth
-    [InlineData(8, 16, 3, 2, 1, 32, false, false, 2)] // stride 2 over 8-channel items (space-to-depth: 32 channels, odd pad: one front zero row)
-    [InlineData(4, 20, 5, 2, 2, 16, false, false, 2)] // stride 2, 5x5, even pad (space-to-depth: no front zero row, 5x5 → 3x3)
-    [InlineData(2, 12, 1, 2, 0, 16, false, false, 3)] // a 1x1 stride-2 conv over 4-channel items (space-to-depth: one tap of each block)
+    [InlineData(3, 32, 7, 2, 3, 64, false, false, 2)] // a ResNet stem: 4-channel items (CHUNK 4)
+    [InlineData(3, 30, 7, 2, 3, 64, false, false, 1)] // ... 15 x 15 outputs (#1790: 64-value K steps, the stem's 4 steps)
+    [InlineData(3, 31, 7, 2, 3, 64, false, false, 1)] // ... an odd size
+    [InlineData(8, 16, 3, 2, 1, 32, false, false, 2)] // stride 2 over 8-channel items
+    [InlineData(4, 20, 5, 2, 2, 16, false, false, 2)] // stride 2, 5x5, even pad
+    [InlineData(2, 12, 1, 2, 0, 16, false, false, 3)] // a 1x1 stride-2 conv over 4-channel items
     [InlineData(8, 16, 3, 1, 1, 32, false, false, 3)] // 8-channel items
     [InlineData(64, 14, 3, 1, 1, 64, true, false, 2)] // the second conv reads the first's int8 store only
     [InlineData(64, 14, 3, 1, 1, 64, true, true, 2)] // ... and the first's output is a graph output too
@@ -440,9 +440,8 @@ public sealed class QuantizedProductGemmTests
             Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("int8 out only", StringComparison.Ordinal));
         }
 
-        // CUDA reads a stride-2 conv over at most 8 channels of an even-sized input space-to-depth (#1790, #1904).
-        bool s2d = TestSwitches.Provider == "cuda" && stride == 2 && c <= 8 && size % 2 == 0 && Sharplight.Shaders.DiagnosticSwitches.ConvInt8SpaceToDepth;
-        Assert.Equal(s2d, labels.Any(l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains(" s2d", StringComparison.Ordinal)));
+        // Space-to-depth only for a stem with a max pool in its store (#1904; QdqStemPoolReadsTheConvsInt8Codes).
+        Assert.DoesNotContain(labels, l => l.Contains(" s2d", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -503,6 +502,7 @@ public sealed class QuantizedProductGemmTests
     [InlineData(30, true, 2)] // 15 x 15 stem outputs, 8 x 8 pooled: the last pool windows' taps reach past the stem's output
     [InlineData(64, true, 2)] // 16 x 16 pooled: CUDA's pooled blocks (#1904) split the pooled rows and columns, partial at the end
     [InlineData(64, false, 1)]
+    [InlineData(31, true, 1)] // an odd image: the stem reads it without space-to-depth, the pool still in its store
     public void QdqStemPoolReadsTheConvsInt8Codes(int size, bool residual, int t)
     {
         Gpu.Require();
@@ -522,8 +522,9 @@ public sealed class QuantizedProductGemmTests
         if (TestSwitches.Provider == "cuda" && Sharplight.Shaders.DiagnosticSwitches.ConvInt8PoolConv)
         {
             // #1904: the pool and its QDQ run in the stem's store, which writes only the pooled codes (and the f32 residual where it is an output).
+            // The stem reads the image space-to-depth (stride 1 over 16 channels, 16-byte copies) where its size is even.
             Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("[3→64", StringComparison.Ordinal)
-                                         && l.Contains("+pool 3x3 s2", StringComparison.Ordinal) && l.Contains(residual ? "+int8 codes out" : "int8 out only", StringComparison.Ordinal));
+                                         && l.Contains(size % 2 == 0 && Sharplight.Shaders.DiagnosticSwitches.ConvInt8SpaceToDepth ? " s2d +pool 3x3 s2" : "int8 +pool 3x3 s2", StringComparison.Ordinal) && l.Contains(residual ? "+int8 codes out" : "int8 out only", StringComparison.Ordinal));
             Assert.DoesNotContain(labels, l => l.StartsWith("Pool+fused[", StringComparison.Ordinal));
             return;
         }

@@ -99,17 +99,18 @@ internal sealed partial class GraphLowerer
         => c <= 4 ? (4, 4) : c <= 8 ? (8, 8) : ((c + 15) / 16 * 16, 16);
 
     /// <summary>
-    /// True when the int8 channels-last form of <paramref name="x"/> is stored space-to-depth (#1790): [N][H/2][W/2][4·CP], each item the
+    /// True when the int8 channels-last form of <paramref name="x"/> is stored space-to-depth (#1790, #1904): [N][H/2][W/2][4·CP], each item the
     /// 2 x 2 pixels (dy, dx) of a block in the order (dy, dx, channel), so that its int8 convolutions run as stride-1 convolutions over 4·CP
     /// channels (16 or 32) and gather 16 bytes per copy instead of CP (<see cref="ConvInt8GeometryOf"/>). On CUDA, for an input of at most 8
-    /// channels (an image) and an even H and W whose int8 readers are all stride-2, undilated convolutions (ResNet's 7x7 s2 stem), unless
-    /// <c>SHARPLIGHT_CONV_INT8_S2D=0</c>.
+    /// channels (an image) and an even H and W whose int8 readers are all stride-2, undilated convolutions with a max pool in their store
+    /// (<see cref="_pooledConvs"/>: ResNet's 7x7 s2 stem), unless <c>SHARPLIGHT_CONV_INT8_S2D=0</c>. Without the pool it is slower in the graph
+    /// (ResNet-18 QDQ stem on the RTX 4090 b32 77.5 → 87.7 µs; with the pool 121.5 → 97.0, docs/benchmarks/1904.md).
     /// </summary>
     private bool Int8SpaceToDepth(Value x)
         => DiagnosticSwitches.ConvInt8SpaceToDepth && _compiler.CompilesCuda(_opt.Target) && x.Rank == 4 && !x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic)
            && ConvInt8Channels(x.Shape[1].Fixed).Channels <= 8 && x.Shape[2].Fixed % 2 == 0 && x.Shape[3].Fixed % 2 == 0
            && _int8ConvInputs.TryGetValue(x, out var readers) && readers.Count > 0
-           && readers.All(r => r.Op.Name == "Conv" && r.Inputs[0] == x && r.Attributes.Get("strides", new long[] { 1, 1 }) is [2, 2]
+           && readers.All(r => r.Op.Name == "Conv" && r.Inputs[0] == x && _pooledConvs.Contains(r) && r.Attributes.Get("strides", new long[] { 1, 1 }) is [2, 2]
                                && r.Attributes.Get("dilations", new long[] { 1, 1 }) is [1, 1]);
 
     /// <summary>
