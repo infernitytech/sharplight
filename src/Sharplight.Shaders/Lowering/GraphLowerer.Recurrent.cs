@@ -1,3 +1,4 @@
+using Sharplight.Runtime;
 using Sharplight.Graph;
 using Sharplight.Tensors;
 
@@ -76,7 +77,7 @@ internal sealed partial class GraphLowerer
         int parallelMin = records is null ? Conv1dParallelMinRows : Math.Max(Conv1dParallelMinRows, (int)records.Shape[2] + 1);
         var macros = Macros([("C", C), ("KS", KS), ("XS", x.Strides[0]), ("ACT_SILU", n.Attributes.Get("activation", "none") == "silu"),
             ("HAS_BIAS", cb is not null), ("MULTI_SEQ", runs is not null), ("TOK", tok), .. rollback, .. snapshot,
-            ("PAR_MIN", records is not null && parallelForm ? parallelMin : 0)]);
+            ("PAR_MIN", records is not null && parallelForm ? parallelMin : 0), ("CONV_SUBGROUP", _opt.Has(DeviceFeatures.SubgroupOps))]);
         // The q / k planes of the chunked delta rule this conv feeds, written by the token-parallel kernel (#1117).
         var qkPlanes = records is null && parallelForm ? ConvQkPlanes(n, y) : null;
         if (qkPlanes is { } fused)
@@ -121,8 +122,19 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool> parallel = runs is null ? b => Rows(b, x) >= parallelMin : b => Rows(b, x) - Rows(b, runs) + 1 >= parallelMin;
         var state = Lib("recurrent.slang", "conv1d_state", macros);
         // A bf16 v (V16_MIN, #1248) or x (X16_MIN, #1305): one token-parallel kernel per store / load form, so none carries the other's path.
+        // With the q / k planes, steps in which no run can reach the chunked delta rule (it serves runs of chunkMin rows on, the same rule
+        // as EmitChunkedDeltaRule's) take a form without them (#1910): 128-wide blocks over the batch only, no L2 norms, no plane stores.
+        int chunkMin = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
+        Func<Bindings, bool> chunkable = qkPlanes is null ? _ => true
+            : runs is null ? b => Rows(b, x) >= chunkMin : b => Rows(b, x) - Rows(b, runs) + 1 >= chunkMin;
+        Func<Bindings, bool> planesWritten = b => parallel(b) && chunkable(b);
+        var plainMacros = qkPlanes is { } withPlanes ? WithoutQkPlanes(macros, withPlanes.Macros) : macros;
+        Grid PlainGrid(Bindings b) => new(Grid.Div(C, 128), Grid.Div(Rows(b, x), tok), 1);
         KernelVariant[] tokenVariants = [.. ConvTokenForms(macros).Select(form => new KernelVariant(
-            b => parallel(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To, Lib("recurrent.slang", "conv1d_tokens", form.Macros), TokenGrid))];
+            b => planesWritten(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To, Lib("recurrent.slang", "conv1d_tokens", form.Macros), TokenGrid)),
+            .. qkPlanes is null ? [] : ConvTokenForms(plainMacros).Select(form => new KernelVariant(
+                b => parallel(b) && !chunkable(b) && Rows(b, x) >= form.From && Rows(b, x) < form.To, Lib("recurrent.slang", "conv1d_tokens", form.Macros),
+                PlainGrid))];
 
         if (records is not null)
         {
@@ -139,12 +151,28 @@ internal sealed partial class GraphLowerer
                 args, reads, [y, st, .. planeWrites]);
             if (qkPlanes is { } wrote)
             {
-                _convQkWritten[wrote.Target.Delta] = (wrote.Q, wrote.K, parallel, wrote.Target.SkipF32);
+                _convQkWritten[wrote.Target.Delta] = (wrote.Q, wrote.K, planesWritten, wrote.Target.SkipF32);
             }
         }
 
         Emit($"conv1d {n.Output.Name}", [n], [new KernelVariant(parallel, state, b => new Grid(Grid.Div(C, 128), 1, Runs(b)))],
             args, reads, [st]);
+    }
+
+    /// <summary>
+    /// The conv macros without the q / k plane ones (<paramref name="planeMacros"/>): conv1d_tokens then writes only the f32 outputs of every
+    /// row. <c>QK_ARG</c> keeps the plane binding in the parameters, which the launches of every form share.
+    /// </summary>
+    private static Dictionary<string, string> WithoutQkPlanes(Dictionary<string, string> macros, Dictionary<string, string> planeMacros)
+    {
+        var plain = new Dictionary<string, string>(macros, StringComparer.Ordinal);
+        foreach (string key in planeMacros.Keys)
+        {
+            plain.Remove(key);
+        }
+
+        plain["QK_ARG"] = "1";
+        return plain;
     }
 
     /// <summary>

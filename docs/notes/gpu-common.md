@@ -101,6 +101,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   reads them (`QK_F32_ROWS`); `delta_chunk_qk` then runs only where the conv did not (rollback compiles, `SHARPLIGHT_CONV_QK_PLANES=0`).
   Both sum a head's squares per 32-value slice over the subgroup, then the slices in order: keep the two kernels' orders equal, the
   recurrent forms must stay bit-identical (`RecurrentFormInvarianceTests`).
+  Steps where no run can reach the chunked rule (`rows - runs + 1 < SHARPLIGHT_DELTA_CHUNK_MIN`, the rule's own test) take a
+  `conv1d_tokens` variant without the planes (#1910, benchmarks/1910.md: `QK_ARG` keeps the binding, 128-wide blocks over the batch only).
+  Multi-sequence `conv1d_tokens` finds the block's first run with a subgroup search (`conv_runs_of`: each lane tests one start,
+  `WaveActiveCountBits`; a binary search under `CONV_SUBGROUP=0`), passes the next TOK entries between lanes and loads every window
+  input before any store — a row-by-row walk over the runs (next entry, then its state) cost two dependent loads per one-row decode run.
   bf16 planes at prefill sizes (#1229, benchmarks §367): a `GatedDeltaRule` whose output only a fused head norm reads
   (`RmsNorm+fused[Silu,Mul]`, `_normHeadUnits`), with that group read only by fp8 GEMMs (the norm writes their E4M3 rows; since #1558 also
   f16 GEMMs under Reduced with `SHARPLIGHT_DELTA_OUT_BF16=1`, `NormGroupTakesBf16`), stores its

@@ -32,8 +32,8 @@ struct ConvParams
     float* state;
     float* y;
     float* bias;
-#if QK_PLANES
-    half* qk;   // the chunked delta rule's q / k planes (conv1d_tokens' QK_PLANES form)
+#if QK_PLANES || QK_ARG
+    half* qk;   // the chunked delta rule's q / k planes (conv1d_tokens' QK_PLANES form; QK_ARG: the binding of a form that does not write them)
 #endif
 #if MULTI_SEQ
     int* runs;   // [U, 4] (slot, first row, row count, first position); grid z = run; state [S, KS-1, C]
@@ -215,6 +215,65 @@ float conv_in(ConvParams p, float* state, uint tBeg, bool fresh, int i, uint c)
 groupshared float conv_qk_sum[TOK * (CONV_NT / 32)];
 #endif
 
+#if MULTI_SEQ
+int4 conv_run_entry(ConvParams p, uint u)
+{
+    return u < p.U ? int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]) : int4(0, 0x7FFFFFFF, 0, 0);
+}
+
+// The table entries of runs u0 .. u0 + TOK - 1, u0 the run holding row r (runs cover the rows consecutively, in order, the first
+// from row 0; entries past the table start at int max). A search in which the lanes of a subgroup test one start each, so U runs
+// take ceil(log_lanes U) dependent loads instead of log2 U; the last round loads whole entries, which the lanes then pass on, so
+// the block's runs cost no further load level unless they reach past the subgroup's window. Every lane of the subgroup must call
+// it with the same r.
+// CONV_SUBGROUP 0 (devices without subgroup operations): a binary search, then the entries.
+#ifndef CONV_SUBGROUP
+#define CONV_SUBGROUP 1
+#endif
+uint conv_runs_of(ConvParams p, uint r, out int4 rr[TOK])
+{
+#if !CONV_SUBGROUP
+    uint lo = 0, hi = p.U - 1;
+    while (lo < hi)
+    {
+        uint mid = (lo + hi + 1) / 2;
+        if (uint(p.runs[mid * 4 + 1]) <= r) lo = mid; else hi = mid - 1;
+    }
+    [ForceUnroll] for (uint j = 0; j < TOK; j++) rr[j] = conv_run_entry(p, lo + j);
+    return lo;
+#else
+    uint lane = WaveGetLaneIndex(), lanes = WaveGetLaneCount();
+    uint lo = 0, n = p.U;
+    while (n > lanes)
+    {
+        uint step = (n + lanes - 1) / lanes;
+        bool at = false;
+        if (lane * step < n) at = uint(p.runs[(lo + lane * step) * 4 + 1]) <= r;
+        // The lanes whose start is at or before r are a prefix (lane 0's start, lo's, always is).
+        uint k = WaveActiveCountBits(at) - 1;
+        lo += k * step;
+        n = min(step, n - k * step);
+    }
+    int4 mine = conv_run_entry(p, lo + lane);
+    uint k = WaveActiveCountBits(lane < n && mine.y <= int(r)) - 1;
+    uint u0 = lo + k;
+    [ForceUnroll]
+    for (uint j = 0; j < TOK; j++)
+    {
+        if (k + j < lanes)
+        {
+            rr[j] = WaveReadLaneAt(mine, k + j);
+        }
+        else
+        {
+            rr[j] = conv_run_entry(p, u0 + j);
+        }
+    }
+    return u0;
+#endif
+}
+#endif
+
 [shader("compute")]
 [numthreads(CONV_NT, 1, 1)]
 void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ConvParams p)
@@ -224,75 +283,120 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
     // 0: not a q / k workgroup, 1: q, 2: k (uniform per workgroup).
     uint c0 = gid.x * CONV_NT;
     uint which = c0 >= Q_C0 && c0 < Q_C0 + HK * DK ? 1u : c0 >= K_C0 && c0 < K_C0 + HK * DK ? 2u : 0u;
-    if (which == 0 && (c >= C || dtid.y * TOK >= p.T)) return;
+#if MULTI_SEQ
+    // The run search below is a subgroup operation: only whole workgroups leave before it.
+    if (which == 0 && dtid.y * TOK >= p.T) return;
 #else
+    if (which == 0 && (c >= C || dtid.y * TOK >= p.T)) return;
+#endif
+#elif !MULTI_SEQ
     if (c >= C) return;
 #endif
     float sv[TOK];
     [ForceUnroll] for (uint i = 0; i < TOK; i++) sv[i] = 0.0;
 #if MULTI_SEQ
+    bool keepRow[TOK];
+#endif
+#if MULTI_SEQ
     uint r0 = dtid.y * TOK;
     if (r0 < p.T)
     {
-        // Run of the block's first row (runs cover the rows consecutively, in order).
-        uint lo = 0, hi = p.U - 1;
-        while (lo < hi)
+        // The runs of the block's rows are u0 .. u0 + TOK - 1 at most (every run has a row). Their table entries, x and the state
+        // values the windows need are loaded in at most three levels, all before the first store (#1215: y may alias x as far
+        // as the compiler knows, so loads between the stores would wait for them). #1910: walking the runs row by row (next run,
+        // then its state) cost two dependent loads per row, ~10 us per launch where a block holds eight one-row decode runs.
+        int4 rr[TOK];
+        conv_runs_of(p, r0, rr);
+        uint cc = min(c, C - 1);   // threads past C (a partial workgroup) compute a copy of the last channel and store nothing
+        float xw[TOK + KS - 1];   // x rows r0 - (KS - 1) .. r0 + TOK - 1
+        [ForceUnroll]
+        for (uint j = 0; j < TOK + KS - 1; j++)
         {
-            uint mid = (lo + hi + 1) / 2;
-            if (uint(p.runs[mid * 4 + 1]) <= r0) lo = mid; else hi = mid - 1;
+            int g = int(r0 + j) - (KS - 1);
+            xw[j] = g >= 0 && uint(g) < p.T ? x_load(p, uint(g), cc) : 0.0;
         }
-
-        uint u = lo;
-        int4 run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
         float wk[KS];
-        [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(c) * KS + j];
+        [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(cc) * KS + j];
 #if HAS_BIAS
-        float bias = p.bias[c];
+        float bias = p.bias[cc];
 #endif
-        // Sliding window as in the single-sequence form (same arithmetic), refilled from x / the state where a run begins.
-        float* state = p.state + uint64_t(run.x) * (KS - 1) * C;
-        float win[KS];
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(r0) - run.y - (KS - 1) + j, c);
-        // The block's rows of x, all loaded before the first store (#1215): y may alias x as far as the compiler knows, so loads
-        // between the stores would wait for them, one memory round trip per row. A run starting inside the block refills its window
-        // from the state only (its earlier rows are the previous run's).
-        float xv[TOK];
-        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = r0 + i < p.T ? x_load(p, r0 + i, c) : 0.0;
+        // Carried-state inputs: only workgroups holding one of a run's first KS - 1 rows read any (uniform per workgroup, which
+        // looks up the same runs). They load the state rows of every entry at once, unconditionally (entries past the table read
+        // slot 0's; a fresh sequence's are zero), and the rows select theirs; the others (inside one long run) skip them. Of the
+        // entries only the starts and row counts stay live.
+        bool needState = rr[0].y > int(r0) - (KS - 1);
+        [ForceUnroll] for (uint j = 1; j < TOK; j++) needState = needState || rr[j].y < int(r0 + TOK);
+        float stv[TOK][KS - 1];
+        int start[TOK], count[TOK];
+        [ForceUnroll]
+        for (uint j = 0; j < TOK; j++)
+        {
+            start[j] = rr[j].y;
+            count[j] = rr[j].z;
+            [ForceUnroll] for (int m = 0; m < KS - 1; m++) stv[j][m] = 0.0;
+        }
+        if (needState)
+        {
+            [ForceUnroll]
+            for (uint j = 0; j < TOK; j++)
+            {
+                [ForceUnroll]
+                for (int m = 0; m < KS - 1; m++)
+                {
+                    float v = p.state[(uint64_t(rr[j].x) * (KS - 1) + m) * C + cc];
+                    stv[j][m] = rr[j].w == 0 ? 0.0 : v;
+                }
+            }
+        }
         [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
             uint t = r0 + i;
-            if (t >= p.T) break;
-            if (t >= uint(run.y + run.z))
+            // The row's run: the last of the block's runs starting at or before it (starts ascend).
+            int runStart = start[0], runRows = count[0];
+            float sm[KS - 1] = stv[0];
+            [ForceUnroll]
+            for (uint j = 1; j <= i; j++)
             {
-                while (t >= uint(run.y + run.z))
-                {
-                    u++;
-                    run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
-                }
-
-                state = p.state + uint64_t(run.x) * (KS - 1) * C;
-                [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(t) - run.y - (KS - 1) + j, c);
+                bool at = start[j] <= int(t);
+                runStart = at ? start[j] : runStart;
+                runRows = at ? count[j] : runRows;
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) sm[m] = at ? stv[j][m] : sm[m];
             }
-
-            win[KS - 1] = xv[i];
             float s = 0;
-            [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
-            [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
-#if PAR_MIN
-            if (run.z < PAR_MIN) continue;   // walked by conv1d
-#endif
+            [ForceUnroll]
+            for (int j = 0; j < KS; j++)
+            {
+                // Input row t - (KS - 1) + j: x inside the run, else the run's carried state.
+                int g = int(t) - (KS - 1) + j;
+                float carried = 0.0;
+                [ForceUnroll] for (int m = 0; m < KS - 1; m++) carried = KS - 1 + g - runStart == m ? sm[m] : carried;
+                s = fma(g >= runStart ? xw[i + j] : carried, wk[j], s);
+            }
 #if HAS_BIAS
             s += bias;
 #endif
 #if ACT_SILU
             s = s / (1.0 + exp(-s));
 #endif
-            sv[i] = s;
-#if QK_PLANES && QK_F32_ROWS > 0
-            if (which != 0 && run.z >= QK_F32_ROWS) continue;
+            bool keep = t < p.T && c < C;
+#if PAR_MIN
+            if (runRows < PAR_MIN)   // walked by conv1d
+            {
+                keep = false;
+                s = 0.0;
+            }
 #endif
-            conv_store(p, t, c, s);
+            sv[i] = t < p.T ? s : 0.0;
+            keepRow[i] = keep;
+#if QK_PLANES && QK_F32_ROWS > 0
+            if (which != 0 && runRows >= QK_F32_ROWS) keepRow[i] = false;
+#endif
+        }
+        [ForceUnroll]
+        for (uint i = 0; i < TOK; i++)
+        {
+            if (keepRow[i]) conv_store(p, r0 + i, c, sv[i]);
         }
     }
 #else
