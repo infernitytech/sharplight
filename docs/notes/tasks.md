@@ -38,6 +38,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `taskInputs`, set by `UniversalSegmenterClient`). Its processor post-processes from the mask resolution (no resample to the input size) and its instances are
   `compute_segments` segments (`QueryOutputs.Direct`, `OneFormerInstances`). The Mac mini has `~/models/vision/oneformer-ade20k-swin-tiny` with the reference
   (`vision-reference.py` with `~/venvs/diffusers` on a 512 px image; artifact `refs/oneformer-swin-tiny-ref-issue-970.tar.gz`).
+  Swin-L references (#1047, artifact `refs/oneformer-swin-large-refs-issue-1047.tar.gz`, extract into `~/models/vision`): `vision-reference.py` (fedora-ws
+  `~/venvs/ppocr`, transformers 5.25; needs `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_TOKEN=`, the processor fetches its class-info JSON) on a square image of the
+  processor's shortest edge (ADE20K 640, COCO 800, Cityscapes 1024), so transformers' aspect-keeping resize sees the same pixels as the fixed-square graph. OneFormer's
+  raw outputs are ill-conditioned for some images / task tokens (the masked attention's 0.5 cut: transformers itself moves 1e-2 under 1e-5 input noise on Cityscapes),
+  so judge a deviation by the post-processed outputs and by perturbing the reference's input before calling it a bug.
   PaddleOCR PP-OCRv5 (#725): `pp_ocr_det` / `pp_ocr_rec` (`PpOcrAdapter`; a detector loads only with its recognizer: auxiliary `text-recognizer`, auto-found as the
   sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
   and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
