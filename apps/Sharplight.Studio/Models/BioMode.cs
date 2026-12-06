@@ -14,4 +14,7 @@ internal enum BioMode
 
     /// <summary>The residue-residue contact map (models with a contact head, <see cref="Sharplight.Bio.IBioSequenceModel.PredictsContacts"/>).</summary>
     Contacts,
+
+    /// <summary>The 3D structure (protein structure models, ESMFold: <see cref="Sharplight.Bio.IProteinStructurePredictor"/>).</summary>
+    Structure,
 }

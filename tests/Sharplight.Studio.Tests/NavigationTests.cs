@@ -62,6 +62,7 @@ public sealed class NavigationTests
         { ModelKinds.TimeSeriesForecasting, "data", "Time series" },
         { ModelKinds.ThreeDGeneration, "images", "3D" },
         { ModelKinds.BioSequence, "data", "Protein / DNA" },
+        { ModelKinds.ProteinStructure, "data", "Protein / DNA" },
         { ModelKinds.RobotAction, "images", "Robotics" },
     };
 

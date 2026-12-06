@@ -15,7 +15,7 @@
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Classes="h2" Text="Sequence" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                <Button x:Name="InsertMaskButton" Classes="small" Content="Insert mask" Command="{Binding InsertMaskCommand}"
+                <Button x:Name="InsertMaskButton" Classes="small" Content="Insert mask" Command="{Binding InsertMaskCommand}" IsVisible="{Binding IsSequenceModel}"
                         ToolTip.Tip="Write the mask token at the cursor: the model predicts the residue there" />
                 <Button Classes="small" Content="Choose file" Command="{Binding ChooseFileCommand}" ToolTip.Tip="Read the first record of a FASTA file" />
               </StackPanel>
@@ -25,10 +25,11 @@
                      PlaceholderText="Paste residue letters or FASTA (the first record is used; whitespace is ignored), or drop a file here" />
             <TextBlock Classes="caption" Text="{Binding SequenceSummary}" />
             <TabControl Classes="pills" SelectedIndex="{Binding ModeIndex}" Padding="0">
-              <TabItem Header="Embed" />
-              <TabItem Header="Predict masked" />
-              <TabItem Header="Variant scan" />
-              <TabItem Header="Contacts" />
+              <TabItem Header="Embed" IsEnabled="{Binding IsSequenceModel}" />
+              <TabItem Header="Predict masked" IsEnabled="{Binding IsSequenceModel}" />
+              <TabItem Header="Variant scan" IsEnabled="{Binding IsSequenceModel}" />
+              <TabItem Header="Contacts" IsEnabled="{Binding IsSequenceModel}" />
+              <TabItem Header="Structure" />
             </TabControl>
             <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsEmbedMode}"
                        Text="The embedding is the model's last hidden state averaged over the residues; the per-residue matrix has one row per residue." />
@@ -36,6 +37,15 @@
                        Text="Mask the residues to predict (Insert mask); the model gives a distribution at every position, masked or not." />
             <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsContactsMode}"
                        Text="Predicts which residues touch in the folded protein (from the model's attention; ESM-2 and ESM-1b). The first run compiles the contact graph; long sequences take a while on the CPU." />
+            <StackPanel Spacing="8" IsVisible="{Binding IsStructureMode}">
+              <TextBlock Classes="muted" TextWrapping="Wrap"
+                         Text="Predicts the 3D structure from the sequence alone with a protein structure model (ESMFold). Time grows with the cube of the length: seconds for 100 residues on the CPU, minutes for long chains." />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="Recycles" VerticalAlignment="Center" />
+                <NumericUpDown x:Name="RecyclesBox" Value="{Binding Recycles}" Minimum="0" Maximum="12" Increment="1" FormatString="0" Width="130"
+                               ToolTip.Tip="Trunk passes after the first: each feeds the previous prediction back in. More is usually more accurate and slower; 0 runs one pass." />
+              </StackPanel>
+            </StackPanel>
             <StackPanel Spacing="8" IsVisible="{Binding IsScanMode}">
               <CheckBox Content="Every single substitution (deep mutational scan)" IsChecked="{Binding ScanAll}" />
               <TextBox Classes="mono" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160" IsVisible="{Binding !ScanAll}"
@@ -66,6 +76,9 @@
                 <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasScan}" ToolTip.Tip="Save the scores" />
                 <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasContacts}" ToolTip.Tip="Save every residue pair and its contact probability" />
                 <Button Classes="small" Content="Contacts .npy" Command="{Binding ExportContactsNpyCommand}" IsVisible="{Binding HasContacts}" ToolTip.Tip="Save the contact map as a NumPy matrix (residues × residues, float32)" />
+                <Button Classes="small" Content="Export PDB" Command="{Binding ExportPdbCommand}" IsVisible="{Binding HasStructure}" ToolTip.Tip="Save the structure as a PDB file (every heavy atom; pLDDT in the B-factor column)" />
+                <Button Classes="small" Content="PAE .npy" Command="{Binding ExportAlignedErrorNpyCommand}" IsVisible="{Binding HasStructure}" ToolTip.Tip="Save the predicted aligned error as a NumPy matrix (residues × residues, float32, Å)" />
+                <Button Classes="small" Content="pLDDT CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasStructure}" ToolTip.Tip="Save the confidence (pLDDT) of every residue" />
               </StackPanel>
             </Grid>
             <TextBlock Classes="muted" Text="Run the model on a sequence; the result appears here." IsVisible="{Binding !HasResult}" />
@@ -114,7 +127,32 @@
                 </ItemsControl>
               </ScrollViewer>
             </StackPanel>
-            <!-- Heat map (prediction probabilities, full scan scores, contact map) -->
+            <!-- Structure: the Cα trace coloured by pLDDT (above the PAE heat map) -->
+            <StackPanel Spacing="6" IsVisible="{Binding HasStructure}">
+              <Border CornerRadius="6" Background="{DynamicResource SurfaceAltBrush}" ClipToBounds="True">
+                <c:StructureView x:Name="StructureView" Trace="{Binding Structure}" Height="420" TextBrush="{DynamicResource TextMutedBrush}" />
+              </Border>
+              <WrapPanel Orientation="Horizontal" ItemSpacing="14" LineSpacing="4">
+                <TextBlock Classes="caption" Text="Model confidence (pLDDT):" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Border Width="12" Height="12" CornerRadius="2" Background="#0053D6" VerticalAlignment="Center" />
+                  <TextBlock Classes="caption" Text="Very high (&gt; 90)" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Border Width="12" Height="12" CornerRadius="2" Background="#65CBF3" VerticalAlignment="Center" />
+                  <TextBlock Classes="caption" Text="Confident (90 &gt; pLDDT &gt; 70)" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Border Width="12" Height="12" CornerRadius="2" Background="#FFDB13" VerticalAlignment="Center" />
+                  <TextBlock Classes="caption" Text="Low (70 &gt; pLDDT &gt; 50)" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Border Width="12" Height="12" CornerRadius="2" Background="#FF7D45" VerticalAlignment="Center" />
+                  <TextBlock Classes="caption" Text="Very low (&lt; 50)" VerticalAlignment="Center" />
+                </StackPanel>
+              </WrapPanel>
+            </StackPanel>
+            <!-- Heat map (prediction probabilities, full scan scores, contact map, predicted aligned error) -->
             <StackPanel Spacing="6" IsVisible="{Binding HasHeatMap}">
               <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                 <c:HeatMap x:Name="HeatMapView" Data="{Binding HeatMap}" HorizontalAlignment="Left" />
