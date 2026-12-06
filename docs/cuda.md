@@ -440,7 +440,7 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   full and empty barriers replace the block barrier per K block; the eight computing warps do the MMAs and the promotion of
   `gemm_fp8_native.cu`, bit for bit the same results. Qwen3-8B-FP8 prefill +9-11 % (0.86-0.99x of vLLM, [benchmarks.md
   §57](benchmarks.md)). `SHARPLIGHT_FP8_TMA=0` or disabling `tensor_copies` keeps `gemm_fp8_native.cu`. Two forms
-  ([benchmarks.md §86](benchmarks.md)): `QOUT` (dual gate / up pairs from 256 rows in the block-scaled mode; with the promotion it
+  ([benchmarks.md §86](benchmarks.md)): `QOUT` (dual gate / up pairs in the block-scaled mode at the steps whose 128-output tile-pair walk takes no costly extra wave, #1779, [benchmarks/1779.md](benchmarks/1779.md); with the promotion it
   spills at the 168 registers of a 288-thread block) stores the down projection's E4M3 rows
   and scales instead of f32 rows, bit for bit what `quantize_fp8` writes from them (a block walks the two 64-output tiles of a
   128-value scale group back to back and combines the rows' maxima in shared memory), so the f32 round trip and the quantization
@@ -992,7 +992,7 @@ f16 GEMM, default 256), `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS` (rows from which the h
 `SHARPLIGHT_NATIVE_MOE_MIN_ROWS` (average routed rows per expert from which the hand-written grouped MXFP4 GEMM serves, default 12),
 `SHARPLIGHT_FP8_TMA=0` (128-row FP8 tiles on `gemm_fp8_native.cu` instead of `gemm_fp8_tma.cu`), `SHARPLIGHT_FP8_BLOCK_SCALED=1|0`
 (the block-scaled FP8 mode where `block_scaled_fp8` exists: off / on, overriding `DisabledFeatures` `block_scaled_fp8`; default on where it applies), `SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n` (block-scaled mode: rows from
-which the dual gate / up GEMM stores E4M3 rows; 0: never, default 256), `SHARPLIGHT_FP8_UE8M0_WEIGHTS=1` (diagnostic: the block-scaled mode's weight
+which the dual gate / up GEMM stores E4M3 rows at every step; 0: never; unset: the tile-pair wave rule of #1779), `SHARPLIGHT_FP8_UE8M0_WEIGHTS=1` (diagnostic: the block-scaled mode's weight
 requantization alone), `SHARPLIGHT_FP8_DECODE_KERNEL=0` (FP8 matmuls, dual pairs and q / k / v groups at 9-16 rows off `gemm_fp8_decode.cu`), `SHARPLIGHT_FP8_DECODE_MAX_ROWS=32` (`gemm_fp8_decode.cu` up to 32 rows), `SHARPLIGHT_FP8_L2_PREFETCH=n`
 (K blocks of its weight rows each FP8 decode block asks L2 for before the dependency wait; slower in every setting measured), `SHARPLIGHT_FP8_TALL_COST` (relative
 cost of a 128-row FP8 block in the tile choice), `SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH` (widest head group whose decode attention merges

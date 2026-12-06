@@ -50,8 +50,11 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private static long NormCopyPrefillMinRows => DiagnosticSwitches.NormCopyMinRows ?? NormHalfCopyMaxRows + 1;
 
-    /// <summary>E4M3 activation rows written by a row norm for steps of MinRows rows or more (see <see cref="AddFp8CopyOutput"/>).</summary>
-    private readonly Dictionary<Value, (TensorRef Copy, long MinRows)> _fp8Copies = [];
+    /// <summary>
+    /// E4M3 activation rows written by their producer (a row norm, <see cref="AddFp8CopyOutput"/>; the attention gate; the dual FP8 pair's store,
+    /// <see cref="Fp8StoreServes"/>) for the step row counts <c>Written</c> selects; the readers quantize the other steps into the same rows.
+    /// </summary>
+    private readonly Dictionary<Value, (TensorRef Copy, Func<long, bool> Written)> _fp8Copies = [];
 
     /// <summary>
     /// GEMM launches that read a norm-written copy of a root value (by root): the nodes and the step row counts the copy serves
@@ -365,7 +368,7 @@ internal sealed partial class GraphLowerer
             long[] shape = [allocatedRows, readerK + readerK / 32];
             var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
             NoteDenseScales(copy, rows);
-            _fp8Copies[value] = (copy, NormCopyPrefillMinRows);
+            _fp8Copies[value] = (copy, r => r >= NormCopyPrefillMinRows);
             if (group > 1)
             {
                 _copyRowGroups[value] = group;
@@ -670,10 +673,10 @@ internal sealed partial class GraphLowerer
             ? (copy.Copy, copy.Written) : null;
 
     /// <summary>
-    /// The norm-written E4M3 rows of <paramref name="root"/> and the smallest step the norm writes them for, when they serve x
+    /// The producer-written E4M3 rows of <paramref name="root"/> and the step row counts they are written for, when they serve x
     /// (the root's own dense rows of <paramref name="k"/> values); else null.
     /// </summary>
-    private (TensorRef Copy, long MinRows)? NormFp8Copy(Value root, TensorRef x, long xStride, long k)
+    private (TensorRef Copy, Func<long, bool> Written)? NormFp8Copy(Value root, TensorRef x, long xStride, long k)
         => _fp8Copies.TryGetValue(root, out var copy) && xStride == k && copy.Copy.Shape[1] == k + k / 32 && x.ByteOffset == Ref(root).ByteOffset
             ? copy : null;
 

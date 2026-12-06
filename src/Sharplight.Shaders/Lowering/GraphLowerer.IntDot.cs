@@ -482,10 +482,11 @@ internal sealed partial class GraphLowerer
 
         if (code == ActivationCode.Fp8 && shareable && NormFp8Copy(root, x, xStride, k) is { } fp8Copy)
         {
-            // The norm writes the rows from fp8Copy.MinRows rows on; smaller steps quantize into the same rows.
+            // The producer writes the rows for some steps only (a norm from a row count on, the dual pair's store at the steps
+            // Fp8StoreServes selects); the others quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, fp8Copy.Copy))
             {
-                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp8Copy.Copy, rows => rows >= fp8Copy.MinRows);
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp8Copy.Copy, fp8Copy.Written);
             }
 
             return fp8Copy.Copy;
