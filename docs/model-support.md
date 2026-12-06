@@ -4423,7 +4423,7 @@ host, decoding latent frame by latent frame with the causal caches carried betwe
 | LTX-Video 0.9.5 and later (2B) | diffusers folder | **supported** (the timestep-conditioned decoder at decode timestep 0 (diffusers' default), residual upsamplers that halve the channels, static shift 1 without the terminal stretch) | tiny 0.9.5 pipeline; 0.9.5 below |
 | LTX-Video 13B (0.9.7 / 0.9.8, dev and distilled) as single files | transformer GGUF (QuantStack) or original-name safetensors, the stand-alone VAE file (`AuxiliaryRoles.Vae`), T5 from an LTX-Video diffusers folder (`AuxiliaryRoles.TextEncoder`) | **supported** (original names mapped as diffusers' single-file conversion; Lightricks' causal RoPE frame coordinates and masked T5, as diffusers' condition pipeline; distilled files (by name): the 8-step distilled schedule without guidance) | 0.9.8 distilled Q4_K_M below |
 | CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`); transformer-only single safetensors / GGUF in diffusers (Kijai's CogVideoX-comfy), ComfyUI-native or original SAT names with a CogVideoX folder as companion (`AuxiliaryRoles.TextEncoder` / `Vae`, #767; also for the I2V / 1.5 models below) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames, in diffusers' spatial tiles when the full frame does not fit; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; dynamic guidance; latent RGB previews; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines (also single files, tiles, dynamic guidance); 2B and 5B below |
-| Mochi 1 preview (10B, text-to-video) | diffusers folder (genmo/mochi-1-preview; plain f32 or the `bf16` variant files, the plain ones preferred when both are present) | **supported** (asymmetric joint-attention DiT over the masked T5-XXL rows (256) and 2×2 video patches with learned per-head RoPE, attention-pooled prompt conditioning; the strictly causal VAE decoded latent frame by latent frame; Euler on the linear-quadratic levels with inverted σ; multiples of 16, frames 1 + 6k) | tiny pipeline (CPU); real model pending (#824) |
+| Mochi 1 preview (10B, text-to-video) | diffusers folder (genmo/mochi-1-preview; plain f32 or the `bf16` variant files, the plain ones preferred when both are present) | **supported** (asymmetric joint-attention DiT over the masked T5-XXL rows (256) and 2×2 video patches with learned per-head RoPE, attention-pooled prompt conditioning; the strictly causal VAE decoded latent frame by latent frame; Euler on the linear-quadratic levels with inverted σ; multiples of 16, frames 1 + 6k) | tiny pipeline (CPU, Vulkan, CUDA); real model against diffusers f32 on Vulkan and CUDA (#824: worst frame 39.8 / 39.6 dB at 848×480×19) |
 | CogVideoX-5b-I2V, CogVideoX 1.5 (5B text-to-video and I2V) (#765) | diffusers folder (THUDM/CogVideoX-5b-I2V, THUDM/CogVideoX1.5-5B, -5B-I2V) | **supported** (I2V: the start image's VAE latents (posterior mean) as latent frame 0 of 16 extra input channels, zeros after it; 5b-I2V's learned position table at 720×480 / 49 frames, the sinusoidal table at other frame counts, other sizes refused as in diffusers; 1.5: patches of 2 latent frames, odd latent frame counts denoised with one leading frame that is dropped before decoding, RoPE on the integer grid, 81 frames at 16 fps, 1360×768 by default; 1.5 I2V: the offset embedding of ofs 2, start-image latents divided by the scaling factor) | tiny 5b-i2v / 1.5 / 1.5-i2v pipelines; real checkpoints: #826 |
 | HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers | - | missing (LTX 0.9.1's decoder is rejected by name) | |
 
@@ -4537,8 +4537,8 @@ Design notes:
     18.2 dB / 23.4 → 20.7 dB / 6.7; Wan 2.2 TI2V-5B (same) 18.2 / 34.6 → 21.0 / 19.4 (later frames' blue 8-19 low); HunyuanVideo Q4_K_M
     (same) 23.2 / 11.7 (red 11 high); LTX-Video 0.9.5 (768 × 512, 17 frames, 30 steps) 10.0 dB / 68.3 (noise) → 20.1 / 23.0 (where the
     decoded sky clips at 233, the preview stays ~16-23 lower). Every family shows the scene in the right hues, no channel swap or inverted
-    brightness (per-channel correlation 0.85-0.99). Not run: Mochi (genmo/mochi-1-preview is gated; the real model is #824), Vulkan (no
-    NVIDIA Vulkan in the RTX 5090 container).
+    brightness (per-channel correlation 0.85-0.99). Mochi (#824, RTX PRO 6000, CUDA and Vulkan alike: 848 × 480, 19 frames, 30 steps)
+    17.8 dB worst, 19.8 mean / 19.5 with ComfyUI's factors unchanged. Not run: Vulkan for the others (no NVIDIA Vulkan in the RTX 5090 container).
   - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
     of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
     its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the
@@ -4661,7 +4661,22 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
 - Tiny random Mochi pipeline (`~/models/video/tiny-random-mochi`, tools/make-tiny-mochi.py with genmo's tokenizer folder, `TinyMochiTests`):
   tokenizer ids, masked T5 states (2.7e-7), transformer with a 7-token and an empty prompt mask (2.8e-6), the VAE decode of 3 latent frames
   streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5
-  and the empty negative prompt (every frame above 40 dB, frame 0 at 84.8 dB) on the CPU (Mac mini). Vulkan and the real 10B checkpoint are #824.
+  and the empty negative prompt (every frame above 40 dB, frame 0 at 84.8 dB) on the CPU (Mac mini). #824 on the RTX PRO 6000 (CPU / Vulkan /
+  CUDA): T5 ≤ 4.2e-7 / 3.7e-7 / 3.2e-7, transformer 2.6e-6 / 7.1e-5 / 6.7e-5 (the GPUs' f16 attention products), VAE 1.0e-6 / 5.1e-7 / 5.0e-7;
+  text-to-video worst frame 83.0 / 68.7 / 68.6 dB (frame 0 87.8 / 69.3 / 69.5 dB).
+- Mochi 1 preview (10B, f32 transformer / T5-XXL / VAE) against diffusers f32 on CUDA (TF32 off; tools/make-mochi-references.py `--resident`,
+  `MochiTests`) on the RTX PRO 6000 (#824), 848×480, 19 frames (4 latent frames), 20 Euler steps, guidance 4.5, the empty negative prompt,
+  the same initial latents: token ids equal; T5 states 1.9e-6 (Vulkan) / 3.6e-6 (CUDA) relative RMS on the prompt rows (the empty prompt's
+  one row 5e-8 / 2e-7); one transformer evaluation at σ = 0.75 1.49e-3 / 1.50e-3; text-to-video worst frame 39.8 dB, mean 40.4 (Vulkan,
+  104.6 s) / 39.6 dB, mean 40.2 (CUDA, 106.3 s), runs including the kernel compilation (~15 s for T5 + transformer). The 20 steps (both
+  guidance passes) take ~77 s on either provider (3.85 s per step), the streamed decode (one latent frame per call) ~8 s including its
+  compilation; diffusers f32 took 126 s for the loop and its one-shot decode (5.6-6.0 s per step). Peak GPU memory 47.0 GB used on the device
+  for the whole test process (about 4 GB of it other processes'; resident groups 17.7 GiB T5, 37.4 GiB transformer, 1.35 GiB VAE), peak host
+  RSS 53.9 GB. The diffusers reference with `--resident` peaks at 70.4 GiB of CUDA memory (its one-shot f32 decode) and 19.5 GB of host RSS.
+  genmo/mochi-1-preview has left the Hub (the `genmo` organisation lists no models any more, the repo answers 404); the run used the community
+  copy Hallex1/mochi-1-preview, whose files are byte-identical (LFS sha256) to three other copies of the final genmo layout (Xhdyecwig,
+  Dhanidjulian, caralhox; `*.bf16*` and the 2-shard bf16 T5 skipped). The bounds' margins (1.5e-3 under 5e-3, 40 dB over 25) need no
+  change; the f16 attention products and the bf16-vs-f32 handling raised no issue.
 - Decoder memory: the first 720×480 batch (3 latent frames → 9 frames) holds 26 GB of activations, a 1-frame batch 8.4 GB (CUDA); the
   2-frame batches decode 8 frames. Spatial tiling (#767) decodes 30 × 45-latent tiles instead when that does not fit (see the design notes).
 - #767 on the tiny pipelines (tools/make-tiny-cogvideox-extras.py, `TinyCogVideoXTests`, CPU): the transformer from all four single files
