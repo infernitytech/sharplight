@@ -3,7 +3,6 @@ using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Robotics;
-using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
 using Sharplight.Vision;
@@ -22,10 +21,8 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     private readonly TaskModel _model;
     private readonly LlmModel _llm;
     private readonly ITokenizer _tokenizer;
-    private readonly ImageProcessor[] _processors;
-    private readonly int[] _patchSizes;
+    private readonly PrismaticImageEncoder _encoder;
     private readonly int _imageRows;
-    private readonly int _hidden;
     private readonly int _bins;
     private readonly int _vocab;
     private readonly string _template;
@@ -33,7 +30,6 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     private readonly int _positionAxes;
     private readonly Dictionary<string, ActionStatistics> _statistics = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private CompiledModel? _vision;
     private InferenceSession? _session;
     private bool _disposed;
 
@@ -42,11 +38,8 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     public OpenVlaActionPredictor(TaskModel model)
     {
         _model = model;
-        var extractor = model.Description.Component(ModelComponentRoles.FeatureExtractor);
-        _processors = [.. extractor.Config[OpenVlaAdapter.ImageProcessorsKey].EnumerateArray().Select(p => new ImageProcessor(ImageProcessorConfig.FromJson(p)))];
-        var vision = model.Description.Component(ModelComponentRoles.VisionEncoder);
-        _patchSizes = [.. vision.Config[OpenVlaAdapter.PatchSizesKey].EnumerateArray().Select(p => p.GetInt32())];
-        _imageRows = vision.Config[OpenVlaAdapter.ImageRowsKey].GetInt32();
+        _encoder = new PrismaticImageEncoder(model);
+        _imageRows = _encoder.ImageRows;
         var decoder = model.Description.Component(ModelComponentRoles.Decoder);
         _bins = decoder.Config[OpenVlaAdapter.ActionBinsKey].GetInt32();
         _vocab = decoder.Config[OpenVlaAdapter.ActionVocabKey].GetInt32();
@@ -63,7 +56,6 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
         Datasets = [.. _statistics.Keys];
         _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
-        _hidden = EmbeddingWidth(model.Definition);
         _positionAxes = model.Definition.Property(WellKnown.PositionAxes, 1);
         Metadata = TaskClientMetadata.For(model.Definition);
     }
@@ -146,67 +138,22 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     /// <summary>The image's language-model rows [image rows, hidden] (compiles the vision graph on first use).</summary>
     /// <param name="image">The camera image.</param>
     /// <param name="cancellationToken">Cancels the lazy compilation.</param>
-    internal float[] EncodeImage(RgbImage image, CancellationToken cancellationToken = default)
-    {
-        var processed = new ProcessedImage[_processors.Length];
-        try
-        {
-            for (int i = 0; i < _processors.Length; i++)
-            {
-                processed[i] = _processors[i].Process(image, _model.BufferPool);
-            }
-
-            return EncodeProcessed(processed, cancellationToken);
-        }
-        finally
-        {
-            foreach (var p in processed)
-            {
-                p?.Dispose();
-            }
-        }
-    }
+    internal float[] EncodeImage(RgbImage image, CancellationToken cancellationToken = default) => _encoder.Encode(image, cancellationToken);
 
     /// <summary>The language-model rows of already preprocessed planes, one <see cref="ProcessedImage"/> per tower.</summary>
     /// <param name="processed">The towers' planes.</param>
     /// <param name="cancellationToken">Cancels the lazy compilation.</param>
     internal float[] EncodeProcessed(IReadOnlyList<ProcessedImage> processed, CancellationToken cancellationToken = default)
-    {
-        var vision = _vision ??= _model.CompileComponent(ModelComponentRoles.VisionEncoder, PrismaticVisionGraph.GraphName, cancellationToken: cancellationToken);
-        for (int i = 0; i < _processors.Length; i++)
-        {
-            using var patches = processed[i].Patchify(_patchSizes[i], _model.BufferPool);
-            string name = PrismaticVisionGraph.PatchesInput(i);
-            vision.SetInput<float>(vision.Graph.Inputs.First(v => v.Input!.Name == name), (ReadOnlySpan<float>)patches.Span);
-        }
-
-        vision.Run(new RunParameters());
-        var rows = new float[_imageRows * _hidden];
-        vision.GetOutput<float>(PrismaticVisionGraph.EmbeddingsOutput, rows);
-        return rows;
-    }
+        => _encoder.EncodeProcessed(processed, cancellationToken);
 
     /// <summary>The preprocessed planes of tower <paramref name="tower"/> for an image ([3, height, width]).</summary>
     /// <param name="image">The camera image.</param>
     /// <param name="tower">The tower index.</param>
-    internal float[] Pixels(RgbImage image, int tower)
-    {
-        using var processed = _processors[tower].Process(image, _model.BufferPool);
-        return processed.Planes.ToArray();
-    }
+    internal float[] Pixels(RgbImage image, int tower) => _encoder.Pixels(image, tower);
 
     /// <summary>The prompt's tokens for an instruction: the start token, the template's text and the suffix token.</summary>
     /// <param name="instruction">The instruction.</param>
-    internal int[] PromptTokens(string instruction)
-    {
-        var tokens = new List<int>(_tokenizer.Encode(_template.Replace("{instruction}", instruction, StringComparison.Ordinal), addSpecial: true, parseSpecial: false));
-        if (_suffix >= 0 && (tokens.Count == 0 || tokens[^1] != _suffix))
-        {
-            tokens.Add(_suffix);
-        }
-
-        return [.. tokens];
-    }
+    internal int[] PromptTokens(string instruction) => OpenVlaPrompt.Tokens(_tokenizer, _template, _suffix, instruction);
 
     /// <inheritdoc/>
     public void Dispose()
@@ -218,14 +165,14 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
 
         _disposed = true;
         _session?.Dispose();
-        _vision?.Dispose();
+        _encoder.Dispose();
         _llm.Dispose();
         _gate.Dispose();
     }
 
     private void Compile(CancellationToken cancellationToken)
     {
-        _vision ??= _model.CompileComponent(ModelComponentRoles.VisionEncoder, PrismaticVisionGraph.GraphName, cancellationToken: cancellationToken);
+        _encoder.Compile(cancellationToken);
         _session ??= _llm.CreateSession(WellKnown.DecodeMultimodalGraph);
     }
 
@@ -332,19 +279,5 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
 
         return _statistics.TryGetValue(dataset, out var statistics) ? statistics
             : throw new ArgumentException($"Unknown dataset '{dataset}' (known: {string.Join(", ", _statistics.Keys)}).", nameof(dataset));
-    }
-
-    // The width of the projector's output (its last layer's rows).
-    private static int EmbeddingWidth(ModelDefinition definition)
-    {
-        foreach (string layer in new[] { "fc3", "fc2" })
-        {
-            if (definition.Weights.TryGetValue($"{PrismaticVisionGraph.ProjectorPrefix}{layer}.weight", out var weight))
-            {
-                return (int)weight.Shape[0].Fixed;
-            }
-        }
-
-        throw new InvalidDataException("openvla: the model has no projector weights.");
     }
 }

@@ -204,6 +204,11 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
                 checkpoint.AddSideFile(mtpFile);
             }
 
+            foreach (var (sidePath, sidePrefix) in mapping.SideCheckpoints(config, weightsDir))
+            {
+                checkpoint.AddSideFile(sidePath, sidePrefix, torch);
+            }
+
             var md = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 [CanonicalKeys.Architecture] = mapping.Architecture,

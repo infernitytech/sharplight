@@ -1,4 +1,4 @@
-"""Reference of an OpenVLA checkpoint (issue #29): runs the checkpoint's own remote code (PrismaticProcessor + OpenVLAForActionPrediction,
+"""Reference of an OpenVLA checkpoint (issue #29; openvla-v01's Vicuna prompt #1807): runs the checkpoint's own remote code (PrismaticProcessor + OpenVLAForActionPrediction,
 predict_action with greedy decoding) on one image and writes <out>.pixels.f32 (the processor's planes), <out>.json (prompt ids, generated action tokens, normalized and un-normalized
 actions, the first step's top logits, preprocessing sums) and <out>.f32 (the projector's output for the image, float32 [patches, hidden]).
 
@@ -36,7 +36,12 @@ if (Path(args.model) / "sharplight_tiny_vits").exists():
 processor = AutoProcessor.from_pretrained(args.model, trust_remote_code=True)
 model = AutoModelForVision2Seq.from_pretrained(args.model, trust_remote_code=True, torch_dtype=dtype, low_cpu_mem_usage=True).to(args.device).eval()
 image = Image.open(args.image).convert("RGB")
-prompt = f"In: What action should the robot take to {args.instruction}?\nOut:"
+# The prompt of the language-model backbone (README of openvla-7b / openvla-v01-7b; prismatic's PurePromptBuilder / VicunaV15ChatPromptBuilder).
+if json.loads((Path(args.model) / "config.json").read_text()).get("llm_backbone_id", "").startswith("vicuna"):
+    prompt = ("A chat between a curious user and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the "
+              f"user's questions. USER: What action should the robot take to {args.instruction}? ASSISTANT:")
+else:
+    prompt = f"In: What action should the robot take to {args.instruction}?\nOut:"
 inputs = processor(prompt, image).to(args.device, dtype=dtype)
 
 captured = {}
