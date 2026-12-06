@@ -1808,6 +1808,13 @@ internal static class DiagnosticSwitches
     public static bool UnsplitGemmEpilogue { get; } = IsNotZero("SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT=0</c>) stages each accumulator of gemm_cm2's unsplit store epilogue (#1707) through
+    /// shared memory on every device instead of applying the group on the accumulator registers where their layout is known (CUDA, Vulkan
+    /// with the mma layout; #1745).
+    /// </summary>
+    public static bool UnsplitGemmEpilogueDirect { get; } = IsNotZero("SHARPLIGHT_UNSPLIT_GEMM_EPILOGUE_DIRECT");
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>) keeps a 16-bit-weight matmul's static leading axes ([B, T, K] of a fixed-batch encoder)
     /// as B leads of T rows instead of one [B·T, K] row axis (#1691), so the hand-written f16 GEMM (one row per lead) does not serve them.
     /// </summary>
