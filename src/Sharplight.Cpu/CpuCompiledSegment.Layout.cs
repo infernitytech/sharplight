@@ -230,8 +230,8 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         var y = NewChannelsLast(n.Output);
-        var epilogue = AbsorbEpilogue(n.Output, y, shortcut: kind == 1, stridedShortcut: kind == 2);
-        if (epilogue?.Residual is null)
+        var epilogue = AbsorbEpilogue(n.Output, y, shortcut: kind == 1, stridedShortcut: kind == 2, quantTail: true);
+        if (epilogue is not { HasResidual: true })
         {
             // The residual addend is read at the output's own offsets: with one, the conv keeps a buffer of its own.
             PlaceInConcat(_epilogueEnd!, y);
@@ -243,7 +243,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             : WinogradConvOp.Applies((int)x.Dims[1], (int)y.Dims[1], (int)y.Dims[2], (int)y.Dims[3], kh, kw, strides, dil, epilogue)
             ? WinogradConvOp.Create(x, w, bias, y, pads, epilogue, () => ChannelsLastConvOp.Create(x, w, kh, kw, bias, y, strides, pads, dil, epilogue))
             : ChannelsLastConvOp.Create(x, w, kh, kw, bias, y, strides, pads, dil, epilogue);
-        AddStep(op, Touched(x, bias, y, epilogue?.Residual, epilogue?.Shortcut));
+        AddStep(op, Touched([x, bias, y, .. epilogue?.Reads ?? []]));
         _refs[n.Output] = y;
         return true;
     }

@@ -41,9 +41,23 @@ internal sealed unsafe class OutputEpilogue
     /// <summary>Second activation parameter (Clip: max, ...).</summary>
     public float Bias { get; init; }
 
+    /// <summary>
+    /// Steps applied in order after the activation and before <see cref="Shortcut"/> (#1923), or null: the fake-quantization chains of
+    /// a static QDQ CNN (<c>clip(round(y / s), lo, hi)[ · d]</c>) with the residual Adds and activations between them. Ops taking an
+    /// epilogue with a tail never get a <see cref="Shortcut"/>.
+    /// </summary>
+    public EpilogueStage[]? Tail { get; init; }
+
+    /// <summary>True when the epilogue reads an addend at the output's own offsets (<see cref="Residual"/> or an addend of <see cref="Tail"/>).</summary>
+    public bool HasResidual => Residual is not null || (Tail is { } tail && Array.Exists(tail, s => s.Addend is not null));
+
+    /// <summary>Tensors the epilogue reads besides the output (for the step's touched list): column bias, residual, shortcut and the tail's operands.</summary>
+    public TRef[] Reads
+        => [.. new[] { ColumnBias, Residual, Shortcut }.Concat(Tail?.SelectMany(s => new[] { s.Divisor, s.Dequant, s.Addend }) ?? []).OfType<TRef>()];
+
     /// <summary>Profile name suffix, e.g. "+Add+Relu".</summary>
     public string Label => (ColumnBias is null ? "" : "+Bias") + (Residual is null ? "" : "+Add") + (Activation is { } a ? "+" + a : "")
-        + (Shortcut is null ? "" : "+Add");
+        + (Tail is { } tail ? string.Concat(tail.Select(s => s.Label)) : "") + (Shortcut is null ? "" : "+Add");
 
     /// <summary>
     /// Applies the epilogue to <paramref name="n"/> outputs at <paramref name="y"/>, element <paramref name="offset"/> of the output
@@ -65,6 +79,8 @@ internal sealed unsafe class OutputEpilogue
         {
             ScalarMath.Unary(kind, y, y, n, Scale, Bias);
         }
+
+        ApplyTail(y, offset, n);
     }
 
     /// <summary>
@@ -104,6 +120,13 @@ internal sealed unsafe class OutputEpilogue
         }
 
         UnaryVectorLoops.SiluRows(y, ld, rows, cols);
+        if (Tail is not null)
+        {
+            for (int i = 0; i < rows; i++)
+            {
+                ApplyTail(y + i * ld, offset + i * ld, cols);
+            }
+        }
     }
 
     /// <summary>
@@ -129,9 +152,107 @@ internal sealed unsafe class OutputEpilogue
         {
             ScalarMath.Unary(kind, from, y, n, Scale, Bias);
         }
+        else if (from != y && Tail is { Length: > 0 } tail && tail[0].Divisor is not null)
+        {
+            // The first fake-quantization reads the raw outputs and writes y (one pass instead of a copy and a pass).
+            FakeQuant(from, y, n, tail[0]);
+            ApplyTail(y, offset, n, 1);
+            return;
+        }
         else if (from != y)
         {
             new ReadOnlySpan<float>(from, (int)n).CopyTo(new Span<float>(y, (int)n));
+        }
+
+        ApplyTail(y, offset, n);
+    }
+
+    /// <summary>
+    /// Applies <see cref="Tail"/> (from step <paramref name="first"/>) in place to <paramref name="n"/> outputs at <paramref name="y"/>, element
+    /// <paramref name="offset"/> of the output tensor (the offset its addends are read at). Nothing without a tail.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public void ApplyTail(float* y, long offset, long n, int first = 0)
+    {
+        if (Tail is not { } tail)
+        {
+            return;
+        }
+
+        for (int k = first; k < tail.Length; k++)
+        {
+            var stage = tail[k];
+            if (stage.Divisor is not null)
+            {
+                FakeQuant(y, y, n, stage);
+            }
+            else if (stage.Addend is { } addend)
+            {
+                AddInPlace(y, (float*)addend.P + offset, n);
+            }
+            else
+            {
+                ScalarMath.Unary(stage.Activation!.Value, y, y, n, stage.Scale, stage.Bias);
+            }
+        }
+    }
+
+    /// <summary>
+    /// d[i] = clip(round(x[i] / s), lo, hi)[ · d] of fake-quantization <paramref name="stage"/>: true division, round half to even, the
+    /// clip and the product each rounded as they are — the values of <see cref="FakeQuantOp"/> and of the separate ops. <paramref name="d"/>
+    /// may alias <paramref name="x"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void FakeQuant(float* x, float* d, long n, EpilogueStage stage)
+    {
+        float s = *(float*)stage.Divisor!.P;
+        bool dequant = stage.Dequant is not null;
+        float f = dequant ? *(float*)stage.Dequant!.P : 1f;
+        float lo = stage.Lo;
+        float hi = stage.Hi;
+        long i = 0;
+        if (CpuIsa.Use512)
+        {
+            var vs = Vector512.Create(s);
+            var vf = Vector512.Create(f);
+            var vlo = Vector512.Create(lo);
+            var vhi = Vector512.Create(hi);
+            for (; i + 16 <= n; i += 16)
+            {
+                var q = Vector512.Min(Vector512.Max(Vector512.Round(Vector512.Load(x + i) / vs), vlo), vhi);
+                (dequant ? q * vf : q).Store(d + i);
+            }
+        }
+
+        if (CpuIsa.Use256)
+        {
+            var vs = Vector256.Create(s);
+            var vf = Vector256.Create(f);
+            var vlo = Vector256.Create(lo);
+            var vhi = Vector256.Create(hi);
+            for (; i + 8 <= n; i += 8)
+            {
+                var q = Vector256.Min(Vector256.Max(Vector256.Round(Vector256.Load(x + i) / vs), vlo), vhi);
+                (dequant ? q * vf : q).Store(d + i);
+            }
+        }
+        else if (Vector128.IsHardwareAccelerated)
+        {
+            var vs = Vector128.Create(s);
+            var vf = Vector128.Create(f);
+            var vlo = Vector128.Create(lo);
+            var vhi = Vector128.Create(hi);
+            for (; i + 4 <= n; i += 4)
+            {
+                var q = Vector128.Min(Vector128.Max(Vector128.Round(Vector128.Load(x + i) / vs), vlo), vhi);
+                (dequant ? q * vf : q).Store(d + i);
+            }
+        }
+
+        for (; i < n; i++)
+        {
+            float q = Math.Min(Math.Max(MathF.Round(x[i] / s, MidpointRounding.ToEven), lo), hi);
+            d[i] = dequant ? q * f : q;
         }
     }
 

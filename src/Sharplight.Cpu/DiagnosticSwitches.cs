@@ -16,6 +16,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_INT8_WHOLE_CHUNK=0</c>: <see cref="DynamicInt8MatMulOp"/>'s integer tile converts and scales its int32 sums every 32 values instead of once per 512-value K chunk (#1802).</item>
 /// <item><c>SHARPLIGHT_CPU_SME_INT8=0</c> / <c>SHARPLIGHT_CPU_INT8_SME_SHARE=n</c> / <c>_MIN_ROWS=n</c> / <c>_CALLS=n</c>: the native SME int8 kernel of Apple M4+ (<see cref="SmeInt8"/>, <c>native/sharplight_cpu</c>, #1803) off; the percent of <see cref="DynamicInt8MatMulOp"/>'s columns it computes beside the <c>sdot</c> tiles (default 65, 0 = the Accelerate share instead), the rows from which it does (default 32) and its concurrent calls (default 1).</item>
 /// <item><c>SHARPLIGHT_CPU_FAKE_QUANT=0</c>: a fake-quantization chain <c>[Mul(]Clip(Round(Div(x, s)))[, s)]</c> no product absorbs runs as its separate elementwise ops instead of one <see cref="FakeQuantOp"/> pass (#1794).</item>
+/// <item><c>SHARPLIGHT_CPU_EPILOGUE_FAKE_QUANT=0</c>: conv epilogues do not absorb fake-quantization chains (<see cref="OutputEpilogue.Tail"/>, #1923); they run as <see cref="FakeQuantOp"/> passes.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>: no L2 row blocking of GEMMs on prepacked f32 weights (one panel over all rows per task).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1</c>: GEMMs on prepacked f32 weights whose packed operands exceed the L3 budget run all of K in one pass (no K chunks).</item>
