@@ -9,7 +9,7 @@ using Sharplight.Studio.ViewModels.Inference;
 
 namespace Sharplight.Studio.Tests;
 
-/// <summary>The Protein / DNA page over a fake ESM model: the sequence input, the three modes, the heat maps, the exports, the history and the library kind.</summary>
+/// <summary>The Protein / DNA page over a fake ESM model: the sequence input, the four modes, the heat maps, the exports, the history and the library kind.</summary>
 public sealed class BioPageTests
 {
     private const string Fasta = ">sp|P0|TEST Test protein\nmktay iakqr\nQISF*\n>second\nAAAA\n";
@@ -68,7 +68,7 @@ public sealed class BioPageTests
         Esm(services, out var client);
         client.MaxSequenceLength = 12;
         var page = await OpenAsync(services);
-        Assert.Equal("protein · 4 dimensions · up to 10 residues", page.ModelInfo);
+        Assert.Equal("protein · 4 dimensions · up to 10 residues · contacts", page.ModelInfo);
         Assert.Contains("Paste a sequence", page.RunHint, StringComparison.Ordinal);
         page.SequenceText = "MKTAYIAKQRQ";
         Assert.Contains("at most 10", page.RunHint, StringComparison.Ordinal);
@@ -267,6 +267,130 @@ public sealed class BioPageTests
         page.Panel.Parameters.Single(parameter => parameter.Key == "method").Deserialize("wild-type");
         await RunAsync(page);
         Assert.Single(client.ScoreCalls);
+    }
+
+    [Fact]
+    public async Task Contacts_DrawsTheSquareMap_ListsTheTopPairs_AndExportsThem()
+    {
+        using var services = new TestServices();
+        Esm(services, out var client);
+        var page = await OpenAsync(services);
+        Assert.EndsWith("· contacts", page.ModelInfo, StringComparison.Ordinal);
+        page.SequenceText = ">p1\nMKTAYIAKQR";
+        page.ModeIndex = (int)BioMode.Contacts;
+        Assert.True(page.IsContactsMode);
+        Assert.Equal("Predict contacts", page.RunText);
+        await RunAsync(page);
+
+        Assert.Equal("MKTAYIAKQR", client.ContactCalls.Single());
+        Assert.True(page.HasContacts);
+        Assert.False(page.HasScan);
+        Assert.Contains("contact map 10 × 10", page.ResultSummary, StringComparison.Ordinal);
+        var map = page.HeatMap!;
+        Assert.True(map.Square);
+        Assert.False(map.Diverging);
+        Assert.Equal((10, 10), (map.Rows, map.Columns));
+        Assert.Equal(["M", "K", "T", "A", "Y", "I", "A", "K", "Q", "R"], map.ColumnLabels);
+        Assert.Equal(map.ColumnLabels, map.RowLabels);
+        Assert.Equal(1f, map.At(3, 3));
+        Assert.Equal(0.25f, map.At(1, 4), 5);
+        Assert.All(map.Marks, mark => Assert.Equal(-1, mark));
+
+        // 1 / (1 + |i − j|): the best pairs ≥ 6 apart are the |i − j| = 6 ones in position order, then |i − j| = 7.
+        var lines = page.TopContactsText.Split('\n');
+        Assert.Equal(10, lines.Length);
+        Assert.Equal("M1 – A7         0.143", lines[0]);
+        Assert.StartsWith("K2 – K8 ", lines[1], StringComparison.Ordinal);
+        Assert.StartsWith("M1 – K8 ", lines[4], StringComparison.Ordinal);
+
+        string csv = Export(services, "contacts.csv");
+        await page.ExportCsvCommand.ExecuteAsync(null);
+        var rows = (await File.ReadAllTextAsync(csv, TestContext.Current.CancellationToken)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("i,residue_i,j,residue_j,probability", rows[0]);
+        Assert.Equal(1 + 45, rows.Length);
+        Assert.Equal("1,M,2,K,0.5", rows[1]);
+
+        string npy = Export(services, "contacts.npy");
+        await page.ExportContactsNpyCommand.ExecuteAsync(null);
+        var (values, height, width) = NpyMatrix.Read(await File.ReadAllBytesAsync(npy, TestContext.Current.CancellationToken));
+        Assert.Equal((10, 10), (height, width));
+        Assert.Equal(0.5f, values[(2 * 10) + 3]);
+        Assert.Equal(["bio.json", "contacts.npy"], Assert.Single(page.Gallery.Items).Files.Select(file => file.Name).Order());
+        Assert.All(client.ContactMaps, contactMap => Assert.True(contactMap.IsDisposed));
+
+        // The history brings the map back from contacts.npy.
+        var reopened = new BioPageViewModel(services.Services, new FakeNavigator());
+        reopened.History.RestoreCommand.Execute(reopened.History.Items.Single());
+        Assert.True(reopened.IsContactsMode);
+        Assert.True(reopened.HasContacts);
+        Assert.Equal(0.25f, reopened.HeatMap!.At(1, 4), 5);
+        Assert.Equal(page.TopContactsText, reopened.TopContactsText);
+    }
+
+    [Fact]
+    public async Task Contacts_NeedAContactHead()
+    {
+        using var services = new TestServices();
+        Esm(services, out var client);
+        client.PredictsContacts = false;
+        var page = await OpenAsync(services);
+        Assert.DoesNotContain("contacts", page.ModelInfo, StringComparison.Ordinal);
+        page.SequenceText = "MKTAY";
+        Assert.True(page.RunCommand.CanExecute(null));
+        page.ModeIndex = (int)BioMode.Contacts;
+        Assert.Contains("no contact head", page.RunHint, StringComparison.Ordinal);
+        Assert.False(page.RunCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Contacts_CancelReturnsAtOnce_AndDisposesTheLateMap()
+    {
+        using var services = new TestServices();
+        Esm(services, out var client);
+        client.ContactGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var page = await OpenAsync(services);
+        page.SequenceText = "MKTAYIAKQR";
+        page.ModeIndex = (int)BioMode.Contacts;
+        page.RunCommand.Execute(null);
+        var item = page.Queue.Items[^1];
+        while (client.ContactCalls.Count == 0)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(page.IsRunning);
+        page.CancelCommand.Execute(null);
+        await item.Completion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(RunStatus.Cancelled, item.Status);
+        Assert.False(page.HasResult);
+
+        client.ContactGate.SetResult();
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while ((client.ContactMaps.Count == 0 || !client.ContactMaps[0].IsDisposed) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(Assert.Single(client.ContactMaps).IsDisposed);
+        Assert.False(page.HasResult);
+    }
+
+    [Fact]
+    public void HeatMap_SquareMapsShrinkTheirCells_AndNumberTheAxes()
+    {
+        var small = new HeatMapData(["A", "B"], ["A", "B"], [1, 0.5f, 0.5f, 1], [-1, -1], 1, Diverging: false, Square: true);
+        Assert.Equal(HeatMap.CellSize, HeatMap.CellOf(small));
+        var labels = Enumerable.Repeat("A", 1120).ToList();
+        var large = new HeatMapData(labels, labels, new float[1120 * 1120], new int[1120], 1, Diverging: false, Square: true);
+        Assert.Equal(1, HeatMap.CellOf(large));
+        var mid = new HeatMapData(labels[..280], labels[..280], new float[280 * 280], new int[280], 1, Diverging: false, Square: true);
+        Assert.Equal(2, HeatMap.CellOf(mid));
+        Assert.Equal(20, HeatMap.AxisStep(2));
+        Assert.Equal(50, HeatMap.AxisStep(1));
+        Assert.Equal(5, HeatMap.AxisStep(HeatMap.CellSize));
+        var (left, top) = HeatMap.Origin(mid);
+        Assert.Equal((10, 3), HeatMap.CellAt(mid, new Avalonia.Point(left + (3 * 2) + 0.5, top + (10 * 2) + 0.5)));
+        Assert.Null(HeatMap.CellAt(mid, new Avalonia.Point(left - 1, top + 1)));
     }
 
     [Fact]

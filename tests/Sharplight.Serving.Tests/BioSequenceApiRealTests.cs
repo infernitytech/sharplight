@@ -13,7 +13,7 @@ using Sharplight.Models;
 namespace Sharplight.Serving.Tests;
 
 /// <summary>
-/// <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c> and <c>/v1/bio/variants</c> over ESM-2 8M (<c>~/models/hf/esm2_t6_8M_UR50D</c>, skipped without its weights)
+/// <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c>, <c>/v1/bio/variants</c> and <c>/v1/bio/contacts</c> over ESM-2 8M (<c>~/models/hf/esm2_t6_8M_UR50D</c>, skipped without its weights)
 /// hosted as a task model the way <c>sharplight serve --model esm=PATH,task=bio-sequence</c> does: Sharplight.Hosting on the CPU, the server serving the
 /// host's models. Compared with transformers' EsmForMaskedLM (Fixtures/esm2_t6_8M_UR50D.json, the reference of Embeddings.Tests' BioSequenceReferenceTests).
 /// </summary>
@@ -117,6 +117,33 @@ public sealed class BioSequenceApiRealTests
                     Assert.True(Math.Abs(scores[i].GetProperty("score").GetDouble() - expected) < 1e-2, $"{method} {variants[i]}: {scores[i]} vs {expected}");
                 }
             }
+        }
+
+        // Contacts: the map matches transformers' predict_contacts; the top pairs are the reference's most likely ones at separation ≥ 6.
+        string contactSequence = reference.GetProperty("contact_sequences")[0].GetString()!;
+        var expectedContacts = reference.GetProperty("contacts")[0].EnumerateArray().Select(row => row.EnumerateArray().Select(v => v.GetDouble()).ToArray()).ToArray();
+        (status, body) = await Post("/v1/bio/contacts", new { model = "esm", sequence = contactSequence, top = 5 });
+        using (body)
+        {
+            Assert.True(status == HttpStatusCode.OK, body.RootElement.ToString());
+            int length = body.RootElement.GetProperty("length").GetInt32();
+            Assert.Equal(contactSequence.Length, length);
+            var rows = body.RootElement.GetProperty("contacts");
+            double error = 0;
+            for (int i = 0; i < length; i++)
+            {
+                for (int j = 0; j < length; j++)
+                {
+                    error = Math.Max(error, Math.Abs(rows[i][j].GetDouble() - expectedContacts[i][j]));
+                }
+            }
+
+            Assert.True(error < 2e-3, $"max contact probability error {error:F5}");
+            var top = body.RootElement.GetProperty("top");
+            Assert.Equal(5, top.GetArrayLength());
+            double best = Enumerable.Range(0, length).SelectMany(i => Enumerable.Range(i + 6, Math.Max(0, length - i - 6)).Select(j => expectedContacts[i][j])).Max();
+            Assert.True(Math.Abs(top[0].GetProperty("probability").GetDouble() - best) < 2e-3, $"best pair {top[0]} vs {best}");
+            Assert.True(top[0].GetProperty("j").GetInt32() - top[0].GetProperty("i").GetInt32() >= 6);
         }
 
         // Errors: a wild-type letter that differs, a malformed variant, an unknown model.

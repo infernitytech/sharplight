@@ -54,6 +54,9 @@ public static class SharplightApiNames
     /// <summary>Sharplight <c>POST /v1/bio/variants</c> (zero-shot variant effect scores).</summary>
     public const string BioVariants = "bio.variants";
 
+    /// <summary>Sharplight <c>POST /v1/bio/contacts</c> (residue contact maps).</summary>
+    public const string BioContacts = "bio.contacts";
+
     /// <summary>Sharplight <c>POST /v1/classify</c>.</summary>
     public const string Classify = "classify";
 
@@ -108,6 +111,7 @@ public static class SharplightApiNames
         ("/v1/bio/embeddings", BioEmbeddings),
         ("/v1/bio/predict", BioPredict),
         ("/v1/bio/variants", BioVariants),
+        ("/v1/bio/contacts", BioContacts),
         ("/v1/classify/zero-shot", ClassifyZeroShot),
         ("/v1/classify/tokens", ClassifyTokens),
         ("/v1/classify/entities", ClassifyEntities),

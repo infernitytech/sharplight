@@ -30,7 +30,7 @@ public sealed class SharplightEndpointOptions
     public bool TimeSeries { get; set; } = true;
 
     /// <summary>
-    /// Map the biological sequence endpoints <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c> and <c>/v1/bio/variants</c> (when the host's models are served;
+    /// Map the biological sequence endpoints <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c>, <c>/v1/bio/variants</c> and <c>/v1/bio/contacts</c> (when the host's models are served;
     /// models of kind <c>bio-sequence</c>). Default on.
     /// </summary>
     public bool Bio { get; set; } = true;

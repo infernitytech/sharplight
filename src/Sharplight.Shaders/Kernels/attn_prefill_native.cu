@@ -63,6 +63,14 @@
 // 2 c4 + 1, as gemm_fp4_native.cu's F4_QOUT. The row's maximum spans all heads, so each group is coded against its own exact scale,
 // amax / 6 or amax / 4 (the smaller squared error; ties keep amax / 6), in F4_QOUT's arithmetic and in phases over all the lane's rows
 // (maxima, quad shuffles, codes and errors, quad shuffles, stores); fp4_rescale.cu then sets the global scales and the E4M3 scale plane.
+// FN_GATE (#1480): the output rows are multiplied by sigmoid(gate) before they are stored (a gated attention layer's attn · sigmoid(gate),
+// Qwen3.5 / 3.8 attn_output_gate): p.gate holds f32 values, element (t, h, d) at t * GS0 + h * GS1 + d (t the row of the step, the same
+// rows as the queries), or from G16_MIN step rows on a bf16 plane (#1373: element e of the f32 tensor as the 16-bit word e of its
+// bytes; p.gate is G16_SHIFT elements into the plane). The product is the elementwise group's, bit for bit: (o / l) * (1 / (1 + exp(-gate))).
+// FN_F8OUT (#1480): instead of f32 rows, p.o receives the E4M3 activation rows of the fp8 GEMM reading the output as rows of
+// HQ * DV values (quantize_fp8's layout and arithmetic: per row the codes, then one f32 scale per 128 values, amax / 448 or with
+// E4M3_UE8M0 its power of two; F8_XCAP > 0: the dense copy of the scales after F8_XCAP rows). A 128-value block is 16 output
+// fragments of a warp's rows: maxima over the quad, codes, a 4 x 4 transpose over the quad so each lane stores 8 consecutive bytes.
 // Dynamic shared memory: FN_STAGES stages of FN_BC key and value rows, then (FN_DS = 2) the score exchange of FN_XCH floats.
 // Grid: x = HQ, y = query tiles: without MULTI_SEQ those of the T rows (FN_TAIL: plus ceil(tiles / 2) rows for pieces); with MULTI_SEQ
 // ceil(T / FN_BR) + runs, a bound on the tiles of all runs together, which the blocks enumerate run by run (the run count is grid y minus
@@ -123,6 +131,26 @@
 #endif
 #if FN_F4OUT && !defined(SL_FAMILY_ARCH)
 #error "attn_prefill_native: FN_F4OUT needs the family-specific architecture (the lowering defines SL_FAMILY_ARCH)"
+#endif
+#ifndef FN_GATE
+#define FN_GATE 0
+#endif
+#ifndef FN_F8OUT
+#define FN_F8OUT 0
+#endif
+#ifndef G16_MIN
+#define G16_MIN 0xFFFFFFFFu
+#endif
+#ifndef G16_SHIFT
+#define G16_SHIFT 0
+#endif
+#ifndef F8_XCAP
+#define F8_XCAP 0
+#endif
+// FN_GATE's batch: output fragments whose gate elements are loaded together, the next batch's loads issued before this one's products (the
+// loads come from L2; one at a time they would put ~FN_NO round trips at the end of every block).
+#ifndef FN_GB
+#define FN_GB 8
 #endif
 #define FN_THREADS (FN_WARPS * 32)
 #define FN_DS ((D > 256 || DV > 256) ? 2 : 1)   // warps sharing a row group (head dimensions split between them)
@@ -189,6 +217,15 @@
     || (FN_TAIL && (MULTI_SEQ || FN_HG || FN_DS != 1 || FN_RAW)) || (FN_F8REG && (!FN_KVF8 || FN_STAGES < 3))
 #error "attn_prefill_native: unsupported head sizes"
 #endif
+#if FN_F8OUT && (FN_F4OUT || ((DV / FN_DS) % 128) != 0)
+#error "attn_prefill_native: FN_F8OUT needs whole 128-value blocks per warp and no FN_F4OUT"
+#endif
+#if FN_GATE && FN_F4OUT
+#error "attn_prefill_native: FN_GATE is not combined with FN_F4OUT"
+#endif
+#if FN_GATE && (FN_NO % FN_GB) != 0
+#error "attn_prefill_native: FN_NO must be a multiple of FN_GB"
+#endif
 
 typedef unsigned int fn_u32;
 typedef unsigned long long fn_u64;
@@ -215,6 +252,9 @@ struct FnParams
     fn_u32* arrivals;
 #if FN_F4OUT
     float* ys;   // the FP4 rows' f32 group scales (K / 16 per row), for fp4_rescale.cu
+#endif
+#if FN_GATE
+    const void* gate;   // the output gate's rows (FN_GATE)
 #endif
     fn_u32 T;
     fn_u32 row0;
@@ -289,6 +329,102 @@ __device__ __forceinline__ float2 fn_e2m1x2_value(fn_u32 c)
     asm("{\n.reg .b8 t;\n.reg .b32 h;\n.reg .b16 l, u;\ncvt.u8.u32 t, %2;\ncvt.rn.f16x2.e2m1x2 h, t;\nmov.b32 {l, u}, h;\n"
         "cvt.f32.f16 %0, l;\ncvt.f32.f16 %1, u;\n}" : "=f"(lo), "=f"(hi) : "r"(c));
     return make_float2(lo, hi);
+}
+#endif
+
+#if FN_GATE
+// 1 / (1 + exp(-x)) as the generated elementwise kernels compute it (Slang's exp on CUDA: ex2.approx of x · -log2(e); the division a
+// correctly rounded reciprocal), so the product is bit for bit the fused[Sigmoid,Mul] launch's.
+__device__ __forceinline__ float fn_sigmoid(float x)
+{
+    float e;
+    asm("ex2.approx.f32 %0, %1;" : "=f"(e) : "f"(x * -1.4426950408889634f));
+    return __frcp_rn(e + 1.0f);
+}
+
+// The two consecutive gate elements e, e + 1 (e even): f32 rows, or the bf16 plane's words (bf16: from G16_MIN step rows).
+__device__ __forceinline__ float2 fn_gate2(const void* gate, fn_u64 e, bool bf16)
+{
+    if (bf16)
+    {
+        const fn_u32 w = *(const fn_u32*)((const unsigned short*)gate - G16_SHIFT + e);
+        return make_float2(__uint_as_float(w << 16), __uint_as_float(w & 0xFFFF0000u));
+    }
+    return *(const float2*)((const float*)gate + e);
+}
+
+// The lane's values of rows a, b (fragments [mr][i][0..1] and [2..3]), normalized by fA, fB, times sigmoid(gate) (gate elements ga, gb of
+// fragment 0; fragment i at + 8 i).
+template <int NO>
+__device__ __forceinline__ void fn_gate_rows(float (&o)[NO][4], float fA, float fB, const void* gate, fn_u64 ga, fn_u64 gb, bool bf16)
+{
+    float2 xa[FN_GB], xb[FN_GB];
+#pragma unroll
+    for (int j = 0; j < FN_GB; j++)
+    {
+        xa[j] = fn_gate2(gate, ga + j * 8, bf16);
+        xb[j] = fn_gate2(gate, gb + j * 8, bf16);
+    }
+#pragma unroll
+    for (int c = 0; c < NO; c += FN_GB)
+    {
+        float2 na[FN_GB], nb[FN_GB];
+#pragma unroll
+        for (int j = 0; j < FN_GB; j++)
+        {
+            if (c + FN_GB < NO)
+            {
+                na[j] = fn_gate2(gate, ga + (c + FN_GB + j) * 8, bf16);
+                nb[j] = fn_gate2(gate, gb + (c + FN_GB + j) * 8, bf16);
+            }
+        }
+#pragma unroll
+        for (int j = 0; j < FN_GB; j++)
+        {
+            o[c + j][0] = (o[c + j][0] * fA) * fn_sigmoid(xa[j].x);
+            o[c + j][1] = (o[c + j][1] * fA) * fn_sigmoid(xa[j].y);
+            o[c + j][2] = (o[c + j][2] * fB) * fn_sigmoid(xb[j].x);
+            o[c + j][3] = (o[c + j][3] * fB) * fn_sigmoid(xb[j].y);
+            if (c + FN_GB < NO)
+            {
+                xa[j] = na[j];
+                xb[j] = nb[j];
+            }
+        }
+    }
+}
+#endif
+
+#if FN_F8OUT
+// Bytes per E4M3 row of the output (HQ * DV codes, then a f32 scale per 128 values) and its values.
+#define FN_F8K ((fn_u64)HQ * DV)
+#define FN_F8ROW (FN_F8K + FN_F8K / 32)
+
+// E4M3 code of |v| <= 448, rounded to nearest even (e4m3.slang's e4m3_code, subnormals rounded half away from zero as its round).
+__device__ __forceinline__ fn_u32 fn_e4m3(float v)
+{
+    const fn_u32 sign = v < 0.0f ? 0x80u : 0u;
+    const float a = fabsf(v);
+    fn_u32 bits = __float_as_uint(a);
+    bits += 0x7FFFFu + ((bits >> 20) & 1u);
+    const fn_u32 normal = min((bits >> 20) - (120u << 3), 0x7Eu);
+    return sign | (a < 0.015625f ? (fn_u32)roundf(a * 512.0f) : normal);
+}
+
+// The scale of a 128-value block with maximum magnitude amax (e4m3.slang's e4m3_group_scale).
+__device__ __forceinline__ float fn_e4m3_scale(float amax)
+{
+#ifdef E4M3_UE8M0
+    if (!(amax > 0.0f))
+    {
+        return 1.0f;
+    }
+    const fn_u32 bits = __float_as_uint(amax / 448.0f);
+    const fn_u32 e = ((bits >> 23) & 0xFFu) + ((bits & 0x7FFFFFu) != 0 ? 1u : 0u);
+    return __uint_as_float(min(max(e, 1u), 254u) << 23);
+#else
+    return amax / 448.0f;
+#endif
 }
 #endif
 
@@ -1603,6 +1739,30 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
         fA = lA > 0.0f ? fA / lA : 0.0f;
         fB = lB > 0.0f ? fB / lB : 0.0f;
         const fn_u32 ta = tw0 + mr * 16 + g, tb = ta + 8;
+#if FN_GATE
+        // The gate elements of the lane's values (rows past the batch read the last row's gate and store nothing).
+        const bool g16 = p.T >= G16_MIN;
+        const fn_u64 gcol = (fn_u64)h * GS1 + part * (DV / FN_DS) + 2 * c4;
+        const fn_u64 ga = (fn_u64)(qRow0 + (ta < qT ? ta : qT - 1)) * GS0 + gcol;
+        const fn_u64 gb = (fn_u64)(qRow0 + (tb < qT ? tb : qT - 1)) * GS0 + gcol;
+#endif
+#if FN_GATE
+        // Normalized and gated in place (the product's rounding: (o · f) · sigmoid(gate), as the separate launch multiplies the stored rows).
+        fn_gate_rows<FN_NO>(o[mr], fA, fB, p.gate, ga, gb, g16);
+        fA = 1.0f;
+        fB = 1.0f;
+#endif
+#if FN_F8OUT
+        // Normalized in place (gated above); the E4M3 rows follow below.
+#pragma unroll
+        for (fn_u32 i = 0; i < FN_NO; i++)
+        {
+            o[mr][i][0] *= fA;
+            o[mr][i][1] *= fA;
+            o[mr][i][2] *= fB;
+            o[mr][i][3] *= fB;
+        }
+#else
         float* oa = p.o + ((fn_u64)(qRow0 + ta) * HQ + h) * DV + part * (DV / FN_DS) + 2 * c4;
         float* ob = p.o + ((fn_u64)(qRow0 + tb) * HQ + h) * DV + part * (DV / FN_DS) + 2 * c4;
 #pragma unroll
@@ -1612,6 +1772,75 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             fn_st2(oa + i * 8, o[mr][i][0] * fA, o[mr][i][1] * fA, ta < qT);
             fn_st2(ob + i * 8, o[mr][i][2] * fB, o[mr][i][3] * fB, tb < qT);
         }
+#endif
     }
+#if FN_F8OUT
+    // The E4M3 rows (see FN_F8OUT): per row of the lane (FN_MR x 2) and 128-value block of the warp's columns, the quad's maximum and
+    // scale, then per 4 fragments the codes (16 bits per fragment and lane), a 4 x 4 transpose over the quad (lane c4 then holds fragment
+    // j0 + c4's 8 bytes) and one 8-byte store per lane; lane 0 of the quad stores the block's scale (and its dense copy).
+    unsigned char* f8base = (unsigned char*)p.o;
+    const fn_u32 col0 = h * DV + part * (DV / FN_DS);   // the warp's first column of the row
+#pragma unroll
+    for (int r = 0; r < FN_MR * 2; r++)
+    {
+        const int mr = r / 2, e = r % 2;
+        const fn_u32 t = tw0 + mr * 16 + g + e * 8;
+        const bool live = t < qT;
+        const fn_u64 row = qRow0 + (live ? t : qT - 1);
+        unsigned char* rb = f8base + row * FN_F8ROW;
+#pragma unroll
+        for (int b = 0; b < (DV / FN_DS) / 128; b++)
+        {
+            float amax = 0.0f;
+#pragma unroll
+            for (int i = 16 * b; i < 16 * b + 16; i++)
+            {
+                amax = fmaxf(amax, fmaxf(fabsf(o[mr][i][2 * e]), fabsf(o[mr][i][2 * e + 1])));
+            }
+            amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, 1));
+            amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, 2));
+            const float d = fn_e4m3_scale(amax);
+            const float id = d > 0.0f ? 1.0f / d : 0.0f;
+#pragma unroll
+            for (int s4 = 0; s4 < 4; s4++)
+            {
+                const int j0 = 16 * b + 4 * s4;
+                fn_u32 w[4];   // [target lane], then [source lane]
+#pragma unroll
+                for (int L = 0; L < 4; L++)
+                {
+                    w[L] = fn_e4m3(o[mr][j0 + L][2 * e] * id) | (fn_e4m3(o[mr][j0 + L][2 * e + 1] * id) << 8);
+                }
+#pragma unroll
+                for (int bit = 1; bit <= 2; bit <<= 1)
+                {
+#pragma unroll
+                    for (int i = 0; i < 4; i++)
+                    {
+                        if ((i & bit) == 0)
+                        {
+                            const bool upper = (c4 & bit) != 0;
+                            const fn_u32 r2 = __shfl_xor_sync(0xffffffffu, upper ? w[i] : w[i | bit], bit);
+                            if (upper)
+                            {
+                                w[i] = r2;
+                            }
+                            else
+                            {
+                                w[i | bit] = r2;
+                            }
+                        }
+                    }
+                }
+                fn_stw2(rb + col0 + 8 * (j0 + c4), w[0] | (w[1] << 16), w[2] | (w[3] << 16), live);
+            }
+            const fn_u32 block = col0 / 128 + b;
+            fn_st1((float*)(rb + FN_F8K) + block, d, live && c4 == 0);
+#if F8_XCAP > 0
+            fn_st1((float*)(f8base + (fn_u64)F8_XCAP * FN_F8ROW) + (fn_u64)block * F8_XCAP + row, d, live && c4 == 0);
+#endif
+        }
+    }
+#endif
 #endif
 }
