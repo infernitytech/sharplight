@@ -311,7 +311,8 @@ public class ChannelsLastTests
 
         var nchw = Run(false);
         var cl = Run(true);
-        Assert.Equal(3, cl.Ops.OfType<FakeQuantOp>().Count());
+        // Each chain runs as a FakeQuantOp or in a conv epilogue (#1923): three either way.
+        Assert.Equal(3, cl.Ops.Sum(o => o.Name.Split("FakeQuant").Length - 1));
         Assert.Empty(cl.Ops.OfType<ConvOp>());
         Assert.Empty(cl.Ops.OfType<CopyOp>());
         Kit.AssertClose(nchw.Y, cl.Y, S2 * 1.001, 0, $"N={N}");

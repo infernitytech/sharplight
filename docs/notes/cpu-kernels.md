@@ -181,6 +181,17 @@ elementwise ops (as `FakeQuantOp`, which was dense-only until #1922 and cost 17 
 whole channels-last input too. `MaxLayoutDepth` (64) is a recursion guard, not a cost limit: a static QDQ CNN has 9 ops between two
 convs, and the old limit of 8 kept those convs NCHW by accident (benchmarks/1922.md).
 
+## Fake-quantization in conv epilogues (#1923)
+
+`OutputEpilogue.Tail` (`EpilogueStage`) holds steps after the activation: fake-quantizations (`FakeQuantOp`'s arithmetic, one-element
+constant s / d), Adds of computed tensors in the output's layout, scaled Adds (`y + fl(codes · d)`) and activations. Only conv callers ask
+for it (`AbsorbEpilogue(..., quantTail: true)`), and every op taking such an epilogue must apply `ApplyTail` after its activation (`Apply` /
+`ApplyFrom` / `ApplyTile` do; the channels-last direct, Winograd and depthwise kernels call it per stored tile). An epilogue with a tail takes no
+`Shortcut`, and a tail addend pins the output to its own buffer like `Residual` (`HasResidual`). Dequantizing products `Mul(codes, d)` read
+only by an Add, whose codes have other readers too, are planned as deferred (`PlanDeferredDequants`) and lowered before their Add unless a
+tail took them as a scaled addend; one left over at the end of lowering throws. Bit-identity relies on each step rounding as the separate
+op does (no FMA contraction, true division).
+
 ## Per-run allocations (#1525)
 
 A warm `CompiledModel.Run` on the CPU allocates ~0 B on the calling thread; `EmbeddingBufferOwnershipTests.Batch_embed_allocates_no_vectors`
