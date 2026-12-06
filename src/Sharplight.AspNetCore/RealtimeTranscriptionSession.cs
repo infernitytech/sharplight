@@ -51,7 +51,7 @@ internal sealed class RealtimeTranscriptionSession(WebSocket socket, RealtimeTra
     /// </summary>
     public Func<Task<(IVoiceActivityDetector Detector, IDisposable? Lease)?>>? DefaultVoiceActivity { get; init; }
 
-    /// <summary>Acquires a recognizer by the session's model name (<see langword="null"/>: the default) when none is <see cref="Bound"/>; called at the first turn.</summary>
+    /// <summary>Acquires a recognizer by the session's model name (<see langword="null"/>: the default) when none is <see cref="Bound"/>; called at the first turn, or with server turn detection at the first audio (#1786).</summary>
     public required Func<string?, Task<(ISpeechRecognizer Recognizer, string? Name)>> Acquire { get; init; }
 
     protected override string CreatedEvent => beta ? "transcription_session.created" : "session.created";
