@@ -50,6 +50,13 @@ internal sealed class MatMulPlan
     public bool Frag8 => SplitHalf && Macros.ContainsKey("GEMM_FRAG8");
 
     /// <summary>
+    /// True when the split-f16 GEMM keeps 128-token tiles above <c>GraphLowerer.SplitHalfTile64MaxRows</c> rows (#1747): its three-product
+    /// form reads x as the block-split rows its producer wrote (<c>X_BLOCKS</c>), which ran slower on 64-token tiles (ViT-B/16 [3072 → 768]
+    /// at 1,576 rows 223 → 247 µs, RTX 4090 Vulkan). See <c>GraphLowerer.Gemm2TileRowsFor</c>.
+    /// </summary>
+    public bool WideSplitTiles { get; init; }
+
+    /// <summary>
     /// True when the split-f16 GEMM runs on Metal 4 tensor operations (<c>gemm_sg</c> with <c>GEMM_TM</c> 2 and <c>GEMM_SPLIT</c>: f32
     /// weights under strict precision on Apple GPU family 10, #1318; f16 / bf16 weights with <see cref="SplitActivationsOnly"/>, #999)
     /// instead of <c>gemm_cm2</c>.

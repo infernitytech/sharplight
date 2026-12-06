@@ -221,10 +221,10 @@ public class Qwen25OmniToken2WavTests
     private static string Provider(bool gpu) => gpu ? TestGpu.ProviderName : "cpu";
 
     /// <summary>
-    /// CUDA runs these graphs in float32 like the CPU (#1030 on the RTX 5090: every error within 2x the CPU's, waveform 9.6e-5), so it gets the CPU bound;
-    /// Metal and Vulkan keep #870's looser bounds until they are measured.
+    /// CUDA and Metal run these graphs in float32 like the CPU (#1030 on the RTX 5090, #1867 on the M6: every error within 2x the CPU's, waveform 9.6e-5 / 3.2e-5),
+    /// so they get the CPU bound; Vulkan keeps #870's looser bounds until it is measured (#1868).
     /// </summary>
-    private static double Bound(bool gpu, double cpu, double otherGpu) => gpu && TestGpu.ProviderName != "cuda" ? otherGpu : cpu;
+    private static double Bound(bool gpu, double cpu, double otherGpu) => gpu && TestGpu.ProviderName is not ("cuda" or "metal") ? otherGpu : cpu;
 
     private static double RelativeError(float[] reference, float[] actual)
     {

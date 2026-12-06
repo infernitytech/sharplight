@@ -153,6 +153,64 @@ public sealed class QuantizedProductGemmTests
     }
 
     /// <summary>
+    /// A QDQ encoder's MLP (#1747, ViT-B/16's widths): x [T, 768] → QDQ → int8 up projection + bias → GELU → f32-weights down projection [3072 → 768] (the projection
+    /// static int8 QDQ files leave unquantized) + residual. On Vulkan devices with the mma accumulator layout the int8 GEMM's store writes
+    /// the GELU output as the block-split rows (block-scaled under fast precision) the down projection's split-f16 GEMM reads
+    /// (<c>Y_SPLIT</c>, label "→block-split"), so no <c>split_rows</c> launch converts its f32 rows; at 4 rows (matvec) and 40 (below the store's
+    /// split rows) the f32 rows are converted as before. Matches the CPU oracle at every step (fast precision: single f16 products, so a
+    /// tolerance relative to the output's RMS, as with the store off).
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Strict, false)]
+    [InlineData(MatrixPrecision.Fast, false)]
+    [InlineData(MatrixPrecision.Fast, true)]
+    public void QdqMlpDownProjectionReadsTheInt8GemmsSplitRows(MatrixPrecision precision, bool elementwiseReader)
+    {
+        Gpu.Require();
+        const int Width = 768, Hidden = 3072;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, Width);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        var scale = Constant("sx", [InputScale], 1);
+        var codes = b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", x, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        var w = Rnd.F((long)Hidden * Width, 1747, 127f);
+        for (int r = 0; r < Hidden; r++)
+        {
+            float s = 0.0005f * (1 + r % 7);
+            w[r * Width] = 127;
+            for (int c = 0; c < Width; c++)
+            {
+                w[r * Width + c] = MathF.Round(w[r * Width + c]) * s;
+            }
+        }
+
+        var h = b.Emit1("Gelu", [b.Add(b.MatMul(codes, tg.WF("w1", w, Hidden, Width)), Constant("b1", Rnd.F(Hidden, 7, 0.5f), Hidden))]);
+        var y = b.Add(b.Add(b.MatMul(h, tg.WF("w2", Rnd.F((long)Width * Hidden, 8, 0.02f), Width, Hidden)), Constant("b2", Rnd.F(Width, 9, 0.5f), Width)), x);
+        b.Output("y", y);
+        if (elementwiseReader)
+        {
+            // An elementwise op reads the GELU output too: the store keeps writing its f32 rows next to the split rows (Y_SPLIT 1).
+            b.Output("s", b.Mul(h, h));
+        }
+
+        var g = GraphOptimizer.Default.Optimize(b.Build()).Graph;
+        var labels = new List<string>();
+        Step Rows(int t) => new(t, 0, [(x, Rnd.F((long)t * Width, 3 + t, 2f))]);
+        Diff.Check("MatMul.qdq-mlp", g, [Rows(4), Rows(40), Rows(600)], atol: 2e-3, rtol: 2e-3, maxTokens: 600, precision: precision,
+            rmsTol: precision == MatrixPrecision.Fast ? 5e-3 : 0,
+            what: $"QDQ MLP {precision} elementwise reader {elementwiseReader}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        var features = Gpu.Device!.Info.Features;
+        Assert.SkipUnless(features.Contains(DeviceFeatures.MatrixInt8) && features.Contains(DeviceFeatures.MatrixMmaLayout)
+            && Gpu.Device.Info.Provider != CudaProvider.ProviderName, "The int8 GEMM's split-row store needs Vulkan with int8 matrices and the mma layout.");
+        Assert.True(labels.Any(l => l.Contains("mmq fused[", StringComparison.Ordinal) && l.Contains("Gelu] →block-split", StringComparison.Ordinal))
+            && !labels.Any(l => l.Contains("split_rows", StringComparison.Ordinal)), string.Join(" | ", labels));
+    }
+
+    /// <summary>
     /// x [T, K] → QDQ → q / k / v products (int8 codes × row scales, one x) → output QDQ (each its own scale) → + bias, as an ONNX QDQ
     /// encoder's attention projections import (#1710): the optimizer merges them into one product over the concatenated rows.
     /// </summary>

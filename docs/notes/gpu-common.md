@@ -47,6 +47,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are written into their channel ranges. A staging launch (`conv_cl_stage`) per conv cost reduced precision ~20 % on NVIDIA Vulkan. A new
   producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /
   `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` stage per conv for A/B.
+- Time-major sequence convs on the matmul kernels: dense Conv1d as im2col + GEMM (#939 / #985 / #1045 / #1860 row bounds,
+  `Conv1dGemmRows`), pointwise SequenceConv2d as transposes around a GEMM (#1420), dense ConvTranspose1d of a constant kernel as a GEMM
+  into Z [T, O·K] through the host-transposed [O·K, C] kernel + the `convt1d-add` overlap-add (#1869, benchmarks/1869.md,
+  `ConvTranspose1dGemm`; `SHARPLIGHT_CONVT1D_GEMM=0`). The generated direct kernels stay for grouped / small ones only.
 - conv_cl tiles (#906, benchmarks/906.md): the plain form shrinks its tile while the grid stays under `TargetWorkgroups` (64 → 32
   pixels, then 2 → 1 subgroup rows) and takes 32-value K steps below a quarter of it, so K splits (the 64-value steps need K >= 512
   to split at all). The scaled form keeps its own rule (FragN / WarpsM whole). `SHARPLIGHT_CONV_CL_TILE` overrides both for sweeps
@@ -264,6 +268,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   form's precision and nearly its speed. The per-block accumulation (`XB_ACC_ADD`: each block summed from zero, one multiply-add per accumulator
   element and block) stays for the three-product reader and as `SHARPLIGHT_XBLOCKS_ROW_REF=0`. Loading the scales once per 4 blocks and
   shuffling them across the row's lanes was 10-20 % slower (conditional loads in FETCH).
+  Split-f16 token tiles (#1747, benchmarks/1747.md): gemm_cm2's split-f16 form takes 64-token tiles at every row count for weights of up to
+  16M values (`SplitHalfTile64MaxWeights`; encoders), except the three-product `X_BLOCKS` reader (`MatMulPlan.WideSplitTiles`, decided in
+  `PlanMatMul` from `_splitCopies`, so the plan's splits and its launches agree), which keeps the earlier rule (64 up to 256 rows on grids of
+  < 160 128-token workgroups). The 128-token split tile runs one 8-warp workgroup per SM. `SHARPLIGHT_SPLIT_TILE64_MAX_WEIGHTS` /
+  `_MAX_ROWS` / `_MAX_WORKGROUPS` override the thresholds (A/B).
   Reduced precision (f16 activations) takes the same single-product form for constant f32 weights on `MatrixF16` devices (#905,
   benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
   weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul
