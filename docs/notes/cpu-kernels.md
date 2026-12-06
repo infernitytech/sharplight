@@ -181,6 +181,33 @@ elementwise ops (as `FakeQuantOp`, which was dense-only until #1922 and cost 17 
 whole channels-last input too. `MaxLayoutDepth` (64) is a recursion guard, not a cost limit: a static QDQ CNN has 9 ops between two
 convs, and the old limit of 8 kept those convs NCHW by accident (benchmarks/1922.md).
 
+## Fake-quantization in conv epilogues (#1923)
+
+`OutputEpilogue.Tail` (`EpilogueStage`) holds steps after the activation: fake-quantizations (`FakeQuantOp`'s arithmetic, one-element
+constant s / d), Adds of computed tensors in the output's layout, scaled Adds (`y + fl(codes · d)`) and activations. Only conv callers ask
+for it (`AbsorbEpilogue(..., quantTail: true)`), and every op taking such an epilogue must apply `ApplyTail` after its activation (`Apply` /
+`ApplyFrom` / `ApplyTile` do; the channels-last direct, Winograd and depthwise kernels call it per stored tile). An epilogue with a tail takes no
+`Shortcut`, and a tail addend pins the output to its own buffer like `Residual` (`HasResidual`). Dequantizing products `Mul(codes, d)` read
+only by an Add, whose codes have other readers too, are planned as deferred (`PlanDeferredDequants`) and lowered before their Add unless a
+tail took them as a scaled addend; one left over at the end of lowering throws. Bit-identity relies on each step rounding as the separate
+op does (no FMA contraction, true division).
+
+Both `FakeQuantOp` and the epilogue stages call `FakeQuantKernel` (#1928), so the arithmetic lives in one place. Its reciprocal path
+(`SHARPLIGHT_CPU_FAKE_QUANT_RECIPROCAL=1`, off by default: slower than `vdivps` on Zen 5, benchmarks/1928.md) is bit-identical by the proof in
+its class comment; change its thresholds (`FakeQuantKernel.Plan`) only together with that proof and `FakeQuantKernelTests`. The IEEE
+`Vector*.Min` / `Max` lower to `vrangeps` + 2× `vfixupimmps` with AVX-512 (and similar sequences elsewhere) — as costly as the division
+there; `vminps` / `vmaxps` (`Avx.Min` / `Max`) equal them only for NaN-free values and bounds without the -0 / +0 sign mismatch. With the
+bound as the *first* operand (`vminps(hi, vmaxps(lo, k))`) a NaN k propagates like IEEE, and only lo = +0 (fixed by `+ 0`) and hi = -0 differ:
+the division loops use that (#1936; ~1.55x in cache, benchmarks/1936.md). Since #1939 the clips are shared (`VectorClip.Choose(lo, hi)` once
+per op / call → `ClipKind`, value-type generics `IVectorClip`: `IeeeClip`, `NativeClip`, `NativeZeroClip`, `NoClip` for (-∞, +∞)) and also used
+by the channels-last conv micro-kernels' fused activation store (`Kernel8x32<TClip>` ..., K chunks before the last and Winograd take
+`NoClip`), the unary Clip / HardSigmoid / HardSwish loops (`ClipLoops`) and the erf clamp; `SHARPLIGHT_CPU_NATIVE_CLIP=0` is the IEEE A/B
+everywhere (benchmarks/1939.md). Never swap the operands "because max is commutative" — `VectorClipTests` (structs, loops, every micro-kernel)
+and `FakeQuantKernelTests.NativeClipMatchesIeeeClip` catch it. Since #1941 `ChannelsLastDepthwiseOp` stores through `IFloatLanes.Clip<TClip>`
+(the lane types map to the `IVectorClip` widths; clip chosen once per op, shown in its profile detail as `clip <kind>`; `DepthwiseClipTests`,
+benchmarks/1941.md). Not converted: Elu / Celu
+(±0 semantics), and the ONNX Min / Max ops (`BinaryOp`, `ReduceOp`: NaN must propagate from either operand).
+
 ## Per-run allocations (#1525)
 
 A warm `CompiledModel.Run` on the CPU allocates ~0 B on the calling thread; `EmbeddingBufferOwnershipTests.Batch_embed_allocates_no_vectors`

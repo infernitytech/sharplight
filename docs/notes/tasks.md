@@ -101,12 +101,27 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `token_embedding.weight`, which the vision component shares) and modulates after the attention residual (`TowerBlocks.Layers(afterAttention)`).
   `OftPlatform` falls back to the checkpoint path for datasets without a platform keyword. `~/venvs/vla` has peft 0.11.1 for the FiLM reference.
   Assets: `~/models/vla/{openvla-oft-bridge,openvla-oft-xarm-film-bridge,tiny-openvla-oft-film,tiny-openvla-oft-aloha}`.
+  MiniVLA (#1911, model-support/1911.md): Prismatic *training* runs (`PrismaticVlaHfMapping`, model type `prismatic_vla` for a `config.json` with a
+  `vla` object; the importer opens `checkpoints/step-*.pt` instead of shards) map onto the same `openvla` adapter; what HF OpenVLA hard-codes comes from
+  openvla-mini's registries in the mapping (base VLMs, action tokenizers). Qwen2.5's text config is built from the checkpoint's shapes (opened once more in
+  `MapHyperParameters`), the head size from the backbone id. VQ actions decode on the host (`ResidualVqActionDecoder`); new decoder config keys
+  `promptSpecialTokens`, `promptLowercase`, `actionVq`, feature-extractor `cameras` / `imageCount` for the token path. FSDP checkpoints pickle tensors
+  via `_rebuild_from_type_v2` (accepted by `RestrictedUnpickler` only as a plain `torch.Tensor`). Assets on fedora-ws: `~/models/vla/{minivla-vq-libero90,
+  minivla-libero90,tiny-minivla}` (Qwen tokenizer in `tokenizer/`, VQ-VAE in `vq/`) and, in the catalog's install layout (tokenizer files and the
+  `pretrain_*` folder in the run folder, #1930), `~/models/vla/{minivla-history2-vq-libero90,minivla-wrist-vq-libero90,minivla-vq-bridge}`, clones `~/src/openvla-mini`, `~/src/vq_bet_official`, venv `~/venvs/minivla`.
   pi0 (#1805, model-support/1805.md): `Pi0HfMapping` (LeRobot `config.json` with `"type": "pi0"`, model type `lerobot_pi0`; statistics from the processors'
   state files, which `SafetensorsCheckpoint` skips as shards; PaliGemma's tokenizer files must be in the folder or `tokenizer/`) + `Pi0Adapter` / `Pi0Graph`
   (`pi0_vision` per camera; `pi0_sample` = prefix KV + the unrolled Euler steps in one run; the blockwise suffix mask is two unmasked attentions, because
   only a graph input's outermost dimension may be symbolic) + `Pi0ActionPredictor` (LeRobot's resize-with-pad and normalization on the host). Empty
   cameras are left out of the prefix (LeRobot masks them from every attention, so the result is the same). Assets on fedora-ws: `~/models/vla/{tiny-pi0,
   pi0-libero}` with `sharplight-reference/`, reference venv `~/venvs/pi0` (lerobot 0.7, transformers 5.22; tools/vla-reference/README.md).
+  pi0-FAST (#1906, model-support/1906.md): `Pi0FastHfMapping` (`"type": "pi0_fast"`, model type `lerobot_pi0_fast`; the Gemma via `Gemma1HfMapping` over a
+  text config derived from the tensors; the FAST tokenizer from `action_tokenizer/` or a folder named like `action_tokenizer_name` inside / beside the
+  policy) + `Pi0FastAdapter` (the canonical decoder with `decoder.embedding_input` + `decoder.embedding_lookahead`: the image + prompt prefix is one
+  bidirectional block of `MultimodalPrompt.Lookahead`; pi0's vision graph; f32 KV cache by default: f16 rounding flips pi0fast-base's late tokens,
+  #1926) + `Pi0FastActionPredictor` (the session gets max(BatchTokens, prefix) rows per pass so the prefix fits one pass) + `FastActionTokenizer`.
+  LeRobot's `from_pretrained` copies `lm_head` into `embed_tokens` only when the file lists `lm_head` after it (never: alphabetical), so fine-tunes keep
+  the two untied. Assets on 9031898e6dc8: `~/models/vla/{tiny-pi0-fast,pi0fast-libero,pi0fast-base}` with `sharplight-reference/`, `~/venvs/pi0`.
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the
@@ -322,6 +337,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   a pair mask, so the real rows equal the unpadded host trunk (`FoldingTrunkGraphTests`: random weights, CPU and GPU graph vs `FoldingTrunkBlock`,
   ~1e-6). The folding head's weights (`esmfold.*`) are exempt from `HalfOnGpu` (`HalfPrecisionMatrices`): f16 weights moved recycled structures by
   1.7 Å Cα. `SHARPLIGHT_FOLDING_DEVICE_TRUNK=0|1` forces host / graph. Timing: `ProteinStructureTimingTests` (opt-in `SHARPLIGHT_FOLD_BENCH=1`).
+  The sequence and triangle attentions are one batched `Attention` op each with a per-head mask [H, R, L] (#1919, `BatchedAttention.HasHeadMask`:
+  row i of the pair is sequence i, the pair bias + key-padding bias [h, j, k] is shared by every i), so the [i, h, j, k] logits are never written
+  and q / k / v stay in the linears' [i·j, h, d] rows.
 - Protein structure HTTP (#1871): `/v1/bio/structure` (same `BioSequenceApi`, `IProteinStructurePredictor` host task models), Sharplight.Serving.Tests
   `BioStructureApiTests` (fake helix predictor) and `BioStructureApiRealTests` (`~/models/hf/esmfold_v1`: config.json + the 8.4 GB `pytorch_model.bin`, the
   only weights file on the Hub; one pass of the 33-residue sequence of Embeddings.Tests' `esmfold_v1.json` on the CPU, skipped without it).

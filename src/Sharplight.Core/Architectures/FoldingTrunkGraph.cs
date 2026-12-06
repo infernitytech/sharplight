@@ -40,9 +40,6 @@ internal static class FoldingTrunkGraph
     /// <summary>The key bias of a padded residue: exp of it underflows to 0 and it stays finite in f16.</summary>
     public const float PaddedKeyBias = -30000f;
 
-    /// <summary>Attention logits per chunk of the triangle attentions at most (f32 values; the rows i are chunked beyond).</summary>
-    private const long LogitsPerChunk = 1L << 27;
-
     private const float NormEps = 1e-5f;
 
     /// <summary>Builds the trunk for <paramref name="length"/> (padded) residues.</summary>
@@ -98,19 +95,21 @@ internal static class FoldingTrunkGraph
             long d = sequenceHeadWidth;
             long heads = cs / d;
             var bias = b.LinearModule(Norm(z, m + ".pair_to_sequence.layernorm"), m + ".pair_to_sequence.linear");    // [i·j, h]
-            bias = b.Contiguous(b.Permute(b.Reshape(bias, p, p, heads), 2, 0, 1));                                      // [h, i, j]
-            bias = b.Add(bias, keyBias);
+            bias = b.Add(b.Contiguous(b.Permute(b.Reshape(bias, p, p, heads), 2, 0, 1)), keyBias);                      // [h, i, j]
             var y = Norm(s, m + ".layernorm_1");
             var qkv = b.Reshape(b.LinearModule(y, m + ".seq_attention.proj"), p, heads, 3 * d);                         // per head q | k | v
-            Value Part(int index) => b.Contiguous(b.Permute(b.Slice(qkv, 2, index * d, d), 1, 0, 2));                  // [h, n, d]
-            var logits = b.Emit1("BatchMatMul", [Part(0), Part(1)], Attributes.From(("trans_b", true), ("alpha", 1f / MathF.Sqrt(d))));
-            var probs = b.Emit1("Softmax", [b.Add(logits, bias)]);
-            var o = b.Emit1("BatchMatMul", [probs, Part(2)]);                                                            // [h, n, d]
-            o = b.Reshape(b.Contiguous(b.Permute(o, 1, 0, 2)), p, cs);
+            Value Part(int index) => b.Slice(qkv, 2, index * d, d);                                                     // [n, h, d]
+            var o = b.Reshape(Attention(Part(0), Part(1), Part(2), bias, d, p), p, cs);
             o = b.Mul(o, b.Sigmoid(b.LinearModule(y, m + ".seq_attention.g_proj")));
             s = b.Add(s, b.LinearModule(o, m + ".seq_attention.o_proj"));
             return b.Add(s, ResidualMlp(s, m + ".mlp_seq"));
         }
+
+        // Attention of q / k / v [n·rows, h, d] within each of the n sequences of `rows` rows, with the per-head bias [h, rows, rows] shared by
+        // all of them: the batched Attention op with a per-head mask (BatchedAttention.HasHeadMask), so the logits are never materialized (#1919).
+        private Value Attention(Value q, Value k, Value v, Value bias, long d, long rows)
+            => b.Emit1("Attention", [q, k, v, bias], Attributes.From(("scale", 1f / MathF.Sqrt(d)), ("causal", false),
+                (BatchedAttention.RowsAttribute, rows), (BatchedAttention.KeysAttribute, rows)));
 
         // z[i, j] += o_proj(cat(q[j] ⊙ k[i], q[j] − k[i])) with q, k the halves of proj(LayerNorm(s)).
         private Value SequenceToPair(Value s, string m)
@@ -142,7 +141,8 @@ internal static class FoldingTrunkGraph
         }
 
         // Gated attention of every row i of x = LayerNorm(z) over its columns with the bias linear(x)[j, k, h] (TriangleAttention); around the ending
-        // node on the transpose of z, the update transposed back.
+        // node on the transpose of z, the update transposed back. Row i is sequence i of the batched attention: q / k / v stay in the linears'
+        // [i·j, h, d] rows and the bias [h, j, k] is shared by every row i.
         private Value TriangleAttention(Value z, string m, bool starting)
         {
             long d = pairHeadWidth;
@@ -151,32 +151,8 @@ internal static class FoldingTrunkGraph
             var bias = b.LinearModule(x, m + ".linear");
             long heads = bias.Shape[1].Fixed;
             bias = b.Add(b.Contiguous(b.Permute(b.Reshape(bias, p, p, heads), 2, 0, 1)), keyBias);                      // [h, j, k]
-            Value Heads(string name) => b.Permute(b.Reshape(b.LinearModule(x, m + ".mha." + name), p, p, heads, d), 0, 2, 1, 3); // [i, h, j, d]
-            var q = Heads("linear_q");
-            var k = Heads("linear_k");
-            var v = Heads("linear_v");
-            long rows = Math.Max(1, Math.Min(p, LogitsPerChunk / (heads * p * p)));
-            var parts = new List<Value>();
-            Value? previous = null;
-            for (long r0 = 0; r0 < p; r0 += rows)
-            {
-                long count = Math.Min(rows, p - r0);
-                Value Rows(Value t) => count == p ? t : b.Slice(t, 0, r0, count);
-                var qc = Rows(q);
-                if (previous is not null)
-                {
-                    // Chunks one after the other, so only one chunk's logits are alive.
-                    qc = b.After(qc, previous);
-                }
-
-                var logits = b.Emit1("BatchMatMul", [qc, Rows(k)], Attributes.From(("trans_b", true), ("alpha", 1f / MathF.Sqrt(d))));
-                var probs = b.Emit1("Softmax", [b.Add(logits, bias)]);
-                previous = b.Emit1("BatchMatMul", [probs, Rows(v)]);                                                    // [i, h, j, d]
-                parts.Add(previous);
-            }
-
-            var o = parts.Count == 1 ? parts[0] : b.Concat(0, [.. parts]);
-            o = b.Reshape(b.Contiguous(b.Permute(o, 0, 2, 1, 3)), p * p, heads * d);
+            Value Heads(string name) => b.Reshape(b.LinearModule(x, m + ".mha." + name), p * p, heads, d);              // [i·j, h, d]
+            var o = b.Reshape(Attention(Heads("linear_q"), Heads("linear_k"), Heads("linear_v"), bias, d, p), p * p, heads * d);
             o = b.Mul(o, b.Sigmoid(b.LinearModule(x, m + ".mha.linear_g")));
             var update = b.LinearModule(o, m + ".mha.linear_o");
             return starting ? update : Transpose(update);

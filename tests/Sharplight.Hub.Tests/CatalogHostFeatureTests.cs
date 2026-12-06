@@ -69,6 +69,43 @@ public sealed class CatalogHostFeatureTests
     }
 
     [Fact]
+    public void FilesCompanionIsRequiredOnTheVariant_AndGoesIntoAFolder()
+    {
+        // MiniVLA's VQ action decoder (#1930): a second catalog-only companion beside the tokenizer, with repository-relative paths.
+        var tokenizer = new CatalogCompanion
+        {
+            Id = "tokenizer", Role = CatalogCompanion.TokenizerRole, Label = "Tokenizer", Repository = "owner/Tokenizer", Revision = CatalogSamples.Commit,
+            Primary = "tokenizer.json", Files = [CatalogSamples.File("tokenizer.json")], IntoVariantFolder = true,
+        };
+        var vq = new CatalogCompanion
+        {
+            Id = "vq", Role = CatalogCompanion.FilesRole, Label = "VQ-VAE", Repository = "owner/Vq", Revision = CatalogSamples.Commit,
+            Primary = "", Files = [CatalogSamples.File("vq+libero/config.json"), CatalogSamples.File("vq+libero/checkpoints/model.pt")], IntoVariantFolder = true,
+        };
+        var variant = CatalogSamples.Variant(companions: ["tokenizer", "vq"]) with { Requires = [CatalogHostFeatures.Tokenizer, CatalogHostFeatures.Files] };
+        var entry = CatalogSamples.Entry("policy", variant) with { Companions = [tokenizer, vq] };
+
+        Assert.Contains(CatalogHostFeatures.Files, CatalogHostFeatures.Supported);
+        Assert.Equal([CatalogHostFeatures.Tokenizer, CatalogHostFeatures.Files], CatalogHostFeatures.UsedBy(entry, entry.Variants[0]));
+        Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(entry)));
+        Assert.Contains(CatalogValidator.Validate(CatalogSamples.Catalog(entry with { Variants = [variant with { Requires = [CatalogHostFeatures.Tokenizer] }] })),
+            problem => problem.Contains("'files' but does not list it", StringComparison.Ordinal));
+        Assert.Contains(CatalogValidator.Validate(CatalogSamples.Catalog(entry with { Companions = [tokenizer, vq with { IntoVariantFolder = false }] })),
+            problem => problem.Contains("a files companion is no auxiliary source", StringComparison.Ordinal));
+
+        // Folder-only companions fill no auxiliary role, so two of the same role are no "role filled twice".
+        var twoTokenizers = entry with
+        {
+            Variants = [variant with { Requires = [CatalogHostFeatures.Tokenizer] }],
+            Companions = [tokenizer, vq with { Role = CatalogCompanion.TokenizerRole }],
+        };
+        Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(twoTokenizers)));
+
+        // Hosts older than the role get the legacy copy, without the variant and its companions.
+        Assert.DoesNotContain(CatalogSamples.Catalog(entry).ForLegacyHosts().Entries, legacy => legacy.Variants.Count > 0 || legacy.Companions.Count > 0);
+    }
+
+    [Fact]
     public void RoleOfALaterHost_IsAcceptedOnlyWhenItsVariantsNeedThatHost()
     {
         var companion = new CatalogCompanion

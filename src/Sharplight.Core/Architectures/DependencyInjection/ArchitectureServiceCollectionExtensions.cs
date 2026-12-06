@@ -110,6 +110,8 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<OpenVlaOftActionPredictorFactory>()
                 .AddModelAdapter<Pi0Adapter>()
                 .AddTaskClientFactory<Pi0ActionPredictorFactory>()
+                .AddModelAdapter<Pi0FastAdapter>()
+                .AddTaskClientFactory<Pi0FastActionPredictorFactory>()
                 .AddCompositeModelAdapter<F5Adapter>()
                 .AddAuxiliaryArchitecture("vocos", AuxiliaryRoles.Vocoder)
                 .AddTaskClientFactory<F5SynthesizerFactory>()

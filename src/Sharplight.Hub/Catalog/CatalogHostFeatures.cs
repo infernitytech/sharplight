@@ -16,8 +16,14 @@ public static class CatalogHostFeatures
     /// </summary>
     public const string Tokenizer = "tokenizer";
 
+    /// <summary>
+    /// A companion in <see cref="CatalogCompanion.FilesRole"/> (#1930): hosts before it reject that role, so the variants using one require
+    /// this feature and those hosts list them as needing a newer version instead of rejecting the catalog.
+    /// </summary>
+    public const string Files = "files";
+
     /// <summary>The features this host implements.</summary>
-    public static IReadOnlyList<string> Supported { get; } = [Join, Tokenizer];
+    public static IReadOnlyList<string> Supported { get; } = [Join, Tokenizer, Files];
 
     /// <summary>The features of <paramref name="required"/> this host does not implement, in their order.</summary>
     /// <param name="required">Feature names, e.g. <see cref="CatalogVariant.Requires"/>.</param>
@@ -42,6 +48,11 @@ public static class CatalogHostFeatures
         if (sets.OfType<CatalogCompanion>().Any(companion => companion.AllRoles.Contains(CatalogCompanion.TokenizerRole, StringComparer.Ordinal)))
         {
             used.Add(Tokenizer);
+        }
+
+        if (sets.OfType<CatalogCompanion>().Any(companion => companion.AllRoles.Contains(CatalogCompanion.FilesRole, StringComparer.Ordinal)))
+        {
+            used.Add(Files);
         }
 
         return used;

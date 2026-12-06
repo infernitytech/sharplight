@@ -25,7 +25,7 @@ public static partial class CatalogValidator
         AuxiliaryRoles.Mmproj, AuxiliaryRoles.Draft, AuxiliaryRoles.Vocoder, AuxiliaryRoles.TextEncoder, AuxiliaryRoles.SecondTextEncoder,
         AuxiliaryRoles.ThirdTextEncoder, AuxiliaryRoles.Vae, AuxiliaryRoles.Lora, AuxiliaryRoles.SecondTransformer, AuxiliaryRoles.ImageEncoder,
         AuxiliaryRoles.TinyVae, AuxiliaryRoles.ControlNet, AuxiliaryRoles.TextRecognizer, AuxiliaryRoles.Audio, AuxiliaryRoles.TextLineOrientation,
-        CatalogCompanion.TokenizerRole,
+        CatalogCompanion.TokenizerRole, CatalogCompanion.FilesRole,
     ];
 
     /// <summary>The kind of text embedding models (not a <see cref="ModelKinds"/> value).</summary>
@@ -110,7 +110,9 @@ public static partial class CatalogValidator
             Problem("more than one variant is recommended");
         }
 
-        var roles = entry.Variants.Select(variant => variant.Companions.SelectMany(id => entry.Companions.Where(companion => companion.Id == id)).SelectMany(companion => companion.AllRoles).ToList());
+        // Roles of the companions passed as auxiliary sources; files that go into or beside the variant's folder (two tokenizers of pi0-FAST, #1906) fill no role.
+        var roles = entry.Variants.Select(variant => variant.Companions.SelectMany(id => entry.Companions.Where(companion => companion.Id == id))
+            .Where(companion => !companion.IntoVariantFolder && !companion.BesideVariantFolder).SelectMany(companion => companion.AllRoles).ToList());
         if (roles.Any(list => list.Count != list.Distinct().Count()))
         {
             Problem("a variant fills a companion role twice");
@@ -191,9 +193,9 @@ public static partial class CatalogValidator
                 Problem($"companion {companion.Id}: unknown role '{role}'");
             }
 
-            if (companion.AllRoles.Contains(CatalogCompanion.TokenizerRole) && !companion.IntoVariantFolder && !companion.BesideVariantFolder)
+            foreach (var role in companion.AllRoles.Intersect(CatalogCompanion.FolderOnlyRoles).Where(_ => !companion.IntoVariantFolder && !companion.BesideVariantFolder))
             {
-                Problem($"companion {companion.Id}: a {CatalogCompanion.TokenizerRole} companion is no auxiliary source; it needs intoVariantFolder or besideVariantFolder");
+                Problem($"companion {companion.Id}: a {role} companion is no auxiliary source; it needs intoVariantFolder or besideVariantFolder");
             }
 
             if (!entry.Variants.Any(variant => variant.Companions.Contains(companion.Id)))

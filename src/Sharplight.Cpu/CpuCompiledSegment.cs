@@ -64,17 +64,24 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             PlanConcatsInPlace();
             PlanConvInputActivations();
             PlanDynamicInt8Products();
+            PlanDeferredDequants();
             var progress = new LoadProgressCounter(options.Progress, LoadStage.Compiling, segment.Nodes.Count, device.Info.Name);
             foreach (var node in segment.Nodes)
             {
                 options.CancellationToken.ThrowIfCancellationRequested();
                 _lowering++;
-                if (!_absorbed.Contains(node))
+                if (!_absorbed.Contains(node) && !_deferredDequants.Contains(node))
                 {
+                    LowerDeferredInputs(node, device);
                     Lower(node, device);
                 }
 
                 progress.Add();
+            }
+
+            if (_deferredDequants.Count > 0)
+            {
+                throw new InvalidOperationException($"CPU lowering left {_deferredDequants.Count} deferred dequantizing products uncomputed (#1923).");
             }
 
             _dynamicInt8.Clear();   // the plans hold the weights' int8 codes, which the ops have encoded

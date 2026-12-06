@@ -77,6 +77,26 @@ internal sealed class OpenVlaAdapter : IModelAdapter
     /// </summary>
     public const string LetterboxFillKey = "letterboxFill";
 
+    /// <summary>
+    /// Feature-extractor configuration key (Prismatic VLA runs with an image sequence, #1911): the camera names of the images in the order the model
+    /// takes them (JSON array; absent: one third-person image).
+    /// </summary>
+    public const string CamerasKey = "cameras";
+
+    /// <summary>Decoder configuration key (#1911): whether the prompt's text may name special tokens (Qwen's <c>&lt;|im_start|&gt;</c>); absent: false.</summary>
+    public const string PromptSpecialTokensKey = "promptSpecialTokens";
+
+    /// <summary>Decoder configuration key (#1911): whether the instruction is lower-cased before it goes into the prompt (openvla-mini's predict_action).</summary>
+    public const string PromptLowercaseKey = "promptLowercase";
+
+    /// <summary>
+    /// Decoder configuration key (MiniVLA's VQ action tokenizers, #1911): the residual-VQ action decoder, JSON <c>{groups, codebookSize, horizon,
+    /// actionDim, scale}</c>: one generated token per group is code <c>clamp(vocab - 1 - t, 0, codebookSize - 1)</c>; the sum of the groups' code vectors
+    /// (<c>action_vq.codebooks</c>) goes through the ReLU MLP <c>action_vq.decoder.{0,1,2}</c> to <c>horizon × actionDim</c> normalized actions (times
+    /// <c>scale</c>). Absent for per-dimension bins.
+    /// </summary>
+    public const string ActionVqKey = "actionVq";
+
     /// <summary>Feature-extractor configuration key (OpenVLA-OFT): the area of the center crop (0 or absent: none).</summary>
     public const string CropScaleKey = "cropScale";
 
@@ -129,10 +149,24 @@ internal sealed class OpenVlaAdapter : IModelAdapter
             (ActionBinsKey, src.Arch<int>("action.bins")),
             (ActionVocabKey, src.Arch<int>("action.vocab_size")),
             (PromptTemplateKey, src.Arch<string>("prompt.template")),
-            (PromptSuffixKey, src.Arch("prompt.suffix_token", -1))), StringComparer.Ordinal)
+            (PromptSuffixKey, src.Arch("prompt.suffix_token", -1)),
+            (PromptSpecialTokensKey, src.Arch("prompt.special_tokens", false)),
+            (PromptLowercaseKey, src.Arch("prompt.lowercase", false))), StringComparer.Ordinal)
         {
             [ActionStatisticsKey] = ComponentConfig.Element(JsonNode.Parse(src.Arch("action.statistics", "{}"))),
         };
+        if (src.Arch("action.vq.groups", 0) is > 0 and var groups)
+        {
+            decoderConfig[ActionVqKey] = ComponentConfig.Element(new JsonObject
+            {
+                ["groups"] = groups,
+                ["codebookSize"] = src.Arch<int>("action.vq.codebook_size"),
+                ["horizon"] = src.Arch<int>("action.vq.horizon"),
+                ["actionDim"] = src.Arch<int>("action.vq.action_dim"),
+                ["scale"] = src.Arch("action.vq.scale", 1f),
+            });
+        }
+
         var description = new ModelDescription
         {
             Kind = ModelKinds.RobotAction,
@@ -141,7 +175,7 @@ internal sealed class OpenVlaAdapter : IModelAdapter
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = FeatureExtractorConfig(src, processors),
+                    Config = ImageSequenceConfig(src, FeatureExtractorConfig(src, processors)),
                 },
                 new ModelComponent
                 {
@@ -186,6 +220,22 @@ internal sealed class OpenVlaAdapter : IModelAdapter
         if (src.Arch("image.letterbox_fill", "") is { Length: > 0 } fill)
         {
             config[LetterboxFillKey] = ComponentConfig.Element(JsonNode.Parse(fill));
+        }
+
+        return config;
+    }
+
+    // Prismatic VLA runs with an image sequence (#1911): the image count and the cameras' names.
+    private static Dictionary<string, System.Text.Json.JsonElement> ImageSequenceConfig(ModelSource src, Dictionary<string, System.Text.Json.JsonElement> config)
+    {
+        if (src.Arch("images", 1) is > 1 and var images)
+        {
+            config[ImageCountKey] = ComponentConfig.Element(images);
+        }
+
+        if (src.Arch("image.cameras", "") is { Length: > 0 } cameras)
+        {
+            config[CamerasKey] = ComponentConfig.Element(JsonNode.Parse(cameras));
         }
 
         return config;

@@ -59,7 +59,7 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
     /// The timm ViTs Prismatic's fused backbones use: head size and layout (timm 0.9's model definitions; both use timm's default exact GELU, OpenVLA
     /// overrides no activation). Width and depth come from the weights.
     /// </summary>
-    private static readonly Dictionary<string, TimmVit> s_vits = new(StringComparer.Ordinal)
+    internal static readonly Dictionary<string, TimmVit> s_vits = new(StringComparer.Ordinal)
     {
         ["vit_large_patch14_reg4_dinov2"] = new(HeadSize: 64, Registers: 4, ClassToken: true, Activation: "gelu"),
         ["vit_so400m_patch14_siglip_224"] = new(HeadSize: 72, Registers: 0, ClassToken: false, Activation: "gelu"),
@@ -379,7 +379,7 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
     }
 
     // One timm ViT tensor under the canonical image-tower names (ImageTowerGraph / TowerBlocks); nothing for the parts past the tapped block.
-    private static IEnumerable<WeightInfo> MapTowerTensor(string local, WeightInfo info, string p, TimmVit vit, int layers, int patch)
+    internal static IEnumerable<WeightInfo> MapTowerTensor(string local, WeightInfo info, string p, TimmVit vit, int layers, int patch)
     {
         string[] parts = local.Split('.');
         if (parts[0] == "blocks")
@@ -549,9 +549,9 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
             : throw new NotSupportedException("openvla: config.json has no timm_model_ids.");
 
     // timm ids may carry a pretrained tag ("vit_large_patch14_reg4_dinov2.lvd142m").
-    private static string BaseId(string id) => id.Split('.')[0];
+    internal static string BaseId(string id) => id.Split('.')[0];
 
-    private static int PatchSize(string id)
+    internal static int PatchSize(string id)
     {
         string baseId = BaseId(id);
         int at = baseId.IndexOf("patch", StringComparison.Ordinal);
@@ -630,7 +630,7 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
 
     // Statistics → {dataset: {low, high, mask[, proprio: {low, high, mask}]}}: q01 / q99 (bounds: min / max) of the actions and, for openvla-oft, of the
     // robot state.
-    private static JsonObject ActionStatistics(IEnumerable<KeyValuePair<string, JsonElement>> datasets, bool bounds, bool proprio)
+    internal static JsonObject ActionStatistics(IEnumerable<KeyValuePair<string, JsonElement>> datasets, bool bounds, bool proprio)
     {
         var result = new JsonObject();
         foreach (var (name, dataset) in datasets)
@@ -735,5 +735,5 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
         };
     }
 
-    private sealed record TimmVit(int HeadSize, int Registers, bool ClassToken, string Activation);
+    internal sealed record TimmVit(int HeadSize, int Registers, bool ClassToken, string Activation);
 }
