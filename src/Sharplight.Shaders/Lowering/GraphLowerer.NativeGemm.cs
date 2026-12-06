@@ -201,7 +201,7 @@ internal sealed partial class GraphLowerer
     /// <c>gemm_fp8_native.cu</c>; the decode form's tiles above <see cref="BatchInvariantFp8SplitLaunchMaxRows"/> rows); the rows up to that
     /// are left to the split launch of <see cref="EmitNativeFp8SplitDecode"/> (no variants for them here).
     private KernelVariant[] NativeFp8Variants(long n, long k, string? dualEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows,
-        bool uniformScales = false, bool? streamK = null, long y16Min = 0, bool residual = false, int kSplit = 1)
+        bool uniformScales = false, bool? streamK = null, long y16Min = 0, bool residual = false, int kSplit = 1, ResidualBf16Rows res16 = default)
     {
         bool dual = dualEpilogue is not null;
         if (residual && (dual || y16Min > 0 || minRows <= NativeFp8DecodeFormMaxRows))
@@ -219,6 +219,7 @@ internal sealed partial class GraphLowerer
         if (residual)
         {
             tileRes!["F8N_RES"] = "1";
+            res16.AddMacros(tileRes);
         }
 
         if (kSplit > 1)
@@ -252,7 +253,7 @@ internal sealed partial class GraphLowerer
             {
                 return streamK is true && !NativeFp8StreamKUsed(n, k, minRows, maxRows)
                     ? [] : NativeFp8TmaVariants(n, k, dualEpilogue, xcap, Serves, rows, uniformScales: uniformScales, streamK: streamK,
-                        y16Min: y16Min > 0 ? [TmaY16Min(y16Min, tileMin)] : null, residual: residual, kSplit: kSplit);
+                        y16Min: y16Min > 0 ? [TmaY16Min(y16Min, tileMin)] : null, residual: residual, kSplit: kSplit, res16: res16);
             }
 
             if (streamK is true)
@@ -656,7 +657,8 @@ internal sealed partial class GraphLowerer
     /// which it stores its output as bf16 (<c>Y16_MIN</c>, <c>Y16_MIN_1</c>, <c>Y16_MIN_2</c>, #1300; 0: never, 1: at every step, see
     /// <see cref="TmaY16Min"/>); such kernels go into <see cref="_bf16StoreKernels"/>.
     private KernelVariant[] NativeFp8TmaVariants(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap = 0,
-        bool uniformScales = false, long[]? multiWidths = null, bool? streamK = null, long[]? y16Min = null, bool residual = false, int kSplit = 1)
+        bool uniformScales = false, long[]? multiWidths = null, bool? streamK = null, long[]? y16Min = null, bool residual = false, int kSplit = 1,
+        ResidualBf16Rows res16 = default)
     {
         if (kSplit > 1 && (dualEpilogue is not null || qcap > 0 || streamK is true || !NativeFp8TmaSlices))
         {
@@ -687,7 +689,7 @@ internal sealed partial class GraphLowerer
         {
             var all = serves;
             wide = NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => all(b) && NativeFp8WideRows(rows(b), n), rows, qcap, uniformScales, multiWidths,
-                partial: false, streamK: false, y16Min, wide: true, residual: residual);
+                partial: false, streamK: false, y16Min, wide: true, residual: residual, res16: res16);
             serves = b => all(b) && !NativeFp8WideRows(rows(b), n);
         }
 
@@ -695,7 +697,7 @@ internal sealed partial class GraphLowerer
         if (DiagnosticSwitches.NativeFp8Partial is false)
         {
             return Plus(NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min,
-                residual: residual, kSplit: kSplit));
+                residual: residual, kSplit: kSplit, res16: res16));
         }
 
         // A batch whose last token tile holds at most 96 rows runs the form whose consumer warps multiply only their fragments with rows
@@ -703,9 +705,9 @@ internal sealed partial class GraphLowerer
         bool Tail(Bindings b) => rows(b) % NativeFp8Tile is > 0 and <= NativeFp8PartialMaxTailRows;
         return Plus(
             NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => serves(b) && Tail(b), rows, qcap, uniformScales, multiWidths, partial: true, streamK is true, y16Min,
-                residual: residual, kSplit: kSplit),
+                residual: residual, kSplit: kSplit, res16: res16),
             NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min, residual: residual,
-                kSplit: kSplit));
+                kSplit: kSplit, res16: res16));
     }
 
     /// <summary>
@@ -772,7 +774,8 @@ internal sealed partial class GraphLowerer
     /// <paramref name="kSplit"/> above 1, the tiles sum that many K slices (<c>F8N_SLICES</c>, <see cref="NativeFp8TmaSlices"/>).
     /// </summary>
     private KernelVariant NativeFp8TmaVariant(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap,
-        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false, bool residual = false, int kSplit = 1)
+        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false, bool residual = false, int kSplit = 1,
+        ResidualBf16Rows res16 = default)
     {
         bool dual = dualEpilogue is not null;
         long rowBytes = k + k / 32;
@@ -789,6 +792,7 @@ internal sealed partial class GraphLowerer
         {
             // The residual rows are the argument after y (pointer 3); the maps cover pointers 0 and 1 only (no MULTI).
             macros["F8N_RES"] = "1";
+            res16.AddMacros(macros);
         }
 
         if (multiWidths is not null)
@@ -1078,7 +1082,7 @@ internal sealed partial class GraphLowerer
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
         bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null, string? epilogueSource = null, int storeBytes = 4,
-        Func<long, bool>? servedRows = null)
+        Func<long, bool>? servedRows = null, ResidualBf16Rows res16 = default)
     {
         bool dual = dualEpilogue is not null;
         if (y16Min is not null && y16Min.All(m => m == 0))
@@ -1146,6 +1150,7 @@ internal sealed partial class GraphLowerer
             {
                 // #1149: the residual rows (the argument after y) added in the store.
                 macros["H_RES"] = "1";
+                res16.AddMacros(macros);
             }
 
             if (rangeScales is { } scales)

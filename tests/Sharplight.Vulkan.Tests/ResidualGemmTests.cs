@@ -14,6 +14,8 @@ namespace Sharplight.Vulkan.Tests;
 /// against the CPU at step sizes every GEMM form serves (matvec, skinny GEMM, split-K, the decode and prompt tiles; a K for which the prompt
 /// tiles run stream-K) and, in child runs with the switch on and off, bit for bit: the
 /// GEMM's store computes the same f32 add the norm's launch did. On devices without the hand-written GEMMs (not CUDA) nothing changes.
+/// The bf16 residual stream (#1483, <c>SHARPLIGHT_RESIDUAL_BF16=1</c>): s1 is then a bf16 plane from the residual stores' rows on, written by
+/// the first GEMM, read by its norm and by the second GEMM's store (NVFP4: the FP4 store reads f32, so the plane is not planned there).
 /// </summary>
 public sealed class ResidualGemmTests
 {
@@ -136,8 +138,8 @@ public sealed class ResidualGemmTests
         Directory.CreateDirectory(dir);
         try
         {
-            RunChild(new() { [OutVariable] = Path.Combine(dir, "on"), ["SHARPLIGHT_RESIDUAL_GEMM"] = "1" });
-            RunChild(new() { [OutVariable] = Path.Combine(dir, "off"), ["SHARPLIGHT_RESIDUAL_GEMM"] = "0" });
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "on"), ["SHARPLIGHT_RESIDUAL_GEMM"] = "1", ["SHARPLIGHT_RESIDUAL_BF16"] = "0" });
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "off"), ["SHARPLIGHT_RESIDUAL_GEMM"] = "0", ["SHARPLIGHT_RESIDUAL_BF16"] = "0" });
             var on = Directory.GetFiles(dir, "on.*").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToList();
             Assert.NotEmpty(on);
             foreach (string name in on)
@@ -145,6 +147,54 @@ public sealed class ResidualGemmTests
                 string off = "off" + name[2..];
                 Assert.True(File.ReadAllBytes(Path.Combine(dir, name)).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(dir, off))), $"{name[3..]} differs");
             }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// With the bf16 residual stream (child runs of <see cref="MatchesCpu"/>: the CPU's outputs within its tolerance) the steps below the
+    /// residual stores' rows (64 and fewer) are the f32 stream's bit for bit, and the prompt steps of the f16 / bf16 / FP8 cases differ (the
+    /// residual is rounded to bf16 there); the NVFP4 cases do not change.
+    /// </summary>
+    [Fact]
+    public void Bf16ResidualStreamRoundsOnlyPromptSteps()
+    {
+        Gpu.Require();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.NativeGemmF16), "The device has no hand-written GEMMs.");
+        Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.ResidualGemm, "SHARPLIGHT_RESIDUAL_GEMM=0");
+        string dir = Path.Combine(Path.GetTempPath(), $"sl-residual-bf16-{Environment.ProcessId}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "on"), ["SHARPLIGHT_RESIDUAL_BF16"] = "1" });
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "off"), ["SHARPLIGHT_RESIDUAL_BF16"] = "0" });
+            var rounded = new HashSet<string>();
+            foreach (string path in Directory.GetFiles(dir, "on.*"))
+            {
+                // on.<format>.<k>.<step>
+                string[] parts = Path.GetFileName(path).Split('.');
+                string format = parts[1];
+                int k = int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
+                int rows = (k > 1024 ? s_longKSteps : s_steps)[int.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture)];
+                bool same = File.ReadAllBytes(path).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(dir, "off" + Path.GetFileName(path)[2..])));
+                if (rows <= 64 || format.StartsWith("nvfp4", StringComparison.Ordinal))
+                {
+                    Assert.True(same, $"{format} K {k}, {rows} rows: differs from the f32 residual stream");
+                }
+                else if (!same)
+                {
+                    rounded.Add($"{format}.{k}");
+                }
+            }
+
+            string[] expected = Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8)
+                ? ["bf16.1024", "bf16.4096", "f16.1024", "f8e4m3_b128.1024", "f8e4m3_b128.4096"]
+                : ["bf16.1024", "bf16.4096", "f16.1024"];
+            Assert.Equal(expected, rounded.Order(StringComparer.Ordinal));
         }
         finally
         {
