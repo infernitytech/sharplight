@@ -695,6 +695,18 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8PoolCodes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CODES");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL_CONV=0</c>: a max pool over the int8 codes of an int8 convolution's store epilogue, folded into the
+    /// fused group after it (#1735), stays that group's launch instead of running in the convolution's store (<c>CI8_POOL</c>, #1904).
+    /// </summary>
+    public static bool ConvInt8PoolConv { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CONV");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL_ROWS=128|256</c>: the conv pixels per block of an int8 convolution with a folded max pool (#1904);
+    /// unset: the one computing the fewest rows.
+    /// </summary>
+    public static int? ConvInt8PoolRows { get; } = ReadInt("SHARPLIGHT_CONV_INT8_POOL_ROWS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_CODES=0</c>: an elementwise group that materializes both codes read by int8 convolutions and another value
     /// (a ResNet stage's first residual block: the quantized output and its dequantized value) stays its own launch instead of an int8
     /// convolution's store epilogue that writes the codes' int8 channels-last form (#1722).

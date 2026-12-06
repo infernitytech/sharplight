@@ -325,52 +325,92 @@ internal sealed partial class GraphLowerer
     /// <c>conv_int8.cu</c> (the dense int8 MMA GEMM's expressions, <see cref="NativeMmqEpilogueExpression"/>; one-element constants are
     /// float kernel arguments after the batch count, <see cref="EpilogueScalars"/>, <c>CI8_EPI_SCALARS</c>, #1740: convolutions differing
     /// only in their scales share one kernel), else Slang for <c>conv_int8.slang</c> (the elementwise launch's expressions, <see cref="OpExpr"/>,
-    /// one-element constants as literals).
+    /// one-element constants as literals). With <paramref name="pool"/> (CUDA) also its group over the pool's output as <c>CI8_POOL_EPI</c>
+    /// (always with the codes argument), whose operands and scalars follow the convolution's.
     /// </summary>
-    private (string Source, TensorRef[] Args, KernelArg[] Scalars)? ConvInt8EpilogueSource(Node conv, ConvEpilogue fused)
+    private (string Source, TensorRef[] Args, KernelArg[] Scalars)? ConvInt8EpilogueSource(Node conv, ConvEpilogue? fused, ConvInt8Pool? pool = null)
     {
-        if (fused.Group.Any(node => !s_nativeMmqEpilogueOps.Contains(node.Op.Name)))
+        bool cuda = _compiler.CompilesCuda(_opt.Target);
+        var args = new List<TensorRef>();
+        var scalars = new EpilogueScalars();
+        var functions = new StringBuilder();
+        var macros = new StringBuilder();
+
+        // One epilogue function over input value `input` (the local m0) of shape `shape`; its tensor operands join args (fields e0, e1, ...).
+        bool Function(string function, string macro, Value input, ConvEpilogue e, Shape shape, bool codesParameter)
+        {
+            if (e.Group.Any(node => !s_nativeMmqEpilogueOps.Contains(node.Op.Name)))
+            {
+                return false;
+            }
+
+            var name = new Dictionary<Value, string> { [input] = "m0" };
+            var inGroup = e.Group.Select(n => n.Output).ToHashSet();
+            var reads = new List<string>();
+            var parameters = new List<string>();
+            foreach (var v in e.Group.SelectMany(n => n.Inputs).Where(v => v != input && !inGroup.Contains(v)).Distinct())
+            {
+                if (EpilogueLiteral(v) is { } literal)
+                {
+                    name[v] = cuda ? scalars.Of(v) : literal;
+                    continue;
+                }
+
+                int kind = ConvEpilogueArgKind(v, shape);
+                if (kind < 0)
+                {
+                    return false;
+                }
+
+                name[v] = "a" + args.Count;
+                parameters.Add($", float a{args.Count}");
+                reads.Add(kind switch
+                {
+                    0 => $"p.e{args.Count}[0]",
+                    1 => $"p.e{args.Count}[o]",
+                    _ => $"p.e{args.Count}[r]",
+                });
+                args.Add(AsDenseF32(Ref(v), "conv-epilogue"));
+            }
+
+            var body = new StringBuilder();
+            foreach (var node in e.Group)
+            {
+                var local = "v" + name.Count;
+                string expression = cuda ? NativeMmqEpilogueExpression(node, name, scalars) : OpExpr(node, [.. node.Inputs.Select(i => name[i])]);
+                body.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {expression};");
+                name[node.Output] = local;
+            }
+
+            // The scalar parameters are all of the source's scalars (known once every function is written): {SCALARS} below.
+            string codesParam = !codesParameter ? "" : cuda ? ", float& codes" : ", out float codes";
+            string qualifiers = cuda ? "static __device__ __forceinline__ " : "";
+            functions.AppendLine(CultureInfo.InvariantCulture, $"{qualifiers}float {function}(float m0{string.Concat(parameters)}{{SCALARS}}{codesParam})");
+            functions.AppendLine("{");
+            functions.Append(body);
+            if (codesParameter)
+            {
+                functions.AppendLine(CultureInfo.InvariantCulture, $"    codes = {name[e.Codes ?? e.Output]};");
+            }
+
+            functions.AppendLine(CultureInfo.InvariantCulture, $"    return {name[e.Output]};");
+            functions.AppendLine("}");
+            string readList = string.Concat(reads.Select(r => ", " + r));
+            string define = codesParameter
+                ? $"#define {macro}(v, o, r, c) {function}(v{readList}{{READS}}, c)"
+                : $"#define {macro}(v, o, r) {function}(v{readList}{{READS}})";
+            macros.AppendLine(define);
+            return true;
+        }
+
+        if (fused is not null && !Function("sl_ci8_epi", "CI8_EPI", conv.Output, fused, conv.Output.Shape, fused.Codes is not null))
         {
             return null;
         }
 
-        bool cuda = _compiler.CompilesCuda(_opt.Target);
-        var name = new Dictionary<Value, string> { [conv.Output] = "m0" };
-        var inGroup = fused.Group.Select(n => n.Output).ToHashSet();
-        var args = new List<TensorRef>();
-        var reads = new List<string>();
-        var scalars = new EpilogueScalars();
-        foreach (var v in fused.Group.SelectMany(n => n.Inputs).Where(v => v != conv.Output && !inGroup.Contains(v)).Distinct())
+        if (pool is not null && !Function("sl_ci8_pool_epi", "CI8_POOL_EPI", pool.Pool.Output, pool.Group, pool.Pool.Output.Shape, true))
         {
-            if (EpilogueLiteral(v) is { } literal)
-            {
-                name[v] = cuda ? scalars.Of(v) : literal;
-                continue;
-            }
-
-            int kind = ConvEpilogueArgKind(v, conv.Output.Shape);
-            if (kind < 0)
-            {
-                return null;
-            }
-
-            name[v] = "a" + args.Count;
-            reads.Add(kind switch
-            {
-                0 => $"p.e{args.Count}[0]",
-                1 => $"p.e{args.Count}[o]",
-                _ => $"p.e{args.Count}[r]",
-            });
-            args.Add(AsDenseF32(Ref(v), "conv-epilogue"));
-        }
-
-        var body = new StringBuilder();
-        foreach (var node in fused.Group)
-        {
-            var local = "v" + name.Count;
-            string expression = cuda ? NativeMmqEpilogueExpression(node, name, scalars) : OpExpr(node, [.. node.Inputs.Select(i => name[i])]);
-            body.AppendLine(CultureInfo.InvariantCulture, $"    float {local} = {expression};");
-            name[node.Output] = local;
+            return null;
         }
 
         var src = new StringBuilder();
@@ -381,28 +421,13 @@ internal sealed partial class GraphLowerer
             src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI_SCALARS {scalars.Fields}");
         }
 
-        string codesParam = fused.Codes is null ? "" : cuda ? ", float& codes" : ", out float codes";
-        string qualifiers = cuda ? "static __device__ __forceinline__ " : "";
-        src.AppendLine(CultureInfo.InvariantCulture, $"{qualifiers}float sl_ci8_epi(float m0{string.Concat(args.Select((_, i) => $", float a{i}"))}{scalars.Parameters}{codesParam})");
-        src.AppendLine("{");
-        src.Append(body);
-
-        if (fused.Codes is { } codes)
-        {
-            src.AppendLine(CultureInfo.InvariantCulture, $"    codes = {name[codes]};");
-        }
-
-        src.AppendLine(CultureInfo.InvariantCulture, $"    return {name[fused.Output]};");
-        src.AppendLine("}");
-        if (fused.Codes is null)
-        {
-            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))}{scalars.Reads})");
-        }
-        else
+        src.Append(functions.Replace("{SCALARS}", scalars.Parameters));
+        if (fused?.Codes is not null)
         {
             src.AppendLine("#define CI8_EPI_CODES 1");
-            src.AppendLine(CultureInfo.InvariantCulture, $"#define CI8_EPI(v, o, r, c) sl_ci8_epi(v{string.Concat(reads.Select(r => ", " + r))}{scalars.Reads}, c)");
         }
+
+        src.Append(macros.Replace("{READS}", scalars.Reads));
         return (src.ToString(), [.. args], scalars.Args);
     }
 
@@ -472,9 +497,17 @@ internal sealed partial class GraphLowerer
         }
     }
 
-    /// <summary>One launch of <see cref="LowerConvInt8"/>: the convolution with <paramref name="fused"/> in its store, or alone.</summary>
-    private bool LowerConvInt8Launch(Node n, ConvEpilogue? fused)
+    /// <summary>
+    /// One launch of <see cref="LowerConvInt8"/>: the convolution with <paramref name="fused"/> in its store, or alone; with
+    /// <paramref name="pool"/> also that max pool and its group (<see cref="LowerConvInt8Pooled"/>, #1904).
+    /// </summary>
+    private bool LowerConvInt8Launch(Node n, ConvEpilogue? fused, ConvInt8Pool? pool = null)
     {
+        if (pool is not null)
+        {
+            return LowerConvInt8Pooled(n, fused, pool);
+        }
+
         var epilogue = fused is null ? null : ConvInt8EpilogueSource(n, fused);
         if (fused is not null && epilogue is null)
         {
@@ -593,6 +626,91 @@ internal sealed partial class GraphLowerer
             [Pointer(x), Pointer(codes), Pointer(scales), Pointer(bias ?? scales), Pointer(y), Pointer(part ?? scales), Pointer(arrivals ?? scales),
                 Pointer(int8Out?.X ?? x), .. epilogueArgs.Select(t => (KernelArg)Pointer(t)), TokenArg(y), .. epilogue?.Scalars ?? []],
             [x, codes, scales, .. bias is { } br ? [br] : Array.Empty<TensorRef>(), .. epilogueArgs], [.. writes]);
+        return true;
+    }
+
+    /// <summary>
+    /// Lowers int8 convolution <paramref name="n"/> with <paramref name="fused"/> (its codes) and the max pool <paramref name="pool"/> over
+    /// those codes with the pool's group in its store (<c>conv_int8.cu</c>'s <c>CI8_POOL</c>, #1904; PlanConvPools): each block computes the
+    /// conv pixels under a block of pooled pixels (<see cref="ConvInt8Pool.BlockRows"/> x <see cref="ConvInt8Pool.BlockColumns"/>, the
+    /// windows' overlap twice), stores only the pool group's f32 output (if any) and the int8 channels-last codes its int8 readers take.
+    /// Every batch takes this launch (64-value steps, no K split). The codes are the same as the separate launches': the conv's epilogue,
+    /// the largest code of each window (#1735) and the group's expressions as every int8 conv store writes them.
+    /// </summary>
+    private bool LowerConvInt8Pooled(Node n, ConvEpilogue? fused, ConvInt8Pool pool)
+    {
+        var epilogue = ConvInt8EpilogueSource(n, fused, pool);
+        if (epilogue is null)
+        {
+            return false;
+        }
+
+        var w = n.Inputs[1];
+        var a = n.Attributes;
+        long[] st = a.Get("strides", new long[] { 1, 1 });
+        long[] pd = a.Get("pads", new long[] { 0, 0, 0, 0 });
+        long[] dl = a.Get("dilations", new long[] { 1, 1 });
+        long o = w.Shape[0].Fixed, c = w.Shape[1].Fixed, kh = w.Shape[2].Fixed, kw = w.Shape[3].Fixed;
+        var (cp, chunk) = ConvInt8Channels(c);
+        long kp = (kh * kw * cp + ConvInt8StepK - 1) / ConvInt8StepK * ConvInt8StepK;
+        long steps = kp / ConvInt8StepK;
+        var (codes, scales) = ConvInt8Weights(w, cp, kp);
+        var x = ConvInt8Input(n, cp);
+        TensorRef? bias = n.Inputs.Length > 2 ? AsDenseF32(Ref(n.Inputs[2]), "conv-bias") : null;
+        long ho = n.Output.Shape[2].Fixed, wo = n.Output.Shape[3].Fixed;
+
+        var pa = pool.Pool.Attributes;
+        long[] kernel = pa.Get<long[]>("kernel");
+        long[] pst = pa.Get("strides", new long[] { 1, 1 });
+        long[] ppd = pa.Get("pads", new long[] { 0, 0, 0, 0 });
+        var pooledShape = pool.Pool.Output.Shape;
+        long pho = pooledShape[2].Fixed, pwo = pooledShape[3].Fixed;
+        long tilesY = Grid.Div(pho, pool.BlockRows), tilesX = Grid.Div(pwo, pool.BlockColumns);
+
+        // The pooled codes for their int8 readers, and the group's f32 output (none where the codes are the group's only output).
+        var codesValue = pool.Group.Codes ?? pool.Group.Output;
+        if (_int8Staged.ContainsKey(codesValue))
+        {
+            throw new InvalidOperationException($"conv {n.Output.Name}: the int8 form of {codesValue.Name} is already written.");
+        }
+
+        TensorRef? y = pool.Group.Codes is null ? null : Produce(pool.Group.Output);
+        if (y is not null && ConvOutputGap(y) != 0)
+        {
+            throw new InvalidOperationException($"conv {n.Output.Name}: the pooled output {pool.Group.Output.Name} is not dense.");
+        }
+
+        var bounds = BoundShape(codesValue.Shape);
+        string? symbol = codesValue.Shape[0].IsSymbolic ? codesValue.Shape[0].Symbol : null;
+        var y8 = RootScratch(DataType.I8, [bounds[0], pho, pwo, o], symbol, codesValue);
+        _int8Staged[codesValue] = y8;
+
+        var cfg = new ConvInt8Config(pool.WarpsM, 2, 1, (int)steps);
+        var macros = Macros(("C", c), ("CP", cp), ("CHUNK", chunk), ("H", x.Shape[1]), ("W", x.Shape[2]), ("O", o), ("HO", ho), ("WO", wo),
+            ("KH", kh), ("KW", kw), ("SH", st[0]), ("SW", st[1]), ("PH", pd[0]), ("PW", pd[1]), ("DH", dl[0]), ("DW", dl[1]), ("KP", kp), ("FM", 2), ("FN", 4),
+            ("HAS_BIAS", bias is not null), ("CI8_Y", 0), ("CI8_Y8", 1), ("WARPS_M", cfg.WarpsM), ("WARPS_N", cfg.WarpsN), ("SPLIT", 1), ("KPS", steps),
+            ("CI8_BK", cfg.StepK), ("CI8_STAGES", ConvInt8Config.Stages), ("CI8_POOL", 1), ("CI8_POOL_Y", y is not null),
+            ("PKH", kernel[0]), ("PKW", kernel[1]), ("PSH", pst[0]), ("PSW", pst[1]), ("PPH", ppd[0]), ("PPW", ppd[1]), ("PHO", pho), ("PWO", pwo),
+            ("PBH", pool.BlockRows), ("PBW", pool.BlockColumns), ("PTY", tilesY), ("PTX", tilesX));
+        if (DiagnosticSwitches.ConvInt8WeightsL1)
+        {
+            macros["CI8_B_CA"] = "1";
+        }
+
+        var kernelCode = _compiler.CompileCuda("conv_int8.cu", epilogue.Value.Source, "conv_int8", cfg.Threads, cfg.SharedBytes, _opt.Target, macros, _opt.Cache, null,
+            _opt.Compile.CancellationToken);
+        var sizeRef = y ?? y8;
+        long columns = Grid.Div(o, cfg.TileColumns);
+        Node[] nodes = [n, .. fused?.Group ?? [], pool.Pool, .. pool.Group.Group];
+        string label = $"conv {n.Output.Name} [{c}→{o} {kh}x{kw} s{st[0]} g1]{(fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]")} int8"
+                       + $" +pool {kernel[0]}x{kernel[1]} s{pst[0]} fused[{string.Join(",", pool.Group.Group.Select(g => g.Op.Name))}] {pool.BlockRows}x{pool.BlockColumns}"
+                       + (y is null ? " int8 out only" : " +int8 codes out");
+        TensorRef[] writes = y is null ? [y8] : [y, y8];
+        var epilogueArgs = epilogue.Value.Args;
+        Emit(label, nodes, [Always(kernelCode, b => new Grid((uint)(Rows(b, sizeRef) * tilesY * tilesX), (uint)columns, 1))],
+            [Pointer(x), Pointer(codes), Pointer(scales), Pointer(bias ?? scales), Pointer(y ?? y8), Pointer(scales), Pointer(scales), Pointer(y8),
+                .. epilogueArgs.Select(t => (KernelArg)Pointer(t)), TokenArg(sizeRef), .. epilogue.Value.Scalars],
+            [x, codes, scales, .. bias is { } br ? [br] : Array.Empty<TensorRef>(), .. epilogueArgs], writes);
         return true;
     }
 
