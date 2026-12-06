@@ -83,10 +83,16 @@ python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/tiny-pi0-fast $
 R=~/models/vla/pi0fast-libero/sharplight-reference
 python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/pi0fast-libero $R/libero --image $R/wrist.png --image $R/scene.png \
     --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03 --instruction "put the bowl on the plate" --device cuda
+# lerobot/pi0fast-base (f32; three cameras, the state zero-padded to 32; FAST tokenizer in ~/models/vla/fast-action-tokenizer beside it).
+# The base model does not start with "Action: " here, so LeRobot's prefix assertion is turned off.
+R=~/models/vla/pi0fast-base/sharplight-reference
+python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/pi0fast-base $R/base --image $R/scene.png --image $R/wrist.png --image $R/wrist.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03$(printf ',0%.0s' $(seq 24)) --instruction "put the bowl on the plate" --device cuda --no-prefix-check
 ```
 
 The tiny checkpoint with its references is the artifact `models/tiny-pi0-fast-issue-1906.tar.gz` (extract into `~/models/vla`); the pi0fast-libero
-references (with the tokenizer files and `action_tokenizer/`) are `models/pi0fast-libero-references-issue-1906.tar.gz` (extract into `~/models/vla/pi0fast-libero`).
+references (with the tokenizer files and `action_tokenizer/`) are `models/pi0fast-libero-references-issue-1906.tar.gz` (a `pi0fast-libero/` folder without `model.safetensors`; extract into `~/models/vla`), the
+pi0fast-base references `models/pi0fast-base-references-issue-1906.tar.gz` (extract into `~/models/vla/pi0fast-base`).
 
 ## OpenVLA-OFT and openvla-v01 (#1807)
 

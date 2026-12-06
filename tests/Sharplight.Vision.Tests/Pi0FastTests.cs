@@ -163,6 +163,28 @@ public class Pi0FastTests
         TestContext.Current.SendDiagnosticMessage($"pi0-FAST pi0fast-libero: warm prediction {watch.Elapsed.TotalMilliseconds:F1} ms ({result.Tokens.Length} tokens)");
     }
 
+    /// <summary>
+    /// lerobot/pi0fast-base (the pretrained base, f32: three cameras, a 32-value state, 50 x 32 actions, no dataset statistics; the FAST tokenizer
+    /// lerobot/fast-action-tokenizer in the folder <c>~/models/vla/fast-action-tokenizer</c> beside the policy's, as a catalog install puts it) on the GPU
+    /// against LeRobot in float32 on CUDA, on normalized values.
+    /// </summary>
+    [Fact]
+    public async Task Pi0FastBase_MatchesLeRobot_OnTheGpu()
+    {
+        string dir = Path.Combine(Home, "models/vla/pi0fast-base");
+        Assert.SkipUnless(Available(dir, "base"), "pi0fast-base or its reference not available");
+        var gpu = Env.Vulkan();
+        Assert.SkipWhen(gpu is null, "no GPU");
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = dir, Devices = [gpu!] }, TestContext.Current.CancellationToken);
+        using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
+        Assert.Empty(predictor.Datasets);
+        Assert.Equal(["base_0_rgb", "left_wrist_0_rgb", "right_wrist_0_rgb"], predictor.Cameras);
+        Assert.Equal(32, predictor.StateDimension);
+        Assert.Equal(32, predictor.GetActionDimension());
+        Assert.Equal(50, predictor.Horizon);
+        await CheckAgainstReference(predictor, dir, "base", rowsRms: 1e-3, actionAbs: 1e-4);
+    }
+
     private static async Task CheckAgainstReference(IRobotActionPredictor predictor, string modelDir, string name, double rowsRms, double actionAbs)
     {
         var reference = Reference(modelDir, name);

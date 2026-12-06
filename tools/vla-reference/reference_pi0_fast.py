@@ -11,9 +11,10 @@ tests/Sharplight.Vision.Tests/Pi0FastTests.cs compares with:
   <out>.image0.f32   the first camera's language-model rows [256, width] (SigLIP + projector)
 
 Usage: python -I reference_pi0_fast.py <model dir> <out prefix> --image a.png [--image b.png ...] --state 0.1,0.2,... --instruction "..." \
-           [--device cpu|cuda] [--dtype float32|bfloat16] [--max-steps N]
+           [--device cpu|cuda] [--dtype float32|bfloat16] [--max-steps N] [--no-prefix-check]
 The model folder needs the PaliGemma tokenizer files (tokenizer.json, ...; LeRobot would fetch the gated google/paligemma-3b-pt-224) and the
-FAST action tokenizer the config names (action_tokenizer_name) in action_tokenizer/ (processor_config.json, tokenizer.json, ...). A folder with
+FAST action tokenizer the config names (action_tokenizer_name) in action_tokenizer/ (processor_config.json, tokenizer.json, ...) or in a folder named
+like that repository inside or beside the model folder. A folder with
 the `sharplight_tiny_pi0_fast` marker is built with tiny_pi0_fast.py's widths (and does not check the "Action: " prefix: random weights).
 """
 import argparse
@@ -34,6 +35,7 @@ parser.add_argument("--instruction", required=True)
 parser.add_argument("--device", default="cpu")
 parser.add_argument("--dtype", default="float32")
 parser.add_argument("--max-steps", type=int, default=0)
+parser.add_argument("--no-prefix-check", action="store_true", help="do not assert that the generated tokens start with \"Action: \"")
 args = parser.parse_args()
 
 model = Path(args.model)
@@ -58,8 +60,13 @@ config = PreTrainedConfig.from_pretrained(model)
 config.dtype = getattr(torch, args.dtype)
 config.device = args.device
 config.text_tokenizer_name = str(model)
-config.action_tokenizer_name = str(model / "action_tokenizer")
-if tiny:
+# The FAST tokenizer: action_tokenizer/ in the model folder, else a folder named like the configured repository inside or beside it (as Sharplight's importer looks).
+fast_name = config.action_tokenizer_name.rstrip("/").split("/")[-1]
+fast_dir = next((d for d in [model / "action_tokenizer", model / fast_name, model.parent / fast_name] if (d / "processor_config.json").exists()), None)
+if fast_dir is None:
+    raise SystemExit(f"the FAST tokenizer ({config.action_tokenizer_name}) is not in {model / 'action_tokenizer'}")
+config.action_tokenizer_name = str(fast_dir)
+if tiny or args.no_prefix_check:
     config.validate_action_token_prefix = False
 if args.max_steps > 0:
     config.max_decoding_steps = args.max_steps
