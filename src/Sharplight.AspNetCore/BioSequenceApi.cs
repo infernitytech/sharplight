@@ -16,7 +16,7 @@ namespace Sharplight.AspNetCore;
 /// <item><c>POST /v1/bio/predict</c> <c>{ "model", "sequence", "top_k": 5, "all_positions": false }</c> → <c>{ "object": "bio.prediction", "sequence": the filled sequence,
 /// "positions": [{ "position" (1-based), "residue", "masked", "top": [{ "residue", "probability", "logprob" }] }], "usage" }</c>: the masked positions, or every
 /// position with <c>all_positions</c> (or when the sequence has no mask token).</item>
-/// <item><c>POST /v1/bio/variants</c> <c>{ "model", "sequence", "variants": ["K2R", "A4G:Y5F"], "method": "masked_marginal" | "wild_type_marginal" }</c> →
+/// <item><c>POST /v1/bio/variants</c> <c>{ "model", "sequence", "variants": ["K2R", "A4G:Y5F"], "method": "masked_marginal" | "wild_type_marginal" | "log_likelihood_ratio" }</c> (default: the model's own; causal models such as Evo score log-likelihood ratios) →
 /// <c>{ "object": "bio.variants", "method", "scores": [{ "index", "variant", "score" }], "usage" }</c>.</item>
 /// <item><c>POST /v1/bio/contacts</c> <c>{ "model", "sequence", "map": true, "top": 0, "min_separation": 6 }</c> → <c>{ "object": "bio.contacts", "length",
 /// "contacts": [[L × L probabilities, row i = residue i]], "top": [{ "i", "j" (1-based, i &lt; j), "probability" }], "usage" }</c>: residue contact
@@ -190,13 +190,24 @@ internal static class BioSequenceApi
             throw ApiException.BadRequest($"'variants' has {variants.Count} variants; at most {limits.MaxVariants} are accepted.", "variants");
         }
 
-        var method = body.Str("method") switch
+        BioVariantScoring? requested = body.Str("method") switch
         {
-            null or "masked_marginal" => BioVariantScoring.MaskedMarginal,
+            null => null,
+            "masked_marginal" => BioVariantScoring.MaskedMarginal,
             "wild_type_marginal" => BioVariantScoring.WildTypeMarginal,
-            _ => throw ApiException.BadRequest("'method' must be \"masked_marginal\" or \"wild_type_marginal\".", "method"),
+            "log_likelihood_ratio" => BioVariantScoring.LogLikelihoodRatio,
+            _ => throw ApiException.BadRequest("'method' must be \"masked_marginal\", \"wild_type_marginal\" or \"log_likelihood_ratio\".", "method"),
         };
         using var leased = await Pick(http, body.Str("model"));
+        // The model's default: masked marginals, or the log-likelihood ratio for causal models (Evo).
+        var method = requested ?? (leased.Client.IsCausal ? BioVariantScoring.LogLikelihoodRatio : BioVariantScoring.MaskedMarginal);
+        if (leased.Client.IsCausal != (method == BioVariantScoring.LogLikelihoodRatio))
+        {
+            throw ApiException.BadRequest(leased.Client.IsCausal
+                ? "This model is causal: its variant scores are log-likelihood ratios ('method' \"log_likelihood_ratio\")."
+                : "'log_likelihood_ratio' needs a causal model; this one is a masked language model.", "method");
+        }
+
         var scores = await leased.Client.ScoreVariantsAsync(sequence, variants, new BioVariantScoringOptions { Method = method }, http.RequestAborted);
         var data = new JsonArray();
         for (int i = 0; i < scores.Count; i++)
@@ -211,7 +222,12 @@ internal static class BioSequenceApi
         {
             ["object"] = "bio.variants",
             ["model"] = leased.Name,
-            ["method"] = method == BioVariantScoring.MaskedMarginal ? "masked_marginal" : "wild_type_marginal",
+            ["method"] = method switch
+            {
+                BioVariantScoring.MaskedMarginal => "masked_marginal",
+                BioVariantScoring.WildTypeMarginal => "wild_type_marginal",
+                _ => "log_likelihood_ratio",
+            },
             ["scores"] = data,
             ["usage"] = new JsonObject { ["tokens"] = residues, ["variants"] = variants.Count },
         });

@@ -28776,11 +28776,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "class / mask logits 7e-7 / 1e-6 relative, semantic scores 8.6e-5, label map 99.997 %, instances and panoptic segments identical on a 512 px image; also from an .slm",
+        "summary": "class / mask logits 7e-7 / 1e-6 relative, semantic scores 8.6e-5 (Vulkan / CUDA 8.5e-5, x86 CPU 5.1e-4), label map 99.99 %, instances and panoptic segments identical on a 512 px image; also from an .slm",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-06",
         "tests": []
       },
       "notes": "fixed 512 px square input (the processor\u0027s shortest edge); the task token needs the repository\u0027s \u0060vocab.json\u0060 \u002B \u0060merges.txt\u0060; semantic, instance and panoptic outputs (\u0060IUniversalSegmenter\u0060); \u0060pytorch_model.bin\u0060 only",
@@ -28790,6 +28792,303 @@
           "cells": {
             "model": "OneFormer Swin-T ADE20K",
             "repositories": "shi-labs/oneformer_ade20k_swin_tiny",
+            "task": "image-segmentation-semantic"
+          }
+        }
+      ]
+    },
+    {
+      "id": "oneformer-swin-large-ade20k",
+      "name": "OneFormer Swin-L ADE20K",
+      "kind": "image-segmentation-semantic",
+      "family": "OneFormer",
+      "architecture": "oneformer",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (OneFormer)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/OneFormer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1414098328,
+          "companions": [],
+          "repository": "shi-labs/oneformer_ade20k_swin_large",
+          "revision": "4a5bac8e64f82681a12db2e151a4c2f4ce6092b2",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "pytorch_model.bin",
+            "vocab.json",
+            "merges.txt",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 84289,
+              "gitOid": "1b2e19858cae8825799b97c3a308d8b699bacb42"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 8709,
+              "gitOid": "a3963e0b8f08a5ee62f5e50ea9e9856a9a5ec7ab"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 879517517,
+              "sha256": "c0b2fe11dfecee6f2f1f315f466946e96f4e94813f3f6d660ff3747b83c28cc9"
+            },
+            {
+              "path": "vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 808,
+              "gitOid": "5008b5665e05a4bd9949d5d2089845365ac8c238"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 472,
+              "gitOid": "2c2130b544c0c5a72d5d00da071ba130a9800fb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "semantic scores 4.6e-6 relative (Vulkan 1.5e-6, CUDA 5.7e-6), label map, instances and panoptic segment maps identical on a 640 px image",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "fixed 640 px square input (the processor\u0027s shortest edge); the task token needs the repository\u0027s \u0060vocab.json\u0060 \u002B \u0060merges.txt\u0060; semantic, instance and panoptic outputs (\u0060IUniversalSegmenter\u0060); \u0060pytorch_model.bin\u0060 only",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "model": "OneFormer Swin-L ADE20K",
+            "repositories": "shi-labs/oneformer_ade20k_swin_large",
+            "task": "image-segmentation-semantic"
+          }
+        }
+      ]
+    },
+    {
+      "id": "oneformer-swin-large-coco",
+      "name": "OneFormer Swin-L COCO",
+      "kind": "image-segmentation-semantic",
+      "family": "OneFormer",
+      "architecture": "oneformer",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (OneFormer)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/OneFormer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1413960402,
+          "companions": [],
+          "repository": "shi-labs/oneformer_coco_swin_large",
+          "revision": "3a263017ca5c75adbea145f25f81b118243d4394",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "pytorch_model.bin",
+            "vocab.json",
+            "merges.txt",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 82597,
+              "gitOid": "75f27cbf03a5a8f53c03210d7e1fa73b9924c08c"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 6822,
+              "gitOid": "042fb9adffeb9947fd901643a7f253f5eb603e76"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 879397581,
+              "sha256": "36d01ceb971e9b3824bf35de022cd3148aad0c928f6365302db492a4cff6bf2b"
+            },
+            {
+              "path": "vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 806,
+              "gitOid": "7e65632ccfbcead5e3fd78389bf04dbcc5922bfc"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 472,
+              "gitOid": "2c2130b544c0c5a72d5d00da071ba130a9800fb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "instance / panoptic class and mask logits 1e-6 to 8e-6 relative, semantic scores 3.9e-4 (the semantic token\u0027s queries are ill-conditioned in the reference too), label map 99.99 %, instances and panoptic segment maps identical on an 800 px image",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "fixed 800 px square input (the processor\u0027s shortest edge; transformers keeps the aspect ratio, 800 x 1067 for a 4:3 photo); the task token needs the repository\u0027s \u0060vocab.json\u0060 \u002B \u0060merges.txt\u0060; semantic, instance and panoptic outputs (\u0060IUniversalSegmenter\u0060); \u0060pytorch_model.bin\u0060 only",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "model": "OneFormer Swin-L COCO",
+            "repositories": "shi-labs/oneformer_coco_swin_large",
+            "task": "image-segmentation-semantic"
+          }
+        }
+      ]
+    },
+    {
+      "id": "oneformer-swin-large-cityscapes",
+      "name": "OneFormer Swin-L Cityscapes",
+      "kind": "image-segmentation-semantic",
+      "family": "OneFormer",
+      "architecture": "oneformer",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (OneFormer)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/OneFormer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1413942885,
+          "companions": [],
+          "repository": "shi-labs/oneformer_cityscapes_swin_large",
+          "revision": "8ed649db2cc1756b8bc36f0cad00b0812e333027",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "pytorch_model.bin",
+            "vocab.json",
+            "merges.txt",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 77742,
+              "gitOid": "2924769653dddc34e96e99b077fd66fa93984f8d"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 1525,
+              "gitOid": "2782cf3bbc1ed687fd171f93b60c7cfe74068bb4"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 879382349,
+              "sha256": "876855252aa674c7ad6e920c268d6722add811a927806372811faa724f19856c"
+            },
+            {
+              "path": "vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 812,
+              "gitOid": "f3bc548ef2d3008466df3e9c92928567ee212116"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 472,
+              "gitOid": "2c2130b544c0c5a72d5d00da071ba130a9800fb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "semantic scores 3.9e-4 (CPU) / 4.4e-6 (GPU) relative, label map 99.996-100 %, instances and panoptic segment maps identical on a 1024 px image; raw per-query outputs ill-conditioned (masked attention, transformers itself moves 1e-2 under 1e-5 input noise)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "fixed 1024 px square input (the processor\u0027s shortest edge; Cityscapes frames are 2:1, which transformers runs at 1024 x 2048 \u2014 the square squeezes them); the task token needs the repository\u0027s \u0060vocab.json\u0060 \u002B \u0060merges.txt\u0060; semantic, instance and panoptic outputs (\u0060IUniversalSegmenter\u0060); \u0060pytorch_model.bin\u0060 only",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "model": "OneFormer Swin-L Cityscapes",
+            "repositories": "shi-labs/oneformer_cityscapes_swin_large",
             "task": "image-segmentation-semantic"
           }
         }
@@ -28875,9 +29174,11 @@
         "reference": "transformers",
         "summary": "semantic scores 1.4e-6 relative, label map and panoptic segment maps 100 % equal, instances identical on a 640 px image (transformers 4.46 \u002B NATTEN 0.17)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-12-03",
+        "date": "2026-12-06",
         "tests": []
       },
       "notes": "DiNAT-L backbone (dilated neighborhood attention, kernel 11, dilations up to 20); fixed 640 px square input (the processor\u0027s shortest edge); the task token needs the repository\u0027s \u0060vocab.json\u0060 \u002B \u0060merges.txt\u0060; semantic, instance and panoptic outputs (\u0060IUniversalSegmenter\u0060); \u0060pytorch_model.bin\u0060 only (the \u0060.pth\u0060 of the original release is not read)",
@@ -48708,6 +49009,105 @@
       ]
     },
     {
+      "id": "evo-1-131k-base",
+      "name": "Evo 1 131k base (StripedHyena 7B)",
+      "kind": "bio-sequence",
+      "family": "Evo",
+      "architecture": "striped_hyena",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Together AI / Arc Institute",
+        "countryOfOrigin": "US",
+        "url": "https://www.together.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 12913213568,
+          "companions": [],
+          "repository": "togethercomputer/evo-1-131k-base",
+          "revision": "78c715ab81852e02ec3b1c7e795dc7250d8c7625",
+          "include": [
+            "config.json",
+            "model-00001-of-00003.safetensors",
+            "model-00002-of-00003.safetensors",
+            "model-00003-of-00003.safetensors",
+            "model.safetensors.index.json",
+            "special_tokens_map.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1723,
+              "gitOid": "ea8eca79c61407ddc46747ad60b9a341cba57da3"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 4980059464,
+              "sha256": "fc5f3b6258c1a7e513cc9e41a326d8d5e0f32d112408273be54ba69b522b50de"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 4929849248,
+              "sha256": "e6c6760a34950595555656d00f19cb5b1620e5a47cc3a1a0c56a3a1f057ebfa1"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 3003304856,
+              "sha256": "fdeef9c8c68ed48bc97e6ddab502fa95d8327dfe917a33c4db079e0fc29a7267"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 34860,
+              "gitOid": "b08da632da9a41606e63792f414afcd7153488cf"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 3,
+              "gitOid": "0967ef424bce6791893e9a57bb952f80fd536e93"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 299,
+              "gitOid": "aee1b9e9ee76b9805017bf24fd9af387c599a62b"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "the remote code of the checkpoint (model.py / engine.py, float32, CPU; flash-attn replaced by a CPU shim, long convolution by FFT)",
+        "summary": "3 DNA sequences (21-110 bases): sequence log-likelihoods within 2.1e-4 nats per base, 6 log-likelihood-ratio variant scores within 0.005 nats, prompt logits within 8.9e-6 of the logit scale, token-by-token decoding (the modal recurrence) within 3.3e-4, the greedy continuation identical at the 14 of 16 steps whose top two logits differ by more than 0.05 (CPU, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "EvoReferenceTests.ScoresLikeTheRemoteCode",
+          "EvoReferenceTests.GeneratesLikeTheRemoteCode"
+        ]
+      },
+      "notes": "Causal DNA language model: StripedHyena (29 Hyena blocks with a modal long convolution, 3 rotary attention blocks with 16x linear position scaling); byte tokens, one per base; a language model (sequence generation) and an IBioSequenceModel (alphabet dna, causal): sequence log-likelihoods, log-likelihood-ratio variant scores, embeddings; context 131,072 bases; CPU only until the GPU ModalScan kernel (#1864)",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "togethercomputer/evo-1-131k-base",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "esmc-300m",
       "name": "ESM C 300M",
       "kind": "bio-sequence",
@@ -48875,6 +49275,92 @@
           "cells": {
             "repositories": "biohub/ESMC-600M",
             "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esmfold-v1",
+      "name": "ESMFold",
+      "kind": "protein-structure",
+      "family": "ESMFold",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-pytorch",
+          "label": "PyTorch (F16 language model, F32 folding head)",
+          "format": "pytorch",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 11212441034,
+          "companions": [],
+          "repository": "facebook/esmfold_v1",
+          "revision": "75a3841ee059df2bf4d56688166c8fb459ddd97a",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2103,
+              "gitOid": "1232d0aee4be551021d8e70e66ed2b062df917bf"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 8442062570,
+              "sha256": "2ee07356b125d1e3e57503c204111fd7323347fc4735d41d3caac57c2a78e116"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 121,
+              "gitOid": "121c8d54f8ea66cdf678f48b3cb37c05b4de5c0d"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 40,
+              "gitOid": "aad24fba9f1bad2d74ed79d414ddcd60e6b0f812"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 72,
+              "gitOid": "9abfdf5472c0ed970648b683b86ab131256b3e42"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "3 proteins (33-72 residues): one trunk pass atom RMSD 0.011 Å, per-atom pLDDT within 0.08, pTM within 2e-5, aligned error within 0.013 Å; default 3 recycles Cα RMSD 0.47 Å (low-confidence peptide), mean pLDDT within 0.04, pTM within 2e-4; same PDB atom records (CPU, float32)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "ProteinStructureReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "single-sequence structure prediction: ESM-2 3B language model (graph) + 48-block folding trunk, structure module and pLDDT / pTM heads (host CPU); IProteinStructurePredictor: atom37 coordinates, pLDDT, pTM, aligned error, PDB; up to 1024 residues (time and memory grow with L³ / L²)",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esmfold_v1",
+            "formats": "PyTorch; .slm"
           }
         }
       ]

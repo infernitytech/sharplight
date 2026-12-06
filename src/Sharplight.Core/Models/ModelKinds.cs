@@ -120,6 +120,12 @@ public static class ModelKinds
     public const string BioSequence = "bio-sequence";
 
     /// <summary>
+    /// A protein sequence in, its predicted 3D structure out: atom coordinates with per-residue confidence (pLDDT), pTM and the predicted aligned
+    /// error, writable as PDB (<c>Sharplight.Bio.IProteinStructurePredictor</c>: ESMFold).
+    /// </summary>
+    public const string ProteinStructure = "protein-structure";
+
+    /// <summary>
     /// An image (or a prompt) in, a 3D object out: a triangle mesh with vertex colours, or a coloured point cloud (<c>Sharplight.ThreeD.IMeshGenerator</c>;
     /// image-to-3D models such as TripoSR, Hunyuan3D and TRELLIS, reconstruction models such as VGGT).
     /// </summary>

@@ -2257,7 +2257,7 @@ internal sealed partial class GraphLowerer
         bool decodeForm = UseNativeF16Decode(p.W.Type, p.N, p.K, p.Macros);
         bool narrowForm = UseNativeF16Narrow(p.W.Type, p.N, p.K, p.Macros);
         var y = epilogue?.Output ?? p.Y;
-        if ((!decodeForm && !narrowForm) || !DenseRowsOf(y, p.N))
+        if ((!decodeForm && !narrowForm) || !DenseRowsOf(y, p.N) || y.ByteOffset % 8 != 0)
         {
             return null;
         }
