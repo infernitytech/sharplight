@@ -21,6 +21,7 @@ internal sealed class ServeOptionSet
     {
         "--prefill-chunk", "--step-tokens", "--min-step-tokens", "--max-itl-ms", "--max-step-stretch", "--max-wave-hold-ms", "--kv-admission",
         "--no-prefix-cache", "--kv-snapshots", "--speculate-max-batch", "--micro-batches",
+        "--speculate-ngram", "--speculate-mtp",
     };
 
     private readonly RuntimeOptionSet _runtime = new();
@@ -39,7 +40,7 @@ internal sealed class ServeOptionSet
     private readonly Option<string[]> _models = new("--model")
     {
         HelpName = "NAME=MODEL[,key=value...]",
-        Description = "Serve another model (file, stored or Hub model) under NAME; repeatable. Per-model keys: ctx, slots, batch, device (auto, cpu, an index, a device id such as vulkan:1, or several joined with +), mmproj, audio (chat audio tower file, MiniCPM-o), template, lazy, pin, idle (seconds), offload, precision (strict, fast, full), batch-invariant, bf16-residual, bf16-gated-activations, bf16-projection-outputs, fused-attention-gate (each on or off), expert-read-depth, expert-predict (0, 1, 2), kind (chat, embedding, reranker), task (a task kind such as speech-recognition or time-series).",
+        Description = "Serve another model (file, stored or Hub model) under NAME; repeatable. Per-model keys: ctx, slots, batch, device (auto, cpu, an index, a device id such as vulkan:1, or several joined with +), mmproj, audio (chat audio tower file, MiniCPM-o), template, lazy, pin, idle (seconds), offload, precision (strict, fast, full), batch-invariant, bf16-residual, bf16-gated-activations, bf16-projection-outputs, fused-attention-gate (each on or off), own-voice (true, false), first-audio-hold-ms (a chat model's spoken answers: the longest the engine waits for the first audio, default 1000, 0 never), expert-read-depth, expert-predict (0, 1, 2), kind (chat, embedding, reranker), task (a task kind such as speech-recognition or time-series).",
         DefaultValueFactory = _ => [],
     };
 
@@ -93,9 +94,6 @@ internal sealed class ServeOptionSet
     {
         Description = "Accept the cache_salt request field (vLLM's prefix-cache salt) from clients; it can only narrow prefix-cache sharing.",
     };
-
-    private readonly Option<int> _draftTokens = OptionFactory.Integer("--speculate-ngram", "Prompt-lookup speculative decoding: draft up to this many tokens from earlier text (0 = off).", 0, minimum: 0, helpName: "tokens");
-    private readonly Option<int> _mtpTokens = OptionFactory.Integer("--speculate-mtp", "Multi-token-prediction speculative decoding with the model's own MTP head: draft this many tokens per step (0 = off; models without a head fall back to --speculate-ngram).", 0, minimum: 0, helpName: "tokens");
 
     private readonly Option<string?> _mmproj = new("--mmproj")
     {
@@ -163,11 +161,6 @@ internal sealed class ServeOptionSet
         _api.AcceptOnlyFromAmong(ApiOpenAi, ApiAnthropic, ApiBoth);
     }
 
-    private readonly Option<string[]> _workers = OptionFactory.CommaSeparatedList(
-        "--workers",
-        "Segment workers (sharplight segment-worker) that run the later pipeline stages of the positional models on other machines, in order.",
-        "host:port,...");
-
     private readonly Option<int?> _restartExitCode = OptionFactory.OptionalInteger("--restart-exit-code",
         "Exit with this code once a GPU was lost in a way the driver does not recover from within the process (CUDA after an illegal address), "
         + "so that systemd or Kubernetes restarts the server. Default: keep serving, with /health/live reporting restart_required.", helpName: "code");
@@ -188,8 +181,6 @@ internal sealed class ServeOptionSet
         command.Options.Add(_maxQueue);
         command.Options.Add(_kvTokens);
         command.Options.Add(_allowCacheSalt);
-        command.Options.Add(_draftTokens);
-        command.Options.Add(_mtpTokens);
         command.Options.Add(_mmproj);
         command.Options.Add(_audioTower);
         command.Options.Add(_chatTemplate);
@@ -203,7 +194,6 @@ internal sealed class ServeOptionSet
         command.Options.Add(_lazy);
         command.Options.Add(_idleTimeout);
         command.Options.Add(_onDemand);
-        command.Options.Add(_workers);
         command.Options.Add(_restartExitCode);
         _pull.AddTo(command);
         command.Validators.Add(ValidateRemovedOptions);
@@ -218,7 +208,7 @@ internal sealed class ServeOptionSet
             var name = token.Value.Split('=', 2)[0];
             if (RemovedOptions.Contains(name))
             {
-                result.AddError($"{name} is not supported: batching is a Sharplight Server feature (sharplight serve runs the sequential engine; --slots sets how many requests run at the same time).");
+                result.AddError($"{name} is not supported: batching and speculative decoding are Sharplight Server features (sharplight serve runs the sequential engine; --slots sets how many requests run at the same time).");
             }
         }
     }
@@ -259,8 +249,6 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_slots),
             parseResult.GetValue(_maxQueue),
             parseResult.GetValue(_kvTokens),
-            parseResult.GetValue(_draftTokens),
-            parseResult.GetValue(_mtpTokens),
             parseResult.GetValue(_mmproj),
             parseResult.GetValue(_chatTemplate),
             new SamplingDefaults
@@ -276,7 +264,6 @@ internal sealed class ServeOptionSet
             _store.ReadRoot(parseResult),
             pull,
             parseResult.GetValue(_allowCacheSalt),
-            parseResult.GetValue(_workers) ?? [],
             parseResult.GetValue(_restartExitCode),
             parseResult.GetValue(_audioTower));
     }

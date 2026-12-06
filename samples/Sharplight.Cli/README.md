@@ -68,7 +68,7 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 | `--load-timing`, `--weight-warmup on\|off`, `--fragmentation-check on\|off` | Timing and memory lines of the load phases in the log; reading memory-mapped weights ahead of the upload (default `on`); warning about fragmented model files (default `on`). The `SHARPLIGHT_LOAD_TIMING` / `_WEIGHT_WARMUP` / `_FRAGMENTATION_CHECK` toggles override them. |
 | `--segment-timing` | Time every segment's runs; `--bench` prints them per step (as `SHARPLIGHT_SEGMENT_TIMING=1`). |
 | `--disable-features a,b` | Never use these device features (e.g. `matrix_f16`); for fallback testing. |
-| `--toggle NAME=VALUE` | Sets an engine feature toggle (a `SHARPLIGHT_*` switch, prefix optional); repeatable, wins over the environment variable and a `--config` file. Also on `run`, `serve`, `segment-worker` and `pull`. |
+| `--toggle NAME=VALUE` | Sets an engine feature toggle (a `SHARPLIGHT_*` switch, prefix optional); repeatable, wins over the environment variable and a `--config` file. Also on `run`, `serve` and `pull`. |
 | `--fp8-block-scaled on\|off` | Block-scaled FP8 (default `on`): models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x; about 2 % more serving throughput, perplexity +0.3 to +0.8 %, vLLM's default form). `off` keeps the checkpoints' f32 scales ([docs/cuda.md](../../docs/cuda.md)). |
 | `-p`, `-n`, `--temp`, `--chat`, `--think` | Prompt, token limit, temperature (0 = greedy), chat template, thinking mode. |
 | `--image`, `--mmproj`, `--image-min-tokens`, `--image-max-tokens` | Image input. |
@@ -77,26 +77,12 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 | `--bench N`, `--logits FILE`, `--save FILE` | Benchmark, logits dump (raw float32), package export. |
 | `--trace FILE` | Greedy decoding token by token, written as JSON (prompt ids, generated ids, each step's runner-up and logit gap, the rendered prompt) in the form `tests/Sharplight.Families.Tests/tools/llamacpp_greedy.c` prints, for comparisons with llama.cpp. |
 | `--models-dir DIR`, `--no-pull`, `--revision`, `--keep-source`, `--no-precompile` | Model store and how missing models are pulled. |
-| `--workers host:port,...`, `--remote-only` | Run the later pipeline stages on segment workers on other machines (see below); `--remote-only` places no layers here. |
 
 ### Several machines
 
-A model too large for one machine runs pipeline parallel over segment workers ([docs/multinode.md](../../docs/multinode.md)). Every
-worker serves its own copy of the same model and loads only the layers placed on it:
+Multi-node inference (pipeline parallel over several machines) is a Sharplight Server feature.
 
-```bash
-# On each worker node (GPU 0 by default; --cpu, --provider cuda, --cpu-offload, --experts-on-disk as usual)
-sharplight segment-worker ~/models/qwen3-8b-q4_k_m.gguf --listen 0.0.0.0:7070
-
-# On the coordinator: the first stage here, then the workers in order
-sharplight ~/models/qwen3-8b-q4_k_m.gguf --workers 10.0.0.2:7070,10.0.0.3:7070 -p "The capital of France is"
-sharplight serve ~/models/qwen3-8b-q4_k_m.gguf --workers 10.0.0.2:7070,10.0.0.3:7070
-```
-
-`segment-worker` options: `--listen host:port` (port 0 picks a free one and prints it), `--advertise host:port` (the address neighbouring
-workers use), `--gpus N`, `--memory SIZE` (memory offered per device; coordinators weight their split by it).
-
-Code layout (#1198): generation runs on the public serving API, a one-slot `InferenceEngine` (`LlmModel.CreateEngine`; text in
+Code layout (#1198): generation runs on the public serving API, a one-request sequential engine (`LlmModel.CreateEngine`; text in
 `TextGenerator.cs`, images / recordings / videos through a `ModelService` chat in `MediaChat.cs`). `--bench`, `--logits` and `--trace` must
 step a single-sequence session token by token to match llama-bench / llama.cpp, so they live in
 [Sharplight.Cli.Diagnostics](../Sharplight.Cli.Diagnostics), the only CLI assembly with `InternalsVisibleTo` access to Sharplight.Core.
@@ -137,11 +123,11 @@ Python: `openai.OpenAI(base_url="http://localhost:8080/v1", api_key="x")` or `an
 | Option | Meaning |
 | --- | --- |
 | `<model>...`, `--model-name` | Models to serve: file paths, stored names or Hugging Face names (pulled if missing); `--model-name` sets the id the API reports for a single model (default: file name, or the name as given). |
-| `--model NAME=PATH[,key=value...]` | Another model; keys: `ctx`, `slots`, `batch`, `device` (`auto`, `cpu`, an index, a device id such as `vulkan:1`, several joined with `+` to split), `mmproj`, `audio` (chat audio tower file), `template`, `lazy`, `pin`, `idle` (seconds), `offload`, `precision` (`strict`, `fast`, `full`, `reduced`), `package-graphs` (`auto`, `stored`, `rebuild`), `audio-features` (`auto`, `host`, `graph`), `own-voice` (`true` default, `false`: a chat model's own-voice speech models, e.g. MiniCPM-o 4.5's, are not looked for and take no memory), `expert-read-depth`, `expert-predict` (`0`, `1`, `2`), `kind` (`chat`, `embedding`, `reranker`), `task` (a task kind, e.g. `time-series`: served on `/v1/timeseries/forecast`). Repeatable. |
+| `--model NAME=PATH[,key=value...]` | Another model; keys: `ctx`, `slots`, `batch`, `device` (`auto`, `cpu`, an index, a device id such as `vulkan:1`, several joined with `+` to split), `mmproj`, `audio` (chat audio tower file), `template`, `lazy`, `pin`, `idle` (seconds), `offload`, `precision` (`strict`, `fast`, `full`, `reduced`), `package-graphs` (`auto`, `stored`, `rebuild`), `audio-features` (`auto`, `host`, `graph`), `own-voice` (`true` default, `false`: a chat model's own-voice speech models, e.g. MiniCPM-o 4.5's, are not looked for and take no memory), `first-audio-hold-ms` (a chat model's spoken answers: the longest the engine skips its steps while the voice works on the first audio; default 1000, `0` never holds), `expert-read-depth`, `expert-predict` (`0`, `1`, `2`), `kind` (`chat`, `embedding`, `reranker`), `task` (a task kind, e.g. `time-series`: served on `/v1/timeseries/forecast`). Repeatable. |
 | `--config FILE` | Hosting JSON ([docs/hosting.md](../../docs/hosting.md)). Command-line options win over file values. |
 | `--listen URL` (`--urls`), `--api openai\|anthropic\|both`, `--api-key K`, `--cors ORIGIN` | HTTP surface; keys also protect `/admin`. |
 | `--cpu`, `--device N`, `--ctx`, `--batch`, `--cpu-offload`, `--experts-on-disk`, `--expert-read-depth`, `--expert-predict`, `--expert-reader`, `--expert-cache-policy`, `--expert-host-reserve`, `--split-experts`, `--matrix-precision`, `--package-graphs`, `--audio-features`, `--disable-features`, `--fp8-block-scaled` | Defaults for models without their own setting (`--threads` sets the host's `cpuThreads`). |
-| `--slots N`, `--max-queue N` | Requests that run at the same time per model (4; each in its own session, one request at a time per session), waiting requests before HTTP 429 (64). `sharplight serve` runs the sequential engine: dynamic batching (step budgets, prefill chunks, prefix cache, micro-batches, KV admission, wave hold) is a Sharplight Server feature, and its flags (`--step-tokens`, `--min-step-tokens`, `--max-itl-ms`, `--max-step-stretch`, `--max-wave-hold-ms`, `--prefill-chunk`, `--kv-admission`, `--no-prefix-cache`, `--kv-snapshots`, `--speculate-max-batch`, `--micro-batches`) are rejected. |
+| `--slots N`, `--max-queue N` | Requests that run at the same time per model (4; each in its own session, one request at a time per session), waiting requests before HTTP 429 (64). `sharplight serve` runs the sequential engine: dynamic batching (step budgets, prefill chunks, prefix cache, micro-batches, KV admission, wave hold) is a Sharplight Server feature, and its flags (`--step-tokens`, `--min-step-tokens`, `--max-itl-ms`, `--max-step-stretch`, `--max-wave-hold-ms`, `--prefill-chunk`, `--kv-admission`, `--no-prefix-cache`, `--kv-snapshots`, `--speculate-max-batch`, `--micro-batches`) are rejected. Speculative decoding is a Sharplight Server feature as well: `--speculate-mtp` and `--speculate-ngram` are rejected by `serve` with an error naming Sharplight Server, and the generate command's `--speculate-mtp`, `--speculate-ngram` and `--draft` are gone (unrecognized option). |
 | `--kv-tokens N`, `--kv-type T` | KV cache budget in tokens (K/M suffixes) for engines that share one cache between requests; the sequential engine gives each session `--ctx` tokens and ignores it. KV element type f16 (default), f32, q8_0 or q4_0. See [docs/kv-cache.md](../../docs/kv-cache.md). |
 | `--vram-reserve SIZE`, `--vram-budget SIZE`, `--max-loaded N` | Memory kept free (1G), total cap, resident model limit with LRU eviction. |
 | `--lazy`, `--idle-timeout SECONDS` | Load on first request; unload idle models (they reload on demand). |

@@ -1,5 +1,6 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -20,7 +21,7 @@ public class RealModelSmokeTests
         var provider = avail.Where(x => x.Provider.Name != "cpu").Concat(avail).First().Provider;
         using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, new DeviceOptions());
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 2048, MaxBatchTokens = 256 }, cancellationToken: TestContext.Current.CancellationToken));
-        using var engine = new InferenceEngine(new SessionBatchDecoder(model.CreateSession()), model.Tokenizer);
+        using var engine = new SequentialEngine([new SessionBatchDecoder(model.CreateSession())], model.Tokenizer, new ChatModelOptions());
         var svc = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
 
         // Greedy, thinking off: a short deterministic answer that mentions Paris; the same request twice gives identical output.

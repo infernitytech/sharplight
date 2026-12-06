@@ -8,8 +8,9 @@ namespace Sharplight.Import.HuggingFace.Tests;
 
 /// <summary>
 /// A checkpoint's declared KV cache quantization (#1023): ModelOpt's <c>kv_cache_quant_algo</c> and compressed-tensors' <c>kv_cache_scheme</c>
-/// become <see cref="CanonicalKeys.KvCacheQuantization"/>, and a build without a requested KV cache type then gives <c>f8e4m3_b32</c> caches
-/// (as vLLM serves such checkpoints with its FP8 cache); a requested type wins.
+/// become <see cref="CanonicalKeys.KvCacheQuantization"/>, and a build without a requested KV cache type then gives FP8 caches (as vLLM serves
+/// such checkpoints with its FP8 cache): <c>f8e4m3</c> when the checkpoint's k / v scales are 1 (<see cref="CanonicalKeys.KvCacheUnitScales"/>,
+/// #1956) or calibrated per-tensor scales (<see cref="CanonicalKeys.KvCacheKeyScales"/>, #1975), else <c>f8e4m3_b32</c>; a requested type wins.
 /// </summary>
 public sealed class KvCacheSchemeTests
 {
@@ -45,14 +46,119 @@ public sealed class KvCacheSchemeTests
         Assert.Null(HfKvCacheScheme.Declared(plain, none.RootElement));
     }
 
-    [Fact]
-    public void DeclaredFp8GivesBlockScaledFp8Caches()
+    /// <summary>Without the unit-scale record (other scales, or a package converted before #1956): block-scaled FP8.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public void DeclaredFp8GivesBlockScaledFp8Caches(bool? unitScales)
     {
         var log = new List<string>();
-        var def = Build("fp8", new AdapterOptions(), log.Add);
+        var def = Build("fp8", new AdapterOptions(), log.Add, unitScales);
         Assert.All(KvCaches(def), s => Assert.Equal(DataType.F8E4M3_B32, s.Type));
         Assert.Equal(DataType.F8E4M3_B32, def.BuildRecord!.KvCacheType);
         Assert.Contains(log, l => l.Contains("declares an FP8 KV cache", StringComparison.Ordinal));
+    }
+
+    /// <summary>Unit k / v scales (nvidia/Qwen3-8B-FP4's): vLLM's FP8 cache, the E4M3 codes of the values (#1956).</summary>
+    [Fact]
+    public void DeclaredFp8WithUnitScalesGivesPerTensorFp8Caches()
+    {
+        var log = new List<string>();
+        var def = Build("fp8", new AdapterOptions(), log.Add, unitScales: true);
+        Assert.All(KvCaches(def), s => Assert.Equal(DataType.F8E4M3, s.Type));
+        Assert.Equal(DataType.F8E4M3, def.BuildRecord!.KvCacheType);
+        Assert.Contains(log, l => l.Contains("unit k / v scales", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Calibrated per-tensor scales (#1975, compressed-tensors' Gemma 4 E4B NVFP4 export): vLLM's FP8 cache with the checkpoint's scales,
+    /// which every load sets on the layers' caches (<see cref="StateDefinition.KvScale"/>), also on the states the graphs read.
+    /// </summary>
+    [Fact]
+    public void DeclaredFp8WithCalibratedScalesGivesScaledPerTensorFp8Caches()
+    {
+        var log = new List<string>();
+        var def = Build("fp8", new AdapterOptions(), log.Add, unitScales: false, scales: ([0.0022f, 0.0017f], [0.0317f, 0.0327f]));
+        Assert.All(KvCaches(def), s => Assert.Equal(DataType.F8E4M3, s.Type));
+        Assert.Equal(DataType.F8E4M3, def.BuildRecord!.KvCacheType);
+        Assert.Contains(log, l => l.Contains("calibrated per-tensor k / v scales", StringComparison.Ordinal));
+        var byName = def.Graphs.Values.SelectMany(g => g.States).Select(v => v.State!).Concat(def.States).ToList();
+        Assert.All(byName.Where(s => s.Name == "layers.0.k_cache"), s => Assert.Equal(0.0022f, s.KvScale));
+        Assert.All(byName.Where(s => s.Name == "layers.1.k_cache"), s => Assert.Equal(0.0017f, s.KvScale));
+        Assert.All(byName.Where(s => s.Name == "layers.0.v_cache"), s => Assert.Equal(0.0317f, s.KvScale));
+        Assert.All(byName.Where(s => s.Name == "layers.1.v_cache"), s => Assert.Equal(0.0327f, s.KvScale));
+        Assert.Contains(byName, s => s.Name == "layers.1.v_cache");
+    }
+
+    /// <summary>The recorded scales only apply to f8e4m3 caches: a requested f8e4m3_b32 (or f16) cache keeps scale 1.</summary>
+    [Fact]
+    public void CalibratedScalesLeaveOtherCacheTypesUnscaled()
+    {
+        var def = Build("fp8", new AdapterOptions { KvCacheType = DataType.F8E4M3_B32, RequireKvCacheType = true }, null, unitScales: false,
+            scales: ([0.5f, 0.25f], [2f, 4f]));
+        Assert.All(KvCaches(def), s => Assert.Equal(1f, s.KvScale));
+    }
+
+    /// <summary>
+    /// The importer's record of the scales (#1975): one per layer and kind from <c>…layers.{i}.self_attn.k_scale</c> / <c>v_scale</c> (1 where a
+    /// layer has none); none for unit scales' checkpoints (they are <see cref="CanonicalKeys.KvCacheUnitScales"/>) or per-head scales.
+    /// </summary>
+    [Fact]
+    public void ImporterRecordsPerLayerScales()
+    {
+        var dir = Directory.CreateTempSubdirectory("kvscales").FullName;
+        try
+        {
+            string Write(string name, Action<SafetensorsWriter> add)
+            {
+                var w = new SafetensorsWriter();
+                add(w);
+                string path = Path.Combine(dir, name);
+                w.Write(path);
+                return path;
+            }
+
+            var calibrated = Write("a.safetensors", w => w
+                .AddBF16("model.language_model.layers.0.self_attn.k_scale", [1], [0.5f])
+                .AddBF16("model.language_model.layers.0.self_attn.v_scale", [1], [0.25f])
+                .AddBF16("model.language_model.layers.2.self_attn.k_scale", [1], [2f])
+                .AddBF16("model.vision_tower.encoder.layers.0.self_attn.k_scale", [1], [8f]));
+            using (var file = Import.Safetensors.SafetensorsFile.Open(calibrated))
+            {
+                var (keys, values) = HfKvCacheScheme.PerLayerScales(file.Tensors)!.Value;
+                Assert.Equal([0.5f, 1f, 2f], keys);
+                Assert.Equal([0.25f, 1f, 1f], values);
+                Assert.False(HfKvCacheScheme.UnitScales(file.Tensors));
+            }
+
+            var perHead = Write("b.safetensors", w => w.AddF32("model.layers.0.self_attn.k_scale", [2], [0.5f, 0.75f]));
+            using (var file = Import.Safetensors.SafetensorsFile.Open(perHead))
+            {
+                Assert.Null(HfKvCacheScheme.PerLayerScales(file.Tensors));
+            }
+
+            var none = Write("c.safetensors", w => w.AddF32("model.layers.0.mlp.weight", [1], [1f]));
+            using (var file = Import.Safetensors.SafetensorsFile.Open(none))
+            {
+                Assert.Null(HfKvCacheScheme.PerLayerScales(file.Tensors));
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>A requested FP8 type is taken without the "as requested" note, whichever form the checkpoint's scales give.</summary>
+    [Theory]
+    [InlineData("f8e4m3_b32")]
+    [InlineData("f8e4m3")]
+    public void RequestedFp8TypeIsTaken(string requested)
+    {
+        var log = new List<string>();
+        var def = Build("fp8", new AdapterOptions { KvCacheType = DataType.Get(requested), RequireKvCacheType = true }, log.Add, unitScales: true);
+        Assert.All(KvCaches(def), s => Assert.Equal(DataType.Get(requested), s.Type));
+        Assert.DoesNotContain(log, l => l.Contains("as requested", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -77,7 +183,8 @@ public sealed class KvCacheSchemeTests
 
     private const int Hidden = 64, Heads = 2, Kv = 1, D = 32, Ffn = 64, Vocab = 16, Layers = 2;
 
-    private static ModelDefinition Build(string? declared, AdapterOptions options, Action<string>? log)
+    private static ModelDefinition Build(string? declared, AdapterOptions options, Action<string>? log, bool? unitScales = null,
+        (float[] Keys, float[] Values)? scales = null)
     {
         var md = new Dictionary<string, object>
         {
@@ -88,6 +195,17 @@ public sealed class KvCacheSchemeTests
         if (declared is not null)
         {
             md[CanonicalKeys.KvCacheQuantization] = declared;
+        }
+
+        if (unitScales is { } unit)
+        {
+            md[CanonicalKeys.KvCacheUnitScales] = unit;
+        }
+
+        if (scales is { } s)
+        {
+            md[CanonicalKeys.KvCacheKeyScales] = s.Keys;
+            md[CanonicalKeys.KvCacheValueScales] = s.Values;
         }
 
         var w = new Dictionary<string, WeightInfo>();

@@ -233,7 +233,7 @@ Where it runs:
   | Vision | 23.3 | Families | 7.3 | Speech | 2.5 |
   | Vulkan (code tests) | 20.5 | Embeddings | 4.2 | TimeSeries | 1.4 |
   | Studio | 11.1 | Serving | 1.1 | Metal (code tests) | 0.6 |
-  | Import.HuggingFace | 0.5 | Distributed, Extensions.AI, Import.Onnx | 0.4 each | the other 14 | ≤ 0.2 each |
+  | Import.HuggingFace | 0.5 | Extensions.AI, Import.Onnx | 0.4 each | the other 14 | ≤ 0.2 each |
 
   - Its 8 failures (11 cases) are on the board: #1103 (StorageWriters / OpenCodeTool), #1008 (compatible-models table), #1097 (live Whisper latency under load), #1128 (FIEMAP on btrfs), #1070 (MiniCPM mmproj ×4), #1129 (Pixtral-12B CPU placement).
   - About 2,350 cases skip because their assets aren't in fedora-ws's `~/models` (#1130): all of `audio-models`, most tiny image-generation references, several TTS checkpoints. The GPU rows skip as well, by design (GPUs hidden).

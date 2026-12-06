@@ -6,7 +6,7 @@ namespace Sharplight.Runtime;
 /// <see cref="WaitFilled"/> before their first use. Disposing the last lease of a buffer frees it.
 /// </summary>
 /// <typeparam name="T">The provider's buffer handle.</typeparam>
-internal sealed class SharedWeightLease<T> : IDisposable where T : class
+public sealed class SharedWeightLease<T> : IDisposable where T : class
 {
     private readonly SharedWeights _owner;
     private readonly SharedWeightEntry _entry;

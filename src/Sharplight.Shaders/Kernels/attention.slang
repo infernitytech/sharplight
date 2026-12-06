@@ -189,11 +189,23 @@ float score_bias(float* posb, uint h, uint j, uint qp)
 #define SCORE_BIAS(h, j, qp) score_bias((float*)0, h, j, qp)
 #endif
 #endif
-// KV_FP8: f8e4m3_b32 caches, blocks of { f32 d; u8 e4m3[32] } (36 bytes, 4-byte aligned), value = d * e4m3(q).
-#define KV_FP8 (KV_FMT == FMT_F8E4M3_B32)
+// KV_FP8: f8e4m3_b32 caches, blocks of { f32 d; u8 e4m3[32] } (36 bytes, 4-byte aligned), value = d * e4m3(q); or (KV_FP8_PT, #1956)
+// f8e4m3 caches, one E4M3 code per value and no scale (vLLM's FP8 KV cache), read as blocks of 32 codes without a scale (d = 1).
+#define KV_FP8_PT (KV_FMT == FMT_F8E4M3)
+// KV_FP8_PT with static per-tensor scales (#1975): the f8e4m3 codes are of the values divided by the key / value cache's scale; the Params
+// carry them (kvks / kvvs, last) and each entry point stores them in g_kv_ks / g_kv_vs (KV_PT_BIND), which the readers use as the blocks'
+// scale (kv_pt: d = the key or value scale instead of 1), so every form reads k and v themselves.
+#if KV_FP8_PT
+static float g_kv_ks;
+static float g_kv_vs;
+#define KV_PT_BIND(p) g_kv_ks = (p).kvks; g_kv_vs = (p).kvvs;
+#else
+#define KV_PT_BIND(p)
+#endif
+#define KV_FP8 (KV_FMT == FMT_F8E4M3_B32 || KV_FP8_PT)
 #define KV_QUANT (KV_FMT == FMT_Q8_0 || KV_FMT == FMT_Q4_0 || KV_FP8)
-#define KV_BLOCK_BYTES (KV_FP8 ? 36 : KV_FMT == FMT_Q8_0 ? 34 : 18)
-#define KV_SCALE_BYTES (KV_FP8 ? 4 : 2)
+#define KV_BLOCK_BYTES (KV_FP8_PT ? 32 : KV_FP8 ? 36 : KV_FMT == FMT_Q8_0 ? 34 : 18)
+#define KV_SCALE_BYTES (KV_FP8_PT ? 0 : KV_FP8 ? 4 : 2)
 // One byte per value (q8_0, f8e4m3_b32) rather than q4_0's nibbles.
 #define KV_BYTE_QUANTS (KV_FMT == FMT_Q8_0 || KV_FP8)
 
@@ -202,9 +214,21 @@ float score_bias(float* posb, uint h, uint j, uint qp)
 // quants (blocks are 2-byte aligned: 34 / 18 bytes; 4-byte aligned: 36).
 uint8_t* kv_block(uint8_t* base, uint64_t elem) { return byteAt(base, (elem >> 5) * KV_BLOCK_BYTES); }
 uint kv_word(uint8_t* blk, uint b) { return uint(*(uint16_t*)(blk + KV_SCALE_BYTES + b)); }
+// The static scale of an f8e4m3 cache (KV_PT_BIND): the value cache's when `values`, else the key cache's; 1 for other formats.
+float kv_pt(bool values)
+{
+#if KV_FP8_PT
+    return values ? g_kv_vs : g_kv_ks;
+#else
+    return 1.0;
+#endif
+}
+
 float kv_scale(uint8_t* blk)
 {
-#if KV_FP8
+#if KV_FP8_PT
+    return 1.0;
+#elif KV_FP8
     return *(float*)blk;
 #else
     return h2f(*(uint16_t*)blk);
@@ -234,7 +258,8 @@ struct Kv8
 #endif
 };
 
-Kv8 load_kv8(uint8_t* cache, uint64_t elem)
+// `values`: whether `cache` is the value cache (the f8e4m3 scale, kv_pt).
+Kv8 load_kv8(uint8_t* cache, uint64_t elem, bool values)
 {
     Kv8 r;
 #if KV_FMT == FMT_F16
@@ -247,9 +272,9 @@ Kv8 load_kv8(uint8_t* cache, uint64_t elem)
     uint8_t* blk = kv_block(cache, elem);
     uint within = uint(elem & 31);
     uint b = KV_BYTE_QUANTS ? within : within & 15;
-    r.d = kv_scale(blk);
+    r.d = KV_FP8_PT ? kv_pt(values) : kv_scale(blk);
 #if KV_FP8
-    r.q = uint2(*(uint*)(blk + 4 + b), *(uint*)(blk + 8 + b));
+    r.q = uint2(*(uint*)(blk + KV_SCALE_BYTES + b), *(uint*)(blk + KV_SCALE_BYTES + 4 + b));
 #else
     r.q = uint2(kv_word(blk, b) | (kv_word(blk, b + 2) << 16), kv_word(blk, b + 4) | (kv_word(blk, b + 6) << 16));
 #endif
@@ -324,7 +349,7 @@ uint4 kv8_to_half(Kv8 k)
 }
 
 // One cache element.
-float load_kv(uint8_t* base, uint64_t elem)
+float load_kv(uint8_t* base, uint64_t elem, bool values)
 {
 #if KV_FMT == FMT_F16
     return h2f(*(uint16_t*)byteAt(base, elem * 2));
@@ -336,7 +361,7 @@ float load_kv(uint8_t* base, uint64_t elem)
     uint b = KV_BYTE_QUANTS ? within : within & 15;
     uint byte = (kv_word(blk, b & ~1u) >> ((b & 1) * 8)) & 0xFF;
 #if KV_FP8
-    return kv_scale(blk) * e4m3_value(byte);
+    return (KV_FP8_PT ? kv_pt(values) : kv_scale(blk)) * e4m3_value(byte);
 #elif KV_FMT == FMT_Q8_0
     return h2f(*(uint16_t*)blk) * float(int(byte << 24) >> 24);
 #else
@@ -985,6 +1010,10 @@ struct Params
 #ifdef DEC_MIX_PARTS
     uint U;      // DEC_MIX_PARTS (decode / fa_mqa of a mixed step): runs of the step, the basis of its split count
 #endif
+#if KV_FP8_PT
+    float kvks;  // f8e4m3 (#1975): the key cache's static per-tensor scale (codes of k / kvks; 1 for unit scales), see KV_PT_BIND
+    float kvvs;  // the value cache's
+#endif
 };
 
 #if LOOKAHEAD && LOOK_BLOCK
@@ -1075,12 +1104,12 @@ float dot_k(uint8_t* kc, uint64_t rowElem)
     for (uint i = 0; i < D / 8; i++)
     {
         float k[8];
-        unpack_kv8(load_kv8(kc, rowElem + i * 8), k);
+        unpack_kv8(load_kv8(kc, rowElem + i * 8, false), k);
         [ForceUnroll] for (uint e = 0; e < 8; e++) s += sQ[8 * i + e] * k[e];
     }
 #else
     // Head sizes that are not a multiple of 8: key rows are not 16-byte aligned, so one element per load.
-    for (uint i = 0; i < D; i++) s += sQ[i] * load_kv(kc, rowElem + i);
+    for (uint i = 0; i < D; i++) s += sQ[i] * load_kv(kc, rowElem + i, false);
 #endif
     return s;
 }
@@ -1089,6 +1118,7 @@ float dot_k(uint8_t* kc, uint64_t rowElem)
 [numthreads(WG, 1, 1)]
 void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -1222,9 +1252,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
             if (d < DV)
                 for (uint jj = 0; jj < cnt; jj++)
 #if RAW_SELECTED
-                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, sJ[jj]), hk) + d);
+                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, sJ[jj]), hk) + d, true);
 #else
-                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, c0 + jj), hk) + d);
+                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, c0 + jj), hk) + d, true);
 #endif
             acc[di] = a;
         }
@@ -1273,7 +1303,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
             float a = acc[di] * corr;
             if (d < DV)
                 for (uint jj = 0; jj < cnt; jj++)
-                    if (sP[jj] != 0) a += sP[jj] * load_kv(p.cc, sJ2[jj] * VRS + d);
+                    if (sP[jj] != 0) a += sP[jj] * load_kv(p.cc, sJ2[jj] * VRS + d, true);
             acc[di] = a;
         }
         GroupMemoryBarrierWithGroupSync();
@@ -1607,7 +1637,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         if (j < L && c < dim)
         {
             float v[8];
-            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c, values), v);
             float a = 0;
             [ForceUnroll] for (uint e = 0; e < 8; e++) a = max(a, abs(v[e]));
             if (values) vmax = max(vmax, a); else InterlockedMax(faScales[FA_KMAX + r], asuint(a));
@@ -1641,7 +1671,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         if (j < L && c < dim)
         {
             float v[8];
-            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c, values), v);
 #if FA_SPLIT
             float scale = values ? vScale : split_scale_outside(asfloat(faScales[FA_KMAX + r]));
             if (!values && c == 0) faScales[FA_KINV + r] = asuint(1.0 / scale);
@@ -1674,6 +1704,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
 [numthreads(FA_T, 1, 1)]
 void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -2497,7 +2528,7 @@ void fmt_store(__constref groupshared half[FM_PS][FM_BQ] pr, __constref groupsha
 }
 
 // Rows j0 .. j0 + FM_BK of K or V (dim columns, rows rowStride wide, zero-padded to dimP) into fmKV as f16; rows >= L are zero.
-void fmt_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid)
+void fmt_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values)
 {
     uint per = dimP / 8;
     for (uint i = tid; i < FM_BK * per; i += FM_T)
@@ -2507,7 +2538,7 @@ void fmt_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint 
         float v[8];
         if (j < L && c < dim)
         {
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c, values), v);
         }
         else
         {
@@ -2519,7 +2550,7 @@ void fmt_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint 
 
 // A K or V tile in two halves (FMT_PF): the 8-value groups of a thread fetched into registers before a tensor operation, staged after it.
 #define FMT_KVN ((FM_BK * FM_KVD / 8 + FM_T - 1) / FM_T)
-void fmt_fetch(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, out Kv8 regs[FMT_KVN])
+void fmt_fetch(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values, out Kv8 regs[FMT_KVN])
 {
     uint per = dimP / 8;
     [ForceUnroll]
@@ -2528,7 +2559,7 @@ void fmt_fetch(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint di
         uint i = tid + n * FM_T;
         uint r = i / per, c = (i % per) * 8;
         uint j = j0 + r;
-        regs[n] = i < FM_BK * per && j < L && c < dim ? load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c) : zero_kv8();
+        regs[n] = i < FM_BK * per && j < L && c < dim ? load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c, values) : zero_kv8();
     }
 }
 
@@ -2562,6 +2593,7 @@ void fmt_stage(Kv8 regs[FMT_KVN], uint dimP, uint tid)
 [numthreads(256, 1, 1)]
 void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -2604,7 +2636,7 @@ void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         uint gg = isV ? g - kPer : g;
         uint hk = gg / (w / 8), c = gg % (w / 8) * 8;
         float v[8];
-        unpack_kv8(load_kv8(isV ? p.vc : p.kc, (kv_row(base, j) + hk) * w + c), v);
+        unpack_kv8(load_kv8(isV ? p.vc : p.kc, (kv_row(base, j) + hk) * w + c, isV), v);
         half* dst = (isV ? vs : ks) + ((region + j) * HKV + hk) * w + c;
         [ForceUnroll] for (uint e = 0; e < 8; e++) dst[e] = half(v[e]);
     }
@@ -2654,6 +2686,7 @@ void fmt_softmax(uint j0, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], 
 [numthreads(FM_T, 1, 1)]
 void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -2786,18 +2819,18 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     Kv8 kvr[FMT_KVN];
     if (jFirst < L)
     {
-        fmt_fetch(p.kc, kvRow, jFirst, L, hk, D, D, FM_DP, tid, kvr);
+        fmt_fetch(p.kc, kvRow, jFirst, L, hk, D, D, FM_DP, tid, false, kvr);
         fmt_stage(kvr, FM_DP, tid);
     }
 #endif
     for (uint j0 = jFirst; j0 < L; j0 += FM_BK)
     {
 #if !FMT_PF
-        fmt_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid);
+        fmt_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid, false);
 #endif
         GroupMemoryBarrierWithGroupSync();
 #if FMT_PF
-        fmt_fetch(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid, kvr);
+        fmt_fetch(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid, true, kvr);
 #endif
 #if FM_TQD == 2
         fmt_qk_devh(qh + (uint64_t(qRow0 + t0) * HQ + h) * FM_DP, int(HQ * FM_DP), int(min(uint(FM_BQ), qT - t0)), fmKV, fmS, fmR, int(FM_DP));
@@ -2814,12 +2847,12 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         fmt_stage(kvr, FM_KVD, tid);
         GroupMemoryBarrierWithGroupSync();
         bool more = j0 + FM_BK < L;
-        if (more) fmt_fetch(p.kc, kvRow, j0 + FM_BK, L, hk, D, D, FM_DP, tid, kvr);
+        if (more) fmt_fetch(p.kc, kvRow, j0 + FM_BK, L, hk, D, D, FM_DP, tid, false, kvr);
         fmt_pv(fmP, fmKV, fmR, acc);
         GroupMemoryBarrierWithGroupSync();   // P, V and the row factors no longer needed
         if (more) fmt_stage(kvr, FM_DP, tid);
 #else
-        fmt_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid);
+        fmt_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid, true);
         GroupMemoryBarrierWithGroupSync();
         fmt_pv(fmP, fmKV, fmR, acc);
         GroupMemoryBarrierWithGroupSync();   // P, V and the row factors no longer needed
@@ -2915,7 +2948,7 @@ void fm_to_a(Fm8C c, inout Fm8A a)
 }
 
 // Rows j0 .. j0 + FM_BK of K or V (dim columns, rows rowStride wide, zero-padded to dimP) into fmBuf at FM_KV0 as f16; rows >= L are zero.
-void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid)
+void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values)
 {
     uint per = dimP / 8;
     for (uint i = tid; i < FM_BK * per; i += FM_T)
@@ -2926,7 +2959,7 @@ void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         float v[8];
         if (j < L && c < dim)
         {
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c, values), v);
         }
         else
         {
@@ -2940,6 +2973,7 @@ void fm_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
 [numthreads(FM_T, 1, 1)]
 void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -3007,7 +3041,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 
     for (uint j0 = jFirst; j0 < L; j0 += FM_BK)
     {
-        fm_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid);
+        fm_load_kv(p.kc, kvRow, j0, L, hk, D, D, FM_DP, tid, false);
         GroupMemoryBarrierWithGroupSync();
 
         Fm8C s[FM_NF];
@@ -3069,7 +3103,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         m = mNew;
         [ForceUnroll] for (uint i = 0; i < FM_NO; i++) fm_set(o[i], fm_get(o[i]) * corr);
 
-        fm_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_DVP, tid);
+        fm_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FM_DVP, tid, true);
         GroupMemoryBarrierWithGroupSync();
         [ForceUnroll]
         for (uint f = 0; f < FM_NF; f++)
@@ -3353,7 +3387,7 @@ void fe_fetch_k(out Kv8 kb[FE_KPT], uint8_t* kc, uint64_t kvRow, uint j0, uint j
     {
         uint i = tid + k * FE_T, r = i / FE_KC, c = (i % FE_KC) * 8;
         bool valid = i < FE_BC * FE_KC && j0 + r < jEnd && c < D;
-        kb[k] = valid ? load_kv8(kc, K_ELEM(kv_key(kvRow, j0 + r), hk) + c) : zero_kv8();
+        kb[k] = valid ? load_kv8(kc, K_ELEM(kv_key(kvRow, j0 + r), hk) + c, false) : zero_kv8();
     }
 }
 
@@ -3364,7 +3398,7 @@ void fe_fetch_v(out Kv8 vb[FE_VPT], uint8_t* vc, uint64_t kvRow, uint j0, uint j
     {
         uint i = tid + k * FE_T, r = i / FE_VC, c = (i % FE_VC) * 8;
         bool valid = i < FE_BC * FE_VC && j0 + r < jEnd && c < DV;
-        vb[k] = valid ? load_kv8(vc, V_ELEM(kv_key(kvRow, j0 + r), hk) + c) : zero_kv8();
+        vb[k] = valid ? load_kv8(vc, V_ELEM(kv_key(kvRow, j0 + r), hk) + c, true) : zero_kv8();
     }
 }
 
@@ -3637,6 +3671,7 @@ void fe_reg_pv(FeA pa[FE_BC / 16], float2 corr, inout FeC o[FE_NOW], uint part)
 [numthreads(FE_T, 1, 1)]
 void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
     uint h = gid.x, t0 = gid.y * FE_BR;
     uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
     uint rg = sg / FE_DS, part = sg % FE_DS;   // the subgroup's 16 rows and its share of the head dimensions
@@ -4349,6 +4384,7 @@ struct FcMask : IFunc<float, uint32_t, uint32_t, float>
 [numthreads(256, 1, 1)]
 void fc2(uint3 gid : SV_GroupID, uniform Params p)
 {
+    KV_PT_BIND(p)
     uint h = gid.x, t0 = gid.y * FC_BR;
     uint hk = h / (HQ / HKV);
 #if MULTI_SEQ
@@ -4506,6 +4542,7 @@ groupshared float4 fsV[FS_BC * DV / 4];
 [numthreads(FS_T, 1, 1)]
 void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
     uint h = gid.x, tid = ltid.x;
     uint sub = tid % FS_DS;
 #if FS_DS > 1
@@ -4551,7 +4588,7 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
         {
             uint r = i / FS_KC, c = (i % FS_KC) * 8;
             float v[8];
-            unpack_kv8(j0 + r < jStop ? load_kv8(p.kc, K_ELEM(kv_key(kvRow, j0 + r), hk) + c) : zero_kv8(), v);
+            unpack_kv8(j0 + r < jStop ? load_kv8(p.kc, K_ELEM(kv_key(kvRow, j0 + r), hk) + c, false) : zero_kv8(), v);
             fsK[(r * D + c) / 4] = float4(v[0], v[1], v[2], v[3]);
             fsK[(r * D + c) / 4 + 1] = float4(v[4], v[5], v[6], v[7]);
         }
@@ -4559,7 +4596,7 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
         {
             uint r = i / FS_VC, c = (i % FS_VC) * 8;
             float v[8];
-            unpack_kv8(j0 + r < jStop ? load_kv8(p.vc, V_ELEM(kv_key(kvRow, j0 + r), hk) + c) : zero_kv8(), v);
+            unpack_kv8(j0 + r < jStop ? load_kv8(p.vc, V_ELEM(kv_key(kvRow, j0 + r), hk) + c, true) : zero_kv8(), v);
             fsV[(r * DV + c) / 4] = float4(v[0], v[1], v[2], v[3]);
             fsV[(r * DV + c) / 4 + 1] = float4(v[4], v[5], v[6], v[7]);
         }
@@ -4711,7 +4748,7 @@ struct FmTile
 #endif
 
 // Issues the loads of cache rows j0 .. j0 + FM_BC (all D columns, zero-padded to FM_DP; rows >= jEnd are zero).
-void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid, uint rowElems = D)
+void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd, uint hk, uint tid, bool values, uint rowElems = D)
 {
 #if KV_QUANT
     buf.mis = 0;
@@ -4729,7 +4766,7 @@ void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd
             [ForceUnroll] for (uint n = 0; n + 1 < FM_NW; n++) buf.w[k * FM_NW + n] = w[n];
             if (KV_FP8)
             {
-                buf.w[k * FM_NW + FM_NW - 1] = w[FM_NW - 1];   // 4-byte aligned blocks of 9 whole words
+                buf.w[k * FM_NW + FM_NW - 1] = w[FM_NW - 1];   // 4-byte aligned blocks of 9 (f8e4m3: 8) whole words
             }
             else if ((s & 2) != 0)
             {
@@ -4750,7 +4787,7 @@ void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd
         uint r = i / FM_CPR, c = (i % FM_CPR) * 8;
         uint j = j0 + r;
         bool valid = i < FM_BC * FM_CPR && j < jEnd && c < D;
-        buf.c[k] = valid ? load_kv8(cache, (kv_row(kvRow, j) + hk) * rowElems + c) : zero_kv8();
+        buf.c[k] = valid ? load_kv8(cache, (kv_row(kvRow, j) + hk) * rowElems + c, values) : zero_kv8();
     }
 #endif
 }
@@ -4774,7 +4811,7 @@ void fm_store(FmTile buf, uint tid, bool values = false)
                 v[n] = mis ? (buf.w[k * FM_NW + n] >> 16) | hi : buf.w[k * FM_NW + n];
             }
 
-            float d = KV_FP8 ? asfloat(v[0]) : f16tof32(v[0] & 0xFFFF);
+            float d = KV_FP8_PT ? kv_pt(values) : KV_FP8 ? asfloat(v[0]) : f16tof32(v[0] & 0xFFFF);
             uint dst = i / FM_BPR * (FM_KS / 8) + i % FM_BPR * 4;
             [ForceUnroll]
             for (uint c = 0; c < 4; c++)
@@ -4785,7 +4822,7 @@ void fm_store(FmTile buf, uint tid, bool values = false)
                 {
                     uint el = c * 8 + e;
 #if KV_FP8
-                    uint b = 4 + el;
+                    uint b = KV_SCALE_BYTES + el;
                     x[e] = d * e4m3_value(v[b >> 2] >> ((b & 3) * 8));
 #elif KV_FMT == FMT_Q8_0
                     uint b = 2 + el;
@@ -4830,6 +4867,7 @@ void fm_store(FmTile buf, uint tid, bool values = false)
 [numthreads(FM_T, 1, 1)]
 void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -4866,10 +4904,10 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     // Query tile (scaled, f16) through fmKV into register fragments: subgroup sg owns the D chunks sg * FM_KPS ...
     // All loads are issued before the first store (one memory round trip).
     FmTile next;
-    fm_fetch(next, p.kc, kvRow, jBeg, jEnd, hk, tid);
+    fm_fetch(next, p.kc, kvRow, jBeg, jEnd, hk, tid, false);
 #if FM_SEPV
     FmTile nextV;
-    fm_fetch(nextV, p.vc, kvRow, jBeg, jEnd, hk, tid, VRS);
+    fm_fetch(nextV, p.vc, kvRow, jBeg, jEnd, hk, tid, true, VRS);
 #endif
     float qv[FM_QPT][8];
     [ForceUnroll]
@@ -4915,9 +4953,9 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
         GroupMemoryBarrierWithGroupSync();
         if (j0 + FM_BC < jEnd)
         {
-            fm_fetch(next, p.kc, kvRow, j0 + FM_BC, jEnd, hk, tid);   // in flight during this tile's products
+            fm_fetch(next, p.kc, kvRow, j0 + FM_BC, jEnd, hk, tid, false);   // in flight during this tile's products
 #if FM_SEPV
-            fm_fetch(nextV, p.vc, kvRow, j0 + FM_BC, jEnd, hk, tid, VRS);
+            fm_fetch(nextV, p.vc, kvRow, j0 + FM_BC, jEnd, hk, tid, true, VRS);
 #endif
         }
 
@@ -5090,6 +5128,7 @@ groupshared float dO[DEC_NSG * HPW * DEC_VC * KLANES * 8];
 [numthreads(DEC_WG, 1, 1)]
 void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
+    KV_PT_BIND(p)
 #if PAGED
     g_pages = p.pages;
 #endif
@@ -5163,13 +5202,13 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
             for (uint c = 0; c < DEC_KC; c++)
             {
                 uint d0 = (c * KLANES + kl) * 8;
-                kb[i][c] = j < jEnd && d0 < D ? load_kv8(p.kc, row * D + d0) : zero_kv8();
+                kb[i][c] = j < jEnd && d0 < D ? load_kv8(p.kc, row * D + d0, false) : zero_kv8();
             }
             [ForceUnroll]
             for (uint c = 0; c < DEC_VC; c++)
             {
                 uint d0 = (c * KLANES + kl) * 8;
-                vb[i][c] = j < jEnd && d0 < DV ? load_kv8(p.vc, row * VRS + d0) : zero_kv8();
+                vb[i][c] = j < jEnd && d0 < DV ? load_kv8(p.vc, row * VRS + d0, true) : zero_kv8();
             }
         }
 

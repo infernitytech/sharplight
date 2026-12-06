@@ -113,6 +113,15 @@ public class HostedModelTuning
     public bool? OwnVoice { get; set; }
 
     /// <summary>
+    /// A chat model's spoken answers: the longest the engine skips its steps while an answer's own voice works on its first audio
+    /// (<see cref="Llm.Serving.Chat.ModelServiceOptions.SpokenFirstAudioHold"/>, #1424 / #1969); zero never holds, unset = the engine's default (1 s).
+    /// A request's own <c>ChatSpokenAnswer.FirstAudioHold</c> wins; the toggle <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c> overrides both for the process.
+    /// JSON: a number of seconds, or a span such as <c>"500ms"</c>, <c>"1.5s"</c> or <c>"00:00:02"</c>. Other models ignore it.
+    /// </summary>
+    [JsonConverter(typeof(NullableSecondsTimeSpanJsonConverter))]
+    public TimeSpan? SpokenFirstAudioHold { get; set; }
+
+    /// <summary>
     /// Unload the model after it served nothing for this long (it reloads on demand); zero = never, as is unset (the built-in default). JSON: a number
     /// of seconds, or a span such as <c>"90s"</c>, <c>"10m"</c>, <c>"1h"</c> or <c>"00:10:00"</c>.
     /// </summary>
@@ -121,14 +130,4 @@ public class HostedModelTuning
 
     /// <summary>Waiting requests per chat model before new ones are refused (HTTP 429; built-in default 64).</summary>
     public int? MaxQueue { get; set; }
-
-    /// <summary>Draft length of prompt-lookup speculation; 0 (built-in default) disables it.</summary>
-    public int? NgramDraftTokens { get; set; }
-
-    /// <summary>Draft length of multi-token-prediction speculation (models with an MTP head); 0 (built-in default) disables it.</summary>
-    public int? MtpDraftTokens { get; set; }
-
-    /// <summary>Smallest confidence of a draft from a block drafter with a confidence head (DSpark); 0 (built-in default) disables the cutoff.</summary>
-    public float? DraftMinConfidence { get; set; }
-
 }

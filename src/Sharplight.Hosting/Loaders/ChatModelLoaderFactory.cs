@@ -93,7 +93,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         return load;
     }
 
-    /// <summary>The chat model's options for a hosted model: its engine settings, speculators and service defaults.</summary>
+    /// <summary>The chat model's options for a hosted model: its engine settings and service defaults.</summary>
     internal static ChatModelOptions CreateChatOptions(HostedModelLoadContext context)
     {
         var settings = context.Settings;
@@ -104,15 +104,13 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             KvCacheTokens = settings.KvCacheTokens,
             RequestFinished = LogFailures(context),
             Engine = context.Services.GetService<IGenerationEngineFactory>(),
-            NgramDraftTokens = settings.NgramDraftTokens,
-            MtpDraftTokens = settings.MtpDraftTokens,
-            DraftMinConfidence = settings.DraftMinConfidence,
             OwnVoice = settings.OwnVoice,
             Service = new ModelServiceOptions
             {
                 ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ImageDecoder(context),
                 VideoDecoder = VideoDecoder(context),
                 ResponseFormatHint = settings.ResponseFormatHint ?? true,
+                SpokenFirstAudioHold = settings.SpokenFirstAudioHold,
             },
             VoiceLibrary = context.Services.GetService<StorageLayout>() is { } storage ? new Speech.VoiceLibrary(storage) : null,
         };

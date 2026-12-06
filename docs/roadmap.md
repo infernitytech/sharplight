@@ -9,6 +9,12 @@ Goals: run every architecture llama.cpp supports, match or beat llama.cpp and vL
 full ONNX operator set. Optimizations stay generic (op and kernel selection, not per model); hardware paths are device
 features with a fallback and a disable switch; anything consumers see goes through the provider abstraction.
 
+> **Note (2026-12-06, #1947):** the dynamic / continuous-batching engine (`InferenceEngine`, step pricing, wave hold, latency-bounded
+> steps, micro-batches), the cross-request paged KV block / prefix cache and speculative decoding (MTP and n-gram drafts) are features of
+> Sharplight Server (commercial, private repository) and no longer part of this repository. Roadmap items and benchmark rounds below that
+> concern them (serving against vLLM, ITL tails, speculation, decode micro-batches) are history here; their open work is tracked in the
+> Sharplight Server repository. The open engine serves one request at a time per session (docs/api-overview.md, section 3).
+
 Numbers below refer to sections of [benchmarks.md](benchmarks.md).
 
 ## In progress
@@ -516,17 +522,7 @@ time; decode of a single sequence is unchanged. Open: expert products run the f3
 
 ## Multi-node inference
 
-- **Pipeline parallel across a cluster**: done in round 1 ([multinode.md](multinode.md), benchmarks §88): `Sharplight.Distributed`'s
-  remote execution provider, whose devices are segment workers (`sharplight segment-worker`, `SegmentWorker`) that load only their own
-  layers from their local copy (fingerprint-checked), keep the KV cache of those layers and exchange only boundary activations, worker to
-  worker over persistent TCP streams (mutual TLS optional); `--workers` on the CLI and `serve`, `workers` per hosted model. Output equals
-  the single-machine run (tokens and logits); a lost or hung worker fails the request in under a second or at the heartbeat timeout.
-  Chunked prefill overlaps the stages; several decoders over one pipeline overlap their steps. Round 2 (§115): f16 / bf16 boundary
-  values (`RemoteSegmentOptions.BoundaryPrecision`, half the bytes per hop); the per-step protocol cost measured at ~0.1 ms on an idle
-  machine (round 1's 0.15-0.35 ms was a contended pod). Next: decode micro-batches inside one serving engine, concurrent executions on a
-  worker, verifying the RDMA transport (`RdmaSegmentTransport`, #58: verbs over a TCP bootstrap, tested on an in-process fabric) on hardware.
-- Later: tensor and expert parallel across nodes for RDMA networks (InfiniBand / RoCE) and large MoE models; over TCP the
-  per-layer all-reduces cost several milliseconds per token.
+Multi-node pipeline-parallel inference (segment workers, TCP / mTLS and RDMA transports) and its next steps are a Sharplight Server feature (#1948).
 
 ## Android (later)
 

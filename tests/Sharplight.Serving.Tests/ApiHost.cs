@@ -32,7 +32,7 @@ internal sealed class ApiHost : IAsyncDisposable
     private ApiHost(FakeBatchDecoder d, string? template, ModelServiceOptions? mo, ChatModelOptions? chat)
     {
         Decoder = d;
-        Engine = new SequentialEngine([d], [null], new FakeTokenizer(), chat ?? new ChatModelOptions());
+        Engine = new SequentialEngine([d], new FakeTokenizer(), chat ?? new ChatModelOptions());
         Model = new ModelService(Engine, template, mo ?? new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 256 });
     }
 

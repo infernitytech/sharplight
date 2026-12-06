@@ -3,6 +3,8 @@
 Agent notes moved from CLAUDE.md (#1065). CUDA C++ / NVRTC kernels (prompt GEMMs, int-dot matvec, attention), cuBLASLt, CUDA-only fusions, device loss. User-facing docs: docs/cuda.md. Lowering shared with Vulkan: gpu-common.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
+
 - cuBLASLt library GEMMs (`CudaBlas`, only with `native_gemm_f16` disabled: the hand-written f16 GEMM wins wherever both exist) use a
   32 MB workspace that no launch's `Writes` lists: in a captured graph a barrier batch's library GEMMs run on one stream
   (`CudaSegment.BatchLanes`, #606; a gate / up pair is such a batch), and `LaunchWithEdges` chains them. The workspace is one per sharing scope
@@ -298,7 +300,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - CUDA-only fusions (`_compiler.CompilesCuda`: `rope_qkv` = query rope + key / value cache writes, `GroupLayerRopes`) make a CUDA-only wrong result
   that Vulkan does not show; `SHARPLIGHT_NO_ROPE_QKV=1` turns that one off. `Schedule` orders a unit only after producers listed *before* it, so a
   merged unit must stand where the last of its members stood (#981: Moonshine projects k before v and q; `FusionTests.KeysWrittenBeforeValuesAndQueries`).
-  f8e4m3_b32 caches merge too (#1076, warp form only: `RopeWritesCache`); their absorbed key rope falls back to rope + `cache_write_q`
+  f8e4m3_b32 and f8e4m3 caches merge too (#1076, #1956 `CACHE_F8 = 2`; warp form only: `RopeWritesCache`); their absorbed key rope falls back to rope + `cache_write_q`
   (`LowerRopeIntoCache`) wherever the merged launch is not taken. The merged bytes equal `cache_write_q`'s: `FusionTests.Fp8CacheFromRopeQkvMatchesCacheWriteQ`
   compares the attention output bit for bit against a graph whose key rows have a second reader (which keeps the launches separate).
 
@@ -426,7 +428,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   f32-accumulate MMA peak (258 of 514 TFLOPS f16-accumulate on the RTX 5090), −12-16 %, mean error at the level of an f16 output rounding.
   Q · Kᵀ stays f32-accumulated (scores feed exp). Compare with FlashInfer by `bench/results/s1548/harness/fi_attn.py` and vLLM's own
   per-kernel step profile (`bench/s54_vllm_decode_profile.py --prefill N`), not by inferring from step totals: at 8,192 rows our kernel
-  was already faster than FlashInfer's FP8-KV paged prefill (2.83 vs 3.08 ms per layer in the step).
+  was already faster than FlashInfer's FP8-KV paged prefill (2.83 vs 3.08 ms per layer in the step). Not by BatchBench's `--profile` sums (sharplight-server since #1947)
+  either (#1962, docs/benchmarks/1962.md): profiling stretches an 8,192-row step 250 → 277 ms and its attention launches to a mean 20 %
+  above their minimum, so §1944.3's "16 % behind FlashInfer" was the profile. The FP8-KV form kernel against kernel:
+  `bench/results/s1962/harness/run.sh` (bench_attn.cu with `FN_KVF8 = 2`, `FN_Q16`, `FN_F4OUT` against FlashInfer's paged prefill as vLLM
+  runs it): 6 % ahead at 8,192 x 8,192, 10-17 % at 2,048-row passes over 2K-30K keys. `FN_F8V` (#1962; f8e4m3 rows, 128 key dimensions
+  per warp): lane c4 takes the contiguous key dimensions 32 c4 .. + 31 for all K steps (the query fragments the same order), two
+  16-byte shared loads per key row instead of eight 32-bit ones, −1-1.5 %.
 
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale

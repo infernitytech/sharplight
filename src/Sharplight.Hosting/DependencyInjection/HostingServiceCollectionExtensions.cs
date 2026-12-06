@@ -53,7 +53,6 @@ public static class HostingServiceCollectionExtensions
                 : BufferPool.Shared);
             services.TryAddSingleton<IGenerationEngineFactory>(SequentialEngineFactory.Default);
             services.TryAddSingleton<DeviceInventory>();
-            services.AddSharplightRemoteSegments();
             services.TryAddSingleton<IModelPlacementPolicy, DefaultModelPlacementPolicy>();
             services.TryAddSingleton<ModelHostManager>();
             services.TryAddSingleton<IModelHostManager>(provider => provider.GetRequiredService<ModelHostManager>());

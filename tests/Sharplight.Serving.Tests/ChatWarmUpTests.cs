@@ -14,11 +14,11 @@ public sealed class ChatWarmUpTests
     private const string System = "You are a terse assistant of a hardware store. Answer in one short sentence.";
     private const string Schema = """{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}""";
 
-    private static (FakeBatchDecoder Decoder, InferenceEngine Engine, ModelService Service) Create()
+    private static (FakeBatchDecoder Decoder, SequentialEngine Engine, ModelService Service) Create()
     {
-        var decoder = new FakeBatchDecoder(2, kvBlockSize: 4, kvBlocks: 400);
+        var decoder = new FakeBatchDecoder(1);
         decoder.Script("hello");
-        var engine = new InferenceEngine(decoder, new FakeTokenizer());
+        var engine = T.Sequential(decoder);
         return (decoder, engine, new ModelService(engine, ApiHost.Template, new ModelServiceOptions { ModelName = "fake", DefaultMaxTokens = 16 }));
     }
 
@@ -153,7 +153,7 @@ public sealed class ChatWarmUpTests
     public async Task WarmUp_TemplateWithoutTheUserText_IsRefused()
     {
         var decoder = new FakeBatchDecoder(1);
-        using var engine = new InferenceEngine(decoder, new FakeTokenizer());
+        using var engine = T.Sequential(decoder);
         var service = new ModelService(engine, "{% for m in messages %}{{ m.role }};{% endfor %}", null);
         var error = await Assert.ThrowsAsync<EngineException>(() => service.WarmUpAsync(Prefix(), Ct));
         Assert.Equal("invalid_request", error.Code);

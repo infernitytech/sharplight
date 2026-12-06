@@ -1063,7 +1063,7 @@ internal sealed partial class GraphLowerer
     /// <see cref="LowerCacheWrite"/> runs the rope and cache_write_q as before).
     /// </summary>
     private bool RopeWritesCache(DataType cache)
-        => !IsQuantizedKv(cache) || (cache == DataType.F8E4M3_B32 && !DiagnosticSwitches.NoRopeQkv && _compiler.CompilesCuda(_opt.Target) && RopeQkvWarp);
+        => !IsQuantizedKv(cache) || ((cache == DataType.F8E4M3_B32 || cache == DataType.F8E4M3) && !DiagnosticSwitches.NoRopeQkv && _compiler.CompilesCuda(_opt.Target) && RopeQkvWarp);
 
     /// <summary>
     /// The query rope, the key cache write (with its rope) and the value cache write of each cached attention: one unit of the key

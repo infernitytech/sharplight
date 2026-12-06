@@ -259,6 +259,16 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             if (HfKvCacheScheme.Declared(config, modelOpt?.RootElement) is { } kvCacheQuantization)
             {
                 md[CanonicalKeys.KvCacheQuantization] = kvCacheQuantization;
+                if (kvCacheQuantization == HfKvCacheScheme.Fp8)
+                {
+                    bool unit = HfKvCacheScheme.UnitScales(checkpoint.Tensors);
+                    md[CanonicalKeys.KvCacheUnitScales] = unit;
+                    if (!unit && HfKvCacheScheme.PerLayerScales(checkpoint.Tensors) is { } perLayer)
+                    {
+                        md[CanonicalKeys.KvCacheKeyScales] = perLayer.Keys;
+                        md[CanonicalKeys.KvCacheValueScales] = perLayer.Values;
+                    }
+                }
             }
 
             var weights = HfQuantizedHead.Apply(mapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization), options), options);

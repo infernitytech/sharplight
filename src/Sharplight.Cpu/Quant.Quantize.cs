@@ -8,14 +8,15 @@ internal static unsafe partial class Quant
     /// <summary>Whether <see cref="Quantize"/> supports the format.</summary>
     public static bool CanQuantize(WeightFormat f) => f is WeightFormat.Q8_0 or WeightFormat.Q4_0 or WeightFormat.Q4_1 or WeightFormat.Q5_0 or
         WeightFormat.Q5_1 or WeightFormat.Q2_K or WeightFormat.Q3_K or WeightFormat.Q4_K or WeightFormat.Q5_K or WeightFormat.Q6_K or
-        WeightFormat.IQ4_NL or WeightFormat.IQ4_XS or WeightFormat.F8E4M3_B32;
+        WeightFormat.IQ4_NL or WeightFormat.IQ4_XS or WeightFormat.F8E4M3_B32 or WeightFormat.F8E4M3;
 
     /// <summary>
     /// Quantizes <paramref name="count"/> values (a multiple of the format's block size) into blocks at <paramref name="dst"/>. The
     /// GGUF formats are bit-exact ports of ggml: without <paramref name="importance"/> the bytes of quantize_row_*_ref (q8_0, q4_0,
     /// q4_1, q5_0, q5_1, q2_k, q3_k, q4_k, q5_k, q6_k, iq4_nl; iq4_xs's reference is quantize_iq4_xs without weights). Note that ggml's
     /// quantize_iq4_nl without weights (llama-quantize) searches 16 scales where quantize_row_iq4_nl_ref (the KV-cache path) takes
-    /// one guess, so their bytes differ. f8e4m3_b32 scales by amax / 448 (an f32 scale) and stores E4M3 codes rounded to nearest even.
+    /// one guess, so their bytes differ. f8e4m3_b32 scales by amax / 448 (an f32 scale) and stores E4M3 codes rounded to nearest even;
+    /// f8e4m3 stores each value's code (no scale, saturated at ±448; the per-tensor FP8 KV cache, #1956).
     /// </summary>
     /// <param name="f">The target format (<see cref="CanQuantize"/>).</param>
     /// <param name="src">The f32 values.</param>
@@ -84,6 +85,9 @@ internal static unsafe partial class Quant
                     break;
                 case WeightFormat.IQ4_XS:
                     QuantizeIq4Xs(src, dst, null);
+                    break;
+                case WeightFormat.F8E4M3:
+                    *dst = FloatToE4m3(*src);
                     break;
                 default:
                     QuantizeF8E4M3_B32(src, dst);

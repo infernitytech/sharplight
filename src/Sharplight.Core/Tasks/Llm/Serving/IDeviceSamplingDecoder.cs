@@ -6,7 +6,7 @@ namespace Sharplight.Llm.Serving;
 /// An <see cref="IBatchDecoder"/> whose compiled graph can choose tokens on the device (a <see cref="SamplingHead"/>), so a step
 /// downloads token ids instead of logits for the rows sampled there.
 /// </summary>
-internal interface IDeviceSamplingDecoder
+public interface IDeviceSamplingDecoder
 {
     /// <summary>True when <see cref="Step"/> can sample rows on the device.</summary>
     public bool SamplesOnDevice { get; }

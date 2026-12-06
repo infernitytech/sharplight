@@ -774,7 +774,7 @@ Sharplight's own long-lived processes therefore start with `MallocSpaceEfficient
   takes it from packaging/macos/Info.plist, and `pack-studio.sh` copies it from there into the Info.plist `vpk bundle` writes. Run directly
   (`Contents/MacOS/sharplight-studio`, `dotnet run`), the window process sets it and replaces itself with itself (`execv`: same process id
   and arguments) before anything else starts. `--smoke` runs as started.
-- **The `sharplight` CLI**: `serve`, `run` (the chat REPL) and `segment-worker` relaunch themselves the same way. One-shot runs (a prompt,
+- **The `sharplight` CLI**: `serve` and `run` (the chat REPL) relaunch themselves the same way. One-shot runs (a prompt,
   `--bench`, `list`, ...) keep the default allocator: the process exits anyway, and its kernel compilation is 10-18 % faster.
 
 Setting `MallocSpaceEfficient` or `MallocLargeCache` to any value yourself, `MallocSpaceEfficient=0` included, keeps the process as it was
@@ -1667,6 +1667,8 @@ whichever is smaller (#758); `CompiledModel` splits larger weights into row piec
   limit (`--ctx 128 --batch 2`) and a 128 KiB limit (`--ctx 64 --batch 1`) gives the unlimited run's 32 ids.
 
 ### Speculative decoding: row-invariant and plain forms (#1034)
+
+> Speculative decoding itself (n-gram and draft-head speculators) is a Sharplight Server feature since #1947; the open engine does not speculate. This section records the measurements made on the earlier open engine. The row-invariant lowering it describes stays in the open compiler.
 
 #794 compiles a speculative target decoder (`CompileOptions.RowInvariantRows`) twice and merges the row-invariant and the plain lowering
 into one program. Verification steps (`WellKnown.RowInvariantStepSymbol` 1) run the row-invariant launches; everything else (0) runs the

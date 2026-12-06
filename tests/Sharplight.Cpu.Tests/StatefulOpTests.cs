@@ -333,6 +333,54 @@ public class StatefulOpTests
     }
 
     /// <summary>
+    /// f8e4m3 caches with static per-tensor scales (#1975, <see cref="StateDefinition.KvScale"/>): the cache holds the E4M3 codes of
+    /// k / k_scale and v / v_scale and attention reads k and v back, so values far past E4M3's ±448 (keys up to 1500, values up to 900)
+    /// attend as their scaled round trip; with unit scales they would saturate.
+    /// </summary>
+    [Fact]
+    public void CachedAttentionScaledFp8Cache()
+    {
+        int Hq = 4, Hkv = 2, D = 64, ctx = 40;
+        const float KeyScale = 3.7f, ValueScale = 2.25f;
+        float scale = 1f / MathF.Sqrt(D) / 400f;
+        int[] chunks = [7, 1, 2];
+        int total = chunks.Sum();
+        var q = Kit.Rand(total * Hq * D, 1);
+        var k = Kit.Rand(total * Hkv * D, 2, 1500f);
+        var v = Kit.Rand(total * Hkv * D, 3, 900f);
+        var tg = new TestGraph();
+        var T = TestGraph.T;
+        var qi = tg.InF("q", T, Hq, D);
+        var ki = tg.InF("k", T, Hkv, D);
+        var vi = tg.InF("v", T, Hkv, D);
+        var kc = tg.State("kc", DataType.F8E4M3, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F8E4M3, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        kc.State!.KvScale = KeyScale;
+        vc.State!.KvScale = ValueScale;
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, scale));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: 8, ctx: ctx);
+        float[] RoundTrip(float[] x, float s) => [.. x.Select(f => Fp8Codec.E4m3(Quant.FloatToE4m3(f * (1f / s))) * s)];
+        var kr = RoundTrip(k, KeyScale);
+        var vr = RoundTrip(v, ValueScale);
+        Assert.True(kr.Max(MathF.Abs) > 448f * 2);   // the scales matter: unit-scale codes would saturate
+        int past = 0;
+        foreach (int c in chunks)
+        {
+            Kit.Set(m, qi, q[(past * Hq * D)..((past + c) * Hq * D)]);
+            Kit.Set(m, ki, k[(past * Hkv * D)..((past + c) * Hkv * D)]);
+            Kit.Set(m, vi, v[(past * Hkv * D)..((past + c) * Hkv * D)]);
+            var p = Kit.P(c, past);
+            m.Run(p);
+            var got = Kit.Out(m, "o", p);
+            var exp = Ref.Attention(q[(past * Hq * D)..((past + c) * Hq * D)], c, Hq, D, kr, vr, past + c, Hkv, D, scale, past, true);
+            Kit.AssertClose(exp, got, 2e-3, 2e-4, $"past {past} T {c}");
+            past += c;
+        }
+    }
+
+    /// <summary>
     /// Long-context attention: a 300-token prefill (several key blocks, partial last block, GQA rows across lane groups),
     /// then decode and short chunks against hundreds of cached keys, which split the keys across tasks and merge them.
     /// </summary>

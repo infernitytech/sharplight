@@ -452,16 +452,24 @@ public sealed class FusionTests
     /// f8e4m3_b32 caches written by the merged q / k / v launch (#1076, CUDA's <c>rope_qkv</c> warp form with <c>CACHE_F8</c>): the attention
     /// output of the merged graph is bit for bit that of the same graph with the key rope's rows also read elsewhere, which keeps the
     /// rope, <c>cache_write_q</c> for keys and values and the query rope as separate launches (so both caches hold the same bytes), and
-    /// matches the CPU reference. Partial and GPT-J ropes, with and without the q / k norms, chunks of 1-70 rows.
+    /// matches the CPU reference. Partial and GPT-J ropes, with and without the q / k norms, chunks of 1-70 rows; f8e4m3 caches (#1956,
+    /// <c>CACHE_F8 = 2</c>: the values' codes without a scale) the same way, also with static per-tensor scales (#1975, <c>f8e4m3*</c>: the
+    /// codes of k / k_scale and v / v_scale, the query rows of the prompt's f16 form carrying k_scale).
     /// </summary>
     [Theory]
-    [InlineData(128, 128, "neox", true)]
-    [InlineData(64, 64, "neox", false)]
-    [InlineData(128, 64, "neox", true)]
-    [InlineData(256, 128, "gptj", false)]
-    [InlineData(64, 32, "gptj", true)]
-    public void Fp8CacheFromRopeQkvMatchesCacheWriteQ(int D, int rot, string style, bool norm)
+    [InlineData(128, 128, "neox", true, "f8e4m3_b32")]
+    [InlineData(64, 64, "neox", false, "f8e4m3_b32")]
+    [InlineData(128, 64, "neox", true, "f8e4m3_b32")]
+    [InlineData(256, 128, "gptj", false, "f8e4m3_b32")]
+    [InlineData(64, 32, "gptj", true, "f8e4m3_b32")]
+    [InlineData(128, 128, "neox", true, "f8e4m3")]
+    [InlineData(64, 32, "gptj", false, "f8e4m3")]
+    [InlineData(128, 128, "neox", true, "f8e4m3*")]   // static per-tensor scales (#1975): k_scale 0.0371, v_scale 2.75
+    [InlineData(64, 32, "gptj", false, "f8e4m3*")]
+    public void Fp8CacheFromRopeQkvMatchesCacheWriteQ(int D, int rot, string style, bool norm, string cacheType)
     {
+        bool scaled = cacheType.EndsWith('*');
+        var fp8 = DataType.Get(cacheType.TrimEnd('*'));
         Gpu.RequireCuda();
         int Hq = 8;
         int Hkv = 2;
@@ -477,8 +485,14 @@ public sealed class FusionTests
             var rope = Attributes.From(("dims", rot), ("base", 10000f), ("style", style));
             var q = tg.B.Emit1("Rope", [norm ? tg.B.RmsNorm(qi, tg.RandW("qn", DataType.F32, 1f, D), 1e-6f) : qi, pos], rope);
             var k = tg.B.Emit1("Rope", [norm ? tg.B.RmsNorm(ki, tg.RandW("kn", DataType.F32, 1f, D), 1e-6f) : ki, pos], rope);
-            var kc = tg.State("kc", DataType.F8E4M3_B32, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
-            var vc = tg.State("vc", DataType.F8E4M3_B32, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+            var kc = tg.State("kc", fp8, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+            var vc = tg.State("vc", fp8, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+            if (scaled)
+            {
+                kc.State!.KvScale = 0.0371f;
+                vc.State!.KvScale = 2.75f;
+            }
+
             tg.B.CacheWrite(kc, k);
             tg.B.CacheWrite(vc, vi);
             tg.B.Output("o", tg.B.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(D)));
@@ -511,7 +525,7 @@ public sealed class FusionTests
         IEnumerable<string>? labels = null;
         IEnumerable<string>? splitLabels = null;
         Diff.Check("Fusion.rope-qkv-f8", merged.Graph, mergedSteps, atol: 5e-3, rtol: 2e-2, maxTokens: chunks.Max(), ctx: ctx,
-            what: $"D={D} rot={rot} {style} norm={norm}", inspect: m => labels = [.. ConvChannelsLastTests.LaunchLabels(m.Segments[0]) ?? []]);
+            what: $"{cacheType} D={D} rot={rot} {style} norm={norm}", inspect: m => labels = [.. ConvChannelsLastTests.LaunchLabels(m.Segments[0]) ?? []]);
         Diff.Check("Fusion.rope-qkv-f8.split", split.Graph, Steps(split.Q, split.K, split.V, split.Pos), atol: 5e-3, rtol: 2e-2, maxTokens: chunks.Max(),
             ctx: ctx, what: $"D={D} rot={rot} {style} norm={norm}", inspect: m => splitLabels = [.. ConvChannelsLastTests.LaunchLabels(m.Segments[0]) ?? []]);
         if (!Sharplight.Shaders.DiagnosticSwitches.NoRopeQkv && Sharplight.Shaders.DiagnosticSwitches.RopeQkvWarpRows is not 0)

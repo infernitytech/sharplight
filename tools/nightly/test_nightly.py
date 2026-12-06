@@ -194,7 +194,7 @@ class IdleTests(unittest.TestCase):
                         f"{dotnet} build-server shutdown",
                         ""):
             self.assertFalse(when_idle.is_test_process(command), command)
-        prompt = "36428 /Users/x/.local/bin/claude -p --append-system-prompt You are an agent\n- PrefixCacheTests.Concurrent fails\n"
+        prompt = "36428 /Users/x/.local/bin/claude -p --append-system-prompt You are an agent\n- MatMulTests.Concurrent fails\n"
         self.assertFalse(when_idle.metal_probe(lambda c, timeout=60: '"Device Utilization %"=0', own_pid=1, pgrep=lambda: prompt)[0])
 
 

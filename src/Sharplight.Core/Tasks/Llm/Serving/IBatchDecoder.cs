@@ -13,7 +13,7 @@ namespace Sharplight.Llm.Serving;
 /// them in Debug builds (<see cref="StepViewGuard"/>): reading one after the next step throws.
 /// </para>
 /// </summary>
-internal interface IBatchDecoder : IDisposable
+public interface IBatchDecoder : IDisposable
 {
     /// <summary>Number of independent sequence contexts (slots) the decoder holds.</summary>
     public int SlotCount { get; }

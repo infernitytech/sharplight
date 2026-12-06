@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Audio;
-using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 
@@ -8,7 +7,8 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// The hold for a spoken answer's first audio (#1424): while a voice that speaks during the text's generation works on its first audio, the language model's
-/// steps on the same device would slow it down, so the engine skips its steps while every running request holds (<see cref="IHiddenStateSink.HoldsGeneration"/>).
+/// steps on the same device would slow it down, so engines skip their steps while every running request holds (<see cref="IHiddenStateSink.HoldsGeneration"/>; the batching
+/// engine's step tests are in Sharplight Server).
 /// </summary>
 public sealed class FirstAudioHoldTests
 {
@@ -30,63 +30,19 @@ public sealed class FirstAudioHoldTests
     private static void Rows(ChatAnswerStream stream, int position, string text)
         => stream.Rows(position, text.Select(c => (int)c).ToArray(), new float[text.Length]);
 
+    /// <summary>
+    /// The hold is a typed option (#1969): the answer's own <see cref="ChatSpokenAnswer.FirstAudioHold"/>, else the serving model's
+    /// <see cref="ModelServiceOptions.SpokenFirstAudioHold"/>, else 1 s.
+    /// </summary>
     [Fact]
-    public async Task The_engine_skips_steps_while_every_running_request_holds()
+    public void The_hold_is_the_answers_else_the_models_else_one_second()
     {
-        var d = new FakeBatchDecoder(2) { HiddenSize = 4 };
-        d.Script("abcdefghij");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
-        var sink = new HoldingSink(holdAfterRows: 3);
-        var held = e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 8, Sampling = SamplingOptions.Greedy, HiddenStates = sink },
-            TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
-        await Until(() => sink.Hold);
-        await Task.Delay(50, TestContext.Current.CancellationToken);   // a step that was already running when the hold began
-        int steps = d.Steps.Count;
-        await Task.Delay(150, TestContext.Current.CancellationToken);
-        Assert.Equal(steps, d.Steps.Count);
-        Assert.False(held.IsCompleted);
-
-        // Another request is not held: the engine steps again (the held request too).
-        var other = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), MaxTokens = 3, Sampling = SamplingOptions.Greedy },
-            TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken).WaitAsync(s_wait, TestContext.Current.CancellationToken);
-        Assert.Equal("abc", other.Text);
-
-        sink.Hold = false;
-        var result = await held.WaitAsync(s_wait, TestContext.Current.CancellationToken);
-        Assert.Equal("abcdefgh", result.Text);
-        Assert.Equal(FinishReason.Length, sink.End);
-    }
-
-    [Fact]
-    public async Task Beside_another_request_the_engine_yields_a_share_of_each_step_while_one_holds()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var d = new FakeBatchDecoder(2) { HiddenSize = 4, StepDelay = TimeSpan.FromMilliseconds(15) };
-        d.Script("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
-        var sink = new HoldingSink(holdAfterRows: 3);
-        var held = e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 48, Sampling = SamplingOptions.Greedy, HiddenStates = sink }, ct)
-            .CompleteAsync(ct);
-        await Until(() => sink.Hold);
-
-        // Held beside another request: the engine steps (the other text is never held), then waits 0.7 / 0.3 of the step (#1495).
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var other = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), MaxTokens = 10, Sampling = SamplingOptions.Greedy }, ct)
-            .CompleteAsync(ct).WaitAsync(s_wait, ct);
-        var shared = clock.Elapsed;
-        Assert.Equal("abcdefghij", other.Text);
-        Assert.False(held.IsCompleted);
-
-        // No hold: back to back.
-        sink.Hold = false;
-        clock.Restart();
-        other = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("y"), MaxTokens = 10, Sampling = SamplingOptions.Greedy }, ct)
-            .CompleteAsync(ct).WaitAsync(s_wait, ct);
-        var free = clock.Elapsed;
-        Assert.Equal("abcdefghij", other.Text);
-        Assert.True(shared > 1.8 * free, $"held beside another request {shared.TotalMilliseconds:F0} ms, without a hold {free.TotalMilliseconds:F0} ms");
-
-        await held.WaitAsync(s_wait, ct);
+        using var answer = new Speaker().Answer(null);
+        Assert.Equal(TimeSpan.FromSeconds(1), answer.FirstAudioHoldInEffect);
+        answer.ServiceFirstAudioHold = TimeSpan.FromMilliseconds(300);
+        Assert.Equal(TimeSpan.FromMilliseconds(300), answer.FirstAudioHoldInEffect);
+        answer.FirstAudioHold = TimeSpan.Zero;
+        Assert.Equal(TimeSpan.Zero, answer.FirstAudioHoldInEffect);
     }
 
     [Fact]
@@ -167,7 +123,7 @@ public sealed class FirstAudioHoldTests
 
         public TaskCompletionSource Speak { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public ChatSpokenAnswer Answer(TimeSpan hold)
+        public ChatSpokenAnswer Answer(TimeSpan? hold)
             => new("default", 16000, new Dictionary<string, object?>(), [], (stream, ct) => SpeakAsync(stream, ct)) { FirstAudioHold = hold };
 
         private async IAsyncEnumerable<AudioBuffer> SpeakAsync(ChatAnswerStream stream, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -183,35 +139,5 @@ public sealed class FirstAudioHoldTests
             await Speak.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             yield return new AudioBuffer(new float[10], 16000);
         }
-    }
-
-    /// <summary>A sink that holds the generation once it got <c>holdAfterRows</c> rows, until the test clears <see cref="Hold"/>.</summary>
-    private sealed class HoldingSink(int holdAfterRows) : IHiddenStateSink
-    {
-        private int _rows;
-        private bool _armed = true;
-        private volatile bool _hold;
-
-        public bool Hold
-        {
-            get => _hold;
-            set => _hold = value;
-        }
-
-        public FinishReason? End { get; private set; }
-
-        public bool HoldsGeneration => _hold;
-
-        public void Rows(int position, ReadOnlySpan<int> tokens, ReadOnlySpan<float> hidden)
-        {
-            _rows += tokens.Length;
-            if (_armed && _rows >= holdAfterRows)
-            {
-                _armed = false;
-                _hold = true;
-            }
-        }
-
-        public void Complete(FinishReason reason, int fed, Exception? failure) => End = reason;
     }
 }

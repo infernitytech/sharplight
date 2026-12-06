@@ -12,7 +12,7 @@
     <!-- The packages published in that version (packages added since have nothing to compare with). -->
     <SharplightApiBaselinePackages>
       Sharplight;Sharplight.Architectures.VideoEnhancement;Sharplight.AspNetCore;Sharplight.Audio;Sharplight.Core;Sharplight.Cpu;
-      Sharplight.Cuda;Sharplight.Cuda.Runtime;Sharplight.DesignTokens;Sharplight.Distributed;Sharplight.Extensions.AI;Sharplight.Hosting;
+      Sharplight.Cuda;Sharplight.Cuda.Runtime;Sharplight.DesignTokens;Sharplight.Extensions.AI;Sharplight.Hosting;
       Sharplight.Hub;Sharplight.Import.AceStep;Sharplight.Import.Chatterbox;Sharplight.Import.CosyVoice;Sharplight.Import.Diffusers;
       Sharplight.Import.F5Tts;Sharplight.Import.Gguf;Sharplight.Import.HuggingFace;Sharplight.Import.Kokoro;Sharplight.Import.Onnx;
       Sharplight.Import.PyTorch;Sharplight.Import.SeedVr;Sharplight.Import.SileroVad;Sharplight.Import.Snac;Sharplight.Import.StableAudio;

@@ -46,7 +46,7 @@ void gather(uint3 dtid : SV_DispatchThreadID, uniform GatherParams p)
 // ---------------------------------------------------------------------------------------------
 // Cache write: x [T, R1, INNER] with strides (S0, S1) → state rows [n_past + t] (dense rows of
 // R1*INNER elements) converting to f16 when DST_F16; `cache_write_q` quantizes to the block format DST_FMT
-// (FMT_Q8_0 / FMT_Q4_0 / FMT_F8E4M3_B32, INNER a multiple of 32). KV_COMP > 1 (`cache_write` only): a compressed cache, see seq_row_c.
+// (FMT_Q8_0 / FMT_Q4_0 / FMT_F8E4M3_B32 / FMT_F8E4M3, INNER a multiple of 32). KV_COMP > 1 (`cache_write` only): a compressed cache, see seq_row_c.
 // Macros: R1, INNER, S0, S1, DST_F16 / DST_FMT, KV_COMP / COMP_SLOT_CTX
 struct CacheParams
 {
@@ -60,6 +60,9 @@ struct CacheParams
     int* pages; // [slots, PAGE_MB] block table
 #endif
     uint T;
+#if DST_FMT == FMT_F8E4M3
+    float inv;  // f8e4m3 (#1975): 1 / the cache's static per-tensor scale (StateDefinition.KvScale): the codes are of x * inv
+#endif
 };
 
 [shader("compute")]
@@ -103,7 +106,7 @@ void cache_write(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
 // magnitude / -8, as llama.cpp's reference quantizers; f8e4m3_b32: amax / 448), then the f16 scale and the quants as 16-bit
 // words (blocks of 34 / 18 bytes are 2-byte aligned; f8e4m3_b32: an f32 scale and 32-bit words).
 #define CQ_BPR (R1 * INNER / 32)                         // blocks per token row
-#define CQ_BYTES (DST_FMT == FMT_F8E4M3_B32 ? 36 : DST_FMT == FMT_Q8_0 ? 34 : 18)
+#define CQ_BYTES (DST_FMT == FMT_F8E4M3_B32 ? 36 : DST_FMT == FMT_F8E4M3 ? 32 : DST_FMT == FMT_Q8_0 ? 34 : 18)
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void cache_write_q(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
@@ -139,6 +142,14 @@ void cache_write_q(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
     for (uint i = 0; i < 8; i++)
     {
         *(uint*)(dst + 4 + 4 * i) = e4m3_pack4(float4(v[4 * i], v[4 * i + 1], v[4 * i + 2], v[4 * i + 3]), d);
+    }
+#elif DST_FMT == FMT_F8E4M3
+    // f8e4m3 (#1956): the E4M3 codes of the values times p.inv (1 / the static per-tensor scale, #1975; 1 for unit scales), saturated at
+    // ±448, rounded to nearest even, as 32-bit words.
+    [ForceUnroll]
+    for (uint i = 0; i < 8; i++)
+    {
+        *(uint*)(dst + 4 * i) = e4m3_pack4(float4(v[4 * i], v[4 * i + 1], v[4 * i + 2], v[4 * i + 3]) * p.inv, 1.0);
     }
 #elif DST_FMT == FMT_Q8_0
     float d = amax / 127.0;

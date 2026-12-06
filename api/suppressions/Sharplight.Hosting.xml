@@ -122,6 +122,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelOptions.get_Workers</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelOptions.set_BlockScaledFp8(System.Nullable{System.Boolean})</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
@@ -144,6 +151,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelOptions.set_IdleTimeoutSeconds(System.Nullable{System.Double})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelOptions.set_Workers(System.Collections.Generic.IList{System.String})</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -199,6 +213,20 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_MtpDraftTokens</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_NgramDraftTokens</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.get_PrefillChunk</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
@@ -242,6 +270,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.get_StepTokens</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_Workers</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -297,6 +332,20 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_MtpDraftTokens(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_NgramDraftTokens(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.set_PrefillChunk(System.Int32)</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
@@ -340,6 +389,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.set_StepTokens(System.Nullable{System.Int32})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_Workers(System.Collections.Generic.IReadOnlyList{System.String})</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

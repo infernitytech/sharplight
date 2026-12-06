@@ -1107,19 +1107,19 @@ internal static class DiagnosticSwitches
     public static bool NativeWideDecodeQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_DECODE_Q8");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_DECODE_F8=0</c>: decode rows of head sizes 64 / 128 over f8e4m3_b32 caches keep the generated <c>decode</c> instead
+    /// <c>SHARPLIGHT_NATIVE_DECODE_F8=0</c>: decode rows of head sizes 64 / 128 over f8e4m3_b32 / f8e4m3 caches keep the generated <c>decode</c> instead
     /// of <c>attn_decode_native.cu</c> with raw FP8 chunks (CUDA).
     /// </summary>
     public static bool NativeDecodeFp8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_DECODE_F8");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_ATTN_F8=0</c>: prompt rows over f8e4m3_b32 caches keep the generated flash kernels instead of
+    /// <c>SHARPLIGHT_NATIVE_ATTN_F8=0</c>: prompt rows over f8e4m3_b32 / f8e4m3 caches keep the generated flash kernels instead of
     /// <c>attn_prefill_native.cu</c> with raw FP8 stages (CUDA).
     /// </summary>
     public static bool NativeAttentionFp8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_ATTN_F8");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_ATTN_F8_REG=0</c>: <c>attn_prefill_native.cu</c> over f8e4m3_b32 caches converts each key and value tile into one
+    /// <c>SHARPLIGHT_NATIVE_ATTN_F8_REG=0</c>: <c>attn_prefill_native.cu</c> over f8e4m3_b32 / f8e4m3 caches converts each key and value tile into one
     /// f16 tile behind a second barrier (the #1023 form) instead of reading the keys from the raw stage in registers and converting the
     /// values one tile ahead (<c>FN_F8REG</c>, #1076).
     /// </summary>

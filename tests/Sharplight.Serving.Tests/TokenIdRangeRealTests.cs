@@ -1,5 +1,6 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 
@@ -86,7 +87,7 @@ public class TokenIdRangeRealTests
         Assert.Equal(expected, decoder.Step([new SequenceInput(0, s_prompt)])[0].ToArray());
         decoder.Reset(0);
 
-        using var engine = new InferenceEngine(decoder, model.Tokenizer);
+        using var engine = new SequentialEngine([decoder], model.Tokenizer, new ChatModelOptions());
         var ex = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = (int[])[.. s_prompt, vocabulary], MaxTokens = 2 }, TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", ex.Code);
         var ok = await engine.Submit(new GenerationRequest { PromptTokens = s_prompt, MaxTokens = 2, Sampling = SamplingOptions.Greedy }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);

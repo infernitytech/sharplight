@@ -1,6 +1,7 @@
 using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
 
@@ -125,7 +126,7 @@ public class Gemma4UnifiedAudioTests
         var ct = TestContext.Current.CancellationToken;
         using var model = Load(gpu);
         using var audio = model.CreateAudioPrompts();
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "gemma-4-12b-qat" }, null, audio);
         Assert.True(service.SupportsAudio);
         var request = new ChatRequest

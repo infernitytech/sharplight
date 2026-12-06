@@ -73,9 +73,6 @@ public sealed record HostedModelSettings
     /// <summary>Device features this model's compilations must not use (<see cref="HostedModelOptions.DisabledFeatures"/>).</summary>
     public IReadOnlyList<string> DisabledFeatures { get; init; } = [];
 
-    /// <summary>Segment workers (<c>host:port</c>) that run the later pipeline stages on other machines; empty for none.</summary>
-    public IReadOnlyList<string> Workers { get; init; } = [];
-
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
     public Runtime.MatrixPrecision MatrixPrecision { get; init; }
 
@@ -97,20 +94,14 @@ public sealed record HostedModelSettings
     /// <summary>Speak a chat model's answers in its own voice when its speech models lie beside it (<see cref="Llm.Serving.Hosting.ChatModelOptions.OwnVoice"/>).</summary>
     public bool OwnVoice { get; init; } = true;
 
+    /// <summary>The longest a spoken answer holds the engine's steps for its first audio (<see cref="Llm.Serving.Chat.ModelServiceOptions.SpokenFirstAudioHold"/>), or null for the engine's default.</summary>
+    public TimeSpan? SpokenFirstAudioHold { get; init; }
+
     /// <summary>Unload after it served nothing for this long, or null for never.</summary>
     public TimeSpan? IdleTimeout { get; init; }
 
     /// <summary>Waiting requests before new ones are refused.</summary>
     public int MaxQueue { get; init; }
-
-    /// <summary>Prompt-lookup draft length (0 = off).</summary>
-    public int NgramDraftTokens { get; init; }
-
-    /// <summary>Multi-token-prediction draft length (0 = off).</summary>
-    public int MtpDraftTokens { get; init; }
-
-    /// <summary>Smallest confidence of a draft from a block drafter with a confidence head (0 = off).</summary>
-    public float DraftMinConfidence { get; init; }
 
     /// <summary>Text shown in listings.</summary>
     public string? Description { get; init; }
@@ -155,7 +146,6 @@ public sealed record HostedModelSettings
             CpuOffload = model.CpuOffload ?? defaults.CpuOffload ?? false,
             Experts = experts,
             DisabledFeatures = model.DisabledFeatures is { } disabled ? [.. disabled] : [],
-            Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
             BatchInvariant = model.BatchInvariant ?? defaults.BatchInvariant ?? false,
             Performance = HostedPerformanceOptions.Resolve(model.Performance, defaults.Performance),
@@ -163,11 +153,9 @@ public sealed record HostedModelSettings
             AudioFeatureExtraction = model.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction ?? Tasks.AudioFeatureExtraction.Auto,
             WarmUp = model.WarmUp ?? defaults.WarmUp ?? true,
             OwnVoice = model.OwnVoice ?? defaults.OwnVoice ?? true,
+            SpokenFirstAudioHold = model.SpokenFirstAudioHold ?? defaults.SpokenFirstAudioHold,
             IdleTimeout = idle > TimeSpan.Zero ? idle : null,
             MaxQueue = model.MaxQueue ?? defaults.MaxQueue ?? 64,
-            NgramDraftTokens = model.NgramDraftTokens ?? defaults.NgramDraftTokens ?? 0,
-            MtpDraftTokens = model.MtpDraftTokens ?? defaults.MtpDraftTokens ?? 0,
-            DraftMinConfidence = model.DraftMinConfidence ?? defaults.DraftMinConfidence ?? 0,
             Description = model.Description ?? model.Path,
         };
     }

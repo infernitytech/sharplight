@@ -109,12 +109,15 @@ public sealed unsafe class ExpertStore : IDisposable
 
     /// <summary>
     /// A store that owns and tunes its reader (<see cref="ExpertReaders.CreateDefault"/> of the options' reader kind and depth), as loads
-    /// (<see cref="ForLoad"/>) and segment workers build it. The process-wide overrides of the <c>SHARPLIGHT_EXPERT_*</c> toggles apply.
+    /// (<see cref="ForLoad"/>) and hosts of remote segments (Sharplight Server's segment workers, which pass it as
+    /// <see cref="CompileOptions.DiskExperts"/> to the segments they compile) build it. The process-wide overrides of the
+    /// <c>SHARPLIGHT_EXPERT_*</c> toggles apply.
     /// </summary>
+    /// <returns>The store; the caller disposes it after the compilations that use it.</returns>
     /// <param name="options">The cache size, reader, read depth, prediction, host reserve, eviction policy and prefill settings.</param>
     /// <param name="log">As in the public constructor.</param>
     /// <exception cref="ArgumentOutOfRangeException">The read depth is below 1 or the prediction layers out of range.</exception>
-    internal static ExpertStore Create(Tasks.ExpertOptions options, Action<string>? log)
+    public static ExpertStore Create(Tasks.ExpertOptions options, Action<string>? log)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.ReadDepth ?? 1, 1, nameof(options.ReadDepth));

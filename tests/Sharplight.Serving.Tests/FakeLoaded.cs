@@ -27,7 +27,7 @@ internal sealed class FakeLoaded : LoadedModel, IChatModel
         Kind = kind;
         Decoder = dec;
         pool.Charge(bytes);
-        Engine = new InferenceEngine(dec, new FakeTokenizer());
+        Engine = T.Sequential(dec);
         Service = new ModelService(Engine, ApiHost.Template, new ModelServiceOptions { ModelName = "x", DefaultMaxTokens = 64 });
     }
     public override HostedModelKind Kind { get; }

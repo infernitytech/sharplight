@@ -35,7 +35,7 @@ namespace Sharplight.Graph;
 /// The <c>n_past</c> scalar is no longer used by the rewritten ops. A slot is cleared by zeroing its recurrent state rows
 /// (KV rows need no clearing: attention only reads rows up to each query's position).
 /// </summary>
-internal static class MultiSequence
+public static class MultiSequence
 {
     /// <summary>Name of the <see cref="InputRole.SequenceRows"/> input added by <see cref="Transform(ComputeGraph, int, int, int)"/>.</summary>
     public const string RowsInput = "sequence_rows";
@@ -264,12 +264,12 @@ internal static class MultiSequence
 
             d = windowed.Contains(s) ? new StateDefinition
             {
-                Name = s.Name, Type = s.Type, Kind = s.Kind, Group = s.Group,
+                Name = s.Name, Type = s.Type, Kind = s.Kind, Group = s.Group, KvScale = s.KvScale,
                 Shape = new Shape([Dim.Of(windowRows), .. s.Shape.Dims.Skip(1)]),
             }
             : IsKvState(s) ? s.Compression > 1 ? CompressedState(s, slots, blockSize) : s : new StateDefinition
             {
-                Name = s.Name, Type = s.Type, Kind = s.Kind, Group = s.Group,
+                Name = s.Name, Type = s.Type, Kind = s.Kind, Group = s.Group, KvScale = s.KvScale,
                 Shape = new Shape([Dim.Of(slots + spareStateRows), .. s.Shape.Dims]),
             };
             return states[s] = d;
@@ -436,7 +436,7 @@ internal static class MultiSequence
         var rows = blockSize > 0 ? context.CeilDiv(blockSize) * Dim.Of((blockSize + r - 1) / r) : context.CeilDiv(slots * r) * Dim.Of(slots);
         return new StateDefinition
         {
-            Name = s.Name, Type = s.Type, Kind = s.Kind, Group = s.Group, Compression = s.Compression,
+            Name = s.Name, Type = s.Type, Kind = s.Kind, Group = s.Group, Compression = s.Compression, KvScale = s.KvScale,
             Shape = new Shape([rows, .. s.Shape.Dims.Skip(1)]),
         };
     }

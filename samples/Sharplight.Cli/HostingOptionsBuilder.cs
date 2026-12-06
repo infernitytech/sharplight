@@ -50,7 +50,6 @@ internal static class HostingOptionsBuilder
             {
                 Name = settings.PositionalModelName ?? DefaultName(positional),
                 Path = positional,
-                Workers = settings.Workers is { Count: > 0 } workers ? [.. workers] : null,
                 Auxiliary = settings.AudioTowerPath is { } tower ? new Dictionary<string, string>(StringComparer.Ordinal) { [AuxiliaryRoles.Audio] = tower } : null,
             });
         }
@@ -104,8 +103,6 @@ internal static class HostingOptionsBuilder
         defaults.BatchTokens = Pick(fromFile, runtime.BatchTokens, RuntimeOptionSet.DefaultBatchTokens, defaults.BatchTokens);
         defaults.Slots = Pick(fromFile, settings.Slots, ServeOptionSet.DefaultSlots, defaults.Slots);
         defaults.MaxQueue = Pick(fromFile, settings.MaxQueue, ServeOptionSet.DefaultMaxQueue, defaults.MaxQueue);
-        defaults.NgramDraftTokens = Pick(fromFile, settings.NgramDraftTokens, 0, defaults.NgramDraftTokens);
-        defaults.MtpDraftTokens = Pick(fromFile, settings.MtpDraftTokens, 0, defaults.MtpDraftTokens);
         defaults.KvCacheType = runtime.KvCacheType?.Name ?? defaults.KvCacheType;
         defaults.CpuOffload = On(runtime.CpuOffload, defaults.CpuOffload);
         defaults.Lazy = On(settings.Lazy, defaults.Lazy);

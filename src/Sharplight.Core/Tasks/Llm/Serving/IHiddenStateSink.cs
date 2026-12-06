@@ -4,7 +4,7 @@ namespace Sharplight.Llm.Serving;
 /// Receives the final hidden states of a request's generated tokens (<see cref="GenerationRequest.HiddenStates"/>, #1058): a stage that reads them after the
 /// language model, such as MiniCPM-o's speech token generator. The engine calls it on its scheduler thread, so implementations only copy and return.
 /// </summary>
-internal interface IHiddenStateSink
+public interface IHiddenStateSink
 {
     /// <summary>
     /// Whether the sink also wants the prompt rows (#1029: Qwen2.5-Omni's talker reads the whole turn). The request then computes its whole prompt

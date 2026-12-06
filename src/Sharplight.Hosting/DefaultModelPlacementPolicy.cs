@@ -1,6 +1,4 @@
 using Microsoft.Extensions.Options;
-using Sharplight.Distributed;
-using Sharplight.Distributed.Transport;
 using Sharplight.Hosting.Fit;
 using Sharplight.Runtime;
 
@@ -15,16 +13,14 @@ namespace Sharplight.Hosting;
 /// </summary>
 /// <param name="devices">The devices.</param>
 /// <param name="options">The hosting options (the reserve).</param>
-/// <param name="remoteDevices">The segment workers a model's <see cref="HostedModelSettings.Workers"/> name: they follow the local devices in
-/// pipeline order, each weighted by its free memory beyond the reserve.</param>
-public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOptions<SharplightHostingOptions> options, RemoteDevicePool remoteDevices) : IModelPlacementPolicy
+public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOptions<SharplightHostingOptions> options) : IModelPlacementPolicy
 {
     /// <inheritdoc/>
     public DevicePlacement Place(HostedModelSettings model, long estimatedBytes)
     {
         ArgumentNullException.ThrowIfNull(model);
         var chosen = devices.Resolve(model.Device).Select(device => device ?? devices.ChooseAuto(estimatedBytes, model.CpuOffload && devices.Cpu is not null)).DistinctBy(device => device.Info.PhysicalId, StringComparer.Ordinal).ToList();
-        var opened = chosen.Select(devices.Open).Concat(model.Workers.Select(w => remoteDevices.Open(SegmentEndpoint.Parse(w)))).ToList();
+        var opened = chosen.Select(devices.Open).ToList();
         IReadOnlyList<DeviceSlot> slots = opened.Count == 1
             ? [new DeviceSlot { Device = opened[0] }]
             : [.. opened.Select(device => new DeviceSlot { Device = device, Weight = FitPlanner.SplitWeight(device.AvailableMemory, options.Value.ReserveFor(device.Info)) })];

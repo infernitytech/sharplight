@@ -3,6 +3,8 @@
 Agent notes moved from CLAUDE.md (#1065). The Mac mini, macOS CI, Metal kernels and precompilation, largest-buffer splitting, the macOS native heap. User-facing docs: docs/macos.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s engine-side scheduling and the speculators named below moved to Sharplight Server with the batching engine; their notes now live in the sharplight-server repository (docs/ there). The kernel and graph facts here still apply to the open code.
+
 - Mac mini disk (#1048, docs/macos.md "Disk space"): 228 GB shared by all slots, so it fills fast. Models live in `~/models/<category>/<name>` (one shared copy per model:
   link (`ln`, same-folder symlinks) instead of copying; the HF hub cache `~/.cache/huggingface` holds only small files), scratch in `~/scratch/i<issue>` or `/tmp/i<issue>`.
   `tools/infra/disk-guard.sh` runs every 20 min as the LaunchAgent `dev.sharplight.disk-guard` (`tools/infra/disk-guard-install.sh`; re-run it after changing the script):
@@ -110,7 +112,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start
   returns it (prepare footprint 550 → 25 MiB). Metal frees unloaded GPU memory asynchronously (seconds): measure idle footprints after a settle
   (`SHARPLIGHT_SMOKE_SETTLE_MS`; `SHARPLIGHT_SMOKE_SMAPS` dumps zones / VM tags on macOS, `vmmap` hangs for the agent account).
-  Studio and the CLI's `serve` / `run` / `segment-worker` relaunch themselves with `MallocSpaceEfficient=1` when neither malloc variable is set
+  Studio and the CLI's `serve` / `run` relaunch themselves with `MallocSpaceEfficient=1` when neither malloc variable is set
   (#902, `apps/Shared/SpaceEfficientMalloc.cs`, `LSEnvironment` in packaging/macos/Info.plist); A/B measurements of those commands need
   `MallocSpaceEfficient=0` for the default allocator. Another process's footprint: `proc_pid_rusage(pid, RUSAGE_INFO_V2).ri_phys_footprint`.
 

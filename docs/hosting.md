@@ -132,13 +132,13 @@ keys are errors):
 | `clearBuffersOnReturn` | wipe pooled buffers when they go back to the pool (#1517): `AddSharplightHosting` registers the `BufferPool` that hosted models (`TaskLoadOptions.BufferPool`), the audio file encoders and the HTTP endpoints' per-request buffers rent from, a clearing `ArrayBufferPool` when true, `BufferPool.Shared` otherwise (default false; an application's own `BufferPool` registration wins). For multi-tenant servers that want no request data left in returned memory; costs a memset per returned buffer |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
-| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `workers`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), task clients prepared at load (`warmUp`, below), a chat model's own voice (`ownVoice`, below), queue limit, n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
+| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), task clients prepared at load (`warmUp`, below), a chat model's own voice (`ownVoice`, below), its spoken answers' first-audio hold (`spokenFirstAudioHold`, below), queue limit, projector, chat template, JSON format hint (`responseFormatHint`, below) |
 
 Per model (`HostedModelOptions`): `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` (`HostedModelKind.TaskModel`) with `task` = the
-task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role), `workers` (segment workers for the later pipeline stages),
+task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role),
 `description`, `disabledFeatures` (device features this model must not use, on top of the host's; e.g. `block_scaled_fp8`, was `blockScaledFp8: false`), and every tuning key of `defaults` (one shape, `HostedModelTuning`: `device`, `contextLength`, `batchTokens`, `slots`,
-`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `batchInvariant`, `performance`, `packageGraphs`, `audioFeatureExtraction`, `warmUp`, `ownVoice`, `idleTimeout`,
-`maxQueue`, `ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`). A model's unset key takes the
+`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `batchInvariant`, `performance`, `packageGraphs`, `audioFeatureExtraction`, `warmUp`, `ownVoice`, `spokenFirstAudioHold`, `idleTimeout`,
+`maxQueue`). A model's unset key takes the
 default's, an unset default the built-in value; `HostedModelSettings.Resolve` merges them into the resolved, read-only settings.
 
 `slots` of a `task` model with `task` `speech-to-speech` (Moshi; #876) is its number of concurrent conversations: the model's `slots`, else the defaults' `slots`,
@@ -155,8 +155,8 @@ kinds the file-size estimate of the footprint (weights plus a quarter for activa
 
 `responseFormatHint` (defaults or per model, chat models, default `true`; #650): `false` leaves the JSON instruction of a
 `response_format` / `output_format` out of the system prompt (`ModelServiceOptions.ResponseFormatHint`); the grammar still enforces
-the format, and the prompt equals the one without a format, so prefix-cache warm-ups need not repeat the schema. Requests override it
-with `response_format_hint`; see docs/api-overview.md "JSON response formats and the prompt" and docs/kv-cache.md 2.6.
+the format, and the prompt equals the one without a format, so a session's reusable context (and a batching engine's prefix cache) does not depend on the schema. Requests override it
+with `response_format_hint`; see docs/api-overview.md "JSON response formats and the prompt".
 
 Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names, the toggles named stay process-wide overrides):
 
@@ -178,6 +178,7 @@ Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names,
 | `audioFeatureExtraction` (defaults or per model; `TaskLoadOptions.AudioFeatureExtraction`, #752 / #817 / #819 / #1170 / #1546) | `auto` | where speech recognizers with a log-mel front end (Whisper, Parakeet, GigaAM, Canary, ...) compute their features: `auto` the graph when the model's first device is a CUDA or Metal GPU or a discrete Vulkan GPU (faster there within the same parity bounds, docs/benchmarks.md §301.4, [benchmarks/1170.md](benchmarks/1170.md), [benchmarks/1546.md](benchmarks/1546.md)), otherwise the host; `host` always on the CPU in double precision; `graph` always as a graph on the model's devices. Other models ignore it; the toggle `SHARPLIGHT_AUDIO_FEATURES=auto\|host\|graph` overrides it |
 | `warmUp` (defaults or per model; `TaskLoadOptions.WarmUp`, #1463) | `true` | prepare a task model's clients as part of its load: compile the graphs a request runs and run one short request through them (`ITaskClient.PrepareAsync`: a second of silence through speech recognizers and voice activity detectors, "Hello." through speech synthesizers, one tiny input through embedders, rerankers and classifiers; #1468), so the first request after loading runs at warm speed instead of compiling (canary-180m-flash on Metal: several seconds before, [benchmarks/1463.md](benchmarks/1463.md)); `false` leaves that to the first request and the load returns sooner. Chat models ignore it; the toggle `SHARPLIGHT_TASK_WARMUP=0\|1` overrides it |
 | `ownVoice` (defaults or per model; `ChatModelOptions.OwnVoice`, #1058 / #1187) | `true` | a chat model speaks its spoken answers (`modalities: ["text","audio"]`) in its own voice when its speech models lie beside it (MiniCPM-o 4.5: `tts/MiniCPM-o-4_5-tts-*.gguf` and `token2wav-gguf/`). Their memory (weights read from the files' starts plus a quarter and 256 MiB per model for activations) is added to the model's requirement on its first device, so the host evicts or refuses as for the model itself; they load on the first spoken answer, on that device, or on the CPU fallback (`cpuOffload`) when other models took the room by then. `false`: the files are not looked for and take no memory. Other models ignore it |
+| `spokenFirstAudioHold` (defaults or per model; `ModelServiceOptions.SpokenFirstAudioHold`, #1424 / #1978) | unset (1 s) | a chat model's spoken answers: the longest the engine skips its steps while the answer's voice works on its first audio, so the language model does not slow the voice on the same device. Seconds or a span (`"500ms"`, `"1.5s"`, `"00:00:02"`); `0` never holds. A request's `ChatSpokenAnswer.FirstAudioHold` wins; `SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS` overrides both for the process. Serve `--model` key `first-audio-hold-ms`. Other models ignore it |
 | `experts.predictionLayers` (defaults or per model) | `1` | with `experts.onDisk`: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 the next layer, 2 also the one after it (slow drives; was `expertPredictionLayers`). `SHARPLIGHT_EXPERT_PREDICT` / `_AHEAD` override it |
 
 Engine defaults that changed on 2026-11-23 (can be set back):
@@ -187,14 +188,16 @@ Engine defaults that changed on 2026-11-23 (can be set back):
 | block-scaled FP8 (device feature `block_scaled_fp8`; turn it off with the host's or a model's `disabledFeatures`, was `blockScaledFp8`) | on | models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x): about 2 % more serving throughput at 64 streams, perplexity +0.3 to +0.8 % against the checkpoints' f32 scales, the form vLLM uses by default. Disabling the feature keeps the f32 scales. No effect on other models and devices (docs/cuda.md, "Block-scaled FP8 by default"). `SHARPLIGHT_FP8_BLOCK_SCALED=1\|0` overrides it for the process |
 
 Batching and scheduling knobs (micro-batches, prefill chunk, prefix cache, step tokens, latency-bounded steps, wave hold, KV admission, KV state snapshots,
-KV window slots, speculation batch limit) are not hosting keys (#1946): the open packages run the sequential engine (`SequentialEngineFactory`, one request
-at a time per session; `slots` sessions run side by side, default 1; `maxQueue` bounds the FIFO queue). Dynamic batching is part of Sharplight Server, which
-registers its own `IGenerationEngineFactory` (`BatchingEngineFactory`) and configures these knobs on `BatchingEngineOptions`. Register another factory with
-`services.AddSingleton<IGenerationEngineFactory>(...)` before or after `AddSharplightHosting()` (the default is only a `TryAdd`).
+KV window slots, speculation batch limit) and the speculative-decoding keys (`ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`) are not hosting
+keys (#1946, #1947): the hosting JSON rejects them as unknown keys. The open packages run the sequential engine (`SequentialEngineFactory`, one request
+at a time per session, one token per step; `slots` sessions run side by side, default 1; `maxQueue` bounds the FIFO queue). Dynamic batching and
+speculative decoding are Sharplight Server features: it registers its own `IGenerationEngineFactory` and takes these knobs in its own configuration.
+Register another factory with `services.AddSingleton<IGenerationEngineFactory>(...)` before or after `AddSharplightHosting()` (the default is only a `TryAdd`).
+`kvCacheTokens` sizes a batching engine's shared KV pool; the sequential engine ignores it.
 
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat
-model's options: request callbacks, speculators, service defaults).
+model's options: request callbacks, service defaults).
 
 ### Sampling of requests that give none
 
@@ -232,11 +235,7 @@ A request that sets a field keeps it (`"top_k": 0` turns the cut off), and tempe
 | `vulkan:1` | a device id (`provider:index`, as `DeviceInventory.Devices` lists them) |
 | `0,1` | the model is split over these devices in pipeline order, each weighted by its free memory beyond the reserve |
 
-A model too large for this machine also takes **segment workers** on other machines (`workers`, `host:port` in pipeline order;
-[multinode.md](multinode.md)): they follow the model's devices in pipeline order, each weighted by its free memory beyond the reserve, and
-run the later layers on their own copy of the model (`"workers": ["10.0.0.2:7070", "10.0.0.3:7070"]`; `sharplight serve --workers`). The
-workers' connections come from the `RemoteDevicePool` (`AddSharplightHosting()` registers it; `services.Configure<RemoteSegmentOptions>`
-sets TLS and timeouts); a worker failure fails the model's requests with `SegmentWorkerException` until the model is loaded again.
+Multi-node pipeline-parallel inference (segment workers on other machines) is a Sharplight Server feature.
 
 A model whose device was lost (`LoadedModel.DeviceLost`, #668) is unloaded by the host at its next request or idle sweep, pinned or not;
 the manager then retires the lost device from the `DeviceInventory` (`ModelHostOptions.DeviceLost` → `DeviceInventory.Retire`), so the

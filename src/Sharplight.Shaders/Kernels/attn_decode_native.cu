@@ -24,6 +24,15 @@
 // them packed while the tile's loads are in flight, and converts them to the f16 words the f16 cache would hold (d * e4m3 rounded once,
 // as attention.slang's kv8_to_half) right before the products that use them (keys before S, values before O).
 //
+// ND_KVF8 == 2 (head sizes 64 and 128, #1956): f8e4m3 caches, one E4M3 code per value and no scale (vLLM's FP8 KV cache with the unit
+// per-tensor scale of the checkpoints that declare one): a row is D bytes, so lane c's values are the contiguous bytes [c D / 4, + D / 4)
+// (two 16-byte loads at D = 128, one at 64), and its chunk q is dimensions c D / 4 + 8 q .. + 8 (ND_DIM; the head dimensions are permuted
+// between Q and K, and the outputs stored, by that map instead of the f16 one). The codes convert to the f16 words directly
+// (cvt.rn.f16x2.e4m3x2, exact). With a static per-tensor scale (#1975: the codes are of the values divided by p.kvks / p.kvvs) the key
+// scale is folded into Q · SCALE and the value scale into the warps' outputs, so the loop is that of unit scales. 128 instead of 144
+// bytes per 128-value row: RTX PRO 6000, Qwen3-8B-NVFP4, 64 rows x 1,792 keys 203 → 175 µs
+// per layer.
+//
 // Macros: HQ, HKV, D (= DV, 64 or 128), VRS, QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP, HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED,
 // PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, HPW (heads per block, at most 8), DEC_BC, DEC_MIN_KEYS, DEC_MAX_SPLITS, DEC_TARGET_WG,
 // DEC_INVARIANT_ROWS, DEC_SPLIT_ROWS, DEC_ONE_RANGE_WG, DEC_MIX_PARTS, DEC_MIX_ONE_RANGE_WG (the split rule of decode_split_keys / DEC_SPLIT_KEYS), ND_PF (L2 prefetch distance in tiles, 0: off). Grid: x = HKV * (HQ / HKV / HPW), y = query rows, z = key ranges.
@@ -72,7 +81,10 @@
 #ifndef ND_KVF8
 #define ND_KVF8 0
 #endif
-#if ND_KVF8
+#if ND_KVF8 == 2
+#define ND_ROWB (D)                   // bytes of a key row
+#define ND_VROWB (VRS)                // bytes between value rows
+#elif ND_KVF8
 #define ND_ROWB (D / 32 * 36)         // bytes of a key row
 #define ND_VROWB (VRS / 32 * 36)      // bytes between value rows
 #else
@@ -80,6 +92,13 @@
 #define ND_VROWB (VRS * 2)
 #endif
 #define ND_LPR ((ND_ROWB + 127) / 128) // 128-byte lines per key / value row
+// Head dimension of word w (two values) of lane c's chunk q: the f16 cache's 16-byte chunk 4 q + c, or (ND_KVF8 == 2) lane c's
+// contiguous quarter of the row.
+#if ND_KVF8 == 2
+#define ND_DIM(q, c, w) ((c) * (D / 4) + (q) * 8 + 2 * (w))
+#else
+#define ND_DIM(q, c, w) (((q) * 4 + (c)) * 8 + 2 * (w))
+#endif
 #define ND_SCALE ((float)(SCALE))
 #define ND_SOFTCAP ((float)(SOFTCAP))
 #define ND_NEG (-1.0e30f)
@@ -114,6 +133,10 @@ struct NdParams
 #ifdef DEC_MIX_PARTS
     nd_u32 U;   // DEC_MIX_PARTS (the decode half of a mixed step): runs of the step, the basis of its split count
 #endif
+#if ND_KVF8 == 2
+    float kvks;   // f8e4m3 (#1975): the key cache's static per-tensor scale (codes of k / kvks), folded into Q · SCALE
+    float kvvs;   // the value cache's, folded into the warps' outputs before the merge
+#endif
 };
 
 __device__ __forceinline__ void nd_mma(float* c, nd_u32 a0, nd_u32 a2, nd_u32 b0, nd_u32 b1)
@@ -139,7 +162,28 @@ __device__ __forceinline__ nd_u32 nd_pack(float lo, float hi)
     return r;
 }
 
-#if ND_KVF8
+#if ND_KVF8 == 2
+// Two E4M3 codes (bits 0..15 of x) as f16x2, exact: every E4M3 value is an f16 value. Before compute capability 8.9 the sign and 7
+// exponent / mantissa bits placed as half bits are the values * 2^-8, which a multiplication by 256 (exact) undoes.
+__device__ __forceinline__ nd_u32 nd_e4m3x2(nd_u32 x)
+{
+    nd_u32 h;
+#if __CUDA_ARCH__ >= 890
+    asm("cvt.rn.f16x2.e4m3x2 %0, %1;\n" : "=r"(h) : "h"((unsigned short)(x & 0xFFFFu)));
+#else
+    nd_u32 b = ((x & 0x7Fu) << 7) | ((x & 0x80u) << 8) | ((x & 0x7F00u) << 15) | ((x & 0x8000u) << 16);
+    asm("mul.rn.f16x2 %0, %1, %2;\n" : "=r"(h) : "r"(b), "r"(0x5C005C00u));
+#endif
+    return h;
+}
+
+// Chunk q of a lane's 16-byte word pair (8 codes: the low or high half of raw word q / 2) as the f16 words of the chunk.
+__device__ __forceinline__ uint4 nd_f8pt_half8(const uint4& raw, nd_u32 half)
+{
+    nd_u32 a = half ? raw.z : raw.x, b = half ? raw.w : raw.y;
+    return make_uint4(nd_e4m3x2(a), nd_e4m3x2(a >> 16), nd_e4m3x2(b), nd_e4m3x2(b >> 16));
+}
+#elif ND_KVF8
 // Two E4M3 codes (bits 0..15 of x) times d256 = 256 * the block scale, as f16x2: the codes' sign and 7 exponent / mantissa bits placed as
 // half bits are the values * 2^-8, exact (subnormals included), so the result is d * e4m3(q) rounded once to f16.
 // From compute capability 8.9 the codes convert in one instruction (cvt.rn.f16x2.e4m3x2, exact: every E4M3 value is an f16 value) and
@@ -351,6 +395,12 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
     const nd_u32 split = blockIdx.z;
 
     // Query fragments (rows: the block's heads; K step kk: the dimensions of words 2kk and 2kk + 1 of lane c's chunks), Q · SCALE in f16.
+    // f8e4m3 keys hold k / k_scale (#1975): Q · SCALE · k_scale, so the scores are those of k and the inner loop stays scale-free.
+#if ND_KVF8 == 2
+    const float qScale = ND_SCALE * p.kvks;
+#else
+    const float qScale = ND_SCALE;
+#endif
     nd_u32 qa[ND_KS][2];
     {
         const bool live = g < HPW;
@@ -362,9 +412,9 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
             for (int w = 0; w < 2; w++)
             {
                 nd_u32 idx = 2 * kk + w;
-                nd_u32 dim = ((idx / 4) * 4 + c4) * 8 + 2 * (idx % 4);
+                nd_u32 dim = ND_DIM(idx / 4, c4, idx % 4);
                 float2 v = live ? *(const float2*)(qr + dim) : make_float2(0.0f, 0.0f);
-                qa[kk][w] = nd_pack(v.x * ND_SCALE, v.y * ND_SCALE);
+                qa[kk][w] = nd_pack(v.x * qScale, v.y * qScale);
             }
         }
     }
@@ -384,7 +434,47 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
 #if ND_PF
     const bool prefetch = jEnd - jBeg >= (nd_u32)(ND_PF_MIN_TILES * ND_WARPS * ND_TK);
 #endif
-#if ND_KVF8
+#if ND_KVF8 == 2
+    // As the f8e4m3_b32 form below (#1956): the next tile's raw codes are in flight while the warp computes the current one; a lane's
+    // D / 4 bytes of a row are ND_NCH / 2 16-byte words.
+    uint4 kf[ND_R][ND_NCH / 2], vf[ND_R][ND_NCH / 2];
+    nd_u64 vrow[ND_R];
+    bool vin[ND_R];
+    auto loadKeys = [&](nd_u32 jt) {
+#pragma unroll
+        for (int r = 0; r < ND_R; r++)
+        {
+            nd_u32 j = jt + 8 * r + g;
+            bool in = j < jEnd;
+            nd_u64 row = nd_kv_row(p, kvBase, in ? j : jBeg) + hk;
+            vrow[r] = row;
+            vin[r] = in;
+            const uint4* kr = (const uint4*)((const unsigned char*)p.kc + row * ND_ROWB + c4 * (D / 4));
+#pragma unroll
+            for (int q = 0; q < ND_NCH / 2; q++)
+            {
+                kf[r][q] = in ? kr[q] : make_uint4(0, 0, 0, 0);
+            }
+        }
+    };
+    auto loadValues = [&]() {
+#pragma unroll
+        for (int r = 0; r < ND_R; r++)
+        {
+            const uint4* vr = (const uint4*)((const unsigned char*)p.vc + vrow[r] * ND_VROWB + c4 * (D / 4));
+#pragma unroll
+            for (int q = 0; q < ND_NCH / 2; q++)
+            {
+                vf[r][q] = vin[r] ? vr[q] : make_uint4(0, 0, 0, 0);
+            }
+        }
+    };
+    if (jBeg + warp * ND_TK < jEnd)
+    {
+        loadKeys(jBeg + warp * ND_TK);
+        loadValues();
+    }
+#elif ND_KVF8
     // The raw rows of the warp's next tile are in flight while it computes the current one (#1943): the next tile's keys are loaded as
     // soon as the current keys are converted, its values as soon as the current values are (the raw chunks are small, so the loads add
     // few registers). Rows past the range are zero and masked; vrow / vin carry the rows of the keys last loaded to their values' loads.
@@ -502,7 +592,11 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
 #pragma unroll
             for (int q = 0; q < ND_NCH; q++)
             {
+#if ND_KVF8 == 2
+                kw[r][q] = nd_f8pt_half8(kf[r][q / 2], q % 2);
+#else
                 kw[r][q] = nd_f8_half8(kf[r][q]);
+#endif
             }
         }
         if (jNext < jEnd)
@@ -584,7 +678,11 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
 #pragma unroll
             for (int q = 0; q < ND_NCH; q++)
             {
+#if ND_KVF8 == 2
+                vw[r][q] = nd_f8pt_half8(vf[r][q / 2], q % 2);
+#else
                 vw[r][q] = nd_f8_half8(vf[r][q]);
+#endif
             }
         }
         if (jNext < jEnd)
@@ -629,8 +727,13 @@ extern "C" __global__ void __launch_bounds__(ND_THREADS) attn_decode_native(NdPa
 #pragma unroll
         for (int f = 0; f < ND_NW; f++)
         {
-            nd_u32 dim = ((f / 4) * 4 + c4) * 8 + 2 * (f % 4);
+            nd_u32 dim = ND_DIM(f / 4, c4, f % 4);
+#if ND_KVF8 == 2
+            // f8e4m3 values hold v / v_scale (#1975): the products times v_scale (P · V is linear in V; m and l are unchanged).
+            *(float2*)(od + dim) = make_float2(o[f][0] * p.kvvs, o[f][1] * p.kvvs);
+#else
             *(float2*)(od + dim) = make_float2(o[f][0], o[f][1]);
+#endif
         }
     }
     __syncthreads();

@@ -100,7 +100,7 @@ public sealed class StorageTests
         {
             Theme = AppTheme.Light,
             Accent = "Ocean",
-            DefaultLoad = current.DefaultLoad with { MatrixPrecision = MatrixPrecision.Reduced, MtpDraftTokens = 2 },
+            DefaultLoad = current.DefaultLoad with { MatrixPrecision = MatrixPrecision.Reduced, Slots = 2 },
             Residency = current.Residency with { LoadOnDemand = true, IdleUnloadMinutes = 15 },
             Downloads = [new PendingDownload("Qwen/Qwen3-0.6B-GGUF:Q8_0", 600, true)],
         });
@@ -109,7 +109,7 @@ public sealed class StorageTests
         var reloaded = new JsonSettingsService(path, "/from-cli", TestServices.CreateLayout(dir.Path)).Current;
         Assert.Equal((AppTheme.Light, "Ocean"), (reloaded.Theme, reloaded.Accent));
         Assert.Equal(MatrixPrecision.Reduced, reloaded.DefaultLoad.MatrixPrecision);
-        Assert.Equal(2, reloaded.DefaultLoad.MtpDraftTokens);
+        Assert.Equal(2, reloaded.DefaultLoad.Slots);
         Assert.Equal((true, 15), (reloaded.Residency.LoadOnDemand, reloaded.Residency.IdleUnloadMinutes));
         Assert.Equal(new PendingDownload("Qwen/Qwen3-0.6B-GGUF:Q8_0", 600, true), Assert.Single(reloaded.Downloads));
         Assert.Equal("/from-cli", new JsonSettingsService(path, "/from-cli", TestServices.CreateLayout(dir.Path)).StoreRoot);
@@ -124,7 +124,7 @@ public sealed class StorageTests
         File.WriteAllText(dir.File("settings.json"), "{ \"DefaultLoad\": { \"AllowReducedPrecision\": " + (allowed ? "true" : "false") + ", \"MtpDraftTokens\": 2 } }");
         var load = JsonSettingsService.Load(dir.File("settings.json")).DefaultLoad;
         Assert.Equal(expected, load.MatrixPrecision);
-        Assert.Equal(2, load.MtpDraftTokens);
+        // The removed speculation keys (#1947) of an older settings file are ignored.
         Assert.Null(load.LegacyAllowReducedPrecision);
     }
 

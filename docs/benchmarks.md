@@ -1,5 +1,7 @@
 # Benchmarks: Sharplight vs llama.cpp vs vLLM
 
+> Serving, many-stream, ITL and speculative-decoding results in this file and in `docs/benchmarks/` were measured on the batching engine and its speculators, which are Sharplight Server features since #1947 (the open engine serves one request at a time per session). Kernel, single-stream, load-time and ONNX results are unaffected.
+
 Baseline measured on 2026-11-13. Measurement only: nothing under `src/` or `tests/` was modified. All scripts and raw results
 (JSON/JSONL/text, GPU snapshots, server logs) live in [`bench/`](../bench) and [`bench/results/`](../bench/results).
 
@@ -13319,7 +13321,7 @@ every layer's experts on disk and a 40 MiB cache, a second compilation registeri
 
 ## 88. Multi-node round 1: pipeline parallel over segment workers on loopback (2026-11-22)
 
-Branch `feature/multinode-r1` ([multinode.md](multinode.md)). One pod: AMD EPYC 7443 with a ~10-CPU cgroup quota shared by every job on
+Branch `feature/multinode-r1` (multinode docs, moved to Sharplight Server with #1948). One pod: AMD EPYC 7443 with a ~10-CPU cgroup quota shared by every job on
 the pod (load average 8-14 from other agents during the runs), 62 GB memory cgroup, GPU 0 (RTX PRO 4500 Blackwell 32 GB) for one short
 hold. Workers are separate `sharplight segment-worker` processes on 127.0.0.1; the coordinator is the CLI or `bench/PipelineBench`. All
 "nodes" share the same CPU quota, so CPU throughput figures do not show what independent machines would do; the protocol overhead and the
@@ -13386,7 +13388,7 @@ Q8_0, B = 8, one CPU thread per process:
 The stages overlap (each worker serves the micro-batches in arrival order), but on this pod the stages share one CPU quota and a CPU decode
 step of 8 rows is mostly weight reads: a worker's segment took 205 ms for 8 rows and 151 ms for 4, so splitting the batch saves little per
 stage. Micro-batches pay off where a stage's time grows with its rows (prefill, large batches) on independent machines; inside one serving
-engine they are the next step ([multinode.md](multinode.md)).
+engine they are the next step (multinode docs, moved to Sharplight Server with #1948).
 
 ### 88.5 Failures
 
@@ -18277,7 +18279,7 @@ failed once in six CPU-only runs of the suite (steps `0,0,0,0,0,0,0,1,1,2`, timi
 
 ## 115. Multi-node round 2: f16 / bf16 boundary values halve the bytes per hop; the per-step protocol cost on an idle machine is 0.1 ms, and spinning does not lower it (2026-11-26)
 
-Branch `issue-6` ([multinode.md](multinode.md)). One workstation (Ryzen 9 7950X, RTX 4090 = GPU 0, otherwise idle); the worker is a
+Branch `issue-6` (multinode docs, moved to Sharplight Server with #1948). One workstation (Ryzen 9 7950X, RTX 4090 = GPU 0, otherwise idle); the worker is a
 `sharplight segment-worker --provider cuda` process on 127.0.0.1, the coordinator `bench/PipelineBench` with its GPU hidden. Qwen3-0.6B
 (safetensors, f32 activations). Raw output in [`bench/results/s115/`](../bench/results/s115).
 

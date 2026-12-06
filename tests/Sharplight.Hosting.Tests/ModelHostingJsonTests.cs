@@ -136,9 +136,12 @@ public sealed class ModelHostingJsonTests
     [InlineData("maxWaveHold")]
     [InlineData("kvAdmission")]
     [InlineData("speculationMaxBatch")]
+    [InlineData("ngramDraftTokens")]
+    [InlineData("mtpDraftTokens")]
+    [InlineData("draftMinConfidence")]
     public void BatchingKeysMovedToSharplightServerAreRejected(string key)
     {
-        // Open-core split (#1946): the batching engine's tuning is Sharplight Server's, so the open host's JSON no longer knows these keys.
+        // Open-core split (#1946): the batching engine's tuning and speculative decoding are Sharplight Server's (#1947), so the open host's JSON no longer knows these keys.
         Assert.Throws<FormatException>(() => ModelHostingJson.Parse($$"""{ "defaults": { "{{key}}": 1 }, "models": [ { "name": "a", "path": "/a.slm" } ] }"""));
         Assert.Throws<FormatException>(() => ModelHostingJson.Parse($$"""{ "models": [ { "name": "a", "path": "/a.slm", "{{key}}": 1 } ] }"""));
     }
@@ -159,6 +162,32 @@ public sealed class ModelHostingJsonTests
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
         Assert.False(again.Defaults.ResponseFormatHint);
         Assert.True(again.Models[1].ResponseFormatHint);
+    }
+
+    /// <summary>#1978: <c>spokenFirstAudioHold</c> (seconds or a span) per model over the defaults, round-trips and reaches <see cref="Sharplight.Llm.Serving.Chat.ModelServiceOptions.SpokenFirstAudioHold"/>.</summary>
+    [Fact]
+    public void SpokenFirstAudioHoldParsesRoundTripsAndReachesTheService()
+    {
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
+        Assert.Null(unset.SpokenFirstAudioHold);
+        Assert.Null(ServiceOf(unset).SpokenFirstAudioHold);
+
+        var options = ModelHostingJson.Parse("""
+            { "defaults": { "spokenFirstAudioHold": "500ms" },
+              "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "spokenFirstAudioHold": 2 },
+                          { "name": "c", "path": "/c.slm", "spokenFirstAudioHold": 0 } ] }
+            """);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), options.Defaults.SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), ServiceOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults)).SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromSeconds(2), ServiceOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults)).SpokenFirstAudioHold);
+        // Zero is kept (never holds), not taken as unset.
+        Assert.Equal(TimeSpan.Zero, ServiceOf(HostedModelSettings.Resolve(options.Models[2], options.Defaults)).SpokenFirstAudioHold);
+
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.Equal(TimeSpan.FromMilliseconds(500), again.Defaults.SpokenFirstAudioHold);
+        Assert.Null(again.Models[0].SpokenFirstAudioHold);
+        Assert.Equal(TimeSpan.FromSeconds(2), again.Models[1].SpokenFirstAudioHold);
+        Assert.Throws<FormatException>(() => ModelHostingJson.Parse("""{ "defaults": { "spokenFirstAudioHold": "soon" } }"""));
     }
 
     private static Sharplight.Llm.Serving.Chat.ModelServiceOptions ServiceOf(HostedModelSettings settings)

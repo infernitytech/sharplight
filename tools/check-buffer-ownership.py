@@ -32,7 +32,6 @@ AREAS = [
     (r"src/Sharplight\.Core/(Tasks/(Vision|ImageGeneration|VideoGeneration|VideoEnhancement|ThreeD)|Imaging|Video)/|src/Sharplight\.(ImageCodecs|Video)/"
      r"|src/Sharplight\.Core/Runtime/(ImageDecodeResult|IImageDecoder)", "vision-image"),
     (r"src/Sharplight\.Core/Tasks/(Embeddings|Classification|Scoring|TimeSeries|Bio)/", "embeddings"),
-    (r"src/Sharplight\.Distributed/", "distributed"),
     (r"src/Sharplight\.(AspNetCore|Hosting|Extensions\.AI|Hub|ModelFeed|ModelFeed\.Publishing)/", "hosting"),
     (r"src/Sharplight\.Native/", "c-api"),
     (r".", "runtime"),

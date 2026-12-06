@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
 using Sharplight.Video;
@@ -73,7 +74,7 @@ public class Qwen25OmniAudioChatTests
         Assert.True(model.SupportsAudio);
         using var audio = model.CreateAudioPrompts();
         using var images = imageFile is null ? null : new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen2.5-omni" }, images, audio);
         var wav = File.ReadAllBytes(Path.Combine(refs, name + ".wav"));
         var parts = new List<ChatPart> { ChatPart.FromText(reference.GetProperty("question").GetString()!) };
@@ -161,7 +162,7 @@ public class Qwen25OmniAudioChatTests
     /// <param name="real">A released checkpoint (wider near-tie and log-probability bounds) rather than a tiny one.</param>
     /// <param name="ct">Cancels the generation.</param>
     /// <param name="logprobTolerance">The top-5 log-probability bound; null: 0.05 for real checkpoints, 2e-3 for tiny ones.</param>
-    internal static async Task CheckGreedyAsync(InferenceEngine engine, LlmModel model, GenerationRequest request, JsonElement reference, bool real, CancellationToken ct,
+    internal static async Task CheckGreedyAsync(IGenerationEngine engine, LlmModel model, GenerationRequest request, JsonElement reference, bool real, CancellationToken ct,
         double? logprobTolerance = null)
     {
         int[] Ints(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetInt32())];
@@ -234,7 +235,7 @@ public class Qwen25OmniAudioChatTests
         using var audio = model.CreateAudioPrompts();
         using var images = new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
         Assert.True(images.Encoder.Parameters.TakesAudioInVideo);
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen2.5-omni" }, images, audio);
         Assert.True(service.SupportsAudioInVideo);
         // The processor's resize (torchvision's antialiased bicubic on uint8 frames, fixed-point weights): ours against its frames, recovered from its

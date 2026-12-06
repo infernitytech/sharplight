@@ -1,7 +1,6 @@
 using Sharplight.Graph;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
-using Sharplight.Llm.Serving.Speculative;
 
 namespace Sharplight.Serving.Tests;
 
@@ -22,7 +21,7 @@ public class DeviceSamplingTests
     {
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(2));
         d.Inner.Script("hello");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var r = await e.Submit(Req("hi", SamplingOptions.Greedy), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("hello", r.Text);
         Assert.Equal(6, d.SampledRows.Count);   // five letters and the end-of-generation token
@@ -34,7 +33,7 @@ public class DeviceSamplingTests
     {
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(1));
         d.Inner.Script("abcd");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var sampling = new SamplingOptions { Temperature = 0.7f, TopK = 40, TopP = 0.9f, MinP = 0.05f, Seed = 5 };
         var r = await e.Submit(Req("x", sampling), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("abcd", r.Text);
@@ -50,7 +49,7 @@ public class DeviceSamplingTests
     {
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(2));
         d.Inner.Script("abc");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var penalized = e.Submit(Req("x", SamplingOptions.Greedy with { RepetitionPenalty = 1.2f }), TestContext.Current.CancellationToken);
         var biased = e.Submit(Req("y", SamplingOptions.Greedy with { LogitBias = new Dictionary<int, float> { [7] = 1f } }), TestContext.Current.CancellationToken);
         var results = await Task.WhenAll(penalized.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken), biased.CompleteAsync(cancellationToken: TestContext.Current.CancellationToken));
@@ -63,7 +62,7 @@ public class DeviceSamplingTests
     {
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(1));
         d.Inner.Script("ab");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var device = await e.Submit(Req("x", SamplingOptions.Greedy, logprobs: true), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(3, d.SampledRows.Count);
         Assert.All(d.SampledRows, s => Assert.True(s.Row.WantLogprob));
@@ -81,26 +80,12 @@ public class DeviceSamplingTests
     {
         var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(1));
         d.Inner.Script("ab");
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var r = await e.Submit(Req("x", SamplingOptions.Greedy) with { MinTokens = 4 }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal(4, r.Usage.CompletionTokens);
         Assert.StartsWith("ab", r.Text);
         // The first four tokens need the end-of-generation mask (CPU); only the fifth, which ends the request, is chosen on the device.
         Assert.Single(d.SampledRows);
-    }
-
-    [Fact]
-    public async Task SpeculativeRows_AreVerifiedOnTheCpu()
-    {
-        const string Reply = "abcdabcdabcdabcdabcdabcdabcdabcd";
-        var d = new FakeDeviceSamplingDecoder(new FakeBatchDecoder(2, maxLogitsRows: 10));
-        d.Inner.Script(Reply);
-        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { Speculator = new NgramSpeculator(maxDraftTokens: 4, minNgram: 2) });
-        Assert.True(e.Speculates);
-        var r = await e.Submit(Req("abcd", SamplingOptions.Greedy), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(Reply, r.Text);
-        Assert.Contains(d.Inner.LogitsRowsPerStep, rows => rows.Any(n => n > 1));
-        Assert.True(e.GetMetrics().AcceptedDraftTokens > 10);
     }
 
     [Fact]

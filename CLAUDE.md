@@ -67,8 +67,14 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). The test projects too (#1031): xUnit analyzer
   rules are errors — pass `TestContext.Current.CancellationToken` to every call that takes a token (xUnit1051; `dotnet format analyzers <csproj>
   --diagnostics xUnit1051 --severity info` applies the fix, check its overload choice), no `.Result` / `.Wait()` in tests (async test + `await`).
-  The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
-  (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
+  The bench tools (`bench/ConvBench`, `bench/PplBench`, ...) are not in the solution: build them on their own
+  (`dotnet build bench/<Tool> -c Release`) or they run stale engine DLLs. The batching engine's tools and tests (BatchBench, SpecBench,
+  the serving loadgen and matrix, the engine / scheduler / prefix-cache / speculation suites) moved to the sharplight-server repository
+  with the engine (#1947); this repository's engine tests cover the sequential engine (`SequentialEngineTests`, `CreateEngineTests`).
+  `bench/PplBench` (perplexity, KL dumps, `--compare`) and `bench/SplitHeadBench` are back here (#1972): they score every prompt row through the
+  open single-sequence decoder (`LlmModel.CreateBatchDecoder(..., maxLogitsRows: N)`, a session compiled with `R` up to N). Until #1972 PplBench
+  ran Sharplight Server's multi-sequence decoder (contiguous cache), so compare its PPLs across that change with care. Server bench tools build
+  against public engine API only (no Core InternalsVisibleTo for them).
   A bench tool that calls `SharplightDefaults.CreateServiceProvider` (returns `ServiceProvider`) references
   `Microsoft.Extensions.DependencyInjection` itself (#1255).
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).
@@ -199,8 +205,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   compatibility shims, `[Obsolete]` forwarders, duplicate entry points and old option / JSON names instead of keeping them, but never
   silently (suppression + migration.md entry). Open API work for 0.6: docs/api-review-0.6.md.
 - Failures of a generation must surface as errors (#660): providers throw `DeviceExecutionException` / `DeviceLostException` for failed work, samplers throw
-  `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), `InferenceEngine.FailAll` drops idle contexts and published
-  KV blocks. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).
+  `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), the sequential engine drops the failed session's reusable
+  context. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).
   Device losses (#668, `DeviceLostTests`): build `DeviceLostException` with the opened `IComputeDevice` (`DevicePool.Retire` matches that instance, so a late
   report never retires a reopened device); Vulkan device calls go through `VulkanDevice.CheckDevice`, CUDA failures through `CudaApi.Check` / `CudaApi.Failure`
   (sticky codes → loss), Metal command buffers through `MetalPendingWork.Failure`. After a loss the engine fails everything and serves nothing; `ModelHost`
@@ -217,7 +223,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
   (`~/r260`, `~/vr_*`, `~/*22*`, g3max / stockly / vidrestore workspaces, `~/.local/share/Steam`) — leave those alone; `~/scratch/nightly`
   belongs to the nightly timer.
 - fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`, b12948 in `~/llama-ref/b12948` (#1293); vLLM in `~/.venvs/vllm`
-  (docs/notes/serving.md); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
+  (vLLM comparisons belong to the serving benchmarks of sharplight-server); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
   `~/sharplight-nightly` and `~/scratch/nightly` belong to the vulkan nightly timer (#1365, docs/nightly-tests.md) — leave them alone.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet`; NVIDIA Vulkan does not initialize, so GPU work runs on CUDA.
 - 9031898e6dc8 (RTX 5090 container): same — `~/.dotnet/dotnet`, NVIDIA Vulkan does not initialize (ICD lacks `vkCreateInstance`), Vulkan cases skip; Vulkan benchmarks go to fedora-blackwell.
@@ -244,7 +250,7 @@ Read the note of every area your change touches before you start:
 | [quantization.md](docs/notes/quantization.md) | AQLM and HF quantized formats, re-quantizing packages |
 | [cpu-kernels.md](docs/notes/cpu-kernels.md) | CPU ISA tiers, CPU quantized matmuls |
 | [onnx.md](docs/notes/onnx.md) | ONNX translator, ONNX attention, ORT benchmarks |
-| [serving.md](docs/notes/serving.md) | engine lanes, segment workers, multi-node, batch sizing, threading, cancellation, vLLM |
+| [serving.md](docs/notes/serving.md) | the open engine seam, segment workers, multi-node RDMA, threading, cancellation (the batching engine's notes are in sharplight-server) |
 | [memory.md](docs/notes/memory.md) | MoE experts on disk, mapped weights, segment I/O memory, weight splitting |
 | [metal.md](docs/notes/metal.md) | macOS / Mac mini, Metal kernels, precompilation, largest buffer, native heap |
 | [native-aot.md](docs/notes/native-aot.md) | NativeAOT rules, C API and its packages, ICU-free text, Android |
@@ -252,6 +258,16 @@ Read the note of every area your change touches before you start:
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |
 | [packages.md](docs/notes/packages.md) | `.slm` packages, compilation artifacts, precompilation, rebuilds |
+
+Open-core split (#1946, #1947): the batching engine (continuous batching, step pricing, wave hold, micro-batches, the paged KV block /
+prefix cache, speculative decoding) is a Sharplight Server feature in the private sharplight-server repository; its scheduler notes, tests
+and bench tools live there (docs/ there). This repository keeps the kernels, the multi-sequence graph support, the paged-attention ops, the
+sequential engine and the public extension points listed in docs/api-overview.md ("Extension points for a batching engine"). Notes below
+that mention BatchBench, SpecBench, `InferenceEngine` or speculators describe tools and code of that engine.
+Step 3 (#1948): distributed inference (`Sharplight.Distributed`: remote segment provider, segment workers, TCP / TLS / RDMA transports,
+hosting `workers`, the CLI's `segment-worker` / `--workers`) moved there too. Its Core hooks are public extension points (docs/api-overview.md
+"Extension points for remote segments": `SegmentCodec`, `SharedWeights`, `ExpertStore.Create`, `DeviceInfo.IsRemote`); Core never special-cases a
+provider name.
 
 User-facing docs stay in `docs/` (cuda.md, macos.md, kv-cache.md, model-format.md, native-aot.md, c-api.md, hosting.md, ...);
 measurements go into docs/benchmarks/<issue>.md (see "Test policy"), model coverage into docs/model-support.md (new sections: docs/model-support/<issue>.md).

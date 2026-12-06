@@ -136,16 +136,6 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
             settings.Slots == 1 ? "1 slot" : $"{settings.Slots.ToString(CultureInfo.InvariantCulture)} slots",
             $"KV {KvCacheText(Model)}",
         };
-        if (settings.NgramDraftTokens > 0)
-        {
-            parts.Add($"lookup drafts {settings.NgramDraftTokens}");
-        }
-
-        if (settings.MtpDraftTokens > 0 && Model.Capabilities.HasFlag(ModelCapabilities.DraftHead))
-        {
-            parts.Add($"draft head {settings.MtpDraftTokens} tokens");
-        }
-
         if (settings.CpuOffload)
         {
             parts.Add("CPU offload");

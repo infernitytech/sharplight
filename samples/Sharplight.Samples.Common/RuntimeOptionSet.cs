@@ -432,11 +432,12 @@ public sealed class RuntimeOptionSet
         var option = new Option<string>("--kv-type")
         {
             Description = "KV cache element type: f16, f32, q8_0 (half the memory of f16), f8e4m3_b32 (FP8 E4M3 with a scale per 32 values, "
-                + "0.56x of f16) or q4_0 (a quarter, less accurate). Caches whose rows are not whole 32-value blocks stay f16. Default: the model's "
-                + "(f16; f8e4m3_b32 for checkpoints that declare an FP8 KV cache; a package's own).",
+                + "0.56x of f16), f8e4m3 (FP8 E4M3 codes of the values without a scale, vLLM's FP8 cache, 0.5x of f16; values beyond ±448 saturate) "
+                + "or q4_0 (a quarter, less accurate). Caches whose rows are not whole 32-value blocks stay f16. Default: the model's "
+                + "(f16; f8e4m3 for checkpoints that declare an FP8 KV cache with unit k / v scales, f8e4m3_b32 for other FP8 declarations; a package's own).",
             HelpName = "type",
         };
-        option.AcceptOnlyFromAmong("f16", "f32", "q8_0", "q4_0", "f8e4m3_b32");
+        option.AcceptOnlyFromAmong("f16", "f32", "q8_0", "q4_0", "f8e4m3_b32", "f8e4m3");
         return option;
     }
 }

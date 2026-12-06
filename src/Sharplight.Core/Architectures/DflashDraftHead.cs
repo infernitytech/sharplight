@@ -64,7 +64,7 @@ namespace Sharplight.Architectures;
 /// cache the latent of g. Its soft cap applies to the logits before the Markov bias, which stays uncapped.
 /// </para>
 /// </remarks>
-internal static class DflashDraftHead
+public static class DflashDraftHead
 {
     /// <summary>Canonical architecture id of DFlash drafter sources.</summary>
     public const string Architecture = "dflash";

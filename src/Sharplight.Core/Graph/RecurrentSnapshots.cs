@@ -17,7 +17,7 @@ namespace Sharplight.Graph;
 /// snapshot is never tentative. The run's outputs and its slot's final state are those of the plain form (a provider may compute them
 /// in a different order, e.g. a chunked kernel aligning a chunk end with row k, within its usual precision).
 /// </summary>
-internal static class RecurrentSnapshots
+public static class RecurrentSnapshots
 {
     /// <summary>Attribute marking a recurrent op in snapshot form (bool).</summary>
     public const string Attribute = "state_snapshots";

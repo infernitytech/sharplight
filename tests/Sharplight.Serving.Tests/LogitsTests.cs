@@ -1,10 +1,9 @@
 using Sharplight.Llm.Serving;
-using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Llm.Structured;
 
 namespace Sharplight.Serving.Tests;
 
-/// <summary>Vectorized arg-max, token masks and the n-gram lookup.</summary>
+/// <summary>Vectorized arg-max and token masks.</summary>
 public class LogitsTests
 {
     [Theory]
@@ -68,17 +67,5 @@ public class LogitsTests
         Assert.Equal(70, m.Count());
         m.Disallow(0);
         Assert.Equal(69, m.Count());
-    }
-
-    [Fact]
-    public void Ngram_ProposesContinuationOfMostRecentMatch()
-    {
-        var spec = new NgramSpeculator(maxDraftTokens: 3, maxNgram: 3, minNgram: 2);
-        var draft = new int[3];
-        // ... 1 2 3 4 5 ... 1 2 3 9 9 ... 1 2  -> the most recent "1 2" was followed by 3 9 9.
-        int[] ctx = [7, 1, 2, 3, 4, 5, 8, 1, 2, 3, 9, 9, 6, 1, 2];
-        Assert.Equal(3, spec.Lookup(ctx, draft));
-        Assert.Equal([3, 9, 9], draft);
-        Assert.Equal(0, spec.Lookup([1, 2, 3, 4], draft));
     }
 }
