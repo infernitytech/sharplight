@@ -25,6 +25,7 @@ public static partial class CatalogValidator
         AuxiliaryRoles.Mmproj, AuxiliaryRoles.Draft, AuxiliaryRoles.Vocoder, AuxiliaryRoles.TextEncoder, AuxiliaryRoles.SecondTextEncoder,
         AuxiliaryRoles.ThirdTextEncoder, AuxiliaryRoles.Vae, AuxiliaryRoles.Lora, AuxiliaryRoles.SecondTransformer, AuxiliaryRoles.ImageEncoder,
         AuxiliaryRoles.TinyVae, AuxiliaryRoles.ControlNet, AuxiliaryRoles.TextRecognizer, AuxiliaryRoles.Audio, AuxiliaryRoles.TextLineOrientation,
+        CatalogCompanion.TokenizerRole,
     ];
 
     /// <summary>The kind of text embedding models (not a <see cref="ModelKinds"/> value).</summary>
@@ -181,9 +182,18 @@ public static partial class CatalogValidator
 
         foreach (var companion in entry.Companions)
         {
-            foreach (var role in companion.AllRoles.Where(role => !Roles.Contains(role)))
+            // A role of a later host is no problem when every variant using the companion requires a feature this host lacks: such variants
+            // are listed as needing a newer version and never installed here, so a new role does not make this host reject the catalog.
+            bool laterHostOnly = entry.Variants.Where(variant => variant.Companions.Contains(companion.Id)).ToList() is { Count: > 0 } users
+                && users.All(variant => CatalogHostFeatures.Missing(variant.Requires).Count > 0);
+            foreach (var role in companion.AllRoles.Where(role => !Roles.Contains(role) && !laterHostOnly))
             {
                 Problem($"companion {companion.Id}: unknown role '{role}'");
+            }
+
+            if (companion.AllRoles.Contains(CatalogCompanion.TokenizerRole) && !companion.IntoVariantFolder && !companion.BesideVariantFolder)
+            {
+                Problem($"companion {companion.Id}: a {CatalogCompanion.TokenizerRole} companion is no auxiliary source; it needs intoVariantFolder or besideVariantFolder");
             }
 
             if (!entry.Variants.Any(variant => variant.Companions.Contains(companion.Id)))

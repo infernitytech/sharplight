@@ -165,7 +165,11 @@ public sealed class ModelPuller
 
         if (plan.Entry.Gated && _hub.Options.Token is null)
         {
-            throw new HubException($"{plan.Entry.Name} needs a gated repository. Accept its terms on {new Uri(_hub.Options.Endpoint, variant.Repository)}, "
+            // Catalogs resolved before #1907 mark only the entry: then the variant's repository is the one to accept.
+            var gated = new CatalogFileSet[] { variant }.Concat(plan.Companions).Where(set => set.Gated == true).Select(set => set.Repository)
+                .Distinct(StringComparer.OrdinalIgnoreCase).DefaultIfEmpty(variant.Repository)
+                .Select(repository => new Uri(_hub.Options.Endpoint, repository).ToString()).ToList();
+            throw new HubException($"{plan.Entry.Name} needs {(gated.Count == 1 ? "a gated repository" : "gated repositories")}. Accept the terms on {string.Join(" and ", gated)}, "
                 + $"create an access token and set {HubClientOptions.TokenVariable}.");
         }
 

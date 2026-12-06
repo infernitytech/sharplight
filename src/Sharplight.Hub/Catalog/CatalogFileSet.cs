@@ -34,6 +34,13 @@ public abstract record CatalogFileSet
     /// </summary>
     public IReadOnlyList<CatalogFileJoin>? Join { get; init; }
 
+    /// <summary>
+    /// <see langword="true"/> when the repository is gated (its terms must be accepted on the Hub and downloads need a token), else
+    /// <see langword="null"/> (not written). The catalog tool records it on resolve; <see cref="CatalogEntry.Gated"/> is set when any
+    /// set of the entry is gated, this names which repository the user has to accept (#1907: a gated tokenizer companion of an open model).
+    /// </summary>
+    public bool? Gated { get; init; }
+
     /// <summary>Total size of <see cref="Files"/> in bytes.</summary>
     public long TotalBytes => Files.Sum(file => file.Size);
 }

@@ -10,8 +10,14 @@ public static class CatalogHostFeatures
     /// <summary>The file set or one of its companions joins split files after the download (<see cref="CatalogFileSet.Join"/>, #1891).</summary>
     public const string Join = "join";
 
+    /// <summary>
+    /// A companion in <see cref="CatalogCompanion.TokenizerRole"/> (#1907): hosts before it reject that role, so the variants using one
+    /// require this feature and those hosts list them as needing a newer version instead of rejecting the catalog.
+    /// </summary>
+    public const string Tokenizer = "tokenizer";
+
     /// <summary>The features this host implements.</summary>
-    public static IReadOnlyList<string> Supported { get; } = [Join];
+    public static IReadOnlyList<string> Supported { get; } = [Join, Tokenizer];
 
     /// <summary>The features of <paramref name="required"/> this host does not implement, in their order.</summary>
     /// <param name="required">Feature names, e.g. <see cref="CatalogVariant.Requires"/>.</param>
@@ -27,6 +33,17 @@ public static class CatalogHostFeatures
         ArgumentNullException.ThrowIfNull(variant);
         var sets = new List<CatalogFileSet> { variant };
         sets.AddRange(entry.Companions.Where(companion => variant.Companions.Contains(companion.Id, StringComparer.Ordinal)));
-        return sets.Any(set => set.Join is { Count: > 0 }) ? [Join] : [];
+        var used = new List<string>();
+        if (sets.Any(set => set.Join is { Count: > 0 }))
+        {
+            used.Add(Join);
+        }
+
+        if (sets.OfType<CatalogCompanion>().Any(companion => companion.AllRoles.Contains(CatalogCompanion.TokenizerRole, StringComparer.Ordinal)))
+        {
+            used.Add(Tokenizer);
+        }
+
+        return used;
     }
 }

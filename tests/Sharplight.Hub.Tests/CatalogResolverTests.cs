@@ -117,6 +117,26 @@ public sealed class CatalogResolverTests : IDisposable
         Assert.Empty(Assert.Single(resolved.Entries).Variants[0].Files);
     }
 
+    /// <summary>
+    /// Anonymous tree listings of a gated repository mask the LFS oids (<c>google/paligemma-3b-pt-224</c>, #1907): the resolver must not pin
+    /// the mask as a checksum, and says that a token is needed.
+    /// </summary>
+    [Fact]
+    public async Task MaskedChecksumsOfAGatedRepositoryAreReported_NotPinned()
+    {
+        var gated = _hub.Add("owner/Gated", gated: true).WithSize("tokenizer.json", 4_000).With("tokenizer_config.json", "{}");
+        gated.ReportedSha256["tokenizer.json"] = new string('*', 64);
+        var variant = new CatalogVariant { Id = "x", Label = "X", Format = "safetensors", Repository = "owner/Gated", Include = ["tokenizer*.json"] };
+
+        var resolver = new CatalogResolver(new HubClient(_http, _hub.Options()), _ => { });
+        var resolved = await resolver.ResolveAsync(CatalogSamples.Catalog(CatalogSamples.Entry("model", variant)), ResolveMode.Missing, null, TestContext.Current.CancellationToken);
+
+        var failure = Assert.Single(resolver.Failures);
+        Assert.Contains("tokenizer.json: the repository is gated", failure, StringComparison.Ordinal);
+        Assert.DoesNotContain("tokenizer_config.json", failure, StringComparison.Ordinal);
+        Assert.Empty(Assert.Single(resolved.Entries).Variants[0].Files);
+    }
+
     [Theory]
     [InlineData("*.gguf", "a.gguf", true)]
     [InlineData("*.gguf", "dir/a.gguf", false)]

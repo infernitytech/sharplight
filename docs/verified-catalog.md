@@ -88,6 +88,11 @@ files are split over repositories while the importer expects them in one folder 
 text embeddings `pos_emb.pt` / `neg_emb.pt` of `SeedVR2-3B`). Its `role` still names what the files are; hosts that do not know the
 field pass them in that role.
 
+The catalog-only role `tokenizer` (#1907, `CatalogCompanion.TokenizerRole`) is for tokenizer files a checkpoint ships without: LeRobot
+pi0 policies load PaliGemma's tokenizer from `google/paligemma-3b-pt-224` at run time, so their entries take `tokenizer.json`,
+`tokenizer_config.json` and `special_tokens_map.json` of that repository as a companion. It is no auxiliary source, so the companion must
+be `intoVariantFolder` (or `besideVariantFolder`), and its variants list `"requires": ["tokenizer"]` (hosts before #1907 reject the role).
+
 ### Split files
 
 Some releases publish one large file as consecutive byte ranges (arcinstitute/evo2_40b: `evo2_40b.pt.part0` + `.part1`, 41 GB each).
@@ -104,7 +109,9 @@ A variant's `requires` (#1902) names catalog features a host must implement to i
 Hosts that know `requires` but not one of its features keep the variant listed and refuse to install it: Studio shows it as *Needs a
 newer version of Studio* (an entry whose variants all need one carries an *Update Studio* badge), `ModelPuller` throws, and
 `CatalogInstallPlan.MissingFeatures` names the features. Unknown feature names are therefore not a validation error — a catalog naming a
-future feature still validates on today's hosts. Adding a field that changes what an install does means: implement it, add its name to
+future feature still validates on today's hosts. Likewise a companion role this host does not know is no validation error when every
+variant using the companion requires a feature this host lacks (#1907): a new role ships with a new feature name, and hosts that know
+`requires` list those variants as needing a newer version instead of rejecting the catalog. Adding a field that changes what an install does means: implement it, add its name to
 `CatalogHostFeatures`, let `CatalogHostFeatures.UsedBy` detect it (the validator then demands it in `requires`), and list it in the
 catalog's variants. Bumping `schemaVersion` is not an option: hosts reject a whole catalog of a newer version.
 
@@ -191,7 +198,11 @@ dotnet run --project tools/catalog/Sharplight.CatalogTool -- schema [--check]
 dotnet run --project tools/catalog/Sharplight.CatalogTool -- check           # network: every pinned file still exists, same size and checksum
 ```
 
-`resolve` reads `HF_TOKEN` for gated repositories and uses the Hub API only (metadata, no downloads except safetensors indexes). Files are
+`resolve` reads `HF_TOKEN` for gated repositories and uses the Hub API only (metadata, no downloads except safetensors indexes).
+Anonymous tree listings of a gated repository mask the LFS checksums (`****`), so without a token of an account that accepted the
+terms such a set is reported, not pinned (#1907). `resolve` records `"gated": true` on each gated variant or companion (and on the
+entry): an install without a token names exactly the repositories whose terms the user has to accept — for an open model with a gated
+companion (pi0 with PaliGemma's tokenizer) that is the companion's, not the model's. Files are
 chosen by the set's `include` patterns (`*` within a path segment, `**` across segments, `?`) or, without patterns, by
 `ModelFileSelector` with the set's `tag` (the selection `sharplight pull` and Studio's Hub search make).
 

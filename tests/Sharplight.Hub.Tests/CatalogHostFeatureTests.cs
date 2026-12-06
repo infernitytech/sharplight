@@ -47,6 +47,43 @@ public sealed class CatalogHostFeatureTests
     }
 
     [Fact]
+    public void TokenizerCompanionIsRequiredOnTheVariant_AndGoesIntoAFolder()
+    {
+        var tokenizer = new CatalogCompanion
+        {
+            Id = "tokenizer", Role = CatalogCompanion.TokenizerRole, Label = "Tokenizer", Repository = "owner/Tokenizer", Revision = CatalogSamples.Commit,
+            Primary = "tokenizer.json", Files = [CatalogSamples.File("tokenizer.json")], IntoVariantFolder = true,
+        };
+        var variant = CatalogSamples.Variant(companions: "tokenizer") with { Requires = [CatalogHostFeatures.Tokenizer] };
+        var entry = CatalogSamples.Entry("policy", variant) with { Companions = [tokenizer] };
+
+        Assert.Equal([CatalogHostFeatures.Tokenizer], CatalogHostFeatures.UsedBy(entry, entry.Variants[0]));
+        Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(entry)));
+        Assert.Contains(CatalogValidator.Validate(CatalogSamples.Catalog(entry with { Variants = [variant with { Requires = null }] })),
+            problem => problem.Contains("'tokenizer' but does not list it", StringComparison.Ordinal));
+        Assert.Contains(CatalogValidator.Validate(CatalogSamples.Catalog(entry with { Companions = [tokenizer with { IntoVariantFolder = false }] })),
+            problem => problem.Contains("needs intoVariantFolder or besideVariantFolder", StringComparison.Ordinal));
+
+        // Hosts older than the role get the legacy copy, without the variant and its companion.
+        Assert.DoesNotContain(CatalogSamples.Catalog(entry).ForLegacyHosts().Entries, legacy => legacy.Variants.Count > 0 || legacy.Companions.Count > 0);
+    }
+
+    [Fact]
+    public void RoleOfALaterHost_IsAcceptedOnlyWhenItsVariantsNeedThatHost()
+    {
+        var companion = new CatalogCompanion
+        {
+            Id = "future", Role = "future-role", Label = "Future", Repository = "owner/Future", Revision = CatalogSamples.Commit,
+            Primary = "model.bin", Files = [CatalogSamples.File("model.bin")],
+        };
+        var entry = CatalogSamples.Entry("later", CatalogSamples.Variant(companions: "future") with { Requires = ["future-feature"] }) with { Companions = [companion] };
+
+        Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(entry)));
+        Assert.Contains(CatalogValidator.Validate(CatalogSamples.Catalog(entry with { Variants = [entry.Variants[0] with { Requires = null }] })),
+            problem => problem.Contains("unknown role 'future-role'", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void UnknownFeaturesMakeAVariantUnsupported()
     {
         var known = Split();

@@ -295,6 +295,12 @@
                     ]
                   }
                 },
+                "gated": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "totalBytes": {
                   "type": "integer"
                 }
@@ -333,7 +339,8 @@
                     "controlnet",
                     "text-recognizer",
                     "audio",
-                    "text-line-orientation"
+                    "text-line-orientation",
+                    "tokenizer"
                   ]
                 },
                 "additionalRoles": {
@@ -397,6 +404,12 @@
                   "items": {
                     "$ref": "#/properties/entries/items/properties/variants/items/properties/join/items"
                   }
+                },
+                "gated": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 },
                 "totalBytes": {
                   "type": "integer"
@@ -572,6 +585,12 @@
               },
               "join": {
                 "$ref": "#/properties/entries/items/properties/variants/items/properties/join"
+              },
+              "gated": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "totalBytes": {
                 "type": "integer"
