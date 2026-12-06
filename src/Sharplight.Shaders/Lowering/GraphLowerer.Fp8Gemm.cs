@@ -353,15 +353,20 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        if (storeMin > rowsMax)
+        // From storeMin rows, the steps whose tile-pair walk does not take a costly extra wave (#1779). The choice depends on the
+        // 128-row tile count only, so one row per 128-row band decides whether the store launch is needed at all.
+        if (storeMin > rowsMax || !Fp8StoreProbeRows(storeMin, rowsMax).Any(r => Fp8StoreServes(r, n)))
         {
             storeMin = long.MaxValue;
         }
 
+        long storeFrom = storeMin;
+        bool Stores(long r) => r >= storeFrom && Fp8StoreServes(r, n);
+
         if (rowsMax >= nativeMin)
         {
             variants.AddRange(NativeFp8Variants(n, k, cudaEpilogue, xcap, nativeMin, rowsMax, rows, uniformScales)
-                .Select(v => v with { When = b => v.When(b) && rows(b) < storeMin }));
+                .Select(v => v with { When = b => v.When(b) && !Stores(rows(b)) }));
         }
 
         // One token tile row (decode): optionally K split with the reduction in the last workgroups (DualFp8Split).
@@ -383,8 +388,8 @@ internal sealed partial class GraphLowerer
             [quantized, weightA, weightB], [y]);
         if (storeMin != long.MaxValue)
         {
-            // The readers' E4M3 rows of the output (as AddFp8CopyOutput allocates them for a norm), written by this launch from storeMin rows;
-            // their quantize_fp8 launches run for smaller steps only (NormFp8Copy).
+            // The readers' E4M3 rows of the output (as AddFp8CopyOutput allocates them for a norm), written by this launch at the steps
+            // Stores selects; their quantize_fp8 launches run for the other steps only (NormFp8Copy).
             long outRows = y.Shape.Aggregate(1L, (a, d) => a * d) / n;
             long allocatedRows = Fp8ActivationRows(outRows, n + n / 32);
             var allocation = new object();
@@ -398,9 +403,9 @@ internal sealed partial class GraphLowerer
             long[] shape = [allocatedRows, n + n / 32];
             var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
             NoteDenseScales(copy, outRows);
-            _fp8Copies[output!] = (copy, storeMin);
+            _fp8Copies[output!] = (copy, Stores);
             long qcap = DenseScaleCapacityOf(copy);
-            Emit($"{label} fp8 e4m3 out", nodes, NativeFp8TmaVariants(n, k, cudaEpilogue, xcap, b => rows(b) >= storeMin, rows, qcap, uniformScales),
+            Emit($"{label} fp8 e4m3 out", nodes, NativeFp8TmaVariants(n, k, cudaEpilogue, xcap, b => Stores(rows(b)), rows, qcap, uniformScales),
                 [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(copy), TokenArg(x, rowsPerLead)],
                 [quantized, weightA, weightB], [copy]);
         }

@@ -257,6 +257,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   split-f16, expert, dual or 8x8-fragment forms); the multi-output GEMM keeps its own split and plain kernel. CUDA only (#1761: slower than
   the plain kernel on NVIDIA Vulkan).
 
+- Split-f16 weights (#1823, benchmarks/1823.md): gemm_cm2's three-product form on f32 weights reads the f32 weights and splits them while
+  staging (`W_F32`, `split16_f32`, bit-identical to `SplitScaleTable.Split`); `SplitWeights(..., onLoad: true)` derives only the row scales
+  (`:split-scale`). Before, the host-split hi / lo copy (as large as the f32 weights) was uploaded beside the f32 weights the matvec rows
+  read: every f32 checkpoint took 2x its size. Fast precision (`:scaled-f16`, half the bytes), GEMM_FRAG8, gemm_sg (GEMM_TM 2), conv_cm and
+  split bmms keep host / per-call copies. `SHARPLIGHT_GEMM_SPLIT_ON_LOAD=0` restores the host copy for A/B.
+
 - Split-f16 activations (#69, benchmarks §211): a LayerNorm whose output feeds a split-f16 GEMM writes the split rows itself
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
   off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values
@@ -418,7 +424,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   exact), so the prompt rows' copies equal the decode rows' quantize_fp8 bit for bit (`BatchInvariantFp8CopiesTests`; the store from
   1,536 rows under the option, `BatchInvariantFp8StoreMinRows`: its 128-output tile pairs lose at 512-768 rows, benchmarks/1697.md;
   `SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE=0` / `SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY=0` turn them off under the option). Keep any new
-  in-producer E4M3 coding on those helpers' exact arithmetic.
+  in-producer E4M3 coding on those helpers' exact arithmetic. Plain compiles (#1779) run the store only at the steps whose tile-pair
+  walk takes no costly extra wave (`Fp8StoreServes`: 2 · ceil(P / S) vs ceil(2 P / S) f32-unit waves, P = ceil(rows / 128) · N / 128,
+  or 12+ f32 waves), a set that is not one row range: producer-written E4M3 copies carry a `Written` predicate (`_fp8Copies`), the
+  readers quantize the other steps (`Fp8StoreWaveRuleCodeTests` checks the two cover complementary steps).
   Their fixed K split (#1508, `BatchInvariantFp8Split`): products whose decode grid (64 weight rows per block) does not fill two waves,
   counting a q / k / v group's siblings (they run side by side on the concurrent lanes), take S equal slices of whole K blocks at every
   row count: up to `BatchInvariantFp8SplitLaunchMaxRows` (16) rows `gemm_fp8_native.cu`'s split launch (`F8N_KS`; the tile's last block

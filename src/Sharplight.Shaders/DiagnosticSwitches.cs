@@ -1430,6 +1430,13 @@ internal static class DiagnosticSwitches
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
 
     /// <summary>
+    /// True (default) when gemm_cm2's three-product split-f16 form on f32 weights reads the f32 weights and splits them while staging
+    /// (<c>W_F32</c>, #1823) instead of a hi / lo copy split on the host: the device then holds an f32 checkpoint's matmul weights once
+    /// instead of twice (the matvec rows read the f32 weights). <c>SHARPLIGHT_GEMM_SPLIT_ON_LOAD=0</c> uploads the host-split copy again.
+    /// </summary>
+    public static bool GemmSplitOnLoad { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_ON_LOAD");
+
+    /// <summary>
     /// True (default) when f32-weight matmuls under reduced precision with f16 activations take the split-f16 GEMM's single scaled
     /// product (fast matrix precision's form: host-scaled f16 weights, row-scaled f16 activations, fused epilogues; #905) on devices
     /// with f16 matrix products; <c>SHARPLIGHT_GEMM_REDUCED_SCALED=0</c> keeps them on gemm_cm2 over f32 weights converted on load
@@ -2177,7 +2184,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n</c>: in the block-scaled FP8 mode, the dual gate / up FP8 GEMM on 128-row tiles stores its
-    /// readers' E4M3 rows from n rows on (0: never; default 256, 1,536 under batch-invariant serving, #1697).
+    /// readers' E4M3 rows from n rows on at every step (0: never). Unset: from 65 rows at the steps whose tile-pair walk takes no costly
+    /// extra wave (<c>GraphLowerer.Fp8StoreServes</c>, #1779), from 1,536 rows under batch-invariant serving (#1697).
     /// </summary>
     public static long? Fp8StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP8_QSTORE_MIN_ROWS");
 

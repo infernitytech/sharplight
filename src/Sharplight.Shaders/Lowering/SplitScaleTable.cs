@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sharplight.Models;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -26,6 +27,29 @@ internal static class SplitScaleTable
         for (long r = 0; r < rows; r++)
         {
             scales[r] = Scale(MaxAbs(values.Slice((int)(r * k), (int)k)));
+        }
+
+        return MemoryMarshal.AsBytes(scales.AsSpan()).ToArray();
+    }
+
+    /// <summary>
+    /// The scales of the <paramref name="rows"/> rows of <paramref name="k"/> f32 values in <paramref name="source"/>, as f32 bytes, read a
+    /// block of rows at a time (no whole-matrix array: weights past an array's limit work too).
+    /// </summary>
+    public static byte[] Scales(IWeightSource source, long rows, long k)
+    {
+        var scales = new float[rows];
+        long blockRows = Math.Max(1, (64L << 20) / (4 * k));
+        var buffer = new float[Math.Min(rows, blockRows) * k];
+        for (long r0 = 0; r0 < rows; r0 += blockRows)
+        {
+            long count = Math.Min(blockRows, rows - r0);
+            var block = buffer.AsSpan(0, (int)(count * k));
+            source.Read(r0 * k * 4, MemoryMarshal.AsBytes(block));
+            for (long r = 0; r < count; r++)
+            {
+                scales[r0 + r] = Scale(MaxAbs(block.Slice((int)(r * k), (int)k)));
+            }
         }
 
         return MemoryMarshal.AsBytes(scales.AsSpan()).ToArray();
