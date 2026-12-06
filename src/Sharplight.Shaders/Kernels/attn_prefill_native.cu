@@ -48,6 +48,7 @@
 // warps multiply tile j0, the block converts the values of tile j0 + FN_BC (whose raw rows completed before the iteration's barrier), and
 // the next iteration's barrier publishes them. A stage's raw key rows are FN_KRS bytes apart (16 bytes of padding at head sizes 256 and
 // 512, where rows of 288 / 576 bytes would put the 8 keys of a fragment on 2 / 4 banks, and for f8e4m3 rows of D bytes, a multiple of 128).
+// FN_F8V (#1962; f8e4m3 rows, 128 key dimensions per warp): each lane reads its key codes as two 16-byte loads per key row, see its definition.
 //
 // Macros: HQ, HKV, D, DV (multiples of 64 up to 256), VRS (value row stride), QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP,
 // HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED, PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, FN_WARPS (4 or 8), FN_MR (16-row fragments per
@@ -606,6 +607,13 @@ __device__ __forceinline__ fn_u32 fn_e4m3x2(fn_u32 x)
     return (y & 0x80008000u) | ((y >> 1) & 0x3F803F80u);
 }
 #endif
+// FN_F8V (#1962; f8e4m3 caches with FN_F8CVT, 128 key dimensions per warp): lane c4 takes the contiguous key dimensions 32 c4 .. 32 c4 + 31
+// for all 8 K steps of S = Q · Kᵀ (dimensions 32 c4 + 4 kc .. + 3 in step kc; the query fragments take the same order), so a key row's
+// codes come in two 16-byte loads per lane instead of eight 32-bit ones (rows FN_KRS = 144 bytes apart: the 8 lanes of a load phase
+// hit disjoint banks). -DFN_F8V=0 keeps the per-step order.
+#ifndef FN_F8V
+#define FN_F8V (FN_KVF8 == 2 && FN_F8CVT && D / FN_DS == 128)
+#endif
 #endif
 
 // Converts the raw rows of a stage (rows of `width` values, `rowBytes` apart) into the f16 tile at `tile` (16-byte chunks with the
@@ -1064,7 +1072,11 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #if FN_F8REG
             // FN_F8REG reads four key codes per lane (values 4 c4 .. 4 c4 + 3 of the K step): the step's k index 2 c4 + e is value
             // 4 c4 + e, k index 2 c4 + 8 + e value 4 c4 + 2 + e, for queries and keys alike (the block scale is common to all 32).
+#if FN_F8V
+            fn_u32 d = part * (D / FN_DS) + 32 * c4 + 4 * kc;   // FN_F8V: the lane's contiguous key dimensions
+#else
             fn_u32 d = part * (D / FN_DS) + kc * 16 + 4 * c4;
+#endif
             const fn_u32 hi = 2;
 #else
             fn_u32 d = part * (D / FN_DS) + kc * 16 + 2 * c4;
@@ -1216,6 +1228,25 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #pragma unroll
             for (fn_u32 nb = 0; nb < FN_NB; nb++)
             {
+#if FN_F8V
+                {
+                    // FN_F8V: the lane's 32 codes of key nb * 8 + g in two 16-byte loads; word kc holds step kc's four.
+                    const uint4* kv = (const uint4*)(kraw + (nb * 8 + g) * FN_KRS + part * (D / FN_DS) + 32 * c4);
+                    const uint4 w0 = kv[0], w1 = kv[1];
+                    const fn_u32 x[8] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w};
+#pragma unroll
+                    for (fn_u32 kc = 0; kc < 8; kc++)
+                    {
+                        const fn_u32 b0 = fn_e4m3x2<0>(x[kc]), b1 = fn_e4m3x2<1>(x[kc]);
+#pragma unroll
+                        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                        {
+                            fn_mma(s[mr][nb], qa[mr][kc], b0, b1);
+                        }
+                    }
+                    continue;
+                }
+#endif
                 const unsigned char* krow = kraw + (nb * 8 + g) * FN_KRS + FN_QSB + 4 * c4;
                 const unsigned char* srow = kraw + (nb * 8 + 2 * c4) * FN_KRS;
 #pragma unroll

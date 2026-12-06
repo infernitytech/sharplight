@@ -1,0 +1,7 @@
+# 646b9eb24 ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider cuda --batch 2048 
+[N=8192] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 6346 MiB, 52.49 W, 262 MHz, 7001 MHz, 77, P3
+[N=8192] # loadavg: 16.76 9.88 6.86 9/6272 2314218
+[N=8192] prefill 8192 tok: best 260 ms = 31560.0 tok/s | decode: best 230.45, median 224.73, mean 207.17 tok/s | GPU ms/step: best 4.25, median 4.26, wall best 4.34 | prefill median of 5: 271.3 ms = 30199.2 tok/s | per run: prefill 30354.1 ± 703.0 tok/s of 5, decode 207.47 ± 9.72 tok/s of 3 (207.75, 217.05, 197.62)
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 6346 MiB, 162.85 W, 2340 MHz, 14001 MHz, 76, P0
+[N=32768] # loadavg: 21.77 11.42 7.43 39/6132 2315146
+[N=32768] prefill 32768 tok: best 2179 ms = 15039.4 tok/s | decode: best 179.18, median 178.09, mean 177.55 tok/s | GPU ms/step: best 5.51, median 5.53, wall best 5.58 | prefill median of 5: 2186.9 ms = 14983.6 tok/s | per run: prefill 14969.6 ± 65.1 tok/s of 5, decode 177.55 ± 0.44 tok/s of 3 (177.90, 177.70, 177.06)
