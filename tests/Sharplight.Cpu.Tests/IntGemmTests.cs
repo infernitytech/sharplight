@@ -66,7 +66,9 @@ public unsafe class IntGemmTests
             }
         }
 
-        foreach (int m in new[] { MatMulOp.IntGemmMinRows, 37, 70 })
+        // Below MatMulOp.IntGemmAccelerateMinRows: from there Macs with SME compute a share of the columns on Accelerate (#1795,
+        // HybridIntGemmTests), not on the integer tiles compared here.
+        foreach (int m in new[] { MatMulOp.IntGemmMinRows, 37, Math.Min(70, MatMulOp.IntGemmAccelerateMinRows - 1) })
         {
             var tg = new TestGraph();
             var w = tg.W("w", record.Type, new Shape(N, k), weights, zeroCopy: false);

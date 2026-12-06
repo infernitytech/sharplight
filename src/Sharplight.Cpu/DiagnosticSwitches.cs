@@ -15,6 +15,9 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>: no L2 row blocking of GEMMs on prepacked f32 weights (one panel over all rows per task).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_K_CHUNK=1</c>: GEMMs on prepacked f32 weights whose packed operands exceed the L3 budget run all of K in one pass (no K chunks).</item>
+/// <item><c>SHARPLIGHT_CPU_ACCELERATE=0|1</c> / <c>SHARPLIGHT_CPU_ACCELERATE_SPLIT=n</c> / <c>SHARPLIGHT_CPU_ACCELERATE_MIN_ROWS=n</c>: matmul GEMMs on Apple's Accelerate (<see cref="AppleBlas"/>; default on macOS with SME, #1764) off / on for any macOS, the number of concurrent <c>cblas_sgemm</c> calls per product (default 2), and the rows from which f32 weights leave the NEON GEMM for Accelerate (default 32, <see cref="MatMulOp.AccelerateF32MinRows"/>).</item>
+/// <item><c>SHARPLIGHT_CPU_INT_GEMM_ACCELERATE_SHARE=n</c> / <c>_CALLS=n</c> / <c>_MIN_ROWS=n</c> / <c>_MEMORY_MB=n</c>: integer-GEMM products (Q8_0, Q4_0, ... from 64 rows) on Macs with Accelerate compute the first n % of their columns (default 40, 0 = off) as <c>cblas_sgemm</c> calls (default 1) on a decoded f32 copy beside the <c>sdot</c> tiles; the row threshold and the process-wide budget of those copies (default 1024 MB) (#1795, <c>MatMulOp.Hybrid.cs</c>).</item>
+/// <item><c>SHARPLIGHT_CPU_ACCELERATE_INT=1</c>: integer-GEMM formats take the Accelerate f32 path instead of the integer GEMM (#1795 measurement; off by default).</item>
 /// <item><c>SHARPLIGHT_CPU_GEMM_MIN_ROWS=n</c>: override the row thresholds from which matmul takes the GEMM path.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PAIR=1|true</c>: lower the gate and up expert projections of a layer separately instead of as one pair.</item>
 /// <item><c>SHARPLIGHT_CPU_PROFILE=1|true|min</c>: per-op timing report (<c>min</c>: minimum per op instance).</item>

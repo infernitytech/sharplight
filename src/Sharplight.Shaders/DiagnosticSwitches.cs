@@ -199,6 +199,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_NATIVE_F16_WAVE_COST=0</c>: the hand-written f16 GEMM's tile choice without tensor copies counts a token tile past the
 /// batch's last row as a full one and no stores (the estimate before #1706).</item>
 /// <item><c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>: fold no elementwise group into f16 / bf16 weight matmuls (#1691).</item>
+/// <item><c>SHARPLIGHT_SG_EPILOGUE=0</c>: Metal's <c>gemm_sg</c> (tensor operations) and its split-K reduction leave a folded group of f16 / bf16
+/// weights to its own launch instead of applying it in their store (#1757).</item>
 /// <item><c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>: the many-tile K split rule ignores the reduction (#1691).</item>
 /// <item><c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: whole tiles before a part-filled one that still take the part-tile K split (default 2, #1691).</item>
 /// <item><c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>: keep a weight matmul's static leading axes as leads of rows instead of one row axis (#1691).</item>
@@ -2207,6 +2209,12 @@ internal static class DiagnosticSwitches
     /// group runs as its own launch after the product.
     /// </summary>
     public static bool HalfWeightEpilogues { get; } = IsNotZero("SHARPLIGHT_HALF_WEIGHT_EPILOGUES");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_SG_EPILOGUE=0</c>): the unsplit <c>gemm_sg</c> on tensor operations and its <c>splitk_reduce</c> do not apply a
+    /// folded elementwise group (bias, GELU, residual of f16 / bf16 weights) in their store; the group runs as its own launch (before #1757).
+    /// </summary>
+    public static bool SmallMatrixEpilogue { get; } = IsNotZero("SHARPLIGHT_SG_EPILOGUE");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>): the many-tile K split rule ignores its reduction's cost (as before #1691), so short-K

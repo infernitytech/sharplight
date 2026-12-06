@@ -1014,7 +1014,14 @@ internal sealed partial class GraphLowerer
         bool gemmEpilogue = n.Inputs[1].Type == DataType.F32 || !intDot;
         bool reduceEpilogue = generic is not null && gemmEpilogue && !plan.SplitHalf && plan.Coop && !plan.WorkgroupMatrix && DiagnosticSwitches.Gemm2
                               && DiagnosticSwitches.GemmHalfActivations && DiagnosticSwitches.SplitKReduceEpilogue;
-        var epilogueCode = generic is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue) ? MatMulEpilogueSource(n, generic) : null;
+        // #1757: Metal's f16 / bf16 weight GEMM (gemm_sg on tensor operations) in its unsplit store and its split-K reduction.
+        bool smallEpilogue = generic is not null && gemmEpilogue && !invariant && plan.SmallMatrix && !plan.SplitHalf && !intDot;
+        var epilogueCode = generic is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue || smallEpilogue) ? MatMulEpilogueSource(n, generic) : null;
+        if (smallEpilogue && !SmallMatrixEpilogue(plan, epilogueCode))
+        {
+            epilogueCode = null;
+        }
+
         Func<Bindings, bool> intDotEpilogue = _ => false;
         // Batches whose group a GEMM store applies (the residual GEMMs of #1149, the int8 MMA GEMM's store epilogue of #1692).
         Func<Bindings, bool> residualServed = _ => false;
@@ -1321,7 +1328,7 @@ internal sealed partial class GraphLowerer
         }
         else if (plan.SmallMatrix)
         {
-            (activations, plan) = EmitSmallMatrixMatMul(plan);
+            (activations, plan, unsplitEpilogue) = EmitSmallMatrixMatMul(plan, epilogue);
         }
         else
         {
@@ -2023,8 +2030,8 @@ internal sealed partial class GraphLowerer
     {
         if (!p.Coop)
         {
-            EmitSimtSplitKMatMul(p, activations);
-            return null;
+            // gemm_sg's reduction applies the epilogue where SmallMatrixEpilogue holds (#1757); the SIMT GEMM's does not.
+            return EmitSimtSplitKMatMul(p, activations, epilogue);
         }
 
         if (!DiagnosticSwitches.Gemm2)

@@ -17,7 +17,7 @@ namespace Sharplight.Cpu;
 /// <item>Float rows: on-the-fly dequantization with f32 dot products (fused in registers for Q8_0 / Q4_0 at one row).</item>
 /// </list>
 /// </summary>
-internal sealed unsafe class MatMulOp : CpuOp
+internal sealed unsafe partial class MatMulOp : CpuOp
 {
     private static readonly int s_gemmMinRowsOverride =
         FeatureToggles.ReadInt("SHARPLIGHT_CPU_GEMM_MIN_ROWS") is { } v && v > 0 ? v : 0;
@@ -111,6 +111,8 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly IntGemmChunkLayout _layout;
     private readonly Action<int> _packABody;
     private readonly Action<int> _intGemmBody;
+    private readonly Action<int> _hybridBody;
+    private readonly Action<int> _hybridEpilogueBody;
     private byte* _aTiles;
     private long _aTileBytes;
     private readonly float** _xrows;
@@ -191,6 +193,8 @@ internal sealed unsafe class MatMulOp : CpuOp
         _layout = IntGemm.LayoutOf(fmt, _group, _signs);
         _packABody = PackABody;
         _intGemmBody = IntGemmBody;
+        _hybridBody = HybridBody;
+        _hybridEpilogueBody = HybridEpilogueBody;
         _xrows = (float**)Mem.Alloc(maxRows * sizeof(float*), false);
         _body = Body;
         _intDotBody = IntDotBody;
@@ -200,6 +204,10 @@ internal sealed unsafe class MatMulOp : CpuOp
         _prepackBody = PrepackPanel;
         _epilogue = epilogue;
         _epilogueBody = EpilogueBody;
+        _accelerate = AppleBlas.Enabled && AccelerateAllowed && decoder is null && _n <= int.MaxValue && _k <= int.MaxValue;
+        _staticWeight = staticWeight;
+        _decodeRowsBody = DecodeRowsBody;
+        _splitBody = SplitBody;
         _prepack = staticWeight && !DiagnosticSwitches.NoPrepack && fmt == WeightFormat.F32 && _n * _k * sizeof(float) <= PrepackMaxBytes;
     }
 
@@ -208,6 +216,9 @@ internal sealed unsafe class MatMulOp : CpuOp
         Mem.Free((byte*)_xrows);
         Mem.Free((byte*)_bprepacked);
         _bprepacked = null;
+        Mem.Free((byte*)_wf32);
+        _wf32 = null;
+        FreeHybridCopy();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -224,14 +235,20 @@ internal sealed unsafe class MatMulOp : CpuOp
             _xrows[r] = _x.F(r);
         }
 
-        if (_intGemm && _m >= IntGemmMinRows)
+        if (_intGemm && _m >= IntGemmMinRows && !(_accelerate && AccelerateIntGemm))
         {
             RunIntGemm();   // applies the epilogue per tile
             return;
         }
 
-        if (!_intGemm && _m >= (_intDot ? IntDotGemmMinRows : GemmMinRows))
+        if ((!_intGemm || (_accelerate && AccelerateIntGemm)) && _m >= (_intDot ? IntDotGemmMinRows : GemmMinRows))
         {
+            if (_accelerate && _m >= AccelerateMinRowsFor(_fmt))
+            {
+                RunAccelerate();   // applies the epilogue afterwards
+                return;
+            }
+
             RunGemm();   // applies the epilogue per tile
             return;
         }
@@ -366,7 +383,8 @@ internal sealed unsafe class MatMulOp : CpuOp
         _aTileBytes = IntGemm.ATileBytes(_k, _group);
         _aTiles = ThreadScratch.Get(ThreadScratch.Caller, _mTiles * _aTileBytes);
         CpuParallel.For(_mTiles, _packABody);
-        _panels = (int)((_n + IntGemm.NR - 1) / IntGemm.NR);
+        PlanHybrid();
+        _panels = (int)((_n - _hybridCols + IntGemm.NR - 1) / IntGemm.NR);
         int threads = CpuParallel.Threads;
         _mBlocks = 1;
         while ((long)_panels * _mBlocks < 2L * threads && _mTiles / (_mBlocks * 2) >= GemmMinTilesPerBlock)
@@ -375,7 +393,13 @@ internal sealed unsafe class MatMulOp : CpuOp
         }
 
         _tilesPerBlock = (_mTiles + _mBlocks - 1) / _mBlocks;
-        CpuParallel.For(_panels * _mBlocks, _intGemmBody);
+        if (_hybridCols == 0)
+        {
+            CpuParallel.For(_panels * _mBlocks, _intGemmBody);
+            return;
+        }
+
+        RunHybrid(_panels * _mBlocks);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -392,7 +416,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     {
         int mr = IntGemm.MR;
         int nr = IntGemm.NR;
-        int panel = task % _panels;
+        int panel = task % _panels + _panel0;
         int block = task / _panels;
         int t0 = block * _tilesPerBlock;
         int t1 = Math.Min(_mTiles, t0 + _tilesPerBlock);
@@ -602,7 +626,7 @@ internal sealed unsafe class MatMulOp : CpuOp
         int mr = Gemm.MR;
         int nr = Gemm.NR;
         int kcMax = Gemm.KC;
-        int panel = task % _panels;
+        int panel = task % _panels + _panel0;
         int block = task / _panels;
         int t0 = block * _tilesPerBlock;
         int t1 = Math.Min(_mTiles, t0 + _tilesPerBlock);

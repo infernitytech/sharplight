@@ -70,6 +70,31 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   SSSE3 `sdot` emulation negates -128, so those tiers keep the decomposed graph. Whole-tensor Reduce max / min: `MinMaxOp` (parallel; a max and a
   min of one tensor in one pass) — `ReduceOp` gives a reduction to one value a single thread.
 
+- Accelerate GEMM on Apple silicon (#1764, benchmarks/1764.md): on macOS with `hw.optional.arm.FEAT_SME` (M4 and later) `MatMulOp`'s f32 GEMM
+  path calls Accelerate's `cblas_sgemm` (`AppleBlas`, `MatMulOp.Accelerate.cs`; LibraryImport of the system framework, AOT-safe) instead of the
+  NEON tile: one call on the calling thread runs on the SME unit at ~1.4-1.6 TF/s (the NEON GEMM on all 12 M6 cores: ~0.6). f32 weights take it
+  from `AccelerateF32MinRows` (32) rows and are read in place there; 8-31 rows stay on the NEON GEMM with its prepacked copy (Accelerate runs on
+  1-2 threads and loses while the product streams the weight; §1764.4). Other formats take it from `GemmMinRows` (8) and are decoded to an f32
+  copy once when static and ≤ `PrepackMaxBytes`, else 8 MB row chunks per run. **Memory**: that f32 copy stays allocated, so every static
+  f16 / bf16 matrix under 64 MB costs 3x its size after the first GEMM-sized run (an f32 weight that runs both small and large products keeps
+  the NEON packed copy, 2x). Two concurrent calls per product by default (column halves). The epilogue is a parallel pass afterwards. Outputs are bit-identical to the NEON GEMM (both sum in-order FMA chains over K;
+  `AppleBlasTests` pins it and row-count invariance). `SHARPLIGHT_CPU_ACCELERATE=0|1` off / on for any macOS (M1-M3 AMX: unmeasured),
+  `SHARPLIGHT_CPU_ACCELERATE_SPLIT=n` concurrent calls per product (default 2), `SHARPLIGHT_CPU_ACCELERATE_MIN_ROWS=n` the f32 threshold. ORT 1.32's CPU EP on the M6 runs KleidiAI SME kernels
+  (`kai_run_*_sme` under `ArmKleidiAI::MlasGemmBatch`, macOS `sample`), not Accelerate. Accelerate's sgemm is single-threaded (user time =
+  wall time); two concurrent calls add ~10-30 %, more add nothing. Still on NEON: `BatchMatMulOp`, im2col convs.
+  Integer GEMM beside Accelerate (#1795, benchmarks/1795.md, `MatMulOp.Hybrid.cs`): integer-GEMM products (Q8_0 / qdq, Q4_0, K-quants) of static
+  weights from `IntGemmAccelerateMinRows` (64) rows give their first `IntGemmAccelerateShare` (40) % of columns to one `cblas_sgemm` call on
+  a decoded f32 copy of those weight rows (item 0 of the loop; that thread then claims `sdot` tasks like the others, through an `Interlocked`
+  counter), the other cores run the `sdot` tiles on the rest: 1.2-1.5x per product on the M6 (Q8_0 1576x768x3072 3.19 -> 2.16 ms). The share
+  is fixed by N, never balanced at run time, so which columns are f32-exact never depends on timing; those columns are more accurate than the
+  int8 ones (no activation quantization), the others are bit for bit the plain integer GEMM's (`HybridIntGemmTests`). Below 64 rows the
+  product stays on the tiles alone (hybrid slower at 16-48 rows). **Memory**: the copies (4 bytes per value of the share) count against a
+  process-wide budget (`IntGemmAccelerateMemoryBytes`, 1 GiB, `SHARPLIGHT_CPU_INT_GEMM_ACCELERATE_MEMORY_MB`); products beyond it run on the
+  tiles alone. Measured alternatives (C prototype `bench/arm64/int8_gemm/int8_gemm.c`): i8mm `smmla` is no faster than `sdot` on the M6
+  (same MACs per cycle), and .NET 11 exposes neither i8mm nor SME; the managed 4x8 `sdot` tile is at the C 8x8 tile's speed (~2.4 TOP/s for
+  Q8_0 on all cores); SME `smopa` reaches ~4 TOP/s on raw int8 but loses most of it to the per-32-value rescaling of Q8_0 (ZA read-outs).
+  The whole product on Accelerate (`SHARPLIGHT_CPU_ACCELERATE_INT=1`) ties the tiles at 1,576 rows and loses below.
+
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
   (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering
   (`PlanConvInputActivations`): an epilogue-kind unary that only this Conv1d reads and whose own input has other readers or is a Concat (so no producer epilogue
