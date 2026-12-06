@@ -19,6 +19,10 @@ checkpoints of the #1292 single-stream matrix (`bench/s1292/models.tsv`, `~/mode
   `--parallel 64 -c 64x9216 -fa on -ngl 99`. One GPU (RTX PRO 6000 Max-Q, 300 W), Vulkan pinned with `SHARPLIGHT_VK_DEVICES`.
 - Requests: streaming `/v1/completions`, ~1K-token random-word prompts (1,000 words = 1,001 tokens on both models' tokenizers),
   unique per request (no prefix-cache help), 256 output tokens with `ignore_eos`, greedy.
+  Each phase and concurrency has its own loadgen seed (closed `100 + N`, Poisson `200 + N`, 8K `3`), so no prompt repeats across
+  phases or warm-ups. Before #1918 every closed phase used seed 1 and every Poisson phase seed 2: worker i resent the prompts worker
+  i had sent at the lower concurrencies, so ~25 % of the 4-64-stream requests (Poisson ~25-37 %) could be answered from Sharplight's
+  prefix cache (and llama-server's host prompt cache) while vLLM runs without one — results up to #1918 (#1452, #1685, #1763) carry that.
 - **closed**: N streams send back to back (6 / 4 / 3 / 3 requests per stream at 1 / 4 / 16 / 64 on the 27B, x4 on E4B; `run.sh`
   keeps `-itl20` rows at x1 because the bound makes them slow — the E4B FP8 / NVFP4 `-itl20` rows were measured at x4 before that rule).
 - llama-server specifics: the Vulkan build asserts ("tensor not allocated") with 64 x 9216 cache tokens on the RTX PRO 6000, so
