@@ -19,13 +19,16 @@ internal sealed partial class GraphLowerer
         => concat.Op.Name == "Concat" && concat.Attributes.Has(WeightSplitting.ProductsAttribute);
 
     /// <summary>
-    /// Matmuls whose only reader is a concatenation of split products (<see cref="IsSplitProducts"/>): they stay out of multi-output
-    /// groups (<see cref="FindMultiGemmGroups"/>), whose merged launches write dense outputs, so that they can store into their columns.
+    /// Matmuls whose only reader is a concatenation of split products (<see cref="IsSplitProducts"/>) that stores them strided
+    /// (<see cref="StridedProductColumns"/>): they stay out of multi-output groups (<see cref="FindMultiGemmGroups"/>), whose merged
+    /// launches write dense outputs, so that they can store into their columns. Products whose column slices are contiguous (an LM head's
+    /// single logits row, #1001) stay in them: the multi-output launch writes each piece's slice in place like any concatenation input, one
+    /// launch for all pieces instead of one per piece.
     /// </summary>
-    private static HashSet<Node> SplitProductMatMuls(List<LoweringUnit> units)
+    private HashSet<Node> SplitProductMatMuls(List<LoweringUnit> units)
     {
         var products = new HashSet<Node>();
-        if (!DiagnosticSwitches.SplitProductsInPlace)
+        if (!DiagnosticSwitches.SplitProductsInPlace || _compiler.CompilesCuda(_opt.Target))
         {
             return products;
         }
@@ -39,7 +42,7 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        foreach (var concat in units.SelectMany(u => u.Nodes).Where(IsSplitProducts))
+        foreach (var concat in units.SelectMany(u => u.Nodes).Where(n => IsSplitProducts(n) && StridedProductColumns(n)))
         {
             foreach (var input in concat.Inputs)
             {
@@ -66,24 +69,13 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void PlanSplitProductColumns(Node concat, Dictionary<Value, Node> producers, Dictionary<Value, int> consumers, HashSet<Node> plainMatMuls)
     {
+        if (!DiagnosticSwitches.SplitProductsInPlace || _compiler.CompilesCuda(_opt.Target) || !StridedProductColumns(concat))
+        {
+            return;
+        }
+
         var y = concat.Output;
-        int axis = concat.Attributes.Get<int>("axis");
-        if (axis < 0)
-        {
-            axis += y.Rank;
-        }
-
-        if (!DiagnosticSwitches.SplitProductsInPlace || _compiler.CompilesCuda(_opt.Target) || axis != y.Rank - 1 || y.Rank < 2 || y.Type != DataType.F32
-            || !StaticElements(y) || y.Shape.Dims[^1].IsSymbolic || HasSlices(y, axis, batchStrided: false))
-        {
-            return;
-        }
-
         long width = y.Shape.Dims[^1].Fixed;
-        if (width % 4 != 0)
-        {
-            return;
-        }
 
         long start = 0;
         foreach (var input in concat.Inputs)
@@ -110,6 +102,24 @@ internal sealed partial class GraphLowerer
             _columnSlices.Add(input);
             _concatSliceRoots.Add(y);
         }
+    }
+
+    /// <summary>
+    /// True when concatenation <paramref name="concat"/> of split products may store them strided (<see cref="PlanSplitProductColumns"/>): it
+    /// joins along the last axis, an f32 output of static elements with a static width that is a multiple of 4, and its slices are not
+    /// contiguous (more than one row; contiguous slices are planned like any concatenation input).
+    /// </summary>
+    private bool StridedProductColumns(Node concat)
+    {
+        var y = concat.Output;
+        int axis = concat.Attributes.Get<int>("axis");
+        if (axis < 0)
+        {
+            axis += y.Rank;
+        }
+
+        return axis == y.Rank - 1 && y.Rank >= 2 && y.Type == DataType.F32 && StaticElements(y) && !y.Shape.Dims[^1].IsSymbolic
+               && y.Shape.Dims[^1].Fixed % 4 == 0 && !HasSlices(y, axis, batchStrided: false);
     }
 
     /// <summary>

@@ -13,7 +13,9 @@ namespace Sharplight.Studio.Controls;
 /// <param name="Limit">The value of full colour (the largest magnitude of a diverging map).</param>
 /// <param name="Diverging">Whether negative values are coloured with the low colour.</param>
 /// <param name="Square">Whether rows and columns are both the sequence's positions (a residue × residue map).</param>
-internal sealed record HeatMapData(IReadOnlyList<string> RowLabels, IReadOnlyList<string> ColumnLabels, float[] Values, int[] Marks, float Limit, bool Diverging, bool Square = false)
+/// <param name="Reversed">Whether a sequential map colours small values strongest (an error map such as the predicted aligned error: 0 is full colour, <see cref="Limit"/> and above faint).</param>
+internal sealed record HeatMapData(IReadOnlyList<string> RowLabels, IReadOnlyList<string> ColumnLabels, float[] Values, int[] Marks, float Limit, bool Diverging, bool Square = false,
+    bool Reversed = false)
 {
     /// <summary>Number of rows.</summary>
     public int Rows => RowLabels.Count;

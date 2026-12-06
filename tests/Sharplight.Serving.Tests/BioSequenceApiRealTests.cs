@@ -16,11 +16,14 @@ namespace Sharplight.Serving.Tests;
 /// <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c>, <c>/v1/bio/variants</c> and <c>/v1/bio/contacts</c> over ESM-2 8M (<c>~/models/hf/esm2_t6_8M_UR50D</c>, skipped without its weights)
 /// hosted as a task model the way <c>sharplight serve --model esm=PATH,task=bio-sequence</c> does: Sharplight.Hosting on the CPU, the server serving the
 /// host's models. Compared with transformers' EsmForMaskedLM (Fixtures/esm2_t6_8M_UR50D.json, the reference of Embeddings.Tests' BioSequenceReferenceTests).
+/// <c>/v1/bio/likelihood</c> over tiny-random-evo (a random StripedHyena, artifact <c>models/tiny-random-evo-issue-1849.tar.gz</c> in <c>~/models/hf</c>), compared
+/// with the remote code's next-token log-probabilities (Fixtures/evo-tiny-random-evo.json, the reference of Embeddings.Tests' EvoReferenceTests).
 /// </summary>
 [Collection("RealModel")]
 public sealed class BioSequenceApiRealTests
 {
     private static readonly string s_model = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "hf", "esm2_t6_8M_UR50D");
+    private static readonly string s_evo = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "hf", "tiny-random-evo");
 
     [Fact]
     public async Task ServesEmbeddingsPredictionsAndVariantScoresOfEsm2()
@@ -156,6 +159,87 @@ public sealed class BioSequenceApiRealTests
         (status, body) = await Post("/v1/bio/embeddings", new { model = "nope", sequences = "MKTAYIAK" });
         body.Dispose();
         Assert.Equal(HttpStatusCode.NotFound, status);
+        await app.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task ServesSequenceLikelihoodsOfEvo()
+    {
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(s_evo), $"{s_evo} (weights) not found");
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "evo-tiny-random-evo.json"), ct));
+        var reference = fixture.RootElement;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSharplight();
+        builder.Services.AddSharplightHosting(options =>
+        {
+            options.ReserveBytes = 0;
+            options.Defaults.Device = DeviceSpecifications.Cpu;
+            options.Models.Add(new HostedModelOptions { Name = "evo", Path = s_evo, Kind = HostedModelKind.TaskModel, Task = ModelKinds.BioSequence });
+        });
+        builder.Services.AddSharplightServer(options => options.ServeHostModels = true);
+        await using var app = builder.Build();
+        app.UseSharplightServer();
+        app.MapSharplightServer();
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        async Task<(HttpStatusCode Status, JsonDocument Body)> Post(string path, object request)
+        {
+            using var response = await client.PostAsync(path, new StringContent(JsonSerializer.Serialize(request), Encoding.UTF8, "application/json"), ct);
+            return (response.StatusCode, JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)));
+        }
+
+        // Σ log p(token | prefix) over every token but the first, as the remote code computes it.
+        var sequences = reference.GetProperty("sequences").EnumerateArray().ToList();
+        var texts = sequences.Select(s => s.GetProperty("text").GetString()!).ToArray();
+        var (status, body) = await Post("/v1/bio/likelihood", new { model = "evo", sequences = texts });
+        using (body)
+        {
+            Assert.True(status == HttpStatusCode.OK, body.RootElement.ToString());
+            Assert.Equal("bio.likelihood", body.RootElement.GetProperty("object").GetString());
+            var data = body.RootElement.GetProperty("data");
+            Assert.Equal(texts.Length, data.GetArrayLength());
+            long tokens = 0;
+            for (int i = 0; i < texts.Length; i++)
+            {
+                var expected = sequences[i].GetProperty("token_log_probs").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+                int scored = data[i].GetProperty("scored_tokens").GetInt32();
+                Assert.Equal(expected.Length, scored);
+                double sum = data[i].GetProperty("log_likelihood").GetDouble();
+                Assert.True(Math.Abs(sum - expected.Sum()) / expected.Length < 1e-3, $"sequence {i}: {sum} vs {expected.Sum()}");
+                Assert.Equal(sum / scored, data[i].GetProperty("mean_log_likelihood").GetDouble(), 1e-9);
+                tokens += scored + 1;
+            }
+
+            Assert.Equal(tokens, body.RootElement.GetProperty("usage").GetProperty("tokens").GetInt64());
+        }
+
+        // Variant scores default to the log-likelihood ratio; masked predictions and contacts are refused.
+        var variants = reference.GetProperty("variants");
+        var items = variants.GetProperty("items").EnumerateArray().ToList();
+        (status, body) = await Post("/v1/bio/variants", new { model = "evo", sequence = variants.GetProperty("wild_type").GetString(), variants = items.Select(v => v.GetProperty("variant").GetString()).ToArray() });
+        using (body)
+        {
+            Assert.True(status == HttpStatusCode.OK, body.RootElement.ToString());
+            Assert.Equal("log_likelihood_ratio", body.RootElement.GetProperty("method").GetString());
+            double wildType = variants.GetProperty("wild_type_sum_log_prob").GetDouble();
+            var scores = body.RootElement.GetProperty("scores");
+            for (int i = 0; i < items.Count; i++)
+            {
+                double expected = items[i].GetProperty("sum_log_prob").GetDouble() - wildType;
+                Assert.True(Math.Abs(scores[i].GetProperty("score").GetDouble() - expected) < 0.1, $"{items[i]}: {scores[i]}");
+            }
+        }
+
+        (status, body) = await Post("/v1/bio/predict", new { model = "evo", sequence = "ACGT" });
+        body.Dispose();
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        (status, body) = await Post("/v1/bio/contacts", new { model = "evo", sequence = "ACGTACGT" });
+        body.Dispose();
+        Assert.Equal(HttpStatusCode.BadRequest, status);
         await app.StopAsync(ct);
     }
 

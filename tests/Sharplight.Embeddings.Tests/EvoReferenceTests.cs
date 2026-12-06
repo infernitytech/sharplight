@@ -13,16 +13,21 @@ namespace Sharplight.Embeddings.Tests;
 /// vortex (Fixtures/make_evo2_reference.py, float32 on the CPU, the FP8 input projections in float32): tiny-random-evo2 is a random 6-block model
 /// with every block kind (HCS, HCM with a 128-tap filter, HCL, attention with linear rope scaling and bf16 rotary frequencies; vortex's .pt layout
 /// with Transformer Engine extra state, artifact <c>models/tiny-random-evo2-issue-1850.tar.gz</c>), evo2_1b_base the published 1B
-/// (arcinstitute/evo2_1b_base), evo2_7b the 7B with 1M context (linear rope scaling 128). Skipped when a model is missing.
+/// (arcinstitute/evo2_1b_base), evo2_7b the 7B with 1M context (linear rope scaling 128). The chunked cases (#1866) load with fewer rows per
+/// pass than the fixture sequences have tokens and a 512-token context, so every sequence runs in chunks that continue the states. Skipped when a model is missing.
 /// </summary>
 public class EvoReferenceTests
 {
-    public static TheoryData<string, string, string> Models => new()
+    public static TheoryData<string, string, string, int> Models => new()
     {
-        { "tiny-random-evo", "hf", "cpu" }, { "tiny-random-evo", "hf", "vulkan" }, { "tiny-random-evo", "slm", "cpu" },
-        { "evo-1-131k-base", "hf", "cpu" },
-        { "tiny-random-evo2", "hf", "cpu" }, { "tiny-random-evo2", "slm", "cpu" }, { "evo2_1b_base", "hf", "cpu" }, { "evo2_7b", "hf", "cpu" },
+        { "tiny-random-evo", "hf", "cpu", 0 }, { "tiny-random-evo", "hf", "vulkan", 0 }, { "tiny-random-evo", "slm", "cpu", 0 },
+        { "evo-1-131k-base", "hf", "cpu", 0 }, { "tiny-random-evo", "hf", "cpu", Chunk }, { "tiny-random-evo", "hf", "vulkan", Chunk },
+        { "tiny-random-evo2", "hf", "cpu", 0 }, { "tiny-random-evo2", "slm", "cpu", 0 }, { "tiny-random-evo2", "hf", "cpu", Chunk },
+        { "evo2_1b_base", "hf", "cpu", 0 }, { "evo2_7b", "hf", "cpu", 0 },
     };
+
+    // Rows per pass of the chunked cases: fewer than every fixture sequence's tokens (21, 78, 110), not a divisor of them.
+    private const int Chunk = 16;
 
     public static TheoryData<string, string> LanguageModels => new()
     {
@@ -30,29 +35,37 @@ public class EvoReferenceTests
         { "tiny-random-evo2", "cpu" }, { "evo2_1b_base", "cpu" }, { "evo2_7b", "cpu" },
     };
 
-    private static IBioSequenceModel Load(string model, string format, string device)
+    private static IBioSequenceModel Load(string model, string format, string device, int chunk = 0)
     {
         string? package = format == "slm" ? Path.Combine(Path.GetTempPath(), $"sharplight-evo-{model}.slm") : null;
-        return LoadedModels.Get($"evo/{model}/{format}", Env.Device(device), () =>
+        return LoadedModels.Get($"evo/{model}/{format}" + (chunk > 0 ? $"/chunk{chunk}" : ""), Env.Device(device), () =>
         {
             if (package is not null && !File.Exists(package))
             {
                 TestHost.Packages.Convert(Env.Hf(model), package);
             }
 
-            return TestHost.Load<IBioSequenceModel>(package ?? Env.Hf(model), Env.Device(device), maxBatchTokens: 512);
+            return chunk > 0
+                ? TestHost.Load<IBioSequenceModel>(package ?? Env.Hf(model), Env.Device(device), maxBatchTokens: chunk, contextLength: 512)
+                : TestHost.Load<IBioSequenceModel>(package ?? Env.Hf(model), Env.Device(device), maxBatchTokens: 512);
         }, package).Client;
     }
 
     [Theory, MemberData(nameof(Models))]
-    public async Task ScoresLikeTheRemoteCode(string model, string format, string device)
+    public async Task ScoresLikeTheRemoteCode(string model, string format, string device, int chunk)
     {
         Env.Init();
         Env.RequireModel(Env.Hf(model));
         _ = Env.Device(device);
         var reference = Env.Reference("evo-" + model);
-        var evo = Load(model, format, device);
+        var evo = Load(model, format, device, chunk);
         var ct = TestContext.Current.CancellationToken;
+        if (chunk > 0)
+        {
+            Assert.Equal(512, evo.MaxSequenceLength);
+            await Assert.ThrowsAsync<ArgumentException>(() => evo.ScoreSequencesAsync([new string('A', 513)], ct));
+        }
+
         Assert.True(evo.IsCausal);
         Assert.Equal("dna", evo.Alphabet);
         Assert.Equal(512, evo.Vocabulary.Count);
@@ -78,6 +91,18 @@ public class EvoReferenceTests
             Assert.Equal(texts[1].Length * evo.EmbeddingLength, embedded.Embeddings[0].Residues.Length);
         }
 
+        if (chunk > 0)
+        {
+            // Embeddings of a sequence longer than a chunk: the same as from one pass (the residue rows of every chunk, their mean).
+            var onePass = Load(model, format, device);
+            using var chunked = await evo.EmbedAsync([texts[2]], new BioSequenceEmbeddingOptions { IncludeResidues = true }, ct);
+            using var whole = await onePass.EmbedAsync([texts[2]], new BioSequenceEmbeddingOptions { IncludeResidues = true }, ct);
+            double scale = Math.Max(1e-6, MaxAbs(whole.Embeddings[0].Residues.Span));
+            double embedWorst = Math.Max(MaxDiff(whole.Embeddings[0].Residues.ToArray(), chunked.Embeddings[0].Residues.ToArray()),
+                MaxDiff(whole.Embeddings[0].Vector.ToArray(), chunked.Embeddings[0].Vector.ToArray())) / scale;
+            Assert.True(embedWorst < (device == "cpu" ? 1e-4 : 1e-2), $"chunked embeddings: max |diff| {embedWorst:G3} of the scale");
+        }
+
         // Variant scores: log-likelihood of the mutant sequence minus the wild type's.
         var variants = reference.GetProperty("variants");
         double wildType = variants.GetProperty("wild_type_sum_log_prob").GetDouble();
@@ -90,7 +115,7 @@ public class EvoReferenceTests
             variantWorst = Math.Max(variantWorst, Math.Abs(items[i].GetProperty("sum_log_prob").GetDouble() - wildType - scores[i].Score));
         }
 
-        Env.Summary[$"evo {model} {format} {device}"] = $"logLikelihoodErrPerToken={worst:G3} variantErr={variantWorst:G3}";
+        Env.Summary[$"evo {model} {format} {device}" + (chunk > 0 ? $" chunk{chunk}" : "")] = $"logLikelihoodErrPerToken={worst:G3} variantErr={variantWorst:G3}";
         double tolerance = device == "cpu" ? 1e-3 : 2e-2;
         Assert.True(worst < tolerance, $"max log-likelihood error per token {worst:G3}");
         Assert.True(variantWorst < tolerance * 100, $"max variant score error {variantWorst:G3}");
@@ -168,6 +193,17 @@ public class EvoReferenceTests
     {
         Assert.Equal(expected.Length, actual.Length);
         return expected.Zip(actual, (e, a) => (double)Math.Abs(e - a)).Max();
+    }
+
+    private static double MaxAbs(ReadOnlySpan<float> values)
+    {
+        double max = 0;
+        foreach (float x in values)
+        {
+            max = Math.Max(max, Math.Abs(x));
+        }
+
+        return max;
     }
 
     private static double LogSumExp(float[] logits)

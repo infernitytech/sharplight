@@ -45,11 +45,22 @@ public sealed unsafe class ManySegmentPlacementTests
         return tg.B.Build();
     }
 
-    /// <summary>Device memory in use on the GPU (every process; the test holds the GPU alone).</summary>
-    private static long DeviceUsage(CudaDevice device)
+    /// <summary>
+    /// Device memory this process uses on the GPU: NVML's per-process figure (its context and allocations), so other processes on the GPU
+    /// (a benchmark during the nightly run, #1872) do not count; where NVML does not list this process (no per-process figures, another PID
+    /// namespace) the driver's used memory of the whole GPU (cuMemGetInfo, every process).
+    /// </summary>
+    private static long DeviceUsage(CudaDevice device, Guid uuid, out bool perProcess)
     {
         device.Enter();
         device.Synchronize();
+        long? own = NvmlApi.ProcessMemoryOf(uuid, Environment.ProcessId);
+        perProcess = own > 0;
+        if (perProcess)
+        {
+            return own!.Value;
+        }
+
         nuint free;
         nuint total;
         CudaApi.Check(CudaApi.cuMemGetInfo(&free, &total), "cuMemGetInfo");
@@ -59,7 +70,7 @@ public sealed unsafe class ManySegmentPlacementTests
     /// <summary>
     /// Compiles <see cref="BuildGraph"/> on a CUDA device limited to <paramref name="limit"/> bytes with the CPU as the fallback, runs decode
     /// steps (the second run of a shape captures its graph) and prompt passes, and returns the device segments and the device memory the run
-    /// holds beyond what the GPU held before (every process: the test holds the GPU alone).
+    /// holds beyond what it held before (this process's share where NVML reports it, see <see cref="DeviceUsage"/>).
     /// </summary>
     private static (int DeviceSegments, long Held, long Buffers) Run(long limit, long? segmentReserveBytes)
     {
@@ -67,10 +78,12 @@ public sealed unsafe class ManySegmentPlacementTests
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var options = new DeviceOptions { UseCompilationCache = false };
         options.MemoryLimits.DeviceMemory = limit;
-        using var device = (CudaDevice)provider.OpenDevice(provider.GetDevices()[0], options);
+        var info = provider.GetDevices()[0];
+        var uuid = Guid.ParseExact(info.Uuid!, "N");
+        using var device = (CudaDevice)provider.OpenDevice(info, options);
         var cpuProvider = new CpuProvider();
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
-        long before = DeviceUsage(device);
+        long before = DeviceUsage(device, uuid, out bool perProcessBefore);
         var graph = BuildGraph(out var x);
         using var model = CompiledModel.Compile(graph, new PlacementOptions
         {
@@ -93,7 +106,11 @@ public sealed unsafe class ManySegmentPlacementTests
             Assert.All(y, v => Assert.True(float.IsFinite(v)));
         }
 
-        return (model.Plan.Segments.Count(s => s.DeviceSlot == 0), DeviceUsage(device) - before, device.GetMemoryInfo().UsedByUs);
+        long held = DeviceUsage(device, uuid, out bool perProcessAfter) - before;
+        Assert.True(perProcessBefore == perProcessAfter, "NVML listed this process only before or only after the steps");
+        TestContext.Current.SendDiagnosticMessage(
+            $"held {held >> 20} MiB ({(perProcessAfter ? "this process, NVML" : "whole GPU, cuMemGetInfo")}), counted {device.GetMemoryInfo().UsedByUs >> 20} MiB");
+        return (model.Plan.Segments.Count(s => s.DeviceSlot == 0), held, device.GetMemoryInfo().UsedByUs);
     }
 
     /// <summary>

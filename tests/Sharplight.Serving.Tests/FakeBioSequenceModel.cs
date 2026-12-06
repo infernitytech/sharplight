@@ -5,7 +5,8 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// A protein model for <c>/v1/bio/contacts</c>: one token per letter, contact probability 1 / (1 + |i − j|) of residues i and j, contacts only
-/// while <see cref="PredictsContacts"/>; the other calls are not implemented. It records the sequences of the contact calls.
+/// while <see cref="PredictsContacts"/>; as a causal model (<see cref="IsCausal"/>, for <c>/v1/bio/likelihood</c>) every token after the first has
+/// log-probability −ln 4 (a uniform DNA model). The other calls are not implemented. It records the sequences of the contact and likelihood calls.
 /// </summary>
 internal sealed class FakeBioSequenceModel : IBioSequenceModel
 {
@@ -22,6 +23,11 @@ internal sealed class FakeBioSequenceModel : IBioSequenceModel
     public int MaxSequenceLength { get; set; } = 66;
 
     public bool PredictsContacts { get; set; } = true;
+
+    public bool IsCausal { get; set; }
+
+    /// <summary>The sequences of every likelihood call.</summary>
+    public List<string> LikelihoodCalls { get; } = [];
 
     /// <summary>The sequences of every contact call.</summary>
     public List<string> ContactCalls { get; } = [];
@@ -50,6 +56,18 @@ internal sealed class FakeBioSequenceModel : IBioSequenceModel
         }
 
         return Task.FromResult(new BioContactMap(PooledBuffer<float>.FromArray(values), [.. Enumerable.Repeat(4, length)]));
+    }
+
+    public Task<IReadOnlyList<BioSequenceLikelihood>> ScoreSequencesAsync(IReadOnlyList<string> sequences, CancellationToken cancellationToken = default)
+    {
+        if (!IsCausal)
+        {
+            throw new NotSupportedException("The fake model is not causal.");
+        }
+
+        LikelihoodCalls.AddRange(sequences);
+        IReadOnlyList<BioSequenceLikelihood> result = [.. sequences.Select(s => new BioSequenceLikelihood(-(s.Length - 1) * Math.Log(4), s.Length - 1))];
+        return Task.FromResult(result);
     }
 
     public Task<BioSequenceEmbeddingResult> EmbedAsync(IReadOnlyList<string> sequences, BioSequenceEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
