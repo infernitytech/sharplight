@@ -1,3 +1,5 @@
+using Sharplight.Graph;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -81,5 +83,75 @@ public sealed class Fp4BatchInvarianceTests
                 singleBase += width;
             }
         }
+    }
+
+    /// <summary>
+    /// Cached prompt attention followed by an NVFP4 o projection (the attention's [T, HQ, DV] rows reshaped to [T, HQ · DV]; #1900): from 65
+    /// rows the attention writes the projection's FP4 rows itself (<c>attn_prefill_native.cu</c>'s <c>FN_F4OUT</c>, then <c>fp4_rescale</c>;
+    /// #1276), smaller steps quantize its f32 rows. Since #1900 both code each group in <c>f4n_qerr</c>'s arithmetic (the other steps run
+    /// <c>quantize_fp4</c>'s <c>Q4N_EXACT</c>), so a row's FP4 codes, and its products, do not depend on the step — in plain and in
+    /// batch-invariant compiles (where the store was off before). A sliding window of one key makes every attention form give a row
+    /// exactly its own value row (steps up to 64 rows run split-K decoding, larger ones the prompt kernel, whose sums differ otherwise:
+    /// #1453), so every step starting at position 0 must give its rows bit for bit as the longest step does. Before #1900 (plain
+    /// <c>quantize_fp4</c> below 65 rows) the 64-row step's products differed in most rows.
+    /// </summary>
+    [Theory]
+    [InlineData(128, "f16", false)]
+    [InlineData(128, "f16", true)]
+    [InlineData(64, "f8e4m3_b32", true)]
+    public void AttentionWrittenFp4RowsMatchSmallerSteps(int d, string cache, bool batchInvariant)
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4) && Gpu.Device.EnabledFeatures.Contains(DeviceFeatures.NativeAttention),
+            "No FP4 GEMM or native prompt attention on this device (no attention-written FP4 rows).");
+        Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.AttentionFp4MinRows is <= 0, "SHARPLIGHT_ATTN_FP4_MIN_ROWS=0 turns the store off.");
+        const int Hq = 8;
+        const int Hkv = 2;
+        const int N = 512;
+        const int Rows = 300;
+        var tg = new TG();
+        var qi = tg.InF("q", TG.T, Hq, d);
+        var ki = tg.InF("k", TG.T, Hkv, d);
+        var vi = tg.InF("v", TG.T, Hkv, d);
+        var cacheType = DataType.Get(cache);
+        var kc = tg.State("kc", cacheType, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, d);
+        var vc = tg.State("vc", cacheType, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, d);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.RuntimeScalar(WellKnown.PastScalar);
+        var o = tg.B.Emit1("CachedAttention", [qi, kc, vc], Attributes.From(("scale", 1f / MathF.Sqrt(d)), ("offset", WellKnown.PastScalar), ("window", 1)));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Reshape(o, 0, Hq * d), tg.RandW("wo", DataType.Get("nvfp4_gs"), 0.2f, N, Hq * d)));
+        var graph = tg.B.Build();
+        var q = Rnd.F((long)Rows * Hq * d, 51);
+        var k = Rnd.F((long)Rows * Hkv * d, 52);
+        var v = Rnd.F((long)Rows * Hkv * d, 53);
+        int[] counts = [9, 33, 64, 65, 130, Rows];
+        var steps = counts.Select(t => new Step(t, 0, (qi, q[..(t * Hq * d)]), (ki, k[..(t * Hkv * d)]), (vi, v[..(t * Hkv * d)]))).ToArray();
+        (string Label, int Variants)[] launches = [];
+        var outputs = Diff.RunVulkan(graph, steps, maxTokens: Rows, ctx: Rows + 64, batchInvariant: batchInvariant,
+            inspect: m => launches = [.. (m.Segments[0] as Sharplight.Cuda.CudaSegment)?.LaunchVariantCounts ?? []]);
+        Assert.Contains(launches, l => l.Label.StartsWith("attention ", StringComparison.Ordinal) && l.Label.EndsWith(" fp4", StringComparison.Ordinal));
+        var longest = outputs[^1];
+        var failures = new List<string>();
+        for (int s = 0; s < counts.Length - 1; s++)
+        {
+            int differing = 0;
+            int firstRow = -1;
+            for (int i = 0; i < counts[s] * N; i++)
+            {
+                if (BitConverter.SingleToInt32Bits(outputs[s][i]) != BitConverter.SingleToInt32Bits(longest[i]))
+                {
+                    differing++;
+                    firstRow = firstRow < 0 ? i / N : firstRow;
+                }
+            }
+
+            if (differing > 0)
+            {
+                failures.Add($"{differing} of {counts[s] * N} outputs of the {counts[s]}-row step differ from the {Rows}-row step's (first in row {firstRow})");
+            }
+        }
+
+        Assert.True(failures.Count == 0, $"D={d} {cache}, batch-invariant {batchInvariant}: {string.Join("; ", failures)}");
     }
 }

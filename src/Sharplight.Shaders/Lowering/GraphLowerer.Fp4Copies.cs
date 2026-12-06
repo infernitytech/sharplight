@@ -24,7 +24,8 @@ internal sealed partial class GraphLowerer
     /// Root values whose FP4 activation rows are coded as the dual FP4 GEMM's row store codes them (<c>F4_QOUT</c>: each 16-value group against
     /// its exact scale, then <c>fp4_rescale</c>) at every step: the store's own steps and, through <c>quantize_fp4</c>'s <c>Q4N_EXACT</c> form,
     /// every other step and reader (#1476). So a row's codes, and every later value of the row, do not depend on the step's row count
-    /// (#1110's batch invariance) while the store writes the rows of the larger steps.
+    /// (#1110's batch invariance) while the store writes the rows of the larger steps. The prompt attention's FP4 output (<c>FN_F4OUT</c>,
+    /// <see cref="PlanAttentionFp4"/>) codes in the same arithmetic and adds its output here too (#1900).
     /// </summary>
     private readonly HashSet<Value> _fp4ExactRoots = [];
 

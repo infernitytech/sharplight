@@ -178,7 +178,7 @@ static __device__ __forceinline__ float2 f4n_e2m1x2_value(f4n_u32 c)
 
 #define f4n_e2m1x2 q4n_e2m1x2
 
-// gemm_fp4_native.cu's f4n_qerr, the same text (keep both alike): one lane's part of a group's choice between amax / 6 and amax / 4.
+// gemm_fp4_native.cu's f4n_qerr, the same text (keep it alike with attn_prefill_native.cu's fn_qerr too, #1900): one lane's part of a group's choice between amax / 6 and amax / 4.
 static __device__ __forceinline__ float f4n_qerr(float a0, float b0, float a1, float b1, float i6, float i4, f4n_u32& c6, f4n_u32& c4)
 {
     const f4n_u32 p0 = f4n_e2m1x2(__fmul_rn(a0, i6), __fmul_rn(b0, i6)), p1 = f4n_e2m1x2(__fmul_rn(a1, i6), __fmul_rn(b1, i6));
