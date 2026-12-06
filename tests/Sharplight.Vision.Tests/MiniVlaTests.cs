@@ -135,6 +135,29 @@ public class MiniVlaTests
         Assert.Equal(Ints(cpu, "tokens"), Ints(deployed, "tokens"));
     }
 
+    /// <summary>
+    /// The other VQ runs (#1930) in float32 on the CPU against openvla-mini in float32 on the CPU: minivla-history2-vq-libero90 (two frames),
+    /// minivla-wrist-vq-libero90 (third-person + wrist camera) and minivla-vq-bridge (the bridge VQ-VAE, 256 codes). Their folders have the
+    /// verified catalog's install layout: Qwen2.5's tokenizer files and the <c>pretrain_vq+…</c> / <c>pretrain_modvq+…</c> folder of
+    /// <c>Stanford-ILIAD/pretrain_vq</c> directly in the run folder.
+    /// </summary>
+    /// <param name="run">The run folder under <c>~/models/vla</c>.</param>
+    /// <param name="cameras">The cameras the run names, comma-separated.</param>
+    [Theory]
+    [InlineData("minivla-history2-vq-libero90", "third-person t-1,third-person")]
+    [InlineData("minivla-wrist-vq-libero90", "third-person,wrist")]
+    [InlineData("minivla-vq-bridge", "third-person")]
+    public async Task OtherVqRuns_MatchOpenVlaMini_OnTheCpu(string run, string cameras)
+    {
+        string dir = Path.Combine(Home, "models/vla", run);
+        Assert.SkipUnless(Available(dir, "reference.cpu"), $"{run} or its reference not available");
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = dir, Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
+        using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
+        Assert.Equal(cameras.Split(','), predictor.Cameras);
+        Assert.Equal(8, predictor.Horizon);
+        await CheckAgainstReference(predictor, dir, "reference.cpu", featureRms: 1e-4, chunkAbs: 1e-4, exactTokens: true);
+    }
+
     private static async Task CheckAgainstReference(IRobotActionPredictor predictor, string modelDir, string name, double featureRms, double chunkAbs, bool exactTokens)
     {
         var ct = TestContext.Current.CancellationToken;

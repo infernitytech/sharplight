@@ -158,6 +158,17 @@ python -I tools/vla-reference/reference_minivla.py ~/models/vla/tiny-minivla $R/
     --instruction "Put the Black Bowl on the plate"
 ```
 
-Artifacts: `models/tiny-minivla-issue-1911.tar.gz` (the tiny run with its references; extract into `~/models/vla`),
+The other VQ runs (#1930; float32 CPU references `reference.cpu` in their `sharplight-reference/`): the script needs the VQ-VAE in `vq/<name>/`
+(a symlink to the run folder's `pretrain_*` folder, where the catalog installs it, does):
+
+```bash
+L=~/models/vla/minivla-vq-libero90/sharplight-reference; S=~/models/vla/openvla-7b/sharplight-reference   # S/scene.png: 640 x 480
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/minivla-history2-vq-libero90 <R>/reference.cpu --image $S/scene.png --image $L/full.png
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/minivla-wrist-vq-libero90 <R>/reference.cpu --image $L/full.png --image $L/wrist.png
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/minivla-vq-bridge <R>/reference.cpu --image $S/scene.png --instruction "pick up the remote"
+```
+
+Artifacts: `models/minivla-vq-references-issue-1930.tar.gz` (the `sharplight-reference/` folders of the three runs; extract into `~/models/vla`),
+`models/tiny-minivla-issue-1911.tar.gz` (the tiny run with its references; extract into `~/models/vla`),
 `models/minivla-references-issue-1911.tar.gz` (the `sharplight-reference/` folders of minivla-vq-libero90 and minivla-libero90; extract into
 `~/models/vla`).
