@@ -138,6 +138,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   docs/benchmarks/1425.md); in a per-step path submit on the device's one queue without waiting and let barriers order it (as
   `VulkanSegment.TryCopyInputFrom`). With resizable BAR, `MemoryUsage.Upload` staging is device-local video memory (the RTX 4090 offers all
   24 GB), so a copy into the upload staging is as fast as one into a device buffer.
+- gemm_cm2's part-filled tile form (`GEMM_SKIP` and its deeper K split, #791) is CUDA-only (#1761, benchmarks/1761.md): on NVIDIA Vulkan
+  it made a step whose last 128-row tile holds a few rows cost more than the whole tile (Qwen3.8-27B Q4_K_M, 4 decode + 128 prompt rows
+  171 → 118 ms). Steps still pay a whole tile for rows past a 128-row edge (68 / 132 rows), so chunk sizes that fill tiles run cheaper.
 - Int8 GEMM token tiles (`mmq.slang` `gemm_mmq`, #1739, benchmarks/1739.md): for K ≤ 1,024 (encoders) `MmqTileRowsFor` weighs 64 vs
   128-row tiles with `MmqTileCost` (waves of workgroups on `GemmWaveTiles` compute units x (fixed + K steps of the split's slice), fitted on
   the RTX 4090); fp8 and longer K keep 64 rows only up to 64. The split probe in `EmitQuantizedGemm` still covers every (height, split):
