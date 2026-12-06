@@ -10,17 +10,20 @@ namespace Sharplight.Embeddings;
 /// Runs a packed-sequence graph (<see cref="WellKnown.EmbedGraph"/> / <see cref="WellKnown.ClassifyGraph"/>): sequences are
 /// concatenated into batches of at most <see cref="MaxBatchTokens"/> rows and <see cref="MaxBatchSequences"/> sequences, each
 /// batch is one forward pass, and the per-sequence output rows are returned in input order. Not thread-safe; callers serialize.
+/// A graph with an <see cref="InputRole.SequenceRuns"/> input [B, 4] (recurrent ops in their multi-sequence form, e.g. Caduceus' Mamba mixers)
+/// gets one run per sequence: (index in the batch as the state slot, first row, rows, first position 0), so each sequence starts from a zero
+/// state; its recurrent states need a slot for every sequence of a batch (<see cref="MaxBatchSequences"/>).
 /// </summary>
 internal sealed class PackedBatchRunner : IDisposable
 {
     private readonly CompiledModel _compiled;
     private readonly Value _tokens, _positions, _rowSpans, _seqSpans;
-    private readonly Value? _types, _media, _mediaMask;
+    private readonly Value? _types, _media, _mediaMask, _runs;
     private readonly int _axes;
     private readonly string _output;
     private readonly bool _perToken;
     private readonly RunParameters _run = new();
-    private int[] _tokBuf, _posBuf, _typeBuf, _rowBuf, _seqBuf;
+    private int[] _tokBuf, _posBuf, _typeBuf, _rowBuf, _seqBuf, _runBuf;
 
     /// <summary>Most tokens per forward pass.</summary>
     public int MaxBatchTokens { get; }
@@ -75,6 +78,7 @@ internal sealed class PackedBatchRunner : IDisposable
         _types = g.TryInput(InputRole.TokenTypes);
         _media = g.TryInput(InputRole.Embeddings);
         _mediaMask = g.TryInput(InputRole.EmbeddingMask);
+        _runs = g.TryInput(InputRole.SequenceRuns);
         _axes = (int)_positions.Shape[-1].Fixed;
         _output = output;
         var o = g.Outputs[output];
@@ -88,6 +92,7 @@ internal sealed class PackedBatchRunner : IDisposable
         _typeBuf = new int[maxTokens];
         _rowBuf = new int[maxTokens * 2];
         _seqBuf = new int[maxSequences * 2];
+        _runBuf = _runs is null ? [] : new int[maxSequences * 4];
     }
 
     /// <summary>Floats of <paramref name="sequence"/>'s output: <see cref="OutputWidth"/>, or tokens × width for per-token graphs.</summary>
@@ -256,6 +261,15 @@ internal sealed class PackedBatchRunner : IDisposable
                 int len = seq.Tokens.Length;
                 _seqBuf[s * 2] = r;
                 _seqBuf[s * 2 + 1] = len;
+                if (_runs is not null)
+                {
+                    // Recurrent ops (Mamba): sequence s runs in state slot s from a zero state (first position 0).
+                    _runBuf[s * 4] = s;
+                    _runBuf[s * 4 + 1] = r;
+                    _runBuf[s * 4 + 2] = len;
+                    _runBuf[s * 4 + 3] = 0;
+                }
+
                 int attend = seq.AttendRows > 0 ? Math.Min(seq.AttendRows, len) : len;
                 for (int t = 0; t < len; t++)
                 {
@@ -310,6 +324,11 @@ internal sealed class PackedBatchRunner : IDisposable
 
             _compiled.SetInput<int>(_rowSpans, _rowBuf.AsSpan(0, rows * 2));
             _compiled.SetInput<int>(_seqSpans, _seqBuf.AsSpan(0, count * 2));
+            if (_runs is not null)
+            {
+                _compiled.SetInput<int>(_runs, _runBuf.AsSpan(0, count * 4));
+            }
+
             _run.Symbols[WellKnown.TokenSymbol] = rows;
             _run.Symbols[WellKnown.SequenceSymbol] = count;
             _compiled.Run(_run);
