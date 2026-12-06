@@ -467,11 +467,11 @@ internal sealed unsafe class WinogradConvOp : CpuOp
                     float* c = m + g * ldm + (p - p0) * _nb;
                     if (CpuIsa.Use512)
                     {
-                        ChannelsLastConvOp.Kernel8x32(ptrs, 0, 1, k0, k1, _c, u, null, acc, c, ldm, null, float.NegativeInfinity, float.PositiveInfinity);
+                        ChannelsLastConvOp.Kernel8x32<NoClip>(ptrs, 0, 1, k0, k1, _c, u, null, acc, c, ldm, null, float.NegativeInfinity, float.PositiveInfinity);
                     }
                     else
                     {
-                        ChannelsLastConvOp.Kernel6x16(ptrs, 0, 1, k0, k1, _c, u, null, acc, c, ldm, null, float.NegativeInfinity, float.PositiveInfinity);
+                        ChannelsLastConvOp.Kernel6x16<NoClip>(ptrs, 0, 1, k0, k1, _c, u, null, acc, c, ldm, null, float.NegativeInfinity, float.PositiveInfinity);
                     }
                 }
             }

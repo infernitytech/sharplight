@@ -131,7 +131,7 @@ internal static unsafe class ScalarMath
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> ErfFastV(Vector256<float> x)
     {
-        x = Vector256.Min(Vector256.Max(x, Vector256.Create(-ErfClamp)), Vector256.Create(ErfClamp));
+        x = NativeClip.Clip(x, Vector256.Create(-ErfClamp), Vector256.Create(ErfClamp)); // constant non-zero bounds: always exact (#1939)
         var x2 = x * x;
         var p = Vector256.FusedMultiplyAdd(Vector256.Create((float)A13), x2, Vector256.Create((float)A11));
         p = Vector256.FusedMultiplyAdd(p, x2, Vector256.Create((float)A9));
@@ -150,7 +150,7 @@ internal static unsafe class ScalarMath
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector128<float> ErfFastV(Vector128<float> x)
     {
-        x = Vector128.Min(Vector128.Max(x, Vector128.Create(-ErfClamp)), Vector128.Create(ErfClamp));
+        x = NativeClip.Clip(x, Vector128.Create(-ErfClamp), Vector128.Create(ErfClamp)); // constant non-zero bounds: always exact (#1939)
         var x2 = x * x;
         var p = Vector128.FusedMultiplyAdd(Vector128.Create((float)A13), x2, Vector128.Create((float)A11));
         p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((float)A9));
@@ -169,7 +169,7 @@ internal static unsafe class ScalarMath
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> ErfFastV(Vector512<float> x)
     {
-        x = Vector512.Min(Vector512.Max(x, Vector512.Create(-ErfClamp)), Vector512.Create(ErfClamp));
+        x = NativeClip.Clip(x, Vector512.Create(-ErfClamp), Vector512.Create(ErfClamp)); // constant non-zero bounds: always exact (#1939)
         var x2 = x * x;
         var p = Vector512.FusedMultiplyAdd(Vector512.Create((float)A13), x2, Vector512.Create((float)A11));
         p = Vector512.FusedMultiplyAdd(p, x2, Vector512.Create((float)A9));
@@ -400,60 +400,16 @@ internal static unsafe class ScalarMath
             {
                 // x * clamp(x/6 + 0.5, 0, 1)
                 const float a = 1f / 6f;
-                if (CpuIsa.Use256)
-                {
-                    var av = Vector256.Create(a);
-                    var hv = Vector256.Create(0.5f);
-                    var zero = Vector256<float>.Zero;
-                    var one = Vector256<float>.One;
-                    for (; i + 8 <= n; i += 8)
-                    {
-                        var v = Vector256.Load(x + i);
-                        (v * Vector256.Min(Vector256.Max(Vector256.FusedMultiplyAdd(v, av, hv), zero), one)).Store(y + i);
-                    }
-                }
-                else if (CpuIsa.UseNeon)
-                {
-                    var av = Vector128.Create(a);
-                    var hv = Vector128.Create(0.5f);
-                    var zero = Vector128<float>.Zero;
-                    var one = Vector128<float>.One;
-                    for (; i + 4 <= n; i += 4)
-                    {
-                        var v = Vector128.Load(x + i);
-                        (v * Vector128.Min(Vector128.Max(Vector128.FusedMultiplyAdd(v, av, hv), zero), one)).Store(y + i);
-                    }
-                }
+                i = ClipLoops.HardSwish(x, y, n);
                 for (; i < n; i++)
-                    {
-                        y[i] = x[i] * Math.Clamp(x[i] * a + 0.5f, 0f, 1f);
-                    }
+                {
+                    y[i] = x[i] * Math.Clamp(x[i] * a + 0.5f, 0f, 1f);
+                }
 
-                    break;
+                break;
             }
             case UnaryKind.HardSigmoid:
-                if (CpuIsa.Use256)
-                {
-                    var av = Vector256.Create(scale);
-                    var bv = Vector256.Create(bias);
-                    var zero = Vector256<float>.Zero;
-                    var one = Vector256<float>.One;
-                    for (; i + 8 <= n; i += 8)
-                    {
-                        Vector256.Min(Vector256.Max(Vector256.FusedMultiplyAdd(Vector256.Load(x + i), av, bv), zero), one).Store(y + i);
-                    }
-                }
-                else if (CpuIsa.UseNeon)
-                {
-                    var av = Vector128.Create(scale);
-                    var bv = Vector128.Create(bias);
-                    var zero = Vector128<float>.Zero;
-                    var one = Vector128<float>.One;
-                    for (; i + 4 <= n; i += 4)
-                    {
-                        Vector128.Min(Vector128.Max(Vector128.FusedMultiplyAdd(Vector128.Load(x + i), av, bv), zero), one).Store(y + i);
-                    }
-                }
+                i = ClipLoops.HardSigmoid(x, y, n, scale, bias);
                 for (; i < n; i++)
                 {
                     y[i] = Math.Clamp(x[i] * scale + bias, 0f, 1f);
@@ -462,24 +418,7 @@ internal static unsafe class ScalarMath
                 break;
             case UnaryKind.Clip:
                 // scale = min, bias = max
-                if (CpuIsa.Use256)
-                {
-                    var lo = Vector256.Create(scale);
-                    var hi = Vector256.Create(bias);
-                    for (; i + 8 <= n; i += 8)
-                    {
-                        Vector256.Min(Vector256.Max(Vector256.Load(x + i), lo), hi).Store(y + i);
-                    }
-                }
-                else if (CpuIsa.UseNeon)
-                {
-                    var lo = Vector128.Create(scale);
-                    var hi = Vector128.Create(bias);
-                    for (; i + 4 <= n; i += 4)
-                    {
-                        Vector128.Min(Vector128.Max(Vector128.Load(x + i), lo), hi).Store(y + i);
-                    }
-                }
+                i = ClipLoops.Clip(x, y, n, scale, bias);
                 for (; i < n; i++)
                 {
                     y[i] = Math.Min(Math.Max(x[i], scale), bias);

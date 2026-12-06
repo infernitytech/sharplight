@@ -198,8 +198,13 @@ its class comment; change its thresholds (`FakeQuantKernel.Plan`) only together 
 `Vector*.Min` / `Max` lower to `vrangeps` + 2× `vfixupimmps` with AVX-512 (and similar sequences elsewhere) — as costly as the division
 there; `vminps` / `vmaxps` (`Avx.Min` / `Max`) equal them only for NaN-free values and bounds without the -0 / +0 sign mismatch. With the
 bound as the *first* operand (`vminps(hi, vmaxps(lo, k))`) a NaN k propagates like IEEE, and only lo = +0 (fixed by `+ 0`) and hi = -0 differ:
-the division loops use that (#1936, `FakeQuantKernel.ChooseClip`, `IFakeQuantClip` structs; ~1.55x in cache, benchmarks/1936.md). Never
-swap the operands "because max is commutative" — `FakeQuantKernelTests.NativeClipMatchesIeeeClip` catches it.
+the division loops use that (#1936; ~1.55x in cache, benchmarks/1936.md). Since #1939 the clips are shared (`VectorClip.Choose(lo, hi)` once
+per op / call → `ClipKind`, value-type generics `IVectorClip`: `IeeeClip`, `NativeClip`, `NativeZeroClip`, `NoClip` for (-∞, +∞)) and also used
+by the channels-last conv micro-kernels' fused activation store (`Kernel8x32<TClip>` ..., K chunks before the last and Winograd take
+`NoClip`), the unary Clip / HardSigmoid / HardSwish loops (`ClipLoops`) and the erf clamp; `SHARPLIGHT_CPU_NATIVE_CLIP=0` is the IEEE A/B
+everywhere (benchmarks/1939.md). Never swap the operands "because max is commutative" — `VectorClipTests` (structs, loops, every micro-kernel)
+and `FakeQuantKernelTests.NativeClipMatchesIeeeClip` catch it. Not converted: `ChannelsLastDepthwiseOp`'s `IFloatLanes` clip, Elu / Celu
+(±0 semantics), and the ONNX Min / Max ops (`BinaryOp`, `ReduceOp`: NaN must propagate from either operand).
 
 ## Per-run allocations (#1525)
 
