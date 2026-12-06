@@ -238,6 +238,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   driver cannot wait on host memory, and with `SHARPLIGHT_CUDA_SYNC`). The timer counts in ~1 µs steps on the RTX 4090, so read per-kernel
   means over many launches, not single minima of sub-µs kernels.
 
+- Kernels against a reference at a power cap (#1340, #1341, #1899; RTX PRO 6000 Max-Q at 300 W): compare energy per launch over several
+  seconds of back-to-back launches (NVML energy counter; `bench/results/s1899/fp4/cap.sh`, `fi_cap.py`, `fp8/vllm_scaled_mm.py`), arms
+  alternating, not a single profiled step (it reads each kernel at the clock of the moment: vLLM's GEMMs ran 9 % faster in its profiled step
+  than held at the cap). Build the harness with the macros the engine really uses: a step with `SHARPLIGHT_COMPILATION_CACHE=off
+  SHARPLIGHT_CUDA_DUMP_SOURCE=dir` writes every compiled kernel with its `#define`s (the 27B's o / down carry `F4_RES` / `F8N_RES`, which
+  #1340 / #1341's harnesses left out).
+
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).

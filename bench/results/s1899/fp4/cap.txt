@@ -1,0 +1,24 @@
+# round 1 T=2048 12:33 58 C
+ours gu T=2048 n=10695 yhash 068c916ce59aee01 energy 248.5 mJ/launch avg 302 W clk 1567 MHz sustained 822.9 us 
+cutlass gu+act tactic 26 T=2048 n=9820: sustained 839.6 us, 253.6 mJ/launch, 302 W, 1507 MHz
+cutlass gu tactic 26 T=2048 n=11187: sustained 727.3 us, 219.8 mJ/launch, 302 W, 1492 MHz
+ours dn T=2048 n=23474 yhash 2ee0ae07229f3825 energy 113.2 mJ/launch avg 300 W clk 1642 MHz sustained 377.2 us 
+cutlass dn tactic 24 T=2048 n=23841: sustained 354.3 us, 107.0 mJ/launch, 302 W, 1650 MHz
+# round 1 T=8192 12:35 68 C
+ours gu T=8192 n=2604 yhash ef33dc01c30d3ead energy 992.2 mJ/launch avg 299 W clk 1521 MHz sustained 3319.9 us 
+cutlass gu+act tactic 25 T=8192 n=2469: sustained 3242.7 us, 971.4 mJ/launch, 300 W, 1500 MHz
+cutlass gu tactic 25 T=8192 n=2835: sustained 2831.4 us, 856.3 mJ/launch, 302 W, 1451 MHz
+ours dn T=8192 n=5941 yhash 2e2d464b4219e048 energy 452.4 mJ/launch avg 302 W clk 1432 MHz sustained 1497.8 us 
+cutlass dn tactic 25 T=8192 n=5913: sustained 1360.9 us, 410.9 mJ/launch, 302 W, 1488 MHz
+# round 2 T=2048 12:38 69 C
+ours gu T=2048 n=10583 yhash 068c916ce59aee01 energy 249.4 mJ/launch avg 299 W clk 1552 MHz sustained 834.2 us 
+cutlass gu+act tactic 26 T=2048 n=9736: sustained 846.5 us, 252.5 mJ/launch, 298 W, 1500 MHz
+cutlass gu tactic 26 T=2048 n=11108: sustained 730.8 us, 218.8 mJ/launch, 299 W, 1485 MHz
+ours dn T=2048 n=23344 yhash 2ee0ae07229f3825 energy 113.8 mJ/launch avg 300 W clk 1635 MHz sustained 378.8 us 
+cutlass dn tactic 25 T=2048 n=23685: sustained 354.8 us, 106.5 mJ/launch, 300 W, 1650 MHz
+# round 2 T=8192 12:40 68 C
+ours gu T=8192 n=2606 yhash ef33dc01c30d3ead energy 1003.1 mJ/launch avg 302 W clk 1516 MHz sustained 3325.9 us 
+cutlass gu+act tactic 25 T=8192 n=2481: sustained 3242.1 us, 978.8 mJ/launch, 302 W, 1500 MHz
+cutlass gu tactic 25 T=8192 n=2833: sustained 2832.6 us, 856.9 mJ/launch, 303 W, 1453 MHz
+ours dn T=8192 n=5943 yhash 2e2d464b4219e048 energy 449.7 mJ/launch avg 300 W clk 1432 MHz sustained 1499.5 us 
+cutlass dn tactic 25 T=8192 n=5926: sustained 1360.8 us, 409.8 mJ/launch, 301 W, 1491 MHz

@@ -1,0 +1,393 @@
+--- gemm_fp4_native.cu
++++ gemm_fp4_native.cu
+@@ -184,6 +184,34 @@
+ // the computing warps (setmaxnreg: 40 / F4_WG_REGS per thread). Registers are allocated per SM sub-partition (16 K each, a CTA's warps
+ // round-robin over the four): with one copy warp, nine warps put three on one sub-partition and ptxas caps every thread at 168, which
+ // the 256 x 128 tile (128 accumulators per thread) exceeds; #1340.
++#ifndef EXP_NOSTORE
++#define EXP_NOSTORE 0
++#endif
++#ifndef EXP_NOCOPY
++#define EXP_NOCOPY 0
++#endif
++#ifndef EXP_NOFENCE
++#define EXP_NOFENCE 0
++#endif
++#ifndef EXP_TIME
++#define EXP_TIME 0
++#endif
++__device__ unsigned long long g_x[10];
++#ifndef F4_REL
++#define F4_REL 0
++#endif
++#ifndef EXP_NOTMA
++#define EXP_NOTMA 0
++#endif
++#ifndef F4_TSB
++#define F4_TSB 2
++#endif
++#ifndef F4_TSTORE
++#define F4_TSTORE 0
++#endif
++#ifndef F4_PIPE
++#define F4_PIPE 0
++#endif
+ #ifndef F4_WG
+ #define F4_WG 0
+ #endif
+@@ -305,6 +333,9 @@
+ #if DUAL
+     F4nTensorMap mw2;
+ #endif
++#if F4_TSTORE
++    F4nTensorMap my;
++#endif
+ #if MULTI
+     F4nTensorMap mw_1;
+ #if MULTI > 2
+@@ -905,7 +936,7 @@
+         for (int s = 0; s < F4_STAGES; s++)
+         {
+             asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(full + s * 8), "r"(F4_MOE ? 33 : 1));
+-            asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(empty + s * 8), "r"(F4_CWARPS));
++            asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(empty + s * 8), "r"(F4_REL >= 2 ? 1 : F4_CWARPS));
+         }
+         asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
+     }
+@@ -925,6 +956,7 @@
+         asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(F4_WG_REGS) : "memory");
+     }
+ #endif
++    if (warp == F4_CWARPS && EXP_NOCOPY) return;
+     if (warp == F4_CWARPS)
+     {
+         auto issueW = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t) {
+@@ -1046,6 +1078,7 @@
+             f4n_bulk(dst + F4_BM * F4_XCODES, f4n_xscales(p.x, t.t0, kb), F4_BM * 8, bar);
+ #endif
+         };
++        long long pw = 0, pt0 = clock64();
+         const f4n_u32 first = min(total, (f4n_u32)F4_STAGES);
+         if (lane == 0)
+         {
+@@ -1069,11 +1102,12 @@
+             for (f4n_u32 li = F4_STAGES; li < total; li++)
+             {
+                 const f4n_u32 s = li % F4_STAGES;
+-                f4n_bar_wait(empty + s * 8, (li / F4_STAGES - 1) & 1);
++                { long long tw = clock64(); f4n_bar_wait(empty + s * 8, (li / F4_STAGES - 1) & 1); if (EXP_TIME) pw += clock64() - tw; }
+                 issueW(s, lkb, lt);
+                 issueX(s, lkb, lt);
+                 advance();
+             }
++            if (EXP_TIME) { atomicAdd(&g_x[4], (unsigned long long)pw); atomicAdd(&g_x[5], (unsigned long long)(clock64() - pt0)); atomicAdd(&g_x[6], 1ull); }
+         }
+         return;
+ #endif
+@@ -1128,6 +1162,26 @@
+ 
+     const f4n_u32 g = lane >> 2, c4 = lane & 3;
+     // The products of step ckb of the current tile ct from stage it % F4_STAGES.
++#if F4_TMA
++    auto xrelease = [&](f4n_u32 it) {
++        if (F4_REL >= 2)
++        {
++            asm volatile("bar.sync 1, %0;\n" :: "n"(F4_CWARPS * 32) : "memory");
++            if (tid == 0)
++            {
++                if (F4_REL == 4) asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++                asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + (it % F4_STAGES) * 8) : "memory");
++            }
++            return;
++        }
++        __syncwarp();
++        if (lane == 0)
++        {
++            if (!EXP_NOFENCE) asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++            asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + (it % F4_STAGES) * 8) : "memory");
++        }
++    };
++#endif
+     auto products = [&](f4n_u32 it, f4n_u32 ckb) {
+         const f4n_u32 sa = f4n_smem(smem + (it % F4_STAGES) * F4_STAGE_BYTES);
+         const f4n_u32 sx = sa + F4_BM * F4_XCODES, sb = sa + F4_XBYTES;
+@@ -1228,6 +1282,12 @@
+                 scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 16 + kk * 4);
+ #endif
+             }
++#if F4_TMA
++            if (kk == F4_KS / 64 - 1 && (F4_REL == 1 || F4_REL == 2 || F4_REL == 4))
++            {
++                xrelease(it);
++            }
++#endif
+ #pragma unroll
+             for (int i = 0; i < F4_FM; i++)
+             {
+@@ -1238,7 +1298,11 @@
+                 }
+             }
+ #if F4_TMA
+-            if (kk == F4_KS / 64 - 1)
++            if (kk == F4_KS / 64 - 1 && (F4_REL == 0 || F4_REL == 3))
++            {
++                xrelease(it);
++            }
++            if (false)
+             {
+                 // The warp has issued the products of its last fragments of the stage. Its reads (generic proxy) are ordered before the
+                 // copy thread's next tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four
+@@ -1250,7 +1314,7 @@
+                 __syncwarp();
+                 if (lane == 0)
+                 {
+-                    asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++                    if (!EXP_NOFENCE) asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
+                     asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + (it % F4_STAGES) * 8) : "memory");
+                 }
+             }
+@@ -1259,7 +1323,17 @@
+ 
+     };
+     // The store of the current tile ct.
++    long long x_drain = 0, x_ws = 0, x_ts0 = 0;
+     auto store = [&]() {
++#if EXP_TIME
++        {
++            f4n_u32 dep;
++            long long tn;
++            asm volatile("{\n .reg .b32 z;\n mov.b32 z, %1;\n shr.u32 %0, z, 31;\n}\n" : "=r"(dep) : "f"(acc[F4_FM - 1][F4_FN - 1][3]));
++            asm volatile("add.u32 %0, %0, 2;\n mov.u64 %1, %%clock64;\n" : "+r"(dep), "=l"(tn) :: "memory");
++            x_drain += tn - x_ts0 + (dep & 1);
++        }
++#endif
+         // The weight rows' second-level scales of this thread's outputs.
+         float ws[F4_FN][2];
+ #pragma unroll
+@@ -1276,6 +1350,15 @@
+             ws[j][1] = f4n_wscale(w, min(n + 1, ct.nb - 1));
+         }
+ 
++#if EXP_TIME
++        {
++            f4n_u32 dep;
++            long long tn;
++            asm volatile("{\n .reg .b32 z;\n mov.b32 z, %1;\n shr.u32 %0, z, 31;\n}\n" : "=r"(dep) : "f"(ws[F4_FN - 1][1] + ws[0][0]));
++            asm volatile("add.u32 %0, %0, 2;\n mov.u64 %1, %%clock64;\n" : "+r"(dep), "=l"(tn) :: "memory");
++            x_ws += tn - x_ts0 + (dep & 1);
++        }
++#endif
+ #if F4_QOUT
+         // The warp's 16 outputs of a row are one scale group: this lane holds values 2 c4, 2 c4 + 1 (a0, a1) and 2 c4 + 8, 2 c4 + 9 (b0, b1)
+         // of each of its F4_FM x 2 rows, i.e. the group's code bytes 2 c4 and 2 c4 + 1. The group's lanes (one quad) agree on the scale.
+@@ -1352,6 +1435,57 @@
+             }
+         }
+ #else
++#if F4_TSTORE
++        // F4_TSTORE (#1564 experiment): per warp two 1 KB buffers after the stages and barriers; each holds 8 rows x 32 outputs in the
++        // 128-byte swizzle (16-byte chunk c of row g at chunk c ^ g: conflict-free writes), stored by a tensor copy (bulk group of lane 0).
++        const f4n_u32 sbuf = f4n_smem(smem) + F4_STAGES * F4_STAGE_BYTES + 1024 + warp * (F4_TSB * 1024);
++        constexpr int F4_HALVES = DUAL ? 1 : F4_TN / 32;
++        int q = 0;
++#pragma unroll
++        for (int i = 0; i < F4_FM; i++)
++        {
++#pragma unroll
++            for (int h = 0; h < 2; h++)
++            {
++                const f4n_u32 r = wm * F4_TM + i * 16 + g + h * 8;
++                const float gx = f4n_xscale(p.x, xrow(ct, r));
++#pragma unroll
++                for (int hf = 0; hf < F4_HALVES; hf++, q++)
++                {
++                    const f4n_u32 buf = sbuf + (q % F4_TSB) * 1024;
++                    if (lane == 0)
++                    {
++                        asm volatile("cp.async.bulk.wait_group.read %0;\n" :: "n"(F4_TSB - 1) : "memory");
++                    }
++                    __syncwarp();
++#pragma unroll
++                    for (int jj = 0; jj < 4; jj++)
++                    {
++#if DUAL
++                        const int j = jj * 2;
++                        const float v0 = F4N_EPI2(acc[i][j][h * 2] * (gx * ws[j][0]), acc[i][j + 1][h * 2] * (gx * ws[j + 1][0]));
++                        const float v1 = F4N_EPI2(acc[i][j][h * 2 + 1] * (gx * ws[j][1]), acc[i][j + 1][h * 2 + 1] * (gx * ws[j + 1][1]));
++#else
++                        const int j = hf * 4 + jj;
++                        const float v0 = acc[i][j][h * 2] * (gx * ws[j][0]), v1 = acc[i][j][h * 2 + 1] * (gx * ws[j][1]);
++#endif
++                        const f4n_u32 chunk = (jj * 2 + (c4 >> 1)) ^ g;
++                        asm volatile("st.shared.v2.f32 [%0], {%1, %2};\n" :: "r"(buf + g * 128 + chunk * 16 + (c4 & 1) * 8), "f"(v0), "f"(v1) : "memory");
++                    }
++                    asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++                    __syncwarp();
++                    if (lane == 0 && !EXP_NOTMA)
++                    {
++                        const int col = (int)(ct.n0 + (DUAL ? (wn * F4_TN) / 2 : wn * F4_TN + hf * 32));
++                        const int row = (int)(ct.t0 + wm * F4_TM + i * 16 + h * 8);
++                        asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.bulk_group [%0, {%1, %2}], [%3];\n"
++                                     :: "l"(&p.my), "r"(col), "r"(row), "r"(buf) : "memory");
++                        asm volatile("cp.async.bulk.commit_group;\n" ::: "memory");
++                    }
++                }
++            }
++        }
++#else
+ #pragma unroll
+         for (int i = 0; i < F4_FM; i++)
+         {
+@@ -1422,14 +1556,127 @@
+             }
+         }
+ #endif
++#endif
+     };
+ 
+-#if F4_PERSIST
++#if F4_PIPE
++    // F4_PIPE (#1564 experiment): the fragments of the next 64-value slice are loaded before the current slice's products, also across
++    // stage boundaries (the next stage's full barrier is waited for before the current stage's last products).
++    f4n_u32 brw[F4_FN];
++#pragma unroll
++    for (int j = 0; j < F4_FN; j++)
++    {
++#if DUAL
++        brw[j] = (j & 1) * F4_BOUT + (wn * F4_TN) / 2 + (j / 2) * 8;
++#else
++        brw[j] = wn * F4_TN + j * 8;
++#endif
++    }
++    struct Frag
++    {
++        f4n_u32 a[F4_FM][4], sa[F4_FM], b[F4_FN][3];
++    };
++    auto ldfrag = [&](f4n_u32 it, int kk, Frag& f) {
++        const f4n_u32 sa = f4n_smem(smem + (it % F4_STAGES) * F4_STAGE_BYTES);
++        const f4n_u32 sx = sa + F4_BM * F4_XCODES, sb = sa + F4_XBYTES, sbs = sb + F4_BN * F4_XCODES;
++#pragma unroll
++        for (int j = 0; j < F4_FN; j += 2)
++        {
++            const f4n_u32 r = ((lane >> 4) ? brw[j + 1] : brw[j]) + (lane & 7), c = kk * 2 + ((lane >> 3) & 1);
++            f4n_u32 q[4];
++            f4n_ldsm4(sb + r * 64 + ((c ^ ((r >> 1) & 3u)) << 4), q);
++            f.b[j][0] = q[0];
++            f.b[j][1] = q[1];
++            f.b[j + 1][0] = q[2];
++            f.b[j + 1][1] = q[3];
++            f.b[j][2] = f4n_lds(sbs + f4n_wsi(brw[j] + g) * 8 + kk * 4);
++            f.b[j + 1][2] = f4n_lds(sbs + f4n_wsi(brw[j + 1] + g) * 8 + kk * 4);
++        }
++#pragma unroll
++        for (int i = 0; i < F4_FM; i++)
++        {
++            const f4n_u32 r = wm * F4_TM + i * 16 + (lane & 15);
++            f4n_ldsm4(sa + r * 64 + (((kk * 2 + (lane >> 4)) ^ ((r >> 1) & 3u)) << 4), f.a[i]);
++            f.sa[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 8 + kk * 4);
++        }
++    };
++    auto mmas = [&](const Frag& f) {
++#pragma unroll
++        for (int i = 0; i < F4_FM; i++)
++        {
++#pragma unroll
++            for (int j = 0; j < F4_FN; j++)
++            {
++                f4n_mma_acc(acc[i][j], f.a[i], f.b[j][0], f.b[j][1], f.sa[i], f.b[j][2]);
++            }
++        }
++    };
++    auto release = [&](f4n_u32 it) {
++        __syncwarp();
++        if (lane == 0)
++        {
++            asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
++            asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + (it % F4_STAGES) * 8) : "memory");
++        }
++    };
++    Frag f0, f1;
+     f4n_u32 ckb = 0;
++    if (total != 0)
++    {
++        f4n_bar_wait(full, 0);
++        ldfrag(0, 0, f0);
++    }
++    for (f4n_u32 it = 0; it < total; it++)
++    {
++        ldfrag(it, 1, f1);
++        mmas(f0);
++        const bool last = ++ckb == nk;
++        if (!last)
++        {
++            f4n_bar_wait(full + ((it + 1) % F4_STAGES) * 8, ((it + 1) / F4_STAGES) & 1);
++            ldfrag(it + 1, 0, f0);
++        }
++        mmas(f1);
++        release(it);
++        if (!last)
++        {
++            continue;
++        }
++        store();
++#pragma unroll
++        for (int i = 0; i < F4_FM; i++)
++        {
++#pragma unroll
++            for (int j = 0; j < F4_FN; j++)
++            {
++#pragma unroll
++                for (int e = 0; e < 4; e++)
++                {
++                    acc[i][j][e] = 0.0f;
++                }
++            }
++        }
++        ckb = 0;
++        cid += stride;
++        if (cid < tiles)
++        {
++            ct = f4n_tile(p, cid, gx, gy);
++        }
++        if (it + 1 < total)
++        {
++            f4n_bar_wait(full + ((it + 1) % F4_STAGES) * 8, ((it + 1) / F4_STAGES) & 1);
++            ldfrag(it + 1, 0, f0);
++        }
++    }
++#elif F4_PERSIST
++    f4n_u32 ckb = 0;
++    long long x_wait = 0, x_head = 0, x_store = 0, x_t0 = clock64();
+     for (f4n_u32 it = 0; it < total; it++)
+     {
+ #if F4_TMA
+-        f4n_bar_wait(full + (it % F4_STAGES) * 8, (it / F4_STAGES) & 1);
++        { long long tw = clock64();
++        if (!EXP_NOCOPY) f4n_bar_wait(full + (it % F4_STAGES) * 8, (it / F4_STAGES) & 1);
++        if (EXP_TIME) { long long d = clock64() - tw; x_wait += d; if (ckb < F4_STAGES) x_head += d; } }
+ #else
+         f4n_wait<F4_STAGES - 2>();
+         __syncthreads();
+@@ -1449,7 +1696,7 @@
+         }
+ 
+         // The tile's last step: store it (the next tile's first copies are in flight) and move on.
+-        store();
++        { long long ts = clock64(); x_ts0 = ts; if (!EXP_NOSTORE || p.T == 0x7fffffffu) store(); if (EXP_TIME) x_store += clock64() - ts; }
+ #pragma unroll
+         for (int i = 0; i < F4_FM; i++)
+         {
+@@ -1477,6 +1724,13 @@
+         }
+ #endif
+     }
++#if F4_TSTORE
++    if (lane == 0)
++    {
++        asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
++    }
++#endif
++    if (EXP_TIME && lane == 0) { atomicAdd(&g_x[0], (unsigned long long)x_wait); atomicAdd(&g_x[1], (unsigned long long)x_store); atomicAdd(&g_x[2], (unsigned long long)(clock64() - x_t0)); atomicAdd(&g_x[3], 1ull); atomicAdd(&g_x[7], (unsigned long long)x_head); atomicAdd(&g_x[8], (unsigned long long)x_drain); atomicAdd(&g_x[9], (unsigned long long)x_ws); }
+     f4n_wait<0>();
+ #else
+     // One tile per block (the pre-persistent loop: the copy position is the step itself, the store follows the loop; #1176).

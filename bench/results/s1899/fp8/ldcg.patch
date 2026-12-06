@@ -1,0 +1,11 @@
+--- gemm_fp8_tma.cu
++++ gemm_fp8_tma.cu
+@@ -759,7 +759,7 @@
+ #pragma unroll
+     for (int i = 0; i < F8N_FM; i++)
+     {
+-        xr[i] = sc.x[kb * XCAP + min(sc.row + i * 16, (f8n_u32)XCAP - 1)];
++        xr[i] = __ldcg(sc.x + kb * XCAP + min(sc.row + i * 16, (f8n_u32)XCAP - 1));
+     }
+ #pragma unroll
+     for (int j = 0; j < F8N_FN; j++)

@@ -1,0 +1,44 @@
+# round 1 T=2048 13:24 72 C
+ours e_in T=2048 n=10748 yhash 4edd4fbc004a7ca4 energy 231.6 mJ/launch avg 300 W sustained 770.9 us 
+ours y_in T=2048 n=11061 yhash bbc2f00bef76ab24 energy 227.9 mJ/launch avg 301 W sustained 757.3 us 
+ours e_qkv T=2048 n=12963 yhash 801d065ef113ad4b energy 196.9 mJ/launch avg 301 W sustained 653.6 us 
+ours y_qkv T=2048 n=13348 yhash dcc2d18ec868faa6 energy 188.9 mJ/launch avg 299 W sustained 631.3 us 
+ours e_o T=2048 n=30888 yhash 12b77813208c2a34 energy 85.7 mJ/launch avg 300 W sustained 285.2 us 
+ours y_o T=2048 n=32154 yhash 12b77813208c2a34 energy 82.3 mJ/launch avg 300 W sustained 274.0 us 
+ours r16_o T=2048 n=31633 yhash 9b5774f5d47a45de energy 83.5 mJ/launch avg 301 W sustained 277.7 us 
+ours e_dn T=2048 n=10073 yhash e8e26bb0278a247d energy 244.1 mJ/launch avg 298 W sustained 819.4 us 
+ours y_dn T=2048 n=10341 yhash e8e26bb0278a247d energy 237.8 mJ/launch avg 298 W sustained 797.2 us 
+ours r16_dn T=2048 n=10504 yhash 070732284777c8bc energy 237.2 mJ/launch avg 300 W sustained 789.3 us 
+# round 1 T=8192 13:28 64 C
+ours e_in T=8192 n=2830 yhash 224971db1de1595b energy 858.0 mJ/launch avg 299 W sustained 2874.0 us 
+ours y_in T=8192 n=2876 yhash 43135e26046899e4 energy 854.6 mJ/launch avg 301 W sustained 2839.0 us 
+ours e_qkv T=8192 n=3233 yhash 30a275617db82cf6 energy 760.8 mJ/launch avg 302 W sustained 2518.1 us 
+ours y_qkv T=8192 n=3242 yhash ef8646559d2a5bbe energy 758.4 mJ/launch avg 301 W sustained 2519.0 us 
+ours e_o T=8192 n=7062 yhash 9eeb95d0e37cb902 energy 352.4 mJ/launch avg 300 W sustained 1174.1 us 
+ours y_o T=8192 n=7662 yhash 9eeb95d0e37cb902 energy 329.0 mJ/launch avg 302 W sustained 1089.6 us 
+ours r16_o T=8192 n=7543 yhash af909cbd06e8902d energy 325.9 mJ/launch avg 298 W sustained 1092.3 us 
+ours e_dn T=8192 n=2612 yhash 74851b2e333650bf energy 930.2 mJ/launch avg 300 W sustained 3103.7 us 
+ours y_dn T=8192 n=2699 yhash 74851b2e333650bf energy 911.0 mJ/launch avg 302 W sustained 3020.7 us 
+ours r16_dn T=8192 n=2701 yhash d32cb493b2218185 energy 909.9 mJ/launch avg 303 W sustained 3007.3 us 
+# round 2 T=2048 13:33 65 C
+ours e_in T=2048 n=10829 yhash 4edd4fbc004a7ca4 energy 227.1 mJ/launch avg 298 W sustained 762.3 us 
+ours y_in T=2048 n=11063 yhash bbc2f00bef76ab24 energy 227.8 mJ/launch avg 302 W sustained 753.4 us 
+ours e_qkv T=2048 n=12926 yhash 801d065ef113ad4b energy 195.1 mJ/launch avg 300 W sustained 651.5 us 
+ours y_qkv T=2048 n=13411 yhash dcc2d18ec868faa6 energy 187.9 mJ/launch avg 298 W sustained 629.4 us 
+ours e_o T=2048 n=30971 yhash 12b77813208c2a34 energy 86.2 mJ/launch avg 303 W sustained 284.4 us 
+ours y_o T=2048 n=32193 yhash 12b77813208c2a34 energy 82.1 mJ/launch avg 300 W sustained 273.3 us 
+ours r16_o T=2048 n=31720 yhash 9b5774f5d47a45de energy 84.1 mJ/launch avg 303 W sustained 277.5 us 
+ours e_dn T=2048 n=10144 yhash e8e26bb0278a247d energy 245.7 mJ/launch avg 300 W sustained 818.5 us 
+ours y_dn T=2048 n=10420 yhash e8e26bb0278a247d energy 238.9 mJ/launch avg 300 W sustained 796.0 us 
+ours r16_dn T=2048 n=10449 yhash 070732284777c8bc energy 238.7 mJ/launch avg 303 W sustained 788.8 us 
+# round 2 T=8192 13:37 64 C
+ours e_in T=8192 n=2833 yhash 224971db1de1595b energy 868.0 mJ/launch avg 302 W sustained 2871.1 us 
+ours y_in T=8192 n=2868 yhash 43135e26046899e4 energy 846.6 mJ/launch avg 298 W sustained 2838.2 us 
+ours e_qkv T=8192 n=3236 yhash 30a275617db82cf6 energy 759.9 mJ/launch avg 302 W sustained 2519.9 us 
+ours y_qkv T=8192 n=3236 yhash ef8646559d2a5bbe energy 760.1 mJ/launch avg 302 W sustained 2519.6 us 
+ours e_o T=8192 n=7078 yhash 9eeb95d0e37cb902 energy 351.7 mJ/launch avg 300 W sustained 1173.2 us 
+ours y_o T=8192 n=7621 yhash 9eeb95d0e37cb902 energy 326.8 mJ/launch avg 300 W sustained 1089.2 us 
+ours r16_o T=8192 n=7596 yhash af909cbd06e8902d energy 327.8 mJ/launch avg 300 W sustained 1091.2 us 
+ours e_dn T=8192 n=2613 yhash 74851b2e333650bf energy 940.8 mJ/launch avg 303 W sustained 3103.9 us 
+ours y_dn T=8192 n=2692 yhash 74851b2e333650bf energy 912.7 mJ/launch avg 302 W sustained 3021.6 us 
+ours r16_dn T=8192 n=2694 yhash d32cb493b2218185 energy 901.6 mJ/launch avg 299 W sustained 3011.2 us 

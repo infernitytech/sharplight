@@ -1,0 +1,64 @@
+# round 1 T=2048 12:57 61 C
+ours in e T=2048 n=10931 yhash 4edd4fbc004a7ca4 energy 230.8 mJ/launch avg 304 W sustained 760.0 us 
+ours in f T=2048 n=10897 yhash 4edd4fbc004a7ca4 energy 228.6 mJ/launch avg 301 W sustained 760.0 us 
+vllm in cutlass_scaled_mm inproj T=2048: best 620.6 us, sustained 728.6 us, energy 217.7 mJ/launch, avg 299 W, rel err 3.748e-02, n=12248
+ours qkv e T=2048 n=13065 yhash 801d065ef113ad4b energy 195.3 mJ/launch avg 300 W sustained 650.4 us 
+ours qkv f T=2048 n=12742 yhash 801d065ef113ad4b energy 198.0 mJ/launch avg 300 W sustained 661.0 us 
+vllm qkv cutlass_scaled_mm qkv T=2048: best 555.1 us, sustained 646.5 us, energy 194.7 mJ/launch, avg 301 W, rel err 3.748e-02, n=13851
+ours o e T=2048 n=31055 yhash 12b77813208c2a34 energy 85.2 mJ/launch avg 300 W sustained 283.9 us 
+ours o f T=2048 n=30522 yhash 12b77813208c2a34 energy 86.6 mJ/launch avg 300 W sustained 288.9 us 
+vllm o cutlass_scaled_mm o T=2048: best 247.8 us, sustained 274.1 us, energy 82.1 mJ/launch, avg 300 W, rel err 3.747e-02, n=31363
+ours dn e T=2048 n=10115 yhash e8e26bb0278a247d energy 246.1 mJ/launch avg 300 W sustained 820.3 us 
+ours dn f T=2048 n=9902 yhash e8e26bb0278a247d energy 248.4 mJ/launch avg 298 W sustained 834.0 us 
+vllm dn cutlass_scaled_mm down T=2048: best 714.8 us, sustained 809.1 us, energy 244.4 mJ/launch, avg 302 W, rel err 3.746e-02, n=10907
+ours gu e T=2048 n=4951 yhash f0ac18ea3d085218 energy 496.2 mJ/launch avg 300 W sustained 1651.7 us 
+ours gu f T=2048 n=4963 yhash f0ac18ea3d085218 energy 489.4 mJ/launch avg 297 W sustained 1649.8 us 
+vllm gu cutlass_scaled_mm gate_up T=2048: best 1343.6 us, sustained 1542.5 us, energy 465.3 mJ/launch, avg 302 W, rel err 3.747e-02, n=5807
+# round 1 T=8192 13:04 65 C
+ours in e T=8192 n=2828 yhash 224971db1de1595b energy 858.1 mJ/launch avg 298 W sustained 2876.3 us 
+ours in f T=8192 n=2836 yhash 224971db1de1595b energy 866.9 mJ/launch avg 302 W sustained 2872.5 us 
+vllm in cutlass_scaled_mm inproj T=8192: best 2502.7 us, sustained 2797.3 us, energy 845.4 mJ/launch, avg 302 W, rel err 3.748e-02, n=3130
+ours qkv e T=8192 n=3234 yhash 30a275617db82cf6 energy 760.6 mJ/launch avg 302 W sustained 2520.0 us 
+ours qkv f T=8192 n=3185 yhash 30a275617db82cf6 energy 772.0 mJ/launch avg 301 W sustained 2565.0 us 
+vllm qkv cutlass_scaled_mm qkv T=8192: best 2189.4 us, sustained 2448.9 us, energy 734.3 mJ/launch, avg 300 W, rel err 3.747e-02, n=3604
+ours o e T=8192 n=7077 yhash 9eeb95d0e37cb902 energy 351.7 mJ/launch avg 300 W sustained 1173.8 us 
+ours o f T=8192 n=7002 yhash 9eeb95d0e37cb902 energy 359.8 mJ/launch avg 303 W sustained 1187.0 us 
+vllm o cutlass_scaled_mm o T=8192: best 942.1 us, sustained 1065.1 us, energy 321.0 mJ/launch, avg 301 W, rel err 3.747e-02, n=8314
+ours dn e T=8192 n=2619 yhash 74851b2e333650bf energy 938.3 mJ/launch avg 302 W sustained 3104.7 us 
+ours dn f T=8192 n=2585 yhash 74851b2e333650bf energy 939.0 mJ/launch avg 298 W sustained 3152.6 us 
+vllm dn cutlass_scaled_mm down T=8192: best 2651.2 us, sustained 2934.9 us, energy 882.1 mJ/launch, avg 301 W, rel err 3.746e-02, n=2994
+ours gu e T=8192 n=1248 yhash 8f4a4fc51075af65 energy 1946.8 mJ/launch avg 301 W sustained 6476.3 us 
+ours gu f T=8192 n=1250 yhash 8f4a4fc51075af65 energy 1942.5 mJ/launch avg 299 W sustained 6491.6 us 
+vllm gu cutlass_scaled_mm gate_up T=8192: best 5317.7 us, sustained 5923.2 us, energy 1787.1 mJ/launch, avg 302 W, rel err 3.747e-02, n=1429
+# round 2 T=2048 13:11 65 C
+ours in e T=2048 n=10853 yhash 4edd4fbc004a7ca4 energy 229.3 mJ/launch avg 300 W sustained 763.6 us 
+ours in f T=2048 n=10924 yhash 4edd4fbc004a7ca4 energy 228.1 mJ/launch avg 300 W sustained 760.4 us 
+vllm in cutlass_scaled_mm inproj T=2048: best 622.7 us, sustained 729.6 us, energy 217.5 mJ/launch, avg 298 W, rel err 3.748e-02, n=12265
+ours qkv e T=2048 n=12909 yhash 801d065ef113ad4b energy 197.8 mJ/launch avg 303 W sustained 652.3 us 
+ours qkv f T=2048 n=12630 yhash 801d065ef113ad4b energy 197.3 mJ/launch avg 298 W sustained 662.7 us 
+vllm qkv cutlass_scaled_mm qkv T=2048: best 553.0 us, sustained 648.2 us, energy 195.1 mJ/launch, avg 301 W, rel err 3.748e-02, n=13832
+ours o e T=2048 n=30888 yhash 12b77813208c2a34 energy 85.6 mJ/launch avg 300 W sustained 284.9 us 
+ours o f T=2048 n=30499 yhash 12b77813208c2a34 energy 87.6 mJ/launch avg 303 W sustained 289.3 us 
+vllm o cutlass_scaled_mm o T=2048: best 245.8 us, sustained 274.4 us, energy 82.6 mJ/launch, avg 301 W, rel err 3.747e-02, n=31513
+ours dn e T=2048 n=10071 yhash e8e26bb0278a247d energy 244.4 mJ/launch avg 298 W sustained 819.2 us 
+ours dn f T=2048 n=9835 yhash e8e26bb0278a247d energy 250.4 mJ/launch avg 300 W sustained 833.8 us 
+vllm dn cutlass_scaled_mm down T=2048: best 716.8 us, sustained 808.9 us, energy 243.5 mJ/launch, avg 301 W, rel err 3.746e-02, n=10856
+ours gu e T=2048 n=4967 yhash f0ac18ea3d085218 energy 494.6 mJ/launch avg 300 W sustained 1650.8 us 
+ours gu f T=2048 n=4971 yhash f0ac18ea3d085218 energy 495.0 mJ/launch avg 300 W sustained 1650.7 us 
+vllm gu cutlass_scaled_mm gate_up T=2048: best 1339.5 us, sustained 1540.7 us, energy 461.6 mJ/launch, avg 300 W, rel err 3.747e-02, n=5780
+# round 2 T=8192 13:17 65 C
+ours in e T=8192 n=2835 yhash 224971db1de1595b energy 866.7 mJ/launch avg 302 W sustained 2874.1 us 
+ours in f T=8192 n=2835 yhash 224971db1de1595b energy 856.5 mJ/launch avg 299 W sustained 2868.6 us 
+vllm in cutlass_scaled_mm inproj T=8192: best 2506.8 us, sustained 2797.2 us, energy 835.3 mJ/launch, avg 299 W, rel err 3.748e-02, n=3164
+ours qkv e T=8192 n=3236 yhash 30a275617db82cf6 energy 750.1 mJ/launch avg 298 W sustained 2517.7 us 
+ours qkv f T=8192 n=3178 yhash 30a275617db82cf6 energy 763.9 mJ/launch avg 298 W sustained 2564.0 us 
+vllm qkv cutlass_scaled_mm qkv T=8192: best 2191.4 us, sustained 2447.0 us, energy 740.5 mJ/launch, avg 303 W, rel err 3.747e-02, n=3614
+ours o e T=8192 n=7067 yhash 9eeb95d0e37cb902 energy 352.4 mJ/launch avg 301 W sustained 1172.5 us 
+ours o f T=8192 n=6955 yhash 9eeb95d0e37cb902 energy 357.8 mJ/launch avg 301 W sustained 1188.0 us 
+vllm o cutlass_scaled_mm o T=8192: best 938.0 us, sustained 1064.7 us, energy 317.1 mJ/launch, avg 298 W, rel err 3.747e-02, n=8336
+ours dn e T=8192 n=2623 yhash 74851b2e333650bf energy 925.9 mJ/launch avg 298 W sustained 3103.7 us 
+ours dn f T=8192 n=2574 yhash 74851b2e333650bf energy 942.9 mJ/launch avg 299 W sustained 3153.3 us 
+vllm dn cutlass_scaled_mm down T=8192: best 2652.2 us, sustained 2933.9 us, energy 881.0 mJ/launch, avg 300 W, rel err 3.746e-02, n=3001
+ours gu e T=8192 n=1250 yhash 8f4a4fc51075af65 energy 1942.0 mJ/launch avg 300 W sustained 6480.9 us 
+ours gu f T=8192 n=1250 yhash 8f4a4fc51075af65 energy 1943.2 mJ/launch avg 299 W sustained 6488.3 us 
+vllm gu cutlass_scaled_mm gate_up T=8192: best 5319.7 us, sustained 5921.8 us, energy 1777.9 mJ/launch, avg 300 W, rel err 3.747e-02, n=1434
