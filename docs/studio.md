@@ -133,7 +133,7 @@ chat model to answer from the passages with citations. Reads PDF, Word, PowerPoi
 classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, protein / DNA,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
 text (Transcribe), text to speech (Speak), speech to speech (Converse), image generation (Image), the image models (classification, embedding, object detection,
-depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), protein / DNA sequence models (ESM-2: *Data* → *Protein / DNA*), 3D (image to mesh with TripoSR or Hunyuan3D, multi-view reconstruction with VGGT; *Images* →
+depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), protein / DNA sequence models (ESM-2: *Data* → *Protein / DNA*), robot action policies (OpenVLA: *Images* → *Robotics*), 3D (image to mesh with TripoSR or Hunyuan3D, multi-view reconstruction with VGGT; *Images* →
 *3D*) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
 the engine gains a kind, its card opens a page of its own, built from the shared pieces described under *Inference pages* below.
@@ -1007,6 +1007,19 @@ about 8,192 tokens per call (`BioPageViewModel.ScanTokensPerCall`) and the run's
 for a full scan `variant,position,wild_type,mutant,score`. Every run keeps `bio.json` and its CSV (embeddings also `residues.npy`) in its outputs;
 the history restores the result, the sequence and the mode. The page shows the model's alphabet, embedding size and longest sequence, and refuses a
 longer one before the run. DNA / RNA models (none verified yet) get the columns A C G T / A C G U.
+
+**Robotics** (`robot-action`, `Sharplight.Robotics.IRobotActionPredictor`; OpenVLA `openvla/openvla-7b`, #29; under *Images*, #1806). Vision-language-action
+policies: the page predicts what the robot should do next. The input is the model's camera image(s) (`ImageCount` input blocks, choose or drop a file;
+OpenVLA takes one third-person view of the workspace), an instruction (*pick up the red block*) and the *Dataset* whose action statistics turn the
+prediction into that robot's units (the model's `Datasets`, e.g. OpenVLA's `bridge_orig` for BridgeData V2 on a WidowX arm or `fractal20220817_data` for
+Google's robot; `bridge_orig` is chosen when the model has it, else the first). *Predict action* shows a table with one column per action dimension
+(7-dimensional actions are labelled x, y, z, roll, pitch, yaw, gripper — the end-effector deltas and the gripper; other sizes a1, a2, ...) and per step
+three rows: the action in the robot's units, the normalized values in [-1, 1] and the raw action tokens. *Export CSV* writes one row per step
+(`step`, the values, `<label>_norm`, `<label>_token`), *Export JSON* the whole result with instruction, dataset and labels. Every run keeps `action.json`,
+`action.csv` and the camera image(s) (`camera.png`, or `camera-1.png` ...) in its outputs; the history restores the instruction, dataset, image(s) and
+table. The library recognizes OpenVLA folders (`model_type` `openvla`).
+
+![Robotics](images/studio/studio-robotics.png)
 
 **3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
