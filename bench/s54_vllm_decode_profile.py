@@ -4,7 +4,7 @@
 the second, warm run. Kernels are summed by name over the decode steps (steps with one row per sequence), divided by the step
 count, and printed heaviest first with the step's total.
 
-With --words the prompts are random English words (the vocabulary of loadgen.py, the serving benchmark's prompts) tokenized and cut
+With --words the prompts are random English words (the vocabulary of the serving benchmark's loadgen.py) tokenized and cut
 to --depth tokens instead of random token ids (section 64: random-token prompts make the generated text, and so the expert routing of
 the decode steps, more concentrated than serving text). The distinct generated texts and the most common one are printed.
 
@@ -26,11 +26,12 @@ from collections import defaultdict
 
 
 def WORDS():
-    """The prompt vocabulary of loadgen.py (read from its source: importing it would run its command line)."""
-    import ast
-    import re
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "loadgen.py")).read()
-    return ast.literal_eval(re.search(r"WORDS = (\(.*?\))\.split\(\)", src, re.S).group(1)).split()
+    """The prompt vocabulary of the serving benchmark's load generator (loadgen.py in the sharplight-server repository since #1947; a copy)."""
+    return ("time year people way day man thing woman life child world school state family student group country problem hand part "
+            "place case week company system program question work government number night point home water room mother area money story "
+            "fact month lot right study book eye job word business issue side kind head house service friend father power hour game line "
+            "end member law car city community name president team minute idea kid body information back parent face others level office "
+            "door health person art war history party result change morning reason research girl guy moment air teacher force education").split()
 
 
 def run_vllm(a):

@@ -56,15 +56,11 @@
     <InternalsVisibleTo Include="Sharplight.Video.Tests" />
     <InternalsVisibleTo Include="Sharplight.TextToSpeech.Tests" />
     <InternalsVisibleTo Include="Sharplight.Speech.Tests" />
-    <InternalsVisibleTo Include="BatchBench" />
     <!-- DiffusionGraphs / VideoDiffusionGraphs (graph builders the kernel benches compile directly). -->
     <InternalsVisibleTo Include="ConvBench" />
     <InternalsVisibleTo Include="VideoEnhancementBench" />
-    <InternalsVisibleTo Include="PipelineBench" />
-    <InternalsVisibleTo Include="SpecBench" />
-    <InternalsVisibleTo Include="PplBench" />
+    <!-- Benchmarks of Sharplight Server (its bench/ folder) that also reach Core internals (sessions, generators, image prompts). -->
     <InternalsVisibleTo Include="SplitHeadBench" />
-    <InternalsVisibleTo Include="VerifyStep" />
     <InternalsVisibleTo Include="ImageChatBench" />
     <InternalsVisibleTo Include="ParitySweep" />
     <InternalsVisibleTo Include="sharplight-convert" />

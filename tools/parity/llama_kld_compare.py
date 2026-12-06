@@ -1,4 +1,4 @@
-"""KL(llama.cpp || Sharplight) on the same model file: llama-perplexity's --kl-divergence-base output against a bench/PplBench dump (#1396).
+"""KL(llama.cpp || Sharplight) on the same model file: llama-perplexity's --kl-divergence-base output against a PplBench dump (Sharplight Server repository, bench/PplBench) (#1396).
 
 Usage: python -I llama_kld_compare.py <llama.kld> <sharplight.f16> <sharplight.ids>
   llama-perplexity -m F -f text -c 512 -b 512 --chunks 16 --kl-divergence-base llama.kld
