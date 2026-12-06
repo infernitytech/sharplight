@@ -11,6 +11,9 @@ name: Native libraries
 #   native tests                                 C tests with ASan + UBSan (round-trips, null-backend devices, decoder fuzzing) on linux-x64
 #   smoke                                        the managed audio tests on the other native runners (decode fixtures, null-backend devices)
 #
+# CPU: Sharplight's native CPU kernels (native/sharplight_cpu: the SME int8 GEMM of Apple M4+, #1803), osx-arm64 only, built with the
+# system clang in the macos job and uploaded as `native-cpu-osx` (unpacked into native/sharplight_cpu/out/; src/Sharplight.Cpu packs it).
+#
 # Video: Sharplight's own LGPL FFmpeg (native/ffmpeg/build.sh: FFmpeg + libvpx, dav1d, SVT-AV1, OpenH264, libopus, zlib; sources pinned
 # in third_party/sources.json) as shared libraries, artifacts `native-ffmpeg-<rid>` unpacked into native/ffmpeg/out/ by the consumers.
 #
@@ -163,6 +166,18 @@ jobs:
         with:
           name: native-audio-osx
           path: native-out/*/
+          if-no-files-found: error
+
+      # The SME int8 kernel (#1803); its C test skips on runners without SME (M1-M3) after checking that the library loads.
+      - name: Build the CPU library
+        env:
+          SLCPU_OUT: ${{ github.workspace }}/native-cpu-out
+        run: native/sharplight_cpu/build.sh osx-arm64 --test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-cpu-osx
+          path: native-cpu-out/*/
           if-no-files-found: error
 
   smoke:

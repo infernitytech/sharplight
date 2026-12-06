@@ -102,6 +102,23 @@ public class NarrowProductMergingTests
         }
     }
 
+    /// <summary>
+    /// The pieces of a split weight (#747, 64-row pieces of an f32 [256, K] weight) are narrow siblings of one x, but stay apart (#1889):
+    /// merged, placement would split the weight again behind a Slice → Concat copy instead of the in-place column stores (#759).
+    /// </summary>
+    [Fact]
+    public void PiecesOfASplitWeightStayApart()
+    {
+        var tg = new TestGraph();
+        var x = tg.InF("x", TestGraph.T, K);
+        var w = tg.W("w", DataType.F32, new Shape(256, K), System.Runtime.InteropServices.MemoryMarshal.AsBytes(Kit.Rand(256 * K, 5, 0.2f).AsSpan()).ToArray());
+        tg.B.Output("y", tg.B.Silu(tg.B.MatMul(x, w)));
+        var split = WeightSplitting.Split(tg.B.Build(), 64 * K * 4);
+        Assert.Equal(4, split.Nodes.Count(n => n.Op.Name == "MatMul"));
+
+        Assert.Same(split, NarrowProductMerging.Merge(split));
+    }
+
     [Fact]
     public void ProductsThatAreGraphOutputsStayApart()
     {

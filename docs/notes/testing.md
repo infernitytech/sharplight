@@ -13,6 +13,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   exact file — regenerate both together). Used by EvoReferenceTests and the recurrent-form suites (RecurrentRollbackTests, StepStateSnapshotTests,
   PrefixCacheParityTests) as the `ModalScan` case.
 
+- Tiny Evo 2 / StripedHyena 2 model (#1850): artifact `models/tiny-random-evo2-issue-1850.tar.gz` (vortex `.pt` + evo2 YAML; extract into
+  `~/models/hf` with `-x`), from `Fixtures/make_evo2_reference.py --make-tiny` (seed 0; regenerate it together with `evo-tiny-random-evo2.json`).
+  Used by EvoReferenceTests and the recurrent-form suites as the HCS / HCM (`CausalConv1d` 7- / 128-tap) case.
+
 - Tiny Stable Audio models (#1538): artifacts `models/tiny-random-stable-audio-issue-1538.tar.gz` and `models/tiny-random-stable-audio-3-issue-1538.tar.gz`
   (extract into `~/models/audio-models` with `-x`). The generators (`tools/make-tiny-stable-audio*.py`) draw random weights that differ per torch version, so
   never compare generated audio against in-source hashes: `SeedCompatibilityTests` rebuilds the 32-bit seeds' noise streams instead. Regenerating

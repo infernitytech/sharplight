@@ -57,4 +57,17 @@
     <Error Condition="!Exists('$(NativeOutputPath)$(TargetName).lib')" Text="No import library $(NativeOutputPath)$(TargetName).lib after the native link." />
     <Copy SourceFiles="$(NativeOutputPath)$(TargetName).lib" DestinationFolder="$(PublishDir)" />
   </Target>
+  <!--
+    macOS: Sharplight.Cpu's SME int8 kernel (#1803, libsharplight_cpu.dylib) comes through the project reference as
+    runtimes/osx-arm64/native/ (a RID-less library build). The C API ships it next to libSharplight.Native.dylib, where SmeInt8 finds it
+    (@loader_path), and packaging/c-api/package.sh lists it there.
+  -->
+  <Target Name="PublishCpuNativeFlat" AfterTargets="Publish" Condition="$(RuntimeIdentifier.StartsWith('osx')) And Exists('$(PublishDir)runtimes/osx-arm64/native/libsharplight_cpu.dylib')">
+    <Copy SourceFiles="$(PublishDir)runtimes/osx-arm64/native/libsharplight_cpu.dylib" DestinationFolder="$(PublishDir)" />
+    <Delete Files="$(PublishDir)runtimes/osx-arm64/native/libsharplight_cpu.dylib" />
+    <ItemGroup>
+      <_SharplightRuntimesLeft Include="$(PublishDir)runtimes/**/*" />
+    </ItemGroup>
+    <RemoveDir Condition="'@(_SharplightRuntimesLeft)' == ''" Directories="$(PublishDir)runtimes" />
+  </Target>
 </Project>

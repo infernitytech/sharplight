@@ -140,6 +140,16 @@ jobs:
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
 
+      # Sharplight's native CPU library (native.yml, osx-arm64 SME int8 kernel, #1803) that Sharplight.Cpu packs.
+      - uses: actions/download-artifact@v4
+        if: steps.target.outputs.skip != 'true'
+        with:
+          pattern: native-cpu-*
+          merge-multiple: true
+          path: native/sharplight_cpu/out
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
       - uses: actions/download-artifact@v4
         if: steps.target.outputs.skip != 'true'
         with:
