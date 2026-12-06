@@ -7,8 +7,11 @@ replaces them by a transformer-only GGUF such as city96's sd3.5_large-Q8_0.gguf,
 the very same weights; everything in f32 (no TF32). The text encoders run on the CPU (prompt embeddings once), the transformer, the
 ControlNet and the VAE on --device. The control image's VAE latents are the encoder's mean (diffusers samples them; the engine takes the
 mean), patched in here so the references are deterministic. The control image is used as given (centre crop, resized to --size with
-Lanczos): the pipeline's default image processor, not the custom one of the SD3.5 Large Canny model card (the engine takes the control
-image as given).
+Lanczos) through the pipeline's default image processor (2x − 1 into the VAE encoder); with --control-encoding half-byte-range (#1744) through
+the SD3.5 Large Canny model card's SD3CannyImageProcessor instead (no normalisation, then x · 255 · 0.5 + 0.5: values in [0.5, 128] into the
+VAE encoder, as Stability AI's sd3_infer.py does for its canny ControlNet, control_type 1; the engine's ControlImageEncoding.HalfByteRange).
+Only the control image's preprocessing is swapped: the card's example replaces the pipeline's whole image processor, whose postprocess then
+skips the denormalisation of the decoded image too (do_normalize False), which is not what the card's sample result shows.
 
 Written to OUT:
 
@@ -24,6 +27,7 @@ Written to OUT:
 
 Usage: make-sd3-controlnet-real-references.py FOLDER OUT --controlnet DIR --control IMAGE --prompt TEXT [--mask IMAGE] [--transformer-gguf FILE]
        [--size 1024] [--steps 28] [--guidance 5] [--scale 0.7] [--graph-size 512] [--device cuda] [--skip graph base image]
+       [--control-encoding signed|half-byte-range]
 """
 
 import argparse
@@ -59,6 +63,9 @@ def main():
     parser.add_argument("--guidance", type=float, default=5.0)
     parser.add_argument("--scale", type=float, default=0.7)
     parser.add_argument("--graph-size", type=int, default=512)
+    parser.add_argument("--control-encoding", choices=["signed", "half-byte-range"], default="signed",
+                        help="how the control image goes into the VAE encoder: signed = 2x - 1 (the pipeline's processor), half-byte-range = "
+                        "x * 255 * 0.5 + 0.5 (the SD3.5 Large Canny card's SD3CannyImageProcessor, sd3_infer.py's canny)")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--threads", type=int, default=32)
     parser.add_argument("--skip", nargs="*", default=[], help="parts to skip: graph base image")
@@ -99,6 +106,15 @@ def main():
     pipe.controlnet.to(device)
     pipe.vae.to(device)
     pipe.set_progress_bar_config(disable=False)
+    if args.control_encoding == "half-byte-range":
+        if args.mask:
+            parser.error("--control-encoding half-byte-range is for control images, not inpainting ControlNets")
+        from diffusers.image_processor import VaeImageProcessor
+
+        # The card's SD3CannyImageProcessor for the control image only (pipe.image_processor.preprocess is what prepare_image and the graph
+        # inputs below call; its postprocess stays the default one).
+        card = VaeImageProcessor(vae_scale_factor=pipe.vae_scale_factor, do_normalize=False)
+        pipe.image_processor.preprocess = lambda image, **kwargs: card.preprocess(image, **kwargs) * 255 * 0.5 + 0.5
 
     size = args.size
 
@@ -117,7 +133,8 @@ def main():
         mask.save(os.path.join(args.out, "mask.png"))
     reference.add("control", torch.from_numpy(np.asarray(control).copy()).permute(2, 0, 1).to(torch.float32) / 255)
     reference.save({"prompt": args.prompt, "steps": args.steps, "guidance": args.guidance, "scale": args.scale, "width": size, "height": size,
-                    "control_source": os.path.basename(args.control), "t5_length": T5_LENGTH, "zero_pooled": zero_pooled})
+                    "control_source": os.path.basename(args.control), "t5_length": T5_LENGTH, "zero_pooled": zero_pooled,
+                    "control_encoding": args.control_encoding})
 
     if "graph" not in args.skip:
         # Realistic inputs (on random latents and text the ControlNets move the prediction by ~1e-4 only): the prompt's embeddings and the

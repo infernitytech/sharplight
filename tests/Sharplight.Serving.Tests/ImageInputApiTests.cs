@@ -156,26 +156,30 @@ public sealed class ImageInputApiTests
         await using var _ = app;
 
         var (status, _) = await Send(client, "/v1/images/generations", Json($$"""
-            {"prompt":"x","controls":[{"image":"{{Base64Png(Solid(2, 2, 7))}}","scale":0.5,"mode":3,"start":0.1,"end":0.9},
+            {"prompt":"x","controls":[{"image":"{{Base64Png(Solid(2, 2, 7))}}","scale":0.5,"mode":3,"start":0.1,"end":0.9,"encoding":"half-byte-range"},
                                       {"image":"{{Base64Png(Solid(2, 2, 8))}}"}]}
             """));
         Assert.Equal(HttpStatusCode.OK, status);
         var controls = generator.Calls[0].Request.Controls!;
         Assert.Equal(2, controls.Count);
         Assert.Equal((7, 0.5f, 3, 0.1f, 0.9f), (controls[0].Image.Rgb.Span[0], controls[0].Scale!.Value, controls[0].Mode!.Value, controls[0].Start!.Value, controls[0].End!.Value));
+        Assert.Equal(ControlImageEncoding.HalfByteRange, controls[0].Encoding);
         Assert.Equal(8, controls[1].Image.Rgb.Span[0]);
         Assert.Null(controls[1].Scale);
+        Assert.Null(controls[1].Encoding);
 
         using var form = new MultipartFormDataContent
         {
             { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 9)).ToArray()), "control_image", "edges.png" },
             { new StringContent("0.8"), "control_scale" },
+            { new StringContent("signed"), "control_encoding" },
             { new StringContent("x"), "prompt" },
         };
         var (shorthand, _) = await Send(client, "/v1/images/generations", form);
         Assert.Equal(HttpStatusCode.OK, shorthand);
         var control = Assert.Single(generator.Calls[1].Request.Controls!);
         Assert.Equal((9, 0.8f), (control.Image.Rgb.Span[0], control.Scale!.Value));
+        Assert.Equal(ControlImageEncoding.Signed, control.Encoding);
     }
 
     [Fact]
@@ -229,6 +233,8 @@ public sealed class ImageInputApiTests
     [InlineData("/v1/images/generations", """{"prompt":"x","image":"https://example.com/a.png"}""", "image")]
     [InlineData("/v1/images/generations", """{"prompt":"x","image":"PNG","strength":2}""", "strength")]
     [InlineData("/v1/images/generations", """{"prompt":"x","control_scale":0.5}""", "control_image")]
+    [InlineData("/v1/images/generations", """{"prompt":"x","control_image":"PNG","control_encoding":"rgb"}""", "control_encoding")]
+    [InlineData("/v1/images/generations", """{"prompt":"x","controls":[{"image":"PNG","encoding":1}]}""", "controls[0].encoding")]
     public async Task RejectsInputsTheModelDoesNotTake(string path, string json, string param)
     {
         var generator = new FakeImageGenerator();

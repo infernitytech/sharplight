@@ -3562,7 +3562,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ...; real SD 1.5 Canny + depth pair on CUDA / Vulkan #1012) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; InstantX Union and XLabs Canny v3 on FLUX.1-dev checked on CUDA, #785) | [below](#flux-controlnet-kinds) |
-| SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; real InstantX Canny, alimama Inpainting, SD3.5 Large Canny / Depth on CUDA #840) | [below](#sd3-controlnet) |
+| SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; real InstantX Canny, alimama Inpainting, SD3.5 Large Canny / Depth on CUDA #840; the SD3.5 Large Canny card's control image encoding #1744) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -4388,6 +4388,10 @@ SD3 / SD3.5 ControlNets (2026-12-02, #784): diffusers' `SD3ControlNetModel` (fol
   black, its VAE latents always shifted ((mean − shift) · scale, whatever `force_zeros_for_pooled_projection` says), then the binarized mask
   sampled nearest at latent resolution and inverted (1 = keep); all 17 channels go through `control_in`, the pooled text is always zero. The run
   starts from noise and nothing outside the mask is blended back (the pipeline doesn't either; `Strength` is not used).
+- Control image encoding (#1744, [model-support/1744.md](model-support/1744.md)): `ControlCondition.Encoding`. The default `Signed` feeds
+  the VAE encoder `2x − 1`, as diffusers' plain pipelines do. `HalfByteRange` feeds it `x · 255 · 0.5 + 0.5`, what Stability AI's `sd3_infer.py`
+  and the model card use for stabilityai/stable-diffusion-3.5-large-controlnet-canny. Set it for that ControlNet: with `Signed` the ControlNet
+  barely steers. The diffusers files don't tell the two apart, so it is a per-condition option and not metadata. Depth and blur take `Signed`.
 
 Verification (tools/make-sd3-controlnet-references.py, `TinySd3ControlNetTests`; diffusers 0.43, torch CPU, the VAE's mean as control latents),
 fedora-blackwell, CPU / Vulkan on llvmpipe: InstantX-layout ControlNet (2 joint blocks) on the tiny SD3 pipeline at 0.7 **87.8 / 90.8 dB**, 1.0 on
