@@ -132,6 +132,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `decoder.token_dropout.mask_id` / `.ratio`). Tokenizer model `greedy` (`GreedyMatchTokenizer`) for EsmTokenizer vocab.txt files. Checkpoints in
   `~/models/hf/esm2_t{6_8M,12_35M,30_150M,33_650M}_UR50D` on 9031898e6dc8; references: `Fixtures/make_bio_reference.py` with any venv that has
   torch + transformers (set `OMP_NUM_THREADS=16` on big machines: unbounded torch threads made the 8M reference take 9 minutes on 120 cores).
+  #1828 (docs/model-support/1828.md): ESM-1b / ESM-1v (absolute positions; `decoder.embedding_norm.after_positions`), ESM classifier fine-tunes
+  (`classifier.pre` with `tanh`, `token_classifier`) and contact maps: `predict_contacts` → `attention_qk` [T, channels · 2·D] (every layer's
+  scaled queries and keys; the graph IR has no [T, T] values), the maps and the regression on the host (`Tasks/Bio/BioContactHead`). On
+  fedora-blackwell: `~/models/hf/{esm1b_t33_650M_UR50S,esm1v_t33_650M_UR90S_1,esm2_t12_35M_UR50D,esm2_t12_35M_UR50D-finetuned-*}`; references
+  with `~/.venvs/hfmain` (transformers 5.27 dev; the script loads EsmForMaskedLM with eager attention for `predict_contacts`).
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
