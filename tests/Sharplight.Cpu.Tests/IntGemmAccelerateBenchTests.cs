@@ -79,6 +79,73 @@ public class IntGemmAccelerateBenchTests
         }
     }
 
+    /// <summary>
+    /// Static int8 QDQ products (#1812, <see cref="DynamicInt8MatMulOp"/>) as ViT-B/16 / DINOv2-L run them (requantized output, bias, then GELU
+    /// for fc1 or a residual for the output projection): integer tiles alone vs with the Accelerate share of
+    /// <c>SHARPLIGHT_BENCH_SHARES</c> (default 30, 40, 50), best of the rounds, interleaved, ms.
+    /// </summary>
+    [Fact]
+    public void Static_int8_products_beside_accelerate()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        Assert.SkipUnless(AppleBlas.Enabled && IntGemm.Enabled && IntGemm.ExactProducts, "Accelerate GEMM path or exact integer GEMM off on this host");
+        int rounds = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_ROUNDS"), out int r) ? r : 15;
+        int[] rows = Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_ROWS") is { } list ? list.Split(',').Select(int.Parse).ToArray() : [197, 1576];
+        int[] shares = [0, .. (Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_SHARES") is { } sl ? sl.Split(',').Select(int.Parse) : [30, 40, 50])];
+        var shapes = new (int N, int K, string Tail)[] { (3072, 768, "gelu"), (2304, 768, ""), (768, 768, "residual"), (4096, 1024, "gelu"), (1024, 4096, "residual") };
+        int saved = MatMulOp.IntGemmAccelerateShare;
+        int savedSmall = DynamicInt8MatMulOp.SmallRowsShare;
+        DynamicInt8MatMulOp.SmallRowsShare = 100;   // the listed share at every row count
+        try
+        {
+            foreach (var (n, k, tail) in shapes)
+            {
+                var rng = new Random(95);
+                var w = new float[n * k];
+                for (int i = 0; i < w.Length; i++)
+                {
+                    w[i] = rng.Next(-127, 128) * 0.001f;
+                }
+
+                var tg = new TestGraph();
+                var b = tg.B;
+                var xin = tg.InF("x", TestGraph.T, k);
+                var rin = tg.InF("r", TestGraph.T, n);
+                var y = b.Add(tg.WF("b", Kit.Rand(n, 96), n),
+                    StaticInt8MatMulTests.Requantize(b, b.MatMul(StaticInt8MatMulTests.Requantize(b, xin, 0.03f, "x"), tg.WF("w", w, n, k)), 0.1f, "y"));
+                b.Output("y", tail == "gelu" ? b.Unary("Gelu", y) : tail == "residual" ? b.Add(y, rin) : y);
+                var graph = Optimization.FusionKit.Optimize(b.Build());
+                using var model = Kit.Compile(graph, maxTokens: rows.Max(), intDot: true);
+                Kit.Set(model, graph.Inputs.Single(v => v.Name == "x"), Kit.Rand(rows.Max() * k, 97, 3f));
+                Kit.Set(model, graph.Inputs.Single(v => v.Name == "r"), Kit.Rand(rows.Max() * n, 98));
+                foreach (int m in rows)
+                {
+                    var p = Kit.P(m);
+                    var best = new double[shares.Length];
+                    Array.Fill(best, double.MaxValue);
+                    for (int round = 0; round < rounds; round++)
+                    {
+                        for (int f = 0; f < shares.Length; f++)
+                        {
+                            MatMulOp.IntGemmAccelerateShare = shares[f];
+                            model.Run(p);   // warm (f32 copy on the first)
+                            long t0 = Stopwatch.GetTimestamp();
+                            model.Run(p);
+                            best[f] = Math.Min(best[f], Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                        }
+                    }
+
+                    Console.Error.WriteLine($"static int8 {n}x{k} {tail} rows {m}: " + string.Join(" | ", Enumerable.Range(0, shares.Length).Select(f => $"share {shares[f]} {best[f]:F3}")));
+                }
+            }
+        }
+        finally
+        {
+            MatMulOp.IntGemmAccelerateShare = saved;
+            DynamicInt8MatMulOp.SmallRowsShare = savedSmall;
+        }
+    }
+
     /// <summary>RMS of (y - exact) over RMS of exact for the first <paramref name="rows"/> rows.</summary>
     private static double RelativeRms(float[] y, float[] x, float[] w, int rows, int n, int k)
     {

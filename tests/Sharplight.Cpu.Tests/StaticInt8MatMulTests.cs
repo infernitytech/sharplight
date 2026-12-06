@@ -136,7 +136,7 @@ public class StaticInt8MatMulTests
     private static Value Dequantized(GraphBuilder b, Value x, string suffix) => Requantize(b, x, S, "x" + suffix);
 
     /// <summary><c>Mul(Clip(Round(Div(v, q)), -128, 127), q)</c> with a one-element constant q.</summary>
-    private static Value Requantize(GraphBuilder b, Value v, float q, string suffix)
+    internal static Value Requantize(GraphBuilder b, Value v, float q, string suffix)
     {
         var scale = ConstF(b, "s" + suffix, [q], 1);
         var codes = b.Emit1("Clip", [b.Unary("Round", b.Binary("Div", v, scale))], Attributes.From(("min", -128f), ("max", 127f)));

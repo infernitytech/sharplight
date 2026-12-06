@@ -1,0 +1,34 @@
+run 1 load { 2.52 7.63 8.55 }
+static int8 3072x768 gelu rows 197: share 0 0.588 | share 30 0.486 | share 40 0.445 | share 50 0.402
+static int8 3072x768 gelu rows 1576: share 0 3.967 | share 30 3.243 | share 40 2.856 | share 50 2.746
+static int8 3072x768 gelu rows 6304: share 0 18.777 | share 30 15.352 | share 40 13.860 | share 50 12.813
+static int8 2304x768  rows 197: share 0 0.427 | share 30 0.360 | share 40 0.375 | share 50 0.456
+static int8 2304x768  rows 1576: share 0 3.224 | share 30 2.551 | share 40 2.347 | share 50 2.485
+static int8 2304x768  rows 6304: share 0 15.392 | share 30 11.922 | share 40 10.948 | share 50 11.369
+static int8 768x768 residual rows 197: share 0 0.169 | share 30 0.152 | share 40 0.150 | share 50 0.173
+static int8 768x768 residual rows 1576: share 0 1.268 | share 30 1.069 | share 40 0.929 | share 50 1.090
+static int8 768x768 residual rows 6304: share 0 5.989 | share 30 5.273 | share 40 4.704 | share 50 4.500
+static int8 4096x1024 gelu rows 197: share 0 1.072 | share 30 0.873 | share 40 0.845 | share 50 1.046
+static int8 4096x1024 gelu rows 1576: share 0 8.927 | share 30 6.929 | share 40 6.342 | share 50 6.222
+static int8 4096x1024 gelu rows 6304: share 0 43.221 | share 30 33.977 | share 40 31.379 | share 50 29.525
+static int8 1024x4096 residual rows 197: share 0 1.016 | share 30 1.040 | share 40 1.112 | share 50 1.426
+static int8 1024x4096 residual rows 1576: share 0 8.896 | share 30 8.193 | share 40 7.540 | share 50 7.234
+static int8 1024x4096 residual rows 6304: share 0 56.262 | share 30 41.778 | share 40 37.417 | share 50 32.919
+   Sharplight.Cpu.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 20.644s
+run 2 load { 7.02 8.24 8.74 }
+static int8 3072x768 gelu rows 197: share 0 0.613 | share 30 0.518 | share 40 0.478 | share 50 0.439
+static int8 3072x768 gelu rows 1576: share 0 4.721 | share 30 3.773 | share 40 3.289 | share 50 3.003
+static int8 3072x768 gelu rows 6304: share 0 22.064 | share 30 16.457 | share 40 16.088 | share 50 14.545
+static int8 2304x768  rows 197: share 0 0.450 | share 30 0.376 | share 40 0.421 | share 50 0.511
+static int8 2304x768  rows 1576: share 0 3.586 | share 30 2.726 | share 40 2.484 | share 50 2.786
+static int8 2304x768  rows 6304: share 0 16.170 | share 30 12.601 | share 40 11.887 | share 50 11.439
+static int8 768x768 residual rows 197: share 0 0.170 | share 30 0.167 | share 40 0.167 | share 50 0.192
+static int8 768x768 residual rows 1576: share 0 1.475 | share 30 1.254 | share 40 1.090 | share 50 1.214
+static int8 768x768 residual rows 6304: share 0 6.588 | share 30 5.630 | share 40 5.162 | share 50 4.627
+static int8 4096x1024 gelu rows 197: share 0 1.216 | share 30 1.000 | share 40 0.930 | share 50 1.143
+static int8 4096x1024 gelu rows 1576: share 0 9.956 | share 30 7.806 | share 40 7.142 | share 50 6.293
+static int8 4096x1024 gelu rows 6304: share 0 46.166 | share 30 35.978 | share 40 33.488 | share 50 29.957
+static int8 1024x4096 residual rows 197: share 0 1.064 | share 30 0.954 | share 40 1.101 | share 50 1.307
+static int8 1024x4096 residual rows 1576: share 0 9.031 | share 30 7.745 | share 40 6.959 | share 50 6.754
+static int8 1024x4096 residual rows 6304: share 0 58.554 | share 30 42.569 | share 40 39.334 | share 50 34.207
+   Sharplight.Cpu.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 19.819s
