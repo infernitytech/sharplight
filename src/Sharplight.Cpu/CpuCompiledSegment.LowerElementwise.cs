@@ -116,15 +116,31 @@ internal sealed unsafe partial class CpuCompiledSegment
             }
         }
 
-        var x = RowContig(RefF32(div.Inputs[0]));
         var scale = Ref(div.Inputs[1]);
         TRef? dequant = mul is null ? null : Ref(mul.Inputs[0] == clip.Output ? mul.Inputs[1] : mul.Inputs[0]);
         var last = mul ?? clip;
-        var y = NewDense(last.Output);
+        var input = RefF32(div.Inputs[0]);
+        TRef x;
+        TRef y;
+        TRef value;
+        if (ChannelsLastEnabled && ChannelsLast.Is(input) && input.Sym == last.Output.Shape.Symbol)
+        {
+            // Elementwise with one-element parameters: a whole channels-last input runs over its flat buffer and stays channels-last
+            // (#1922), so the layout planner's channels-last regions are not cut by a conversion at every QDQ pair.
+            value = NewChannelsLast(last.Output);
+            x = FlatView(input);
+            y = FlatView(value);
+        }
+        else
+        {
+            x = RowContig(input);
+            y = value = NewDense(last.Output);
+        }
+
         AddStep(new FakeQuantOp(x, scale, dequant, y, lo, hi), Touched(x, scale, dequant, y));
         foreach (var node in (Node[])(mul is null ? [div, round, clip] : [div, round, clip, mul]))
         {
-            _refs[node.Output] = y;
+            _refs[node.Output] = value;
             if (node != div)
             {
                 _absorbed.Add(node);

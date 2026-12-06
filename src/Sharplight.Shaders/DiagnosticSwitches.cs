@@ -695,11 +695,32 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8PoolCodes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CODES");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL_CONV=0</c>: a max pool over the int8 codes of an int8 convolution's store epilogue, folded into the
+    /// fused group after it (#1735), stays that group's launch instead of running in the convolution's store (<c>CI8_POOL</c>, #1904).
+    /// </summary>
+    public static bool ConvInt8PoolConv { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CONV");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_POOL_ROWS=128|256</c>: the conv pixels per block of an int8 convolution with a folded max pool (#1904);
+    /// unset: the one computing the fewest rows.
+    /// </summary>
+    public static int? ConvInt8PoolRows { get; } = ReadInt("SHARPLIGHT_CONV_INT8_POOL_ROWS");
+
+    /// <summary><c>SHARPLIGHT_CONV_INT8_POOL_STAGES=n</c>: the <c>cp.async</c> stages of an int8 convolution with a folded max pool (#1904).</summary>
+    public static int? ConvInt8PoolStages { get; } = ReadInt("SHARPLIGHT_CONV_INT8_POOL_STAGES");
+
+    /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_CODES=0</c>: an elementwise group that materializes both codes read by int8 convolutions and another value
     /// (a ResNet stage's first residual block: the quantized output and its dequantized value) stays its own launch instead of an int8
     /// convolution's store epilogue that writes the codes' int8 channels-last form (#1722).
     /// </summary>
     public static bool ConvInt8Codes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_CODES");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_S2D=0</c>: a stride-2 int8 convolution over at most 8 input channels (ResNet's 7x7 stem) reads the plain
+    /// channels-last input with CP-byte copies instead of its space-to-depth form as a stride-1 convolution over 4·CP channels (#1790, #1904).
+    /// </summary>
+    public static bool ConvInt8SpaceToDepth { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_S2D");
 
     /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_B_L1=0</c>: <c>conv_int8.cu</c> copies the weights through L2 only (<c>cp.async.cg</c>) instead of through L1

@@ -376,11 +376,22 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Lowers a 2-D convolution: depthwise, cooperative-matrix implicit GEMM, or the SIMT implicit GEMM (split-K through a
-    /// workspace and a reduce). With <paramref name="fused"/>, the final store applies that elementwise group and writes its output.
+    /// workspace and a reduce). With <paramref name="fused"/>, the final store applies that elementwise group and writes its output;
+    /// with <paramref name="pool"/> (an int8 convolution, PlanConvPools) the store also runs that max pool and its group.
     /// </summary>
-    private void LowerConv2d(Node n, ConvEpilogue? fused = null)
+    private void LowerConv2d(Node n, ConvEpilogue? fused = null, ConvInt8Pool? pool = null)
     {
-        // Static int8 QDQ convolutions (#1709): the CUDA int8 implicit-GEMM convolution.
+        // Static int8 QDQ convolutions (#1709): the CUDA int8 implicit-GEMM convolution; with a folded max pool (#1904) only that.
+        if (pool is not null)
+        {
+            if (!LowerConvInt8Launch(n, fused, pool))
+            {
+                throw new InvalidOperationException($"conv {n.Output.Name}: the planned max pool in its store has no CUDA form.");
+            }
+
+            return;
+        }
+
         if (UseConvInt8(n) && LowerConvInt8(n, fused))
         {
             return;

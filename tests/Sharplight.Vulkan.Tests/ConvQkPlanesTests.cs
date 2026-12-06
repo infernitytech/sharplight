@@ -52,7 +52,6 @@ public sealed class ConvQkPlanesTests
         Gpu.Require();
         var (single, _, _) = Build(hk, hv, dk, dv, grouped);
         var g = MultiSequence.Transform(single, Slots).Graph;
-        Value In(string name) => g.Inputs.Single(v => v.Name == name);
         int channels = (2 * hk * dk) + (hv * dv);
 
         // Long runs (chunked form, f32 q / k left out) next to 16-63-row and single-row runs (token-by-token rule) in one step.
@@ -64,41 +63,41 @@ public sealed class ConvQkPlanesTests
             new[] { (0, 30), (2, 66) },
             new[] { (0, 1), (1, 1), (2, 1) },
         };
-        var length = new int[Slots];
-        var steps = new List<Step>();
-        foreach (var (step, si) in script.Select((s, i) => (s, i)))
-        {
-            int rows = step.Sum(s => s.Tokens);
-            var seqRows = new int[rows * 4];
-            var runs = new int[step.Length * 4];
-            int r = 0;
-            for (int u = 0; u < step.Length; u++)
-            {
-                var (slot, n) = step[u];
-                for (int i = 0; i < n; i++, r++)
-                {
-                    seqRows[r * 4] = slot;
-                    seqRows[r * 4 + 1] = length[slot] + i;
-                    seqRows[r * 4 + 2] = n;
-                    seqRows[r * 4 + 3] = u;
-                }
-
-                runs[u * 4] = slot;
-                runs[u * 4 + 1] = r - n;
-                runs[u * 4 + 2] = n;
-                runs[u * 4 + 3] = length[slot];
-                length[slot] += n;
-            }
-
-            var data = Inputs(single, single.Inputs.Single(v => v.Name == "x"), rows, channels, hv, 100 * si)
-                .Select(d => (In(d.V.Name), d.Data))
-                .Append((In(MultiSequence.RowsInput), seqRows))
-                .Append((In("sequence_runs"), runs));
-            steps.Add(new Step(rows, 0, [.. data]) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = step.Length } });
-        }
-
+        var steps = MultiSequenceSteps(single, g, Slots, script, channels, hv);
         Diff.Check("CausalConv1d+GatedDeltaRule.planes.multi", g, steps, atol: reduced ? 2e-2 : 2e-4, rtol: reduced ? 5e-2 : 2e-3, maxTokens: 256,
             what: $"Hk={hk} Hv={hv} Dk={dk} Dv={dv} grouped={grouped} reduced={reduced}", allowReducedPrecision: reduced);
+    }
+
+    /// <summary>
+    /// Steps as a serving engine batches them (#1910): many one-row decode runs next to a prompt chunk, so the token-parallel conv's
+    /// blocks hold up to eight runs each and look up their entries and carried states at once. 16-63 prompt rows take the conv form
+    /// without the q / k planes (no run can reach the chunked rule), 80 the planes form; 40 one-row runs need two rounds of the
+    /// subgroup search over the run table (more runs than a 32-lane subgroup) and entries past its window; 2- and 3-row runs read
+    /// the carried state for more than one row, and fresh sequences start beside continued ones.
+    /// </summary>
+    [Theory]
+    [InlineData(2, 2, 128, 128, false)]
+    [InlineData(1, 3, 64, 64, true)]
+    public void ManyShortRunsMatchCpu(int hk, int hv, int dk, int dv, bool grouped)
+    {
+        Gpu.Require();
+        const int slots = 48;
+        var (single, _, _) = Build(hk, hv, dk, dv, grouped);
+        var g = MultiSequence.Transform(single, slots).Graph;
+        int channels = (2 * hk * dk) + (hv * dv);
+        (int Slot, int Tokens)[] Decode(int count, int first = 0) => [.. Enumerable.Range(first, count).Select(s => (s, 1))];
+        List<(int Slot, int Tokens)[]> script =
+        [
+            [.. Decode(16), (16, 24)],
+            [.. Decode(17), (17, 2), (18, 3), (19, 30)],
+            [.. Decode(40), (40, 24)],
+            [(0, 3), .. Decode(15, 1), (16, 80)],
+            [.. Decode(20), (20, 2), (41, 1), (42, 3), .. Decode(4, 43)],
+            [.. Decode(47)],
+        ];
+        var steps = MultiSequenceSteps(single, g, slots, script, channels, hv);
+        Diff.Check("CausalConv1d+GatedDeltaRule.planes.manyruns", g, steps, atol: 2e-4, rtol: 2e-3, maxTokens: 256,
+            what: $"Hk={hk} Hv={hv} Dk={dk} Dv={dv} grouped={grouped}");
     }
 
     /// <summary>
@@ -142,6 +141,14 @@ public sealed class ConvQkPlanesTests
             // Either chunked state form: #1543's key-split row form (delta_chunk_rows) takes this small graph (2 heads x 128 x 128) on 128 units.
             Assert.Contains(names, n => n.EndsWith("delta_chunk_state", StringComparison.Ordinal) || n.EndsWith("delta_chunk_rows", StringComparison.Ordinal));
         }
+
+        // #1910: 16-63-row steps feed the token-by-token rule, so the token-parallel conv runs without the planes: over the batch's
+        // rows only (5 blocks of 8 rows at 40 rows, not 64 zero rows more) and with no delta_chunk_qk either.
+        var small = new Bindings(new Dictionary<string, long> { ["T"] = 40 });
+        var selected = program.Launches.Select(l => (l.Name, Variant: l.Select(small))).Where(l => l.Variant is not null).ToList();
+        Assert.DoesNotContain(selected, l => l.Variant!.Kernel.EntryPoint.StartsWith("delta_chunk", StringComparison.Ordinal));
+        var tokens = Assert.Single(selected, l => l.Variant!.Kernel.EntryPoint == "conv1d_tokens");
+        Assert.Equal(Grid.Div(40, Sharplight.Shaders.DiagnosticSwitches.Conv1dTokens), tokens.Variant!.Grid(small).Y);
     }
 
     /// <summary>
@@ -230,6 +237,49 @@ public sealed class ConvQkPlanesTests
     {
         var tiled = b.Emit1("Tile", [b.Reshape(x, 0, hk, 1, dk)], Attributes.From(("repeats", new long[] { 1, 1, hv / hk, 1 })));
         return b.Reshape(tiled, 0, hv, dk);
+    }
+
+    /// <summary>
+    /// The steps of <paramref name="script"/> (per step its runs: slot, rows) on the multi-sequence graph <paramref name="g"/> of
+    /// <paramref name="single"/>: random inputs, the per-row sequence table and the run table, each run continuing its slot.
+    /// </summary>
+    private static List<Step> MultiSequenceSteps(ComputeGraph single, ComputeGraph g, int slots, List<(int Slot, int Tokens)[]> script, int channels, int hv)
+    {
+        Value In(string name) => g.Inputs.Single(v => v.Name == name);
+        var length = new int[slots];
+        var steps = new List<Step>();
+        foreach (var (step, si) in script.Select((s, i) => (s, i)))
+        {
+            int rows = step.Sum(s => s.Tokens);
+            var seqRows = new int[rows * 4];
+            var runs = new int[step.Length * 4];
+            int r = 0;
+            for (int u = 0; u < step.Length; u++)
+            {
+                var (slot, n) = step[u];
+                for (int i = 0; i < n; i++, r++)
+                {
+                    seqRows[r * 4] = slot;
+                    seqRows[r * 4 + 1] = length[slot] + i;
+                    seqRows[r * 4 + 2] = n;
+                    seqRows[r * 4 + 3] = u;
+                }
+
+                runs[u * 4] = slot;
+                runs[u * 4 + 1] = r - n;
+                runs[u * 4 + 2] = n;
+                runs[u * 4 + 3] = length[slot];
+                length[slot] += n;
+            }
+
+            var data = Inputs(single, single.Inputs.Single(v => v.Name == "x"), rows, channels, hv, 100 * si)
+                .Select(d => (In(d.V.Name), d.Data))
+                .Append((In(MultiSequence.RowsInput), seqRows))
+                .Append((In("sequence_runs"), runs));
+            steps.Add(new Step(rows, 0, [.. data]) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = step.Length } });
+        }
+
+        return steps;
     }
 
     /// <summary>Random conv inputs and gates for <paramref name="rows"/> rows: log decays in [-0.1, 0], betas in [0, 1).</summary>

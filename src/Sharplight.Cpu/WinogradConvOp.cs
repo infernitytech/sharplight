@@ -600,6 +600,19 @@ internal sealed unsafe class WinogradConvOp : CpuOp
                 }
             }
         }
+
+        if (_epilogue?.Tail is not null)
+        {
+            // The fake-quantization tail (#1923) over the tile's channels [o0, o0 + cols) of each pixel, still in cache (no shortcut then).
+            for (int i = 0; i < rows; i++)
+            {
+                long pixel = (n * _ho + th * 4 + i) * _wo + tw * 4;
+                for (int j = 0; j < wcols; j++)
+                {
+                    _epilogue.ApplyTail(y + (pixel + j) * _ldy + o0, (pixel + j) * _o + o0, cols);
+                }
+            }
+        }
     }
 
     /// <summary>The six values of Bᵀ d for one column d0..d5, stored at <paramref name="dst"/> + i * <paramref name="stride"/>.</summary>

@@ -408,6 +408,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
         float* y = (float*)_y.P;
         float* residual = _epilogue?.Residual is { } r ? (float*)r.P : null;
         bool shortcut = _epilogue?.Shortcut is not null; // added after the activation (#310)
+        bool tail = _epilogue?.Tail is not null; // after the activation, before any shortcut (#1923)
         int chunks = _chunks.Length;
         for (int p = p0; p < p1; p++)
         {
@@ -456,6 +457,18 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
                             for (int i = 0; i < rows; i++)
                             {
                                 ScalarMath.Unary(_epilogue!.Activation!.Value, yt + i * _ldy, yt + i * _ldy, cols, _epilogue.Scale, _epilogue.Bias);
+                            }
+                        }
+
+                        if (last && tail && cols == _ldy)
+                        {
+                            _epilogue!.ApplyTail(yt, off, rows * cols);
+                        }
+                        else if (last && tail)
+                        {
+                            for (int i = 0; i < rows; i++)
+                            {
+                                _epilogue!.ApplyTail(yt + i * _ldy, off + (long)i * _o, cols);
                             }
                         }
 

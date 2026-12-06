@@ -71,6 +71,27 @@ public sealed class MetalCodeTests
         Assert.DoesNotContain("bfad9881", source.Source, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The multi-sequence token-parallel conv (#1910) compiles to MSL with its subgroup search over the run table (ballot count and
+    /// lane reads of the entries) and with the binary search of devices without subgroup operations.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MultiSequenceConvTokensCompilesToMsl(bool subgroup)
+    {
+        var macros = new Dictionary<string, string>
+        {
+            ["C"] = "768", ["KS"] = "4", ["XS"] = "768", ["ACT_SILU"] = "1", ["HAS_BIAS"] = "0", ["MULTI_SEQ"] = "1", ["TOK"] = "8",
+            ["CONV_SUBGROUP"] = subgroup ? "1" : "0",
+        };
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("recurrent.slang", "conv1d_tokens", ShaderTarget.Metal, macros, null,
+            TestContext.Current.CancellationToken));
+
+        Assert.Contains("[[kernel]]", source.Source);
+        Assert.Equal(subgroup, source.Source.Contains("simd_", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void LibraryKernelCompilesToMslWithItsThreadgroupSize()
     {

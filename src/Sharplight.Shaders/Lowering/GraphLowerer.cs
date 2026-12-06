@@ -178,6 +178,7 @@ internal sealed partial class GraphLowerer
             units = Schedule(units, _permutedSliceInputs, byLevel: !_graphOrder);
         }
 
+        PlanConvPools(units);
         ComputeLiveness(units);
         ExtendChannelsLastSources();
         ExtendConvConcatParts();
@@ -448,7 +449,7 @@ internal sealed partial class GraphLowerer
         else if (unit.ConvHead is { } conv)
         {
             var codes = unit.ConvCodes;
-            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs!.First(v => v != codes), codes));
+            LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs!.First(v => v != codes), codes), unit.PoolTail is { } tail ? ConvPoolOf(tail, conv) ?? throw new InvalidOperationException($"conv {conv.Output.Name}: the planned pool no longer applies.") : null);
             FreeTemps();
         }
         else if (unit is { MatMulHead: not null, NormTail: not null })

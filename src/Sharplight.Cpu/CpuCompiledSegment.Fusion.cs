@@ -14,6 +14,12 @@ internal sealed unsafe partial class CpuCompiledSegment
     ];
 
     /// <summary><c>SHARPLIGHT_CPU_NO_FUSION=1</c> lowers every node on its own (no conv epilogues).</summary>
+    /// <summary><c>SHARPLIGHT_CPU_EPILOGUE_FAKE_QUANT=0</c> keeps fake-quantization chains out of conv epilogues (#1923).</summary>
+    private static readonly bool s_epilogueFakeQuant = Runtime.FeatureToggles.ReadBool("SHARPLIGHT_CPU_EPILOGUE_FAKE_QUANT") is not false;
+
+    /// <summary>Dequantizing products not lowered yet (<see cref="PlanDeferredDequants"/>).</summary>
+    private readonly HashSet<Node> _deferredDequants = [];
+
     /// <summary>Consumers of every value inside this segment.</summary>
     private readonly Dictionary<Value, List<Node>> _consumers = [];
 
@@ -103,7 +109,7 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// that addend may have any rank-4 strides (e.g. an NCHW attention output). Returns null when nothing can be fused.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private OutputEpilogue? AbsorbEpilogue(Value output, TRef y, bool columnBias = false, bool shortcut = false, bool stridedShortcut = false)
+    private OutputEpilogue? AbsorbEpilogue(Value output, TRef y, bool columnBias = false, bool shortcut = false, bool stridedShortcut = false, bool quantTail = false)
     {
         TRef? biasVector = null;
         long columns = output.Shape.Rank > 0 && !output.Shape[-1].IsSymbolic ? output.Shape[-1].Fixed : 0;
@@ -157,7 +163,13 @@ internal sealed unsafe partial class CpuCompiledSegment
             current = absorbed[^1].Output;
         }
 
-        if ((shortcut || stridedShortcut) && SoleConsumer(current) is { Op.Name: "Add" } post)
+        var tail = quantTail ? AbsorbQuantTail(current, output, y, absorbed) : null;
+        if (tail is not null)
+        {
+            current = absorbed[^1].Output;
+        }
+
+        if (tail is null && (shortcut || stridedShortcut) && SoleConsumer(current) is { Op.Name: "Add" } post)
         {
             var other = post.Inputs[0] == current ? post.Inputs[1] : post.Inputs[0];
             if (_refs.TryGetValue(other, out var r) && r.Type == Tensors.DataType.F32 && r.Rank == 4
@@ -169,7 +181,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             }
         }
 
-        if (shortcutRef is null && activation is null && residual is { } res && (stridedShortcut || (shortcut && ChannelsLast.UniformPixels(res)))
+        if (tail is null && shortcutRef is null && activation is null && residual is { } res && (stridedShortcut || (shortcut && ChannelsLast.UniformPixels(res)))
             && _concatSlots.ContainsKey(absorbed[^1].Output))
         {
             // Without an activation the residual Add is the same sum read as a shortcut, which leaves the output free to be
@@ -193,9 +205,202 @@ internal sealed unsafe partial class CpuCompiledSegment
         return new OutputEpilogue
         {
             ColumnBias = biasVector, Columns = Math.Max(1, columns), Residual = residual, Activation = activation, Scale = scale, Bias = bias,
-            Shortcut = shortcutRef, ShortcutPixelStride = shortcutRef is null || stridedShortcut ? 0 : ChannelsLast.PixelStride(shortcutRef),
+            Tail = tail, Shortcut = shortcutRef, ShortcutPixelStride = shortcutRef is null || stridedShortcut ? 0 : ChannelsLast.PixelStride(shortcutRef),
         };
     }
+
+    /// <summary>
+    /// The fake-quantization tail of a conv epilogue (#1923): from <paramref name="current"/> on, a run of <c>[Mul(]Clip(Round(Div(v, s)))[, d)]</c>
+    /// chains (s, d one-element f32 constants; the QuantizeLinear → DequantizeLinear of a static QDQ CNN), Adds of an already computed tensor
+    /// with <paramref name="y"/>'s dims and offsets (the residual Add of a QDQ ResNet block) and epilogue activations (the Relu between two
+    /// chains that #1903's requantize rewrite does not merge), each node the sole reader of the previous value and of the output's shape.
+    /// The steps up to the last fake-quantization become the tail and their nodes go into <paramref name="absorbed"/>; null when there is none.
+    /// </summary>
+    private EpilogueStage[]? AbsorbQuantTail(Value current, Value output, TRef y, List<Node> absorbed)
+    {
+        if (!s_epilogueFakeQuant)
+        {
+            return null;
+        }
+
+        var stages = new List<EpilogueStage>();
+        var nodes = new List<Node>();
+        var deferred = new List<Node>();
+        int kept = 0;
+        int keptNodes = 0;
+        while (true)
+        {
+            if (FakeQuantChain(current, output) is { } chain)
+            {
+                stages.Add(new EpilogueStage { Divisor = chain.Divisor, Dequant = chain.Dequant, Lo = chain.Lo, Hi = chain.Hi });
+                nodes.AddRange(chain.Nodes);
+                current = chain.Nodes[^1].Output;
+                kept = stages.Count;
+                keptNodes = nodes.Count;
+                continue;
+            }
+
+            var next = SoleConsumer(current);
+            if (next is null || _absorbed.Contains(next) || !next.Output.Shape.Equals(output.Shape))
+            {
+                break;
+            }
+
+            if (next.Op.Name == "Add" && next.Inputs.Length == 2)
+            {
+                var other = next.Inputs[0] == current ? next.Inputs[1] : next.Inputs[0];
+                if (other.Producer is { } dq && _deferredDequants.Contains(dq) && DequantOperands(dq) is var (codes, factor)
+                    && _refs.TryGetValue(codes, out var c) && c.Type == Tensors.DataType.F32 && (c.IsDense && y.IsDense || c.Strides.AsSpan().SequenceEqual(y.Strides))
+                    && c.Sym == y.Sym && c.Dims.AsSpan().SequenceEqual(y.Dims))
+                {
+                    stages.Add(new EpilogueStage { Addend = c, AddendScale = Ref(factor) });
+                    nodes.Add(next);
+                    deferred.Add(dq);
+                    current = next.Output;
+                    continue;
+                }
+
+                if (_refs.TryGetValue(other, out var r) && r.Type == Tensors.DataType.F32 && (r.IsDense && y.IsDense || r.Strides.AsSpan().SequenceEqual(y.Strides))
+                    && r.Sym == y.Sym && r.Dims.AsSpan().SequenceEqual(y.Dims))
+                {
+                    stages.Add(new EpilogueStage { Addend = r });
+                    nodes.Add(next);
+                    current = next.Output;
+                    continue;
+                }
+
+                break;
+            }
+
+            if (next.Inputs.Length == 1 && ActivationKind(next.Op.Name) is { } kind)
+            {
+                var (scale, bias) = UnaryParameters(kind, next.Attributes);
+                stages.Add(new EpilogueStage { Activation = kind, Scale = scale, Bias = bias });
+                nodes.Add(next);
+                current = next.Output;
+                continue;
+            }
+
+            break;
+        }
+
+        if (kept == 0)
+        {
+            return null;
+        }
+
+        var taken = nodes.Take(keptNodes).ToList();
+        absorbed.AddRange(taken);
+        foreach (var dq in deferred)
+        {
+            if (taken.Contains(SoleConsumer(dq.Output)!))
+            {
+                // Computed by the epilogue that reads the product (scaled addend); never lowered on its own.
+                _deferredDequants.Remove(dq);
+                _absorbed.Add(dq);
+            }
+        }
+
+        return [.. stages.Take(kept)];
+    }
+
+    /// <summary>
+    /// <c>Clip(Round(Div(v, s)), lo, hi)</c>, optionally read only by a <c>Mul</c> with d, starting at the sole reader of <paramref name="v"/>:
+    /// s and d one-element f32 constants (read by the epilogue of an op that runs before their own nodes would), every node of the output's
+    /// shape and the sole reader of the previous value. Null otherwise.
+    /// </summary>
+    private (TRef Divisor, TRef? Dequant, float Lo, float Hi, Node[] Nodes)? FakeQuantChain(Value v, Value output)
+    {
+        if (SoleConsumer(v) is not { Op.Name: "Div", Inputs.Length: 2 } div || _absorbed.Contains(div) || div.Inputs[0] != v || !StaticScalar(div.Inputs[1])
+            || !div.Output.Shape.Equals(output.Shape)
+            || SoleConsumer(div.Output) is not { Op.Name: "Round", Inputs.Length: 1 } round || _absorbed.Contains(round)
+            || SoleConsumer(round.Output) is not { Op.Name: "Clip", Inputs.Length: 1 } clip || _absorbed.Contains(clip) || !clip.Output.Shape.Equals(output.Shape))
+        {
+            return null;
+        }
+
+        float lo = clip.Attributes.Get("min", float.NegativeInfinity);
+        float hi = clip.Attributes.Get("max", float.PositiveInfinity);
+        if (!(lo <= hi))
+        {
+            return null;
+        }
+
+        if (SoleConsumer(clip.Output) is { Op.Name: "Mul", Inputs.Length: 2 } mul && !_absorbed.Contains(mul) && mul.Output.Shape.Equals(output.Shape))
+        {
+            var factor = mul.Inputs[0] == clip.Output ? mul.Inputs[1] : mul.Inputs[0];
+            if (factor != clip.Output && StaticScalar(factor))
+            {
+                return (Ref(div.Inputs[1]), Ref(factor), lo, hi, [div, round, clip, mul]);
+            }
+        }
+
+        return (Ref(div.Inputs[1]), null, lo, hi, [div, round, clip]);
+    }
+
+    /// <summary>
+    /// Dequantizing products <c>Mul(Clip(...), d)</c> (d a one-element f32 constant) read only by an Add (#1923): in a static QDQ ResNet, the
+    /// dequantized codes a block's residual Add reads beside the next conv. Planned before lowering and lowered only when their Add is reached
+    /// without a conv epilogue having taken it as a scaled addend (<see cref="LowerDeferredInputs"/>).
+    /// </summary>
+    private void PlanDeferredDequants()
+    {
+        if (!s_epilogueFakeQuant || DiagnosticSwitches.NoFusion)
+        {
+            return;
+        }
+
+        foreach (var n in _segment.Nodes)
+        {
+            if (DequantOperands(n) is not null && SoleConsumer(n.Output) is { Op.Name: "Add", Inputs.Length: 2 } add && add.Output.Shape.Equals(n.Output.Shape)
+                && !_absorbed.Contains(n) && !_absorbed.Contains(add))
+            {
+                _deferredDequants.Add(n);
+            }
+        }
+    }
+
+    /// <summary>The codes and the factor of a dequantizing product <c>Mul(Clip(...), d)</c> (d a one-element f32 constant, codes f32 of the product's shape), else null.</summary>
+    private (Value Codes, Value Factor)? DequantOperands(Node n)
+    {
+        if (n.Op.Name != "Mul" || n.Inputs.Length != 2 || n.Outputs.Length != 1)
+        {
+            return null;
+        }
+
+        for (int k = 0; k < 2; k++)
+        {
+            var codes = n.Inputs[k];
+            var factor = n.Inputs[1 - k];
+            // The codes have other readers too (the next conv): a sole Mul belongs to its fake-quantization chain instead.
+            if (codes.Producer is { Op.Name: "Clip" } && codes.Type == Tensors.DataType.F32 && !IsStatic(codes) && StaticScalar(factor)
+                && codes.Shape.Equals(n.Output.Shape) && _consumers.TryGetValue(codes, out var readers) && readers.Count > 1)
+            {
+                return (codes, factor);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Lowers the deferred dequantizing products (<see cref="PlanDeferredDequants"/>) among <paramref name="n"/>'s inputs before <paramref name="n"/>.</summary>
+    private void LowerDeferredInputs(Node n, CpuDevice device)
+    {
+        if (_deferredDequants.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var input in n.Inputs)
+        {
+            if (input.Producer is { } p && _deferredDequants.Remove(p) && !_absorbed.Contains(p))
+            {
+                Lower(p, device);
+            }
+        }
+    }
+
+    private bool StaticScalar(Value v) => v.Type == Tensors.DataType.F32 && IsStatic(v) && IsOneElement(v);
 
     /// <summary>
     /// SiLU written out as <c>Mul(v, Sigmoid(v))</c> (common in exported YOLO / EfficientNet graphs): v has exactly these two
