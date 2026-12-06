@@ -94,6 +94,9 @@
 // Y_STRIDE, the residual stream a following row norm reads; the argument after y): y = res + product, one round-to-nearest f32 add (no
 // contraction), the Add the row norm's group computed before (#1149's F8N_RES / H_RES for the FP4 GEMM); y may be res. A fragment's
 // residual pairs are loaded before any of its stores (in place, a load issued after a store waits for it).
+// RES16_IN / RES16_OUT (with F4_RES, #1944: the bf16 residual stream of #1483): at steps of that many rows or more (1: every step, no
+// runtime test; 0: never) res is read / y is written as bf16 words (element (t, n) as 16-bit word t Y_STRIDE + n, rounded to nearest even
+// after the f32 add), as gemm_fp8_native.cu's RES16_IN / RES16_OUT.
 //
 // MULTI (2 or 3): the q / k / v group sharing x as one launch over the concatenated rows of its matrices (N all rows, MULTI_O1 /
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.
@@ -161,6 +164,15 @@ typedef unsigned long long f4n_u64;
 #endif
 #if F4_RES && (DUAL || F4_QOUT || MULTI || Y_BF16 || F4_MOE)
 #error "gemm_fp4_native: F4_RES needs a dense single product with an f32 store"
+#endif
+#ifndef RES16_IN
+#define RES16_IN 0
+#endif
+#ifndef RES16_OUT
+#define RES16_OUT 0
+#endif
+#if (RES16_IN || RES16_OUT) && !F4_RES
+#error "gemm_fp4_native: RES16_IN / RES16_OUT without F4_RES"
 #endif
 #ifndef F4_WP
 #define F4_WP 0
@@ -434,8 +446,8 @@ static __device__ __forceinline__ void f4n_st1(float* a, float v, bool live)
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f4n_u32)live) : "memory");
 }
 
-#if Y_BF16
-// Y_BF16: v0, v1 rounded to bf16 (to nearest even) as one 32-bit word, v0 in the low half (element n, then n + 1).
+#if Y_BF16 || RES16_OUT
+// Y_BF16 / RES16_OUT: v0, v1 rounded to bf16 (to nearest even) as one 32-bit word, v0 in the low half (element n, then n + 1).
 static __device__ __forceinline__ void f4n_sth2(f4n_u16* a, float v0, float v1, bool live)
 {
     asm volatile("{\n .reg .pred q;\n .reg .b32 h;\n setp.ne.u32 q, %3, 0;\n cvt.rn.bf16x2.f32 h, %2, %1;\n @q st.global.b32 [%0], h;\n}\n"
@@ -1653,22 +1665,42 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             }
         }
 #else
+#if RES16_OUT
+        // The sum as bf16 from that step's rows on (block-uniform; 1: every step).
+        const bool out16 = RES16_OUT == 1 || p.T >= RES16_OUT;
+#endif
 #pragma unroll
         for (int i = 0; i < F4_FM; i++)
         {
 #if F4_RES
             // The fragment's residual pairs, loaded before any of its stores (y may be res: a load after a store waits to be issued). Rows
-            // without an output read row 0's (in bounds) and store nothing.
+            // without an output read row 0's (in bounds) and store nothing. RES16_IN: as bf16 pairs from that step's rows on (block-uniform).
+#if RES16_IN
+            const bool res16 = RES16_IN == 1 || p.T >= RES16_IN;
+#endif
             float2 rv[2][F4_FN];
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
                 const f4n_u32 rt = yrow(ct, wm * F4_TM + i * 16 + g + h * 8);
-                const float* rr = p.res + (f4n_u64)(rt != ~0u ? rt : 0u) * ct.ys;
+                const f4n_u64 rrow = (f4n_u64)(rt != ~0u ? rt : 0u) * ct.ys;
+                const float* rr = p.res + rrow;
+#if RES16_IN
+                const f4n_u16* rr16 = (const f4n_u16*)p.res + rrow;
+#endif
 #pragma unroll
                 for (int j = 0; j < F4_FN; j++)
                 {
                     const f4n_u32 n = ct.n0 + wn * F4_TN + j * 8 + c4 * 2;
+#if RES16_IN
+                    if (res16)
+                    {
+                        // Two bf16 words (4-byte aligned: n and Y_STRIDE are even), widened exactly.
+                        const f4n_u32 w = n + 1 < ct.nb ? *(const f4n_u32*)(rr16 + n) : (f4n_u32)rr16[min(n, ct.nb - 1)];
+                        rv[h][j] = make_float2(__uint_as_float(w << 16), __uint_as_float(w & 0xffff0000u));
+                        continue;
+                    }
+#endif
                     rv[h][j] = n + 1 < ct.nb ? *(const float2*)(rr + n) : make_float2(rr[min(n, ct.nb - 1)], 0.0f);
                 }
             }
@@ -1716,6 +1748,15 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                     f4n_sth2(yh + n, v0, v1, live && n + 1 < ct.nb);
                     f4n_sth1(yh + n, v0, live && n + 1 == ct.nb);
 #else
+#if RES16_OUT
+                    if (out16)
+                    {
+                        f4n_u16* yh16 = (f4n_u16*)ct.yb + (f4n_u64)t * ct.ys;
+                        f4n_sth2(yh16 + n, v0, v1, live && n + 1 < ct.nb);
+                        f4n_sth1(yh16 + n, v0, live && n + 1 == ct.nb);
+                        continue;
+                    }
+#endif
                     f4n_st2(yr + n, v0, v1, live && n + 1 < ct.nb);
                     f4n_st1(yr + n, v0, live && n + 1 == ct.nb);
 #endif

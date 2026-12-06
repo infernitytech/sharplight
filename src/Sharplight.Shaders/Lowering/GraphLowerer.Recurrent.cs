@@ -103,14 +103,15 @@ internal sealed partial class GraphLowerer
             macros[key] = value;
         }
 
-        // conv1d_tokens writes the new states itself (#1927; multi-sequence form, TOK >= KS - 1, not the q / k planes form): the block
+        // conv1d_tokens writes the new states itself (#1927; multi-sequence form, TOK >= KS - 1, KS <= 16 (not #1955's CONV_STATE_LOADS
+        // tap loop), not the q / k planes form): the block
         // holding a run's first KS - 1 rows, or for a run straddling a block boundary the second of the two blocks to arrive at the
         // boundary's counter (one per boundary and 128-channel workgroup; the binding is in every conv kernel's parameters, CONV_ARRIVALS).
         // The planes form keeps conv1d_state: fused, its launch took 15.9 µs per layer instead of 12.6 + 3.0 on CUDA (RTX 4090; it had
         // 96 registers already), 13.9 instead of 11.0 + 3.3 on Vulkan (benchmarks/1927.md).
         long groups = Grid.Div(C, 128);
         long rowsMax = x.Symbol is null ? x.Shape[0] : Bound(Dim.Sym(x.Symbol));
-        var arrivals = runs is not null && parallelForm && tok >= KS - 1 && DiagnosticSwitches.Conv1dStateFused
+        var arrivals = runs is not null && parallelForm && tok >= KS - 1 && KS <= 16 && DiagnosticSwitches.Conv1dStateFused
             ? ConvArrivals((Grid.Div(rowsMax, tok) + 2) * groups) : null;
         if (arrivals is not null)
         {

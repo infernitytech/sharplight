@@ -129,10 +129,10 @@ internal sealed partial class GraphLowerer
     /// True when matmul <paramref name="p"/> (on the FP4 GEMM, <see cref="UseNativeFp4Gemm(MatMulPlan)"/>) adds the residual Add
     /// <paramref name="epilogue"/> in the store of its prompt tiles (<c>F4_RES</c>, #1554; <see cref="Fp4ResidualMinRows"/>).
     /// The FP4 GEMM computes every row alike at every row count and the add is the norm's f32 add, so batch-invariant serving keeps it.
-    /// Not with a bf16 residual input (#1483, <see cref="ResidualBf16MinRows"/>): the FP4 store reads f32 rows, so the norm adds it.
+    /// With the bf16 residual stream (#1483, #1944) it reads and stores bf16 planes (<c>RES16_IN</c> / <c>RES16_OUT</c>, <see cref="ResidualBf16MinRows"/>).
     /// </summary>
     private bool UseResidualFp4Gemm(MatMulPlan p, MatMulEpilogue epilogue)
-        => !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue) && !ResidualInputIsBf16(epilogue.Group[0], p.Node);
+        => !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);
 
     /// <summary>
     /// Lowers a residual Add + row norm unit with its matmul (<see cref="FoldResidualMatMuls"/>): the matmul with the Add as its epilogue where

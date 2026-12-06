@@ -123,6 +123,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Multi-sequence `conv1d_tokens` finds the block's first run with a subgroup search (`conv_runs_of`: each lane tests one start,
   `WaveActiveCountBits`; a binary search under `CONV_SUBGROUP=0`), passes the next TOK entries between lanes and loads every window
   input before any store — a row-by-row walk over the runs (next entry, then its state) cost two dependent loads per one-row decode run.
+  Those register windows select each tap's carried value over the KS - 1 state rows (TOK x KS x (KS - 1) unrolled selects): filters
+  longer than 16 taps (Evo2's 128-tap HCL convs) take `CONV_STATE_LOADS` instead, a tap loop loading x or the run's state per tap
+  (#1955: Slang never finished the KS = 128 window form on CUDA or Vulkan). Keep compile cost in mind for any macro-sized unrolled loop.
   Its plain form (not the planes form) also writes the new states (#1927, benchmarks/1927.md; `STATE_FUSED`, `SHARPLIGHT_CONV1D_STATE_FUSED=0`
   off), so no `conv1d_state` launch: a run ending in its block at its last row from the row's window, the block's last run continuing past
   it by its readers' block (three x loads with the inputs), a run whose first KS - 1 rows cross a block boundary by the second block to

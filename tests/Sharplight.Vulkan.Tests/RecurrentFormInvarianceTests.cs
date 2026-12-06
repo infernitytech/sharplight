@@ -23,6 +23,8 @@ public sealed class RecurrentFormInvarianceTests
     [InlineData(128, 4, true, true)]
     [InlineData(96, 2, false, true)]
     [InlineData(16, 6, false, false)]
+    [InlineData(40, 24, true, true)]   // long filters: conv1d_tokens' per-tap loads (CONV_STATE_LOADS, #1955)
+    [InlineData(64, 128, false, false)]   // Evo2's HCL filter length; the register windows did not compile (#1955)
     public void CausalConv(int channels, int taps, bool silu, bool bias)
     {
         var tg = new TG();

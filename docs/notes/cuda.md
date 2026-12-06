@@ -478,7 +478,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   that output's dirty lines. The norm, `quantize_fp4` and `rope_qkv` at 8,192 rows run at ~1.7-1.9 TB/s counting that, i.e. at the DRAM
   ceiling: they only get faster by moving fewer bytes (fold a pass into the producer's store, keep values in registers instead of reading
   twice, 16-bit planes: #1483 / #1572 / #1571). No performance counters in the 9031898e6dc8 container (`ncu`: ERR_NVGPUCTRPERM).
-- bf16 down input under `MatrixPrecision.Reduced` (#1572, docs/benchmarks/1572.md, `GraphLowerer.EmitDualFp4GemmBf16`): the dense dual
+- bf16 down input (#1572, docs/benchmarks/1572.md, `GraphLowerer.EmitDualFp4GemmBf16`; under every precision since #1944, owners' decision
+  Q83 — but the dense form only runs where the `F4_QOUT` row store of #1476 does not, i.e. with `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`): the dense dual
   gate / up FP4 GEMM stores SiLU·mul as bf16 (`Y_BF16` with `DUAL`) into the first half of the f32 value's memory once every reader takes the
   FP4 rows (`ReadersUseCopy`, deferred), and `quantize_fp4` reads it (`Q4N_BF16`). It runs at every row count (`NativeFp4MinRows` 1 only),
   never mixed with f32 steps: a step-dependent precision would break batch invariance. `SHARPLIGHT_FP4_DUAL_BF16` overrides it. FP4 PPL
@@ -497,13 +498,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
   In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
   cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.
-- bf16 residual stream (#1483, docs/benchmarks/1483.md, `GraphLowerer.ResidualBf16.cs`, opt-in `SHARPLIGHT_RESIDUAL_BF16=1`): the residual
+- bf16 residual stream (#1483, docs/benchmarks/1483.md, `GraphLowerer.ResidualBf16.cs`; default since #1944 per store: FP8 / NVFP4 stores
+  under Strict / Fast / Reduced, the f16 / bf16-weight store only under Fast / Reduced (Strict keeps dense BF16 models f32), never under
+  `MatrixPrecision.Full` or batch-invariant loads (`ResidualBf16Stream(quantizedWeights)`), `SHARPLIGHT_RESIDUAL_BF16=0` / `=1` forces it): the residual
   stores of #1149 read / write the residual as a bf16 plane (`RES16_IN` / `RES16_OUT` row thresholds in `gemm_f16_native.cu`, `gemm_fp8_native.cu`,
-  `gemm_fp8_tma.cu`; element e = 16-bit word e) from their prompt rows on; the plane's readers (its own norm's stored form, the next residual
-  group's store or norm) are a `Bf16Plane.Readers` set that must be empty after lowering. The FP4 store (`F4_RES`) reads f32 only, so a bf16
-  residual input leaves that Add to the norm. Never let a store read and write overlapping residual planes of different widths (other
+  `gemm_fp8_tma.cu` and, since #1944, the FP4 GEMM's `F4_RES` from its 768 rows; element e = 16-bit word e) from their prompt rows on; the plane's readers (its own norm's stored form, the next residual
+  group's store or norm) are a `Bf16Plane.Readers` set that must be empty after lowering. Never let a store read and write overlapping residual planes of different widths (other
   threads' elements). Exactly "round the residual to bf16 after every add" (logits equal an emulation bit for bit); +2-19x KL to Full on
-  bf16 models, 0.5-1.2 % of a prompt step on the 4090 — kept opt-in pending a decision.
+  bf16 models, 0.5-1.2 % of a prompt step on the 4090; wikitext-2 PPL within noise on Qwen3-8B-FP4 / -FP8 (docs/benchmarks/1944.md).
 - Int8 implicit-GEMM conv (#1709, docs/benchmarks/1709.md, `conv_int8.cu`, `GraphLowerer.ConvInt8.cs`): convs with the `int8_codes` attribute
   (static int8 QDQ CNNs, `QuantizedProducts`) on `NativeGemmInt8` devices, every matrix precision (exact int32 sums). x is int8 channels-last
   [N][H][W][CP] (CP = C padded to 4 / 8 / a multiple of 16 = the cp.async size), written by the producing int8 conv's store (`CI8_Y8`, staged

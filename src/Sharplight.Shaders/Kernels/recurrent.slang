@@ -188,6 +188,14 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 #ifndef TOK
 #define TOK 8
 #endif
+// CONV_STATE_LOADS (#1955, multi-sequence conv1d_tokens): every tap of a row loads its input (x inside the row's run, else the run's
+// carried state) instead of the windows below, which hold x and the state rows of the block's runs in registers and select each
+// tap's carried value over the KS - 1 state rows: TOK x KS x (KS - 1) unrolled selects, ~130K at Evo2's 128-tap HCL filters, which
+// Slang did not compile within 20 minutes. Default for filters longer than 16 taps (the short convs of Mamba / delta-net layers keep
+// the register windows of #1910).
+#ifndef CONV_STATE_LOADS
+#define CONV_STATE_LOADS (KS > 16)
+#endif
 
 // Input of channel c at run-local index i (negative: from the carried state, zero for a fresh sequence).
 float conv_in(ConvParams p, float* state, uint tBeg, bool fresh, int i, uint c)
@@ -278,6 +286,9 @@ uint conv_runs_of(ConvParams p, uint r, out int4 rr[TOK])
 #endif
 
 #if MULTI_SEQ && STATE_FUSED
+#if CONV_STATE_LOADS
+#error STATE_FUSED needs the register-window form (KS <= 16), not CONV_STATE_LOADS
+#endif
 // STATE_FUSED (#1927; multi-sequence form): conv1d_tokens writes the new states itself instead of conv1d_state's second launch.
 // A run's old state is read by its first KS - 1 rows (its "readers"), so its new state may be written only once they have read it.
 // Every run starts in one block, and
@@ -375,6 +386,12 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
         int4 rr[TOK];
         uint u0 = conv_runs_of(p, r0, rr);
         uint cc = min(c, C - 1);   // threads past C (a partial workgroup) compute a copy of the last channel and store nothing
+#if CONV_STATE_LOADS
+#if HAS_BIAS
+        float bias = p.bias[cc];
+#endif
+        float* wc = p.w + uint64_t(cc) * KS;
+#else
         float xw[TOK + KS - 1];   // x rows r0 - (KS - 1) .. r0 + TOK - 1
         [ForceUnroll]
         for (uint j = 0; j < TOK + KS - 1; j++)
@@ -439,11 +456,31 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #endif
         float tailNv[KS - 1];
         [ForceUnroll] for (int m = 0; m < KS - 1; m++) tailNv[m] = ownTail ? x_load(p, uint(tail.y + tail.z - (KS - 1) + m), cc) : 0.0;
+#endif   // STATE_FUSED
 #endif
         [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
             uint t = r0 + i;
+#if CONV_STATE_LOADS
+            // The row's run: the last of the block's runs starting at or before it (starts ascend). Rows are the same for every
+            // thread of the workgroup, so the taps' branches are uniform.
+            int4 run = rr[0];
+            [ForceUnroll] for (uint j = 1; j <= i; j++) run = rr[j].y <= int(t) ? rr[j] : run;
+            int runRows = run.z;
+            float s = 0;
+            if (t < p.T)
+            {
+                float* carried = p.state + uint64_t(run.x) * (KS - 1) * C + cc;
+                for (int j = 0; j < KS; j++)
+                {
+                    // Input row t - (KS - 1) + j: x inside the run, else the run's carried state (zero for a fresh sequence).
+                    int g = int(t) - (KS - 1) + j;
+                    float v = g >= run.y ? x_load(p, uint(g), cc) : run.w == 0 ? 0.0 : carried[uint64_t(KS - 1 + g - run.y) * C];
+                    s = fma(v, wc[j], s);
+                }
+            }
+#else
             // The row's run: the last of the block's runs starting at or before it (starts ascend).
             int runStart = start[0], runRows = count[0];
             float sm[KS - 1] = stv[0];
@@ -496,6 +533,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
                 [ForceUnroll] for (int m = 0; m < KS - 1; m++) p.state[(uint64_t(runSnap.y) * (KS - 1) + m) * C + c] = in[m + 1];
             }
 #endif
+#endif   // STATE_FUSED
 #endif
 #if HAS_BIAS
             s += bias;
