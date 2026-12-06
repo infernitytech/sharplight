@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text;
+using Sharplight.Models;
 using Sharplight.Graph;
 using Sharplight.Tensors;
 
@@ -7,6 +9,8 @@ namespace Sharplight.Shaders.Lowering;
 // Sequence convolutions over a time axis (audio codecs, vocoders, speech encoders).
 internal sealed partial class GraphLowerer
 {
+    private readonly Dictionary<Value, TensorRef> _lstmWeights = [];
+
     /// <summary>
     /// Conv1d (see <c>StandardOps.Conv1d</c>) as a generated kernel: one thread per output (position, channel) sums the taps of its group's
     /// input channels with zero padding. The input length is read at run time, so the time axis may be symbolic. Weights of any float type
@@ -459,17 +463,101 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Lstm (see <c>StandardOps.Lstm</c>): one workgroup walks the time steps (<c>lstm.slang</c>); with spans one workgroup per sequence.
+    /// The kernel reads the recurrent weights transposed (<see cref="LstmRecurrentWeights"/>), so the threads of a step read adjacent
+    /// columns (#1858).
     /// </summary>
     private void LowerLstm(Node n)
     {
         var gates = AsDenseF32(Ref(n.Inputs[0]), "lstm-gates");
-        var w = AsDenseF32(Ref(n.Inputs[1]), "lstm-w");
+        var w = LstmRecurrentWeights(n.Inputs[1]);
         var spans = n.Inputs.Length > 2 ? DenseInput(n.Inputs[2], "lstm-spans") : null;
         var y = Produce(n.Output);
-        long h = w.Shape[1];
-        var macros = Macros(("H", h), ("REVERSE", n.Attributes.Get("reverse", false)), ("PER", (h + 255) / 256), ("SPANS", spans is not null));
+        long h = w.Shape[0];
+        var macros = Macros(("H", h), ("REVERSE", n.Attributes.Get("reverse", false)), ("PER", (h + 255) / 256), ("SPANS", spans is not null),
+            ("WF16", w.Type == DataType.F16), ("KS", DiagnosticSwitches.LstmKSplit ?? 1));
         Emit($"lstm {n.Output.Name}", [n], [Always(Lib("lstm.slang", "lstm", macros), b => new Grid(spans is null ? 1u : (uint)Rows(b, spans)))],
             [Pointer(gates), Pointer(w), Pointer(y), .. spans is null ? [] : (KernelArg[])[Pointer(spans)], TokenArg(gates)],
             spans is null ? [gates, w] : [gates, w, spans], [y]);
+    }
+
+    /// <summary>
+    /// The recurrent weights of an Lstm ([4H, H]) as the dense [H, 4H] transpose <c>lstm.slang</c> reads, f32 or f16: a weight or constant
+    /// is transposed on the host when uploaded (f16 stays f16, f32 / bf16 become f32, or f16 under <see cref="Runtime.MatrixPrecision.Reduced"/>),
+    /// a computed value by a copy kernel (f32).
+    /// </summary>
+    private TensorRef LstmRecurrentWeights(Value weight)
+    {
+        if (_lstmWeights.TryGetValue(weight, out var cached))
+        {
+            return cached;
+        }
+
+        TensorRef r;
+        if (weight.Kind is ValueKind.Weight or ValueKind.Constant && weight.Type.BlockSize == 1 && weight.Shape.Rank == 2
+            && (weight.Type == DataType.F32 || weight.Type == DataType.F16 || weight.Type == DataType.BF16))
+        {
+            long rows = weight.Shape[0].Fixed;
+            long columns = weight.Shape[1].Fixed;
+            var sourceType = weight.Type;
+            // f16 weights stay f16; f32 / bf16 ones become f16 only under MatrixPrecision.Reduced: they feed the recurrent state, which the
+            // other precisions keep f32-accurate (as ConvValueBf16).
+            var type = sourceType == DataType.F16 || _opt.Compile.AllowReducedPrecision ? DataType.F16 : DataType.F32;
+            byte[] Original()
+            {
+                if (weight.Kind == ValueKind.Constant)
+                {
+                    return weight.ConstantData!;
+                }
+
+                var bytes = new byte[sourceType.ByteSize(rows * columns)];
+                weight.Weight!.Source.Read(0, bytes);
+                return bytes;
+            }
+
+            byte[] Transposed()
+            {
+                var source = Original();
+                if (type != sourceType)
+                {
+                    var values = WeightValues.Decode(sourceType, source);
+                    source = type == DataType.F16
+                        ? MemoryMarshal.AsBytes(values.Select(v => (Half)Math.Clamp(v, -65504f, 65504f)).ToArray().AsSpan()).ToArray()
+                        : MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+                }
+
+                int element = type.BlockBytes;
+                var result = new byte[source.Length];
+                for (long row = 0; row < rows; row++)
+                {
+                    for (long c = 0; c < columns; c++)
+                    {
+                        source.AsSpan((int)((row * columns + c) * element), element).CopyTo(result.AsSpan((int)((c * rows + row) * element), element));
+                    }
+                }
+
+                return result;
+            }
+
+            WeightInfo Create() => new()
+            {
+                Name = $"{weight.Name}:{type.Name}:lstm-transposed",
+                Type = type,
+                Shape = new Shape(columns, rows),
+                Source = new TransientWeightSource(type.ByteSize(rows * columns), Transposed),
+            };
+
+            var info = weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, ("lstm-transposed", type.Name, rows, columns), Create) : Create();
+            r = new TensorRef(NewBuffer(BufferKind.Weight, info.Name, info.ByteSize, w: info), 0, type, [columns, rows], [rows, 1], null);
+        }
+        else
+        {
+            var w = Ref(weight);
+            var view = w with { Shape = [w.Shape[1], w.Shape[0]], Strides = [w.Strides[1], w.Strides[0]] };
+            r = Temp(DataType.F32, view.Shape, null);
+            EmitCopy(view, r, "lstm-w-transpose");
+        }
+
+        _lstmWeights[weight] = r;
+        return r;
     }
 }
