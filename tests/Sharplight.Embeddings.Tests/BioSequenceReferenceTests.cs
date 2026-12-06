@@ -61,7 +61,7 @@ public class BioSequenceReferenceTests
         var reference = Env.Reference(model);
         var esm = Load(model, format, device);
         var ct = TestContext.Current.CancellationToken;
-        Assert.Equal(reference.GetProperty("vocabulary").EnumerateArray().Select(v => v.GetString()!), esm.Vocabulary);
+        Assert.Equal(TokenizerVocabulary(reference), esm.Vocabulary);
 
         // Embeddings: the residue tokens and their mean hidden state.
         var sequences = reference.GetProperty("sequences").EnumerateArray().Select(s => s.GetString()!).ToList();
@@ -249,6 +249,19 @@ public class BioSequenceReferenceTests
     }
 
     // The residue tokens of a fixture's token ids: ESM frames them with <cls> ... <eos>, Caduceus only appends [SEP].
+    // The reference's vocabulary without the "<i>" placeholders some fixtures (Caduceus) list for head rows past the tokenizer's tokens:
+    // Vocabulary holds only the tokenizer's tokens (the padded rows still count in the log-softmax).
+    private static List<string> TokenizerVocabulary(System.Text.Json.JsonElement reference)
+    {
+        var vocabulary = reference.GetProperty("vocabulary").EnumerateArray().Select(v => v.GetString()!).ToList();
+        while (vocabulary.Count > 0 && vocabulary[^1] == $"<{vocabulary.Count - 1}>")
+        {
+            vocabulary.RemoveAt(vocabulary.Count - 1);
+        }
+
+        return vocabulary;
+    }
+
     private static int[] Residues(System.Text.Json.JsonElement reference, int[] tokens)
     {
         int before = reference.TryGetProperty("special_tokens_before", out var b) ? b.GetInt32() : 1;
