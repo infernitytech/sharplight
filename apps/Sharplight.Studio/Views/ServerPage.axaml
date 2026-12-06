@@ -173,12 +173,12 @@
             <TextBlock Classes="h3" Text="Request log" VerticalAlignment="Center" />
           </DockPanel>
           <Grid ColumnDefinitions="80,64,*,64,80,140" Margin="0,0,0,2">
-            <TextBlock Classes="section" Text="TIME" />
-            <TextBlock Grid.Column="1" Classes="section" Text="METHOD" />
-            <TextBlock Grid.Column="2" Classes="section" Text="PATH" />
-            <TextBlock Grid.Column="3" Classes="section" Text="STATUS" />
-            <TextBlock Grid.Column="4" Classes="section" Text="TIME" />
-            <TextBlock Grid.Column="5" Classes="section" Text="CLIENT" />
+            <TextBlock Classes="section" Text="Time" />
+            <TextBlock Grid.Column="1" Classes="section" Text="Method" />
+            <TextBlock Grid.Column="2" Classes="section" Text="Path" />
+            <TextBlock Grid.Column="3" Classes="section" Text="Status" />
+            <TextBlock Grid.Column="4" Classes="section" Text="Time" />
+            <TextBlock Grid.Column="5" Classes="section" Text="Client" />
           </Grid>
           <TextBlock Classes="muted" Text="No requests yet." IsVisible="{Binding !Log.Count}" />
           <ItemsControl ItemsSource="{Binding Log}" MaxHeight="360">

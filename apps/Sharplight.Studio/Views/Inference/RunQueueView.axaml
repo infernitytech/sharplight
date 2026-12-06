@@ -12,7 +12,7 @@
                       ToolTip.Tip="Show or hide the runs" AutomationProperties.Name="Show runs">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <Path x:Name="RunsChevron" Classes="icon" Data="{StaticResource IconChevronDown}" Width="10" Height="10" VerticalAlignment="Center" />
-            <TextBlock Classes="section" Text="RUNS" VerticalAlignment="Center" />
+            <TextBlock Classes="section" Text="Runs" VerticalAlignment="Center" />
             <TextBlock Classes="caption" Text="{Binding Items.Count}" VerticalAlignment="Center" IsVisible="{Binding !#RunsToggle.IsChecked}" />
           </StackPanel>
         </ToggleButton>

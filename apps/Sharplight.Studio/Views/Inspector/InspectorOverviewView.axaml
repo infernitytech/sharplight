@@ -29,7 +29,7 @@
             </StackPanel>
             <ItemsControl ItemsSource="{Binding Package}" />
             <Border Classes="divider" Margin="0,4" />
-            <TextBlock Classes="section" Text="SIZE BY SECTION KIND" />
+            <TextBlock Classes="section" Text="Size by section kind" />
             <ItemsControl ItemsSource="{Binding KindTotals}" />
           </StackPanel>
         </Border>
