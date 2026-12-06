@@ -8,6 +8,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
   Their GPU cases pass on an RTX 4090 (#299; which suite on Vulkan / CUDA: section 8.3), so a failure there is a regression.
 
+- Tiny Evo 1 / StripedHyena model (#1849): artifact `models/tiny-random-evo-issue-1849.tar.gz` (extract into `~/models/hf` with `-x`), from
+  `tests/Sharplight.Embeddings.Tests/Fixtures/make_evo_reference.py --make-tiny` (seed 0; the fixture `evo-tiny-random-evo.json` belongs to this
+  exact file — regenerate both together). Used by EvoReferenceTests and the recurrent-form suites (RecurrentRollbackTests, StepStateSnapshotTests,
+  PrefixCacheParityTests) as the `ModalScan` case.
+
 - Tiny Stable Audio models (#1538): artifacts `models/tiny-random-stable-audio-issue-1538.tar.gz` and `models/tiny-random-stable-audio-3-issue-1538.tar.gz`
   (extract into `~/models/audio-models` with `-x`). The generators (`tools/make-tiny-stable-audio*.py`) draw random weights that differ per torch version, so
   never compare generated audio against in-source hashes: `SeedCompatibilityTests` rebuilds the 32-bit seeds' noise streams instead. Regenerating
