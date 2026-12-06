@@ -1184,6 +1184,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 
     /// <summary>
+    /// True (default): with <see cref="AttentionKvHalfCopy"/>, the projection's f16 copy also holds the query columns, which <c>fe</c> reads
+    /// as f16 rows (<c>Q_F16</c>, #1720) instead of converting the f32 queries; where every query reader does, the store skips their f32
+    /// rows too (no f32 rows at all). <c>SHARPLIGHT_ATTN_Q_F16_COPY=0</c> keeps the f32 query columns.
+    /// </summary>
+    public static bool AttentionQueryHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_Q_F16_COPY");
+
+    /// <summary>
     /// True (default): bidirectional attention on <c>fe</c>'s register softmax whose output only split-f16 GEMMs read (an encoder's o
     /// projection) writes their block-scaled (or block-split) rows from its epilogue (<c>O_SPLIT</c>, #1712) instead of f32 rows and a
     /// <c>split_rows</c> launch per layer; <c>SHARPLIGHT_ATTN_SPLIT_OUT=0</c> keeps the f32 output.

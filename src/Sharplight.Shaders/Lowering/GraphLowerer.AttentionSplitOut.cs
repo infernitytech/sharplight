@@ -23,6 +23,12 @@ internal sealed partial class GraphLowerer
         public required List<KernelVariant> Variants { get; init; }
 
         /// <summary>
+        /// <see cref="Variants"/> (same steps) built for another plan of the same attention: the one reading its queries from the
+        /// projection's f16 copy (<see cref="QueryHalfPlan"/>, #1720).
+        /// </summary>
+        public required Func<AttentionPlan, List<KernelVariant>> FormsFor { get; init; }
+
+        /// <summary>
         /// The quantization scale of an <c>O_Q8</c> store (<see cref="PlanAttentionQ8Output"/>, #1715: the rows are integer q8_1 codes, the
         /// scale the launch's last argument), or null for the split rows of <c>O_SPLIT</c>.
         /// </summary>
@@ -102,22 +108,24 @@ internal sealed partial class GraphLowerer
         });
         bool Stores(Bindings b) => used && written(Rows(b, q));
         var halves = code == ActivationCode.ScaledF16Blocks ? "1" : "2";
-        KernelVariant Form(int mode, Func<Bindings, bool> when)
-            => FlashVariant(plan, keySplits, new Dictionary<string, string>
+        KernelVariant Form(AttentionPlan forPlan, int mode, Func<Bindings, bool> when)
+            => FlashVariant(forPlan, keySplits, new Dictionary<string, string>
             {
                 ["O_SPLIT"] = mode.ToString(CultureInfo.InvariantCulture),
                 ["O_SPLIT_HALVES"] = halves,
             }) with { When = when };
+        List<KernelVariant> Forms(AttentionPlan forPlan) =>
+        [
+            Form(forPlan, 1, b => Stores(b) && Rows(b, q) < skipFrom),
+            Form(forPlan, 2, b => Stores(b) && Rows(b, q) >= skipFrom),
+        ];
 
         var store = new AttentionSplitStore
         {
             Copy = copy,
             Stores = Stores,
-            Variants =
-            [
-                Form(1, b => Stores(b) && Rows(b, q) < skipFrom),
-                Form(2, b => Stores(b) && Rows(b, q) >= skipFrom),
-            ],
+            Variants = Forms(plan),
+            FormsFor = Forms,
         };
         return ([.. variants.Select(v => v with { When = b => v.When(b) && !Stores(b) })], store);
     }

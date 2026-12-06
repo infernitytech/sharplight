@@ -121,6 +121,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   every reader takes the rows (`ReadersUseCopyFrom`, deferred) `O_SPLIT` 2 skips the f32 rows. Only where fe is selected exactly at
   `FlashRowsWhen` (the launch holds the few-row `main` forms, fe and the scalar kernel: no decode / mixed / fm / native forms) and the output
   lies in the arena (not a segment output). `SHARPLIGHT_ATTN_SPLIT_OUT=0` disables it.
+- Encoder queries from the same f16 copy (#1720, docs/benchmarks/1720.md, CUDA and Vulkan): when the query columns start on a 16-column
+  boundary the `KvHalfCopy` starts there (`Column0`; `KvColumn0` is the first K / V column) and `fe` reads its queries from it (`Q_F16`:
+  staged as they are, `QS0` / `QS1` the copy's strides; not with `FA_SPLIT`). The query pointer differs, so `QueryHalfForms`
+  (`GraphLowerer.AttentionQueryHalfCopy.cs`) moves fe — and the `O_SPLIT` / `O_Q8` forms, rebuilt through `AttentionSplitStore.FormsFor` —
+  into launches of their own at fe's steps (label "f16 q"), under the same "fe exactly at `FlashRowsWhen`" rule. The store's third form
+  (`Y_HALF` 2 with `Y_HALF_F32` = `Y_HALF_C0`) skips every f32 column at the steps where all query readers take the copy
+  (`KvHalfCopy.QueryHalfOnly`, deferred); otherwise `Y_HALF_F32` = `KvColumn0` keeps the query columns' f32 rows. The matvec steps'
+  conversion converts the query columns too (fe runs from 5 rows). `SHARPLIGHT_ATTN_Q_F16_COPY=0` disables it.
 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an

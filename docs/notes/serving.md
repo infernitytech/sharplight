@@ -59,6 +59,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   steps' and the bound starved prompts (#1555: 0.12-0.26x vLLM on E4B). Its floor is also a prompt pace (waiting prompt rows enter within
   1/16 of a generation, whole tiles): a target below the decode-only step (Qwen3.8-27B at 20 ms) otherwise left prefilling streams idle.
   Results and the pace-divisor A/B: docs/benchmarks/1555.md.
+  `EngineOptions.MaxStepStretch` (#1685, off by default; `SHARPLIGHT_STEP_STRETCH`, `SHARPLIGHT_STEP_PACE_DIVISOR` for A/Bs) is the same bound
+  with target = X x `PromptRowCost.DecodeOnlyMs(decodeRows)`; `LatencyBounded` makes the engine learn the prices whenever either bound is set.
+  Chunked prompts cost the closed loop throughput through idle streams (a prefilling stream does not decode), not through per-row price
+  (flat at ~0.11 ms/row on the 27B from 64 to 1,024 rows). Turning it on by default needs #1761 (Vulkan K-quant 64-256-row chunks cost 2x
+  per row) and #1762 (prompt-bearing steps pay ~8-10 ms extra in serving). The closed-loop p99 gap to vLLM is wave synchrony (#1763).
+  Serving A/Bs on fedora-blackwell's desktop: check `nvidia-smi pmon` for the compositor (5-11 % SM when the desktop is in use) and
+  never build during a run; two default runs differed by 12 % (docs/benchmarks/1685.md).
   Default wave policy (#1138, §350): kept; the closed-loop p99 of `base` counts prompt-bearing gaps per stream (6-8 per 128 tokens), the whole-wave
   settings trade it for TTFT. Serving A/Bs need the host-load gate on (`MAX_LOAD` <= ~8 on fedora-blackwell): §349's 6 % `base` gap was host load.
 

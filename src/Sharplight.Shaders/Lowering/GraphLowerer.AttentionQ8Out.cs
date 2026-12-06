@@ -191,23 +191,26 @@ internal sealed partial class GraphLowerer
         bool Stores(Bindings b) => used && written(Rows(b, q));
         group.Stores = Stores;
         bool CodesOnly(Bindings b) => group.ReadersTakeRows && group.OnlyReader && group.ReadsRoot;
-        KernelVariant Form(int mode, Func<Bindings, bool> when)
-            => FlashVariant(plan, keySplits, new Dictionary<string, string>
+        KernelVariant Form(AttentionPlan forPlan, int mode, Func<Bindings, bool> when)
+            => FlashVariant(forPlan, keySplits, new Dictionary<string, string>
             {
                 ["O_Q8"] = mode.ToString(CultureInfo.InvariantCulture),
                 ["O_Q8_LO"] = F(group.Lo),
                 ["O_Q8_HI"] = F(group.Hi),
             }) with { When = when };
 
+        List<KernelVariant> Forms(AttentionPlan forPlan) =>
+        [
+            Form(forPlan, 1, b => Stores(b) && !CodesOnly(b)),
+            Form(forPlan, 2, b => Stores(b) && CodesOnly(b)),
+        ];
+
         var store = new AttentionSplitStore
         {
             Copy = copy,
             Stores = Stores,
-            Variants =
-            [
-                Form(1, b => Stores(b) && !CodesOnly(b)),
-                Form(2, b => Stores(b) && CodesOnly(b)),
-            ],
+            Variants = Forms(plan),
+            FormsFor = Forms,
             CodeScale = group.Scale,
         };
         return ([.. variants.Select(v => v with { When = b => v.When(b) && !Stores(b) })], store);
