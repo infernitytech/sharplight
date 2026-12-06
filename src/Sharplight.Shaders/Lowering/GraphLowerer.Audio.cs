@@ -80,6 +80,16 @@ internal sealed partial class GraphLowerer
     private const long Conv1dGemmDefaultMinRows = 16;
 
     /// <summary>
+    /// Metal's bound in place of <see cref="Conv1dGemmDefaultMinRows"/> (#1860, Apple M6, docs/benchmarks/1860.md): below
+    /// <see cref="Conv1dMidRowMinProduct"/> the direct kernel takes about the same time per layer from 16 to 96 rows (32 ↔ 32 k3 4.4-4.6 µs),
+    /// and the im2col GEMM's time steps up from 48 rows (5.1 → 7.3 µs), so at 48-96 rows the GEMM is 1.1-1.6x slower on every 32-channel shape.
+    /// From 128 rows the direct kernel's time steps up too and the GEMM wins or ties (32 ↔ 64 k3 1.42x, 32 ↔ 32 k5 1.48x, 32 ↔ 32 k3 1.00x at
+    /// 128 rows, 1.4-2.3x at 256). At 16-32 rows the GEMM is 4-22 % faster on 32 ↔ 64 k3 and 32 ↔ 32 k5 / k7 but 13 % slower on 32 ↔ 32 k3:
+    /// a single bound gives up the former for the 48-96-row losses.
+    /// </summary>
+    private const long Conv1dMetalSmallMinRows = 128;
+
+    /// <summary>
     /// Weight elements (outputs · channels · taps) from which a dense Conv1d takes the im2col form at every row count (#985): below 16 rows
     /// its product runs on the matvec kernels (up to 8 rows) or the split-K GEMM, which read the weight once for all rows, while the direct
     /// kernel reads it once per row. RTX 5090, CUDA (#1045, docs/benchmarks/1045.md): from 2^16 the im2col form wins at 1 row too
@@ -112,7 +122,10 @@ internal sealed partial class GraphLowerer
     {
         long product = outputs * reduction;
         long first = DiagnosticSwitches.Conv1dGemmMinRows
-            ?? (product >= Conv1dFewRowMinProduct ? 1 : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows : Conv1dGemmDefaultMinRows);
+            ?? (product >= Conv1dFewRowMinProduct ? 1
+                : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows
+                : _opt.Target == ShaderTarget.Metal ? Conv1dMetalSmallMinRows
+                : Conv1dGemmDefaultMinRows);
         if (first <= 0 || outputs < 32 || reduction < 64 || reduction % 32 != 0 || WeightFormat(weightType) is null)
         {
             return null;
