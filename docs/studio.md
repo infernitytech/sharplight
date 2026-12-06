@@ -404,7 +404,6 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - KV cache type: *Auto (model's default)* (default since #1056; the engine gets no type, so checkpoints that declare an FP8 KV cache build
     `f8e4m3_b32` and others f16, docs/kv-cache.md 2.4), F16, Q8_0, FP8, Q4_0 or F32. Estimates and fit suggestions size Auto with the
     type the model gets (`IModelRuntime.ResolveKvCacheTypeAsync`; download badges with f16), and the loaded model's line shows the type it built;
-  - n-gram and MTP speculative drafts;
   - CPU offload, *Split experts from their layers* (`TaskLoadOptions.Experts.SplitFromLayers`), and with *Read experts from disk* the
     expert reads in flight (0 = automatic), the layers read ahead (0-2), the *Expert reader*, the *Expert cache policy* and the system
     memory kept free beside the cache (0 = 4 GiB) (`TaskLoadOptions.Experts.*`, #497, #1081);
@@ -545,7 +544,7 @@ Anthropic endpoints switched on or off separately.
 - tokens;
 - prefill and decode speed;
 - time to first token (median and p95);
-- speculative-decoding acceptance.
+- speculative-decoding acceptance (recorded for Sharplight Server engines; the open engine never speculates).
 
 The dashboard filters by time range and model and charts the speeds, latency and token volumes. It also has a per-model table
 and the recent requests. A live strip shows decode throughput, CPU, engine activity and device memory.

@@ -25,7 +25,7 @@ public sealed class ScopedOwnVoiceTests : IAsyncLifetime
     private readonly RecordingUsageObserver _usage = new();
     private readonly string _folder = Directory.CreateTempSubdirectory("voices-").FullName;
     private FakeBatchDecoder _decoder = null!;
-    private InferenceEngine _engine = null!;
+    private SequentialEngine _engine = null!;
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
@@ -40,7 +40,7 @@ public sealed class ScopedOwnVoiceTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _decoder = new FakeBatchDecoder(2) { HiddenSize = 4 };
-        _engine = new InferenceEngine(_decoder, new FakeTokenizer());
+        _engine = T.Sequential(_decoder);
         var model = new ModelService(_engine, ApiHost.Template, new ModelServiceOptions { ModelName = "omni", DefaultMaxTokens = 256, SpeechOutput = _voice });
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();

@@ -62,8 +62,8 @@ internal static class ImportanceCalibration
         int chunks = maxChunks > 0 ? Math.Min(maxChunks, available) : available;
         output.WriteLine($"Calibration on {deviceSpec}: {tokens.Length} tokens, {chunks} chunk(s) of {chunk}{(tokenizer.AddBos && tokenizer.BosId is not null ? ", each starting with BOS" : "")}.");
 
-        // Two slots: a single slot gets the session decoder (see PplBench); the steps fill slot 0 only.
-        using var decoder = model.CreateBatchDecoder(2, chunk, maxLogitsRows: processOutput ? chunk : 1, kvCacheTokens: 0);
+        // The open engine's single-sequence (session) decoder; the steps fill slot 0 only.
+        using var decoder = model.CreateBatchDecoder(1, chunk);
         int step = decoder.MaxBatchTokens;
         var clock = Stopwatch.StartNew();
         for (int c = 0; c < chunks; c++)

@@ -95,8 +95,8 @@ internal sealed record FeedCalibration
         var bos = tokenizer.AddBos ? tokenizer.BosId : null;
         log($"calibration on {deviceName}: {Path.GetFileName(TextPath)}, {tokens.Length} tokens, {chunks} chunk(s) of {Chunk}{(bos is not null ? ", each starting with BOS" : "")}");
 
-        // Two slots: a single slot gets the session decoder (as PplBench and the sample); the steps fill slot 0 only.
-        using var decoder = model.CreateBatchDecoder(2, Chunk, maxLogitsRows: 1, kvCacheTokens: 0);
+        // The open engine's single-sequence (session) decoder; the steps fill slot 0 only.
+        using var decoder = model.CreateBatchDecoder(1, Chunk);
         var step = decoder.MaxBatchTokens;
         var clock = Stopwatch.StartNew();
         for (var c = 0; c < chunks; c++)

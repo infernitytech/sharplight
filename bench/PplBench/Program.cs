@@ -2,7 +2,7 @@
 //          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1] [--score-from N] [--bos 0|1|auto] [--prefix "<chat turn>"]
 // PplBench --compare a.f16 b.f16 [--vocab V] [--seq S --score-from N]
 // Perplexity of a model on a fixed text through the prompt path: the text's tokens (no special tokens) are cut into sequences of --seq
-// tokens (up to --tokens in all), each a fresh context, fed in steps of --chunk rows with logits for every row (SequenceInput.LogitsRows),
+// tokens (up to --tokens in all), each a fresh context, fed in steps of --chunk rows with logits for every row (SequenceInput.LogitsRows, LlmModel.CreateBatchDecoder's maxLogitsRows),
 // so every row is computed as a prompt row (the prompt-sized GEMMs). Prints the perplexity over all predicted tokens (each sequence's
 // tokens 2..seq), the mean negative log-likelihood, and per sequence. --dump stores the f16 logits of every row of the first
 // --dump-seqs sequences; --compare reads two such dumps and prints the mean and max KL(a || b) of the softmaxes, the top-1 agreement
@@ -75,10 +75,10 @@ using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
     KvCacheType = Opt("--kv-type") is { } kvType ? Sharplight.Tensors.DataType.Get(kvType) : null,
     ExactSingleRowActivations = Opt("--exact-q8") is { } exact ? exact == "1" : null,
 }));
-// Two slots: a single slot gets the session decoder, which returns the last row's logits only.
-using var dec = model.CreateBatchDecoder(2, seq, maxLogitsRows: prefillOnly ? 1 : chunk, kvCacheTokens: 0);
-// The decoder may take fewer rows per step than asked: when the decoder with --chunk rows (logits for every row: 248,320 floats per row of a
-// Qwen3.8 vocabulary) does not fit the device, the load halves its rows until it does (LlmModel.FitDecoder). Steps then use its limit (#1297).
+// The open single-sequence decoder with logits for every row of a step (#1972: CreateBatchDecoder's maxLogitsRows; before, the multi-sequence
+// decoder of Sharplight Server). Each logits row costs vocabulary x 4 bytes of device activations (248,320 floats per row of a Qwen3.8
+// vocabulary): lower --chunk where --chunk rows do not fit. Steps use the decoder's row limits (#1297).
+using var dec = model.CreateBatchDecoder(1, seq, maxLogitsRows: prefillOnly ? 1 : chunk);
 int stepRows = Math.Min(chunk, prefillOnly ? dec.MaxBatchTokens : Math.Min(dec.MaxBatchTokens, dec.MaxLogitsRows));
 if (stepRows < chunk)
 {

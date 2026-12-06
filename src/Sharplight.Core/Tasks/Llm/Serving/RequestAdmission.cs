@@ -5,7 +5,7 @@ namespace Sharplight.Llm.Serving;
 /// vocabulary and context, the reasoning effort's steering factor, the media layout and a diffusion request's span. A refused request throws
 /// <see cref="EngineException"/> (code <c>invalid_request</c>) or <see cref="PromptTooLongException"/>.
 /// </summary>
-internal static class RequestAdmission
+public static class RequestAdmission
 {
     private static readonly TextDiffusionOptions DefaultDiffusion = new();
 
@@ -14,7 +14,7 @@ internal static class RequestAdmission
     /// <param name="decoder">The decoder that runs it.</param>
     /// <param name="contextLength">The context a sequence may fill.</param>
     /// <param name="diffusion">Whether the decoder denoises (masked diffusion).</param>
-    internal static void CheckPrompt(GenerationRequest request, IBatchDecoder decoder, int contextLength, bool diffusion)
+    public static void CheckPrompt(GenerationRequest request, IBatchDecoder decoder, int contextLength, bool diffusion)
     {
         int n = request.PromptTokens.Length;
         if (n == 0)
@@ -44,7 +44,7 @@ internal static class RequestAdmission
 
     /// <summary>The steering factor of the request's reasoning effort; null for a decoder that does not steer.</summary>
     /// <exception cref="EngineException">The model does not know the effort (code <c>invalid_request</c>).</exception>
-    internal static float? SteeringScale(GenerationRequest request, IBatchDecoder decoder)
+    public static float? SteeringScale(GenerationRequest request, IBatchDecoder decoder)
     {
         if (decoder.ReasoningEfforts is not { } efforts)
         {
@@ -64,7 +64,7 @@ internal static class RequestAdmission
     /// token prompt.
     /// </summary>
     /// <exception cref="EngineException">The request's media or positions do not fit the prompt or the decoder (code <c>invalid_request</c>).</exception>
-    internal static PromptLayout? MediaLayout(GenerationRequest request, IBatchDecoder decoder, int budget)
+    public static PromptLayout? MediaLayout(GenerationRequest request, IBatchDecoder decoder, int budget)
     {
         if (request.PromptMedia.Count == 0 && request.PromptPositions.IsEmpty && request.PromptMediaWeights.IsEmpty && request.PromptLookahead.IsEmpty)
         {
@@ -129,7 +129,7 @@ internal static class RequestAdmission
     /// The span a diffusion request generates: <paramref name="maxTokens"/> (already capped by the context), rounded down to whole blocks.
     /// </summary>
     /// <exception cref="EngineException">The request has an output constraint or its schedule does not fit the span (code <c>invalid_request</c>).</exception>
-    internal static int DiffusionSpan(GenerationRequest request, int maxTokens)
+    public static int DiffusionSpan(GenerationRequest request, int maxTokens)
     {
         var d = request.TextDiffusion ?? DefaultDiffusion;
         int span = d.BlockLength > 0 ? maxTokens / d.BlockLength * d.BlockLength : maxTokens;

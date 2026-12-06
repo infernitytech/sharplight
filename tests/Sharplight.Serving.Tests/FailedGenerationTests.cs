@@ -1,6 +1,7 @@
 using System.Net;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Structured;
 using Sharplight.Runtime;
 
@@ -8,7 +9,7 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// A failed generation never looks like an answer (#660): device failures, NaN or infinite logits and failing admissions end requests with an
-/// error (never with an empty or short "stop"), and what the failure left behind (KV blocks, slot contexts) is not reused.
+/// error (never with an empty or short "stop"), and what the failure left behind (the session's context) is not reused.
 /// </summary>
 public sealed class FailedGenerationTests
 {
@@ -49,9 +50,9 @@ public sealed class FailedGenerationTests
         Constraint = json ? new GrammarConstraint(Grammar.FromJsonSchema(Schema), new FakeTokenizer()) : null,
     };
 
-    private static FakeBatchDecoder Decoder(int slots = 1, int kvBlockSize = 0)
+    private static FakeBatchDecoder Decoder()
     {
-        var d = kvBlockSize > 0 ? new FakeBatchDecoder(slots, kvBlockSize: kvBlockSize, kvBlocks: 64) : new FakeBatchDecoder(slots);
+        var d = new FakeBatchDecoder(1);
         d.Script("""{"city":"Rome"}""");
         return d;
     }
@@ -76,7 +77,7 @@ public sealed class FailedGenerationTests
             {
                 var d = Decoder();
                 d.Corrupt = BadFrom(from, value);
-                using var e = new InferenceEngine(d, new FakeTokenizer());
+                using var e = T.Sequential(d);
                 var r = await e.Submit(Req("x", Sampling(sampling), json), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
                 Assert.Equal(FinishReason.Error, r.Finish);
                 Assert.Equal(from, r.Usage.CompletionTokens);
@@ -96,7 +97,7 @@ public sealed class FailedGenerationTests
     {
         var d = new FakeDeviceSamplingDecoder(Decoder());
         d.Inner.Corrupt = BadFrom(from, float.NaN);
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var r = await e.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.NotEmpty(d.SampledRows);
         Assert.Equal(FinishReason.Error, r.Finish);
@@ -126,35 +127,10 @@ public sealed class FailedGenerationTests
     }
 
     [Fact]
-    public async Task UnusableLogits_DropTheBlocksTheyWereComputedFrom()
-    {
-        // A step wrote NaN keys into the system prompt's blocks: every request that attaches them fails, until they are dropped.
-        var d = Decoder(kvBlockSize: 4);
-        bool poisoned = true;
-        d.Corrupt = (_, _, row) =>
-        {
-            if (poisoned)
-            {
-                row.Span.Fill(float.NaN);
-            }
-        };
-        using var e = new InferenceEngine(d, new FakeTokenizer());
-        var bad = await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(FinishReason.Error, bad.Finish);
-        poisoned = false;
-        var good = await e.Submit(Req(System + "B"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(0, good.Usage.CachedTokens);
-        Assert.Equal(FinishReason.Stop, good.Finish);
-        Assert.Equal(64, (await e.Submit(Req(System + "C"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Usage.CachedTokens);
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(4)]
-    public async Task DeviceFailure_DropsEverythingComputedBefore(int kvBlockSize)
+    public async Task DeviceFailure_DropsEverythingComputedBefore()
     {
         // A device that runs asynchronously reports a failed step at the next one, when its request may have finished already.
-        var d = Decoder(slots: 2, kvBlockSize);
+        var d = Decoder();
         bool fail = false;
         d.Fault = _ =>
         {
@@ -163,7 +139,7 @@ public sealed class FailedGenerationTests
                 throw new DeviceExecutionException("fake", "command buffer failed");
             }
         };
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         Assert.Equal(FinishReason.Stop, (await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Finish);
         fail = true;
         var failed = await e.Submit(Req(new string('x', 70)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
@@ -178,7 +154,7 @@ public sealed class FailedGenerationTests
     public async Task FailedAdmission_EndsTheRequestWithAnError()
     {
         var d = Decoder();
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         Assert.Equal(FinishReason.Stop, (await e.Submit(Req("first"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Finish);
 
         // The device fails while the second request takes the slot of the first.
@@ -195,7 +171,7 @@ public sealed class FailedGenerationTests
     [Fact]
     public async Task HeavyLoad_WithRandomFailures_NeverEndsShort()
     {
-        var d = Decoder(slots: 3, kvBlockSize: 4);
+        var d = Decoder();
         var random = new Random(660);
         d.Fault = _ =>
         {
@@ -211,7 +187,7 @@ public sealed class FailedGenerationTests
                 row.Span.Fill(float.NaN);
             }
         };
-        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { MaxQueue = 1000 });
+        using var e = T.Sequential(d, new ChatModelOptions { MaxQueue = 1000 });
         int errors = 0;
         var runs = Enumerable.Range(0, 300).Select(async i =>
         {

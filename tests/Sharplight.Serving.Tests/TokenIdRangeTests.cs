@@ -21,7 +21,7 @@ public class TokenIdRangeTests
     public void Engine_RejectsIdsOutsideTheEmbeddingTable(int id)
     {
         var d = new FakeBatchDecoder(1) { EmbeddingRows = 200 };
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var ex = Assert.Throws<EngineException>(() => e.Submit(Req([104, id, 105]), TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", ex.Code);
         Assert.Contains(id.ToString(), ex.Message);
@@ -33,7 +33,7 @@ public class TokenIdRangeTests
     public async Task Engine_AcceptsTheLastRow()
     {
         var d = new FakeBatchDecoder(1) { EmbeddingRows = 200 };
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = T.Sequential(d);
         var r = await e.Submit(Req([104, 199]), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Null(r.Failure);
         Assert.Equal(199, d.Context(0)[1]);

@@ -212,14 +212,6 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial bool CpuOffload { get; set; }
 
-    /// <summary>Default n-gram draft length.</summary>
-    [ObservableProperty]
-    public partial double NgramDraftTokens { get; set; }
-
-    /// <summary>Default MTP draft length.</summary>
-    [ObservableProperty]
-    public partial double MtpDraftTokens { get; set; }
-
     /// <summary>Device memory kept free, MiB (used when <see cref="ReserveAutomatic"/> is off).</summary>
     [ObservableProperty]
     public partial double ReserveMiB { get; set; }
@@ -400,11 +392,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
 
     partial void OnCpuOffloadChanged(bool value) => Save();
 
-    partial void OnNgramDraftTokensChanged(double value) => Save();
-
     partial void OnMatrixPrecisionChanged(MatrixPrecisionChoice value) => Save();
-
-    partial void OnMtpDraftTokensChanged(double value) => Save();
 
     partial void OnReserveMiBChanged(double value)
     {
@@ -575,9 +563,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         Slots = load.Slots;
         KvCache = KvCacheChoice.For(load.KvCacheType);
         CpuOffload = load.CpuOffload;
-        NgramDraftTokens = load.NgramDraftTokens;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == load.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
-        MtpDraftTokens = load.MtpDraftTokens;
         var residency = settings.Residency;
         ReserveAutomatic = residency.ReserveMiB is null;
         // Automatic: the field starts at the old flat default for a user who turns it off.
@@ -706,9 +692,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
                 Slots = Math.Max(1, (int)Slots),
                 KvCacheType = KvCache.Value,
                 CpuOffload = CpuOffload,
-                NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
                 MatrixPrecision = MatrixPrecision.Value,
-                MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             },
             Residency = current.Residency with
             {

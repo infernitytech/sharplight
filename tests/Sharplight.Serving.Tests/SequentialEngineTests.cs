@@ -1,15 +1,14 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Hosting;
-using Sharplight.Llm.Serving.Speculative;
 
 namespace Sharplight.Serving.Tests;
 
 /// <summary>The open sequential engine (#1946): one request at a time per session, a bounded FIFO queue, sessions never merged into one step.</summary>
 public class SequentialEngineTests
 {
-    private static SequentialEngine Engine(FakeBatchDecoder[] sessions, ChatModelOptions? options = null, ISpeculator?[]? speculators = null)
-        => new(sessions, speculators ?? new ISpeculator?[sessions.Length], new FakeTokenizer(), options ?? new ChatModelOptions());
+    private static SequentialEngine Engine(FakeBatchDecoder[] sessions, ChatModelOptions? options = null)
+        => new(sessions, new FakeTokenizer(), options ?? new ChatModelOptions());
 
     private static GenerationRequest Req(string prompt, int max = 100, IReadOnlyList<string>? stops = null) => new()
     {
@@ -118,29 +117,6 @@ public class SequentialEngineTests
         Assert.Equal("ok", r.Text);
         Assert.Equal(0, r.Usage.CachedTokens);
         Assert.NotEmpty(d.Resets);
-    }
-
-    [Fact]
-    public async Task Speculation_VerifiesDraftsOfOneSequence_SameText()
-    {
-        static int MostLikely(IReadOnlyList<int> c) => (c[^1] + 1) % 256;
-        var plain = new FakeBatchDecoder(1, batches: false);
-        plain.Script("abcdefghijklmnop");
-        using var e0 = Engine([plain]);
-        var expected = await e0.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
-
-        var d = new FakeBatchDecoder(1, batches: false, maxLogitsRows: 4);
-        d.Script("abcdefghijklmnop");
-        using var e = Engine([d], speculators: [new GreedyGuessSpeculator(3, MostLikely)]);
-        Assert.True(e.Speculates);
-        var r = await e.Submit(Req("x"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(expected.Text, r.Text);
-        var m = e.GetMetrics();
-        Assert.True(m.DraftTokens > 0);
-        Assert.True(m.AcceptedDraftTokens > 0);
-        // Fewer steps than one per token, and each still carries one sequence.
-        Assert.True(d.Steps.Count < plain.Steps.Count, $"{d.Steps.Count} vs {plain.Steps.Count}");
-        Assert.All(d.Steps, s => Assert.Single(s));
     }
 
     [Fact]

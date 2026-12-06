@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -145,7 +146,7 @@ public class MiniCpmoAudioChatTests
         Assert.True(model.SupportsAudio);
         Assert.True(model.SupportsMediaInput);
         using var audio = model.CreateAudioPrompts();
-        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
+        using var engine = new SequentialEngine([model.CreateBatchDecoder(mediaInput: true)], model.Tokenizer, new ChatModelOptions());
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "minicpm-o" }, null, audio);
         Assert.True(service.SupportsAudio);
         var wav = File.ReadAllBytes(Path.Combine(referenceDir, name + ".wav"));

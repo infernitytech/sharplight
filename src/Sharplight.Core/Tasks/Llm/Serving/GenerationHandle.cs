@@ -5,7 +5,11 @@ namespace Sharplight.Llm.Serving;
 /// <summary>Handle of a submitted request: stream its chunks, or cancel it.</summary>
 public sealed class GenerationHandle
 {
-    internal GenerationHandle(long id, Channel<GenerationChunk> channel, Action cancel)
+    /// <summary>Creates the handle of a submitted request (for <see cref="IGenerationEngine"/> implementations).</summary>
+    /// <param name="id">The engine-wide request id.</param>
+    /// <param name="channel">The channel the engine writes the request's chunks to.</param>
+    /// <param name="cancel">Asks the engine to stop the request.</param>
+    public GenerationHandle(long id, Channel<GenerationChunk> channel, Action cancel)
     {
         Id = id;
         _channel = channel;

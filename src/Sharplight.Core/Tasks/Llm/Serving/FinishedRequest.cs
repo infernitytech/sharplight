@@ -1,6 +1,6 @@
 namespace Sharplight.Llm.Serving;
 
-/// <summary>A request the engine finished, as reported to <see cref="EngineOptions.RequestFinished"/>.</summary>
+/// <summary>A request the engine finished, as reported to <c>EngineOptions.RequestFinished</c>.</summary>
 /// <param name="Id">The request id (<see cref="GenerationHandle.Id"/>).</param>
 /// <param name="Tenant">The request's <see cref="GenerationRequestBase.Tenant"/>.</param>
 /// <param name="Finish">Why it ended.</param>

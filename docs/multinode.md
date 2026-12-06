@@ -64,7 +64,7 @@ coordinator's own load options only apply to the layers it runs itself.
   experts on disk ([hardware.md](hardware.md)). It returns an `ICompiledSegment` proxy (`RemoteCompiledSegment`).
 
 Placement, compilation and the run loop of `CompiledModel` are unchanged: a pipeline over `[cuda:0, remote:0, remote:1]` is a pipeline over
-three devices. Everything above it (sessions, the multi-sequence paged decoder, the serving engine, speculative decoding, structured
+three devices. Everything above it (sessions, the multi-sequence paged decoder, the serving engine, structured
 output) works over remote stages as over local ones.
 
 ### The segment on the wire
@@ -131,19 +131,12 @@ and detokenization, and the embedding lookup of the next step runs on the first 
   `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0|1` overrides it for the process, read when the `SegmentWorker` is created; `0` = one thread per connection). Each has its own segments and KV cache on every worker; workers share the weights between them where the device shares weights
   (`IComputeDevice.SharesWeights`). This raises throughput when a stage's time grows with its rows (prefill, large decode batches); a
   memory-bound decode step reads all weights once per micro-batch, so splitting a small batch gains little (§88).
-- **Micro-batches in one serving engine.** `InferenceEngine` over several decoders of one model (`new InferenceEngine(decoders, tokenizer)`,
-  the batching engine's micro-batches (Sharplight Server, `BatchingEngineOptions.MicroBatches`; no longer a hosting key, #1946)) runs one scheduler lane per
-  decoder: each lane has its own slots (the model's slots split over the lanes), queue and prefix cache and steps as soon as its previous
-  step returned, so the stages work on several batches at once without a bubble. Requests go to the lane their prompt's first tokens hash
-  to while it has a free slot and is not clearly fuller than the others, else to the least loaded lane. Two CPU workers, Qwen3-0.6B, 8
-  chats: 150 → 202 tok/s with two lanes, ITL 50 → 36 ms (benchmarks §217). On GPUs (two RTX PRO 4500, one per stage, §274) a decode step
-  barely shrinks with its rows, so lanes pay when each keeps a large batch: lanes of as many slots as one lane had (more slots in total) give
-  1.66x (Qwen3-8B Q4_K_M) to 1.86x (Qwen3-0.6B) of one lane; halving 64 slots into two lanes 1.32-1.42x, 32 slots 1.08-1.12x, and 16 slots
-  of the 8B 0.93x (an 8-row step costs what a 16-row step does; 0.75x before #599, §274.1). The default (batching engine `MicroBatches` 0, automatic,
-  `ChatModelOptions.AutomaticMicroBatches`) therefore runs as many lanes as stages while each lane keeps at least 16 slots (fewer lanes
-  otherwise, at least one) when the placement has a segment worker or several local GPUs (one process over `cuda:0,cuda:1`: 0.94x / 1.08x /
-  1.23x at 16 / 32 / 64 slots, §286), and one lane on one device, where lanes only cost memory and speed (CPU stages next to GPUs are not
-  counted, unmeasured). An explicit count wins (`1` = one lane). Lanes do not speculate.
+- **Micro-batches in one serving engine** are a Sharplight Server feature (#1947). Its batching engine can run one scheduler lane per
+  decoder over several decoders of one model, each lane with its own slots, queue and prefix cache, so the stages work on several batches
+  at once without a bubble (measured in benchmarks §217, §274 and §286: lanes pay when each keeps a large batch). The open sequential
+  engine runs one request per session and has no lanes; the open code a batching engine uses for this (`LlmModel.PlanBatchDecoder`,
+  `MultiSequenceCompilation.Compile`, the remote placement of segments) is unchanged.
+
 
 ### Transport
 
@@ -291,8 +284,8 @@ split in one process, and the transport's round trip (`--echo` / `--pingpong`).
 
 ## Known gaps and next steps
 
-- **Decode micro-batches in the engine** (#56, §217): done on CPU workers (scheduler lanes, above); numbers with one GPU per stage are open,
-  and a lane's prefix cache is its own (a prompt cached on another lane is recomputed).
+- **Decode micro-batches in the engine** (#56, §217): done on CPU workers in the batching engine, which is part of Sharplight Server since #1947; its open
+  items (numbers with one GPU per stage, a lane's own prefix cache) are tracked there.
 - **Protocol overhead** (round 2, §115.1): on an idle machine a remote stage adds ~0.1 ms per decode step over loopback, about twice the
   transport floor; round 1's 0.15-0.35 ms came from a shared, contended pod. Spinning before blocking did not measurably help and was not
   kept. Replies are written in place and frames received into uninitialized buffers.

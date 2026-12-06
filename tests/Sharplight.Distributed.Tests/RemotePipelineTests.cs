@@ -129,38 +129,6 @@ public class RemotePipelineTests
     }
 
     [Fact]
-    public void AllStagesRemoteWithSeveralSequences()
-    {
-        string path = TestModels.Require(TestModels.SmolLm);
-        int[] expected;
-        using (var cpu = TestModels.Cpu())
-        using (var single = TestModels.Load(path, [cpu]))
-        using (var decoder = single.CreateBatchDecoder(4, 256))
-        {
-            expected = TestModels.Greedy(decoder, single, Prompt, 6, slot: 2).Tokens;
-        }
-
-        using var w1 = TestModels.StartWorker(path);
-        using var w2 = TestModels.StartWorker(path);
-        using var provider = new RemoteProvider(TestModels.Options(w1, w2));
-        var remote = provider.OpenAll();
-        try
-        {
-            using var split = TestModels.Load(path, remote);
-            using var decoder = split.CreateBatchDecoder(4, 256);
-            Assert.Equal(expected, TestModels.Greedy(decoder, split, Prompt, 6, slot: 2).Tokens);
-            Assert.Equal(expected, TestModels.Greedy(decoder, split, Prompt, 6, slot: 0).Tokens);
-        }
-        finally
-        {
-            foreach (var device in remote)
-            {
-                device.Dispose();
-            }
-        }
-    }
-
-    [Fact]
     public void SessionGeneratesTheSameText()
     {
         string path = TestModels.Require(TestModels.SmolLm);

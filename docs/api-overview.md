@@ -13,7 +13,7 @@ call `services.AddSharplight()`.
 
 | Assembly | Role | Main entry points |
 |---|---|---|
-| `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, the generation engine seam, chat, structured output, speculative decoding, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `IGenerationEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `IAudioFileDecoder`, `PngCodec` |
+| `Sharplight.Core` | Graph IR, model definition and description, runtime and provider abstractions; the task layer on top of compiled models: text generation (the former `Sharplight.Llm`: sessions, sampling, the generation engine seam, chat, structured output, embeddings, reranking), speech recognition and synthesis, image generation; tokenizers and Jinja chat templates; audio (WAV, resampling) and image (PNG, planar tensors) I/O | `LlmModel`, `ITextGenerator`, `TaskModel`, `TaskClientProvider`, `ISpeechRecognizer`, `ISpeechSynthesizer`, `IImageGenerator`, `ModelDescription`, `IGenerationEngine`, `ModelService`, `ITextEmbedder`, `ITextReranker`, `IAudioFileDecoder`, `PngCodec` |
 | `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`, `.WhisperCpp`, `.Diffusers`, `.PyTorch`, `.Kokoro`, `.Snac`, `.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.Xtts`, `.SileroVad`, `.Ultralytics` | Format importers into the canonical model source | `GgufImporter`, `HuggingFaceImporter`, `OnnxImporter`, `WhisperCppImporter`, `DiffusersImporter`, `services.AddXxxImporter()` |
 | `Sharplight.Video` | Video encoding and decoding through Sharplight's own LGPL FFmpeg build (shared libraries shipped with the package, bound with FFmpeg.AutoGen): MP4, WebM, MOV, Matroska, GIF, APNG; H.264, AV1, VP9, VP8, ProRes, FFV1 and the machine's hardware encoders; the core adds managed animated PNG and GIF as the fallback | `VideoEncoderCatalog`, `VideoDecoderCatalog`, `IVideoEncoder`, `IVideoDecoder`, `VideoClip`, `services.AddSharplightVideo()` |
 | `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` (+ `Sharplight.Shaders`) | Execution providers (Metal: Apple GPUs on macOS, the same Slang kernels compiled to MSL; CUDA: NVIDIA GPUs through the driver API, the Slang kernels compiled to PTX with NVRTC from `Sharplight.Cuda.Runtime`, bf16 GEMMs optionally on cuBLASLt from `Sharplight.Cuda.Blas.<rid>`, see [cuda.md](cuda.md)) | `CpuProvider`, `VulkanProvider`, `MetalProvider`, `CudaProvider` |
@@ -995,10 +995,12 @@ instead of a text generator whenever more than one caller is involved. `LlmModel
 model serves. The open packages' engine is sequential: each request runs alone on a session of the model with its own sampling, further
 requests wait in a bounded FIFO queue (`MaxQueue`; past it `QueueFullException`, HTTP 429), `MaxConcurrentRequests` > 1 runs that many
 independent sessions (each its own KV cache) side by side, never merged into one step. A session keeps its context for the next turn
-(multi-turn reuse when the new prompt continues it) and speculates for its one sequence (`MtpDraftTokens`, `NgramDraftTokens`).
+(multi-turn reuse when the new prompt continues it), decodes one token per step and keeps output constraints.
 Continuous batching (one forward pass over many sequences, the paged KV cache with cross-request prefix sharing, chunked-prefill
-scheduling, micro-batches) is a Sharplight Server feature. The decoders and the engines' constructors are internal. Dispose the engine
-before the model.
+scheduling, micro-batches) and speculative decoding (draft heads, n-gram drafts) are Sharplight Server features (#1947); they are not in
+the open packages. The open packages keep the pieces a batching engine is built from (the multi-sequence graph transforms, paged-attention
+ops, `IBatchDecoder`, `LlmModel.PlanBatchDecoder` / `PlanDraftHead`, `MultiSequenceCompilation.Compile`, `PagedKvLayout`; see
+[Extension points for a batching engine](#extension-points-for-a-batching-engine)). Dispose the engine before the model.
 
 ```csharp
 using var engine = model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
@@ -1015,7 +1017,7 @@ await foreach (var chunk in engine.GenerateStreamingAsync(request))   // or engi
     Console.Write(chunk.Text);               // the last chunk carries Finish and Usage
 }
 
-var snapshot = engine.GetMetrics();          // queue depth, running requests, TTFT / inter-token histograms
+var snapshot = engine.GetMetrics();          // queue depth, running requests, TTFT / inter-token histograms, tokens held by the sessions
 ```
 
 Admission failures are exceptions with a machine-readable `Code` (`QueueFullException`, `PromptTooLongException`,
@@ -1062,7 +1064,7 @@ generated text on `GenerationChunk` / `GenerationResult` / `ChatEvent` / `ChatCh
 
 ### Scheduling
 
-The sequential engine takes queued requests in arrival order (`Priority` and `Tenant` fair share are batching-engine features) and
+The sequential engine takes queued requests in arrival order (`Priority` and `Tenant` fair share are Sharplight Server features) and
 feeds a prompt in chunks of the decoder's batch size. A cancelled request (token or client disconnect) frees its session at the next
 step boundary, a queued one leaves the queue. `MinTokens` suppresses end-of-
 generation and stop tokens until reached; `StopAtEog = false` generates through them (benchmarks).
@@ -1093,52 +1095,29 @@ anyOf / oneOf, local `$ref`, array items; bounds and patterns are not enforced).
 
 ### Speculative decoding
 
-`ChatModelOptions.MtpDraftTokens` / `NgramDraftTokens` turn on speculative decoding for `LlmModel.CreateEngine` and hosted models (the
-speculators themselves are internal since #1093; custom speculators are not supported). A speculator proposes draft tokens that the target model verifies in one multi-row forward pass; a draft token
-is kept while it equals what the target samples at that position. That is speculative rejection sampling for a point draft
-(accept with probability p(draft), else sample from p without the draft), so greedy output is token-identical and sampled
-output is distributed exactly as without speculation. Numerically, a speculative target decoder computes its verification steps
-(any input `Speculative`) of up to k + 1 rows (k = draft tokens) with the arithmetic of single rows, so its verification rows reproduce
-plain decoding bit for bit. Its other steps run the batched kernels of a plain decoder: GPU compiles with
-`CompileOptions.RowInvariantRows` hold both forms and the decoder chooses per step through the symbol
-`WellKnown.RowInvariantStepSymbol` (#794). So a prompt chunk of 2 .. k + 1 rows (a prompt of that length, the last chunk of a longer
-one such as 516 tokens at `MaxBatchTokens` 512 with k = 3, or the uncached rest of a prompt after a prefix-cache hit) gives the
-session's logits too; until #794 such chunks took the row-invariant kernels, and the logits from there on differed in the last bits
-(#536: up to 0.19-0.25 on Qwen3-0.6B Q8_0 / Q4_K_M on CUDA). The cost is a second lowering of the target's segments at load
-(the plain form's launches run over the same weights, states and activation arena). `SHARPLIGHT_ROW_INVARIANT_STEPS=0` keeps
-one form, row-invariant for every step. Two speculators exist (`MtpDraftTokens` takes the draft head where the model has one, else
-`NgramDraftTokens` the n-gram drafts):
+Speculative decoding (MTP / NextN draft heads, n-gram prompt lookup, EAGLE-3 / DFlash drafters) is a Sharplight Server feature (#1947).
+The open engine decodes one token per step: `ChatModelOptions.NgramDraftTokens` / `MtpDraftTokens` / `DraftMinConfidence`, the hosting
+keys of the same names and the CLI's `--speculate-ngram` / `--speculate-mtp` / `--draft` are gone (see docs/migration.d/1947.md). The
+open code keeps what a speculating engine needs from the model: `LlmModel.PlanDraftHead` (a `DraftHeadPlan`: the draft graph and its
+sizes), `LlmModel.PlanBatchDecoder` (with draft rows and rollback), the row-invariant verification lowering
+(`CompileOptions.RowInvariantRows`, `WellKnown.RowInvariantStepSymbol`, #794), `Graph.RecurrentRollback` / `RecurrentSnapshots` for models
+with recurrent state, and `IBatchDecoder.CaptureHiddenStates` / `MaxSpeculativeRows`. `LlmModel.EstimateFootprint(..., draftTokens, ...)`
+still counts the rollback states and verification rows of a decoder planned with them.
 
-- The n-gram speculator (`NgramDraftTokens`) drafts by prompt lookup (continuations of the last n-gram earlier in the context), which pays off for
-  edits, code and quoting.
-- The draft-head speculator (`MtpDraftTokens`, when `LlmModel.HasDraftHead`) runs the model's own
-  multi-token-prediction head (the `mtp_draft` graph that adapters build from MTP / NextN layers, see `MtpDraftHead`): its
-  own multi-sequence decoder with one attention layer and KV cache per MTP layer, fed the target's hidden states
-  (`ISpeculator.UsesHiddenStates`, `Observe`; the decoder captures them through `IBatchDecoder.CaptureHiddenStates` /
-  `HiddenStates`). Drafts are the head's greedy choices, chained k times per step. Heads: Qwen3.5 / Qwen3-Next MTP layers,
-  the hyper-connected MTP head of Qwen3.8-Flash-Next (`qwen4exp`: reads the trunk's residual streams before the final mixer,
-  the decode output `hidden_streams` named by `WellKnown.DraftHiddenSource`, and mixes its own streams before the LM head;
-  `MtpDraftHead.BuildHyperConnected`), and the NextN layer of DeepSeek-V3 (`latent_decoder`), GLM-4.5 and MiMo-7B (`decoder`, any family whose checkpoint carries a NextN
-  layer after uniform layers; `MtpDraftHead.FirstNextnModule`). The head compiles against the decoder's shared weight registry, so its
-  embedding and LM head are the decoder's buffers (only its own layer adds device memory).
+### Extension points for a batching engine
 
-Verification runs on the device when the decoder samples there (`LlmLoadOptions.DeviceSampling`, `IDeviceSamplingDecoder`):
-every verification row is sampled (greedy or from the sequence's seeded stream at that row's position) by the sampling head,
-and the step reads back one token and log-probability per row instead of logits rows. The decoder downloads hidden states
-only for the rows the draft head asks for (`HiddenStates(input, rows)`), and not at all when nothing captures them.
+A scheduler that merges many requests into one forward pass lives outside the open packages (Sharplight Server, a separate repository).
+It is built on these public types, which stay in `Sharplight.Core` and follow the same API rules as the rest:
 
-The decoder is created with room for the verification rows and the drafts (`ChatModelOptions.MtpDraftTokens` /
-`NgramDraftTokens` size it). Attention-only models roll back any number of rows by truncation; models with recurrent state (gated
-delta nets, Mamba, RWKV, short convs) get their recurrent ops compiled in rollback form for `k + 1` rows
-(`Graph.RecurrentRollback`, `IBatchDecoder.MaxSpeculativeRows`): a speculative run records its per-row op inputs and leaves
-the state at the run start, `Truncate` picks how many rows to keep, and the slot's next run replays them inside the same
-kernel before its own rows. The engine speculates while at most `SpeculationMaxBatch` sequences decode and verifies at most
-`SpeculationMaxDraftRows` drafts per step (fewer per sequence as the batch grows); requests with an output constraint are not
-speculated. CLI and server: `--speculate-mtp k`, `--speculate-ngram k` (the CLI's `--gpus N` places the model over N physical GPUs; `--draft <file>` loads an MTP draft file such as
-`mtp-*.gguf`, an EAGLE-3 or a DFlash drafter as the `draft` auxiliary source; Studio: the load option "Draft head tokens", 0 = off); `sharplight-convert precompile --drafts k` stores
-the kernels of the verifying decoders and the draft head. `LlmModel.EstimateFootprint(slots, ctx, kvCacheTokens, draftTokens,
-draftHead, maxLogitsRows)` counts the rollback record states, the verification logits rows and (with `draftHead`) the head's
-own weights, KV cache and activations; the hosted loader uses it for admission when `MtpDraftTokens` is set.
+- Planning and compiling: `LlmModel.PlanBatchDecoder` (a `MultiSequenceDecoderSpec`: slots, step rows, paged pool and window sizing),
+  `LlmModel.PlanDraftHead`, `MultiSequenceCompilation.Compile`, `PagedKvLayout` (block and window-pool sizing).
+- The decoder contract: `IBatchDecoder`, `SequenceInput`, and the graph helpers `MultiSequence`, `RecurrentRollback`,
+  `RecurrentSnapshots`, `SamplingHead`.
+- Request state and shared rules: `EngineSequence`, `EngineSlot`, `EngineMetrics` (recorders), `RequestSampler`, `StopStringFilter`,
+  `PromptLayout`, `RequestAdmission`, `SequenceSampling`, `ChatEngineBuilder`, and the `FeatureToggles` readers.
+
+The open sequential engine uses the same request checks and sampling (`RequestAdmission`, `SequenceSampling`), so both engines answer a
+request the same way.
 
 ### Weight sharing between compiled models
 
@@ -1198,9 +1177,11 @@ upload of any format the registered `IAudioFileDecoder` reads (`AddSharplightSer
 `/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; all three answer 503
 `restart_required` after a device loss the driver keeps for the process, #744; see
 [hosting.md](hosting.md#readiness)), `/metrics`
-(Prometheus: queue depth, batch size, step time, TTFT / inter-token histograms, KV-cache use, speculation acceptance) and
-`/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the fair-share
-tenant; else the API key), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
+(Prometheus, per model: queue depth, running requests, sessions, throughput, request / token counters, TTFT, inter-token, queue-wait and request-duration
+histograms, steps and step time; the KV gauges count the tokens the sessions hold against `sessions x context`. The batch-size, shared-block and
+speculation series are 0 on the sequential engine) and
+`/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the
+tenant for usage records; fair-share queueing is a Sharplight Server feature), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
@@ -1224,7 +1205,7 @@ video (Qwen2.5-Omni) hear the track unless the request sets `"use_audio_in_video
   `instructions` and the system / developer messages before the conversation form one system message.
 - `tools` (function tools; hosted tools such as `web_search` are left out), `tool_choice` (`auto` / `none` / `required` / `{"type": "function", "name"}`),
   `max_output_tokens`, `temperature`, `top_p` (and the sampling extensions of the chat endpoint), `text.format` (`text`, `json_object`, `json_schema`),
-  `reasoning.effort` (the request's thinking, as `reasoning_effort` on chat completions), `safety_identifier` / `user` (the fair-share tenant).
+  `reasoning.effort` (the request's thinking, as `reasoning_effort` on chat completions), `safety_identifier` / `user` (the tenant).
 - The answer is a `response` object whose `output` holds a `reasoning` item (the raw reasoning as `reasoning_text`; no summary, no encrypted
   content), a `message` item (`output_text`) and `function_call` items (`call_id` is the chat API's tool-call id). The token limit ends it as
   `status: "incomplete"` with `incomplete_details.reason = "max_output_tokens"`; a failed generation answers with the chat endpoint's error status.
@@ -1757,8 +1738,9 @@ var answer = await chat.GetResponseAsync("Why is the sky blue?");
 Console.WriteLine(answer.Text);
 ```
 
-`ServingChatClient` is the `IChatClient` over the batched serving engine (a `ModelService`, e.g. a chat model of a `ModelHost`): calls share
-the model with every other request, queued per tenant and isolated in the prefix cache per partition. Both clients take options of the same
+`ServingChatClient` is the `IChatClient` over the serving engine (a `ModelService`, e.g. a chat model of a `ModelHost`): calls share
+the model with every other request through the engine's FIFO queue (`Tenant` and `Priority` take effect on a batching
+engine from Sharplight Server, the sequential engine ignores them; `CachePartition` / `CacheSalt` keep a session's reusable context apart). Both clients take options of the same
 shape, classes with settable properties and the same names for the same things: `ModelId`, `DefaultMaxOutputTokens`, `DefaultSampling`
 (`SamplingOptions`), `DefaultReasoning` (`ChatReasoning`; per call `ChatOptions.Reasoning`) and `ResponseFormatHint`; the serving client adds
 `Tenant`, `CachePartition`, `CacheSalt`, `Priority`, `DefaultSystemPrompt` and `Timeout`, the session client `ToolCallParsers`, `ImageDecoder`
@@ -1889,9 +1871,11 @@ foreach (var set in store?.ArtifactSets ?? [])
   `.Performance` (`PerformanceOptions`, #1966: per-load overrides of the speed / precision defaults of the vLLM comparisons, null = the
   engine's rule — `.Bf16ResidualStream` `SHARPLIGHT_RESIDUAL_BF16`, `.Bf16GatedActivations` `SHARPLIGHT_FP4_DUAL_BF16`,
   `.Bf16ProjectionOutputs` `SHARPLIGHT_QKV_OUT_BF16`, `.FusedAttentionGate` `SHARPLIGHT_ATTN_GATE`; carried as `CompileOptions.Performance`),
-  `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling` and `EngineOptions.KvAdmission` (the step-floor, rows-per-sequence,
-  tile-aware and shape-bucket switches are toggles only since #1093: `SHARPLIGHT_STEP_FLOOR_WAVES`, `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE`,
-  `SHARPLIGHT_STEP_TILE_AWARE`, `SHARPLIGHT_STEP_SHAPE_BUCKETS`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
+  `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling`, `ModelServiceOptions.SpokenFirstAudioHold` /
+  `ChatSpokenAnswer.FirstAudioHold` (the longest a spoken answer's voice holds the generation for its first audio, default 1 s,
+  `SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS`, #1969; hosting JSON `spokenFirstAudioHold`, serve `--model` key `first-audio-hold-ms`, #1978). The batching scheduler's switches (step floor, rows per sequence, tile-aware prompts, tile
+  edges, shape buckets and their price, step pace divisor, spoken first-audio share, step stretch, wave hold, KV admission) are typed
+  properties of Sharplight Server's `EngineOptions` since #1969 (server configuration `inference:batching:scheduler:*`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
   `reduced`), `batchInvariant` (`LlmLoadOptions.BatchInvariant`, #1453), `performance` (`{ "bf16ResidualStream": false, ... }`, member by member over the defaults', #1966), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
@@ -1899,7 +1883,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `cpuThreads`; the CLIs' `--matrix-precision`, `--batch-invariant on|off`, `--bf16-residual` / `--bf16-gated-activations` /
   `--bf16-projection-outputs` / `--fused-attention-gate on|off` (serve `--model` keys of the same names), `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features`, `--warm-up on|off` (both also `sharplight-transcribe`; `serve --model` keys `precision`,
-  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`);
+  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`, `first-audio-hold-ms`);
   Studio's load options (*Matrix precision*, *Performance overrides*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).

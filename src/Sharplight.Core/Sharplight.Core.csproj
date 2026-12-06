@@ -56,16 +56,11 @@
     <InternalsVisibleTo Include="Sharplight.Video.Tests" />
     <InternalsVisibleTo Include="Sharplight.TextToSpeech.Tests" />
     <InternalsVisibleTo Include="Sharplight.Speech.Tests" />
-    <InternalsVisibleTo Include="BatchBench" />
     <!-- DiffusionGraphs / VideoDiffusionGraphs (graph builders the kernel benches compile directly). -->
     <InternalsVisibleTo Include="ConvBench" />
     <InternalsVisibleTo Include="VideoEnhancementBench" />
-    <InternalsVisibleTo Include="PipelineBench" />
-    <InternalsVisibleTo Include="SpecBench" />
-    <InternalsVisibleTo Include="PplBench" />
+    <!-- bench/SplitHeadBench profiles the session's compiled segments (InferenceSession). Sharplight Server's tools build against public API only (#1972). -->
     <InternalsVisibleTo Include="SplitHeadBench" />
-    <InternalsVisibleTo Include="VerifyStep" />
-    <InternalsVisibleTo Include="ImageChatBench" />
     <InternalsVisibleTo Include="ParitySweep" />
     <InternalsVisibleTo Include="sharplight-convert" />
     <InternalsVisibleTo Include="feedtool" />

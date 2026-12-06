@@ -5,12 +5,21 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>
-/// State of one submitted request inside the <see cref="InferenceEngine"/>: queue bookkeeping, prompt progress, the per-request
+/// State of one submitted request inside a generation engine: queue bookkeeping, prompt progress, the per-request
 /// sampler / detokenizer / stop filter and the optional constraint matcher. Owned by the scheduler thread once admitted;
 /// only <see cref="CancelRequested"/> and <see cref="Finished"/> are touched by other threads.
 /// </summary>
-internal sealed class EngineSequence
+/// <remarks>An engine building block shared by the open sequential engine and Sharplight Server's batching engine (an
+/// <see cref="IGenerationEngine"/> implementation detail); applications use <see cref="IGenerationEngine"/> instead.</remarks>
+public sealed class EngineSequence
 {
+    /// <summary>Creates the state of a submitted request.</summary>
+    /// <param name="id">The engine's id of the request.</param>
+    /// <param name="request">The request.</param>
+    /// <param name="writer">The channel its chunks are written to.</param>
+    /// <param name="maxTokens">Most tokens to generate.</param>
+    /// <param name="submitTicks">When it was submitted (<see cref="System.Diagnostics.Stopwatch"/> ticks).</param>
+    /// <param name="layout">Its media rows and positions, or null for a plain token prompt.</param>
     public EngineSequence(long id, GenerationRequest request, ChannelWriter<GenerationChunk> writer, int maxTokens, long submitTicks, PromptLayout? layout = null)
     {
         Id = id;
@@ -31,14 +40,23 @@ internal sealed class EngineSequence
     /// </summary>
     public IReadOnlyList<PromptContentKey> Content { get; set; }
 
+    /// <summary>The engine's id of the request.</summary>
     public long Id { get; }
+    /// <summary>The submitted request.</summary>
     public GenerationRequest Request { get; }
+    /// <summary>The channel the request's chunks are written to.</summary>
     public ChannelWriter<GenerationChunk> Writer { get; }
+    /// <summary>The prompt tokens (borrowed view of the request's tokens; not copied).</summary>
     public int[] Prompt { get; }
+    /// <summary>Most tokens to generate.</summary>
     public int MaxTokens { get; }
+    /// <summary>When the request was submitted (<see cref="System.Diagnostics.Stopwatch"/> ticks).</summary>
     public long SubmitTicks { get; }
+    /// <summary>When the request times out (<see cref="System.Diagnostics.Stopwatch"/> ticks; <see cref="long.MaxValue"/> for never).</summary>
     public long DeadlineTicks { get; set; } = long.MaxValue;
+    /// <summary>When the request times out while still queued (<see cref="System.Diagnostics.Stopwatch"/> ticks; <see cref="long.MaxValue"/> for never).</summary>
     public long QueueDeadlineTicks { get; set; } = long.MaxValue;
+    /// <summary>The registration of the request's cancellation token, disposed when it finishes.</summary>
     public CancellationTokenRegistration Registration { get; set; }
     /// <summary>The steering factor of the request's reasoning effort (<see cref="SequenceInput.SteeringScale"/>); null = the decoder's default.</summary>
     public float? SteeringScale { get; set; }
@@ -50,6 +68,7 @@ internal sealed class EngineSequence
     /// <summary>Whether the sequence ended on a stop token (not counted in <see cref="Generated"/>), so every counted token was fed.</summary>
     public bool StoppedByToken;
 
+    /// <summary>The decoder slot holding the request's context (null while queued).</summary>
     public EngineSlot? Slot { get; set; }
     /// <summary>Prompt tokens already in the slot's context.</summary>
     public int PromptPos { get; set; }
@@ -57,6 +76,7 @@ internal sealed class EngineSequence
     public int Cached { get; set; }
     /// <summary>Tokens generated so far.</summary>
     public int Generated { get; set; }
+    /// <summary>When the last token was generated (<see cref="System.Diagnostics.Stopwatch"/> ticks).</summary>
     public long LastTokenTicks { get; set; }
     /// <summary>When the request got a slot (0 while queued).</summary>
     public long AdmitTicks { get; set; }
@@ -71,27 +91,34 @@ internal sealed class EngineSequence
     public int[] Input { get; private set; } = new int[1];
     /// <summary>Tokens of <see cref="Input"/> in use: 1 (the pending token) plus the draft length.</summary>
     public int InputLength { get; set; } = 1;
+    /// <summary>The token sampled last and not yet fed to the model (<c>Input[0]</c>).</summary>
     public int Pending
     {
         get => Input[0];
         set => Input[0] = value;
     }
 
+    /// <summary>The request's sampler (set at admission).</summary>
     public RequestSampler Sampler { get; set; } = null!;
+    /// <summary>The request's detokenizer (set at admission).</summary>
     public StreamingDecoder Decoder { get; set; } = null!;
+    /// <summary>The request's stop-string filter (set at admission).</summary>
     public StopStringFilter Filter { get; set; } = null!;
     /// <summary>Tokens committed but not yet decoded and streamed (deferred to overlap the next step, see InferenceEngine.FlushEmits).</summary>
     public List<int> PendingEmits { get; } = [];
+    /// <summary>Token ids that end the request (set at admission).</summary>
     public HashSet<int> StopIds { get; set; } = null!;
+    /// <summary>The output constraint's matcher, or null for unconstrained output.</summary>
     public IConstraintMatcher? Matcher { get; set; }
     /// <summary>Scratch for the constraint's allowed tokens (allocated on first use).</summary>
     public TokenMask? Mask { get; set; }
     /// <summary>Copy of the unmasked logits row for log-probabilities (allocated on first use).</summary>
     public float[]? RawLogits { get; set; }
 
+    /// <summary>Whether prompt tokens are still to be fed.</summary>
     public bool Prefilling => PromptPos < Prompt.Length;
     /// <summary>
-    /// Wave hold (<see cref="EngineOptions.MaxWaveHold"/>): the prompt is done and the first token out, but the sequence does not decode
+    /// Wave hold (<c>EngineOptions.MaxWaveHold</c>): the prompt is done and the first token out, but the sequence does not decode
     /// until the rest of its wave is prefilled.
     /// </summary>
     public bool WaveHeld { get; set; }
@@ -134,6 +161,7 @@ internal sealed class EngineSequence
     /// without logits; <see cref="ReplayPos"/> of them are back in the cache.
     /// </summary>
     public int[]? Replay { get; set; }
+    /// <summary>Tokens of <see cref="Replay"/> already back in the cache.</summary>
     public int ReplayPos { get; set; }
     /// <summary>Paged cache with prefix caching: content hashes of the prompt's full blocks before its last token (computed at admission).</summary>
     public List<UInt128>? PromptHashes { get; set; }

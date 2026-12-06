@@ -3,7 +3,7 @@ using Sharplight.Graph;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>Stateful sampler of one request: applies penalties/bias over the request's history, then samples. Not thread-safe.</summary>
-internal sealed class RequestSampler
+public sealed class RequestSampler
 {
     /// <summary>Candidates a top-p or min-p cut considers when no top-k bounds the set.</summary>
     private const int DefaultCandidateLimit = 1024;
@@ -19,6 +19,9 @@ internal sealed class RequestSampler
     private readonly Dictionary<int, int> _winCounts = [];
     private readonly Queue<int> _win = new();
 
+    /// <summary>Creates the sampler of one request.</summary>
+    /// <param name="p">The request's sampling options.</param>
+    /// <param name="prompt">The prompt tokens (the history the repetition penalty starts from).</param>
     public RequestSampler(SamplingOptions p, ReadOnlySpan<int> prompt)
     {
         _p = p;
@@ -360,6 +363,8 @@ internal sealed class RequestSampler
         return best;
     }
 
+    /// <summary>The index of the largest logit (the first of equal ones).</summary>
+    /// <param name="logits">A logits row.</param>
     public static int ArgMax(ReadOnlySpan<float> logits) => LogitsMath.ArgMax(logits);
 
     /// <summary>Log-softmax of the raw logits at <paramref name="token"/> plus the <paramref name="topN"/> most likely tokens.</summary>

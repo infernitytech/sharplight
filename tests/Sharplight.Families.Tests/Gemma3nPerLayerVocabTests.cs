@@ -2,7 +2,6 @@ using System.Text.Json;
 using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Llm;
-using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -40,21 +39,16 @@ public class Gemma3nPerLayerVocabTests
         Assert.Contains(prompt, id => id >= 48);
         double tolerance = providerName == "cpu" ? 2e-3 : 2e-2;
 
-        using (var session = model.CreateSession(WellKnown.DecodeGraph))
+        using var session = model.CreateSession(WellKnown.DecodeGraph);
+        Assert.Equal(64, session.EmbeddingRows);   // the per-layer table does not lower the bound on token ids
+        Check(reference[^1], session.Process(prompt), tolerance, "prompt");
+        session.Reset();
+        for (int i = 0; i < prompt.Length; i++)
         {
-            Assert.Equal(64, session.EmbeddingRows);   // the per-layer table does not lower the bound on token ids
-            Check(reference[^1], session.Process(prompt), tolerance, "prompt");
-            session.Reset();
-            for (int i = 0; i < prompt.Length; i++)
-            {
-                Check(reference[i], session.Process([prompt[i]]), tolerance, $"position {i}");
-            }
+            Check(reference[i], session.Process([prompt[i]]), tolerance, $"position {i}");
         }
 
-        // The multi-sequence graph builds its own per-layer inputs.
-        using var decoder = model.CreateBatchDecoder(2, 64);
-        Assert.Equal(64, decoder.EmbeddingRows);
-        Check(reference[^1], decoder.Step([new SequenceInput(0, prompt)])[0].Span, tolerance, "decoder");
+        // The multi-sequence decoder builds its own per-layer inputs; it is Sharplight Server's and tested there (#1947).
     }
 
     private static void Check(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, double tolerance, string what)

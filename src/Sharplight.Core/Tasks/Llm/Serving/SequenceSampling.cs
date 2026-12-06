@@ -5,10 +5,10 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>Per-request sampling and reporting shared by the engines: masks, constrained sampling, token texts and timings.</summary>
-internal static class SequenceSampling
+public static class SequenceSampling
 {
     /// <summary>Applies the request's masks (minimum length, constraint) to <paramref name="logits"/> in place and samples.</summary>
-    internal static int Sample(EngineSequence s, Span<float> logits, int vocab, HashSet<int> eog)
+    public static int Sample(EngineSequence s, Span<float> logits, int vocab, HashSet<int> eog)
     {
         if (s.Request.Logprobs)
         {
@@ -58,7 +58,7 @@ internal static class SequenceSampling
     }
 
     /// <summary>Makes the tokens that would end <paramref name="s"/> unselectable (<see cref="GenerationRequestBase.MinTokens"/>).</summary>
-    internal static void MaskStopTokens(EngineSequence s, Span<float> logits, HashSet<int> eog)
+    public static void MaskStopTokens(EngineSequence s, Span<float> logits, HashSet<int> eog)
     {
         foreach (int id in s.StopIds)
         {
@@ -86,10 +86,10 @@ internal static class SequenceSampling
     /// A token's own text as it continues the stream (" Paris"), not <c>Decode([id])</c>, which drops a ▁ token's space as the text's
     /// dummy prefix (#524). Bytes of an incomplete UTF-8 character render as U+FFFD.
     /// </summary>
-    internal static string TokenText(ITokenizer tokenizer, int id) => System.Text.Encoding.UTF8.GetString(tokenizer.TokenBytes(id));
+    public static string TokenText(ITokenizer tokenizer, int id) => System.Text.Encoding.UTF8.GetString(tokenizer.TokenBytes(id));
 
     /// <summary>The timings of a request finishing at <paramref name="now"/>; phases it never reached are zero.</summary>
-    internal static GenerationTimings Timings(EngineSequence s, long now)
+    public static GenerationTimings Timings(EngineSequence s, long now)
     {
         long admitted = s.AdmitTicks != 0 ? s.AdmitTicks : now;
         long first = s.FirstTokenTicks != 0 ? s.FirstTokenTicks : now;

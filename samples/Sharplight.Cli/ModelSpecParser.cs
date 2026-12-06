@@ -112,6 +112,9 @@ internal static class ModelSpecParser
                 case "own-voice":
                     model.OwnVoice = bool.Parse(value);
                     break;
+                case "first-audio-hold-ms":
+                    model.SpokenFirstAudioHold = TimeSpan.FromMilliseconds(double.Parse(value, CultureInfo.InvariantCulture));
+                    break;
                 case "audio-features":
                     model.AudioFeatureExtraction = Enum.Parse<Tasks.AudioFeatureExtraction>(value, ignoreCase: true);
                     break;
