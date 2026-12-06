@@ -713,7 +713,9 @@ convolution module), every linear clamped like the vision tower's, then `a.pre_e
 one row per 40 ms. Recordings are encoded in independent 30-s segments (libmtmd's `segment_seconds`), all rows in one `<|audio>` … `<audio|>`
 group, causal like `gemma4ua`. The attention is built blocked (only the block count is symbolic). Verified on the E4B Q8_0 GGUF (`Gemma4E4bAudioTests`,
 CPU, Mac mini M6): whisper.cpp's 11-s jfk.wav gives libmtmd's 275 rows (llama.cpp b12774 CPU) at 1.06e-3 relative rms, and the chat answer to
-"Transcribe this audio." is libmtmd's greedy text word for word (291 prompt rows on both). GPU providers: not yet run.
+"Transcribe this audio." is libmtmd's greedy text word for word (291 prompt rows on both). Metal (#1346, M6): the blocked attention graph (rank-5 broadcast `Add` and `BatchMatMul`, the `Gather` over
+the block axis, the causal depthwise `Conv1d`, `outer_symbol` reshapes) lowers as is; rows at 1.42e-3 relative rms (test bound 3e-3) and the same
+answer word for word. Vulkan / CUDA: not yet run.
 **Gemma 4 unified (`gemma4uv`, #867).** Google's own gemma-4-*-it-qat-q4_0-gguf mmproj files carry an encoder-free tower (llama.cpp's
 `clip_graph_gemma4uv`, b11177): no transformer blocks; 48×48 patches (`clip.vision.patch_size` 16 times the pooling kernel 3, the projector's
 `PatchScale`) of the pixels in [0, 1], LayerNorm `v.patch_norm.1` (canonical `vision.patch_input_norm`, a norm of the raw patch rows) → `v.patch_embd`
