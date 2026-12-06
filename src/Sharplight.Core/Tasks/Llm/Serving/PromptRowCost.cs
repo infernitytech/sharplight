@@ -14,6 +14,7 @@ namespace Sharplight.Llm.Serving;
 /// Vulkan, 4 + 124 rows 78 ms, 4 + 128 rows 118 ms). Where steps cost the same per row on both sides of an edge the term fits to ~0.
 /// Nothing here knows a model. Not thread-safe (the scheduler thread owns it).
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class PromptRowCost
 {
     /// <summary>Weight of the previous statistics per new prompt-bearing step.</summary>

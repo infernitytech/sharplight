@@ -37,7 +37,7 @@ public sealed class SharplightChatClient : IChatClient
     private readonly ChatClientMetadata _metadata;
     private ChatTemplate? _template;
 
-    /// <summary>Creates a client over an arbitrary backend (for example a shared continuous-batching engine).</summary>
+    /// <summary>Creates a client over an arbitrary backend (for example a shared serving engine).</summary>
     /// <param name="backend">Supplies the chat template and the text stream.</param>
     /// <param name="options">Client configuration; defaults when null.</param>
     /// <param name="ownsModel">Dispose the model (backend) together with the client.</param>

@@ -20,6 +20,11 @@ namespace Sharplight.Llm.Serving;
 /// <see cref="Truncate"/> then keeps any prefix of it, and the slot's next step replays the kept rows before its own.
 /// Create with <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>. Not thread-safe.
 /// </summary>
+/// <remarks>
+/// Batching engine: moves to Sharplight Server with <see cref="InferenceEngine"/> (open-core split, #1946). The open sequential engine uses it only as the
+/// one-slot decoder that rolls back rejected drafts (single-sequence speculative decoding, <see cref="Hosting.SequentialEngineFactory"/>); an
+/// <see cref="InferenceSession"/> cannot truncate its context, so moving this type away without a one-slot rollback path costs the open engine speculation.
+/// </remarks>
 internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 {
     private static readonly SamplingRow?[] s_noSampling = [];

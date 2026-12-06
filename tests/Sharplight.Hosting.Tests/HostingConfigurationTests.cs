@@ -46,7 +46,7 @@ public sealed class HostingConfigurationTests
               "disabledFeatures": [ "paged_kv" ],
               "defaults": { "device": "0", "contextLength": 8192, "idleTimeout": "10m", "lazy": true, "experts": { "cache": "4G" }, "maxQueue": 8 },
               "models": [
-                { "name": "qwen", "path": "/models/qwen.slm", "pinned": true, "lazy": false, "prefixCache": false },
+                { "name": "qwen", "path": "/models/qwen.slm", "pinned": true, "lazy": false },
                 { "name": "whisper", "path": "/models/whisper.slm", "kind": "task", "task": "speech-recognition", "slots": 2,
                   "auxiliary": { "vocoder": "/v.slm" }, "workers": [ "a:1", "b:2" ] }
               ]
@@ -70,7 +70,6 @@ public sealed class HostingConfigurationTests
         var qwen = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
         Assert.False(qwen.Lazy);
         Assert.True(qwen.Pinned);
-        Assert.False(qwen.PrefixCache);
         Assert.Equal(8, qwen.MaxQueue);
         Assert.Equal(TimeSpan.FromMinutes(10), qwen.IdleTimeout);
         Assert.Equal(4 * GiB, qwen.Experts.CacheBytes);
@@ -179,13 +178,11 @@ public sealed class HostingConfigurationTests
         Assert.True(typeof(HostedModelTuning).IsAssignableFrom(typeof(HostedModelOptions)));
         var defaults = new HostedModelTuning
         {
-            Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, MicroBatches = 2, KvCacheTokens = 4096, KvCacheType = "q8_0",
+            Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, KvCacheTokens = 4096, KvCacheType = "q8_0",
             Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
             PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
-            PrefillChunk = 128, PrefixCache = false, KvStateSnapshots = 2, KvWindowSlots = 1, StepTokens = 256, MinStepTokens = 32, MaxInterTokenLatency = TimeSpan.FromMilliseconds(20), MaxStepStretch = 3, MaxWaveHold = TimeSpan.FromSeconds(5),
-            KvAdmission = Llm.Serving.KvAdmissionPolicy.Preempt,
-            NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f, SpeculationMaxBatch = 4,
+            NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f,
         };
         foreach (var property in typeof(HostedModelTuning).GetProperties())
         {
@@ -213,9 +210,12 @@ public sealed class HostingConfigurationTests
     }
 
     [Fact]
-    public void SlotsDefaultToFourForChatAndOneForTaskModels()
+    public void SlotsDefaultToOneAndConcurrentRequestsFollowTheSetting()
     {
-        Assert.Equal(4, HostedModelSettings.Resolve(new HostedModelOptions { Name = "c", Path = "/c" }).Slots);
+        var chat = HostedModelSettings.Resolve(new HostedModelOptions { Name = "c", Path = "/c" });
+        Assert.Equal(1, chat.Slots);
+        Assert.Null(chat.ConcurrentRequests);
+        Assert.Equal(6, HostedModelSettings.Resolve(new HostedModelOptions { Name = "c", Path = "/c" }, new HostedModelTuning { Slots = 6 }).ConcurrentRequests);
         Assert.Equal(1, HostedModelSettings.Resolve(new HostedModelOptions { Name = "s", Path = "/s", Kind = HostedModelKind.TaskModel, Task = ModelKinds.SpeechToSpeech }).Slots);
         Assert.Equal(6, HostedModelSettings.Resolve(new HostedModelOptions { Name = "s", Path = "/s", Kind = HostedModelKind.TaskModel }, new HostedModelTuning { Slots = 6 }).Slots);
     }

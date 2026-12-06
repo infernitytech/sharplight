@@ -115,7 +115,7 @@ public class Qwen25OmniStreamedTalkerTests
         var paired = TtsModels.Services.GetRequiredService<ModelLoader>().Importers.FindPairedModels(Folder(model));
         using var thinker = LoadThinker(slot, model);
         using var llm = new LlmModel(thinker, leaveOpen: true);
-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
+        using var engine = llm.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
         const string Question = "Tell me a story about a cat who learns to fly, in about 150 words.";
         // A text-only answer first, so neither timed run pays for the thinker's first steps.
         await new ModelService(engine).Submit(new ChatRequest { Messages = [new ChatTurn("user", Question)], MaxTokens = 4 }, ct).CompleteAsync(ct);
@@ -198,7 +198,7 @@ public class Qwen25OmniStreamedTalkerTests
     private static async Task<ChatAnswerRows> ThinkerRows(TaskModel thinker, string model, CancellationToken ct)
     {
         using var llm = new LlmModel(thinker, leaveOpen: true);
-        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
+        using var engine = llm.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
         var service = new ModelService(engine);
         var captured = new TaskCompletionSource<ChatAnswerRows>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var answer = new ChatSpokenAnswer("Chelsie", 24000, new Dictionary<string, object?>(), [], (ChatAnswerRows rows, CancellationToken _) =>

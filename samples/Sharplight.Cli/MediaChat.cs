@@ -12,7 +12,7 @@ namespace Sharplight.Cli;
 
 /// <summary>
 /// One-shot chat with images (<c>--image</c>), recordings (<c>--audio</c>) or videos (<c>--video</c>): the prompt, the images, the videos and the
-/// recordings go as one user message through a one-slot <see cref="InferenceEngine"/> and a <see cref="ModelService"/> (chat template, image /
+/// recordings go as one user message through a one-request <see cref="IGenerationEngine"/> and a <see cref="ModelService"/> (chat template, image /
 /// audio placeholder rows, reasoning parsing), as in <c>/v1/chat/completions</c> with <c>image_url</c> / <c>input_audio</c> parts.
 /// </summary>
 internal static class MediaChat
@@ -81,11 +81,11 @@ internal static class MediaChat
             throw new SampleException("The model has no vision tower; --image needs --mmproj for GGUF models.");
         }
 
-        // One slot with the vision encoder only when the turn has images or video and the audio tower only when it has recordings; the engine
+        // One session with the vision encoder only when the turn has images or video and the audio tower only when it has recordings; the engine
         // carries the chat template.
         using var engine = model.CreateEngine(new ChatModelOptions
         {
-            Slots = 1,
+            MaxConcurrentRequests = 1,
             RgbImage = imagePaths.Count > 0 || videos.Count > 0,
             AudioInput = recordings.Count > 0,
         });

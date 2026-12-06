@@ -11,6 +11,7 @@ namespace Sharplight.Llm.Serving;
 /// prefills tens of tokens per second, where 60 pad rows cost about a second) does not. Until both prices were measured nothing is
 /// padded. Nothing here knows a provider or a model. Not thread-safe (the scheduler thread owns it).
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class StepShapePrice
 {
     /// <summary>Weight of the previous recording price per new recording.</summary>

@@ -22,7 +22,7 @@ internal sealed class Qwen25OmniConversation : ISpeechConversation
     private readonly Qwen25OmniChatSpeech _speech;
     private readonly ChatSpeechConversation _conversation;
     private readonly Lock _gate = new();
-    private (LlmModel Llm, InferenceEngine Engine, ModelService Service)? _chat;
+    private (LlmModel Llm, IGenerationEngine Engine, ModelService Service)? _chat;
     private bool _disposed;
 
     /// <summary>Creates the conversation; the thinker's engine is built on the first turn, the talker and token2wav are loaded then.</summary>
@@ -103,7 +103,7 @@ internal sealed class Qwen25OmniConversation : ISpeechConversation
             var llm = new LlmModel(_model, leaveOpen: true);
             try
             {
-                var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
+                var engine = llm.CreateEngine(new ChatModelOptions());
                 var service = new ModelService(engine, new ModelServiceOptions { ModelName = _model.Definition.Name });
                 _chat = (llm, engine, service);
                 return service;

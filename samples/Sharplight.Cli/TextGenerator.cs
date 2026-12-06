@@ -9,7 +9,7 @@ using Sharplight.Templating;
 namespace Sharplight.Cli;
 
 /// <summary>
-/// Generates text for a text prompt through a one-slot <see cref="InferenceEngine"/> (text only: no vision or audio tower) and streams it to the
+/// Generates text for a text prompt through a one-request <see cref="IGenerationEngine"/> (text only: no vision or audio tower) and streams it to the
 /// console with timing statistics; with speculative decoding (<see cref="GenerationSettings.DraftTokens"/>) its decoder verifies the drafts.
 /// Prompts with images, recordings or videos go through <see cref="MediaChat"/>.
 /// </summary>
@@ -48,10 +48,10 @@ internal sealed class TextGenerator
             prompt = model.Tokenizer.Encode(_settings.Prompt, addSpecial: true, parseSpecial: true);
         }
 
-        // One text-only slot (no vision / audio tower loaded), speculating with the model's draft head or n-gram drafts when asked to.
+        // One text-only session (no vision / audio tower loaded), speculating with the model's draft head or n-gram drafts when asked to.
         using var engine = model.CreateEngine(new ChatModelOptions
         {
-            Slots = 1,
+            MaxConcurrentRequests = 1,
             MtpDraftTokens = mtp ? drafts : 0,
             NgramDraftTokens = mtp ? 0 : drafts,
             RgbImage = false,

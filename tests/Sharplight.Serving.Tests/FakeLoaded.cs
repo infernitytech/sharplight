@@ -9,7 +9,7 @@ internal sealed class FakeLoaded : LoadedModel, IChatModel
     private readonly FakePool _pool;
     private readonly long _bytes;
     public FakeBatchDecoder Decoder { get; }
-    public InferenceEngine Engine { get; }
+    public IGenerationEngine Engine { get; }
     public ModelService Service { get; }
     public Sharplight.Llm.LlmModel? Model => null;
     public bool Disposed { get; private set; }

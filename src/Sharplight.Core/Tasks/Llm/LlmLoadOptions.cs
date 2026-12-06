@@ -20,7 +20,7 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     }
 
     /// <summary>
-    /// Slots: sequences the model decodes together (of a serving batch decoder, <see cref="Serving.Hosting.ChatModelOptions.Slots"/>; default 1). The automatic rows per forward pass
+    /// Slots: sequences the model decodes together (the concurrent requests of a serving engine, <see cref="Serving.Hosting.ChatModelOptions.MaxConcurrentRequests"/> or the batching engine's slots; default 1). The automatic rows per forward pass
     /// (<see cref="LlmModel.BatchTokens"/>) are bounded by the context of all of them rather than of one: a serving step carries the
     /// prompt chunks of several sequences, so a short per-sequence context does not shrink the steps that prefill a wave of prompts.
     /// </summary>

@@ -10,6 +10,7 @@ namespace Sharplight.Llm.Serving;
 /// namespace (partition and salt). Equal hashes therefore mean equal prefixes in the same namespace, and a collision-resistant hash
 /// keeps one prompt from being crafted to alias another's blocks.
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal static class KvBlockHash
 {
     private const string Version = "sharplight-kv-prefix-v1";

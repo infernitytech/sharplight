@@ -96,13 +96,19 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   placeholders). `OpenVlaOftImagePreprocessing` is TensorFlow's `crop_and_resize` center crop, byte-exact. Letterboxing (v01) pads to a square before
   the resize (`PrismaticImageEncoder.Letterbox`), unlike `ImageResizeMode.Contain`. Assets on fedora-ws: `~/models/vla/{openvla-oft-libero,
   openvla-v01-7b,tiny-openvla-oft,tiny-openvla-v01}`, openvla-oft clone `~/src/openvla-oft`, TF venv `~/venvs/tfcrop`.
+  OFT variants (#1912, model-support/1912.md): FiLM's `vision_backbone--*.pt` replaces the shards' towers (peft LoRA merged at import with alpha
+  min(rank, 16); `layers.{l}.film.scale/shift`), `PrismaticVisionGraph` then takes `film_tokens` (prompt + stop token, averaged over
+  `token_embedding.weight`, which the vision component shares) and modulates after the attention residual (`TowerBlocks.Layers(afterAttention)`).
+  `OftPlatform` falls back to the checkpoint path for datasets without a platform keyword. `~/venvs/vla` has peft 0.11.1 for the FiLM reference.
+  Assets: `~/models/vla/{openvla-oft-bridge,openvla-oft-xarm-film-bridge,tiny-openvla-oft-film,tiny-openvla-oft-aloha}`.
   MiniVLA (#1911, model-support/1911.md): Prismatic *training* runs (`PrismaticVlaHfMapping`, model type `prismatic_vla` for a `config.json` with a
   `vla` object; the importer opens `checkpoints/step-*.pt` instead of shards) map onto the same `openvla` adapter; what HF OpenVLA hard-codes comes from
   openvla-mini's registries in the mapping (base VLMs, action tokenizers). Qwen2.5's text config is built from the checkpoint's shapes (opened once more in
   `MapHyperParameters`), the head size from the backbone id. VQ actions decode on the host (`ResidualVqActionDecoder`); new decoder config keys
   `promptSpecialTokens`, `promptLowercase`, `actionVq`, feature-extractor `cameras` / `imageCount` for the token path. FSDP checkpoints pickle tensors
   via `_rebuild_from_type_v2` (accepted by `RestrictedUnpickler` only as a plain `torch.Tensor`). Assets on fedora-ws: `~/models/vla/{minivla-vq-libero90,
-  minivla-libero90,tiny-minivla}` (Qwen tokenizer in `tokenizer/`, VQ-VAE in `vq/`), clones `~/src/openvla-mini`, `~/src/vq_bet_official`, venv `~/venvs/minivla`.
+  minivla-libero90,tiny-minivla}` (Qwen tokenizer in `tokenizer/`, VQ-VAE in `vq/`) and, in the catalog's install layout (tokenizer files and the
+  `pretrain_*` folder in the run folder, #1930), `~/models/vla/{minivla-history2-vq-libero90,minivla-wrist-vq-libero90,minivla-vq-bridge}`, clones `~/src/openvla-mini`, `~/src/vq_bet_official`, venv `~/venvs/minivla`.
   pi0 (#1805, model-support/1805.md): `Pi0HfMapping` (LeRobot `config.json` with `"type": "pi0"`, model type `lerobot_pi0`; statistics from the processors'
   state files, which `SafetensorsCheckpoint` skips as shards; PaliGemma's tokenizer files must be in the folder or `tokenizer/`) + `Pi0Adapter` / `Pi0Graph`
   (`pi0_vision` per camera; `pi0_sample` = prefix KV + the unrolled Euler steps in one run; the blockwise suffix mask is two unmasked attentions, because
@@ -280,7 +286,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Batching (#1015): the windows of all texts share passes; span (token-level: word) rows go in groups of `WellKnown.EntityGroupRows` (32) of
   one sequence, so per-sequence types meet them in one `BatchMatMul` without a [rows, 64, D] gather; the BiLSTM runs per sequence through the
   `Lstm` op's optional `spans` input. The GPU kernel reads the recurrent weights as their [H, 4H] transpose (made at upload; f16 under
-  `MatrixPrecision.Reduced`, #1858, benchmarks/1858.md) — keep that layout when touching `lstm.slang`. On CUDA, launches with at most one sequence per SM run the K split (KS = 2, 512 threads; #1894, benchmarks/1894.md). Head buffers are bounded by one full window, or (#1859, `EntityExtractorClient.HeadGroups`) by 64 windows of 64 words while the widest head activation (span MLP [rows, 4D] f32; token-level scorer [words, 64, 4D] f32) stays within `HeadBytes` (128 MB) — measured: no extra device memory up to 512 groups on gliner_small, +188 / +566 MB at 768 / 1024; `SHARPLIGHT_GLINER_HEAD_GROUPS=N` overrides it for measurements. A batched pass must give the one-by-one
+  `MatrixPrecision.Reduced`, #1858, benchmarks/1858.md) — keep that layout when touching `lstm.slang`. On CUDA, and on NVIDIA Vulkan with f16 weights (#1921), launches with at most one sequence per SM run the K split (KS = 2, 512 threads; #1894, benchmarks/1894.md, 1921.md). Head buffers are bounded by one full window, or (#1859, `EntityExtractorClient.HeadGroups`) by 64 windows of 64 words while the widest head activation (span MLP [rows, 4D] f32; token-level scorer [words, 64, 4D] f32) stays within `HeadBytes` (128 MB) — measured: no extra device memory up to 512 groups on gliner_small, +188 / +566 MB at 768 / 1024; `SHARPLIGHT_GLINER_HEAD_GROUPS=N` overrides it for measurements. A batched pass must give the one-by-one
   results (`GlinerTests.Batched_texts_give_the_entities_of_one_by_one`). `.slm` files with packaged graphs from before #1015 lack the new inputs.
 
 - Span scoring (decision models, `ISpanScorer`, #1086): HTTP `POST /v1/score/spans` (#1115, `SpanScoringApi`) takes the prompt as segments in the

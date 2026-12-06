@@ -129,7 +129,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         MtpDraftTokens = defaults.MtpDraftTokens;
         BlockScaledFp8 = defaults.BlockScaledFp8;
         Fp4Activations = defaults.Fp4Activations;
-        KvAdmission = KvAdmissionChoice.All.FirstOrDefault(choice => choice.Value == defaults.KvAdmission) ?? KvAdmissionChoice.All[0];
         _ready = true;
         services.Runtime.ModelsChanged += _modelsChanged;
         services.Memory.Changed += _memoryChanged;
@@ -220,9 +219,8 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial KvCacheChoice KvCache { get; set; }
 
-    /// <summary>Concurrent sequences.</summary>
+    /// <summary>Concurrent requests (independent sessions).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanTuneSteps), nameof(KvAdmissionHint))]
     public partial double Slots { get; set; }
 
     /// <summary>Offload what does not fit to the CPU.</summary>
@@ -329,14 +327,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool Fp4Activations { get; set; }
 
-    /// <summary>What happens to new requests when the KV cache is full (applies when <see cref="CanTuneSteps"/>).</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(KvAdmissionHint))]
-    public partial KvAdmissionChoice KvAdmission { get; set; }
-
-    /// <summary>The choices for a full KV cache.</summary>
-    public IReadOnlyList<KvAdmissionChoice> KvAdmissionChoices => KvAdmissionChoice.All;
-
     /// <summary>The weight formats of the model, once read (null before, and for models that are not language models).</summary>
     public ModelWeightFormats? WeightFormats
     {
@@ -371,14 +361,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     public string Fp4ActivationsHint => Applicability(DeviceFeatures.BlockScaledFp4, WeightFormats?.Nvfp4, "NVFP4 weights",
         "Prompts multiply NVFP4 weights with activations quantized to FP4 (W4A4) on the FP4 tensor cores: faster prefill, slightly less precise. "
         + "Off keeps 16-bit activations.");
-
-    /// <summary>The step budget settings apply: several slots share the engine's steps.</summary>
-    public bool CanTuneSteps => Slots > 1;
-
-    /// <summary>What the choice for a full KV cache does, or why it does not apply.</summary>
-    public string KvAdmissionHint => CanTuneSteps
-        ? "Queue keeps throughput highest; Preempt starts new requests sooner (lower time to first token) at slightly lower throughput."
-        : "Applies with two or more parallel slots (serving several requests at once).";
 
     private bool DeviceHas(string feature) => SelectedDevice is { } device && device.Features.Contains(feature)
         && !_services.Settings.Current.DisabledFeatures.Contains(feature, StringComparer.OrdinalIgnoreCase);
@@ -480,7 +462,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,
             Fp4Activations = Fp4Activations || !CanUseFp4Activations,
-            KvAdmission = CanTuneSteps ? KvAdmission.Value : null,
         };
         var auxiliary = new List<(string Role, string Path)>();
         if (NeedsVocoder && VocoderPath.Trim().Length > 0)

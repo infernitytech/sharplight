@@ -9,6 +9,7 @@ namespace Sharplight.Llm.Serving;
 /// of its decode rows: what a few prompt rows held back from a prompt step cost in a later step. Nothing here knows a model; every
 /// price is measured on the steps the engine runs. Not thread-safe (the scheduler thread owns it).
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class TileStepCost
 {
     /// <summary>Weight of the previous statistics per new prompt step.</summary>

@@ -57,7 +57,7 @@ public sealed class OwnVoiceHostingTests : IDisposable
 
     private LlmChatModelLoader Loader(IComputeDevice device, bool ownVoice, DeviceSlot? fallback = null) =>
         new(_loader, "chat", _chat, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], Fallback = fallback, ContextLength = 256 },
-            new ChatModelOptions { Slots = 2, OwnVoice = ownVoice });
+            new ChatModelOptions { MaxConcurrentRequests = 2, OwnVoice = ownVoice });
 
     /// <summary>The weight bytes of the tiny GGUF, as its header lists them.</summary>
     private long WeightBytes()

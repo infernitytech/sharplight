@@ -24,18 +24,12 @@ public class HostedModelTuning
     public int? BatchTokens { get; set; }
 
     /// <summary>
-    /// Concurrent sequences of a chat model (batched per forward pass; built-in default 4); the concurrent conversations of a speech-to-speech model
+    /// Requests of a chat model that run at the same time (independent sessions of the sequential engine; built-in default 1); the concurrent conversations of a speech-to-speech model
     /// and the concurrent live transcriptions of a speech-recognition model (one client each over the shared weights; built-in default 1).
     /// </summary>
     public int? Slots { get; set; }
 
-    /// <summary>
-    /// Decode micro-batches of a chat model (scheduler lanes, <see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>); 0 (built-in default):
-    /// automatic, one lane per pipeline stage over segment workers while each lane keeps at least 16 slots, else one.
-    /// </summary>
-    public int? MicroBatches { get; set; }
-
-    /// <summary>Paged KV cache of a chat model: one pool of this many tokens shared by the slots; unset reserves the full context per slot.</summary>
+    /// <summary>Paged KV cache of a chat model: KV budget, in tokens, of engines with a shared pool (the sequential engine ignores it); unset reserves the full context per slot.</summary>
     public long? KvCacheTokens { get; set; }
 
     /// <summary>Element type of the KV cache (<c>f16</c>, <c>f32</c>, <c>q8_0</c>, <c>f8e4m3_b32</c>, <c>q4_0</c>); unset = the model's default.</summary>
@@ -121,57 +115,6 @@ public class HostedModelTuning
     /// <summary>Waiting requests per chat model before new ones are refused (HTTP 429; built-in default 64).</summary>
     public int? MaxQueue { get; set; }
 
-    /// <summary>Prompt rows per step and sequence, interleaved with decoding; 0 (built-in default) = the step's rows.</summary>
-    public int? PrefillChunk { get; set; }
-
-    /// <summary>Reuse cached KV of earlier prompts with the same prefix (prefix caching, built-in default on; <see cref="Llm.Serving.EngineOptions.PrefixCache"/>).</summary>
-    public bool? PrefixCache { get; set; }
-
-    /// <summary>Recurrent-state snapshots for prefix caching of models with recurrent state (unset: the engine's default; 0: none).</summary>
-    public int? KvStateSnapshots { get; set; }
-
-    /// <summary>Slots whose full windows the window-sized KV pool of a sliding-window model holds at once (unset: all slots; <see cref="Llm.Serving.Hosting.ChatModelOptions.KvWindowSlots"/>).</summary>
-    public int? KvWindowSlots { get; set; }
-
-    /// <summary>Token budget of one engine step; unset = the model's batch size.</summary>
-    public int? StepTokens { get; set; }
-
-    /// <summary>
-    /// Smallest token budget of the load-adaptive engine step (<see cref="Llm.Serving.EngineOptions.MinBatchTokens"/>); unset = the engine's default,
-    /// 0 = every step uses the whole budget.
-    /// </summary>
-    public int? MinStepTokens { get; set; }
-
-    /// <summary>
-    /// Latency-bounded engine steps (<see cref="Llm.Serving.EngineOptions.MaxInterTokenLatency"/>): while some sequence decodes, a step carries no
-    /// more rows than the engine's measured step prices fit into this time, so arriving prompts stall the running streams less (lower ITL tail)
-    /// at the cost of their own time to first token; zero or unset = off (the built-in default). JSON: a span such as <c>"20ms"</c>
-    /// (a plain number is seconds).
-    /// </summary>
-    [JsonConverter(typeof(NullableSecondsTimeSpanJsonConverter))]
-    public TimeSpan? MaxInterTokenLatency { get; set; }
-
-    /// <summary>
-    /// Relative step bound (<see cref="Llm.Serving.EngineOptions.MaxStepStretch"/>): while some sequence decodes, a step that carries prompt rows
-    /// runs at most this multiple of the decode-only step (measured), so arriving prompts enter in chunks beside the running streams instead of
-    /// stalling them; unset or 0 = off (the engine's default). <c>maxInterTokenLatency</c> replaces it where set.
-    /// </summary>
-    public double? MaxStepStretch { get; set; }
-
-    /// <summary>
-    /// Wave hold (<see cref="Llm.Serving.EngineOptions.MaxWaveHold"/>): prompts arriving together at an idle engine stream their first token at once
-    /// but decode only when the whole wave is prefilled, so the wave's streams stay in step; each request gets one gap of at most this long between
-    /// its first and second token. Zero or unset = off (the default). JSON: a span such as <c>"10s"</c> (a plain number is seconds).
-    /// </summary>
-    [JsonConverter(typeof(NullableSecondsTimeSpanJsonConverter))]
-    public TimeSpan? MaxWaveHold { get; set; }
-
-    /// <summary>
-    /// Paged KV cache: how requests are admitted when the pool runs short (<see cref="Llm.Serving.EngineOptions.KvAdmission"/>: <c>queue</c> waits for
-    /// room, <c>preempt</c> admits and preempts the newest running sequences); unset = the engine's default (<c>queue</c>).
-    /// </summary>
-    public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; set; }
-
     /// <summary>Draft length of prompt-lookup speculation; 0 (built-in default) disables it.</summary>
     public int? NgramDraftTokens { get; set; }
 
@@ -181,6 +124,4 @@ public class HostedModelTuning
     /// <summary>Smallest confidence of a draft from a block drafter with a confidence head (DSpark); 0 (built-in default) disables the cutoff.</summary>
     public float? DraftMinConfidence { get; set; }
 
-    /// <summary>Speculate only while at most this many sequences decode (built-in default 16).</summary>
-    public int? SpeculationMaxBatch { get; set; }
 }

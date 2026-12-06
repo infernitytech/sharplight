@@ -138,7 +138,7 @@
           </StackPanel>
           <Grid ColumnDefinitions="*,10,*">
             <StackPanel>
-              <TextBlock Classes="label" Text="Parallel slots" />
+              <TextBlock Classes="label" Text="Concurrent requests" />
               <NumericUpDown Value="{Binding Slots}" Minimum="1" Maximum="64" Increment="1" FormatString="0" />
             </StackPanel>
             <StackPanel Grid.Column="2">
@@ -222,19 +222,6 @@
                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding BlockScaledFp8Hint}" />
             <ToggleSwitch x:Name="Fp4ActivationsToggle" Content="FP4 activations for NVFP4 weights (W4A4)" IsChecked="{Binding Fp4Activations}" IsEnabled="{Binding CanUseFp4Activations}"
                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding Fp4ActivationsHint}" />
-          </StackPanel>
-          <StackPanel x:Name="StepBudget" Spacing="4">
-            <StackPanel>
-              <TextBlock Classes="label" Text="When the KV cache is full" />
-              <ComboBox x:Name="KvAdmissionPicker" ItemsSource="{Binding KvAdmissionChoices}" SelectedItem="{Binding KvAdmission}" HorizontalAlignment="Stretch"
-                        IsEnabled="{Binding CanTuneSteps}" ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding KvAdmissionHint}">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="mvm:KvAdmissionChoice">
-                    <TextBlock Text="{Binding Name}" ToolTip.Tip="{Binding Description}" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-            </StackPanel>
           </StackPanel>
         </StackPanel>
         <StackPanel Spacing="4" IsVisible="{Binding NeedsCompanions}">

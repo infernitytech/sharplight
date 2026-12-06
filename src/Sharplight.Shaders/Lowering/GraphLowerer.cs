@@ -178,9 +178,14 @@ internal sealed partial class GraphLowerer
             units = Schedule(units, _permutedSliceInputs, byLevel: !_graphOrder);
         }
 
+        // Multi-output groups emit their launches after their last member: no reader of a member may come between (#1935).
+        units = GatherMultiGemmMembers(units);
+
         PlanConvPools(units);
+        PlanInt8Residuals(units);
         ComputeLiveness(units);
         ExtendChannelsLastSources();
+        ExtendInt8Residuals();
         ExtendConvConcatParts();
         ExtendScaledConcatTargets();
         PlanSharedConcatBuffers(units);

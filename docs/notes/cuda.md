@@ -549,6 +549,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   b32 77 → 88 µs). The stem's main loop is gather-bound (~73 µs at b32 with no output at all), not bound by its output.
   ResNet-18 QDQ b32 0.748 → 0.714 ms. `SHARPLIGHT_CONV_INT8_POOL_CONV=0` / `SHARPLIGHT_CONV_INT8_S2D=0` off,
   `SHARPLIGHT_CONV_INT8_POOL_ROWS=128|256` / `_POOL_STAGES` for A/B. The stem is otherwise bound by its QDQ → ReLU → QDQ store epilogue (#1903).
+  Residuals from codes (#1924, docs/benchmarks/1924.md, `GraphLowerer.ConvInt8Residual.cs`): a residual operand of an int8 conv's store
+  epilogue that is `codes · s` (ResNet's identity shortcuts; `Int8ResidualOf`) is read as the int8 channels-last code
+  (`const signed char* e<i>` at `rcl`, the store's [N][HO][WO][O] index) times s with `__fmul_rn` (never contracted into the Add: the
+  same rounding as the producer's Mul, so bit-identical). `PlanInt8Residuals` (after `PlanConvPools`) also lets the producer (`+int8 codes
+  out` conv or the stem's pooled group) skip the f32 store where only such epilogues read the value (label `int8 codes out only`); a reader
+  with codes of its own that splits K at some batch runs its group as a separate launch reading f32, so the producer is then emitted twice
+  under launch conditions (`LowerInt8ResidualProducer`). `ExtendInt8Residuals` keeps the codes' channels-last form alive until the last
+  residual reader. Label `residual from codes`. ResNet-18 QDQ b32 0.715 → 0.666 ms. `SHARPLIGHT_CONV_INT8_RESIDUAL_CODES=0` off.
+  Vulkan's `conv_int8.slang` still reads the f32 residual.
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
   kernel arguments `MQN_EPI_SCALARS` after `T`) where the fusion planner gives a Q8_0 product a `MatMulHead` (`NativeMmqEpilogueWeights`), not for q / k / v multi-output members.

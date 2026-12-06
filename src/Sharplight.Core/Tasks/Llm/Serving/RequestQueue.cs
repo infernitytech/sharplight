@@ -7,6 +7,7 @@ namespace Sharplight.Llm.Serving;
 /// priorities the tenant with the least recent usage (tokens charged with <see cref="Charge"/>, decaying with a half-life)
 /// goes first, then the earliest submission. Not thread-safe: the engine guards it with its lock.
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class RequestQueue(TimeSpan usageHalfLife)
 {
     private readonly List<EngineSequence> _items = [];

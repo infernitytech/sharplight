@@ -7,6 +7,7 @@ namespace Sharplight.Llm.Serving;
 /// left out. Until enough steps were seen the prior applies. Used by the prefix cache to price an extra prefill pass against
 /// recomputing tokens. Not thread-safe (the scheduler thread owns it).
 /// </summary>
+/// <remarks>Batching engine (<see cref="InferenceEngine"/>): moves to Sharplight Server with it (open-core split, #1946); the open sequential engine does not use it.</remarks>
 internal sealed class StepCostModel
 {
     /// <summary>Weight of the previous statistics per new step (a memory of roughly 1 / (1 - Decay) steps).</summary>

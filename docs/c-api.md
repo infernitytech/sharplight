@@ -372,8 +372,8 @@ A model is created from `sharplight_model_options` and loaded and unloaded expli
 | `path` | required | `.gguf` or `.slm`; plan-fit also takes the start of a file |
 | `device` | `auto` | the syntax of `sharplight_engine_select_device` |
 | `context_length` | 4096 | tokens per sequence |
-| `slots` | 4 | sequences served at once, fixed at load |
-| `kv_tokens` | every slot's full context | the KV pool the slots share, fixed at load |
+| `slots` | 1 | concurrent requests (independent sessions), fixed at load; more than one serves several callers at once |
+| `kv_tokens` | every slot's full context | the KV budget of the batching engine (ignored by the default sequential engine), fixed at load |
 | `kv_type` | the model's (f16) | `f16`, `bf16`, `q8_0`, ...; an unknown name is `INVALID_ARGUMENT` |
 | `batch_tokens` | automatic | prompt tokens per step |
 | `flags` | 0 | `SHARPLIGHT_MODEL_CPU_OFFLOAD`: layers that do not fit run on the CPU |
@@ -597,9 +597,9 @@ same time, so the device list's free memory (now exact, `MetalProvider.QueryMemo
 
 `sharplight_model_chat(model, request, &result, &error)` answers a `sharplight_chat_request` on a loaded model and blocks until the
 answer is complete. A model that is not loaded fails with `INVALID_STATE`: the call never loads it (loading, and when to do it, is the
-host's decision). Requests run on the serving engine (`ModelService` over `InferenceEngine`), the same path as the HTTP server: any
-number of threads may call it at once, the model batches them over its slots, queues the rest (`queue_ms` in the result) and reuses the
-KV of prompt prefixes it computed before (`cached_tokens`).
+host's decision). Requests run on the serving engine (`ModelService` over the model's `IGenerationEngine`, sequential by default), the same path as the HTTP server: any
+number of threads may call it at once, the model runs them on its `slots` sessions (one by default, so one request at a time), queues the rest in order (`queue_ms` in the result) and
+reports the prompt tokens it reused from a session's previous request (`cached_tokens`).
 
 - **Messages** (`role`, `content`) are rendered with the model's chat template. Since #1492 a message also has `parts`, `tool_calls`,
   `tool_call_id`, `name` and `reasoning`, and the request's `message_size` (= `sizeof(sharplight_chat_message)`, set by

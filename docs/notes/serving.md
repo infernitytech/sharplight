@@ -3,6 +3,16 @@
 Agent notes moved from CLAUDE.md (#1065). Engine lanes, segment workers, multi-node RDMA, batch-decoder sizing, step buckets, load-time threading, cancellation, the vLLM comparison. User-facing docs: docs/hosting.md, docs/serving-multitenant.md, docs/multinode.md, docs/kv-cache.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+- Engine seam (open-core split, #1946): everything above the engine (`ModelService`, `ModelHost`, `LlmChatModelLoader`, Hosting's
+  `ChatModelLoaderFactory`, AspNetCore, CLI, Studio, C API, Extensions.AI) sees only `IGenerationEngine` and picks the engine through
+  `IGenerationEngineFactory` (`ChatModelOptions.Engine`, DI in Hosting; null = `SequentialEngineFactory.Default`). The open default is
+  `SequentialEngine` (one request per `SequentialSession`, FIFO, sessions never share a step; request checks and sampling shared with the
+  batching engine through `RequestAdmission` / `SequenceSampling`). `InferenceEngine` and the batching-only types (`MultiSequenceDecoder`,
+  `KvBlockCache` / `KvBlockPool` / `KvBlockHash` / `KvWindowBlocks`, step cost / wave hold / latency bound, `RequestQueue`, `StepProfiler`)
+  carry a "moves to Sharplight Server" remark and are reached only through `BatchingEngineFactory`; Sharplight Server registers that
+  factory (`inference:batching`). Batching tests and bench tools construct `InferenceEngine` / `BatchingEngineFactory` directly.
+  A sequential session speculates only on a decoder that rolls back (today the one-slot `MultiSequenceDecoder`; `InferenceSession`
+  cannot truncate), so moving `MultiSequenceDecoder` out (#1946 step 2) needs a single-sequence rollback decoder in the open engine.
 - Segment protocol buffers (#1516, docs/api/buffers/distributed.md): a received `Frame` owns a pooled payload; whoever consumes the
   message disposes it (views from `PayloadReader.Bytes` / `Rest` die with it). `PayloadWriter` is `IDisposable` over the connection's
   pool (`ISegmentConnection.Pool`); reused writers are marked `Reused`. Don't keep a payload view past the frame: copy, or take the

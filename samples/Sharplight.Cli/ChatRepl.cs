@@ -24,7 +24,6 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
     private const string VideoCommand = "/video ";
     private const string Dim = "\e[2m";
     private const string Normal = "\e[0m";
-    private const int ChatSlots = 2;
 
     private readonly bool _interactiveOutput = !Console.IsOutputRedirected;
     private readonly List<ChatTurn> _history = [];
@@ -53,11 +52,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 BatchTokens = runtime.BatchTokens,
                 KvCacheType = runtime.KvCacheType?.Name,
                 CpuOffload = runtime.CpuOffload,
-                // A multi-sequence decoder can roll its context back to the part the next turn's prompt shares (the template rewrites
-                // the end of earlier answers, e.g. drops their reasoning), which the single-slot decoder cannot; a paged pool of one
-                // context keeps the memory at one slot's.
-                Slots = ChatSlots,
-                KvCacheTokens = runtime.ContextLength,
+                Slots = 1,
                 Lazy = true,
                 Auxiliary = settings.AudioTowerPath is { } tower ? new Dictionary<string, string> { [Vision.AuxiliaryRoles.Audio] = tower } : null,
             });

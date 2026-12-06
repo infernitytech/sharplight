@@ -53,7 +53,7 @@ public class OpenAiApiTests
         await using var h = await ApiHost.Create();
         h.Decoder.Script("ok");
         await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"system","content":"Be brief"},{"role":"user","content":"hi"}]}""");
-        var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Concat(h.Decoder.Context(1)).Where(t => t < 128).Select(t => (byte)t)]);
+        var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Where(t => t < 128).Select(t => (byte)t)]);
         Assert.Contains("<|im_start|>system\nBe brief<|im_end|>", ctx);
         Assert.Contains("<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n", ctx);
     }
@@ -119,7 +119,7 @@ public class OpenAiApiTests
     [Fact]
     public async Task ChatCompletion_ToolDefinitions_ReachTheTemplate_AndToolResultsRoundTrip()
     {
-        await using var h = await ApiHost.Create(slots: 1);
+        await using var h = await ApiHost.Create();
         h.Decoder.Script("The weather is sunny.");
         await h.PostJson("/v1/chat/completions", """
             {"messages":[{"role":"user","content":"weather in Paris?"},
@@ -178,7 +178,7 @@ public class OpenAiApiTests
     [Fact]
     public async Task ChatCompletion_N_ReturnsIndependentChoices_UsageSumsCompletion()
     {
-        await using var h = await ApiHost.Create(slots: 3);
+        await using var h = await ApiHost.Create();
         h.Decoder.Script("abc");
         var (_, b) = await h.PostJson("/v1/chat/completions", Hi + ",\"n\":3}");
         var choices = b.GetProperty("choices");
@@ -208,7 +208,7 @@ public class OpenAiApiTests
     [Fact]
     public async Task ChatCompletion_JsonMode_AddsInstruction_And_ThinkingKwargDisablesThinking()
     {
-        await using var h = await ApiHost.Create(slots: 1);
+        await using var h = await ApiHost.Create();
         h.Decoder.Script("{}");
         await h.PostJson("/v1/chat/completions", Hi + ",\"response_format\":{\"type\":\"json_object\"},\"chat_template_kwargs\":{\"enable_thinking\":false}}");
         var prompt = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Where(t => t < 256).Select(t => (byte)t)]);
@@ -312,7 +312,7 @@ public class OpenAiApiTests
     [Fact]
     public async Task QueueFull_Is429()
     {
-        await using var h = await ApiHost.Create(slots: 1, eo: new Sharplight.Llm.Serving.EngineOptions { MaxQueue = 1 });
+        await using var h = await ApiHost.Create(chat: new Sharplight.Llm.Serving.Hosting.ChatModelOptions { MaxQueue = 1 });
         h.Decoder.StepDelay = TimeSpan.FromMilliseconds(5);
         h.Decoder.Script("a", loop: true);
         var r1 = h.Engine.Submit(new Sharplight.Llm.Serving.GenerationRequest { PromptTokens = T.Prompt("busy"), MaxTokens = 100000 }, TestContext.Current.CancellationToken);
@@ -377,7 +377,7 @@ public class OpenAiApiTests
     [Fact]
     public async Task ClientDisconnect_CancelsGeneration()
     {
-        await using var h = await ApiHost.Create(slots: 1);
+        await using var h = await ApiHost.Create();
         h.Decoder.StepDelay = TimeSpan.FromMilliseconds(3);
         h.Decoder.Script("a", loop: true);
         using var cts = new CancellationTokenSource();
@@ -404,13 +404,13 @@ public class OpenAiApiTests
         await h.PostJson("/v1/chat/completions", Hi + "}");
         var health = JsonDocument.Parse(await h.Client.GetStringAsync("/health", TestContext.Current.CancellationToken)).RootElement;
         Assert.Equal("ok", health.GetProperty("status").GetString());
-        Assert.Equal(2, health.GetProperty("slots").GetInt32());
+        Assert.Equal(1, health.GetProperty("slots").GetInt32());
         var metrics = await h.Client.GetStringAsync("/metrics", TestContext.Current.CancellationToken);
         Assert.Contains("# TYPE sharplight_requests_finished_total counter", metrics);
         Assert.Contains("sharplight_requests_finished_total{model=\"fake-model\",reason=\"stop\"} 1", metrics);
         Assert.Contains("sharplight_time_to_first_token_seconds_bucket{model=\"fake-model\",le=\"+Inf\"} 1", metrics);
         Assert.Contains("sharplight_queue_depth{model=\"fake-model\"} 0", metrics);
-        Assert.Contains("sharplight_slots{model=\"fake-model\"} 2", metrics);
+        Assert.Contains("sharplight_slots{model=\"fake-model\"} 1", metrics);
         Assert.Contains("sharplight_completion_tokens_total{model=\"fake-model\"} 2", metrics);
         // every sample line has "name{labels} value"
         foreach (var line in metrics.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => !l.StartsWith('#')))
@@ -450,7 +450,7 @@ public class OpenAiApiTests
             "{\"role\":\"assistant\"," + content + "\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}]}," +
             "{\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"done\"}]}");
         Assert.True(st == HttpStatusCode.OK, b.ToString());
-        var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Concat(h.Decoder.Context(1)).Where(t => t < 128).Select(t => (byte)t)]);
+        var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Where(t => t < 128).Select(t => (byte)t)]);
         Assert.Contains("<|im_start|>assistant\n[call f]<|im_end|>\n<|im_start|>tool\ndone<|im_end|>", ctx);
     }
 }
