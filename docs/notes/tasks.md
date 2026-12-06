@@ -286,3 +286,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   BPE applies that flag itself, `tokenizer.byte_level_prefix_space`; the GLiNER key stays for older packages). fedora-ws has the six models and `all-MiniLM-L12-v2` in `~/models/hf/gliner`.
 - Bio sequence HTTP (#1832, #1847): `/v1/bio/embeddings|predict|variants|contacts` (`BioSequenceApi`, host task models only), Sharplight.Serving.Tests `BioSequenceApiRealTests`
   (ESM-2 8M from `~/models/hf/esm2_t6_8M_UR50D`, reference fixture linked from Embeddings.Tests) and `BioSequenceApiTests` (fake model; contacts).
+- Protein structure HTTP (#1871): `/v1/bio/structure` (same `BioSequenceApi`, `IProteinStructurePredictor` host task models), Sharplight.Serving.Tests
+  `BioStructureApiTests` (fake helix predictor) and `BioStructureApiRealTests` (`~/models/hf/esmfold_v1`: config.json + the 8.4 GB `pytorch_model.bin`, the
+  only weights file on the Hub; one pass of the 33-residue sequence of Embeddings.Tests' `esmfold_v1.json` on the CPU, skipped without it).

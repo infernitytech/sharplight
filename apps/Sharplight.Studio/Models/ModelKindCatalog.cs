@@ -71,6 +71,8 @@ internal static class ModelKindCatalog
         new(ModelKinds.ThreeDGeneration, "3D", "IconCube", [ModelTask.ThreeD], Runnable: true),
         // Protein / DNA language models (ESM-2, #28): the Protein / DNA page embeds, predicts masked residues and scores variants.
         new(ModelKinds.BioSequence, "Protein / DNA", "IconBio", [ModelTask.Bio], Runnable: true),
+        // Protein structure prediction (ESMFold, #1851): the Protein / DNA page's Structure mode.
+        new(ModelKinds.ProteinStructure, "Protein structure", "IconBio", [], Runnable: true),
         // Vision-language-action policies (OpenVLA, #29): the Robotics page predicts actions from camera images and an instruction.
         new(ModelKinds.RobotAction, "Robotics", "IconChip", [ModelTask.Robotics], Runnable: true),
         new(Other, "Other", "IconModels", [ModelTask.Other], Runnable: false),

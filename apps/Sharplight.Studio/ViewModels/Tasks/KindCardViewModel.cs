@@ -67,7 +67,7 @@ internal sealed partial class KindCardViewModel : ObservableObject
         Sharplight.Models.ModelKinds.VideoEnhancement => "Open enhance",
         Sharplight.Models.ModelKinds.TimeSeriesForecasting => "Open time series",
         Sharplight.Models.ModelKinds.ThreeDGeneration => "Open 3D",
-        Sharplight.Models.ModelKinds.BioSequence => "Open Bio",
+        Sharplight.Models.ModelKinds.BioSequence or Sharplight.Models.ModelKinds.ProteinStructure => "Open Bio",
         Sharplight.Models.ModelKinds.RobotAction => "Open robotics",
         ModelKindCatalog.Embeddings or ModelKindCatalog.Reranker or Sharplight.Models.ModelKinds.MultiVectorEmbedding or Sharplight.Models.ModelKinds.SparseEmbedding => "Open search",
         Sharplight.Models.ModelKinds.TextClassification or Sharplight.Models.ModelKinds.ZeroShotClassification or Sharplight.Models.ModelKinds.TokenClassification or Sharplight.Models.ModelKinds.EntityExtraction => "Open classify",
