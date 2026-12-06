@@ -215,6 +215,63 @@ public sealed class CatalogInstallTests : IDisposable
     }
 
     /// <summary>
+    /// The installed folder of a pi0 policy with the committed <c>pi0-libero</c> entry's tokenizer companion imports (#1908): the tiny random
+    /// pi0 (<c>tools/vla-reference/mk_tiny_pi0.py</c>, artifact <c>models/tiny-pi0-issue-1805.tar.gz</c> in <c>~/models/vla/tiny-pi0</c>; its
+    /// tokenizer files are PaliGemma's) is served without its tokenizer, PaliGemma's files from a gated repository, and the real converter
+    /// builds the package. Without the companion the same policy fails with the importer's missing-tokenizer message.
+    /// </summary>
+    [Fact]
+    public async Task Pi0TokenizerCompanion_MakesTheInstalledPolicyFolderImport()
+    {
+        string tiny = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "vla", "tiny-pi0");
+        Assert.SkipUnless(File.Exists(Path.Combine(tiny, "model.safetensors")) && File.Exists(Path.Combine(tiny, "tokenizer.json")),
+            "tiny-pi0 not available (artifact models/tiny-pi0-issue-1805.tar.gz)");
+        var committed = VerifiedCatalogSerializer.Parse(File.ReadAllText(Path.Combine(CatalogPaths.FindRepositoryRoot(AppContext.BaseDirectory), CatalogPaths.Catalog)));
+        var libero = committed.Entries.Single(model => model.Id == "pi0-libero");
+        var tokenizer = Assert.Single(libero.Companions);
+        Assert.True(libero.Gated);
+        Assert.Equal([tokenizer.Id], libero.Variants[0].Companions);
+        Assert.Equal([CatalogHostFeatures.Tokenizer], libero.Variants[0].Requires);
+
+        string[] policyFiles = [.. Directory.GetFiles(tiny).Select(path => Path.GetFileName(path))
+            .Where(name => name is "config.json" or "model.safetensors" or "train_config.json" || name.StartsWith("policy_", StringComparison.Ordinal))];
+        var policy = _hub.Add("lerobot/pi0_tiny");
+        foreach (string name in policyFiles)
+        {
+            policy.With(name, await File.ReadAllBytesAsync(Path.Combine(tiny, name), TestContext.Current.CancellationToken));
+        }
+
+        var paligemma = _hub.Add("google/paligemma-tiny", commit: VaeCommit, gated: true);
+        foreach (string name in tokenizer.Include)
+        {
+            paligemma.With(name, await File.ReadAllBytesAsync(Path.Combine(tiny, name), TestContext.Current.CancellationToken));
+        }
+
+        paligemma.With("tokenizer.model", await File.ReadAllBytesAsync(Path.Combine(tiny, "tokenizer.model"), TestContext.Current.CancellationToken));
+        var variant = libero.Variants[0] with
+        {
+            Repository = "lerobot/pi0_tiny", Revision = "", Include = policyFiles, Files = [], Primary = "", MemoryBytes = 0,
+        };
+        var companion = tokenizer with { Repository = "google/paligemma-tiny", Revision = "", Files = [], Primary = "", Gated = null };
+        var catalog = CatalogSamples.Catalog(libero with { Id = "pi0-tiny", Gated = false, Variants = [variant], Companions = [companion] });
+        var entry = (await new CatalogResolver(new HubClient(_http, _hub.Options(token: "token")), _ => { })
+            .ResolveAsync(catalog, ResolveMode.Missing, null, TestContext.Current.CancellationToken)).Entries[0];
+        Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(entry)));
+        var options = _hub.Options(token: "token");
+        var puller = new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Packages) { FreeSpace = _ => 1L << 40 };
+
+        var bare = entry with { Variants = [entry.Variants[0] with { Companions = [], Requires = [] }], Companions = [] };
+        var error = await Assert.ThrowsAsync<HubException>(() => puller.PullAsync(CatalogInstallPlan.For(bare, bare.Variants[0]), cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Contains("no tokenizer.json", error.Message, StringComparison.Ordinal);
+
+        var result = await puller.PullAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("pi0", result.Manifest.Architecture);
+        Assert.True(File.Exists(result.Manifest.PackagePath));
+        Assert.Equal(policyFiles.Length + tokenizer.Include.Count, result.Manifest.SourceFiles.Count);
+    }
+
+    /// <summary>
     /// A GLiNER variant (no tokenizer of its own) with its backbone's config and tokenizer as a companion beside its folder: both land in
     /// sibling folders named like their repositories (where <c>GlinerImporter</c> looks for the backbone) and nothing is passed in a role.
     /// </summary>

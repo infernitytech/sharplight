@@ -16,7 +16,7 @@ namespace Sharplight.Import.HuggingFace;
 /// attention). The dataset statistics come from the processors' state files (<c>policy_preprocessor.json</c>'s normalizer for the state,
 /// <c>policy_postprocessor.json</c>'s un-normalizer for the actions), named by <c>train_config.json</c>'s dataset; without them (base models)
 /// the policy runs on normalized values. The tokenizer is PaliGemma's, which LeRobot fetches from <c>google/paligemma-3b-pt-224</c>: the folder
-/// needs its files (<c>tokenizer.json</c>, ...) in the root or in <c>tokenizer/</c>.
+/// needs its files (<c>tokenizer.json</c>, ...) in the root or in <c>tokenizer/</c> (a verified-catalog install downloads them as a <c>tokenizer</c> companion, #1908).
 /// </summary>
 internal sealed partial class Pi0HfMapping : IHfArchitectureMapping
 {
@@ -91,7 +91,7 @@ internal sealed partial class Pi0HfMapping : IHfArchitectureMapping
 
         if (!File.Exists(Path.Combine(config.Directory, "tokenizer.json")) && !File.Exists(Path.Combine(config.Directory, "tokenizer", "tokenizer.json")))
         {
-            yield return "pi0: the folder has no tokenizer.json; copy PaliGemma's tokenizer files (google/paligemma-3b-pt-224, which LeRobot loads) into it.";
+            yield return "pi0: the folder has no tokenizer.json; LeRobot loads PaliGemma's tokenizer from the gated google/paligemma-3b-pt-224. Install the policy from the verified catalog (it downloads the tokenizer into the folder; needs HF_TOKEN of an account that accepted the Gemma terms) or put that repository's tokenizer.json, tokenizer_config.json and special_tokens_map.json into the folder.";
         }
 
         foreach (string mode in NormModes(config.Directory).Values)
