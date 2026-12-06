@@ -203,7 +203,9 @@ per op / call → `ClipKind`, value-type generics `IVectorClip`: `IeeeClip`, `Na
 by the channels-last conv micro-kernels' fused activation store (`Kernel8x32<TClip>` ..., K chunks before the last and Winograd take
 `NoClip`), the unary Clip / HardSigmoid / HardSwish loops (`ClipLoops`) and the erf clamp; `SHARPLIGHT_CPU_NATIVE_CLIP=0` is the IEEE A/B
 everywhere (benchmarks/1939.md). Never swap the operands "because max is commutative" — `VectorClipTests` (structs, loops, every micro-kernel)
-and `FakeQuantKernelTests.NativeClipMatchesIeeeClip` catch it. Not converted: `ChannelsLastDepthwiseOp`'s `IFloatLanes` clip, Elu / Celu
+and `FakeQuantKernelTests.NativeClipMatchesIeeeClip` catch it. Since #1941 `ChannelsLastDepthwiseOp` stores through `IFloatLanes.Clip<TClip>`
+(the lane types map to the `IVectorClip` widths; clip chosen once per op, shown in its profile detail as `clip <kind>`; `DepthwiseClipTests`,
+benchmarks/1941.md). Not converted: Elu / Celu
 (±0 semantics), and the ONNX Min / Max ops (`BinaryOp`, `ReduceOp`: NaN must propagate from either operand).
 
 ## Per-run allocations (#1525)
