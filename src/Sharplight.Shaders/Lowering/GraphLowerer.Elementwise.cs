@@ -167,10 +167,20 @@ internal sealed partial class GraphLowerer
                     new Dictionary<int, string> { [storedInput] = "0.0" }, storedBy);
             }
 
-            EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", [.. normHead is null ? [] : new[] { normHead }, .. group, normTail], shape,
+            Node[] launchNodes = [.. normHead is null ? [] : new[] { normHead }, .. group, normTail];
+            var bf16Inputs = Bf16NormInputs(inputIndex, inputs, shape);
+            NoteBf16NormReaders(launchNodes, inputIndex, bf16Inputs);
+            if (stored is not null && _bf16Planes.TryGetValue(group[0].Output, out var sumPlane) && sumPlane.Readers is { } sumReaders && sumReaders.Remove(normTail))
+            {
+                // #1483: the stored sum is a bf16 plane from the GEMM store's rows on, the rows the stored form serves.
+                bf16Inputs[inputs.Count - 1] = sumPlane.MinRows;
+                sumPlane.Read = true;
+            }
+
+            EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", launchNodes, shape,
                 shapeValue.Symbol, inputs, preStmts: statements, normExpr: names[normTail.Inputs[0]], pass1Outputs: outs, postStmts: [],
                 pass2Outputs: [(Produce(normTail.Output), "nrm")], weight, normTail.Op.Name == "RmsNorm" ? 0 : 1, normTail.Attributes.Get<float>("eps"), [normTail.Output],
-                head, SlotSumAlternatives(slotSum, statements, plainStatement, slotSumStatement, bf16SlotSumStatement), Bf16NormInputs(inputIndex, inputs, shape),
+                head, SlotSumAlternatives(slotSum, statements, plainStatement, slotSumStatement, bf16SlotSumStatement), bf16Inputs,
                 stored: stored);
             return;
         }

@@ -31,6 +31,9 @@
 //
 // F8N_RES (#1149; single-matrix f32 form only): the store adds res[t, n] (rows of Y_STRIDE, the residual stream a following row norm
 // reads): y = res + product, one round-to-nearest f32 add (no contraction), the Add the row norm's group computed before; y may be res.
+// RES16_IN / RES16_OUT (with F8N_RES, #1483: a bf16 residual stream): at steps of that many rows or more (1: every step, no runtime test;
+// 0: never) res is read / y is written as bf16 words (element (t, n) as 16-bit word t Y_STRIDE + n, rounded to nearest even after the
+// add), as gemm_f16_native.cu's RES16_IN / RES16_OUT.
 //
 // F8N_KS (#1508; single-matrix f32 form: not with DUAL, MULTI, Y16_MIN, F8N_RES or F8N_SLICES): a K split of F8N_KS equal slices of
 // whole 128-value K blocks ((K / 128) % F8N_KS == 0). Block z of the grid sums slice z (its K blocks as above, from a fresh total) into
@@ -84,6 +87,15 @@
 #endif
 #if F8N_RES && (MULTI || DUAL || Y16_MIN)
 #error "gemm_fp8_native: F8N_RES with MULTI, DUAL or Y16_MIN"
+#endif
+#ifndef RES16_IN
+#define RES16_IN 0
+#endif
+#ifndef RES16_OUT
+#define RES16_OUT 0
+#endif
+#if (RES16_IN || RES16_OUT) && !F8N_RES
+#error "gemm_fp8_native: RES16_IN / RES16_OUT without F8N_RES"
 #endif
 #ifndef F8N_KS
 #define F8N_KS 1
@@ -247,7 +259,14 @@ static __device__ __forceinline__ void f8n_st1(float* a, float v, bool live)
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f8n_u32)live) : "memory");
 }
 
-#if Y16_MIN
+#if RES16_OUT
+static __device__ __forceinline__ void f8n_stw1(void* a, f8n_u32 w, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.b32 [%0], %1;\n}\n" :: "l"(a), "r"(w), "r"((f8n_u32)live) : "memory");
+}
+#endif
+
+#if Y16_MIN || RES16_OUT
 // Two 32-bit words (8-byte aligned).
 static __device__ __forceinline__ void f8n_stw2(void* a, f8n_u32 w0, f8n_u32 w1, bool live)
 {
@@ -263,7 +282,7 @@ static __device__ __forceinline__ void f8n_sth(void* a, f8n_u32 v, bool live)
 }
 #endif
 
-#if Y16_MIN
+#if Y16_MIN || RES16_OUT
 // f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
 static __device__ __forceinline__ f8n_u32 f8n_f2bf(float x)
 {
@@ -692,6 +711,13 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     }
 #endif
 
+#if RES16_IN
+    // Block-uniform (1: every step, no test).
+    const bool res16 = RES16_IN == 1 || p.T >= RES16_IN;
+#endif
+#if RES16_OUT
+    const bool out16 = RES16_OUT == 1 || p.T >= RES16_OUT;
+#endif
 #pragma unroll
     for (int i = 0; i < F8N_FM; i++)
     {
@@ -701,11 +727,24 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #pragma unroll
         for (int h = 0; h < 2; h++)
         {
-            const float* rr = p.res + (f8n_u64)min(t0 + wm * F8N_TM + i * 16 + g + h * 8, p.T - 1) * ys;
+            const f8n_u64 rrow = (f8n_u64)min(t0 + wm * F8N_TM + i * 16 + g + h * 8, p.T - 1) * ys;
+            const float* rr = p.res + rrow;
+#if RES16_IN
+            const unsigned short* rr16 = (const unsigned short*)p.res + rrow;
+#endif
 #pragma unroll
             for (int j = 0; j < F8N_FN; j++)
             {
                 const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+#if RES16_IN
+                if (res16)
+                {
+                    // Two bf16 words (4-byte aligned: n and Y_STRIDE are even).
+                    const f8n_u32 w = n + 1 < nb ? *(const f8n_u32*)(rr16 + n) : (f8n_u32)rr16[min(n, nb - 1)];
+                    rv[h][j] = make_float2(__uint_as_float(w << 16), __uint_as_float(w & 0xffff0000u));
+                    continue;
+                }
+#endif
                 rv[h][j] = n + 1 < nb ? *(const float2*)(rr + n) : make_float2(rr[min(n, nb - 1)], 0.0f);
             }
         }
@@ -734,6 +773,15 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
                 v0 = __fadd_rn(rv[h][j].x, v0);
                 v1 = __fadd_rn(rv[h][j].y, v1);
 #endif
+#endif
+#if RES16_OUT
+                if (out16)
+                {
+                    unsigned short* yr16 = (unsigned short*)yb + (f8n_u64)(live ? t : p.T - 1) * ys;
+                    f8n_stw1(yr16 + n, f8n_f2bf(v0) | (f8n_f2bf(v1) << 16), live && n + 1 < nb);
+                    f8n_sth(yr16 + n, f8n_f2bf(v0), live && n + 1 == nb);
+                    continue;
+                }
 #endif
                 f8n_st2(yr + n, v0, v1, live && n + 1 < nb);
                 f8n_st1(yr + n, v0, live && n + 1 == nb);
