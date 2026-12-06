@@ -121,7 +121,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   shape (2 threads lost to the tiled kernel everywhere). Profile name `Attention.accelerate`. Not bit-identical to the tiled kernel (online
   vs two-pass softmax; `AcceleratedAttentionTests` checks both against the reference). Scratch: a grow-only 4 MB score block
   (`ThreadScratch.Worker`) per thread that runs tasks. Toggles `SHARPLIGHT_CPU_ACCELERATE_ATTENTION=0|1`, `_MIN_ROWS=n`, `_CALLS=n`.
-  64-128 rows tie the tiled kernel; decode (≤ 2 rows) stays on the row kernel.
+  64-128 rows tie the tiled kernel; decode (≤ 2 rows) stays on the row kernel. Packed spans: tasks split at the sequence boundaries (rows
+  sharing one first key row) so each block scores its own sequence's keys only, and the pass takes the path only when sequences of
+  ≥ `AccelerateMinRows` cover ≥ 3/4 of its rows; packed batches of short sequences stay tiled (a per-batch threshold scoring the union of
+  a block's key ranges made them 2.4-3.2x slower, benchmarks/1887.md §1887.1b).
   Integer GEMM beside Accelerate (#1795, benchmarks/1795.md, `MatMulOp.Hybrid.cs`): integer-GEMM products (Q8_0 / qdq, Q4_0, K-quants) of static
   weights from `IntGemmAccelerateMinRows` (64) rows give their first `IntGemmAccelerateShare` (40) % of columns to one `cblas_sgemm` call on
   a decoded f32 copy of those weight rows (item 0 of the loop; that thread then claims `sdot` tasks like the others, through an `Interlocked`

@@ -14,8 +14,11 @@ namespace Sharplight.Cpu.Tests;
 [Collection(CpuThreadsCollection.Name)]
 public class AcceleratedAttentionTests
 {
-    /// <summary>Runs <paramref name="run"/> without and with the Accelerate path; returns (tiled, accelerated) and checks the path ran.</summary>
-    private static (float[] Tiled, float[] Accelerated) Twice(Func<float[]> run)
+    /// <summary>
+    /// Runs <paramref name="run"/> without and with the Accelerate path; returns (tiled, accelerated) and checks the path ran (or, with
+    /// <paramref name="expectAccelerate"/> false, that it did not).
+    /// </summary>
+    private static (float[] Tiled, float[] Accelerated) Twice(Func<float[]> run, bool expectAccelerate = true)
     {
         Assert.SkipUnless(AppleBlas.Enabled, "Accelerate GEMM path is off on this host");
         int minRows = AttentionOp.AccelerateMinRows;
@@ -37,7 +40,15 @@ public class AcceleratedAttentionTests
 
             long passes = AttentionOp.AcceleratePasses;
             var accelerated = run();
-            Assert.True(AttentionOp.AcceleratePasses > passes, "the attention did not take Accelerate");
+            if (expectAccelerate)
+            {
+                Assert.True(AttentionOp.AcceleratePasses > passes, "the attention did not take Accelerate");
+            }
+            else
+            {
+                Assert.Equal(passes, AttentionOp.AcceleratePasses);
+            }
+
             return (tiled, accelerated);
         }
         finally
@@ -104,6 +115,64 @@ public class AcceleratedAttentionTests
                 v[(s * hkv * dv)..((s + n) * hkv * dv)], n, hkv, dv, scale, 0, causal, useMask ? mask : null);
             Kit.AssertClose(exp, tiled[(s * hq * dv)..((s + n) * hq * dv)], 2e-5, 2e-4, "tiled");
             Kit.AssertClose(exp, accelerated[(s * hq * dv)..((s + n) * hq * dv)], 2e-5, 2e-4, "accelerate");
+        }
+    }
+
+    /// <summary>
+    /// Packed sequences of the given lengths (spans): the path splits its tasks at the sequence boundaries; mostly long sequences (at least
+    /// the 64 minimum rows here, short ones as their own tasks) take it, packed batches of short sequences stay on the tiled kernel.
+    /// </summary>
+    [Theory]
+    [InlineData("200,150,90", false, true)]
+    [InlineData("400,16,1,16,30", true, true)]
+    [InlineData("300,8,8,8,8,8,8", false, true)]
+    [InlineData("32,32,32,32,32,32,32,32", false, false)]
+    [InlineData("64,16,16,16,16,16,16", true, false)]
+    public void Packed_sequences_match_the_reference(string lengths, bool causal, bool expectAccelerate)
+    {
+        const int hq = 6, hkv = 2, d = 64;
+        var sizes = lengths.Split(',').Select(int.Parse).ToArray();
+        int t = sizes.Sum();
+        float scale = 1f / MathF.Sqrt(d);
+        var q = Kit.Rand(t * hq * d, 21, 2f);
+        var k = Kit.Rand(t * hkv * d, 22);
+        var v = Kit.Rand(t * hkv * d, 23);
+        var spans = new int[2 * t];
+        for (int i = 0, first = 0; i < sizes.Length; first += sizes[i], i++)
+        {
+            for (int r = first; r < first + sizes[i]; r++)
+            {
+                spans[2 * r] = first;
+                spans[2 * r + 1] = sizes[i];
+            }
+        }
+
+        var (tiled, accelerated) = Twice(() =>
+        {
+            var tg = new TestGraph();
+            var tm = TestGraph.T;
+            var qi = tg.InF("q", tm, hq, d);
+            var ki = tg.InF("k", tm, hkv, d);
+            var vi = tg.InF("v", tm, hkv, d);
+            var si = tg.In("spans", DataType.I32, tm, 2);
+            tg.B.Output("o", tg.B.Emit1("Attention", [qi, ki, vi, si], Attributes.From(("scale", scale), ("causal", causal))));
+            using var m = Kit.Compile(tg.B.Build(), maxTokens: t);
+            Kit.Set(m, qi, q);
+            Kit.Set(m, ki, k);
+            Kit.Set(m, vi, v);
+            Kit.Set(m, si, spans);
+            var p = Kit.P(t);
+            m.Run(p);
+            return Kit.Out(m, "o", p);
+        }, expectAccelerate);
+
+        for (int i = 0, s = 0; i < sizes.Length; s += sizes[i], i++)
+        {
+            int n = sizes[i];
+            var exp = Ref.Attention(q[(s * hq * d)..((s + n) * hq * d)], n, hq, d, k[(s * hkv * d)..((s + n) * hkv * d)],
+                v[(s * hkv * d)..((s + n) * hkv * d)], n, hkv, d, scale, 0, causal, null);
+            Kit.AssertClose(exp, tiled[(s * hq * d)..((s + n) * hq * d)], 2e-5, 2e-4, "tiled");
+            Kit.AssertClose(exp, accelerated[(s * hq * d)..((s + n) * hq * d)], 2e-5, 2e-4, "accelerate");
         }
     }
 

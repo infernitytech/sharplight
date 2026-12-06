@@ -97,4 +97,83 @@ public class AcceleratedAttentionBenchTests
             AttentionOp.AccelerateCalls = callsBefore;
         }
     }
+
+    /// <summary>
+    /// Packed batches (spans, as EncoderAdapter / multi-sequence prefill pack them) at the default thresholds: short sequences must stay as
+    /// fast as the tiled kernel, long ones take Accelerate per sequence.
+    /// </summary>
+    [Fact]
+    public void Packed_tiled_against_accelerate()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        Assert.SkipUnless(AppleBlas.Enabled, "Accelerate GEMM path is off on this host");
+        int rounds = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_ROUNDS"), out int r) ? r : 30;
+        const int hq = 12, d = 64;
+        // (total rows, sequence length, causal)
+        var shapes = new (int T, int Length, bool Causal)[]
+        {
+            (512, 32, false), (1024, 16, false), (2048, 64, true), (512, 128, false), (2048, 256, false), (2048, 512, true), (4096, 1024, true),
+        };
+        foreach (var (t, length, causal) in shapes)
+        {
+            var q = Kit.Rand(t * hq * d, 1);
+            var k = Kit.Rand(t * hq * d, 2);
+            var v = Kit.Rand(t * hq * d, 3);
+            var spans = new int[2 * t];
+            for (int row = 0; row < t; row++)
+            {
+                spans[2 * row] = row / length * length;
+                spans[2 * row + 1] = Math.Min(length, t - spans[2 * row]);
+            }
+
+            var models = new CompiledModel[2];
+            for (int i = 0; i < 2; i++)
+            {
+                var tg = new TestGraph();
+                var qi = tg.InF("q", TestGraph.T, hq, d);
+                var ki = tg.InF("k", TestGraph.T, hq, d);
+                var vi = tg.InF("v", TestGraph.T, hq, d);
+                var si = tg.In("spans", DataType.I32, TestGraph.T, 2);
+                tg.B.Output("o", tg.B.Emit1("Attention", [qi, ki, vi, si], Attributes.From(("scale", 0.125f), ("causal", causal))));
+                AttentionOp.AccelerateAllowed = i == 1;
+                try
+                {
+                    models[i] = Kit.Compile(tg.B.Build(), maxTokens: t);
+                }
+                finally
+                {
+                    AttentionOp.AccelerateAllowed = true;
+                }
+
+                Kit.Set(models[i], qi, q);
+                Kit.Set(models[i], ki, k);
+                Kit.Set(models[i], vi, v);
+                Kit.Set(models[i], si, spans);
+            }
+
+            var p = Kit.P(t);
+            var best = new double[2];
+            Array.Fill(best, double.MaxValue);
+            long passes = AttentionOp.AcceleratePasses;
+            for (int round = 0; round < rounds; round++)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    models[i].Run(p);
+                    long t0 = Stopwatch.GetTimestamp();
+                    models[i].Run(p);
+                    best[i] = Math.Min(best[i], Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                }
+            }
+
+            bool took = AttentionOp.AcceleratePasses > passes;
+            foreach (var model in models)
+            {
+                model.Dispose();
+            }
+
+            Console.Error.WriteLine($"packed T {t,5} x {length,4}{(causal ? " causal" : "       ")} tiled {best[0]:F3} | default {best[1]:F3} ms"
+                + $" ({(took ? "accelerate" : "tiled")})");
+        }
+    }
 }

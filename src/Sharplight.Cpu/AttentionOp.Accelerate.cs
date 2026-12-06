@@ -43,8 +43,10 @@ internal sealed unsafe partial class AttentionOp
 
     private bool _accelerate;
     private Action<int>? _accelerateWorker;
-    private long _accBlockRows;
-    private int _accBlocks;
+    private long[]? _accSegments;
+    private int _accSegmentCount;
+    private long[]? _accBlockList;
+    private int _accBlockCount;
     private int _accTasks;
     private int _accNext;
     private float* _accKeys;
@@ -68,8 +70,7 @@ internal sealed unsafe partial class AttentionOp
     /// <summary>Runs the pass on Accelerate when it is long enough; false leaves it to the tiled kernel.</summary>
     private bool TryRunAccelerate()
     {
-        long sequenceRows = _sequenceRows > 0 ? _sequenceRows : _t;
-        if (!_accelerate || sequenceRows < AccelerateMinRows)
+        if (!_accelerate || !AccelerateSegments())
         {
             return false;
         }
@@ -121,10 +122,8 @@ internal sealed unsafe partial class AttentionOp
             _accValueHead = (convertRows + ScoreKeys) * _dv;
         }
 
-        long rows = Math.Clamp(AccelerateBlockFloats / maxEnd, 16, AccelerateBlockRows);
-        _accBlockRows = AppleBlasProduct.EvenBlock(sequenceRows, rows, out _);
-        _accBlocks = (int)((sequenceRows + _accBlockRows - 1) / _accBlockRows);
-        long tasks = _t / sequenceRows * _hq * _accBlocks;
+        AccelerateBlocks();
+        long tasks = (long)_accBlockCount * _hq;
         if (tasks > int.MaxValue)
         {
             return false;
@@ -149,26 +148,157 @@ internal sealed unsafe partial class AttentionOp
         return true;
     }
 
-    /// <summary>Claims tasks until none are left (the last row blocks first: under a causal mask they see the most keys).</summary>
+    /// <summary>
+    /// Splits the pass into sequences (<see cref="_accSegments"/>: first row, rows): the batched form's sequences, the runs of query rows
+    /// sharing one first key row under packed spans, or the whole pass. False when the pass is too short for Accelerate: a sequence under
+    /// <see cref="AccelerateMinRows"/> (batched / plain), or packed spans whose long sequences (at least <see cref="AccelerateMinRows"/> rows)
+    /// cover less than 3/4 of the rows — packed batches of short embedding / reranker inputs stay on the tiled kernel, which scores each row's own
+    /// span only; the few short sequences of a mostly long pass (decode rows beside a prompt chunk) run as their own small tasks.
+    /// </summary>
+    private bool AccelerateSegments()
+    {
+        long count;
+        if (_spans is null)
+        {
+            long sequenceRows = _sequenceRows > 0 ? _sequenceRows : _t;
+            if (sequenceRows < AccelerateMinRows)
+            {
+                return false;
+            }
+
+            count = _t / sequenceRows;
+            if (count > int.MaxValue / 2)
+            {
+                return false;
+            }
+
+            EnsureSegments(count);
+            for (long i = 0; i < count; i++)
+            {
+                _accSegments![2 * i] = i * sequenceRows;
+                _accSegments[2 * i + 1] = sequenceRows;
+            }
+
+            _accSegmentCount = (int)count;
+            return true;
+        }
+
+        int* sp = (int*)_spans.P;
+        long longRows = 0;
+        count = 0;
+        for (long t = 0; t < _t;)
+        {
+            long e = t + 1;
+            while (e < _t && sp[2 * e] == sp[2 * t])
+            {
+                e++;
+            }
+
+            if (e - t >= AccelerateMinRows)
+            {
+                longRows += e - t;
+            }
+
+            count++;
+            t = e;
+        }
+
+        if (longRows * 4 < _t * 3L || count > int.MaxValue / 2)
+        {
+            return false;
+        }
+
+        EnsureSegments(count);
+        count = 0;
+        for (long t = 0; t < _t;)
+        {
+            long e = t + 1;
+            while (e < _t && sp[2 * e] == sp[2 * t])
+            {
+                e++;
+            }
+
+            _accSegments![2 * count] = t;
+            _accSegments[2 * count + 1] = e - t;
+            count++;
+            t = e;
+        }
+
+        _accSegmentCount = (int)count;
+        return true;
+    }
+
+    private void EnsureSegments(long count)
+    {
+        if (_accSegments is null || _accSegments.Length < 2 * count)
+        {
+            _accSegments = new long[2 * count];
+        }
+    }
+
+    /// <summary>
+    /// The row blocks of every sequence (<see cref="_accBlockList"/>: first row, rows), each at most <see cref="AccelerateBlockRows"/> rows and
+    /// one score block of <see cref="AccelerateBlockFloats"/> over its sequence's keys, even within a sequence; ordered by block index within
+    /// the sequence, last first (under a causal mask they see the most keys).
+    /// </summary>
+    private void AccelerateBlocks()
+    {
+        long total = 0;
+        int maxBlocks = 0;
+        Span<long> sizes = _accSegmentCount <= 256 ? stackalloc long[2 * _accSegmentCount] : new long[2 * _accSegmentCount];
+        for (int i = 0; i < _accSegmentCount; i++)
+        {
+            long first = _accSegments![2 * i];
+            long rows = _accSegments[2 * i + 1];
+            VisibleKeys(first, out long kf, out _);
+            VisibleKeys(first + rows - 1, out _, out long ke);
+            long keys = Math.Max(1, ke - kf);
+            long blockRows = AppleBlasProduct.EvenBlock(rows, Math.Clamp(AccelerateBlockFloats / keys, 16, AccelerateBlockRows), out _);
+            long blocks = (rows + blockRows - 1) / blockRows;
+            sizes[2 * i] = blockRows;
+            sizes[2 * i + 1] = blocks;
+            total += blocks;
+            maxBlocks = (int)Math.Max(maxBlocks, blocks);
+        }
+
+        if (_accBlockList is null || _accBlockList.Length < 2 * total)
+        {
+            _accBlockList = new long[2 * total];
+        }
+
+        int n = 0;
+        for (int b = maxBlocks - 1; b >= 0; b--)
+        {
+            for (int i = 0; i < _accSegmentCount; i++)
+            {
+                if (b < sizes[2 * i + 1])
+                {
+                    long r0 = b * sizes[2 * i];
+                    _accBlockList[2 * n] = _accSegments![2 * i] + r0;
+                    _accBlockList[2 * n + 1] = Math.Min(sizes[2 * i], _accSegments[2 * i + 1] - r0);
+                    n++;
+                }
+            }
+        }
+
+        _accBlockCount = n;
+    }
+
+    /// <summary>Claims tasks until none are left (the blocks in <see cref="_accBlockList"/> order, every query head of one block in turn).</summary>
     private void AccelerateWorker(int worker)
     {
         int task;
         while ((task = Interlocked.Increment(ref _accNext)) < _accTasks)
         {
-            int block = _accBlocks - 1 - task % _accBlocks;
-            int rest = task / _accBlocks;
-            AccelerateTask(rest / _hq, rest % _hq, block);
+            int block = task / _hq;
+            AccelerateTask(_accBlockList![2 * block], (int)_accBlockList[2 * block + 1], task % _hq);
         }
     }
 
-    /// <summary>Query head <paramref name="h"/>, row block <paramref name="block"/> of sequence <paramref name="sequence"/>.</summary>
+    /// <summary>Query head <paramref name="h"/> of the <paramref name="mb"/> query rows from <paramref name="t0"/> (all of one sequence).</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void AccelerateTask(int sequence, int h, int block)
+    private void AccelerateTask(long t0, int mb, int h)
     {
-        long sequenceRows = _sequenceRows > 0 ? _sequenceRows : _t;
-        long r0 = block * _accBlockRows;
-        int mb = (int)Math.Min(_accBlockRows, sequenceRows - r0);
-        long t0 = sequence * sequenceRows + r0;
         int hk = h / (_hq / _hkv);
         int dv = _dv;
         float* y = (float*)_y.P + (t0 * _hq + h) * dv;
