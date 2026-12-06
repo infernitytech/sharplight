@@ -7168,10 +7168,10 @@ same entities as names, and a type's embedding is the same whatever it is packed
 |---|---|---|---|---|---|
 | tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 | 5.6e-3 / 6.0e-4 | 5.6e-3 / 6.0e-4 |
 | knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 | 1.1e-3 / 8.2e-5 | 6.2e-4 / 5.9e-5 |
-| knowledgator/gliner-bi-base-v1.0 (deberta-v3-base + BAAI/bge-small-en-v1.5; #1018) | 1.8e-6 | 1.8e-7 | 1.4e-6 | | |
-| knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | | |
-| Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | | |
-| gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | | |
+| knowledgator/gliner-bi-base-v1.0 (deberta-v3-base + BAAI/bge-small-en-v1.5; #1018) | 1.8e-6 | 1.8e-7 | 1.4e-6 | 9.9e-4 / 1.4e-4 | 2.0e-3 / 1.3e-4 |
+| knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | 4.0e-4 / 2.0e-4 | 4.4e-4 / 2.3e-4 |
+| Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | 1.0e-3 / 2.3e-4 | 6.1e-4 / 1.7e-4 |
+| gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | 1.5e-3 / 1.6e-4 | 2.0e-3 / 2.1e-4 |
 | knowledgator/gliner-bi-edge-v2.0 (Ettin jhu-clsp/ettin-encoder-32m + all-MiniLM-L6-v2; #1167; also as `.slm`) | 1.6e-6 | 2.1e-7 | | | |
 | knowledgator/gliner-bi-small-v2.0 (ettin-encoder-68m + sentence-transformers/all-MiniLM-L12-v2; #1167) | 1.3e-6 | 1.8e-7 | | | |
 | knowledgator/gliner-bi-base-v2.0 (ettin-encoder-150m + bge-small-en-v1.5; #1167) | 2.8e-6 | 1.8e-7 | | | |
@@ -7180,7 +7180,8 @@ same entities as names, and a type's embedding is the same whatever it is packed
 | knowledgator/modern-gliner-bi-large-v1.0 (answerdotai/ModernBERT-large + bge-base-en-v1.5; #1167) | 1.9e-6 | 6.6e-7 | | | |
 
 Releases (#1018; `labels_encoder` and `span_mode` of each gliner_config.json, Hub listing of 2026-12-03). gliner 0.2.30 on transformers 5.22.2;
-CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes; the RTX columns are #1168); models in `~/models/hf/gliner`
+CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes); RTX 4090 columns from #1168 (2026-12-06, `SHARPLIGHT_TEST_PROVIDER=cuda` and
+Vulkan with `SHARPLIGHT_VK_DEVICES=0`; every logits, type embedding and entity check passes on both); models in `~/models/hf/gliner`
 with the label encoder folders `bge-small-en-v1.5` / `bge-base-en-v1.5` (config.json, tokenizer.json, tokenizer_config.json, vocab.txt) beside
 them. The five verified bi-encoders also pass with nothing but the catalog's files (the variant's gliner_config.json, pytorch_model.bin,
 tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face cache).
