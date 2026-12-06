@@ -102,7 +102,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `MapHyperParameters`), the head size from the backbone id. VQ actions decode on the host (`ResidualVqActionDecoder`); new decoder config keys
   `promptSpecialTokens`, `promptLowercase`, `actionVq`, feature-extractor `cameras` / `imageCount` for the token path. FSDP checkpoints pickle tensors
   via `_rebuild_from_type_v2` (accepted by `RestrictedUnpickler` only as a plain `torch.Tensor`). Assets on fedora-ws: `~/models/vla/{minivla-vq-libero90,
-  minivla-libero90,tiny-minivla}` (Qwen tokenizer in `tokenizer/`, VQ-VAE in `vq/`), clones `~/src/openvla-mini`, `~/src/vq_bet_official`, venv `~/venvs/minivla`.
+  minivla-libero90,tiny-minivla}` (Qwen tokenizer in `tokenizer/`, VQ-VAE in `vq/`) and, in the catalog's install layout (tokenizer files and the
+  `pretrain_*` folder in the run folder, #1930), `~/models/vla/{minivla-history2-vq-libero90,minivla-wrist-vq-libero90,minivla-vq-bridge}`, clones `~/src/openvla-mini`, `~/src/vq_bet_official`, venv `~/venvs/minivla`.
   pi0 (#1805, model-support/1805.md): `Pi0HfMapping` (LeRobot `config.json` with `"type": "pi0"`, model type `lerobot_pi0`; statistics from the processors'
   state files, which `SafetensorsCheckpoint` skips as shards; PaliGemma's tokenizer files must be in the folder or `tokenizer/`) + `Pi0Adapter` / `Pi0Graph`
   (`pi0_vision` per camera; `pi0_sample` = prefix KV + the unrolled Euler steps in one run; the blockwise suffix mask is two unmasked attentions, because
@@ -331,6 +332,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   a pair mask, so the real rows equal the unpadded host trunk (`FoldingTrunkGraphTests`: random weights, CPU and GPU graph vs `FoldingTrunkBlock`,
   ~1e-6). The folding head's weights (`esmfold.*`) are exempt from `HalfOnGpu` (`HalfPrecisionMatrices`): f16 weights moved recycled structures by
   1.7 Å Cα. `SHARPLIGHT_FOLDING_DEVICE_TRUNK=0|1` forces host / graph. Timing: `ProteinStructureTimingTests` (opt-in `SHARPLIGHT_FOLD_BENCH=1`).
+  The sequence and triangle attentions are one batched `Attention` op each with a per-head mask [H, R, L] (#1919, `BatchedAttention.HasHeadMask`:
+  row i of the pair is sequence i, the pair bias + key-padding bias [h, j, k] is shared by every i), so the [i, h, j, k] logits are never written
+  and q / k / v stay in the linears' [i·j, h, d] rows.
 - Protein structure HTTP (#1871): `/v1/bio/structure` (same `BioSequenceApi`, `IProteinStructurePredictor` host task models), Sharplight.Serving.Tests
   `BioStructureApiTests` (fake helix predictor) and `BioStructureApiRealTests` (`~/models/hf/esmfold_v1`: config.json + the 8.4 GB `pytorch_model.bin`, the
   only weights file on the Hub; one pass of the 33-residue sequence of Embeddings.Tests' `esmfold_v1.json` on the CPU, skipped without it).

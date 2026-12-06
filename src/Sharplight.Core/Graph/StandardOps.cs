@@ -379,7 +379,8 @@ public static partial class StandardOps
     /// window or ALiBi): the T query rows are T / R sequences of R rows and the S key rows the same number of
     /// sequences of L rows; query rows [b·R, (b+1)·R) see only key rows [b·L, (b+1)·L). Batched encoders (B images or
     /// sentences) run as one op over [B·R, H, D] queries this way. Its f32 mask is [S] (per key row), [T, S] (per query row, each reading
-    /// its sequence's columns) or [T, L] (per query row, the keys of its own sequence). Distances are row distances within each sequence: query row t
+    /// its sequence's columns), [T, L] (per query row, the keys of its own sequence) or [Hq, R, L] (per query head, shared by every
+    /// sequence: query row t of head h adds row t mod R of head h, e.g. ESMFold's pair bias, #1919). Distances are row distances within each sequence: query row t
     /// is at position t mod R, key row j at j mod L, so <c>position_bias</c> adds the entry of (j mod L) − (t mod R). The disentangled bias
     /// takes the batched form with R = L (self-attention): its rows are [B·R, H, 2W], one per query (= key) row of every sequence.
     /// </summary>

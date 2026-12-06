@@ -47,7 +47,7 @@ internal sealed unsafe partial class AttentionOp
 
         long ks0 = _k.Strides[0];
         long vs0 = _v.Strides[0];
-        float* mrow = MaskRow(t);
+        float* mrow = MaskRow(t, 0);   // never batched (_byPosition), so the mask is not per head
         float** kr = stackalloc float*[PositionBlock];
         for (int j = 0; j < n; j += PositionBlock)
         {

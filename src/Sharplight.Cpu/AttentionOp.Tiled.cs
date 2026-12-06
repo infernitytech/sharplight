@@ -286,9 +286,9 @@ internal sealed unsafe partial class AttentionOp
             }
 
             float* k = KeyRow(row, (f + j) * ks0 + hk * ks1);
-            float bias = _mask is null ? 0f : MaskRow(t)[(f + j) * MaskColumnStride];
             for (int r = 0; r < group; r++)
             {
+                float bias = _mask is null ? 0f : MaskRow(t, h0 + r)[(f + j) * MaskColumnStride];
                 sc[(long)r * n + j] = Simd.Dot(qs + (long)r * d, k, d) + bias;
             }
 
@@ -511,7 +511,7 @@ internal sealed unsafe partial class AttentionOp
 
             if (_mask is not null)
             {
-                AddMask(sc, lanes, t0, tokens, jb, nk);
+                AddMask(sc, lanes, t0, tokens, h0, heads, jb, nk);
             }
 
             if (_disentangled is not null)
@@ -638,18 +638,19 @@ internal sealed unsafe partial class AttentionOp
 
     /// <summary>Adds the mask to the scores sc[j][lanes] of keys [jb, jb + nk); lane r holds token r / heads per task.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void AddMask(float* sc, int lanes, long t0, int tokens, long jb, int nk)
+    private void AddMask(float* sc, int lanes, long t0, int tokens, int h0, int heads, long jb, int nk)
     {
         long ms1 = MaskColumnStride;
         for (int r = 0; r < lanes; r++)
         {
             int ti = r / _headsPerTask;
-            if (ti >= tokens)
+            int hi = r % _headsPerTask;
+            if (ti >= tokens || hi >= heads)
             {
                 continue;
             }
 
-            float* m = MaskRow(t0 + ti) + jb * ms1;
+            float* m = MaskRow(t0 + ti, h0 + hi) + jb * ms1;
             for (int j = 0; j < nk; j++)
             {
                 sc[(long)j * lanes + r] += m[j * ms1];

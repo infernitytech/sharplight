@@ -82,7 +82,8 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #endif
 // HAS_MASK (FULL_ATTN only): p.mask is an additive f32 score mask, dense [rows, key rows] with MASK_PER_ROW, else one bias
 // per key row shared by every query. MASK_SEQ (with MASK_PER_ROW and SEQ_ROWS): the rows only hold the keys of their own sequence,
-// [rows, SEQ_KEYS] (a per-sequence [B, 1, R, L] mask of a batched encoder, #1569).
+// [rows, SEQ_KEYS] (a per-sequence [B, 1, R, L] mask of a batched encoder, #1569). MASK_HEADS (with SEQ_ROWS): one mask per query
+// head shared by every sequence, [HQ, SEQ_ROWS, SEQ_KEYS] (ESMFold's pair bias, #1919).
 #ifndef HAS_MASK
 #define HAS_MASK 0
 #endif
@@ -91,6 +92,9 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #endif
 #ifndef MASK_SEQ
 #define MASK_SEQ 0
+#endif
+#ifndef MASK_HEADS
+#define MASK_HEADS 0
 #endif
 // FA_SPLIT (`fa` only): f32 Q/K/V/P are each split into two f16 parts (hi + lo) and every product is formed as
 // hi·hi + hi·lo + lo·hi on the tensor cores, which keeps about 22 significant bits (near-f32 accuracy) for values within
@@ -1000,22 +1004,26 @@ uint look_back(int* look, uint t)
 #endif
 
 #if HAS_MASK
-// Offset of query row t's mask row in p.mask (0 when one row serves every query).
-uint64_t mask_row(uint T, uint S, uint t)
+// Offset in p.mask of the entry of query row t (head h) for key row keyBase, the first key row its kernel indexes the row from (the
+// first key row of t's sequence in the batched form, else 0); one row serves every query without MASK_PER_ROW / MASK_HEADS.
+uint64_t mask_row(uint T, uint S, uint t, uint h, uint keyBase)
 {
-#if MASK_PER_ROW
+#if MASK_HEADS
+    // [HQ, SEQ_ROWS, SEQ_KEYS]: row t mod SEQ_ROWS of head h, columns of the sequence's own keys (which start at keyBase).
+    return uint64_t(h * SEQ_ROWS + t % SEQ_ROWS) * SEQ_KEYS;
+#elif MASK_PER_ROW
 #if SEQ_ROWS && MASK_SEQ
-    // Rows of SEQ_KEYS columns; every caller adds the sequence's first key row (keyBase = t / SEQ_ROWS * SEQ_KEYS), which this takes back.
-    return uint64_t(t) * SEQ_KEYS - uint64_t(t / SEQ_ROWS) * SEQ_KEYS;
+    // Rows of SEQ_KEYS columns of the sequence's own keys (which start at keyBase).
+    return uint64_t(t) * SEQ_KEYS;
 #elif SEQ_ROWS
-    return uint64_t(t) * (uint64_t(T / SEQ_ROWS) * SEQ_KEYS);
+    return uint64_t(t) * (uint64_t(T / SEQ_ROWS) * SEQ_KEYS) + keyBase;
 #elif CROSS_ATTN
-    return uint64_t(t) * S;
+    return uint64_t(t) * S + keyBase;
 #else
-    return uint64_t(t) * T;
+    return uint64_t(t) * T + keyBase;
 #endif
 #else
-    return 0;
+    return keyBase;
 #endif
 }
 #endif
@@ -1160,9 +1168,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     GroupMemoryBarrierWithGroupSync();
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, t) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, t, h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, t) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, t, h, keyBase);
 #endif
 #endif
 
@@ -1796,9 +1804,9 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1), h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1), h, keyBase);
 #endif
 #endif
 #if FA_KSPLIT > 1
@@ -3818,11 +3826,11 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow0 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0, qT - 1)) + keyBase;
-    float* maskRow1 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0 + 8, qT - 1)) + keyBase;
+    float* maskRow0 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0, qT - 1), h, keyBase);
+    float* maskRow1 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0 + 8, qT - 1), h, keyBase);
 #else
-    float* maskRow0 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0, qT - 1)) + keyBase;
-    float* maskRow1 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0 + 8, qT - 1)) + keyBase;
+    float* maskRow0 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0, qT - 1), h, keyBase);
+    float* maskRow1 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0 + 8, qT - 1), h, keyBase);
 #endif
 #endif
 #if SPANS
@@ -3845,9 +3853,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1), h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1), h, keyBase);
 #endif
 #endif
 #if SPANS
@@ -4527,9 +4535,9 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
     [ForceUnroll] for (uint i = 0; i < FS_DQ; i++) q[i] = float4(qr[i * 4], qr[i * 4 + 1], qr[i * 4 + 2], qr[i * 4 + 3]) * SCALE;
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, tr) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, tr, h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, tr) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, tr, h, keyBase);
 #endif
 #endif
     float4 acc[FS_DO];

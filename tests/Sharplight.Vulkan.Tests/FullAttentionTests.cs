@@ -175,6 +175,36 @@ public sealed class FullAttentionTests
             what: $"b={batch} {rows}x{keys}");
     }
 
+    /// <summary>
+    /// The batched form's per-head mask [H, R, L] shared by every sequence (ESMFold's triangle attentions, #1919): few rows on the
+    /// per-(head, query) kernel, more on the flash kernels, head size 32 as ESMFold's.
+    /// </summary>
+    [Theory]
+    [InlineData(4, 5, 5, 4, 64)]
+    [InlineData(3, 70, 70, 4, 64)]
+    [InlineData(2, 300, 300, 4, 64)]
+    [InlineData(4, 50, 33, 4, 64)]
+    [InlineData(40, 40, 40, 4, 32)]
+    [InlineData(1, 130, 130, 8, 32)]
+    public void BatchedHeadMask(int batch, int rows, int keys, int heads, int d)
+    {
+        var (g, step) = Graph(batch, rows, keys, heads, d, mask: 4, seed: 23, magnitude: 1f);
+        Diff.Check("Attention.batched-head-mask", g, step, atol: 5e-6, rtol: 5e-6, maxTokens: batch * Math.Max(rows, keys),
+            what: $"b={batch} {rows}x{keys} H={heads} D={d}");
+    }
+
+    /// <summary>The per-head mask (#1919) without matrix units (the f32 encoder flash kernel).</summary>
+    [Theory]
+    [InlineData(3, 70, 70, 4, 64)]
+    [InlineData(40, 40, 40, 4, 32)]
+    public void BatchedHeadMaskWithoutMatrixUnits(int batch, int rows, int keys, int heads, int d)
+    {
+        var (g, step) = Graph(batch, rows, keys, heads, d, mask: 4, seed: 29, magnitude: 1f);
+        Diff.Check("Attention.simt-head-mask", g, step, atol: 5e-6, rtol: 5e-6, maxTokens: batch * Math.Max(rows, keys),
+            disabledFeatures: new HashSet<string> { DeviceFeatures.MatrixF16, DeviceFeatures.MatrixWorkgroup },
+            what: $"b={batch} {rows}x{keys} H={heads} D={d}");
+    }
+
     /// <summary>Queries and keys of different lengths per sequence (cross-attention within each batch entry).</summary>
     [Theory]
     [InlineData(2, 5, 9)]
@@ -264,7 +294,7 @@ public sealed class FullAttentionTests
     /// <summary>
     /// An Attention graph over <paramref name="batch"/> sequences of <paramref name="rows"/> queries and <paramref name="keys"/> keys;
     /// mask 1 = one bias per key row (every third key masked), 2 = a per-query [rows, keys] mask (batch 1), 3 = a per-query mask of its own
-    /// sequence's keys [batch · rows, keys]; <paramref name="positionBiasRange"/> &gt; 0 adds a relative position bias over the distances ±range
+    /// sequence's keys [batch · rows, keys], 4 = a per-head mask [heads, rows, keys] shared by every sequence; <paramref name="positionBiasRange"/> &gt; 0 adds a relative position bias over the distances ±range
     /// (within each sequence in the batched form).
     /// </summary>
     private static (ComputeGraph Graph, Step Step) Graph(int batch, int rows, int keys, int heads, int d, int mask, int seed, float magnitude,
@@ -288,7 +318,7 @@ public sealed class FullAttentionTests
             attributes.Add(("position_bias_range", positionBiasRange));
         }
 
-        if (batch > 1 || keys != rows)
+        if (batch > 1 || keys != rows || mask == 4)
         {
             attributes.Add((BatchedAttention.RowsAttribute, (long)rows));
             attributes.Add((BatchedAttention.KeysAttribute, (long)keys));
@@ -310,6 +340,11 @@ public sealed class FullAttentionTests
         {
             maskData = [.. Enumerable.Range(0, batch * rows * keys).Select(i => (i * 7 + i / keys) % 5 == 4 ? -10000f : 0.1f * (i % 7))];
             operands = [.. operands, tg.Const("mask", maskData, batch * rows, keys)];
+        }
+        else if (mask == 4)
+        {
+            maskData = [.. Enumerable.Range(0, heads * rows * keys).Select(i => (i * 7 + i / keys) % 5 == 4 ? -10000f : 0.1f * (i % 7))];
+            operands = [.. operands, tg.Const("mask", maskData, heads, rows, keys)];
         }
 
         tg.B.Output("o", tg.B.Emit1("Attention", operands, Attributes.From([.. attributes])));

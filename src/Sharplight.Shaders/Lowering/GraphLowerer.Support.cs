@@ -310,7 +310,7 @@ internal sealed partial class GraphLowerer
         var inputs = node.Inputs;
         int leading = DisentangledAttention.LeadingInputs(node);
         bool spans = leading == 4 && inputs[3].Type == DataType.I32 && inputs[3].Rank == 2 && inputs[3].Shape[1] == 2;
-        bool mask = leading == 4 && inputs[3].Type == DataType.F32 && inputs[3].Rank is 1 or 2;
+        bool mask = leading == 4 && inputs[3].Type == DataType.F32 && (inputs[3].Rank is 1 or 2 || BatchedAttention.HasHeadMask(node));
         bool causal = node.Attributes.Get("causal", false);
         if (DisentangledAttention.Index(node) is not null)
         {
@@ -325,7 +325,7 @@ internal sealed partial class GraphLowerer
 
         if (leading != 3 && !spans && !mask)
         {
-            return OpSupport.No("Attention: the fourth input must be i32 spans [T, 2] or an f32 mask [T, S] or [S]");
+            return OpSupport.No("Attention: the fourth input must be i32 spans [T, 2] or an f32 mask [T, S] or [S] (batched: also [T, L] or [Hq, R, L])");
         }
 
         if (BatchedAttention.SequenceRows(node) > 0 && !BatchedAttention.IsValid(node))
