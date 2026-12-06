@@ -578,6 +578,14 @@ internal sealed partial class GraphLowerer
     private const long DefaultFp8StoreMinRows = 256;
 
     /// <summary>
+    /// <see cref="DefaultFp8StoreMinRows"/> under batch-invariant serving (#1697, benchmarks/1697.md): the store walks pairs of 64-output
+    /// tiles, half as many work units as the f32 form, and its tiles took Qwen3-8B-FP8's gate / up 165 → 197 µs at 512 rows (2.3 waves of
+    /// pairs on the RTX 5090's 170 SMs) against the ~15 µs of down's quantize_fp8 it saves; whole steps 768 rows +0.5 ms, 1,024-1,280
+    /// about even, 1,536 / 1,792 / 2,048 rows -0.7 / -1.2 / -0.5 ms.
+    /// </summary>
+    private const long BatchInvariantFp8StoreMinRows = 1536;
+
+    /// <summary>
     /// The smallest step from which the dual FP8 GEMM of a gate / up pair writing <paramref name="output"/> (f32 rows <paramref name="y"/>
     /// of <paramref name="n"/> values) stores E4M3 activation rows for the FP8 GEMMs reading it instead of f32 rows that a separate
     /// <c>quantize_fp8</c> launch turns into the same codes and scales (<c>QOUT</c> of <c>gemm_fp8_tma.cu</c>: bit for bit the same, so
@@ -590,9 +598,11 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private long Fp8StoreMinRows(Value? output, TensorRef y, long n, string? cudaEpilogue)
     {
-        long min = DiagnosticSwitches.Fp8StoreMinRows ?? DefaultFp8StoreMinRows;
-        // Batch-invariant serving (#1472): quantize_fp8 writes the readers' E4M3 rows at every row count.
-        if (min <= 0 || BatchInvariantGemmForms || !(Fp8BlockScaled || NativeFp8CopyWarpgroup) || output is null || cudaEpilogue is null || n % 128 != 0 || y.Type != DataType.F32 || !y.IsDense
+        long min = DiagnosticSwitches.Fp8StoreMinRows ?? (BatchInvariantGemmForms ? BatchInvariantFp8StoreMinRows : DefaultFp8StoreMinRows);
+        // Batch-invariant serving (#1697): the store's codes and scales are quantize_fp8's on the same f32 outputs (f8n_qscale / f8n_e4m3 =
+        // e4m3_group_scale / e4m3_code; a group's maximum does not depend on the order it is taken in), and every tile form sums the
+        // outputs alike, so the decode rows' quantize_fp8 and the prompt rows' store agree bit for bit.
+        if (min <= 0 || (BatchInvariantGemmForms && !DiagnosticSwitches.BatchInvariantFp8Store) || !(Fp8BlockScaled || NativeFp8CopyWarpgroup) || output is null || cudaEpilogue is null || n % 128 != 0 || y.Type != DataType.F32 || !y.IsDense
             || y.Buffer != _arena || RootOf(output) != output || _fp8Copies.ContainsKey(output) || _seg.Outputs.Any(o => RootOf(o) == output)
             || PrefillCopyCode(output, n)?.Code != ActivationCode.Fp8)
         {

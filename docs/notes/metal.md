@@ -137,9 +137,24 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   three into a destination started from zero (summed into the accumulators after the step) was 3x slower. Rows 9-16 stay on the f32
   `matvec_mma`, so the split GEMM notes itself as a reader of norm-written split rows only from `WideFewRowMmaRows(p) + 1` on and a
   LayerNorm skips its f32 rows only from the first row count every reader takes the split rows (`ReadersUseCopyFrom`, #1384).
+  Store epilogue of f16 / bf16 weight products on tensor operations (#1757, docs/benchmarks/1757.md): groups folded by `FoldMatMulEpilogues` (an
+  encoder's bias + GELU, bias + residual) go into the unsplit form-2 `gemm_sg` (`MM_EPI`, `EmitSmallMatrixEpilogueGemm`: `X_RS` row scale undone
+  first, then the group, plus the next f16 GEMM's copy `MM_EPI_F16` 1 / 2 with range flags and `f16_range_fixup`) and into its `splitk_reduce`;
+  rows up to 16 run the group's own launch. The destination's cooperative-tensor elements come in runs of four adjacent columns of one row
+  (matmul2d 128 x 64, 4 SIMD-groups; probed on the M6), stored as float4 / four halves with float4 operand loads; per element where a run is not.
+  ViT-B/16 fp16 b8 32.6 -> 26.7 ms GPU time. Without tensor operations (M1-M4, `SHARPLIGHT_GEMM_TM=0`, form 1) or `SHARPLIGHT_SG_EPILOGUE=0`
+  nothing applies the group in a store, so f16 / bf16 groups are not folded there (`SmallMatrixWithoutEpilogue`).
+  Encoder attention around it (#1797, benchmarks/1797.md): bidirectional attention runs `fa` on Metal (`fe` needs 16x16 fragments), and `fa`
+  reads strided K / V rows in place (`KV_STRIDED`, `StridedFlashTiles`; `SHARPLIGHT_ATTN_FA_STRIDED_KV=0` copies them dense). Index rows with
+  32-bit integers there: a 64-bit `row / HKV` made `fa` 1.6x slower (64-bit division is a software routine on Apple GPUs). The q / k / v
+  projection's `MM_EPI` store (and its `splitk_reduce`) writes the f16 K / V rows (`Y_HALF` 2, `SmallMatrixKvHalfCopy`, planned in
+  `LowerMatMul` before the few-row launches' conditions; rows the store does not serve convert after the group). The key-range `combine`
+  writes the o projection's row-ranged f16 input (`O_F16` 1 / 2, flags + `f16_range_fixup`, `AttentionHalfCopy`; `SHARPLIGHT_ATTN_O_F16_COPY=0`).
+  Not yet in `fa`'s own store, which serves attention without key ranges (e.g. 50-key images).
   f16 / bf16 weights that keep f32-accurate activations (`F32AccurateHalfWeights`: full precision or `F32Activations` nodes) take the same
   form with `SPLIT_W16` (#999, benchmarks/999.md): W staged whole by `sg_load_w` (bf16 → f16 as in gemm_cm2), two `matmul2d` (lo·w, hi·w),
-  no W row scales; 8.5-9.1 vs 3.0 TFLOPS. `SplitReaderCode` still announces norm-written split rows for f32 weights only. The 8x8-fragment split form (`GEMM_FRAG8`) stays for fast precision and devices without tensor operations.
+  no W row scales; 8.5-9.1 vs 3.0 TFLOPS. `SplitReaderCode` still announces norm-written split rows for f32 weights only. The 8x8-fragment split form (`GEMM_FRAG8`) stays for devices without tensor operations; fast precision's f32 weights take the tensor-operation single-product form (`SPLIT_PARTS` 1) since #1758 (~3x, same error; benchmarks/1758.md).
+  Per-column scales after f16 / bf16 `MatMul` weights stay out of the weight (#1758, `BatchNormFolding.KeepsHalfWeight`): folding made an f32 weight copy, so DINOv2's LayerScale products ran the f32 split-K GEMM. A product label `[K→N] f32` on a file whose weights are f16 means some pass derived an f32 weight.
   Norm-written f16 copies (`NormCopyDevice`) also cover `TensorOpsGemm` devices (Metal has no `MatrixF16`). A gemm_sg kernel that fails to
   compile falls back to a SIMT form that gave NaN outputs during #1310's development (not investigated).
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's

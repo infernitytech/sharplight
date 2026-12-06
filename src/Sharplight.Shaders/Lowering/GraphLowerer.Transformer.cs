@@ -293,7 +293,9 @@ internal sealed partial class GraphLowerer
         idx = EnsureDense(idx, "gather-idx");
 
         // A row is everything behind the first axis (a [V, H, W] table gathers H*W values per index, like the CPU op):
-        // view the table as [V, H*W] and the output as [N, H*W] (#111).
+        // view the table as [V, H*W] and the output as [N, H*W] (#111). Q8_0R weights were repacked per W-value row, so the kernel
+        // addresses H stored rows of W values per index (#1799).
+        long subD = table.Type == ShaderTypes.Q8_0R && table.Rank > 2 ? table.Shape[^1] : 0;
         if (table.Rank > 2)
         {
             if (!TrailingDimsCollapse(table))
@@ -316,8 +318,13 @@ internal sealed partial class GraphLowerer
         }
 
         long rowBytes;
-        if (table.Type.IsQuantized || table.IsDense)
+        if (subD > 0 && subD != D)
         {
+            rowBytes = table.Type.ByteSize(subD);
+        }
+        else if (table.Type.IsQuantized || table.IsDense)
+        {
+            subD = 0;
             rowBytes = table.Type.ByteSize(D);
         }
         else
@@ -338,7 +345,13 @@ internal sealed partial class GraphLowerer
 
         var y = Produce(n.Output);
         int fmt = WeightFormat(table.Type) ?? throw new NotSupportedException($"Gather table type {table.Type}");
-        var k = Lib("data.slang", "gather", Macros(("D", D), ("WFMT", fmt), ("ROW_BYTES", rowBytes + "ull")));
+        var macros = Macros(("D", D), ("WFMT", fmt), ("ROW_BYTES", rowBytes + "ull"));
+        if (subD > 0)
+        {
+            macros = Macros(("D", D), ("WFMT", fmt), ("ROW_BYTES", rowBytes + "ull"), ("SUB_D", subD));
+        }
+
+        var k = Lib("data.slang", "gather", macros);
         var ti = idx;
         Emit($"gather {n.Output.Name}", [n],
             [Always(k, b => new Grid(Grid.Div(Rows(b, ti) * (D / 8), 128)))],

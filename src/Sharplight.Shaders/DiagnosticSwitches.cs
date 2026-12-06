@@ -199,6 +199,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_NATIVE_F16_WAVE_COST=0</c>: the hand-written f16 GEMM's tile choice without tensor copies counts a token tile past the
 /// batch's last row as a full one and no stores (the estimate before #1706).</item>
 /// <item><c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>: fold no elementwise group into f16 / bf16 weight matmuls (#1691).</item>
+/// <item><c>SHARPLIGHT_SG_EPILOGUE=0</c>: Metal's <c>gemm_sg</c> (tensor operations) and its split-K reduction leave a folded group of f16 / bf16
+/// weights to its own launch instead of applying it in their store (#1757).</item>
 /// <item><c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>: the many-tile K split rule ignores the reduction (#1691).</item>
 /// <item><c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: whole tiles before a part-filled one that still take the part-tile K split (default 2, #1691).</item>
 /// <item><c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>: keep a weight matmul's static leading axes as leads of rows instead of one row axis (#1691).</item>
@@ -487,6 +489,19 @@ internal static class DiagnosticSwitches
     /// FP8 matmuls instead of the hand-written FP8 GEMM's row-invariant forms (#1472, <c>BatchInvariantFp8</c>).
     /// </summary>
     public static bool BatchInvariantGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_GEMM");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE=0</c>: batch-invariant compiles keep the dual FP8 pair's f32 outputs and down's separate
+    /// quantize_fp8 at every row count instead of the pair's E4M3 store from <c>Fp8StoreMinRows</c> (1,536 rows; #1697; the store's codes and scales
+    /// are quantize_fp8's bit for bit, so both give the same results).
+    /// </summary>
+    public static bool BatchInvariantFp8Store { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY=0</c>: batch-invariant compiles keep the row norms' f32 rows and the FP8 readers' separate
+    /// quantize_fp8 at every row count instead of the norm-written E4M3 copy (#1697, <c>AddFp8CopyOutput</c>; bit for bit the same codes).
+    /// </summary>
+    public static bool BatchInvariantFp8NormCopy { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY");
 
     /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471, and of the FP8 products, #1508; default: the split of 32 rows / of the FP8 rule, at most 4 there), or null.</summary>
     public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
@@ -1178,8 +1193,8 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
-    /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c>
-    /// keeps the f32 K / V slices.
+    /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); on Metal with tensor operations the
+    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 
@@ -1354,6 +1369,18 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_ATTN_STRIDED_KV=0</c> copies them to dense rows first.
     /// </summary>
     public static bool AttentionStridedKv { get; } = IsNotZero("SHARPLIGHT_ATTN_STRIDED_KV");
+
+    /// <summary>
+    /// True (default) when <c>fa</c> reads strided K / V rows in place on devices with 8x8 fragments only (Metal, where bidirectional
+    /// attention runs <c>fa</c> instead of <c>fe</c>; #1797); <c>SHARPLIGHT_ATTN_FA_STRIDED_KV=0</c> copies them to dense rows first.
+    /// </summary>
+    public static bool AttentionFlashStridedKv { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_STRIDED_KV");
+
+    /// <summary>
+    /// True (default) when bidirectional attention's key-range combine writes the row-ranged f16 copy of its output that the o projection
+    /// reads, on devices with 8x8 fragments only (Metal; #1797); <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
+    /// </summary>
+    public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
 
     /// <summary>True when decode attention may split the keys over several workgroups.</summary>
     public static bool AttentionSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT");
@@ -2017,7 +2044,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n</c>: in the block-scaled FP8 mode, the dual gate / up FP8 GEMM on 128-row tiles stores its
-    /// readers' E4M3 rows from n rows on (0: never; default 256).
+    /// readers' E4M3 rows from n rows on (0: never; default 256, 1,536 under batch-invariant serving, #1697).
     /// </summary>
     public static long? Fp8StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP8_QSTORE_MIN_ROWS");
 
@@ -2207,6 +2234,12 @@ internal static class DiagnosticSwitches
     /// group runs as its own launch after the product.
     /// </summary>
     public static bool HalfWeightEpilogues { get; } = IsNotZero("SHARPLIGHT_HALF_WEIGHT_EPILOGUES");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_SG_EPILOGUE=0</c>): the unsplit <c>gemm_sg</c> on tensor operations and its <c>splitk_reduce</c> do not apply a
+    /// folded elementwise group (bias, GELU, residual of f16 / bf16 weights) in their store; the group runs as its own launch (before #1757).
+    /// </summary>
+    public static bool SmallMatrixEpilogue { get; } = IsNotZero("SHARPLIGHT_SG_EPILOGUE");
 
     /// <summary>
     /// False (<c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>): the many-tile K split rule ignores its reduction's cost (as before #1691), so short-K

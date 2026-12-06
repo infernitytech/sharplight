@@ -213,6 +213,26 @@ internal static unsafe partial class HostCpuInfo
         }
     }
 
+    /// <summary>A 32-bit integer value of <c>sysctlbyname</c> (macOS, e.g. <c>hw.optional.arm.FEAT_SME</c>), or null when it cannot be read.</summary>
+    internal static int? SysctlInt(string name)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return null;
+        }
+
+        try
+        {
+            int value = 0;
+            nuint size = sizeof(int);
+            return SysctlByName(name, &value, &size, null, 0) == 0 && size == sizeof(int) ? value : null;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return null;
+        }
+    }
+
     [LibraryImport("libc", EntryPoint = "sysctlbyname", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int SysctlByName(string name, void* value, nuint* size, void* newValue, nuint newSize);
 

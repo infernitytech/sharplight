@@ -69,7 +69,7 @@
 #ifndef Y_SPLIT
 #define Y_SPLIT 0
 #endif
-// Y_HALF (gemm_cm2's staged GEMM_SPLIT store with SPLITK 1, splitk_reduce; #1705): the store also writes the stored values (after
+// Y_HALF (gemm_cm2's staged GEMM_SPLIT store with SPLITK 1, gemm_sg's GEMM_TM 2 MM_EPI store (#1797), splitk_reduce; #1705): the store also writes the stored values (after
 // MM_EPI) of columns Y_HALF_C0 .. N - 1 rounded to f16 (f32tof16, as attention's own conversion of f32 K / V tiles) into yh, dense
 // rows of N - Y_HALF_C0 halves: the K / V rows that encoder attention then reads as an f16 cache (the slices of a fused Q / K / V
 // projection). 1 = every f32 column too, 2 = the f32 columns below Y_HALF_F32 only (every reader of the others takes the copy).
@@ -2480,6 +2480,41 @@ void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
 }
 #endif
 
+#if GEMM_TM == 2 && MM_EPI && !SG_SPLIT && !DUAL
+// gemm_sg's store epilogue (#1757): epilogue operand e for the four outputs (t, n .. n + 3), n % 4 == 0 (mm_epi_arg's kinds).
+float4 sg_epi_arg4(float* e, uint kind, uint64_t t, uint n)
+{
+    return kind == 0 ? float4(e[0]) : kind == 1 ? *(float4*)(e + n) : *(float4*)(e + t * N + n);
+}
+
+// One output (t, n) of product s through the store epilogue, with the row-ranged copy's scale undone and the f16 copy (see gemm_sg).
+void sg_epi_store(Params p, float* yb, uint yStride, uint t, uint n, float s)
+{
+#ifdef X_RS
+    s *= f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
+#endif
+    float v = MM_STORE(s, t, n);
+#if Y_HALF
+    y_half_store(yb, p.yh, t, n, v);
+    return;
+#endif
+    float* yr = yb + uint64_t(t) * yStride + n;
+#if MM_EPI_F16
+    uint h = f32tof16(v);
+    *(uint16_t*)(p.yh16 + (uint64_t(t) * N + n) * 2) = uint16_t(h);
+#if MM_EPI_F16_RANGE
+    if (abs(v) >= 32768.0) InterlockedMax(p.yh16_flags[t], asuint(abs(v)));
+#endif
+#if MM_EPI_F16 == 2
+    if ((h & 0x7FFFu) >= 0x7800u) *yr = v;
+#else
+    *yr = v;
+#endif
+#else
+    *yr = v;
+#endif
+}
+#endif
 [shader("compute")]
 [numthreads(SG_THREADS, 1, 1)]
 void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
@@ -2679,6 +2714,87 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * yStride + n, tacc[i]);
     }
     SPLITK_FINISH(p, tid, SG_THREADS, SBM, SBN, gid.y * ((N + SBN - 1) / SBN) + gid.x, t0, n0)
+#elif GEMM_TM == 2 && MM_EPI
+#if GEMM_SPLITK != 1 || MOE || MULTI > 1
+#error "gemm_sg's unsplit store epilogue (MM_EPI on GEMM_TM 2 without GEMM_SPLIT) is the single-matrix form without experts or a K split"
+#endif
+#if Y_HALF && (MM_EPI_F16 || Y_HALF_C0 % 16 != 0 || N % 8 != 0)
+#error "gemm_sg's f16 K / V copy (Y_HALF) takes no MM_EPI_F16 copy and needs Y_HALF_C0 % 16 == 0, N % 8 == 0"
+#endif
+    // Unsplit with a store epilogue (#1757; f16 / bf16 weights on the M5 / M6 tensor operations, as gemm_cm2's #1707 store): a
+    // row-ranged copy's (X_RS) scaled rows undone first (f16_range_unscale does not run after these launches), then the group; with
+    // MM_EPI_F16 (#1708) also the f16 copy of the group's output the next f16 GEMM reads (row-ranged with MM_EPI_F16_RANGE: rows
+    // reaching 2^15 raise their flag; MM_EPI_F16 2: y keeps only the values whose f16 reaches 2^15). The destination's elements come in
+    // runs of four adjacent columns of one row (elements 4j .. 4j + 3 on the M6), stored as one float4 / four halves with float4
+    // operand loads; per element where a run is not (sg_epi_store).
+    [ForceUnroll]
+    for (int i = 0; i < SGT_CAP; i += 4)
+    {
+        int at = sg_tm2_at(xt, i);
+        if (at < 0) continue;
+        uint t = t0 + uint(at) / SBN, n = n0 + uint(at) % SBN;
+        if (t >= p.T) continue;
+#ifdef X_RS
+        float inverse = f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
+#else
+        float inverse = 1.0;
+#endif
+        if (N % 4 == 0 && n % 4 == 0 && n + 3 < N && sg_tm2_at(xt, i + 3) == at + 3)
+        {
+            float4 a0 = 0, a1 = 0, a2 = 0;
+#if MM_EPI_ARGS > 0
+            a0 = sg_epi_arg4(p.e0, MM_EPI_K0, t, n);
+#endif
+#if MM_EPI_ARGS > 1
+            a1 = sg_epi_arg4(p.e1, MM_EPI_K1, t, n);
+#endif
+#if MM_EPI_ARGS > 2
+            a2 = sg_epi_arg4(p.e2, MM_EPI_K2, t, n);
+#endif
+            float4 v;
+            [ForceUnroll] for (int j = 0; j < 4; j++) v[j] = mm_epi(tacc[i + j] * inverse, a0[j], a1[j], a2[j]);
+            float* yr = yb + uint64_t(t) * yStride + n;
+#if Y_HALF
+            // #1797: attention's f16 K / V rows of the columns from Y_HALF_C0 (a multiple of 16, N % 8 == 0: the run lies on one side
+            // and its four halves are 8-byte aligned), the f32 values with Y_HALF 1 or below Y_HALF_F32.
+            if (n >= Y_HALF_C0)
+            {
+                *(uint2*)(p.yh + (uint64_t(t) * (N - Y_HALF_C0) + (n - Y_HALF_C0)) * 2)
+                    = uint2(f32tof16(v.x) | (f32tof16(v.y) << 16), f32tof16(v.z) | (f32tof16(v.w) << 16));
+            }
+            if (Y_HALF == 1 || n < Y_HALF_F32) *(float4*)yr = v;
+#elif MM_EPI_F16
+            uint h0 = f32tof16(v.x), h1 = f32tof16(v.y), h2 = f32tof16(v.z), h3 = f32tof16(v.w);
+            *(uint2*)(p.yh16 + (uint64_t(t) * N + n) * 2) = uint2(h0 | (h1 << 16), h2 | (h3 << 16));
+#if MM_EPI_F16_RANGE
+            float big = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w)));
+            if (big >= 32768.0) InterlockedMax(p.yh16_flags[t], asuint(big));
+#endif
+#if MM_EPI_F16 == 2
+            if ((h0 & 0x7FFFu) >= 0x7800u) yr[0] = v.x;
+            if ((h1 & 0x7FFFu) >= 0x7800u) yr[1] = v.y;
+            if ((h2 & 0x7FFFu) >= 0x7800u) yr[2] = v.z;
+            if ((h3 & 0x7FFFu) >= 0x7800u) yr[3] = v.w;
+#else
+            *(float4*)yr = v;
+#endif
+#else
+            *(float4*)yr = v;
+#endif
+            continue;
+        }
+        [ForceUnroll]
+        for (int j = 0; j < 4; j++)
+        {
+            int aj = sg_tm2_at(xt, i + j);
+            if (aj < 0) continue;
+            uint tj = t0 + uint(aj) / SBN, nj = n0 + uint(aj) % SBN;
+            if (tj < p.T && nj < N) sg_epi_store(p, yb, yStride, tj, nj, tacc[i + j]);
+        }
+    }
+#if SGT_CAP % 4 != 0
+#error "gemm_sg's store epilogue takes the destination's elements in fours"
+#endif
 #elif GEMM_TM == 2
     sg_tm2_store2(xt, tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
 #elif GEMM_TM

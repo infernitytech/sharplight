@@ -183,6 +183,119 @@ public sealed class EncoderEpilogueGemmTests
         }
     }
 
+    /// <summary>
+    /// #1757: the dynamic-batch MLP block under fast matrix precision (f16 activation copies). On Apple GPUs with tensor operations the
+    /// f16 products run on gemm_sg, whose unsplit store applies the bias + GELU (writing the down projection's f16 input) and the bias +
+    /// residual, and whose split-K reduction applies them at the batches that split K (one image of 197 rows). With <paramref name="ranged"/>
+    /// every fifth row is scaled by 10^5: the stores undo the row-ranged copy's scales before the groups, and the GELU rows reaching 2^15
+    /// go through the copy's range flags and fixup. Checked per row.
+    /// </summary>
+    [Theory]
+    [InlineData(197, false)]
+    [InlineData(197, true)]
+    [InlineData(100, true)]
+    public void FastPrecisionMlpBlockMatchesCpu(int tokens, bool ranged)
+    {
+        Gpu.Require();
+        const int Hidden = 256;
+        const int Inner = 1024;
+        const int MaxBatch = 16;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", Dim.Sym("T"), tokens, Hidden);
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11, 0.5f), Inner), b.MatMul(x, tg.RandW("w1", DataType.F16, 0.06f, Inner, Hidden)));
+        var gelu = b.Unary("Gelu", up);
+        var down = b.Add(tg.Const("b2", Rnd.F(Hidden, 12, 0.5f), Hidden), b.MatMul(gelu, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner)));
+        b.Output("y", b.Add(down, x));
+        var graph = b.Build();
+        int[] batches = [1, 8, MaxBatch, 3];
+        var steps = batches.Select((n, i) =>
+        {
+            var input = Rnd.F((long)n * tokens * Hidden, 5 + i);
+            for (int row = 0; ranged && row < n * tokens; row += 5)
+            {
+                for (int k = 0; k < Hidden; k++)
+                {
+                    input[row * Hidden + k] *= 1e5f;
+                }
+            }
+
+            return new Step(n, 0, (x, input));
+        }).ToList();
+
+        var got = Diff.RunVulkan(graph, steps, maxTokens: MaxBatch, precision: MatrixPrecision.Fast);
+        var want = Diff.RunCpu(graph, steps, maxTokens: MaxBatch);
+
+        for (int s = 0; s < steps.Count; s++)
+        {
+            AssertRowsClose(got[s], want[s], Hidden, $"batch {batches[s]}: ");
+        }
+    }
+
+    /// <summary>
+    /// #1797: a ViT-like attention block under fast matrix precision with f16 weights, for a dynamic batch of images of
+    /// <paramref name="tokens"/> rows: x → q / k / v
+    /// [768 → 2304] + bias → 12 heads of 64, batched attention per image → o [768 → 768] + bias + x. On Apple GPUs with tensor operations the
+    /// q / k / v gemm_sg store (and its split-K reduction where it splits K: images of 50 rows) writes attention's f16 K / V rows, which fa reads in place (no dense
+    /// K / V copies), and the key-range combine (197 rows) writes the o projection's row-ranged f16 input (no <c>x→ranged f16</c> launch). With
+    /// <paramref name="ranged"/> the V bias is 4·10^4, so every attention output row reaches 2^15 and goes through the combine's range flags
+    /// and fixup. Checked per row against the CPU.
+    /// </summary>
+    [Theory]
+    [InlineData(197, false)]
+    [InlineData(197, true)]
+    [InlineData(50, true)]
+    public void FastPrecisionAttentionBlockMatchesCpu(int tokens, bool ranged)
+    {
+        Gpu.Require();
+        const int Heads = 12;
+        const int HeadSize = 64;
+        const int Hidden = Heads * HeadSize;
+        const int MaxBatch = 8;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T * tokens, Hidden);
+        var qkvBias = Rnd.F(3 * Hidden, 31, 0.5f);
+        for (int i = 2 * Hidden; ranged && i < 3 * Hidden; i++)
+        {
+            qkvBias[i] += 4e4f;
+        }
+
+        var qkv = b.Add(b.MatMul(x, tg.RandW("wqkv", DataType.F16, 0.05f, 3 * Hidden, Hidden)), tg.Const("bqkv", qkvBias, 3 * Hidden));
+        Value Part(int i) => b.Reshape(b.Slice(qkv, -1, i * Hidden, Hidden), 0, Heads, HeadSize);
+        var attention = b.Emit1("Attention", [Part(0), Part(1), Part(2)], Attributes.From(("scale", 1f / MathF.Sqrt(HeadSize)),
+            (BatchedAttention.RowsAttribute, (long)tokens), (BatchedAttention.KeysAttribute, (long)tokens)));
+        var o = b.Add(b.MatMul(b.Reshape(attention, 0, Hidden), tg.RandW("wo", DataType.F16, 0.03f, Hidden, Hidden)), tg.Const("bo", Rnd.F(Hidden, 32, 0.5f), Hidden));
+        b.Output("y", b.Add(o, x));
+        var graph = b.Build();
+        int[] batches = [1, MaxBatch, 3];
+        var steps = batches.Select((n, i) => new Step(n, 0, (x, Rnd.F((long)n * tokens * Hidden, 40 + i)))).ToList();
+        IProfiledSegment? segment = null;
+        var got = Diff.RunVulkan(graph, steps, maxTokens: MaxBatch, precision: MatrixPrecision.Fast, inspect: m =>
+        {
+            segment = m.Segments[0] as IProfiledSegment;
+            segment?.Profile = true;
+        });
+        var want = Diff.RunCpu(graph, steps, maxTokens: MaxBatch);
+        for (int s = 0; s < steps.Count; s++)
+        {
+            AssertRowsClose(got[s], want[s], Hidden, $"batch {batches[s]}: ");
+        }
+
+        // The launches of Metal's tensor-operation form (the profile's launch kinds of every step).
+        if (Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixTensorOps) && segment is not null)
+        {
+            var names = segment.ProfileData.Keys;
+            string all = string.Join("; ", names);
+            Assert.True(names.Any(n => n.Contains("→f16 k/v", StringComparison.Ordinal)), all);
+            Assert.True(tokens >= 197 || names.Any(n => n.Contains("split-k reduce", StringComparison.Ordinal) && n.Contains("→f16 k/v", StringComparison.Ordinal)), all);
+            Assert.False(names.Any(n => n.Contains("attn-k", StringComparison.Ordinal) || n.Contains("attn-v", StringComparison.Ordinal)), all);
+            // The combine of key ranges (images of 197 rows; 50 keys take one range, whose fa writes the output itself) writes the copy.
+            Assert.True(tokens < 197 || names.Any(n => n.Contains("combine f16 copy", StringComparison.Ordinal)), all);
+            Assert.True(tokens < 197 || !names.Any(n => n.Contains($"[{Hidden}→{Hidden}]", StringComparison.Ordinal) && n.Contains("x→", StringComparison.Ordinal)), all);
+        }
+    }
+
     /// <summary>Each row of <paramref name="got"/> within 1 % of its largest reference value.</summary>
     private static void AssertRowsClose(ReadOnlySpan<float> got, ReadOnlySpan<float> want, int width, string what)
     {

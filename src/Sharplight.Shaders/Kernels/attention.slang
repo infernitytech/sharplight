@@ -368,9 +368,12 @@ uint64_t kv_row(uint64_t base, uint j)
 }
 
 // First element of K / V head hk in cache row `row` (a kv_row, a multiple of HKV) for the kernels that take strided K / V
-// (main, fe): the row and head strides KV_KS0 / KV_KS1 and KV_VS0 / KV_VS1 (multiples of 8 values) default to dense rows;
-// wider row strides read slices of a fused Q / K / V projection in place.
-#ifndef KV_KS0
+// (main, fe, and fa's tile loads with KV_STRIDED, #1797): the row and head strides KV_KS0 / KV_KS1 and KV_VS0 / KV_VS1 (multiples of
+// 8 values) default to dense rows; wider row strides read slices of a fused Q / K / V projection (or of its f16 K / V copy) in place.
+#ifdef KV_KS0
+#define KV_STRIDED 1
+#else
+#define KV_STRIDED 0
 #define KV_KS0 (uint64_t(HKV) * D)
 #define KV_KS1 D
 #define KV_VS0 (uint64_t(HKV) * VRS)
@@ -657,11 +660,23 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 
 #ifdef KERNEL_COMBINE
 
+// O_F16 (#1797; bidirectional attention's key ranges): the combine also writes the output's row-ranged f16 copy, which the o projection
+// reads as its x (rows of HQ * DV halves, unscaled; rows with a value reaching 2^15 raise their flag in oh_flags and f16_range_fixup
+// completes them from the f16 values and, for those values, from o). O_F16 2 (every reader takes the copy): o keeps only the values
+// whose f16 reaches 2^15.
+#ifndef O_F16
+#define O_F16 0
+#endif
+
 struct CombineParams
 {
     float* part;
     float* o;
     float* sinks;
+#if O_F16
+    uint8_t* oh;
+    uint* oh_flags;
+#endif
 #if FE_KCHUNK
     uint* rt;
 #if MULTI_SEQ
@@ -733,7 +748,15 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
     {
         float num = 0;
         [ForceUnroll] for (uint s = 0; s < SPLITS; s++) if (s < ranges) num += wgt[s] * p.part[((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2) + d];
+#if O_F16
+        float v = num * inv;
+        uint hv = f32tof16(v);
+        *(uint16_t*)(p.oh + ((uint64_t(t) * HQ + h) * DV + d) * 2) = uint16_t(hv);
+        if (abs(v) >= 32768.0) InterlockedMax(p.oh_flags[t], asuint(abs(v)));
+        if (O_F16 == 1 || (hv & 0x7FFFu) >= 0x7800u) orow[d] = v;
+#else
         orow[d] = num * inv;
+#endif
     }
 }
 
@@ -1352,6 +1375,19 @@ void fat_store(__constref groupshared half[FA_BC * FA_KS] v, __constref groupsha
 }
 #endif
 
+// First element of head hk of K / V cache row `row` (a kv_row) for fa's tile loads: rows rowStride wide, or with KV_STRIDED the
+// strided rows of K_ELEM / V_ELEM (#1797: slices of a fused Q / K / V projection on Metal, which runs fa where others run fe).
+uint64_t fa_kv_elem(uint64_t row, uint hk, uint rowStride, bool values)
+{
+#if KV_STRIDED
+    // The cache row index in 32 bits (a 64-bit division is a software routine on Apple GPUs: fa 262 -> 410 us per ViT-B/16 layer).
+    uint64_t r = uint(row) / uint(HKV);
+    return values ? r * (KV_VS0) + uint64_t(hk) * (KV_VS1) : r * (KV_KS0) + uint64_t(hk) * (KV_KS1);
+#else
+    return (row + hk) * rowStride;
+#endif
+}
+
 // Rows j0.. of K or V (dim columns of rows rowStride wide, zero-padded to dimP) into faKV as f16 (FA_SPLIT: hi parts in faKV,
 // lo parts in faKVl); rows >= L are zero.
 void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint dim, uint rowStride, uint dimP, uint tid, bool values)
@@ -1368,7 +1404,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         if (j < L && c < dim)
         {
             float v[8];
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kv_row(kvRow, j), hk, rowStride, values) + c), v);
             float a = 0;
             [ForceUnroll] for (uint e = 0; e < 8; e++) a = max(a, abs(v[e]));
             if (values) vmax = max(vmax, a); else InterlockedMax(faScales[FA_KMAX + r], asuint(a));
@@ -1402,7 +1438,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         if (j < L && c < dim)
         {
             float v[8];
-            unpack_kv8(load_kv8(cache, (kv_row(kvRow, j) + hk) * rowStride + c), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kv_row(kvRow, j), hk, rowStride, values) + c), v);
 #if FA_SPLIT
             float scale = values ? vScale : split_scale_outside(asfloat(faScales[FA_KMAX + r]));
             if (!values && c == 0) faScales[FA_KINV + r] = asuint(1.0 / scale);
