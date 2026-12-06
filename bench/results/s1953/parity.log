@@ -1,0 +1,25 @@
+== before
+sequence 0: 2047 tokens, mean NLL 1.88063, PPL 6.5576
+sequence 1: 2047 tokens, mean NLL 2.24932, PPL 9.4813
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.06498, PPL 7.8851
+== after
+sequence 0: 2047 tokens, mean NLL 1.88063, PPL 6.5576
+sequence 1: 2047 tokens, mean NLL 2.24932, PPL 9.4813
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.06498, PPL 7.8851
+== before1
+sequence 0: 2047 tokens, mean NLL 1.88063, PPL 6.5576
+sequence 1: 2047 tokens, mean NLL 2.24932, PPL 9.4813
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.06498, PPL 7.8851
+== after1
+sequence 0: 2047 tokens, mean NLL 1.88063, PPL 6.5576
+sequence 1: 2047 tokens, mean NLL 2.24932, PPL 9.4813
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.06498, PPL 7.8851
+== after vs before
+4094 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 4094/4094 (100.00 %), max |logit diff| 0.0000
+identical bytes
+== before1 vs before
+4094 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 4094/4094 (100.00 %), max |logit diff| 0.0000
+identical bytes
+== after1 vs before
+4094 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 4094/4094 (100.00 %), max |logit diff| 0.0000
+identical bytes

@@ -1,0 +1,16 @@
+#!/bin/bash
+# #1953: Qwen3-30B-A3B-NVFP4 prompt steps (8 sequences of R prompt rows) with the down projection's epilogue rows off ("before",
+# SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS=0: #1426's kernel) and on ("after", the default), interleaved, three rounds; raw BatchBench
+# outputs to steps/ (not kept). SPECS / ROUNDS override the sizes and rounds. usage (repo root): bench/results/s1953/steps.sh > bench/results/s1953/steps.log
+M=~/models/hfsnap/Qwen3-30B-A3B-NVFP4; BB=bench/BatchBench/bin/Release/net11.0/BatchBench; O=bench/results/s1953/steps; mkdir -p $O
+uptime; nvidia-smi --query-gpu=name,clocks.sm,power.limit --format=csv,noheader
+mix() { # tag spec env...
+  env "${@:3}" $BB $M --provider cuda --slots 8 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed $2 --profile 0 --profile-top 30 > $O/m_$1.txt 2>&1
+  echo "== $1 $2 ${*:3}"; grep -E "^\| *0 \|" $O/m_$1.txt | cut -c1-90
+  grep -E "GPU time|matmul-id.*fp4|Add\]\+RmsNorm" $O/m_$1.txt | awk '{print $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12}'; }
+for i in $(seq 1 ${ROUNDS:-3}); do
+  for spec in ${SPECS:-0+64x8 0+128x8 0+256x8}; do
+    mix before_${spec}_$i $spec SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS=0; mix after_${spec}_$i $spec X=1
+  done
+done
+echo STEPSDONE

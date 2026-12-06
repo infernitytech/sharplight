@@ -2344,6 +2344,13 @@ internal static class DiagnosticSwitches
     public static bool NativeFp4MoeWeightHint { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_WEIGHT_HINT");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS=0</c> keeps the per-tile row loads of the grouped single FP4 GEMM's resident-row forms' bf16 store
+    /// (<c>F4_EROWS</c> of gemm_fp4_native.cu, #1953; default on: the output rows and activation scales once per routing tile, every row's epilogue
+    /// value, with its router-weight load, before the first store; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4MoeEpilogueRows { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_BF16_VEC=0</c> keeps the FP4 GEMM's single-product bf16 rows on 4-byte stores (<c>F4_YV=0</c> of gemm_fp4_native.cu; default:
     /// 16-byte stores after a transpose within each quad, #1426; the same bf16 words).
     /// </summary>
