@@ -76,6 +76,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the hazard tracker needs them, but `--profile` times each launch alone. Merging independent launches (q / k / v into one `matvec_mma`)
   looked 8-15 % shorter in the profile and changed the steps by 0 ± 1 %, because the separate launches already overlapped. Decide on rotated wall-time A/Bs.
 
+- Machine-wide GPU lock (#1898): the runner reserves the Mac mini's one GPU only for `requires: gpu` sessions, but Metal shows it to every
+  slot, and another slot's GPU test run slows a benchmark's small dependent launches 4-6x (#1861, docs/benchmarks/1861.md). So on macOS every
+  test process that opens a GPU device (`TestGpu.Open`, Vulkan.Tests `Gpu`, the Metal suite's `MetalGpuLockFixture`) first takes an exclusive
+  `flock` on `$SHARPLIGHT_SCRATCH/metal-gpu.lock` (`tests/Shared/GpuLock.cs`, compiled into every suite) and holds it until it exits;
+  `affected-tests.py --run` holds it for its GPU runs (any provider run, and the Metal suite, which uses Metal even under the CPU-only env).
+  Run every other GPU user under `python3 tools/gpu_lock.py -- <command>` — bench tools (BatchBench, ...), bench scripts, PyTorch MPS and
+  llama.cpp Metal references — so a benchmark waits for test runs and they wait for it. Waiters print the holder (`metal-gpu.lock.holder`) every
+  5 min. `SHARPLIGHT_GPU_LOCK=held` (set by the wrappers for their children) skips the lock, `=0` switches it off. Test code that opens a device
+  with `new MetalProvider()` outside these helpers (some Families tests) is not covered unless its run is wrapped.
+
 - Timing on the shared Mac mini (#949, benchmarks §357): other slots' CPU test suites (10+ cores) share the unified memory with the GPU. At a load
   average of ~20, two A/B arms that compiled to the same kernel differed by 10 % in GPU step minima. Use `bench/results/s949/ab.sh` (N rotated arms,
   `QUIET_LOAD=n` waits for a 1-minute load average below n before each run, `BB=<dll>` runs one arm on another BatchBench build, e.g. main's) and
