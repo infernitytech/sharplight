@@ -53,6 +53,7 @@ speculators already reuse their buffers.
 | `ITokenizer.Encode(string, bool, bool)` | `int[]` | keep | convenience (and the owner of a request's prompt tokens); hot paths use `Encode(string, IBufferWriter<int>, bool, bool)` (#1512) |
 | `ITokenizer.TokenBytes(int)` | `ReadOnlySpan<byte>` | borrowed | view of the vocabulary, valid as long as the tokenizer; no copy per token (#1512) |
 | `ImageData.Bytes` | `ReadOnlyMemory<byte>` | input | caller-supplied media |
+| `ImagePrompts.Encode(IReadOnlyList<MediaContent>)` | `IReadOnlyList<float[]>` | keep | per-request media embeddings, cold path relative to decode |
 | `MediaEmbeddingCache.Get(UInt128)` | `float[]?` | borrowed | cached embeddings, the cache owns them; callers do not modify |
 | `PromptLayout.Rows(int)` | `float[]?` | keep | per-prompt media rows, built once per request |
 | `SequenceInput.Lookahead` | `ReadOnlyMemory<int>` | input |  |
