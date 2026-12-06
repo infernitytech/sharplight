@@ -2023,7 +2023,7 @@ public sealed class CudaCodeTests
     [InlineData(6, "q5_k", false, 4096)]
     [InlineData(7, "q6_k", true, 4096)]
     [InlineData(16, "q4z_g128", false, 1000)]
-    [InlineData(48, "q4z_g128", false, 4096)]
+    [InlineData(32, "q4z_g128", false, 4096)]
     public void KQuantGatedProjectionMatchesTheCpu(int rows, string format, bool gelu, int n)
     {
         var provider = new CudaProvider();
@@ -2036,7 +2036,7 @@ public sealed class CudaCodeTests
         // 5-8 rows: on Ada the hand-written K-quant GEMM where it applies (#601), else the int-dot matvec (8-bit activations, #620;
         // SHARPLIGHT_CUDA_KQ_SKINNY=0 forces it), whose error the per-output bound does not allow for random activations. Those rows take
         // exactly representable activations under the same bound and random ones under a relative RMS bound, as KQuantDecodeGemmTests (#1063).
-        // Q4Z_G128 (GPTQ / AWQ int4) takes the same dual form from 9 rows (#1448).
+        // Q4Z_G128 (GPTQ / AWQ int4) takes the same dual form from 9 rows (#1448); on Blackwell the int8 GEMM serves it from 33 rows (#1943).
         var type = DataType.Get(format);
         var exact = new DeviceOptions();
         exact.DisabledFeatures.Add(DeviceFeatures.IntDot);
