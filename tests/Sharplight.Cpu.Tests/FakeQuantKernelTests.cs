@@ -78,16 +78,17 @@ public unsafe class FakeQuantKernelTests
     [Fact]
     public void ChooseClipPicksTheNativeClipWhereItIsExact()
     {
-        Assert.Equal(FakeQuantClipKind.Native, FakeQuantKernel.ChooseClip(-128f, 127f));
-        Assert.Equal(FakeQuantClipKind.Native, FakeQuantKernel.ChooseClip(-0f, 127f));
-        Assert.Equal(FakeQuantClipKind.Native, FakeQuantKernel.ChooseClip(-128f, 0f));
-        Assert.Equal(FakeQuantClipKind.Native, FakeQuantKernel.ChooseClip(float.NegativeInfinity, float.PositiveInfinity));
-        Assert.Equal(FakeQuantClipKind.NativeZero, FakeQuantKernel.ChooseClip(0f, 127f));
-        Assert.Equal(FakeQuantClipKind.NativeZero, FakeQuantKernel.ChooseClip(0f, 255f));
-        Assert.Equal(FakeQuantClipKind.NativeZero, FakeQuantKernel.ChooseClip(0f, 0f));
-        Assert.Equal(FakeQuantClipKind.Ieee, FakeQuantKernel.ChooseClip(-128f, -0f));
-        Assert.Equal(FakeQuantClipKind.Ieee, FakeQuantKernel.ChooseClip(float.NaN, 127f));
-        Assert.Equal(FakeQuantClipKind.Ieee, FakeQuantKernel.ChooseClip(-128f, float.NaN));
+        Assert.Equal(ClipKind.Native, VectorClip.Choose(-128f, 127f, native: true));
+        Assert.Equal(ClipKind.Native, VectorClip.Choose(-0f, 127f, native: true));
+        Assert.Equal(ClipKind.Native, VectorClip.Choose(-128f, 0f, native: true));
+        Assert.Equal(ClipKind.Unbounded, VectorClip.Choose(float.NegativeInfinity, float.PositiveInfinity, native: true));
+        Assert.Equal(ClipKind.Ieee, VectorClip.Choose(-128f, 127f, native: false));
+        Assert.Equal(ClipKind.NativeZero, VectorClip.Choose(0f, 127f, native: true));
+        Assert.Equal(ClipKind.NativeZero, VectorClip.Choose(0f, 255f, native: true));
+        Assert.Equal(ClipKind.NativeZero, VectorClip.Choose(0f, 0f, native: true));
+        Assert.Equal(ClipKind.Ieee, VectorClip.Choose(-128f, -0f, native: true));
+        Assert.Equal(ClipKind.Ieee, VectorClip.Choose(float.NaN, 127f, native: true));
+        Assert.Equal(ClipKind.Ieee, VectorClip.Choose(-128f, float.NaN, native: true));
     }
 
     /// <summary>
@@ -116,8 +117,8 @@ public unsafe class FakeQuantKernelTests
                     var ieee = new float[x.Length];
                     fixed (float* px = x, pn = native, pi = ieee)
                     {
-                        FakeQuantKernel.Run(px, pn, x.Length, s, 0.0173f, dequant, lo, hi, reciprocal: false, nativeClip: true);
-                        FakeQuantKernel.Run(px, pi, x.Length, s, 0.0173f, dequant, lo, hi, reciprocal: false, nativeClip: false);
+                        FakeQuantKernel.Run(px, pn, x.Length, s, 0.0173f, dequant, lo, hi, reciprocal: false, VectorClip.Choose(lo, hi, native: true));
+                        FakeQuantKernel.Run(px, pi, x.Length, s, 0.0173f, dequant, lo, hi, reciprocal: false, ClipKind.Ieee);
                     }
 
                     for (int i = 0; i < x.Length; i++)
@@ -199,7 +200,7 @@ public unsafe class FakeQuantKernelTests
                                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                                 for (int r = 0; r < Reps; r++)
                                 {
-                                    FakeQuantKernel.Run(px, py, N, S, S, dequant, lo, hi, reciprocal, nativeClip);
+                                    FakeQuantKernel.Run(px, py, N, S, S, dequant, lo, hi, reciprocal, VectorClip.Choose(lo, hi, nativeClip));
                                 }
 
                                 best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds);
@@ -270,8 +271,8 @@ public unsafe class FakeQuantKernelTests
             var divided = new float[x.Length];
             fixed (float* px = x, pf = fast, pd = divided)
             {
-                FakeQuantKernel.Run(px, pf, x.Length, s, d, dequant, lo, hi, reciprocal: true);
-                FakeQuantKernel.Run(px, pd, x.Length, s, d, dequant, lo, hi, reciprocal: false);
+                FakeQuantKernel.Run(px, pf, x.Length, s, d, dequant, lo, hi, reciprocal: true, VectorClip.Choose(lo, hi, native: true));
+                FakeQuantKernel.Run(px, pd, x.Length, s, d, dequant, lo, hi, reciprocal: false, VectorClip.Choose(lo, hi, native: true));
             }
 
             for (int i = 0; i < x.Length; i++)

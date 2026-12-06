@@ -5,11 +5,11 @@ using System.Runtime.Intrinsics.X86;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// <see cref="FakeQuantNativeClip"/> for lo = +0 (the [0, 127] / [0, 255] codes, #1936): <c>vminps(hi, vmaxps(+0, k) + 0)</c>. The max gives
+/// <see cref="NativeClip"/> for lo = +0 (the [0, 127] / [0, 255] codes, #1936): <c>vminps(hi, vmaxps(+0, k) + 0)</c>. The max gives
 /// -0 for k = -0 where IEEE gives +0; adding +0 turns that -0 into +0 (round to nearest: -0 + +0 = +0) and leaves every other max result —
-/// positive values, +0, NaN (same payload, already quiet) — unchanged. hi must not be -0 (see <see cref="FakeQuantNativeClip"/>).
+/// positive values, +0, NaN (same payload, already quiet) — unchanged. hi must not be -0 (see <see cref="NativeClip"/>).
 /// </summary>
-internal readonly struct FakeQuantNativeZeroClip : IFakeQuantClip
+internal readonly struct NativeZeroClip : IVectorClip
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> Clip(Vector512<float> k, Vector512<float> lo, Vector512<float> hi)

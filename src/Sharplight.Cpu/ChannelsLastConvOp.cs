@@ -53,6 +53,9 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
 
     private static readonly bool s_prefetchWeights = !DiagnosticSwitches.NoConvPrefetch;
 
+    /// <summary>The clip of K chunks before the last (no activation yet): none, or the IEEE one with <c>SHARPLIGHT_CPU_NATIVE_CLIP=0</c> (#1939).</summary>
+    private static readonly ClipKind s_openClip = VectorClip.Choose(float.NegativeInfinity, float.PositiveInfinity);
+
     private readonly TRef _x;
     private readonly TRef _y;
     private readonly TRef? _bias;
@@ -92,6 +95,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
     private readonly float* _zero;      // a zero row of _len floats
     private readonly float _lo;
     private readonly float _hi;
+    private readonly ClipKind _clip;    // the micro-kernels' clip for [_lo, _hi] (#1939)
     private readonly bool _inlineActivation;
     private readonly (int S0, int S1, int K0, int K1)[] _chunks;
     private readonly Action<int> _body;
@@ -192,6 +196,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
             _inlineActivation = true;
         }
 
+        _clip = VectorClip.Choose(_lo, _hi);
         InitAccelerate(wDense);
     }
 
@@ -446,7 +451,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
                     float* yt = y + m0 * _ldy + o0;
                     if (rows == _mr && cols == _nb)
                     {
-                        Kernel(tp, s0, s1, k0, k1, b, bias, acc, yt, _ldy, last && residual != null ? residual + off : null, last ? _lo : float.NegativeInfinity, last ? _hi : float.PositiveInfinity);
+                        Kernel(tp, s0, s1, k0, k1, b, bias, acc, yt, _ldy, last && residual != null ? residual + off : null, last ? _lo : float.NegativeInfinity, last ? _hi : float.PositiveInfinity, last ? _clip : s_openClip);
                         if (last && !_inlineActivation && cols == _ldy)
                         {
                             // The tile's rows are contiguous: one call over all of them.
@@ -484,7 +489,7 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
                     }
 
                     float* tmp = tmpBase + (t - t0) * tileFloats;
-                    Kernel(tp, s0, s1, k0, k1, b, bias, acc, tmp, _nb, null, float.NegativeInfinity, float.PositiveInfinity);
+                    Kernel(tp, s0, s1, k0, k1, b, bias, acc, tmp, _nb, null, float.NegativeInfinity, float.PositiveInfinity, s_openClip);
                     if (!last)
                     {
                         continue;
@@ -572,27 +577,48 @@ internal sealed unsafe partial class ChannelsLastConvOp : CpuOp
         }
     }
 
-    private void Kernel(float** ptrs, int s0, int s1, int k0, int k1, float* b, float* bias, bool acc, float* c, long ldc, float* residual, float lo, float hi)
+    /// <summary>The micro-kernel of this CPU with the clip <paramref name="clip"/> (exact for [<paramref name="lo"/>, <paramref name="hi"/>], <see cref="VectorClip.Choose(float, float)"/>, #1939).</summary>
+    private void Kernel(float** ptrs, int s0, int s1, int k0, int k1, float* b, float* bias, bool acc, float* c, long ldc, float* residual, float lo, float hi, ClipKind clip)
+    {
+        switch (clip)
+        {
+            case ClipKind.Unbounded:
+                Kernel<NoClip>(ptrs, s0, s1, k0, k1, b, bias, acc, c, ldc, residual, lo, hi);
+                break;
+            case ClipKind.Native:
+                Kernel<NativeClip>(ptrs, s0, s1, k0, k1, b, bias, acc, c, ldc, residual, lo, hi);
+                break;
+            case ClipKind.NativeZero:
+                Kernel<NativeZeroClip>(ptrs, s0, s1, k0, k1, b, bias, acc, c, ldc, residual, lo, hi);
+                break;
+            default:
+                Kernel<IeeeClip>(ptrs, s0, s1, k0, k1, b, bias, acc, c, ldc, residual, lo, hi);
+                break;
+        }
+    }
+
+    private void Kernel<TClip>(float** ptrs, int s0, int s1, int k0, int k1, float* b, float* bias, bool acc, float* c, long ldc, float* residual, float lo, float hi)
+        where TClip : struct, IVectorClip
     {
         if (_narrow)
         {
-            Kernel12x16(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
+            Kernel12x16<TClip>(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
         }
         else if (CpuIsa.Use512)
         {
-            Kernel8x32(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
+            Kernel8x32<TClip>(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
         }
         else if (CpuIsa.Use256)
         {
-            Kernel6x16(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
+            Kernel6x16<TClip>(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
         }
         else if (CpuIsa.UseNeon)
         {
-            Kernel6x16Neon(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
+            Kernel6x16Neon<TClip>(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
         }
         else
         {
-            Kernel6x8V128(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
+            Kernel6x8V128<TClip>(ptrs, s0, s1, k0, k1, _len, b, bias, acc, c, ldc, residual, lo, hi);
         }
     }
 

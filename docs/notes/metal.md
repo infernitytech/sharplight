@@ -176,7 +176,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   nothing applies the group in a store, so f16 / bf16 groups are not folded there (`SmallMatrixWithoutEpilogue`).
   Encoder attention around it (#1797, benchmarks/1797.md): bidirectional attention runs `fa` on Metal (`fe` needs 16x16 fragments), and `fa`
   reads strided K / V rows in place (`KV_STRIDED`, `StridedFlashTiles`; `SHARPLIGHT_ATTN_FA_STRIDED_KV=0` copies them dense). Index rows with
-  32-bit integers there: a 64-bit `row / HKV` made `fa` 1.6x slower (64-bit division is a software routine on Apple GPUs). The q / k / v
+  no per-key 64-bit division there: a 64-bit `row / HKV` made `fa` 1.6x slower (64-bit division is a software routine on Apple GPUs;
+  `kv_key(base, j)` since #1916, also slow on NVIDIA Vulkan). The q / k / v
   projection's `MM_EPI` store (and its `splitk_reduce`) writes the f16 K / V rows (`Y_HALF` 2, `SmallMatrixKvHalfCopy`, planned in
   `LowerMatMul` before the few-row launches' conditions; rows the store does not serve convert after the group). The key-range `combine`
   writes the o projection's row-ranged f16 input (`O_F16` 1 / 2, flags + `f16_range_fixup`, `AttentionHalfCopy`; `SHARPLIGHT_ATTN_O_F16_COPY=0`).

@@ -5,14 +5,14 @@ using System.Runtime.Intrinsics.X86;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// The x86 clip <c>vminps(hi, vmaxps(lo, k))</c> (#1936). <c>vmaxps(a, b)</c> is <c>a &gt; b ? a : b</c> and <c>vminps(a, b)</c>
+/// The x86 clip <c>vminps(hi, vmaxps(lo, k))</c> (#1936; shared by every CPU clip since #1939, <see cref="VectorClip"/>). <c>vmaxps(a, b)</c> is <c>a &gt; b ? a : b</c> and <c>vminps(a, b)</c>
 /// <c>a &lt; b ? a : b</c>, so with the bound first a NaN k is the second operand and comes out unchanged, as with IEEE max / min; the
 /// results differ from IEEE only for the ±0 pairs where the bound is the zero IEEE would not pick: lo = +0 with k = -0 (gives -0, IEEE +0; see
-/// <see cref="FakeQuantNativeZeroClip"/>) and hi = -0 with k = +0 (gives +0, IEEE -0; the IEEE clip is used). So it is bit-identical for every
+/// <see cref="NativeZeroClip"/>) and hi = -0 with k = +0 (gives +0, IEEE -0; the IEEE clip is used). So it is bit-identical for every
 /// non-NaN lo other than +0 and every non-NaN hi other than -0 (infinite bounds included). Without SSE (Arm) the IEEE operations, which are
 /// single instructions there (<c>fmax</c> / <c>fmin</c>).
 /// </summary>
-internal readonly struct FakeQuantNativeClip : IFakeQuantClip
+internal readonly struct NativeClip : IVectorClip
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector512<float> Clip(Vector512<float> k, Vector512<float> lo, Vector512<float> hi)

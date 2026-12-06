@@ -82,7 +82,8 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #endif
 // HAS_MASK (FULL_ATTN only): p.mask is an additive f32 score mask, dense [rows, key rows] with MASK_PER_ROW, else one bias
 // per key row shared by every query. MASK_SEQ (with MASK_PER_ROW and SEQ_ROWS): the rows only hold the keys of their own sequence,
-// [rows, SEQ_KEYS] (a per-sequence [B, 1, R, L] mask of a batched encoder, #1569).
+// [rows, SEQ_KEYS] (a per-sequence [B, 1, R, L] mask of a batched encoder, #1569). MASK_HEADS (with SEQ_ROWS): one mask per query
+// head shared by every sequence, [HQ, SEQ_ROWS, SEQ_KEYS] (ESMFold's pair bias, #1919).
 #ifndef HAS_MASK
 #define HAS_MASK 0
 #endif
@@ -91,6 +92,9 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #endif
 #ifndef MASK_SEQ
 #define MASK_SEQ 0
+#endif
+#ifndef MASK_HEADS
+#define MASK_HEADS 0
 #endif
 // FA_SPLIT (`fa` only): f32 Q/K/V/P are each split into two f16 parts (hi + lo) and every product is formed as
 // hi·hi + hi·lo + lo·hi on the tensor cores, which keeps about 22 significant bits (near-f32 accuracy) for values within
@@ -342,7 +346,8 @@ float load_kv(uint8_t* base, uint64_t elem)
 }
 
 // ---- Cache rows of a sequence --------------------------------------------------------------------------------------
-// `kv_base(slot)` once per query row, then `kv_row(base, j)` = cache row of key j times HKV (add the KV head). Contiguous
+// `kv_base(slot)` once per query row, then `kv_row(base, j)` = cache row of key j times HKV (add the KV head; `kv_key(base, j)`
+// below: the cache row itself, for strided K / V). Contiguous
 // caches: base = first row (x HKV) of the slot (0 for single-sequence caches). Paged caches: base = the slot, and every key
 // goes through the block table (g_pages, set from the parameters at kernel entry).
 #if PAGED
@@ -367,7 +372,25 @@ uint64_t kv_row(uint64_t base, uint j)
 #endif
 }
 
-// First element of K / V head hk in cache row `row` (a kv_row, a multiple of HKV) for the kernels that take strided K / V
+// Cache row of key j (a kv_row divided by HKV): K_ELEM / V_ELEM index the strided rows by it. Contiguous caches add j to the base's
+// row, so the loops carry no division (#1916: the former `kv_row(base, j) / HKV`, a 64-bit division by a constant, is a slow routine
+// on NVIDIA's Vulkan compiler unless HKV is a power of two, and made `fe` 2x slower at HKV = 6 / 12 than at 16).
+uint64_t kv_key(uint64_t base, uint j)
+{
+#if PAGED
+    return seq_row(g_pages, uint(base), j);
+#else
+    // base / HKV, exact as base is a multiple of HKV = 2^s · m (m odd): base shifted by s times m's inverse modulo 2^64 (Newton's
+    // iteration from m, its own inverse modulo 8: 3 -> 96 bits). Loop-invariant, and no division routine where it is not hoisted.
+    const uint pow2 = uint(HKV) & (0u - uint(HKV));
+    const uint64_t m = uint64_t(uint(HKV) / pow2);
+    uint64_t inv = m;
+    [ForceUnroll] for (uint i = 0; i < 5; i++) inv *= 2 - m * inv;
+    return base / pow2 * inv + j;
+#endif
+}
+
+// First element of K / V head hk in cache row `key` (a kv_key) for the kernels that take strided K / V
 // (main, fe, and fa's tile loads with KV_STRIDED, #1797): the row and head strides KV_KS0 / KV_KS1 and KV_VS0 / KV_VS1 (multiples of
 // 8 values) default to dense rows; wider row strides read slices of a fused Q / K / V projection (or of its f16 K / V copy) in place.
 #ifdef KV_KS0
@@ -379,8 +402,8 @@ uint64_t kv_row(uint64_t base, uint j)
 #define KV_VS0 (uint64_t(HKV) * VRS)
 #define KV_VS1 VRS
 #endif
-#define K_ELEM(row, hk) ((row) / HKV * (KV_KS0) + uint64_t(hk) * (KV_KS1))
-#define V_ELEM(row, hk) ((row) / HKV * (KV_VS0) + uint64_t(hk) * (KV_VS1))
+#define K_ELEM(key, hk) ((key) * (KV_KS0) + uint64_t(hk) * (KV_KS1))
+#define V_ELEM(key, hk) ((key) * (KV_VS0) + uint64_t(hk) * (KV_VS1))
 
 // ---------------------------------------------------------------------------------------------
 // Split-K flash decoding (`decode` + `decode_combine`, few queries against a KV cache). A workgroup handles HPW query
@@ -981,22 +1004,26 @@ uint look_back(int* look, uint t)
 #endif
 
 #if HAS_MASK
-// Offset of query row t's mask row in p.mask (0 when one row serves every query).
-uint64_t mask_row(uint T, uint S, uint t)
+// Offset in p.mask of the entry of query row t (head h) for key row keyBase, the first key row its kernel indexes the row from (the
+// first key row of t's sequence in the batched form, else 0); one row serves every query without MASK_PER_ROW / MASK_HEADS.
+uint64_t mask_row(uint T, uint S, uint t, uint h, uint keyBase)
 {
-#if MASK_PER_ROW
+#if MASK_HEADS
+    // [HQ, SEQ_ROWS, SEQ_KEYS]: row t mod SEQ_ROWS of head h, columns of the sequence's own keys (which start at keyBase).
+    return uint64_t(h * SEQ_ROWS + t % SEQ_ROWS) * SEQ_KEYS;
+#elif MASK_PER_ROW
 #if SEQ_ROWS && MASK_SEQ
-    // Rows of SEQ_KEYS columns; every caller adds the sequence's first key row (keyBase = t / SEQ_ROWS * SEQ_KEYS), which this takes back.
-    return uint64_t(t) * SEQ_KEYS - uint64_t(t / SEQ_ROWS) * SEQ_KEYS;
+    // Rows of SEQ_KEYS columns of the sequence's own keys (which start at keyBase).
+    return uint64_t(t) * SEQ_KEYS;
 #elif SEQ_ROWS
-    return uint64_t(t) * (uint64_t(T / SEQ_ROWS) * SEQ_KEYS);
+    return uint64_t(t) * (uint64_t(T / SEQ_ROWS) * SEQ_KEYS) + keyBase;
 #elif CROSS_ATTN
-    return uint64_t(t) * S;
+    return uint64_t(t) * S + keyBase;
 #else
-    return uint64_t(t) * T;
+    return uint64_t(t) * T + keyBase;
 #endif
 #else
-    return 0;
+    return keyBase;
 #endif
 }
 #endif
@@ -1141,9 +1168,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     GroupMemoryBarrierWithGroupSync();
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, t) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, t, h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, t) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, t, h, keyBase);
 #endif
 #endif
 
@@ -1163,7 +1190,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         bool valid = j < jEnd;
 #endif
         float s = -1e30;
-        if (valid) s = dot_k(p.kc, K_ELEM(kv_row(kvRow, j), hk));
+        if (valid) s = dot_k(p.kc, K_ELEM(kv_key(kvRow, j), hk));
 #if HAS_SOFTCAP
         if (valid) s = SOFTCAP * tanh(s / SOFTCAP);
 #endif
@@ -1195,9 +1222,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
             if (d < DV)
                 for (uint jj = 0; jj < cnt; jj++)
 #if RAW_SELECTED
-                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_row(kvRow, sJ[jj]), hk) + d);
+                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, sJ[jj]), hk) + d);
 #else
-                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_row(kvRow, c0 + jj), hk) + d);
+                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, c0 + jj), hk) + d);
 #endif
             acc[di] = a;
         }
@@ -1551,16 +1578,16 @@ void fat_store_f16(__constref groupshared half[FA_BC * FA_KS] v, __constref grou
 }
 #endif
 
-// First element of head hk of K / V cache row `row` (a kv_row) for fa's tile loads: rows rowStride wide, or with KV_STRIDED the
-// strided rows of K_ELEM / V_ELEM (#1797: slices of a fused Q / K / V projection on Metal, which runs fa where others run fe).
-uint64_t fa_kv_elem(uint64_t row, uint hk, uint rowStride, bool values)
+// First element of head hk of K / V cache key j (kv_row / kv_key of base) for fa's tile loads: rows rowStride wide, or with KV_STRIDED the
+// strided rows of K_ELEM / V_ELEM (#1797: slices of a fused Q / K / V projection on Metal, which runs fa where others run fe; through
+// kv_key, as a 64-bit division per key is a software routine on Apple GPUs: fa 262 -> 410 us per ViT-B/16 layer).
+uint64_t fa_kv_elem(uint64_t base, uint j, uint hk, uint rowStride, bool values)
 {
 #if KV_STRIDED
-    // The cache row index in 32 bits (a 64-bit division is a software routine on Apple GPUs: fa 262 -> 410 us per ViT-B/16 layer).
-    uint64_t r = uint(row) / uint(HKV);
+    uint64_t r = kv_key(base, j);
     return values ? r * (KV_VS0) + uint64_t(hk) * (KV_VS1) : r * (KV_KS0) + uint64_t(hk) * (KV_KS1);
 #else
-    return (row + hk) * rowStride;
+    return (kv_row(base, j) + hk) * rowStride;
 #endif
 }
 
@@ -1580,7 +1607,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         if (j < L && c < dim)
         {
             float v[8];
-            unpack_kv8(load_kv8(cache, fa_kv_elem(kv_row(kvRow, j), hk, rowStride, values) + c), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c), v);
             float a = 0;
             [ForceUnroll] for (uint e = 0; e < 8; e++) a = max(a, abs(v[e]));
             if (values) vmax = max(vmax, a); else InterlockedMax(faScales[FA_KMAX + r], asuint(a));
@@ -1614,7 +1641,7 @@ void fa_load_kv(uint8_t* cache, uint64_t kvRow, uint j0, uint L, uint hk, uint d
         if (j < L && c < dim)
         {
             float v[8];
-            unpack_kv8(load_kv8(cache, fa_kv_elem(kv_row(kvRow, j), hk, rowStride, values) + c), v);
+            unpack_kv8(load_kv8(cache, fa_kv_elem(kvRow, j, hk, rowStride, values) + c), v);
 #if FA_SPLIT
             float scale = values ? vScale : split_scale_outside(asfloat(faScales[FA_KMAX + r]));
             if (!values && c == 0) faScales[FA_KINV + r] = asuint(1.0 / scale);
@@ -1777,9 +1804,9 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1), h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1), h, keyBase);
 #endif
 #endif
 #if FA_KSPLIT > 1
@@ -3326,7 +3353,7 @@ void fe_fetch_k(out Kv8 kb[FE_KPT], uint8_t* kc, uint64_t kvRow, uint j0, uint j
     {
         uint i = tid + k * FE_T, r = i / FE_KC, c = (i % FE_KC) * 8;
         bool valid = i < FE_BC * FE_KC && j0 + r < jEnd && c < D;
-        kb[k] = valid ? load_kv8(kc, K_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8();
+        kb[k] = valid ? load_kv8(kc, K_ELEM(kv_key(kvRow, j0 + r), hk) + c) : zero_kv8();
     }
 }
 
@@ -3337,7 +3364,7 @@ void fe_fetch_v(out Kv8 vb[FE_VPT], uint8_t* vc, uint64_t kvRow, uint j0, uint j
     {
         uint i = tid + k * FE_T, r = i / FE_VC, c = (i % FE_VC) * 8;
         bool valid = i < FE_BC * FE_VC && j0 + r < jEnd && c < DV;
-        vb[k] = valid ? load_kv8(vc, V_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8();
+        vb[k] = valid ? load_kv8(vc, V_ELEM(kv_key(kvRow, j0 + r), hk) + c) : zero_kv8();
     }
 }
 
@@ -3799,11 +3826,11 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow0 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0, qT - 1)) + keyBase;
-    float* maskRow1 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0 + 8, qT - 1)) + keyBase;
+    float* maskRow0 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0, qT - 1), h, keyBase);
+    float* maskRow1 = p.mask + mask_row(p.T, p.S, qRow0 + min(tq0 + 8, qT - 1), h, keyBase);
 #else
-    float* maskRow0 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0, qT - 1)) + keyBase;
-    float* maskRow1 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0 + 8, qT - 1)) + keyBase;
+    float* maskRow0 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0, qT - 1), h, keyBase);
+    float* maskRow1 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0 + 8, qT - 1), h, keyBase);
 #endif
 #endif
 #if SPANS
@@ -3826,9 +3853,9 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, qRow0 + min(tq, qT - 1), h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1)) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1), h, keyBase);
 #endif
 #endif
 #if SPANS
@@ -4508,9 +4535,9 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
     [ForceUnroll] for (uint i = 0; i < FS_DQ; i++) q[i] = float4(qr[i * 4], qr[i * 4 + 1], qr[i * 4 + 2], qr[i * 4 + 3]) * SCALE;
 #if HAS_MASK
 #if CROSS_ATTN
-    float* maskRow = p.mask + mask_row(p.T, p.S, tr) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, p.S, tr, h, keyBase);
 #else
-    float* maskRow = p.mask + mask_row(p.T, 0, tr) + keyBase;
+    float* maskRow = p.mask + mask_row(p.T, 0, tr, h, keyBase);
 #endif
 #endif
     float4 acc[FS_DO];
@@ -4524,7 +4551,7 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
         {
             uint r = i / FS_KC, c = (i % FS_KC) * 8;
             float v[8];
-            unpack_kv8(j0 + r < jStop ? load_kv8(p.kc, K_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8(), v);
+            unpack_kv8(j0 + r < jStop ? load_kv8(p.kc, K_ELEM(kv_key(kvRow, j0 + r), hk) + c) : zero_kv8(), v);
             fsK[(r * D + c) / 4] = float4(v[0], v[1], v[2], v[3]);
             fsK[(r * D + c) / 4 + 1] = float4(v[4], v[5], v[6], v[7]);
         }
@@ -4532,7 +4559,7 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
         {
             uint r = i / FS_VC, c = (i % FS_VC) * 8;
             float v[8];
-            unpack_kv8(j0 + r < jStop ? load_kv8(p.vc, V_ELEM(kv_row(kvRow, j0 + r), hk) + c) : zero_kv8(), v);
+            unpack_kv8(j0 + r < jStop ? load_kv8(p.vc, V_ELEM(kv_key(kvRow, j0 + r), hk) + c) : zero_kv8(), v);
             fsV[(r * DV + c) / 4] = float4(v[0], v[1], v[2], v[3]);
             fsV[(r * DV + c) / 4 + 1] = float4(v[4], v[5], v[6], v[7]);
         }
