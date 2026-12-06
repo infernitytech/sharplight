@@ -20,6 +20,8 @@ public enum MatrixPrecision
     /// step: those weights already round what its inputs carry (docs/benchmarks.md section 356).
     /// On CUDA the FP8 products whose only readers are an attention layer's q / k / v loads or a causal conv1d store their outputs as bf16 at
     /// prefill sizes (their E4M3 inputs already round more; as vLLM's FP8 GEMMs; docs/benchmarks/1914.md); <see cref="Full"/> keeps them f32.
+    /// On CUDA the residual Add in an FP8 / NVFP4 GEMM's store keeps the hidden state as bf16 at prompt sizes (PPL within noise on Qwen3-8B-FP4 /
+    /// -FP8, docs/benchmarks/1944.md); on f16 / bf16 weights it stays f32 here (bf16 only under <see cref="Fast"/> / <see cref="Reduced"/>).
     /// </summary>
     /// <remarks>
     /// Dense BF16 models stay at float32 accuracy with this rounding (KL ~5e-6 against transformers float32), mixture-of-experts models do
@@ -57,8 +59,8 @@ public enum MatrixPrecision
     /// without row scaling, f16 / bf16 weights read rounded activations, matmuls marked f32-only and weight-only formats (W4A16, W8A16) may
     /// quantize their activations, and models that
     /// support it keep 16-bit caches and recurrent states (bf16 unless <see cref="Tasks.TaskLoadOptions.RecurrentStateType"/> says otherwise).
-    /// Some GPU products store bf16 outputs for readers that round them anyway (on CUDA e.g. the q / k / v projections and the NVFP4 gate / up
-    /// product the down projection quantizes to FP4), the same at every batch size.
+    /// Some GPU products store bf16 outputs for readers that round them anyway (on CUDA e.g. the q / k / v projections), the same at every
+    /// batch size. (The NVFP4 gate / up product the down projection quantizes to FP4 is stored as bf16 under every setting since 0.6, #1944.)
     /// The fastest setting and the least accurate; what <c>AllowReducedPrecision = true</c> did before 0.6.
     /// </summary>
     Reduced,

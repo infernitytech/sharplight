@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
@@ -7,11 +8,31 @@ namespace Sharplight.Shaders.Lowering;
 /// A bf16 residual stream at prompt sizes (#1483, option 2 of #1149). With the residual add in the producing GEMM's store (#1149,
 /// <see cref="FoldResidualMatMuls"/>) a transformer block's residual moves through the GEMM store (read and written) and the row norm
 /// (read); stored as bf16 (an <see cref="_bf16Planes"/> plane: element e as the 16-bit word e of the value's bytes) each of those moves half
-/// the bytes. A precision change — the hidden state between sublayers keeps 8 mantissa bits, as vLLM's bf16 residual — so it is opt-in
-/// (<c>SHARPLIGHT_RESIDUAL_BF16=1</c>); docs/benchmarks/1483.md has its perplexity and step time.
+/// the bytes. A precision change — the hidden state between sublayers keeps 8 mantissa bits, as vLLM's bf16 residual — on by default since
+/// #1944 per store: the FP8 / NVFP4 residual stores under <see cref="MatrixPrecision.Strict"/>, <see cref="MatrixPrecision.Fast"/> and
+/// <see cref="MatrixPrecision.Reduced"/>, the f16 / bf16-weight store only under Fast and Reduced (under Strict a dense BF16 model keeps the
+/// f32 stream and its float32 accuracy: #1483 measured 10-19x the KL to Full with bf16 there); never under <see cref="MatrixPrecision.Full"/>
+/// or for batch-invariant loads (<c>SHARPLIGHT_RESIDUAL_BF16=0</c> / <c>=1</c> forces it off / on for every store). Readers load a plane as
+/// bf16 whatever wrote it, so the decision is per residual sum. docs/benchmarks/1483.md and docs/benchmarks/1944.md have its perplexity and
+/// step time.
 /// </summary>
 internal sealed partial class GraphLowerer
 {
+    /// <summary>
+    /// Whether the residual sum a store with <paramref name="quantizedWeights"/> (FP8 / NVFP4) or f16 / bf16 weights writes may be a bf16 plane:
+    /// for quantized weights unless <see cref="MatrixPrecision.Full"/> (#1944: wikitext-2 PPL within noise on Qwen3-8B-FP4 and -FP8, as #1483
+    /// found on FP8 models), for f16 / bf16 weights only under <see cref="MatrixPrecision.Fast"/> / <see cref="MatrixPrecision.Reduced"/>
+    /// (<see cref="MatrixPrecision.Strict"/> promises float32 accuracy for dense BF16 models; #1483: KL to Full 4-6e-6 -> 6-8e-5 with bf16);
+    /// <c>SHARPLIGHT_RESIDUAL_BF16</c> overrides.
+    /// </summary>
+    private bool ResidualBf16Stream(bool quantizedWeights)
+        => DiagnosticSwitches.ResidualBf16 ?? _opt.Compile.MatrixPrecision switch
+        {
+            MatrixPrecision.Full => false,
+            MatrixPrecision.Strict => quantizedWeights,
+            _ => true,
+        };
+
     /// <summary>
     /// The first step (in rows) from which the residual store of matmul <paramref name="p"/> writes the residual Add <paramref name="residual"/>'s
     /// output <paramref name="y"/> as bf16 (0: never), registering the plane: the store serves every step from <paramref name="storeMin"/> rows
@@ -19,12 +40,13 @@ internal sealed partial class GraphLowerer
     /// from there: the fused row norm of its own group (the stored form, <see cref="LowerElementwise"/>) and the next residual group, whose
     /// GEMM store reads it (<see cref="ResidualBf16ReadRows"/>) or whose norm adds it (<see cref="Bf16NormInputs"/>). <paramref name="readRows"/>
     /// is the store's own residual input's (<see cref="ResidualBf16ReadRows"/>): y and the input overlap only with the same rows.
+    /// <paramref name="quantizedWeights"/>: the store is an FP8 / NVFP4 GEMM's (<see cref="ResidualBf16Stream"/>).
     /// </summary>
-    private long ResidualBf16MinRows(MatMulPlan p, MatMulEpilogue residual, TensorRef y, TensorRef res, long readRows, long storeMin)
+    private long ResidualBf16MinRows(MatMulPlan p, MatMulEpilogue residual, TensorRef y, TensorRef res, long readRows, long storeMin, bool quantizedWeights)
     {
         var sum = residual.Output;
         // Batch-invariant serving (#1472): no bf16 store that only steps from storeMin rows take.
-        if (DiagnosticSwitches.ResidualBf16 is not true || _opt.Compile.BatchInvariant || _opt.MatMulInputStatistics is not null
+        if (!ResidualBf16Stream(quantizedWeights) || _opt.Compile.BatchInvariant || _opt.MatMulInputStatistics is not null
             || y.Type != DataType.F32 || !y.IsDense || y.Rank != 2 || y.Buffer != _arena || p.N % 2 != 0 || _segmentOutputs.Contains(sum) || _bf16Planes.ContainsKey(sum)
             || storeMin > p.X.Shape[0] * p.RowsPerLead || (Range(res).Overlaps(Range(y)) && readRows != storeMin)
             || ResidualBf16Readers(sum) is not { } readers)
@@ -94,9 +116,6 @@ internal sealed partial class GraphLowerer
         plane.Read = true;
         return plane.MinRows;
     }
-
-    /// <summary>True when residual Add <paramref name="add"/>'s input other than <paramref name="matmul"/>'s product is a bf16 plane.</summary>
-    private bool ResidualInputIsBf16(Node add, Node matmul) => _bf16Planes.ContainsKey(ResidualInput(add, matmul));
 
     /// <summary>
     /// Notes the nodes of a row norm launch (<paramref name="nodes"/>) as bf16 readers of the planes its inputs <paramref name="found"/> (by

@@ -379,14 +379,14 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
-    /// A gated MLP of NVFP4 weights under <see cref="MatrixPrecision.Reduced"/> (#1572): on CUDA with <c>block_scaled_fp4</c> the dual FP4 GEMM
+    /// A gated MLP of NVFP4 weights (#1572; since #1944 under every matrix precision): on CUDA with <c>block_scaled_fp4</c> the dual FP4 GEMM
     /// stores the SiLU · mul product as bf16 (<c>Y_BF16</c>) at every row count and <c>quantize_fp4</c> codes the down projection's FP4 rows
-    /// from it (<c>Q4N_BF16</c>). Steps of 1, 9, 64, 300 and 2,100 rows over the same leading rows: every row comes out bit for bit alike
-    /// in each step (batch invariance), as close to the oracle as the Strict run's f32 rows (some percent, relative L2, from the FP4
-    /// activations), and different from it (the bf16 rounding moves some codes; equal outputs would mean the f32 path ran).
-    /// Since #1476 the dual GEMM's FP4 row store (<c>F4_QOUT</c>, on from 65 rows, with <c>quantize_fp4</c>'s <c>Q4N_EXACT</c> coding at the
-    /// other steps) takes precedence: by default Reduced and Strict both run it and must agree bit for bit (still batch-invariant and as
-    /// close to the oracle); the bf16 form runs with <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>.
+    /// from it (<c>Q4N_BF16</c>), where the dual GEMM's FP4 row store (<c>F4_QOUT</c>, on from 65 rows since #1476, with <c>quantize_fp4</c>'s
+    /// <c>Q4N_EXACT</c> coding at the other steps) does not apply. Steps of 1, 9, 64, 300 and 2,100 rows over the same leading rows: every row
+    /// comes out bit for bit alike in each step (batch invariance) and alike under Reduced and Strict (the forms do not depend on the
+    /// precision). Child runs with the row store off (<c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>) compare the bf16 form with the f32 product
+    /// (<c>SHARPLIGHT_FP4_DUAL_BF16=0</c>): as close to the oracle (some percent, relative L2, from the FP4 activations), and different from it
+    /// (the bf16 rounding moves some codes; equal outputs would mean the f32 path ran).
     /// </summary>
     [Theory]
     [InlineData("nvfp4_gs")]
@@ -395,10 +395,9 @@ public sealed class Fp4GemmTests
     {
         Gpu.RequireCuda();
         Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "The device has no block-scaled FP4 matrices.");
-        string? store = FeatureToggles.Read("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
-        Assert.SkipWhen(FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null || store is not null and not "0" and not "65",
+        string? child = Environment.GetEnvironmentVariable(DualBf16OutVariable);
+        Assert.SkipWhen(child is null && (FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null || FeatureToggles.Read("SHARPLIGHT_FP4_QSTORE_MIN_ROWS") is not null),
             "SHARPLIGHT_FP4_DUAL_BF16 / SHARPLIGHT_FP4_QSTORE_MIN_ROWS set");
-        bool bf16Form = store == "0";
         const int K = 1024;
         const int N = 768;
         const int T = 2100;
@@ -414,37 +413,103 @@ public sealed class Fp4GemmTests
         Step[] steps = [.. sizes.Select(r => new Step(r, 0, (x, data[..(r * K)])))];
         var reduced = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Reduced);
         var strict = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Strict);
-        var cpu = Diff.RunCpu(graph, [steps[^1]], maxTokens: T)[0];
-        for (int s = 0; s < sizes.Length - 1; s++)
+        AssertStepsAlike(reduced, strict, sizes, K, fmt);
+        if (child is not null)
         {
-            int count = sizes[s] * K;
-            int first = Enumerable.Range(0, count).FirstOrDefault(i => BitConverter.SingleToInt32Bits(reduced[s][i]) != BitConverter.SingleToInt32Bits(reduced[^1][i]), -1);
-            Assert.True(first < 0, $"{fmt}: output {first} (row {first / K}) of the {sizes[s]}-row step {reduced[s][Math.Max(first, 0)]} vs {reduced[^1][Math.Max(first, 0)]} in the {T}-row step");
+            File.WriteAllBytes($"{child}.{fmt}", System.Runtime.InteropServices.MemoryMarshal.AsBytes(strict[^1].AsSpan()).ToArray());
+            return;
         }
 
-        double Relative(float[] a)
+        var cpu = Diff.RunCpu(graph, [steps[^1]], maxTokens: T)[0];
+        double fromDefault = RelativeL2(strict[^1], cpu, T * K);
+        Assert.True(fromDefault < 0.2, $"{fmt}: {fromDefault:E2} (relative L2) away from the oracle");
+        var (bf16, f32) = DualBf16ChildRuns(nameof(Bf16DownInput), fmt, new() { ["SHARPLIGHT_FP4_QSTORE_MIN_ROWS"] = "0" });
+        AssertBf16DownInput(bf16!, f32, cpu, T * K, fmt);
+    }
+
+    /// <summary>Output rows of every step of <paramref name="reduced"/> as in its last step (batch invariance) and the same as <paramref name="strict"/>'s.</summary>
+    private static void AssertStepsAlike(IReadOnlyList<float[]> reduced, IReadOnlyList<float[]> strict, int[] sizes, int k, string fmt)
+    {
+        for (int s = 0; s < sizes.Length; s++)
         {
-            double error = 0, norm = 0;
-            for (int i = 0; i < T * K; i++)
+            int count = sizes[s] * k;
+            int differs = Enumerable.Range(0, count).FirstOrDefault(i => BitConverter.SingleToInt32Bits(reduced[s][i]) != BitConverter.SingleToInt32Bits(strict[s][i]), -1);
+            Assert.True(differs < 0, $"{fmt}: output {differs} of the {sizes[s]}-row step differs between Reduced and Strict");
+            if (s == sizes.Length - 1)
             {
-                error += (a[i] - (double)cpu[i]) * (a[i] - cpu[i]);
-                norm += (double)cpu[i] * cpu[i];
+                break;
             }
 
-            return Math.Sqrt(error / norm);
+            int first = Enumerable.Range(0, count).FirstOrDefault(i => BitConverter.SingleToInt32Bits(reduced[s][i]) != BitConverter.SingleToInt32Bits(reduced[^1][i]), -1);
+            Assert.True(first < 0, $"{fmt}: output {first} (row {first / k}) of the {sizes[s]}-row step {reduced[s][Math.Max(first, 0)]} vs {reduced[^1][Math.Max(first, 0)]} in the {sizes[^1]}-row step");
+        }
+    }
+
+    /// <summary>The bf16 down input's outputs as close to the oracle as the f32 product's, and different from them (the bf16 store ran).</summary>
+    private static void AssertBf16DownInput(float[] bf16, float[] f32, float[] cpu, int count, string fmt)
+    {
+        double fromBf16 = RelativeL2(bf16, cpu, count), fromF32 = RelativeL2(f32, cpu, count);
+        int differing = Enumerable.Range(0, count).Count(i => bf16[i] != f32[i]);
+        Assert.True(fromBf16 < fromF32 * 1.05 + 1e-3, $"{fmt}: bf16 down input {fromBf16:E3} vs f32 {fromF32:E3} (relative L2 from the oracle)");
+        Assert.True(differing > 0, $"{fmt}: the bf16 and f32 down inputs give the same outputs (the bf16 store did not run)");
+    }
+
+    /// <summary>Environment variable of the child runs of the bf16 down input tests: the file prefix the last step's outputs go to.</summary>
+    private const string DualBf16OutVariable = "SL_TEST_FP4_DUAL_BF16_OUT";
+
+    /// <summary>
+    /// Child runs of test <paramref name="method"/> (both formats) with <paramref name="environment"/>, the bf16 store on (default; only with
+    /// <paramref name="bf16"/>) and off (<c>SHARPLIGHT_FP4_DUAL_BF16=0</c>); the last step's outputs of format <paramref name="fmt"/> of each.
+    /// </summary>
+    private static (float[]? Bf16, float[] F32) DualBf16ChildRuns(string method, string fmt, Dictionary<string, string> environment, bool bf16 = true)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"sl-fp4-dual-bf16-{Environment.ProcessId}-{method}-{fmt}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            float[] Run(string name, string? dualBf16)
+            {
+                var env = new Dictionary<string, string>(environment) { [DualBf16OutVariable] = Path.Combine(dir, name) };
+                if (dualBf16 is not null)
+                {
+                    env["SHARPLIGHT_FP4_DUAL_BF16"] = dualBf16;
+                }
+
+                RunChild(method, env);
+                return System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(dir, $"{name}.{fmt}"))).ToArray();
+            }
+
+            return (bf16 ? Run("bf16", null) : null, Run("f32", "0"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static void RunChild(string method, Dictionary<string, string> environment)
+    {
+        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
+        var info = new System.Diagnostics.ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
+        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
+        {
+            info.ArgumentList.Add(typeof(Fp4GemmTests).Assembly.Location);
         }
 
-        double fromBf16 = Relative(reduced[^1]), fromF32 = Relative(strict[^1]);
-        int differing = Enumerable.Range(0, T * K).Count(i => reduced[^1][i] != strict[^1][i]);
-        Assert.True(fromBf16 < fromF32 * 1.05 + 1e-3, $"{fmt}: bf16 down input {fromBf16:E3} vs f32 {fromF32:E3} (relative L2 from the oracle)");
-        if (bf16Form)
+        info.ArgumentList.Add("-method");
+        info.ArgumentList.Add($"{typeof(Fp4GemmTests).FullName}.{method}");
+        foreach (var (name, value) in environment)
         {
-            Assert.True(differing > 0, $"{fmt}: Reduced and Strict give the same outputs (the bf16 store did not run)");
+            info.Environment[name] = value;
         }
-        else
-        {
-            Assert.True(differing == 0, $"{fmt}: Reduced and Strict differ in {differing} outputs (the FP4 row store should run under both)");
-        }
+
+        using var process = System.Diagnostics.Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
+        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        string output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
+        Assert.Contains("Total: 2,", output);
+        Assert.Contains("Failed: 0,", output);
     }
 
     /// <summary>
@@ -666,13 +731,14 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
-    /// The weighted routed expert MLP of <see cref="WeightedRoutedExperts"/> under <see cref="MatrixPrecision.Reduced"/> (#1840; the expert-grouped
+    /// The weighted routed expert MLP of <see cref="WeightedRoutedExperts"/> (#1840; since #1944 under every matrix precision; the expert-grouped
     /// <see cref="Bf16DownInput"/>): on CUDA with <c>block_scaled_fp4</c> the grouped dual gate / up FP4 GEMM stores the per-item SiLU · mul rows
     /// as bf16 (<c>Y_BF16</c> with <c>DUAL</c> and <c>F4_MOE</c>) at every batch it serves and <c>quantize_fp4</c> codes the down projection's
     /// per-item FP4 rows from them (<c>Q4N_BF16</c>). Steps of 10, 40, 300 and 640 tokens (20-1,280 items: 16-, 32- and 128-row routing tiles)
-    /// over the same leading tokens: every token's row comes out bit for bit alike in each step (batch invariance), as close to the oracle as
-    /// the Strict run's f32 rows, and different from it (equal outputs would mean the f32 path ran). Skips when the grouped FP4 row store is
-    /// on (<c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE</c>), which takes precedence.
+    /// over the same leading tokens: every token's row comes out bit for bit alike in each step (batch invariance) and alike under Reduced and
+    /// Strict; against a child run with the f32 product (<c>SHARPLIGHT_FP4_DUAL_BF16=0</c>) as close to the oracle, and different from it
+    /// (equal outputs would mean the f32 path ran). Skips when the grouped FP4 row store is on (<c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE</c>),
+    /// which takes precedence.
     /// </summary>
     [Theory]
     [InlineData("nvfp4")]
@@ -681,7 +747,8 @@ public sealed class Fp4GemmTests
     {
         Gpu.RequireCuda();
         Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "The device has no block-scaled FP4 matrices.");
-        Assert.SkipWhen(FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null || Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeStorePerExpert is > 0,
+        string? child = Environment.GetEnvironmentVariable(DualBf16OutVariable);
+        Assert.SkipWhen((child is null && FeatureToggles.Read("SHARPLIGHT_FP4_DUAL_BF16") is not null) || Sharplight.Shaders.DiagnosticSwitches.NativeFp4MoeStorePerExpert is > 0,
             "SHARPLIGHT_FP4_DUAL_BF16 / SHARPLIGHT_NATIVE_FP4_MOE_QSTORE set");
         const int K = 512;
         const int T = 640;
@@ -690,18 +757,16 @@ public sealed class Fp4GemmTests
         Step[] steps = [.. counts.Select(t => RoutedExpertStep(t, x, ids, routeWeights))];
         var reduced = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Reduced);
         var strict = Diff.RunVulkan(graph, steps, maxTokens: T, precision: MatrixPrecision.Strict);
-        var cpu = Diff.RunCpu(graph, [steps[^1]], maxTokens: T)[0];
-        for (int s = 0; s < counts.Length - 1; s++)
+        AssertStepsAlike(reduced, strict, counts, K, fmt);
+        if (child is not null)
         {
-            int count = counts[s] * K;
-            int first = Enumerable.Range(0, count).FirstOrDefault(i => BitConverter.SingleToInt32Bits(reduced[s][i]) != BitConverter.SingleToInt32Bits(reduced[^1][i]), -1);
-            Assert.True(first < 0, $"{fmt}: output {first} (token {first / K}) of the {counts[s]}-token step {reduced[s][Math.Max(first, 0)]} vs {reduced[^1][Math.Max(first, 0)]} in the {T}-token step");
+            File.WriteAllBytes($"{child}.{fmt}", System.Runtime.InteropServices.MemoryMarshal.AsBytes(strict[^1].AsSpan()).ToArray());
+            return;
         }
 
-        double fromBf16 = RelativeL2(reduced[^1], cpu, T * K), fromF32 = RelativeL2(strict[^1], cpu, T * K);
-        int differing = Enumerable.Range(0, T * K).Count(i => reduced[^1][i] != strict[^1][i]);
-        Assert.True(fromBf16 < fromF32 * 1.05 + 1e-3, $"{fmt}: bf16 down input {fromBf16:E3} vs f32 {fromF32:E3} (relative L2 from the oracle)");
-        Assert.True(differing > 0, $"{fmt}: Reduced and Strict give the same outputs (the bf16 store did not run)");
+        var cpu = Diff.RunCpu(graph, [steps[^1]], maxTokens: T)[0];
+        var (_, f32) = DualBf16ChildRuns(nameof(RoutedExpertsBf16DownInput), fmt, [], bf16: false);
+        AssertBf16DownInput(strict[^1], f32, cpu, T * K, fmt);
     }
 
     /// <summary>

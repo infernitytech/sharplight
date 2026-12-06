@@ -114,79 +114,84 @@ internal sealed partial class GraphLowerer
         bool any = false;
         bool fp8Readers = false;
         bool f16Readers = false;
-        // Reshapes of the value read through (throughReshapes only; otherwise readers are matched by root, as always).
+        // Reshapes of the value read through (throughReshapes only; otherwise readers are matched by root, as always). The inputs
+        // reading the value or one of its views, in segment order (a view's readers follow its reshape).
         var views = throughReshapes ? new HashSet<Value> { value } : [];
-        foreach (var node in _seg.Nodes)
+        var pending = new SortedSet<NodeInput>(ReadersOfRoot(value), s_segmentOrder);
+        if (throughReshapes)
         {
-            for (int i = 0; i < node.Inputs.Length; i++)
+            AddReadersOf(pending, value, null);
+        }
+
+        while (pending.Count > 0)
+        {
+            var (node, i, _) = pending.Min;
+            pending.Remove(pending.Min);
+            if (throughReshapes && node.Op.Name == "Reshape" && i == 0 && !_segmentOutputs.Contains(node.Output))
             {
-                if (RootOf(node.Inputs[i]) != value && !views.Contains(node.Inputs[i]))
+                if (views.Add(node.Output))
                 {
-                    continue;
+                    AddReadersOf(pending, node.Output, new NodeInput(node, i, NodePosition(node)));
                 }
 
-                if (throughReshapes && node.Op.Name == "Reshape" && i == 0 && !_segmentOutputs.Contains(node.Output))
-                {
-                    views.Add(node.Output);
-                    continue;
-                }
-
-                // Codebook products whose decoded panels serve every prefill step read the f16 copy on the panels' GEMMs (#635).
-                if (!throughReshapes && i == 0 && CodebookPanelReader(node, NormCopyPrefillMinRows))
-                {
-                    if (!mixed && code is { } other && other != ActivationCode.F16)
-                    {
-                        return null;
-                    }
-
-                    f16Readers = true;
-                    code ??= ActivationCode.F16;
-                    any = true;
-                    continue;
-                }
-
-                if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32
-                    || FullPrecisionWeights(node.Inputs[1].Type))
-                {
-                    return null;
-                }
-
-                if (throughReshapes)
-                {
-                    // Every reader takes rows of the same length, whole norm rows each (rank 3: rows of a batch-leading x, #1797).
-                    var xShape = node.Inputs[0].Shape;
-                    if (xShape.Rank is < 2 or > 3 || xShape[-1].IsSymbolic || xShape[-1].Fixed % k != 0 || (any && xShape[-1].Fixed != readerK))
-                    {
-                        return null;
-                    }
-
-                    readerK = xShape[-1].Fixed;
-                }
-
-                // The weights' stored type (repacked formats such as Q8_0R decide the GEMM), else the graph's.
-                var w = node.Inputs[1];
-                var type = ReaderWeightType(w);
-                long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
-                bool int8Gemm = TakesInt8Gemm(node, type, n, readerK);
-                ActivationCode reader = UseNativeFp4Gemm(node, type, n, readerK, readerK, n) ? ActivationCode.Fp4
-                    : UseFp8Gemm(w.Weight, type, readerK) && !int8Gemm ? ActivationCode.Fp8
-                    : int8Gemm ? ActivationCode.Q8_1 : ActivationCode.F16;
-                if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, readerK) - 1 >= NormCopyPrefillMinRows)
-                {
-                    reader = ActivationCode.F16;
-                    maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, readerK) - 1);
-                }
-
-                if (reader == ActivationCode.Q8_1 || (!mixed && code is { } c && c != reader))
-                {
-                    return null;
-                }
-
-                fp8Readers |= reader == ActivationCode.Fp8;
-                f16Readers |= reader == ActivationCode.F16;
-                code = reader;
-                any = true;
+                continue;
             }
+
+            // Codebook products whose decoded panels serve every prefill step read the f16 copy on the panels' GEMMs (#635).
+            if (!throughReshapes && i == 0 && CodebookPanelReader(node, NormCopyPrefillMinRows))
+            {
+                if (!mixed && code is { } other && other != ActivationCode.F16)
+                {
+                    return null;
+                }
+
+                f16Readers = true;
+                code ??= ActivationCode.F16;
+                any = true;
+                continue;
+            }
+
+            if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32
+                || FullPrecisionWeights(node.Inputs[1].Type))
+            {
+                return null;
+            }
+
+            if (throughReshapes)
+            {
+                // Every reader takes rows of the same length, whole norm rows each (rank 3: rows of a batch-leading x, #1797).
+                var xShape = node.Inputs[0].Shape;
+                if (xShape.Rank is < 2 or > 3 || xShape[-1].IsSymbolic || xShape[-1].Fixed % k != 0 || (any && xShape[-1].Fixed != readerK))
+                {
+                    return null;
+                }
+
+                readerK = xShape[-1].Fixed;
+            }
+
+            // The weights' stored type (repacked formats such as Q8_0R decide the GEMM), else the graph's.
+            var w = node.Inputs[1];
+            var type = ReaderWeightType(w);
+            long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
+            bool int8Gemm = TakesInt8Gemm(node, type, n, readerK);
+            ActivationCode reader = UseNativeFp4Gemm(node, type, n, readerK, readerK, n) ? ActivationCode.Fp4
+                : UseFp8Gemm(w.Weight, type, readerK) && !int8Gemm ? ActivationCode.Fp8
+                : int8Gemm ? ActivationCode.Q8_1 : ActivationCode.F16;
+            if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, readerK) - 1 >= NormCopyPrefillMinRows)
+            {
+                reader = ActivationCode.F16;
+                maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, readerK) - 1);
+            }
+
+            if (reader == ActivationCode.Q8_1 || (!mixed && code is { } c && c != reader))
+            {
+                return null;
+            }
+
+            fp8Readers |= reader == ActivationCode.Fp8;
+            f16Readers |= reader == ActivationCode.F16;
+            code = reader;
+            any = true;
         }
 
         if (mixed)
@@ -736,7 +741,8 @@ internal sealed partial class GraphLowerer
             return false;
         }
 
-        foreach (var node in _seg.Nodes)
+        // The segment's nodes reading the value (a node per input reading it: the check is the same each time).
+        foreach (var (node, _, _) in ReadersOfRoot(value))
         {
             // A reshape viewing the value (its output shares the root) reads nothing itself.
             if (node.Op.Name == "Reshape" && RootOf(node.Output) == value)
@@ -744,8 +750,7 @@ internal sealed partial class GraphLowerer
                 continue;
             }
 
-            if (node.Inputs.Any(v => RootOf(v) == value)
-                && !readers.Any(r => r.Nodes.Contains(node) && r.MinRows <= fromRows && r.MaxRows >= Math.Min(r.RowsMax, toRows)))
+            if (!readers.Any(r => r.Nodes.Contains(node) && r.MinRows <= fromRows && r.MaxRows >= Math.Min(r.RowsMax, toRows)))
             {
                 return false;
             }

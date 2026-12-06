@@ -84,9 +84,9 @@ internal sealed partial class GraphLowerer
         int split = BatchInvariantFp8(p.W.Type, p.N, p.K) ? BatchInvariantFp8Split(p) : 1;
         bool? streamK = NativeFp8TensorCopies && split == 1 ? false : null;
         string label = $"{MatMulLabel(p)} fp8 native +residual";
-        // #1483: a bf16 residual stream (opt-in) — the residual read and the sum stored as bf16 planes from their rows on.
+        // #1483 / #1944: the bf16 residual stream (default for FP8 stores; f16 / bf16 weights only under Fast / Reduced) — the residual read and the sum stored as bf16 planes from their rows on.
         long readRows = ResidualBf16ReadRows(add, p.Node, res);
-        var res16 = new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, min));
+        var res16 = new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, min, quantizedWeights: true));
         KernelArg[] args = [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)];
         Emit(label, [p.Node, add], NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK, residual: true, kSplit: split, res16: res16), args,
             [quantized, p.W, res], [y]);

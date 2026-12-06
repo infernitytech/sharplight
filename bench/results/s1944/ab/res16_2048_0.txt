@@ -1,0 +1,29 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 144 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 6 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+2048x1: 52.9 ms; recorded True replayed False record 2.1 submit 0.0 wait 44.7 gpu 47.2
+[run 2] 0+2048x1: 53.0 ms; recorded False replayed True record 0.0 submit 6.4 wait 46.1 gpu 46.2
+[run 3] 0+2048x1: 47.1 ms; recorded False replayed True record 0.0 submit 0.0 wait 46.5 gpu 46.5
+[run 4] 0+2048x1: 49.5 ms; recorded False replayed True record 0.0 submit 0.0 wait 49.0 gpu 49.0
+| 0 | 2048 (1) | 52.9 | 400 / 0 | 51.46 / 51.65, 51.39; mean 51.66 ± 0.26 |  |
+--- profile mixed 0+2048x1 (greedy)
+GPU time 508.31 ms
+   190.656 ms  37.5%    360x  min    504.0 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 out gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    86.609 ms  17.0%    360x  min    217.7 us  matmul [12288→4096] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    83.607 ms  16.4%    360x  min    213.3 us  attention fp4 attn_prefill_native T=2048,U=1,R=1,empty_runs=0|2,3
+    52.420 ms  10.3%    360x  min    123.3 us  matmul [4096→4096+1024+1024] nvfp4p_gs fp4 gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    34.009 ms   6.7%    360x  min     85.9 us  matmul [4096→4096] nvfp4p_gs fp4 +residual gemm_fp4_native T=2048,U=1,R=1,empty_runs=0|2,3
+    31.254 ms   6.1%    720x  min     16.6 us  fused[Add]+RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+    21.147 ms   4.2%    360x  min     50.5 us  rope+qkv+cache_write rope_qkv T=2048,U=1,R=1,empty_runs=0|2,3
+     4.344 ms   0.9%     10x  min    431.9 us  matmul [4096→151936] q8_0r matvec_sk T=2048,U=1,R=1,empty_runs=0|2,3
+     2.054 ms   0.4%    360x  min      5.3 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 rescale fp4_rescale T=2048,U=1,R=1,empty_runs=0|2,3
+     1.020 ms   0.2%    360x  min      2.4 us  attention fp4 rescale fp4_rescale T=2048,U=1,R=1,empty_runs=0|2,3
+     0.544 ms   0.1%     20x  min      2.6 us  gather gather T=2048,U=1,R=1,empty_runs=0|2,3
+     0.340 ms   0.1%     10x  min     33.7 us  RmsNorm main T=2048,U=1,R=1,empty_runs=0|2,3
+     0.305 ms   0.1%     10x  min     28.3 us  sample sample T=2048,U=1,R=1,empty_runs=0|2,3
+
+clock warm-ups: 1, 1.0 s
