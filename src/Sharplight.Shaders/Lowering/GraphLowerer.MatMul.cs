@@ -1170,6 +1170,12 @@ internal sealed partial class GraphLowerer
 
         Func<Bindings, bool> skinnyEpilogue = _ => false;
         skinnyHere = skinnyHere && RowsReach(plan, skinnyMin, Math.Min(SkinnyMaxRowsFor(plan.N, plan.W), belowFrom - 1));
+        // #1917: the row counts the launches above serve (the skinny or hand-written K-quant GEMM, Metal's two-tile few-row MMA) and those
+        // from belowFrom on: the GEMMs below do not run there, so the f16 copy of the group's output their store or split-K reduction
+        // writes is not written at them either.
+        bool skinnyRows = skinnyHere;
+        Func<long, bool> elsewhere = rows => rows >= belowFrom || (rows > MatvecMaxRows && rows <= wideMmaRows)
+                                             || (skinnyRows && InSkinnyRange(rows, plan.N, plan.W, skinnyMin));
         if (skinnyHere && intDot && EmitNativeKQuantSkinnyGemm(plan, half, skinnyMin) is not null)
         {
             // K-quant rows past the int-dot matvec's 4 on the hand-written K-quant decode GEMM instead of the skinny GEMM (#599); the rows
@@ -1210,7 +1216,7 @@ internal sealed partial class GraphLowerer
             multiBias = null;
         }
 
-        var reduced = RowsReach(plan, 1, belowFrom - 1) ? EmitMatMulLaunches(plan, half, epilogueCode, multiBias) : null;
+        var reduced = RowsReach(plan, 1, belowFrom - 1) ? EmitMatMulLaunches(plan, half, epilogueCode, multiBias, elsewhere) : null;
         _launchCondition = outer;
         if (columns is not null)
         {
@@ -1325,8 +1331,9 @@ internal sealed partial class GraphLowerer
     /// <param name="half">The shared f16 copy of the activations, if any.</param>
     /// <param name="epilogue">The epilogue the split-K reduction applies, if any.</param>
     /// <param name="multiBias">A bias epilogue the launches here do not apply, which a multi-output group's GEMM adds in its store.</param>
+    /// <param name="elsewhere">The row counts other launches serve (the launch condition leaves them out), or null.</param>
     private Func<Bindings, bool>? EmitMatMulLaunches(MatMulPlan plan, TensorRef? half = null, MatMulEpilogueCode? epilogue = null,
-        MatMulEpilogueCode? multiBias = null)
+        MatMulEpilogueCode? multiBias = null, Func<long, bool>? elsewhere = null)
     {
         var activations = plan.X;
         Func<Bindings, bool>? unsplitEpilogue = null;
@@ -1345,7 +1352,7 @@ internal sealed partial class GraphLowerer
                 return null;
             }
 
-            (var halfActivations, var halfMacros, unsplitEpilogue, reduceHalf) = EmitHalfActivationMatMul(plan, half, epilogue);
+            (var halfActivations, var halfMacros, unsplitEpilogue, reduceHalf) = EmitHalfActivationMatMul(plan, half, epilogue, elsewhere);
             activations = halfActivations;
             NoteMultiGemmDensePart(plan, halfActivations, halfMacros, epilogue, multiBias);
             plan = new MatMulPlan
@@ -1979,9 +1986,10 @@ internal sealed partial class GraphLowerer
     /// <paramref name="epilogue"/> in its store (#1707; null when none does): it writes the group's output there, the row-ranged copy's
     /// row scales undone before the group, so the copy's <c>f16_range_unscale</c> launch does not run for them. With the f16 copy of the
     /// group's output that the next f16 GEMM reads (#1708), also the copy the split-K reduction writes at the split row counts (#1748), or null.
+    /// The copy is not written at the row counts <paramref name="elsewhere"/> holds for (other launches serve them, #1917).
     /// </summary>
     private (TensorRef Activations, Dictionary<string, string> Macros, Func<Bindings, bool>? EpilogueServed, ReduceHalfStore? ReduceHalf)
-        EmitHalfActivationMatMul(MatMulPlan p, TensorRef? shared, MatMulEpilogueCode? epilogue)
+        EmitHalfActivationMatMul(MatMulPlan p, TensorRef? shared, MatMulEpilogueCode? epilogue, Func<long, bool>? elsewhere = null)
     {
         var x = p.X;
         long K = p.K;
@@ -2052,7 +2060,8 @@ internal sealed partial class GraphLowerer
             // #1748: and where the split-K reduction applies the group (splitk_reduce), it writes the copy there.
             bool reduceCopy = stored is not null && SplitReduceWritesHalfCopy(p, stored);
             storedHalf = stored is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _multiGemmOf.ContainsKey(p.Node) ? null
-                : EpilogueHalfCopy(stored.OutputValue, stored.Output, rows => rows >= p.GemmMinRows && (p.SplitRows(rows) == 1 || reduceCopy));
+                : EpilogueHalfCopy(stored.OutputValue, stored.Output,
+                    rows => rows >= p.GemmMinRows && !(elsewhere?.Invoke(rows) ?? false) && (p.SplitRows(rows) == 1 || reduceCopy));
             if (storedHalf is not null)
             {
                 storedFlags = _rangeScales.ContainsKey(storedHalf) ? RangeFlags(p.X.Shape[0] * rowsPerLead) : null;

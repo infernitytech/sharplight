@@ -2722,26 +2722,36 @@ CUDA (#997, RTX 5090 + EPYC 7543, `SHARPLIGHT_TEST_PROVIDER=cuda`): all 17 `Mini
 float32 on CUDA as well (no f16 GEMMs on this path), so the GPU lands as close to the reference as the CPU. The streamed-chunk case reads
 `token2wav-ref/stream/` from artifact `refs/minicpmo45-token2wav-ref-issue-993.tar.gz` (only that folder; the other files come from #781's artifact):
 
-| Check (relative RMS error) | CPU (EPYC 7543) | CUDA (RTX 5090) | Test bound |
-|---|---|---|---|
-| mu | 5.0e-7 | 5.5e-7 | 1e-4 |
-| first guided velocity pair | 3.3e-7 / 2.6e-7 | 4.6e-7 / 4.1e-7 | 1e-4 |
-| mel after 5 steps | 4.3e-7 | 5.5e-7 | 1e-3 |
-| F0 / waveform (reference mel and source noise) | 1.4e-6 / 2.2e-3 | 1.2e-6 / 2.1e-3 | 1e-4 / 1e-2 |
-| streamed chunks: mel / audio, worst of 11 | 5.8e-7 / 1.04e-2 | 4.0e-7 / 1.33e-2 | 1e-3 / 2e-2 |
-| device flow vs host caches: mel / audio, worst of 11 (two streams) | bit-identical | 3.1e-7 / 2.1e-3 | 1e-4 (1e-6 CPU) / 2e-2 |
+| Check (relative RMS error) | CPU (EPYC 7543) | CUDA (RTX 5090) | Vulkan (RTX 4090) | Test bound |
+|---|---|---|---|---|
+| mu | 5.0e-7 | 5.5e-7 | 4.2e-6 | 1e-4 |
+| first guided velocity pair | 3.3e-7 / 2.6e-7 | 4.6e-7 / 4.1e-7 | 2.0e-7 / 1.7e-7 | 1e-4 |
+| mel after 5 steps | 4.3e-7 | 5.5e-7 | 7.2e-7 | 1e-3 |
+| F0 / waveform (reference mel and source noise) | 1.4e-6 / 2.2e-3 | 1.2e-6 / 2.1e-3 | 6.6e-7 / 3.8e-3 | 1e-4 / 1e-2 |
+| streamed chunks: mel / audio, worst of 11 | 5.8e-7 / 1.04e-2 | 4.0e-7 / 1.33e-2 | 1.0e-6 / 1.36e-2 | 1e-3 / 2e-2 |
+| device flow vs host caches: mel / audio, worst of 11 (two streams) | bit-identical | 3.1e-7 / 2.1e-3 | 3.4e-7 / 3.3e-3 | 1e-4 (1e-6 CPU) / 2e-2 |
 
 The worst streamed audio chunk is chunk 8 on both providers (CPU 1.04e-2, CUDA 1.33e-2; the other chunks stay below 5.2e-3). It is the HiFT phase effect
 described above, not a CUDA error: the mel of that chunk is 3e-7 off. It leaves 1.5x headroom under the 2e-2 bound, less than on Metal.
 
 Real-time factor on CUDA, same 11.0-s decode: 2.30 s on the first call (RTF 0.21, includes NVRTC compilation and weight upload) and 0.25 s on the second
 (RTF 0.023). On the EPYC 7543 CPU 5.64 s / 4.83 s (RTF 0.51 / 0.44). whisper.cpp base.en hears the sentence from both. Loading the device flow's prompt
-cache takes 3.25 s on CUDA, and a second stream starts in 12.5 ms from the resident copy. Vulkan has not been run (#1888; NVIDIA Vulkan does not
-initialize on the RTX 5090 container).
+cache takes 3.25 s on CUDA, and a second stream starts in 12.5 ms from the resident copy.
+
+Vulkan (#1888, RTX 4090 + Ryzen 9 7950X, `SHARPLIGHT_TEST_PROVIDER=vulkan SHARPLIGHT_VK_DEVICES=<gpu>`): all 17 `MiniCpmoToken2WavTests` pass with the
+tolerances unchanged (column above; two runs, identical errors). The Vulkan graphs run in float32 too. mu is the loosest at 4.2e-6, 8x the CPU's
+but 24x under its bound; the guided velocity and the 5-step mel stay at the CPU's level, so the encoder's extra error does not grow through the flow.
+The worst streamed audio chunk is again chunk 8 (1.36e-2, the HiFT phase effect; the 7950X CPU gets 1.51e-2 there, mel 6.0e-7). On the 7950X the
+CPU's device flow is not bit-identical to the host-cache path, unlike on the EPYC / M6: 3.6e-7 mel / 3.2e-3 audio, under the 1e-6 CPU bound. The
+other 7950X CPU numbers: mu 4.8e-7, velocity 4.1e-7 / 4.0e-7, mel 5.5e-7, F0 1.4e-6, waveform 2.3e-3.
+
+Real-time factor on Vulkan, same 11.0-s decode: 1.40-1.42 s on the first call (RTF 0.13, includes pipeline creation and weight upload) and
+0.29-0.32 s on the second (RTF 0.026-0.029). On the 7950X CPU 3.33 s / 2.81 s (RTF 0.30 / 0.26). whisper.cpp base.en hears the sentence from both.
+Loading the device flow's prompt cache takes 17.5 s on the first run of the test binary (shader compilation; the pipeline cache was cold) and 4.2 s
+on the second, and a second stream starts in 22-45 ms from the resident copy.
 
 Not done yet (follow-ups):
-- Studio's surface for token2wav voices;
-- Vulkan run of the GPU cases (#1888).
+- Studio's surface for token2wav voices.
 
 ### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
 

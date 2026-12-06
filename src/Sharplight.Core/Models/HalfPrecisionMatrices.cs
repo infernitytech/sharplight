@@ -41,8 +41,11 @@ internal static class HalfPrecisionMatrices
     // (hyena.poles / hyena.residues [C, N, 2]: StripedHyena / Evo; poles near the unit circle need f32), which backends take in f32.
     private static readonly string[] s_f32Suffixes = [".conv1d.weight", ".hyena.conv.weight", ".hyena.filter.weight", ".hyena.poles", ".hyena.residues"];
 
+    // ESMFold's folding head (#1870) stays f32 too: 48 trunk blocks and the recycling distogram amplify f16 weights' rounding (CUDA: recycled Cα RMSD
+    // 1.7 Å against transformers instead of 0.65 Å; one pass 0.049 Å); its language model is f16 in the checkpoint anyway.
     private static bool IsHalved(WeightInfo w) => w.Type == DataType.F32 && w.Shape.Rank >= 2
-        && !s_f32Suffixes.Any(suffix => w.Name.EndsWith(suffix, StringComparison.Ordinal)) && !IsScanDecay(w.Name);
+        && !s_f32Suffixes.Any(suffix => w.Name.EndsWith(suffix, StringComparison.Ordinal)) && !IsScanDecay(w.Name)
+        && !w.Name.StartsWith(Architectures.ProteinFoldingHead.Prefix, StringComparison.Ordinal);
 
     private static bool IsScanDecay(string name) => name.EndsWith(".a", StringComparison.Ordinal)
         && name[..^2].Split('.')[^1] is var mixer && (mixer == "ssm" || mixer.StartsWith("ssm_", StringComparison.Ordinal));
