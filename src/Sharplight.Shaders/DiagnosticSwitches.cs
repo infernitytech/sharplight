@@ -1261,6 +1261,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
+    /// Key ranges of bidirectional <c>fe</c> on encoder tiles, overriding the fill rule of <c>GraphLowerer.FlashKeySplits</c>
+    /// (measurement knob, #1822): <c>SHARPLIGHT_ATTN_FE_RANGES=N</c> (1-8) takes N ranges wherever the rule may split, still at most one
+    /// range per 32-key tile pair. Unset: the rule.
+    /// </summary>
+    public static int? AttentionEncoderRanges { get; } = ReadInt("SHARPLIGHT_ATTN_FE_RANGES") is int ranges and >= 1 and <= 8 ? ranges : null;
+
+    /// <summary>
     /// True (default): bidirectional attention on <c>fe</c>'s register softmax takes 64-query blocks with 32-key tiles (#1693);
     /// <c>SHARPLIGHT_ATTN_FE_ENCODER_TILES=0</c> keeps the 128-query blocks with 64-key tiles of causal prefill.
     /// </summary>
