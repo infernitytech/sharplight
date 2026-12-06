@@ -18,7 +18,7 @@ internal static class EncoderLoadDefaults
     /// <param name="kind">The task kind (<see cref="ModelKinds"/>).</param>
     public static bool Applies(string? kind) => kind is ModelKinds.TextEmbedding or ModelKinds.TextReranking or ModelKinds.MultiVectorEmbedding
         or ModelKinds.SparseEmbedding or ModelKinds.TextClassification or ModelKinds.ZeroShotClassification or ModelKinds.TokenClassification
-        or ModelKinds.EntityExtraction or ModelKinds.SpanScoring or ModelKinds.BioSequence;
+        or ModelKinds.EntityExtraction or ModelKinds.SpanScoring or ModelKinds.BioSequence or ModelKinds.ProteinStructure;
 
     /// <summary>Sets <paramref name="options"/> to the defaults (before caller settings are applied).</summary>
     /// <param name="options">The options to set.</param>

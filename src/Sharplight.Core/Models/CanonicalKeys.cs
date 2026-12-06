@@ -145,6 +145,18 @@ public static class CanonicalKeys
     /// sequence given as plain letters as its overlapping k-mers separated by spaces before tokenizing it.
     /// </summary>
     public const string BioSequenceKmer = "bio.kmer";
+    /// <summary>
+    /// Prefix of a protein structure predictor's folding hyper-parameters (ESMFold, <c>Sharplight.Bio.IProteinStructurePredictor</c>): <c>recycles</c>,
+    /// <c>blocks</c>, <c>sequence_head_width</c>, <c>pairwise_head_width</c>, <c>position_bins</c>, <c>cls_token</c>, <c>eos_token</c> and the structure
+    /// module's <c>structure.blocks</c>, <c>.ipa_dim</c>, <c>.heads</c>, <c>.qk_points</c>, <c>.v_points</c>, <c>.resnet_blocks</c>,
+    /// <c>.transition_layers</c>, <c>.translation_scale</c>, <c>.epsilon</c>, <c>.inf</c> (ints / floats; missing keys take esmfold_v1's values).
+    /// </summary>
+    public const string BioFoldingPrefix = "bio.folding.";
+    /// <summary>
+    /// The language model token of every residue type of a protein structure predictor (int[21]: AlphaFold's residue order ARNDCQEGHILKMFPSTWYV,
+    /// then the unknown residue X).
+    /// </summary>
+    public const string BioFoldingResidueTokens = "bio.folding.residue_tokens";
     /// <summary>Mask token id (masked language models).</summary>
     public const string TokenizerMaskId = "tokenizer.mask_token_id";
     /// <summary>

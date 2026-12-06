@@ -234,6 +234,11 @@ internal sealed partial class DecoderGraphBuilder
                 packed[WellKnown.PredictContactsGraph] = BuildPackedContacts();
             }
 
+            if (ProteinFoldingHead.IsPresent(_src))
+            {
+                packed[WellKnown.PredictStructureGraph] = BuildPackedFolding();
+            }
+
             if (GlinerSpanHead.IsPresent(_src))
             {
                 packed[WellKnown.ExtractEntitiesGraph] = BuildPackedEntities();
@@ -708,6 +713,31 @@ internal sealed partial class DecoderGraphBuilder
         finally
         {
             _contactTaps = null;
+        }
+
+        return b.Build();
+    }
+
+    // The predict_structure graph of a protein language model with a folding head (ESMFold): the packed layers, every hidden state mixed and
+    // projected into the folding trunk's sequence state (ProteinFoldingHead); the folding trunk and the structure module run on the host.
+    private ComputeGraph BuildPackedFolding()
+    {
+        var b = new GraphBuilder(WellKnown.PredictStructureGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        _tapValues = [];
+        try
+        {
+            var x = PackedLayers(b, inp);
+            using (b.Group("output"))
+            {
+                var taps = _tapValues;
+                var states = Enumerable.Range(0, _hp.LogicalLayers).Select(il => taps[il]).Append(OutputNorm(b, x)).ToList();
+                ProteinFoldingHead.Output(b, _src, states);
+            }
+        }
+        finally
+        {
+            _tapValues = null;
         }
 
         return b.Build();

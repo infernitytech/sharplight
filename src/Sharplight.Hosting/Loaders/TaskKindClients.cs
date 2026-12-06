@@ -56,6 +56,7 @@ public static class TaskKindClients
         [ModelKinds.TimeSeriesForecasting] = typeof(ITimeSeriesForecaster),
         [ModelKinds.ThreeDGeneration] = typeof(IMeshGenerator),
         [ModelKinds.BioSequence] = typeof(IBioSequenceModel),
+        [ModelKinds.ProteinStructure] = typeof(IProteinStructurePredictor),
         [ModelKinds.RobotAction] = typeof(IRobotActionPredictor),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -107,7 +108,7 @@ public static class TaskKindClients
     /// The task kind of a loaded model whose settings name none, where its graphs prove it: <see cref="ModelKinds.EntityExtraction"/> for a model
     /// with the <see cref="WellKnown.ExtractEntitiesGraph"/> (GLiNER), <see cref="ModelKinds.TokenClassification"/> for one with the
     /// <see cref="WellKnown.TokenClassifyGraph"/>, <see cref="ModelKinds.SpanScoring"/> for a decision model (<see cref="WellKnown.ScoreSpansGraph"/>), <see cref="ModelKinds.BioSequence"/> for a protein / DNA
-    /// language model (<see cref="WellKnown.PredictMaskedGraph"/>);
+    /// language model (<see cref="WellKnown.PredictMaskedGraph"/>), <see cref="ModelKinds.ProteinStructure"/> for a structure predictor (<see cref="WellKnown.PredictStructureGraph"/>);
     /// else null (the other kinds share their graphs with language models and must be named).
     /// </summary>
     /// <param name="model">The loaded model.</param>
@@ -119,6 +120,7 @@ public static class TaskKindClients
             : graphs.ContainsKey(WellKnown.TokenClassifyGraph) ? ModelKinds.TokenClassification
             : graphs.ContainsKey(WellKnown.ScoreSpansGraph) ? ModelKinds.SpanScoring
             : graphs.ContainsKey(WellKnown.PredictMaskedGraph) ? ModelKinds.BioSequence
+            : graphs.ContainsKey(WellKnown.PredictStructureGraph) ? ModelKinds.ProteinStructure
             : null;
     }
 
