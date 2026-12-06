@@ -99,6 +99,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the same values, no dequantizing Mul in front), which CUDA runs on `conv_int8.cu` (docs/notes/cuda.md), Vulkan with int8 cooperative matrices on `conv_int8.slang`
   (#1723, docs/notes/vulkan.md) and every other backend as a plain f32 conv; `QuantizedProducts.ConvCodes` gives the backends the codes and row scales back. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
   from the producer (#1702, below); a faster Vulkan int8 GEMM (#1704).
+  CPU (#1794, cpu-kernels.md "Dynamic int8 products"): the codes' Div / Round / Clip, the column scale, the output QDQ and the bias run inside
+  `DynamicInt8MatMulOp` (codes packed from the f32 rows), leftover chains as one `FakeQuantOp`.
 - QDQ activation codes from their producer (#1702, docs/benchmarks/1702.md): the row kernel computing `Clip(Round(x / s))` (a LayerNorm folds
   into it as a head norm, `RowNormKernelSource.LayerNormMode`, `SHARPLIGHT_LAYERNORM_HEAD=0` off) stores the integer q8_1 rows of the int8 GEMM
   readers from their first row (`AddIntegerQ8CopyOutput`, `Q8Integer`: a byte per code, subgroup sums per block; readers take them through

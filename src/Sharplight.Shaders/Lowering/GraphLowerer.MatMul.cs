@@ -1022,6 +1022,9 @@ internal sealed partial class GraphLowerer
             epilogueCode = null;
         }
 
+        // #1797: a fused Q / K / V projection read only by bidirectional attention also writes attention's f16 K / V rows from that store.
+        var smallKv = smallEpilogue && epilogueCode is not null ? SmallMatrixKvHalfCopy(plan, epilogueCode) : null;
+
         Func<Bindings, bool> intDotEpilogue = _ => false;
         // Batches whose group a GEMM store applies (the residual GEMMs of #1149, the int8 MMA GEMM's store epilogue of #1692).
         Func<Bindings, bool> residualServed = _ => false;
@@ -1230,6 +1233,12 @@ internal sealed partial class GraphLowerer
         if (unapplied is not null)
         {
             LowerSeparateEpilogue(n, epilogue!, unapplied);
+        }
+
+        if (smallKv is not null)
+        {
+            // The row counts whose gemm_sg store / split-K reduction did not write the K / V copy (#1797) convert their f32 rows after the group.
+            EmitKvHalfConversion(smallKv, [n, .. epilogueCode!.Group], b => !(reduced?.Invoke(b) ?? false));
         }
 
         return null;

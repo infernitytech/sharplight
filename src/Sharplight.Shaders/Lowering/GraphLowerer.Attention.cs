@@ -559,7 +559,8 @@ internal sealed partial class GraphLowerer
             var flashWhen = FlashWhen(plan);
             var mixedWhen = mixed?.Decode.When;
             EmitFlashCombine(plan, part, keySplits,
-                b => flashWhen(b) && (decode is null || !decode.When(b)) && (mixedWhen is null || !mixedWhen(b)), mixedWhen, combineCodes);
+                b => flashWhen(b) && (decode is null || !decode.When(b)) && (mixedWhen is null || !mixedWhen(b)), mixedWhen,
+                decode is null && mixed is null && plan.Runs is null ? FlashRowsWhen(plan) : null, combineCodes);
             if (split)
             {
                 EmitAttentionCombine(plan, part, splitMacros);
@@ -744,7 +745,7 @@ internal sealed partial class GraphLowerer
             Macros = macros,
         };
         var plan = Build();
-        if (stridedKv && (!CanUseFlashAttention(plan) || !EncoderFlash(plan) || MqaAttention(plan) is not null))
+        if (stridedKv && (!CanUseFlashAttention(plan) || !(EncoderFlash(plan) || StridedFlashTiles(plan)) || MqaAttention(plan) is not null))
         {
             // Another kernel serves this attention: dense K / V rows (the plan's other operands are unchanged).
             (k, v) = FullAttentionKv(k, v);
@@ -758,6 +759,18 @@ internal sealed partial class GraphLowerer
 
         return plan;
     }
+
+    /// <summary>
+    /// True when bidirectional attention's flash kernel is <c>fa</c> reading strided K / V rows in place (<c>KV_STRIDED</c>, #1797):
+    /// devices with 8x8 fragments only (<see cref="SmallFragments"/>: Metal, where <c>fe</c> does not run), so the K / V slices of a fused
+    /// projection (or its f16 K / V copy, <see cref="ProducerKvHalfCopy"/>) need no dense copy; <c>SHARPLIGHT_ATTN_FA_STRIDED_KV=0</c>
+    /// keeps the copies.
+    /// </summary>
+    private bool StridedFlashTiles(AttentionPlan plan)
+        => StridedKvFlash && plan.Full && !Frag8Flash(plan) && !CausalFlash(plan);
+
+    /// <summary>True when bidirectional attention's <c>fa</c> may read strided K / V rows (<see cref="StridedFlashTiles"/>; the device and switches only).</summary>
+    private bool StridedKvFlash => DiagnosticSwitches.AttentionFlashStridedKv && DiagnosticSwitches.AttentionStridedKv && SmallFragments;
 
     /// <summary>
     /// Dense K / V rows for bidirectional / cross attention: f16 K and V stay f16 (made dense where strided), as the kernels read any KV_FMT
@@ -1787,10 +1800,12 @@ internal sealed partial class GraphLowerer
     /// <param name="when">Steps whose flash variant wrote partials.</param>
     /// <param name="mixedWhen">Steps of the mixed form (<see cref="MixedAttention"/>), whose flash variant wrote partials of the long runs'
     /// rows only (adaptive key ranges), or null.</param>
+    /// <param name="flashRows">The step row counts <paramref name="when"/> holds for, when it depends on them alone (no decode or mixed form;
+    /// the o projection's f16 copy, <see cref="AttentionHalfCopy"/>), or null.</param>
     /// <param name="codes">The integer q8_1 codes the combine writes at its steps instead of the f32 launch (<see cref="PlanAttentionQ8Output"/>,
     /// #1741), or null.</param>
     private void EmitFlashCombine(AttentionPlan plan, TensorRef part, int keySplits, Func<Bindings, bool> when, Func<Bindings, bool>? mixedWhen = null,
-        AttentionSplitStore? codes = null)
+        Func<long, bool>? flashRows = null, AttentionSplitStore? codes = null)
     {
         var q = plan.Q;
         var o = plan.Output;
@@ -1820,6 +1835,13 @@ internal sealed partial class GraphLowerer
             var mixedMacros = new Dictionary<string, string>(macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture) };
             // No blocks where the flash half has none (no run can be long, see SkipWithoutLongRuns).
             variants.Add(SkipWithoutLongRuns(new KernelVariant(mixedWhen, Lib("attention.slang", "combine", mixedMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))), q, runs));
+        }
+
+        if (!causal && mixedWhen is null && codes is null && AttentionHalfCopy(plan, flashRows) is { } copy)
+        {
+            // #1797: the o projection's row-ranged f16 input from the combine.
+            EmitFlashCombineHalfCopy(plan, part, macros, when, copy);
+            return;
         }
 
         variants.Add(new KernelVariant(when, Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))));

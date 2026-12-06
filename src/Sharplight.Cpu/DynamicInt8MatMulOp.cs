@@ -9,21 +9,40 @@ namespace Sharplight.Cpu;
 /// f32 rows x, runtime one-element s, z (an integer) and z', and a weight of int8 codes W [N, K] (stored as <see cref="WeightFormat.Q8_0"/>
 /// blocks with scale 1), followed by the per-column scale and bias of the file (<c>Mul</c> by a [N] or one-element vector, <c>Add</c>).
 /// The rows are quantized while their <see cref="IntGemm"/> tiles are packed (<see cref="IntGemm.PackDynamic"/>: codes u - 128) and
-/// multiplied on the integer tile; the zero points go into one column term: Σ (u - z') · w = Σ (u - 128) · w + (128 - z') · Σ w.
+/// multiplied on the integer tile, which sums each <see cref="IntGemm.KC"/> chunk in int32 and converts once (<see cref="IntGemm.Panels.WholeChunk"/>,
+/// #1802: weight block scales and activation scale are all 1); the zero points go into one column term: Σ (u - z') · w = Σ (u - 128) · w + (128 - z') · Σ w.
 /// The stored tile is ((sum + (128 - z') · Σ w) · scale + bias) · post-scale (DINOv2's layer scale), then <see cref="OutputEpilogue"/>
 /// (bias, residual, activation).
 /// </summary>
 /// <remarks>
 /// Same values as the decomposed graph (the codes are bit-equal and the products exact integers; sums are exact while they stay
-/// below 2^24, as in the f32 GEMM of the integers it replaces). Only on tiers with <see cref="IntGemm.ExactProducts"/>.
+/// below 2^24, as in the f32 GEMM of the integers it replaces). Static int8 QDQ products (#1794: <c>MatMul(clip(round(x / s), -128, 127), W)</c>,
+/// no zero point, <c>fixedShift</c> 128) run the same way, optionally requantizing the scaled product in the store (the file's output
+/// QuantizeLinear → DequantizeLinear, <c>clip(round(v / q), lo, hi) · q</c>) before the bias. On tiers without <see cref="IntGemm.ExactProducts"/>
+/// (<c>pmaddubsw</c>, the x86 <c>sdot</c> emulation) the code -128 is packed as -127 and each such code's -1 · w is subtracted from the
+/// sums afterwards (rows with one are scanned again), which keeps the sums exact on every integer tile.
 /// </remarks>
 internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
 {
     private const int GemmMinTilesPerBlock = 4;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_CPU_INT8_WHOLE_CHUNK=0</c> converts and scales the tile's int32 sums every 32 values (the generic Q8_0 form) instead of
+    /// once per <see cref="IntGemm.KC"/> chunk (#1802; A/B).
+    /// </summary>
+    private static readonly bool s_wholeChunk = FeatureToggles.ReadBool("SHARPLIGHT_CPU_INT8_WHOLE_CHUNK") is not false;
+
     private readonly TRef _x;
     private readonly TRef _scale;
-    private readonly TRef _zeroPoint;
+    private readonly TRef? _zeroPoint;
+    private readonly float _fixedShift;
+    private readonly ColumnSource[] _requantScales;
+    private readonly float _requantLo;
+    private readonly float _requantHi;
+    private readonly float* _columnRequant;
+    private readonly bool _correctLow;
+    private readonly sbyte* _codesT;
+    private readonly int* _lowCounts;
     private readonly float _zeroPointOffset;
     private readonly TRef? _shift;
     private readonly byte* _w;
@@ -37,6 +56,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
     private readonly long _k;
     private readonly long _rowBytes;
     private readonly int _group;
+    private readonly int _aGroup;
     private readonly IntGemmChunkLayout _layout;
     private readonly float** _xrows;
     private readonly float* _offsets;
@@ -59,8 +79,8 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
 
     /// <param name="x">f32 activation rows [M, K] (the input of the quantization).</param>
     /// <param name="scale">One-element quantization scale s.</param>
-    /// <param name="zeroPoint">One-element zero point z added before the clip (plus <paramref name="zeroPointOffset"/>).</param>
-    /// <param name="shift">One-element zero point z' subtracted from the codes, or null for none.</param>
+    /// <param name="zeroPoint">One-element zero point z added before the clip (plus <paramref name="zeroPointOffset"/>), or null for 0.</param>
+    /// <param name="shift">One-element zero point z' subtracted from the codes, or null for <paramref name="fixedShift"/>.</param>
     /// <param name="codes">The weight's int8 codes, row-major [N, K].</param>
     /// <param name="n">Output columns N.</param>
     /// <param name="k">Values per row K (a multiple of 32).</param>
@@ -70,9 +90,16 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
     /// <param name="postScales">Column scales applied after the bias (none: 1).</param>
     /// <param name="epilogue">Further elementwise ops of the output, or null.</param>
     /// <param name="zeroPointOffset">Added to the zero point's value: 128 for the int8 codes of the graph's rewritten form
-    /// (<c>Clip(Add(Round(·), z - 128), -128, 127)</c>, Core <c>QuantizedProducts</c>, #1716), whose zero-point input is z - 128.</param>
-    public DynamicInt8MatMulOp(TRef x, TRef scale, TRef zeroPoint, TRef? shift, ReadOnlySpan<sbyte> codes, long n, long k, TRef y,
-        ColumnSource[] scales, ColumnSource[] biases, ColumnSource[] postScales, OutputEpilogue? epilogue, float zeroPointOffset = 0)
+    /// (<c>Clip(Add(Round(·), z - 128), -128, 127)</c>, Core <c>QuantizedProducts</c>, #1716), whose zero-point input is z - 128, and for
+    /// static codes <c>Clip(Round(·), -128, 127)</c> (no zero point).</param>
+    /// <param name="fixedShift">z' when <paramref name="shift"/> is null: 128 for static codes (no correction term).</param>
+    /// <param name="requantScales">Column scales q of a requantization <c>clip(round(v / q), lo, hi) · q</c> of the scaled product before the
+    /// bias (none: no requantization).</param>
+    /// <param name="requantLo">Lower clip bound of the requantization.</param>
+    /// <param name="requantHi">Upper clip bound of the requantization.</param>
+    public DynamicInt8MatMulOp(TRef x, TRef scale, TRef? zeroPoint, TRef? shift, ReadOnlySpan<sbyte> codes, long n, long k, TRef y,
+        ColumnSource[] scales, ColumnSource[] biases, ColumnSource[] postScales, OutputEpilogue? epilogue, float zeroPointOffset = 0,
+        float fixedShift = 0, ColumnSource[]? requantScales = null, float requantLo = -128f, float requantHi = 127f)
     {
         if (k % IntDot.BlockSize != 0 || codes.Length != n * k)
         {
@@ -83,7 +110,11 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         _scale = scale;
         _zeroPoint = zeroPoint;
         _zeroPointOffset = zeroPointOffset;
+        _fixedShift = fixedShift;
         _shift = shift;
+        _requantScales = requantScales ?? [];
+        _requantLo = requantLo;
+        _requantHi = requantHi;
         _y = y;
         _n = n;
         _k = k;
@@ -93,6 +124,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         _epilogue = epilogue;
         _group = IntGemm.GroupOf(WeightFormat.Q8_0);
         _layout = IntGemm.LayoutOf(WeightFormat.Q8_0, _group, IntGemm.NeedsSigns(false));
+        _aGroup = s_wholeChunk ? IntGemm.KC : _group;
         _rowBytes = k / Quant.BlockSize(WeightFormat.Q8_0) * Quant.BlockBytes(WeightFormat.Q8_0);
         _w = Mem.Alloc(n * _rowBytes, false);
         _columnSums = (float*)Mem.Alloc(n * sizeof(float), false);
@@ -101,14 +133,31 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         _columnScale = (float*)Mem.Alloc(n * sizeof(float), false);
         _columnBias = (float*)Mem.Alloc(n * sizeof(float), false);
         _columnPostScale = (float*)Mem.Alloc(n * sizeof(float), false);
+        _columnRequant = (float*)Mem.Alloc(n * sizeof(float), false);
         long maxRows = Math.Max(1, x.MaxElements / Math.Max(1, k));
         _xrows = (float**)Mem.Alloc(maxRows * sizeof(float*), false);
+        _correctLow = !IntGemm.ExactProducts;
+        if (_correctLow)
+        {
+            // The weight codes by K (for subtracting a row of them per low activation code) and a low-code count per activation row.
+            _codesT = (sbyte*)Mem.Alloc(n * k, false);
+            for (long r = 0; r < n; r++)
+            {
+                for (long c = 0; c < k; c++)
+                {
+                    _codesT[c * n + r] = codes[(int)(r * k + c)];
+                }
+            }
+
+            _lowCounts = (int*)Mem.Alloc(((maxRows + IntGemm.MR - 1) / IntGemm.MR * IntGemm.MR) * sizeof(int), false);
+        }
         _packBody = PackBody;
         _gemmBody = GemmBody;
     }
 
     /// <inheritdoc/>
-    public override string Name => $"MatMul.DynamicInt8 {_n}x{_k}" + (_scales.Length > 0 ? "+Scale" : "") + (_biases.Length > 0 ? "+Bias" : "") + (_postScales.Length > 0 ? "+Scale" : "") + _epilogue?.Label;
+    public override string Name => (_zeroPoint is null ? "MatMul.StaticInt8 " : "MatMul.DynamicInt8 ") + $"{_n}x{_k}" + (_scales.Length > 0 ? "+Scale" : "")
+        + (_requantScales.Length > 0 ? "+QDQ" : "") + (_biases.Length > 0 ? "+Bias" : "") + (_postScales.Length > 0 ? "+Scale" : "") + _epilogue?.Label;
 
     /// <inheritdoc/>
     public override void Dispose()
@@ -119,7 +168,13 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         Mem.Free((byte*)_columnScale);
         Mem.Free((byte*)_columnBias);
         Mem.Free((byte*)_columnPostScale);
+        Mem.Free((byte*)_columnRequant);
         Mem.Free((byte*)_xrows);
+        if (_correctLow)
+        {
+            Mem.Free((byte*)_codesT);
+            Mem.Free((byte*)_lowCounts);
+        }
     }
 
     /// <inheritdoc/>
@@ -138,22 +193,24 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         }
 
         _s = *(float*)_scale.P;
-        _z = *(float*)_zeroPoint.P + _zeroPointOffset;
-        float shift = 128f - (_shift is null ? 0f : *(float*)_shift.P);
+        _z = (_zeroPoint is null ? 0f : *(float*)_zeroPoint.P) + _zeroPointOffset;
+        float shift = 128f - (_shift is null ? _fixedShift : *(float*)_shift.P);
         for (long j = 0; j < _n; j++)
         {
             _offsets[j] = shift * _columnSums[j];
             _columnScale[j] = 1f;
             _columnBias[j] = 0f;
             _columnPostScale[j] = 1f;
+            _columnRequant[j] = 1f;
         }
 
+        Fill(_requantScales, _columnRequant);
         Fill(_scales, _columnScale);
         Fill(_biases, _columnBias);
         Fill(_postScales, _columnPostScale);
 
         _mTiles = (int)((_m + IntGemm.MR - 1) / IntGemm.MR);
-        _aTileBytes = IntGemm.ATileBytes(_k, _group);
+        _aTileBytes = IntGemm.ATileBytes(_k, _aGroup);
         _aTiles = ThreadScratch.Get(ThreadScratch.Caller, _mTiles * _aTileBytes);
         CpuParallel.For(_mTiles, _packBody);
         _panels = (int)((_n + IntGemm.NR - 1) / IntGemm.NR);
@@ -187,7 +244,7 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         long r0 = (long)tile * IntGemm.MR;
         int rows = (int)Math.Min(IntGemm.MR, _m - r0);
         byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, IntGemm.PackDynamicScratchBytes(_k));
-        IntGemm.PackDynamic(_xrows + r0, rows, _k, _group, _s, _z, _aTiles + tile * _aTileBytes, scratch);
+        IntGemm.PackDynamic(_xrows + r0, rows, _k, _aGroup, _s, _z, _aTiles + tile * _aTileBytes, scratch, _correctLow ? _lowCounts + r0 : null);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -219,7 +276,10 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
             bool last = kb + kc >= _k;
             for (int t = t0; t < t1; t++)
             {
-                var p = new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, signs, _layout);
+                // Every weight block has scale 1 and the activation scale is 1: the whole chunk sums in int32 (#1802).
+                var p = s_wholeChunk
+                    ? IntGemm.Panels.WholeChunk(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, signs, _layout)
+                    : new IntGemm.Panels(_aTiles + t * _aTileBytes, _k, kb, chunk, kc, _group, signs, _layout);
                 float* c = y + (long)t * mr * _n + n0;
                 int rows = (int)Math.Min(mr, _m - (long)t * mr);
                 if (rows == mr && cols == nr)
@@ -233,6 +293,11 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
 
                 if (last)
                 {
+                    if (_correctLow)
+                    {
+                        CorrectLowCodes(c, (long)t * mr, rows, n0, cols);
+                    }
+
                     Finish(c, rows, n0, cols);
                     _epilogue?.ApplyTile(c, _n, (long)t * mr * _n + n0, rows, cols);
                 }
@@ -240,7 +305,42 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         }
     }
 
-    /// <summary>((sum + offset) · scale + bias) · post-scale over a stored tile (separate multiplies and adds, as the decomposed graph rounds).</summary>
+    /// <summary>
+    /// Subtracts the weight codes of every activation code -128 that was packed as -127 (<see cref="IntGemm.PackDynamic"/>) from the
+    /// tile's sums: rows that had one are scanned again for them.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void CorrectLowCodes(float* c, long r0, int rows, long n0, int cols)
+    {
+        for (int r = 0; r < rows; r++)
+        {
+            if (_lowCounts[r0 + r] == 0)
+            {
+                continue;
+            }
+
+            float* x = _xrows[r0 + r];
+            float* row = c + r * _n;
+            for (long kk = 0; kk < _k; kk++)
+            {
+                if (!IntGemm.IsLowCode(x[kk], _s, _z))
+                {
+                    continue;
+                }
+
+                sbyte* w = _codesT + kk * _n + n0;
+                for (int j = 0; j < cols; j++)
+                {
+                    row[j] -= w[j];
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// ((sum + offset) · scale [requantized] + bias) · post-scale over a stored tile (separate multiplies and adds, as the decomposed graph
+    /// rounds; the requantization divides, rounds half to even and clips like its Div, Round and Clip).
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Finish(float* c, int rows, long n0, int cols)
     {
@@ -248,22 +348,56 @@ internal sealed unsafe class DynamicInt8MatMulOp : CpuOp
         float* s = _columnScale + n0;
         float* b = _columnBias + n0;
         float* l = _columnPostScale + n0;
+        float* q = _columnRequant + n0;
+        bool requant = _requantScales.Length > 0;
+        float lo = _requantLo;
+        float hi = _requantHi;
         for (int r = 0; r < rows; r++)
         {
             float* row = c + r * _n;
             int j = 0;
             if (Vector256.IsHardwareAccelerated)
             {
+                var vlo = Vector256.Create(lo);
+                var vhi = Vector256.Create(hi);
                 for (; j + 8 <= cols; j += 8)
                 {
                     var v = (Vector256.Load(row + j) + Vector256.Load(o + j)) * Vector256.Load(s + j);
+                    if (requant)
+                    {
+                        var vq = Vector256.Load(q + j);
+                        v = Vector256.Min(Vector256.Max(Vector256.Round(v / vq), vlo), vhi) * vq;
+                    }
+
                     ((v + Vector256.Load(b + j)) * Vector256.Load(l + j)).Store(row + j);
+                }
+            }
+            else if (Vector128.IsHardwareAccelerated)
+            {
+                var vlo = Vector128.Create(lo);
+                var vhi = Vector128.Create(hi);
+                for (; j + 4 <= cols; j += 4)
+                {
+                    var v = (Vector128.Load(row + j) + Vector128.Load(o + j)) * Vector128.Load(s + j);
+                    if (requant)
+                    {
+                        var vq = Vector128.Load(q + j);
+                        v = Vector128.Min(Vector128.Max(Vector128.Round(v / vq), vlo), vhi) * vq;
+                    }
+
+                    ((v + Vector128.Load(b + j)) * Vector128.Load(l + j)).Store(row + j);
                 }
             }
 
             for (; j < cols; j++)
             {
-                row[j] = ((row[j] + o[j]) * s[j] + b[j]) * l[j];
+                float v = (row[j] + o[j]) * s[j];
+                if (requant)
+                {
+                    v = Math.Min(Math.Max(MathF.Round(v / q[j], MidpointRounding.ToEven), lo), hi) * q[j];
+                }
+
+                row[j] = (v + b[j]) * l[j];
             }
         }
     }

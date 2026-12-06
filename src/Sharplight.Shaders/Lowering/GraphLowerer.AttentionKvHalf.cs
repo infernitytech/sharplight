@@ -26,15 +26,57 @@ internal sealed partial class GraphLowerer
     {
         if (!DiagnosticSwitches.AttentionKvHalfCopy || !p.SplitHalf || !p.Macros.ContainsKey("SPLIT_PARTS") || p.TensorOpsSplit || p.Frag8
             || p.WorkgroupMatrix || p.BatchInvariant || p.SliceMinRows > 0 || _launchCondition is not null || _opt.MatMulInputStatistics is not null
-            || value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || y.Shape.Length == 0 || y.Shape[^1] != p.N
-            || RootOf(value) != value || _kvHalfCopies.ContainsKey(value) || _segmentOutputs.Contains(value)
             || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture)
             || DiagnosticSwitches.GemmExtraMacros.Any())
         {
             return null;
         }
 
-        if (KvHalfColumn(value, p.N) is not { } plan)
+        return KvHalfCopyOf(value, y, p.N);
+    }
+
+    /// <summary>
+    /// The f16 K / V copy of Metal's f16 / bf16-weight Q / K / V projection (#1797): <c>gemm_sg</c>'s tensor-operation store with the bias
+    /// group in it (<see cref="EmitSmallMatrixEpilogueGemm"/>) and its <c>splitk_reduce</c> write the K / V columns of the group's output
+    /// <paramref name="epilogue"/> as f16 rows (<c>Y_HALF</c>), which <c>fa</c> reads in place (<see cref="StridedFlashTiles"/>); the
+    /// other row counts (matvecs, the few-row MMA) convert their f32 rows after the group (<see cref="EmitKvHalfConversion"/>). Planned
+    /// before the matmul's launches (outside their row conditions) and kept by node for them; null when not applicable (no reduction in
+    /// the last workgroup, <see cref="SmallMatrixSplitKFusedUsable"/>, which does not write the copy).
+    /// </summary>
+    private KvHalfCopy? SmallMatrixKvHalfCopy(MatMulPlan p, MatMulEpilogueCode epilogue)
+    {
+        if (!DiagnosticSwitches.AttentionKvHalfCopy || _launchCondition is not null || _opt.MatMulInputStatistics is not null || SmallMatrixSplitKFusedUsable
+            || p.X.Shape[0] * p.RowsPerLead <= WideFewRowMmaRows(p) || !StridedKvFlash)
+        {
+            return null;
+        }
+
+        var copy = KvHalfCopyOf(epilogue.OutputValue, epilogue.Output, p.N);
+        if (copy is not null)
+        {
+            _smallMatrixKvCopies[p.Node] = copy;
+        }
+
+        return copy;
+    }
+
+    /// <summary>The K / V copies of <see cref="SmallMatrixKvHalfCopy"/> by their matmul node.</summary>
+    private readonly Dictionary<Node, KvHalfCopy> _smallMatrixKvCopies = [];
+
+    /// <summary>
+    /// The f16 copy of the K / V (and, see <see cref="ProducerKvHalfCopy"/>, query) columns of <paramref name="value"/>, whose dense f32
+    /// rows of <paramref name="n"/> values in the arena are <paramref name="y"/>, when every reader is bidirectional attention reading
+    /// views of its columns (<see cref="KvHalfColumn"/>); registered for the attention readers (<see cref="KvHalfViews"/>), else null.
+    /// </summary>
+    private KvHalfCopy? KvHalfCopyOf(Value value, TensorRef y, long n)
+    {
+        if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || y.Shape.Length == 0 || y.Shape[^1] != n
+            || RootOf(value) != value || _kvHalfCopies.ContainsKey(value) || _segmentOutputs.Contains(value))
+        {
+            return null;
+        }
+
+        if (KvHalfColumn(value, n) is not { } plan)
         {
             return null;
         }
@@ -43,21 +85,21 @@ internal sealed partial class GraphLowerer
         bool queries = DiagnosticSwitches.AttentionQueryHalfCopy && DiagnosticSwitches.AttentionEncoderFlash && !SmallFragments && plan.Queries.Count > 0
                        && plan.QueryColumn0 % 16 == 0;
         long column0 = queries ? plan.QueryColumn0 : plan.Column0;
-        long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / p.N;
+        long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / n;
         var allocation = new object();
-        long offset = _alloc.Allocate(allocation, rows * (p.N - column0) * 2);
+        long offset = _alloc.Allocate(allocation, rows * (n - column0) * 2);
         if (!_rootScratch.TryGetValue(value, out var list))
         {
             _rootScratch[value] = list = [];
         }
 
         list.Add(allocation);
-        long[] shape = [.. y.Shape[..^1], p.N - column0];
+        long[] shape = [.. y.Shape[..^1], n - column0];
         var copy = new KvHalfCopy
         {
             Y = y,
             Copy = new TensorRef(_arena, offset, DataType.F16, shape, TensorRef.DenseStrides(shape), y.Symbol),
-            Columns = p.N,
+            Columns = n,
             Column0 = column0,
             KvColumn0 = plan.Column0,
             Expected = plan.Readers,
