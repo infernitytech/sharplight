@@ -313,6 +313,21 @@ if (mixed is not null)
     Console.WriteLine("|---|---|---|---|---|---|");
     var baseline = new Dictionary<int, double>();
     int entry = 0;
+    // Decode rows take slots 0..D-1 and prompt sequences the last N slots: D + N above --slots would feed one slot twice (the decoder
+    // throws "More inputs than slots" mid-run, #1761), so reject such entries before timing any.
+    foreach (string spec in mixed.Split(','))
+    {
+        var parts = spec.Split('+');
+        var pp = parts[1].Split('x');
+        int need = int.Parse(parts[0]) + (pp.Length > 1 ? int.Parse(pp[1]) : (int.Parse(pp[0]) > 0 ? 1 : 0));
+        if (need > slots)
+        {
+            Console.Error.WriteLine($"--mixed {spec} needs {need} slots (decode rows + prompt sequences), --slots is {slots}");
+            Environment.ExitCode = 2;
+            return;
+        }
+    }
+
     foreach (string spec in mixed.Split(','))
     {
         var parts = spec.Split('+');
