@@ -44,6 +44,7 @@ JSON, schema version 1. The JSON schema is `catalog/verified-models.schema.json`
           "files": [{ "path": "...", "size": 12693000000, "sha256": "<LFS oid>" }],   // or "gitOid" for files in git
           // optional: files published as byte ranges of one file, joined after the download (see "Split files")
           // "join": [{ "into": "evo2_40b.pt", "parts": ["evo2_40b.pt.part0", "evo2_40b.pt.part1"] }],
+          // "requires": ["join"],                   // host features installing it needs (see "Host features"); required with a join
           "memoryBytes": 21000000000,                // rough device memory incl. companions (fit estimate only)
           "companions": ["clip-l", "t5xxl", "vae"],
           "quality": "near-lossless",                // optional: tier relative to referencePrecision (see "Variant ladders")
@@ -94,8 +95,24 @@ A variant or companion lists the parts as ordinary files (downloaded and checked
 per file (`into` + `parts` in byte order, #1891). After the downloads the installer (`ModelPuller`, `PlannedJoin`) appends the later
 parts to the first, renames it to `into` and deletes the parts, so the converter sees the original file and the extra disk is the later
 parts' size (counted in the free-space check). An interrupted join resumes: a first part with appended bytes is cut back to its own size,
-and a finished `into` means the parts are not downloaded again. The memory estimate counts the parts by the joined file's name. Hosts
-older than #1891 download the parts without joining them, so such an entry fails to convert there.
+and a finished `into` means the parts are not downloaded again. The memory estimate counts the parts by the joined file's name. The
+variant lists `"requires": ["join"]` (also when only a companion joins), so hosts without the join never offer it (next section).
+
+### Host features
+
+A variant's `requires` (#1902) names catalog features a host must implement to install it (`CatalogHostFeatures`: `join` so far).
+Hosts that know `requires` but not one of its features keep the variant listed and refuse to install it: Studio shows it as *Needs a
+newer version of Studio* (an entry whose variants all need one carries an *Update Studio* badge), `ModelPuller` throws, and
+`CatalogInstallPlan.MissingFeatures` names the features. Unknown feature names are therefore not a validation error — a catalog naming a
+future feature still validates on today's hosts. Adding a field that changes what an install does means: implement it, add its name to
+`CatalogHostFeatures`, let `CatalogHostFeatures.UsedBy` detect it (the validator then demands it in `requires`), and list it in the
+catalog's variants. Bumping `schemaVersion` is not an option: hosts reject a whole catalog of a newer version.
+
+Hosts older than #1902 ignore `requires` (and reject a catalog that fails their validator, e.g. one with an unused companion), so they
+get their own copy: CI publishes the catalog as `catalog/v2/verified-models.json`, which Studio reads since #1902, and the output of
+the tool's `legacy` command (`VerifiedCatalog.ForLegacyHosts`: without the variants that require any feature, and without companions only
+those used) at the old address `catalog/verified-models.json`. An entry left without variants is documented-only there, so older hosts
+do not list it. Studio builds between #1891 and #1902 (unstable channel, 2026-12-06) embed evo2-40b without `requires` and still list it.
 
 Entries without variants are documented only (rows of compatible-models.md for models whose exact files are not known, families, tiny
 checkpoints); Studio lists the installable ones (`verified` or `partial` with at least one variant; partial entries carry a badge and
@@ -151,7 +168,8 @@ conversion was not run through the installer (the Wan 2.1 umT5 files were not av
   a companion beside the variant's folder (`besideVariantFolder`: a sibling folder named like the companion's repository, for importers that
   look for a companion there, GLiNER's backbone tokenizer) is not also `intoVariantFolder` and its folder name differs from the variant's;
 - a `join` has a valid `into` path that is not a listed file, at least two parts that are listed files, each part in one join only;
-  the primary path may be a join's `into` but not one of its parts;
+  the primary path may be a join's `into` but not one of its parts; a variant whose file set or companions join lists `join` in
+  `requires`; `requires` is omitted or a list of distinct, non-empty names (unknown names are allowed);
 - a variant `level` is verified or partial and not above the entry's; a partial variant of a verified entry has a `verification` note;
   `quality` is a known tier.
 - (catalog tool `validate` only) `updated` is not older than the latest verification date: set it to the day of every change, since
@@ -168,6 +186,7 @@ dotnet run --project tools/catalog/Sharplight.CatalogTool -- resolve         # n
 dotnet run --project tools/catalog/Sharplight.CatalogTool -- resolve --refresh [--entry ID]   # again at the pinned commits
 dotnet run --project tools/catalog/Sharplight.CatalogTool -- resolve --update [--entry ID]    # re-pin to main (verify first!)
 dotnet run --project tools/catalog/Sharplight.CatalogTool -- docs [--check]  # regenerate the tables of docs/compatible-models.md
+dotnet run --project tools/catalog/Sharplight.CatalogTool -- legacy --output FILE   # the copy for hosts older than #1902 (CI publishes it)
 dotnet run --project tools/catalog/Sharplight.CatalogTool -- schema [--check]
 dotnet run --project tools/catalog/Sharplight.CatalogTool -- check           # network: every pinned file still exists, same size and checksum
 ```
@@ -188,11 +207,13 @@ chosen by the set's `include` patterns (`*` within a path segment, `**` across s
 The catalog is also the source of the model feed (docs/model-feed.md): `tools/model-feed` builds one signed, preconverted package per
 installable variant at its pinned revision, with license, publisher and verification taken from the entry.
 
-Studio embeds the catalog at build time and, when online, fetches `https://download.sharplight.dev/catalog/verified-models.json`
+Studio embeds the catalog at build time and, when online, fetches `https://download.sharplight.dev/catalog/v2/verified-models.json`
+(builds before #1902: `catalog/verified-models.json`, the legacy copy of "Host features")
 (at most once a day), uses it when its schema version is supported, it validates and its `updated` date is not older than the
 embedded copy's (on the same date the published copy wins), and caches it in Studio's data directory; offline, or when the download is not valid, the cached or embedded copy is used.
 The `catalog` job of `.github/workflows/studio.yml` validates the catalog (and that compatible-models.md matches it) on every run and,
-on pushes to main, uploads it to R2 as `catalog/verified-models.json` (bucket and credentials of the `studio-release` environment, the
-same as the Studio packages; `STUDIO_CATALOG_KEY` overrides the key), so Studio installs pick up newly verified models without a
+on pushes to main, uploads it to R2 as `catalog/v2/verified-models.json` and the legacy copy as `catalog/verified-models.json` (bucket
+and credentials of the `studio-release` environment, the same as the Studio packages; `STUDIO_CATALOG_KEY` / `STUDIO_LEGACY_CATALOG_KEY`
+override the keys), so Studio installs pick up newly verified models without a
 release. CI (`ci.yml`, step "Verified catalog") runs `validate`, `docs --check` and `schema --check`, so the catalog and the document
 cannot drift apart.

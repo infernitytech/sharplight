@@ -49954,6 +49954,9 @@
           "recommended": true,
           "memoryBytes": 94994168632,
           "companions": [],
+          "requires": [
+            "join"
+          ],
           "repository": "arcinstitute/evo2_40b",
           "revision": "d529aa57c30771814217ad89baaeaf6e2315c7d7",
           "include": [

@@ -96,7 +96,12 @@ internal sealed partial class VerifiedCatalogViewModel : ObservableObject
     /// <summary>The installable entries of the catalog.</summary>
     public IReadOnlyList<CatalogEntryViewModel> AllEntries => _all;
 
-    public string InstallText => SelectedVariant is { IsInstalled: true } ? "Installed · install again" : "Download and install";
+    public string InstallText => SelectedVariant switch
+    {
+        { NeedsNewerVersion: true } => "Needs a newer version of Studio",
+        { IsInstalled: true } => "Installed · install again",
+        _ => "Download and install",
+    };
 
     /// <summary>Loads the catalog and the machine's memory once (both off the UI thread).</summary>
     public Task LoadAsync() => _load ??= LoadCoreAsync();
@@ -160,12 +165,13 @@ internal sealed partial class VerifiedCatalogViewModel : ObservableObject
     partial void OnSelectedEntryChanged(CatalogEntryViewModel? value)
     {
         SelectedVariant = value is null ? null
-            : value.Variants.FirstOrDefault(variant => variant.Recommended && variant.Fit != CatalogFit.TooLarge)
-              ?? value.Variants.FirstOrDefault(variant => variant.Fit is CatalogFit.Gpu or CatalogFit.Cpu)
+            : value.Variants.FirstOrDefault(variant => variant.Recommended && variant.Fit != CatalogFit.TooLarge && !variant.NeedsNewerVersion)
+              ?? value.Variants.FirstOrDefault(variant => variant.Fit is CatalogFit.Gpu or CatalogFit.Cpu && !variant.NeedsNewerVersion)
+              ?? value.Variants.FirstOrDefault(variant => !variant.NeedsNewerVersion)
               ?? value.Variants[0];
     }
 
-    private bool CanInstall() => SelectedEntry is not null && SelectedVariant is not null;
+    private bool CanInstall() => SelectedEntry is not null && SelectedVariant is { NeedsNewerVersion: false };
 
     [RelayCommand(CanExecute = nameof(CanInstall))]
     private async Task InstallAsync()
@@ -257,7 +263,7 @@ internal sealed partial class VerifiedCatalogViewModel : ObservableObject
         {
             bool matches = (kind is null || entry.Entry.Kind == kind)
                 && words.All(word => entry.SearchText.Contains(word, StringComparison.OrdinalIgnoreCase))
-                && (!OnlyFitting || entry.Variants.Any(variant => variant.Fit is CatalogFit.Gpu or CatalogFit.Cpu));
+                && (!OnlyFitting || entry.Variants.Any(variant => variant.Fit is CatalogFit.Gpu or CatalogFit.Cpu && !variant.NeedsNewerVersion));
             if (matches)
             {
                 Entries.Add(entry);

@@ -146,6 +146,18 @@ public static partial class CatalogValidator
             }
 
             ValidateFiles($"variant {variant.Id}", variant, Problem);
+            // Unknown feature names are no problem: a newer catalog may name features this host does not have (it shows the variant as
+            // needing a newer version). Features the variant uses must be listed, so that hosts without them do not offer it.
+            foreach (var feature in CatalogHostFeatures.UsedBy(entry, variant).Where(feature => !(variant.Requires ?? []).Contains(feature, StringComparer.Ordinal)))
+            {
+                Problem($"variant {variant.Id}: uses the host feature '{feature}' but does not list it in requires");
+            }
+
+            if (variant.Requires is { } requires && (requires.Count == 0 || requires.Count != requires.Distinct(StringComparer.Ordinal).Count() || requires.Any(string.IsNullOrWhiteSpace)))
+            {
+                Problem($"variant {variant.Id}: requires must be omitted or list distinct, non-empty feature names");
+            }
+
             if (variant.Level is { } level && (level is not (CatalogLevel.Verified or CatalogLevel.Partial) || level < entry.Level))
             {
                 Problem($"variant {variant.Id}: level {level} must be verified or partial and not above the entry's level {entry.Level}");
