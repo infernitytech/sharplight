@@ -92,6 +92,7 @@ internal unsafe struct NativeTaskInfo
         ModelKinds.TimeSeriesForecasting => model.FindClient<ITimeSeriesForecaster>(),
         ModelKinds.ThreeDGeneration => model.FindClient<IMeshGenerator>(),
         ModelKinds.BioSequence => model.FindClient<IBioSequenceModel>(),
+        ModelKinds.ProteinStructure => model.FindClient<IProteinStructurePredictor>(),
         _ => null,
     };
 

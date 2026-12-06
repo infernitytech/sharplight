@@ -273,7 +273,8 @@ internal sealed class WanAdapter : IModelAdapter
                             .Add(DiffusionConfigKeys.LatentChannels, vae.LatentChannels)
                             .Add(DiffusionConfigKeys.Downscale, vae.SpatialDownscale)
                             .Add(VideoConfigKeys.TemporalDownscale, vae.TemporalDownscale),
-                        src, Prefix + "vae.", vae.LatentChannels == 48 ? VideoLatentRgbFactors.Wan22 : VideoLatentRgbFactors.Wan21, vae.LatentChannels).Build(),
+                        src, Prefix + "vae.", vae.LatentChannels == 48 ? VideoLatentRgbFactors.Wan22 : VideoLatentRgbFactors.Wan21, vae.LatentChannels,
+                        vae.LatentChannels == 48 ? VideoLatentRgbFactors.Wan22LaterFrames : VideoLatentRgbFactors.Wan21LaterFrames).Build(),
                 },
                 new ModelComponent
                 {

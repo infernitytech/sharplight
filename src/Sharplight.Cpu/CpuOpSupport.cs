@@ -72,6 +72,7 @@ internal static partial class CpuOpSupport
             "CausalConv1d" => CheckCausalConv1d(node),
             "WindowPool" => CheckWindowPool(node),
             "SelectiveScan" => CheckSelectiveScan(node),
+            "ModalScan" => CheckModalScan(node),
             "GatedDeltaRule" => CheckGatedDeltaRule(node),
             "Wkv7" => CheckWkv(node, 7),
             "Wkv6" => CheckWkv(node, 6),

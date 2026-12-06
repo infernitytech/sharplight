@@ -63,7 +63,10 @@ internal sealed class HeatMap : Control
     /// <summary>Colour of labels, empty cells and outlines.</summary>
     public IBrush? AxisBrush { get => GetValue(AxisBrushProperty); set => SetValue(AxisBrushProperty, value); }
 
-    /// <summary>The colour of <paramref name="value"/> in <paramref name="data"/>: transparent for NaN, else the low or high colour with an opacity growing with the magnitude.</summary>
+    /// <summary>
+    /// The colour of <paramref name="value"/> in <paramref name="data"/>: transparent for NaN, else the low or high colour with an opacity growing with the
+    /// magnitude (shrinking with it in a <see cref="HeatMapData.Reversed"/> map).
+    /// </summary>
     /// <param name="data">The map.</param>
     /// <param name="value">The value.</param>
     /// <param name="low">The colour of negative values.</param>
@@ -77,6 +80,11 @@ internal sealed class HeatMap : Control
 
         float limit = data.Limit > 0 ? data.Limit : 1;
         double share = Math.Clamp(Math.Abs(value) / limit, 0, 1);
+        if (data.Reversed && !data.Diverging)
+        {
+            share = 1 - share;
+        }
+
         var color = data.Diverging && value < 0 ? low : high;
         return Color.FromArgb((byte)Math.Round(255 * (0.06 + (0.94 * share))), color.R, color.G, color.B);
     }

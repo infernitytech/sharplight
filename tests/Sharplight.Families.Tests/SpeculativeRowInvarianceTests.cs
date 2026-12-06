@@ -2,6 +2,7 @@ using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm;
+using Sharplight.Metal;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Vulkan;
@@ -66,12 +67,15 @@ public sealed class SpeculativeRowInvarianceTests
         }
     }
 
-    /// <summary>The GPU device of the test provider: Vulkan, or CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>.</summary>
+    /// <summary>The GPU device of the test provider: Vulkan, or CUDA / Metal with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c> / <c>metal</c>.</summary>
     private static IComputeDevice OpenGpu()
     {
-        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
-            ? new CudaProvider()
-            : new VulkanProvider();
+        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() switch
+        {
+            CudaProvider.ProviderName => new CudaProvider(),
+            MetalProvider.ProviderName => new MetalProvider(),
+            _ => new VulkanProvider(),
+        };
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
         var device = provider.GetDevices().FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? provider.GetDevices().FirstOrDefault();
         Assert.SkipWhen(device is null, $"no {provider.Name} device");

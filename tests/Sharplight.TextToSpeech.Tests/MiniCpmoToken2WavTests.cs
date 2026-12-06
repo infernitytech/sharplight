@@ -134,7 +134,15 @@ public class MiniCpmoToken2WavTests
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var audio = await codec.DecodeAsync(new CodecCodes(1, tokens.Length, tokens), TestContext.Current.CancellationToken);
         double seconds = audio.Samples.Length / (double)audio.SampleRate;
-        ParityReport.Write($"MiniCPM-o token2wav end to end {Provider(gpu)}: {seconds:F2} s of audio in {stopwatch.Elapsed.TotalSeconds:F2} s (cold)");
+        double cold = stopwatch.Elapsed.TotalSeconds;
+
+        // A second decode of the same tokens, so the real-time factor is read without the first call's kernel compilation and weight upload.
+        stopwatch.Restart();
+        var again = await codec.DecodeAsync(new CodecCodes(1, tokens.Length, tokens), TestContext.Current.CancellationToken);
+        double warm = stopwatch.Elapsed.TotalSeconds;
+        Assert.Equal(audio.Samples.Length, again.Samples.Length);
+        ParityReport.Write(
+            $"MiniCPM-o token2wav end to end {Provider(gpu)}: {seconds:F2} s of audio in {cold:F2} s cold (RTF {cold / seconds:F3}), {warm:F2} s warm (RTF {warm / seconds:F3})");
         Assert.Equal(24000, audio.SampleRate);
         Assert.Equal(tokens.Length * 960, audio.Samples.Length);
         Assert.Contains(audio.Samples.ToArray(), v => MathF.Abs(v) > 0.05f);

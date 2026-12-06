@@ -2694,9 +2694,29 @@ Checked by `MiniCpmoToken2WavSavedVoiceTests` (TextToSpeech.Tests, CPU, GGUF set
 built-in voice and a voice from a 30-token prompt decode bit-identically after a round trip through the library (streamed) and through a profile in
 memory; the chat speech output lists, speaks with and forgets a saved voice.
 
+Metal (#996, Apple M6, `SHARPLIGHT_TEST_PROVIDER=metal`): all 17 `MiniCpmoToken2WavTests` pass, the GPU cases included, with the tolerances
+unchanged. The graphs run in float32 on Metal, so the GPU lands as close to the reference as the CPU does, and loosening was not needed:
+
+| Check (relative RMS error) | CPU (M6) | Metal (M6) | Test bound |
+|---|---|---|---|
+| mu | 4.9e-7 | 3.2e-7 | 1e-4 |
+| first guided velocity pair | 4.1e-7 / 3.9e-7 | 2.1e-7 / 1.9e-7 | 1e-4 |
+| mel after 5 steps | 5.0e-7 | 3.4e-7 | 1e-3 |
+| F0 / waveform (reference mel and source noise) | 1.5e-6 / 7.8e-3 | 1.2e-6 / 5.6e-3 | 1e-4 / 1e-2 |
+| streamed chunks: mel / audio, worst of 11 | 5.9e-7 / 7.1e-3 | 4.4e-7 / 5.8e-3 | 1e-3 / 2e-2 |
+| device flow vs host caches: mel / audio, worst of 11 (two streams) | bit-identical | 2.7e-7 / 5.5e-3 | 1e-4 (1e-6 CPU) / 2e-2 |
+
+The waveform errors (1e-3 to 8e-3, on both providers) come from HiFT's phase: the source is a sine of the summed F0, so a 1e-6 F0 difference becomes a
+small phase shift over thousands of samples. The 1e-2 / 2e-2 bounds leave about 2x headroom over the worst chunk.
+
+Real-time factor, the whole 275-token decode (11.0 s of audio) through `IAudioCodec.DecodeAsync`, model already loaded (`Decodes_speech_tokens_end_to_end`,
+one test at a time): Metal 2.05 s on the first call, which includes kernel compilation and weight upload (RTF 0.19), and 0.97 s on the second
+(RTF 0.088). On the M6 CPU it is 3.58 s / 2.68 s (RTF 0.33 / 0.24). whisper.cpp base.en hears the sentence from both. Loading the device flow's prompt
+cache takes 1.04 s on Metal, and a second stream starts in 20 ms from the resident copy. CUDA and Vulkan have not been run.
+
 Not done yet (follow-ups):
 - Studio's surface for token2wav voices;
-- GPU runs.
+- CUDA / Vulkan runs of the GPU cases.
 
 ### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
 
@@ -3514,7 +3534,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | Qwen-Image 2.1 image editing, Lumina-Image-2.0, HiDream, AuraFlow, MiniMax-H3-Image | - | missing (recognized in GGUF and safetensors single files and rejected as "Not supported yet: ... (diffusion transformer)") | the graph contract (`DiffusionGraphs`), the description, the flow sampler and the companion-file loading are kind-generic |
 | LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
-| ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ..., tiny checks only) | [below](#controlnet) |
+| ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ...; real SD 1.5 Canny + depth pair on CUDA / Vulkan #1012) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
 | SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; real InstantX Canny, alimama Inpainting, SD3.5 Large Canny / Depth on CUDA #840) | [below](#sd3-controlnet) |
@@ -4213,7 +4233,16 @@ Verification (tools/make-tiny-multi-controlnet-references.py: two random Control
 pipeline, 128×64, Euler, 4 steps, guidance 6; `TinyMultiControlNetTests`): one `denoise_control` evaluation with both ControlNets (2 rows, per-row
 scales [0.8, 0.6] / [0.4, 1.2]) within 9.7e-7 (CPU) / 8.7e-7 (Vulkan llvmpipe) relative RMS; whole images against diffusers: the first ControlNet
 alone 92 / 89 dB, the pair (0.8 + 0.6) 89 / 89 dB, the pair with step ranges [0, 0.5] and [0.25, 1] 87 / 89 dB (CPU / llvmpipe); the other
-references are 22-36 dB away. The `.slm` round trip keeps both. NVIDIA GPUs (CUDA, Vulkan) and real SD 1.5 / SDXL ControlNet pairs: not run yet.
+references are 22-36 dB away. The `.slm` round trip keeps both. On an RTX 4090 (2026-12-06, #1012): the evaluation within 2.1e-6 (Vulkan) /
+8.7e-7 (CUDA), the images single 92 / 92 dB, pair 89 / 86 dB, ranges 87 / 92 dB (Vulkan / CUDA).
+
+Real pair (2026-12-06, #1012; `MultiControlNetTests`; tools/make-controlnet-references.py with `--controlnet2`: diffusers' `MultiControlNetModel`
+in float32 on CUDA, Euler, 20 steps, guidance 7.5, 512×768, the model cards' Canny and depth maps resized with Lanczos): SD 1.5 +
+lllyasviel/control_v11p_sd15_canny (scale 0.8) + control_v11f1p_sd15_depth (scale 1.0; `~/models/sd/controlnet/sd15-depth`). One
+`denoise_control` evaluation (2 rows, scales [0.8, 1.0] / [0.4, 1.5]; the UNet alone 3.5e-2 away) within 9.8e-7 (CPU) / 8.7e-6 (Vulkan) / 6.5e-6
+(CUDA) relative RMS; whole images **62.9 dB** (Vulkan) / **63.9 dB** (CUDA), with per-net step ranges (Canny [0, 0.6], depth [0.2, 1])
+**65.6 dB** / **66.1 dB**; the two references are 12.9 dB apart. The pair stays below the single Canny image's 83 dB (20 steps of two summed
+residual sets amplify float rounding; the images agree visually). Not run: SDXL Canny + depth (diffusers/controlnet-depth-sdxl-1.0).
 
 <a id="flux-controlnet"></a>
 FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
@@ -4436,12 +4465,27 @@ Design notes:
     the release VAE's encodings of 8 photos and 8 colour fields (tools/fit-cogvideox-latent-rgb.py; 0.083 RMS error on targets of 0.53 RMS in
     [−1, 1]), divided by the VAE's scaling factor (2B 1.15258426, 5B 0.7). Before, no video model described latent colours, so Studio showed no
     previews for any of them.
-  - Previews of the other video families (#837): ComfyUI's latent RGB factors and biases (comfy/latent_formats.py `Wan21`, `Wan22` (48
-    channels), `HunyuanVideo`, `LTXV` (128), `Mochi`; `VideoLatentRgbFactors`) on the Wan / HunyuanVideo / LTX-Video / Mochi adapters' VAE
-    configs. ComfyUI applies them after its `process_in` ((x − mean) / std for Wan and Mochi, x · 0.476986 for HunyuanVideo, LTX's VAE
-    normalizes itself), which is the model space the sampler steps on here, so they are used unchanged. They are given only when the VAE has
-    the release's channel count (Wan 2.2 A14B: the Wan 2.1 VAE's 16); an importer can override them with `<arch>.vae.latent_rgb_factors`.
+  - Previews of the other video families (#837, #1010): latent RGB factors and biases on the Wan / HunyuanVideo / LTX-Video / Mochi adapters'
+    VAE configs (`VideoLatentRgbFactors`), applied to the model-space latents the sampler steps on (ComfyUI's `process_in` space: (x − mean) / std
+    for Wan and Mochi, x · 0.476986 for HunyuanVideo, LTX normalized by its VAE). HunyuanVideo, LTX-Video 0.9.0 and Mochi use ComfyUI's
+    (comfy/latent_formats.py `HunyuanVideo`, `LTXV`, `Mochi`); Wan 2.1 / 2.2 and the LTX-Video 0.9.5 VAE (also 0.9.7 / 0.9.8: the same latent
+    space) use tables fitted on the release VAEs by `tools/fit-video-latent-rgb.py` (#1010: static 9 / 17-frame clips of 96 Imagenette photos at
+    256 px plus 8 colour fields, least squares against the block means; numbers below on 96 held-out photos, RMS error / worst channel-mean error
+    in 0..255). ComfyUI's `Wan21` / `Wan22` fit the first latent frame (one video frame) but tint the later ones (four frames each): Wan 2.1
+    18.2 / 4.8 first, 22.1 / 10.3 later; Wan 2.2 19.2 / 8.1 first, 23.5 / 16.7 later (green lifted). One table cannot serve both (a single fit
+    weighted to the later frames: first-frame RMS 31.5 / 28.3), so Wan has a first-frame table plus `VideoConfigKeys.LaterFrameRgbFactors`:
+    Wan 2.1 15.7 / 0.7 and 18.2 / 0.5, Wan 2.2 14.6 / 1.0 and 15.0 / 0.8. ComfyUI's `LTXV` belongs to the 0.9.0 VAE (21.1 / 4.9) and gives
+    noise on the 0.9.5+ VAE (51.1 / 6.0); its own table reaches 12.5 / 0.4 (`LtxvFor` picks it by the residual upsamplers, `vae.upsample_residual`).
+    HunyuanVideo's ComfyUI table: 13.9 / 2.9 (a refit would give 11.7, kept). They are given only when the VAE has the release's channel count (Wan 2.2 A14B: the Wan 2.1 VAE's 16); an importer can override them with `<arch>.vae.latent_rgb_factors` (then for every latent frame).
     The tiny pipelines' VAEs have fewer channels (except Mochi's 12), so `VideoPreviewTests` passes them its own factors.
+    Real runs (`VideoPreviewColourTests`, #1010; CUDA on the RTX 5090, seed 42, "A red fox runs through a snowy forest under a bright blue sky,
+    ...", the last step's preview of each latent frame with `PreviewInterval = 1` against the decoded frames it covers, averaged and box-filtered
+    to latent size; worst PSNR, worst channel-mean error / 255, before → after #1010): Wan 2.1 1.3B (832 × 480, 17 frames, 20 steps)
+    18.2 dB / 23.4 → 20.7 dB / 6.7; Wan 2.2 TI2V-5B (same) 18.2 / 34.6 → 21.0 / 19.4 (later frames' blue 8-19 low); HunyuanVideo Q4_K_M
+    (same) 23.2 / 11.7 (red 11 high); LTX-Video 0.9.5 (768 × 512, 17 frames, 30 steps) 10.0 dB / 68.3 (noise) → 20.1 / 23.0 (where the
+    decoded sky clips at 233, the preview stays ~16-23 lower). Every family shows the scene in the right hues, no channel swap or inverted
+    brightness (per-channel correlation 0.85-0.99). Not run: Mochi (genmo/mochi-1-preview is gated; the real model is #824), Vulkan (no
+    NVIDIA Vulkan in the RTX 5090 container).
   - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
     of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
     its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the
