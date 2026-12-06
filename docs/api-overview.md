@@ -818,6 +818,24 @@ model `greedy` (leftmost-longest match over the vocabulary, whitespace dropped).
 The text embedder (`ITextEmbedder`) also serves these models (mean over all rows, specials included). Hosts detect the kind from the graph
 (`TaskKindClients.DetectTaskKind`).
 
+HTTP (#1832; Sharplight.AspNetCore `BioSequenceApi`, no OpenAI convention exists) for the host's `bio-sequence` models
+(`SharplightServerOptions.ServeHostModels`; `sharplight serve --model esm=PATH,task=bio-sequence` turns it on; aliases as for every host task model endpoint):
+
+- `POST /v1/bio/embeddings` `{ "model", "sequences": [...] (or one string), "residues": false }` →
+  `{ "object": "list", "model", "data": [{ "object": "bio.embedding", "index", "embedding": [...], "residues": [[...], ...] }], "usage": { "tokens" } }`
+  (`residues` only when asked for; tokens = residue tokens, special tokens left out).
+- `POST /v1/bio/predict` `{ "model", "sequence", "top_k": 5, "all_positions": false }` → `{ "object": "bio.prediction", "model", "sequence": the
+  filled sequence (`MostLikelySequence`), "positions": [{ "position" (1-based), "residue" (the input token, `<mask>` where masked), "masked",
+  "top": [{ "residue", "probability", "logprob" }] }], "usage": { "tokens" } }`. Only the masked positions are listed unless the sequence has no mask
+  token or `all_positions` is true; the candidates are the residue letters (single-letter vocabulary entries).
+- `POST /v1/bio/variants` `{ "model", "sequence", "variants": ["K2R", "A4G:Y5F"], "method": "masked_marginal" | "wild_type_marginal" }` →
+  `{ "object": "bio.variants", "model", "method", "scores": [{ "index", "variant", "score" }], "usage": { "tokens", "variants" } }`.
+
+Malformed variants, wild-type letters that differ from the sequence and too long sequences are 400 errors. Limits (sequences per request, variants,
+`top_k`, body size) are `BioSequenceApiOptions` (register an instance); `SharplightEndpointOptions.Bio` switches the endpoints off. Usage records name
+them `bio.embeddings`, `bio.predict` and `bio.variants`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
+`Embedding` ones (host the checkpoint as an `embedding` model to get `ITextEmbedder`'s mean over all rows there).
+
 ```csharp
 services.AddBioSequenceModel(o => { o.ModelPath = "facebook/esm2_t33_650M_UR50D"; o.Devices = [slot]; });
 var esm = provider.GetRequiredService<IBioSequenceModel>();
