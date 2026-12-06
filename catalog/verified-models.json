@@ -53087,7 +53087,7 @@
       "architecture": "pi0",
       "level": "verified",
       "license": "apache-2.0",
-      "gated": false,
+      "gated": true,
       "publisher": {
         "name": "Physical Intelligence; LeRobot port and LIBERO fine-tune by Hugging Face",
         "countryOfOrigin": "US",
@@ -53102,7 +53102,12 @@
           "quantization": "BF16",
           "recommended": true,
           "memoryBytes": 8465951756,
-          "companions": [],
+          "companions": [
+            "paligemma-tokenizer"
+          ],
+          "requires": [
+            "tokenizer"
+          ],
           "repository": "lerobot/pi0_libero_finetuned_v044",
           "revision": "45dcc8fc0e02601c8ccf0554fbd1d26a55070c1f",
           "include": [
@@ -53154,7 +53159,40 @@
           ]
         }
       ],
-      "companions": [],
+      "companions": [
+        {
+          "id": "paligemma-tokenizer",
+          "role": "tokenizer",
+          "intoVariantFolder": true,
+          "label": "PaliGemma tokenizer",
+          "repository": "google/paligemma-3b-pt-224",
+          "revision": "35e4f46485b4d07967e7e9935bc3786aad50687c",
+          "gated": true,
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "tokenizer.json",
+              "size": 17549604,
+              "sha256": "ef6773c135b77b834de1d13c75a4c98ab7a3684ffd602d1831e1f1bf5467c563"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 39968,
+              "gitOid": "960dcec0bccc6e594d865eceb63c8078e164cfb2"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 607,
+              "gitOid": "0c18fdd94629ea652e2ef36ed9a422474ad0a8e8"
+            }
+          ]
+        }
+      ],
       "verification": {
         "reference": "LeRobot 0.7 PI0Policy.predict_action_chunk with its processors (float32 on CUDA, transformers 5.22), the same initial noise",
         "summary": "50 x 7 actions within 9.1e-5 (Vulkan) / 6.6e-5 (CUDA) max abs of the reference; prompt tokens identical, preprocessed planes within 3.5e-6",
@@ -53165,7 +53203,8 @@
         "date": "2026-12-06",
         "tests": []
       },
-      "notes": "two 256 px cameras (agent view, wrist) \u002B an 8-value state \u002B instruction \u2192 a chunk of 50 7-D actions by flow matching (10 Euler steps, seedable noise), MEAN_STD statistics of HuggingFaceVLA/libero; needs PaliGemma\u0027s tokenizer files (gated google/paligemma-3b-pt-224) copied into the folder",
+      "notes": "two 256 px cameras (agent view, wrist) \u002B an 8-value state \u002B instruction \u2192 a chunk of 50 7-D actions by flow matching (10 Euler steps, seedable noise), MEAN_STD statistics of HuggingFaceVLA/libero",
+      "licenseNotice": "The policy is Apache 2.0, but its tokenizer is downloaded from PaliGemma\u0027s gated repository (google/paligemma-3b-pt-224) under the Gemma Terms of Use: accept the terms on its Hugging Face page and set HF_TOKEN (or Studio\u0027s Hugging Face token setting) before installing.",
       "doc": [
         {
           "section": "11",

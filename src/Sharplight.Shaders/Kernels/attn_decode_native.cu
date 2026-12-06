@@ -23,7 +23,7 @@
 //
 // Macros: HQ, HKV, D (= DV, 64 or 128), VRS, QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP, HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED,
 // PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, HPW (heads per block, at most 8), DEC_BC, DEC_MIN_KEYS, DEC_MAX_SPLITS, DEC_TARGET_WG,
-// DEC_INVARIANT_ROWS, DEC_SPLIT_ROWS, DEC_ONE_RANGE_WG (the split rule of decode_split_keys), ND_PF (L2 prefetch distance in tiles, 0: off). Grid: x = HKV * (HQ / HKV / HPW), y = query rows, z = key ranges.
+// DEC_INVARIANT_ROWS, DEC_SPLIT_ROWS, DEC_ONE_RANGE_WG, DEC_MIX_PARTS, DEC_MIX_ONE_RANGE_WG (the split rule of decode_split_keys / DEC_SPLIT_KEYS), ND_PF (L2 prefetch distance in tiles, 0: off). Grid: x = HKV * (HQ / HKV / HPW), y = query rows, z = key ranges.
 #ifndef WINDOW
 #define WINDOW 0
 #endif
@@ -108,6 +108,9 @@ struct NdParams
     nd_u32* arrivals;
     nd_u32 T;
     nd_u32 row0;
+#ifdef DEC_MIX_PARTS
+    nd_u32 U;   // DEC_MIX_PARTS (the decode half of a mixed step): runs of the step, the basis of its split count
+#endif
 };
 
 __device__ __forceinline__ void nd_mma(float* c, nd_u32 a0, nd_u32 a2, nd_u32 b0, nd_u32 b1)
@@ -209,9 +212,8 @@ __device__ __forceinline__ nd_u32 nd_max_splits(nd_u32 T)
     return min(max((nd_u32)(DEC_TARGET_WG) / max(T * (nd_u32)ND_GROUPS, 1u), 1u), (nd_u32)(DEC_MAX_SPLITS));
 }
 
-__device__ __forceinline__ nd_u32 nd_split_keys(nd_u32 span, nd_u32 T)
+__device__ __forceinline__ nd_u32 nd_split_keys(nd_u32 span, nd_u32 T, nd_u32 ms)
 {
-    nd_u32 ms = nd_max_splits(T);
 #if DEC_MIN_KEYS > DEC_BC
     nd_u32 ns = min(max(span / (nd_u32)(DEC_MIN_KEYS), 1u), ms);
 #ifdef DEC_INVARIANT_ROWS
@@ -231,6 +233,27 @@ __device__ __forceinline__ nd_u32 nd_split_keys(nd_u32 span, nd_u32 T)
     return max(per, (nd_u32)(DEC_MIN_KEYS));
 #endif
 }
+
+// DEC_MIX_PARTS (#1909; decode_mix_splits of attention.slang, #1762): the decode half of a mixed step (MIX_RUN, beyond DEC_SPLIT_ROWS rows)
+// takes the split count of a launch of the step's U runs, as far as DEC_MIX_PARTS partial rows (split count x T) hold it, one range under
+// two; DEC_ONE_RANGE_WG then counts U rows' blocks too, and DEC_MIX_ONE_RANGE_WG (GraphLowerer.NativeMixedSplitWorkgroups) keeps one
+// range once U x ND_GROUPS blocks reach it. Without DEC_MIX_PARTS, one key range per row.
+#ifdef DEC_MIX_PARTS
+__device__ __forceinline__ nd_u32 nd_mix_splits(nd_u32 T, nd_u32 U)
+{
+    nd_u32 cap = (nd_u32)(DEC_MIX_PARTS) / max(T, 1u);
+#ifdef DEC_MIX_ONE_RANGE_WG
+    if (U * (nd_u32)ND_GROUPS >= (nd_u32)(DEC_MIX_ONE_RANGE_WG))
+    {
+        return 1u;
+    }
+#endif
+    return cap < 2 ? 1u : min(nd_max_splits(U), cap);
+}
+#define ND_SPLIT_KEYS(span, p) nd_split_keys(span, p.U, nd_mix_splits(p.T, p.U))
+#else
+#define ND_SPLIT_KEYS(span, p) nd_split_keys(span, p.T, nd_max_splits(p.T))
+#endif
 
 // Key range [jBeg, jEnd) of this block (decode_range and the split of decode_split_keys); false when the block's split is past the
 // row's range count.
@@ -257,7 +280,7 @@ __device__ __forceinline__ bool nd_range(const NdParams& p, nd_u32 t, nd_u64& kv
     jLo = max(jLo, (L - 1) / CHUNK * CHUNK);
 #endif
     const nd_u32 span = L - jLo;
-    const nd_u32 per = nd_split_keys(span, p.T);
+    const nd_u32 per = ND_SPLIT_KEYS(span, p);
     ns = (span + per - 1) / per;
     if (blockIdx.z >= ns)
     {
