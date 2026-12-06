@@ -322,6 +322,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   16-byte chunks around a step's block (as Q6_K's ql chunks) and readers add the block's offset m = (row address + 68 s) & 15 (0 / 4 /
   8 / 12; B words stay aligned); rows of one m are conflict-free, K % 512 == 256 alternates m by 8 (2-way conflicts, measured within
   2 % of Q4_K). The copies read at most 12 bytes past a row's end, inside its last 16-byte chunk. `mmq.slang` takes both too (33-95 rows on Blackwell).
+  Weights whose zero points are integer codes (`WeightInfo.IntegerZero`: the GPTQ / AWQ / compressed-tensors / Marlin importers set it;
+  HQQ's float zero points do not) take `MQN_ZINT` (#1387, benchmarks/1387.md): B codes are the signed q - z ((q | 0x80) - z ^ 0x80 per
+  byte, z from the scale table's second word), so the MMA sums C' = sum q_x (q - z) exactly and the block adds d_x (d C') with no
+  minimum-term FFMA (2 instead of 3 per accumulator and block; the epilogue was ~30 % of the kernel's cycles on the RTX PRO 6000).
+  Not bit-identical to the minimum-term form (raw and staged forms of one `MQN_ZINT` are); `SHARPLIGHT_NATIVE_MMQ_ZINT=0` off.
   The dual gate / up form writes the down projection's q8_1 rows itself (`MQN_Y8`, `ProducerQ8Copy`; f32 rows only when another node
   reads the product; #216 §187, `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off). `bench/s216_mmq/bench_mmq.cu` times and checks the kernel
   standalone with nvcc (no dotnet round trip; usage in the file; it prints SM cycles per block, which do not move with the boost clock —

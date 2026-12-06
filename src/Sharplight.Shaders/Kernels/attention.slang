@@ -658,6 +658,47 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 }
 #endif
 
+// O_Q8 (same fe forms as O_SPLIT; #1715): the output o feeds a static quantization Clip(Round(o / s), O_Q8_LO, O_Q8_HI) whose int8 codes
+// the o projection's int8 GEMM reads; the epilogue writes them as that GEMM's integer q8_1 rows (codes as bytes, per 32-value block
+// (1, Σ codes): quantize_q8_1's Q8_INTEGER form, row qRow0 + t of HQ · DV codes), with the elementwise group's arithmetic (div_ieee,
+// round half to even, max then min), so no Div·Round·Clip launch runs. O_Q8 1: the f32 rows too; 2: the codes only. With key ranges
+// (FA_KSPLIT > 1) `combine` writes them instead (#1741), from the merged rows it stores.
+#ifndef O_Q8
+#define O_Q8 0
+#endif
+#ifndef O_Q8_LO
+#define O_Q8_LO -128.0
+#endif
+#ifndef O_Q8_HI
+#define O_Q8_HI 127.0
+#endif
+#if O_Q8
+// Clip(Round(v / s)) as the elementwise group computes it (math_ext.slang's div_ieee and round_even, rintf on CUDA since #1711; ClipExpr's
+// max then min), with the quotient from the reciprocal r = 1 / s and div_ieee's correction step instead of a division: q = v · r is within
+// an ulp of v / s, and fma(fma(-q, s, v), r, q) the correctly rounded quotient (Markstein). An exhaustive check on CUDA (every f32 v with
+// |v / s| < 200, 48 scales from 1e-4 to 10; #1715) found no code that differs from the group's, while the division and its slow path cost
+// fe 2-4 us per DINOv2-L layer (batch 8).
+#if SL_TARGET_CUDA
+float fe_q8_round(float x)
+{
+    __target_switch { case cuda: __intrinsic_asm "rintf($0)"; }
+}
+#else
+float fe_q8_round(float x)
+{
+    if (abs(x) >= 8388608.0) return x;
+    float rn = floor(x + 0.5);
+    if (rn - x == 0.5 && (int(rn) & 1) != 0) rn -= 1.0;   // fmod(rn, 2.0) != 0 for the integer rn
+    return rn;
+}
+#endif
+float fe_q8_code(float v, float s, float r)
+{
+    float q = v * r;
+    float x = fma(fma(-q, s, v), r, q);
+    return min(max(fe_q8_round(x), O_Q8_LO), O_Q8_HI);
+}
+#endif
 #ifdef KERNEL_COMBINE
 
 // O_F16 (#1797; bidirectional attention's key ranges): the combine also writes the output's row-ranged f16 copy, which the o projection
@@ -684,8 +725,21 @@ struct CombineParams
     int* runs;   // [U, 4] (slot, first row, row count, first position)
 #endif
 #endif
+#if O_Q8
+    uint8_t* yq; // O_Q8: the output's int8 codes as integer q8_1 rows (HQ · DV + HQ · DV / 4 bytes per row; see O_Q8)
+#endif
     uint T;
+#if O_Q8
+    float qs;    // O_Q8: the codes' quantization scale s
+#endif
 };
+
+// O_Q8 (#1741): the merged rows' codes as the o projection's integer q8_1 rows, which fe writes itself without key ranges. Each thread
+// takes 4 adjacent values of the row (one 4-byte store), 8 adjacent lanes a 32-value block (the sum over 8 lanes); WG and the subgroup
+// lanes stay aligned to 8 (WG a multiple of 32, subgroups of 32). O_Q8 1 also stores the f32 rows, 2 only the codes.
+#if O_Q8 && (O_F16 || FE_KCHUNK || HAS_SINKS || DV % 32 != 0 || WG % 32 != 0)
+#error "the combine's O_Q8 takes fixed key ranges without sinks or O_F16, DV % 32 == 0 and WG % 32 == 0"
+#endif
 
 // FE_KCHUNK (with FE_BR): the partials of `fe`'s adaptive key ranges; a row's block has ceil(L / FE_KCHUNK) of them (at most SPLITS),
 // rows of one-range blocks were written directly. MULTI_SEQ: the block, its n_past and its length are the row's run's (seq and runs
@@ -744,6 +798,39 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
     }
     float inv = 1.0 / den;
     float* orow = p.o + (uint64_t(t) * HQ + h) * DV;
+#if O_Q8
+    float qr = 1.0 / p.qs;
+    uint lane = WaveGetLaneIndex();
+    uint8_t* yrow = p.yq + uint64_t(t) * (uint64_t(HQ) * DV + uint64_t(HQ) * DV / 4);
+    for (uint j = ltid.x; j < DV / 4; j += WG)
+    {
+        uint w = 0;
+        int sum = 0;
+        [ForceUnroll]
+        for (uint c = 0; c < 4; c++)
+        {
+            uint d = 4 * j + c;
+            float num = 0;
+            [ForceUnroll] for (uint s = 0; s < SPLITS; s++) if (s < ranges) num += wgt[s] * p.part[((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2) + d];
+            float v = num * inv;
+#if O_Q8 == 1
+            orow[d] = v;
+#endif
+            int code = int(fe_q8_code(v, p.qs, qr));
+            sum += code;
+            w |= (uint(code) & 0xFF) << (8 * c);
+        }
+        sum += WaveReadLaneAt(sum, lane ^ 1);
+        sum += WaveReadLaneAt(sum, lane ^ 2);
+        sum += WaveReadLaneAt(sum, lane ^ 4);
+        uint n = h * DV + 4 * j;
+        *(uint*)(yrow + n) = w;
+        if (j % 8 == 0)
+        {
+            *(float2*)(yrow + uint64_t(HQ) * DV + (n / 32) * 8) = float2(1.0, float(sum));
+        }
+    }
+#else
     for (uint d = ltid.x; d < DV; d += WG)
     {
         float num = 0;
@@ -758,6 +845,7 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
         orow[d] = num * inv;
 #endif
     }
+#endif
 }
 
 #else
@@ -765,8 +853,14 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
 #ifndef O_SPLIT
 #define O_SPLIT 0
 #endif
-#ifndef O_Q8
-#define O_Q8 0
+// O_F16 (#1813; bidirectional fa in one key range): fa writes the output's row-ranged f16 copy for the o projection as the combine does
+// with key ranges (see the combine's O_F16): rows of HQ * DV halves, flags in oh_flags for rows with a value reaching 2^15, and with
+// O_F16 2 only the f32 values whose f16 reaches 2^15.
+#ifndef O_F16
+#define O_F16 0
+#endif
+#if O_F16 && (!defined(KERNEL_FA) || FA_KSPLIT != 1 || FA_SPLIT || !FULL_ATTN || HAS_SINKS)
+#error "O_F16 takes bidirectional fa without key ranges, sinks or split products"
 #endif
 struct Params
 {
@@ -815,6 +909,10 @@ struct Params
 #endif
 #if O_Q8
     uint8_t* yq;      // O_Q8 (fe): the output's int8 codes as integer q8_1 rows (FE_YS_K + FE_YS_K / 4 bytes per row)
+#endif
+#if O_F16
+    uint8_t* oh;      // O_F16 (fa): the output's row-ranged f16 copy, HQ * DV halves per row
+    uint* oh_flags;   // O_F16: per row, the largest |value| of rows reaching 2^15 (cleared by f16_range_fixup)
 #endif
     uint T;
     uint row0;   // first query row of this launch (long prefills are sliced into several launches)
@@ -1209,6 +1307,16 @@ groupshared half faP[FA_BR * FA_PS];
 #if !FA_TM
 groupshared float faO[FA_BR * FA_DC];
 #endif
+// Single f16 products (not FA_SPLIT) store P · FA_PH (#1813): the probabilities are relative to the block's running maximum, and below
+// f16's normal range (6.1e-5) they are multiples of 2^-24 (e^-15 rounds 2.6 % low), so keys far below the row's largest score lost
+// precision, the more so in one long key range (ViT-B/16 fp16 batch 8 on the M6, error vs an exact run: 5.6e-4 -> 3.3e-4 RMS without key
+// ranges, 7.0e-4 -> 4.9e-4 with 2). A power of two keeps normal P bit-identical; the accumulators carry the factor, and the row sum is
+// taken times FA_PH where it divides them (the output's 1 / l, the FA_KSPLIT partial's l). P <= 1, so P · 2^14 stays below f16's 65504.
+#if FA_SPLIT
+#define FA_PH 1.0
+#else
+#define FA_PH 16384.0
+#endif
 #if FA_SPLIT
 groupshared half faQl[FA_BR * FA_QS];   // lo parts (FA_SPLIT)
 groupshared half faKVl[FA_BC * FA_KS];
@@ -1346,6 +1454,29 @@ static inline void sl_fat_store(threadgroup metal::array<half, KT>& v, threadgro
     auto to = metal::tensor(o, metal::dextents<int32_t, 2>(cols, rows), metal::array<int, 2>({1, stride}));
     c.store(to);
 }
+// The same as the row-ranged f16 copy oh (O_F16, #1813): flags[row] raised to |value| for values reaching 2^15, and o written where
+// mode is 1 or the value's f16 reaches 2^15.
+template <size_t KT, size_t CAP>
+static inline void sl_fat_store_f16(threadgroup metal::array<half, KT>& v, threadgroup metal::array<float, 32>& r, thread metal::array<float, CAP>& acc,
+    device float* o, device uint8_t* ohb, device uint* flags, int rows, int cols, int stride, int mode)
+{
+    sl_fat::pv_op<int(KT / 32) - 8> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_fat::TH, sl_fat::TH, float>();
+    device half* oh = (device half*)ohb;
+    int n = metal::min(int(CAP), int(c.get_capacity()));
+    for (int i = 0; i < n; i++)
+    {
+        if (!c.is_valid_element(i)) continue;
+        auto idx = c.get_multidimensional_index(i);
+        int col = int(idx[0]), row = int(idx[1]);
+        if (row >= rows || col >= cols) continue;
+        float x = acc[i] * r[row];
+        half hx = half(x);
+        oh[row * stride + col] = hx;
+        if (metal::fabs(x) >= 32768.0f) metal::atomic_fetch_max_explicit((device metal::atomic_uint*)&flags[row], as_type<uint>(metal::fabs(x)), metal::memory_order_relaxed);
+        if (mode == 1 || (as_type<ushort>(hx) & 0x7FFFu) >= 0x7800u) o[row * stride + col] = x;
+    }
+}
 )"
 
 void fat_qk(__constref groupshared half[FA_BR * FA_QS] q, __constref groupshared half[FA_BC * FA_KS] k, __constref groupshared float[FA_BR * FA_SS] s, int dp)
@@ -1372,6 +1503,11 @@ void fat_pv3(__constref groupshared half[FA_BR * FA_PS] pr, __constref groupshar
 void fat_store(__constref groupshared half[FA_BC * FA_KS] v, __constref groupshared float[FA_BR] r, inout float acc[FAT_CAP], float* o, int rows, int cols, int stride)
 {
     __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_store(*($0), *($1), *($2), $3, $4, $5, $6)"; }
+}
+void fat_store_f16(__constref groupshared half[FA_BC * FA_KS] v, __constref groupshared float[FA_BR] r, inout float acc[FAT_CAP], float* o, uint8_t* oh,
+                   uint* flags, int rows, int cols, int stride, int mode)
+{
+    __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_store_f16(*($0), *($1), *($2), $3, $4, $5, $6, $7, $8, $9)"; }
 }
 #endif
 
@@ -1721,7 +1857,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if FA_SPLIT
             fa_split(pe * FA_P_SCALE, faP[row * FA_PS + sub * 8 + e], faPl[row * FA_PS + sub * 8 + e]);
 #else
-            faP[row * FA_PS + sub * 8 + e] = half(pe);
+            faP[row * FA_PS + sub * 8 + e] = half(pe * FA_PH);
 #endif
         }
         ps += QuadReadAcrossX(ps);
@@ -1814,7 +1950,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     {
         float* pm = p.part + ((uint64_t(ksplit) * p.T + qRow0 + tq) * HQ + h) * (DV + 2);
         pm[DV] = m;
-        pm[DV + 1] = l;
+        pm[DV + 1] = l * FA_PH;
     }
     if (sub == 0) faR[row] = 1.0;
     GroupMemoryBarrierWithGroupSync();
@@ -1832,12 +1968,17 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         f = exp(m - mf);
         l = l * f + exp(sk - mf);
 #endif
-        if (sub == 0) faR[row] = l > 0 ? f / l : 0.0;
+        if (sub == 0) faR[row] = l > 0 ? f / (l * FA_PH) : 0.0;
     }
     GroupMemoryBarrierWithGroupSync();
     if (t0 < qT)
     {
+#if O_F16
+        fat_store_f16(faKV, faR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, p.oh + (uint64_t(qRow0 + t0) * HQ + h) * DV * 2, p.oh_flags + qRow0 + t0,
+                      int(min(uint(FA_BR), qT - t0)), int(DV), int(HQ * DV), O_F16);
+#else
         fat_store(faKV, faR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, int(min(uint(FA_BR), qT - t0)), int(DV), int(HQ * DV));
+#endif
     }
 #endif
 #else // FA_TM
@@ -1849,7 +1990,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         [ForceUnroll]
         for (uint c = 0; c < FA_NC; c++)
             [ForceUnroll] for (uint e = 0; e < 16; e++) if (c * FA_DC + sub * 16 + e < DV) ps[c * FA_DC + sub * 16 + e] = o[c * 16 + e];
-        if (sub == 0) { ps[DV] = m; ps[DV + 1] = l; }
+        if (sub == 0) { ps[DV] = m; ps[DV + 1] = l * FA_PH; }
     }
     return;
 #endif
@@ -1862,11 +2003,36 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
     if (rowValid)
     {
-        float inv = l > 0 ? 1.0 / l : 0.0;
+        float inv = l > 0 ? 1.0 / (l * FA_PH) : 0.0;
         float* orow = p.o + (uint64_t(qRow0 + tq) * HQ + h) * DV;
+#if O_F16
+        uint8_t* ohrow = p.oh + (uint64_t(qRow0 + tq) * HQ + h) * DV * 2;
+        float big = 0;
+#endif
         [ForceUnroll]
         for (uint c = 0; c < FA_NC; c++)
-            [ForceUnroll] for (uint e = 0; e < 16; e++) if (c * FA_DC + sub * 16 + e < DV) orow[c * FA_DC + sub * 16 + e] = o[c * 16 + e] * inv;
+        {
+            [ForceUnroll]
+            for (uint e = 0; e < 16; e++)
+            {
+                uint d = c * FA_DC + sub * 16 + e;
+                if (d < DV)
+                {
+#if O_F16
+                    float v = o[c * 16 + e] * inv;
+                    uint hv = f32tof16(v);
+                    *(uint16_t*)(ohrow + d * 2) = uint16_t(hv);
+                    if (abs(v) >= 32768.0) big = max(big, abs(v));
+                    if (O_F16 == 1 || (hv & 0x7FFFu) >= 0x7800u) orow[d] = v;
+#else
+                    orow[d] = o[c * 16 + e] * inv;
+#endif
+                }
+            }
+        }
+#if O_F16
+        if (big > 0) InterlockedMax(p.oh_flags[qRow0 + tq], asuint(big));
+#endif
     }
 #endif // FA_TM
 }
@@ -3008,43 +3174,6 @@ using namespace linalg;
 #endif
 #if Q_F16 && (FA_SPLIT || D % 8 != 0)
 #error "Q_F16 takes fe without FA_SPLIT and head sizes in 8-value groups"
-#endif
-// O_Q8 (same fe forms as O_SPLIT; #1715): the output o feeds a static quantization Clip(Round(o / s), O_Q8_LO, O_Q8_HI) whose int8 codes
-// the o projection's int8 GEMM reads; the epilogue writes them as that GEMM's integer q8_1 rows (codes as bytes, per 32-value block
-// (1, Σ codes): quantize_q8_1's Q8_INTEGER form, row qRow0 + t of HQ · DV codes), with the elementwise group's arithmetic (div_ieee,
-// round half to even, max then min), so no Div·Round·Clip launch runs. O_Q8 1: the f32 rows too; 2: the codes only.
-#ifndef O_Q8_LO
-#define O_Q8_LO -128.0
-#endif
-#ifndef O_Q8_HI
-#define O_Q8_HI 127.0
-#endif
-#if O_Q8
-// Clip(Round(v / s)) as the elementwise group computes it (math_ext.slang's div_ieee and round_even, rintf on CUDA since #1711; ClipExpr's
-// max then min), with the quotient from the reciprocal r = 1 / s and div_ieee's correction step instead of a division: q = v · r is within
-// an ulp of v / s, and fma(fma(-q, s, v), r, q) the correctly rounded quotient (Markstein). An exhaustive check on CUDA (every f32 v with
-// |v / s| < 200, 48 scales from 1e-4 to 10; #1715) found no code that differs from the group's, while the division and its slow path cost
-// fe 2-4 us per DINOv2-L layer (batch 8).
-#if SL_TARGET_CUDA
-float fe_q8_round(float x)
-{
-    __target_switch { case cuda: __intrinsic_asm "rintf($0)"; }
-}
-#else
-float fe_q8_round(float x)
-{
-    if (abs(x) >= 8388608.0) return x;
-    float rn = floor(x + 0.5);
-    if (rn - x == 0.5 && (int(rn) & 1) != 0) rn -= 1.0;   // fmod(rn, 2.0) != 0 for the integer rn
-    return rn;
-}
-#endif
-float fe_q8_code(float v, float s, float r)
-{
-    float q = v * r;
-    float x = fma(fma(-q, s, v), r, q);
-    return min(max(fe_q8_round(x), O_Q8_LO), O_Q8_HI);
-}
 #endif
 #define FE_YS_K (uint64_t(HQ) * DV)
 #define FE_YS_ROW_BYTES (2 * O_SPLIT_HALVES * FE_YS_K + SPLIT_BLOCK_SCALE_BYTES(FE_YS_K))

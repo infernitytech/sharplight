@@ -1064,12 +1064,15 @@ public sealed class CudaCodeTests
     /// accumulator) and gemm_cm2's split-K (the generated GEMM) both stay within accumulation rounding of the double-precision sums, and
     /// the narrow form's rms error is at most split-K's. With <paramref name="normed"/> x comes from an RmsNorm (a row-ranged f16 copy on
     /// the producer side, rows past 2^15 scaled, as the router's input) and the two forms are compared against each other only.
+    /// [5120 → 96] runs at 2,560 rows (#1821): at 2,048 its 96 narrow blocks (80 K steps) tie with split-K's 128 tiles · 80 / SMs + 24 on
+    /// 170-188 SMs (RTX 5090 23.9 vs 24.3 µs), so the estimate picks split-K on the 188-SM RTX PRO 6000; at 2,560 rows split-K is
+    /// 124 / 99 / 92 steps on 128 / 170 / 188 SMs and the narrow form runs on all of them (RTX 5090 24.1 vs 25.2 µs).
     /// </summary>
     [Theory]
     [InlineData(2048, 2048, 128, false)]
     [InlineData(1024, 2048, 128, false)]
     [InlineData(2000, 2048, 128, false)]
-    [InlineData(2048, 5120, 96, false)]
+    [InlineData(2560, 5120, 96, false)]
     [InlineData(1024, 1024, 32, false)]
     [InlineData(2048, 2048, 128, true)]
     public void NativeF16NarrowRouterGemmMatchesExactSums(int rows, int K, int N, bool normed)
@@ -1187,7 +1190,7 @@ public sealed class CudaCodeTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 2048, ContextLength = 2048 },
+                Compile = new CompileOptions { MaxTokens = Math.Max(rows, 2048), ContextLength = Math.Max(rows, 2048) },
                 DeviceReserveBytes = 0,
             });
             model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(x.AsSpan(0, rows * k)));

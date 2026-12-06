@@ -85,7 +85,10 @@ packages and changed defaults).
   included. Packages added since the baseline are not compared. `-p:SharplightApiCompat=false` turns the check off for a local
   pack.
 - **Listed breaks**: `api/suppressions/<PackageId>.xml` holds the breaks accepted since the baseline (ApiCompat suppression format).
-  A break that is not in it fails `dotnet pack`, so the `pack` job of `packages.yml` fails on every pull request that adds one.
+  A break that is not in it fails `dotnet pack`, so the `pack` job of `packages.yml` fails on every pull request that adds one, and
+  `ci.yml`'s step "Package validation" fails the push run of `main` for board branches (merged without a pull request; #1834: an
+  unlisted break otherwise first fails `prerelease.yml`'s pack and stops the nuget.org alphas). Workers run `tools/api-compat/suppress.sh`
+  (about a minute) whenever they change a public member of a baseline package, a parameter with a default included.
 - **Described breaks**: `tools/api-compat/check.py` (CI step "API breaks are documented" in `ci.yml`) fails unless every suppressed
   type or member is named in migration.md and every baseline package is still built from `src/` or named there.
 

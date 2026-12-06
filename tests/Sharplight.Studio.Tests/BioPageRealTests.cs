@@ -1,0 +1,105 @@
+using Sharplight.Models;
+using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Library;
+using Sharplight.Studio.Services.Runtime;
+using Sharplight.Studio.ViewModels.Bio;
+using Sharplight.Studio.ViewModels.Inference;
+
+namespace Sharplight.Studio.Tests;
+
+/// <summary>
+/// The Protein / DNA page on the real engine runtime with ESM-2 8M (<c>~/models/hf/esm2_t6_8M_UR50D</c>, facebook/esm2_t6_8M_UR50D, 30 MB; skipped
+/// without it), on the CPU: the library calls the folder a bio-sequence model, and the three modes run end to end.
+/// </summary>
+[Collection(LargeModelCollection.Name)]
+public sealed class BioPageRealTests
+{
+    // The N-terminus of human ubiquitin.
+    private const string Ubiquitin = "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG";
+
+    private static async Task<(RealStudioSession Session, BioPageViewModel Page)> OpenAsync()
+    {
+        string folder = RealStudioSession.Require("hf/esm2_t6_8M_UR50D/model.safetensors");
+        folder = Path.GetDirectoryName(folder)!;
+        string kind = ModelInspector.Inspect(folder).Kind;
+        Assert.Equal(ModelKinds.BioSequence, kind);
+        var session = new RealStudioSession();
+        var device = session.Runtime.Devices.First(candidate => !candidate.IsGpu);
+        await session.Runtime.LoadAsync(new ModelLoadRequest("esm2_t6_8M_UR50D", folder, new LoadSettings { DeviceId = device.Id }, [], Kind: kind), null,
+            TestContext.Current.CancellationToken);
+        var page = new BioPageViewModel(session.Services, new Fakes.FakeNavigator());
+        await page.ActivateAsync();
+        Assert.True(page.HasModel);
+        await page.ModelProbe;
+        return (session, page);
+    }
+
+    private static async Task RunAsync(BioPageViewModel page)
+    {
+        Assert.True(page.RunCommand.CanExecute(null), page.RunHint);
+        page.RunCommand.Execute(null);
+        var item = page.Queue.Items[^1];
+        await item.Completion.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.True(item.Status == RunStatus.Completed, page.Notice);
+    }
+
+    [Fact]
+    public async Task Esm2_EmbedsPredictsAndScans()
+    {
+        var (session, page) = await OpenAsync();
+        using var _ = session;
+        Assert.StartsWith("protein · 320 dimensions", page.ModelInfo, StringComparison.Ordinal);
+
+        // Embed: one 320-float mean and one row per residue.
+        page.SequenceText = ">ubiquitin\n" + Ubiquitin;
+        await RunAsync(page);
+        Assert.Equal(320, page.Result!.EmbeddingLength);
+        Assert.Equal(320, page.Result.Mean!.Length);
+        Assert.All(page.Result.Mean, value => Assert.True(float.IsFinite(value)));
+        Assert.Contains($"per-residue matrix {Ubiquitin.Length} × 320", page.ResultSummary, StringComparison.Ordinal);
+
+        // Predict: three masked residues of a well-known protein; the reconstruction keeps the unmasked ones.
+        page.SequenceText = Ubiquitin;
+        foreach (int position in new[] { 30, 20, 10 })
+        {
+            page.SequenceCaret = position;
+            page.InsertMaskCommand.Execute(null);
+            page.SequenceText = page.SequenceText.Remove(position + "<mask>".Length, 1);
+        }
+
+        Assert.Equal(3, BioSequenceInput.Residues(page.SequenceText).Count(residue => residue == "<mask>"));
+        await RunAsync(page);
+        Assert.Equal(Ubiquitin.Length, page.MostLikelySequence.Length);
+        Assert.Equal([11, 21, 31], page.MaskRows.Select(row => row.Position));
+        int agree = Enumerable.Range(0, Ubiquitin.Length).Count(p => page.MostLikelySequence[p] == Ubiquitin[p]);
+        Assert.True(agree >= Ubiquitin.Length - 10, $"{agree} of {Ubiquitin.Length} residues reconstructed");
+        Assert.Equal((20, Ubiquitin.Length), (page.HeatMap!.Rows, page.HeatMap.Columns));
+        for (int p = 0; p < Ubiquitin.Length; p++)
+        {
+            float sum = Enumerable.Range(0, 20).Sum(row => page.HeatMap.At(row, p));
+            Assert.InRange(sum, 0.5f, 1.0001f);   // the rest is on the special and non-standard tokens
+        }
+
+        // Variant scan of every substitution in the first 20 residues, batched by position.
+        string head = Ubiquitin[..20];
+        page.SequenceText = head;
+        page.ModeIndex = (int)BioMode.Scan;
+        page.ScanAll = true;
+        await RunAsync(page);
+        Assert.Equal(20 * 19, page.Result!.Variants!.Count);
+        var grid = page.Result.Grid!;
+        for (int p = 0; p < head.Length; p++)
+        {
+            int wild = page.Result.Letters.IndexOf(head[p].ToString());
+            Assert.Equal(0f, grid[p]![wild]);
+            Assert.All(grid[p]!, score => Assert.True(score is { } value && float.IsFinite(value)));
+        }
+
+        // The scan agrees with the client's own scoring of a listed variant.
+        var listed = page.Result.Variants.Single(variant => variant.Variant == "Q2E").Score;
+        page.ScanAll = false;
+        page.VariantsText = "Q2E";
+        await RunAsync(page);
+        Assert.Equal(listed, page.VariantRows.Single().Value, 4);
+    }
+}

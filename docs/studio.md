@@ -36,7 +36,7 @@ entries; where a page is ambiguous it goes with its output:
 | **Images** | Generate (Image: generation and editing); Vision | image generation; classification, image embedding, detection, segmentation, depth, OCR, upscaling |
 | **Video** | Generate (Video); Enhance | video generation; video enhancement (SeedVR2, also enlarges images) |
 | **Audio** | Transcribe; Speak; Converse; Music & tools (Audio) | speech recognition; speech synthesis; speech to speech (Moshi); music and audio generation, source separation, audio tagging, codecs, voice activity |
-| **Data** | Time series | time series forecasting (Chronos, Chronos-Bolt, TimesFM, Moirai) |
+| **Data** | Time series; Protein / DNA (Bio) | time series forecasting (Chronos, Chronos-Bolt, TimesFM, Moirai); protein / DNA sequence models (ESM-2) |
 | **Models** | Library, Discover, Downloads, Loaded, Storage (the tabs of the Models page); Tasks | |
 
 Server, Statistics and Settings are pinned to the bottom, below the running downloads. OCR stays with Vision: the Vision page reads
@@ -130,10 +130,10 @@ resident text embedding model (the index is stored and updated incrementally), t
 chat model to answer from the passages with citations. Reads PDF, Word, PowerPoint, Excel, Markdown, HTML, text and source files.
 
 **Tasks.** One card per model kind (text generation, speech to text, text to speech, speech to speech, image generation, video generation, image
-classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, bio,
+classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, protein / DNA,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
 text (Transcribe), text to speech (Speak), speech to speech (Converse), image generation (Image), the image models (classification, embedding, object detection,
-depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR or Hunyuan3D, multi-view reconstruction with VGGT; *Images* →
+depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), protein / DNA sequence models (ESM-2: *Data* → *Protein / DNA*), 3D (image to mesh with TripoSR or Hunyuan3D, multi-view reconstruction with VGGT; *Images* →
 *3D*) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
 the engine gains a kind, its card opens a page of its own, built from the shared pieces described under *Inference pages* below.
@@ -282,7 +282,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   | Embeddings and retrieval | `feature-extraction`, `sentence-similarity`, `text-ranking`, `image-feature-extraction` | `sentence-transformers` |
   | Time series | `time-series-forecasting` | `timesfm`, `chronos` |
   | 3D | `text-to-3d`, `image-to-3d` | |
-  | Bio | embedding repositories named like protein, molecule and genomics models | `biopython` |
+  | Protein / DNA (`bio-sequence`) | embedding repositories named like protein, molecule and genomics models | `biopython` |
   | Robotics | `robotics` | `lerobot` |
   | Other | every other tag (tabular, reinforcement learning, classic NLP) and repositories without a tag | |
 
@@ -989,6 +989,24 @@ the history restores the forecast and the parameters. A file that cannot be read
 Models with covariate support (Chronos-2) list the other numeric columns as *Covariates*: each ticked column is a related series the model draws on, and the forecast is still of the chosen
 column. A covariate marked *Known in future* takes its values in the rows after the target's last observed value (leave those target cells empty) as its future; the horizon is then that
 number of rows unless set, a longer horizon pads the future with unknown values and a shorter one truncates it. Other covariates are past-only. The run records the covariates in its metadata.
+
+**Protein / DNA** (`bio-sequence`, `Sharplight.Bio.IBioSequenceModel`; ESM-2 `facebook/esm2_t6_8M_UR50D` ... `esm2_t33_650M_UR50D`, #28; under *Data*).
+The library recognizes an ESM-2 folder by its `config.json` (`model_type` `esm`; not ESMFold or fine-tuned classifiers). The input is a sequence:
+residue letters or FASTA, typed, pasted, chosen (*Choose file*) or dropped on the input card — the first FASTA record is taken (its header is the
+name), whitespace and a trailing `*` are dropped and letters upper-cased. Three modes:
+*Embed* shows the embedding length and the first values of the mean over the residues; *Copy vector* puts the mean on the clipboard, *Export
+vector* saves it as CSV (`e0,e1,...`), *Residues CSV* / *Residues .npy* save the per-residue matrix (CSV `position,residue,e0,...`, or a NumPy
+float32 matrix residues × dimensions). *Predict masked*: *Insert mask* writes the model's mask token (`<mask>`) at the cursor; the result is the
+most likely residue at every position (masked ones filled in), the top three candidates of every masked position and a positions × 20 amino acids
+probability heat map (outlined: the input residue); *Export CSV* writes `position,input,most_likely,p_A,...`. *Variant scan* scores a list of
+variants (`K2R`, `A4G:Y5F`; separated by spaces, commas or lines) or, with *Every single substitution*, the whole deep mutational scan as a
+positions × 20 heat map (red: the model prefers the wild type, blue: the mutant; outlined: the wild type, scored 0). A score is
+log p(mutant) − log p(wild type) summed over the substitutions; the *Scoring* parameter picks masked marginals (one masked copy of the sequence per
+scored position, the most accurate) or wild-type marginals (one pass). A masked-marginal scan of every substitution sends its positions in groups of
+about 8,192 tokens per call (`BioPageViewModel.ScanTokensPerCall`) and the run's progress counts the positions. *Export CSV* writes `variant,score`, or
+for a full scan `variant,position,wild_type,mutant,score`. Every run keeps `bio.json` and its CSV (embeddings also `residues.npy`) in its outputs;
+the history restores the result, the sequence and the mode. The page shows the model's alphabet, embedding size and longest sequence, and refuses a
+longer one before the run. DNA / RNA models (none verified yet) get the columns A C G T / A C G U.
 
 **3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no

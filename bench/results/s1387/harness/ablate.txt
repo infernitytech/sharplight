@@ -1,0 +1,15 @@
+# down [17408 -> 5120] at 2,048 rows, Q4Z_G32 raw ring, RTX PRO 6000 Max-Q (300 W), 2026-12-06 00:5x CET, idle desktop;
+# dn = main, dn_z = MQN_ZINT=1, dn_nox = MQN_DEBUG_NOX=1 (no copies after the first two steps), dn_noepi = MQN_DEBUG_NOEPI=1 (int32 sums
+# added without scales: no FFMA epilogue). NOCHECK=1 SUSN=1000 ./bin/<v> 2048 5, two rounds, alternating.
+dn: energy 538.5 mJ/launch avg 306 W clk 1792 sustained 1762.4 us T=2048 best 1394.7 us 207 TOPS sustained
+dn_z: energy 479.2 mJ/launch avg 291 W clk 1762 sustained 1647.0 us T=2048 best 1347.6 us 222 TOPS sustained
+dn_nox: energy 389.4 mJ/launch avg 309 W clk 2077 sustained 1259.8 us T=2048 best 1071.1 us 290 TOPS sustained
+dn_noepi: energy 359.1 mJ/launch avg 299 W clk 1800 sustained 1200.0 us T=2048 best 977.9 us 304 TOPS sustained
+dn: energy 539.2 mJ/launch avg 309 W clk 1740 sustained 1742.5 us T=2048 best 1402.9 us 210 TOPS sustained
+dn_z: energy 479.6 mJ/launch avg 288 W clk 1740 sustained 1667.1 us T=2048 best 1353.7 us 219 TOPS sustained
+dn_nox: energy 390.3 mJ/launch avg 305 W clk 2047 sustained 1278.3 us T=2048 best 1074.2 us 286 TOPS sustained
+dn_noepi: energy 390.7 mJ/launch avg 321 W clk 1770 sustained 1217.9 us T=2048 best 980.4 us 300 TOPS sustained
+# mma.sync peak (188 blocks x 8 / 16 warps of independent MMAs, /tmp microbenchmark): s8 m16n8k32 812-854 TOPS, f16 m16n8k16 f32-accumulate
+# 374-407 TOPS (Marlin's MMA), e4m3 m16n8k32 788-841 TOPS.
+# MQN_XSWZ (activation block scales with the rows' two 16-byte chunks swapped for rows 4-7 mod 8, conflict-free scale reads): dn 1,874-1,894
+# vs 1,897-1,913 us, gu 3,642-3,692 vs 3,619-3,664 us, energy equal: no gain, not kept.

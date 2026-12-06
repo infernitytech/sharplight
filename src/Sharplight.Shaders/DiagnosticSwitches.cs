@@ -674,6 +674,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NativeMmqDualQ8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_DUAL_Q8");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_MMQ_ZINT=0</c>: Q4Z_G32 / Q4Z_G128 weights with integer zero points (<c>WeightInfo.IntegerZero</c>) keep the
+    /// int8 MMA GEMM's minimum-term form instead of signed codes q - z (<c>MQN_ZINT</c>, #1387).
+    /// </summary>
+    public static bool NativeMmqZint { get; } = IsNotZero("SHARPLIGHT_NATIVE_MMQ_ZINT");
+
     /// <summary>Activation rows from which the vendor GEMM library serves a matmul, or null for the default.</summary>
     public static long? LibraryGemmMinRows { get; } = ReadLong("SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS");
 
@@ -1167,6 +1173,12 @@ internal static class DiagnosticSwitches
     public static bool RelativeAttentionFragments { get; } = IsNotZero("SHARPLIGHT_RELATTN_SG");
 
     /// <summary>
+    /// True (default) when RelativeAttention runs on Metal 4 tensor operations with single f16 products where f16 products are allowed
+    /// (reduced / fast matrix precision; #1481). <c>SHARPLIGHT_RELATTN_TM=0</c> keeps the f32 simdgroup kernel (#1421).
+    /// </summary>
+    public static bool RelativeAttentionTensorOps { get; } = IsNotZero("SHARPLIGHT_RELATTN_TM");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>
@@ -1377,8 +1389,9 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashStridedKv { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_STRIDED_KV");
 
     /// <summary>
-    /// True (default) when bidirectional attention's key-range combine writes the row-ranged f16 copy of its output that the o projection
-    /// reads, on devices with 8x8 fragments only (Metal; #1797); <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
+    /// True (default) when bidirectional attention's key-range combine (#1797), or <c>fa</c> itself in one key range (#1813), writes the
+    /// row-ranged f16 copy of its output that the o projection reads, on devices with 8x8 fragments only (Metal);
+    /// <c>SHARPLIGHT_ATTN_O_F16_COPY=0</c> leaves the conversion to the projection.
     /// </summary>
     public static bool AttentionOutputHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_O_F16_COPY");
 

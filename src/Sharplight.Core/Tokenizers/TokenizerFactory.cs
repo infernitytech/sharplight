@@ -1,5 +1,6 @@
 using Sharplight.Tokenizers.Bpe;
 using Sharplight.Tokenizers.Clip;
+using Sharplight.Tokenizers.Greedy;
 using Sharplight.Tokenizers.Rwkv;
 using Sharplight.Tokenizers.Spm;
 using Sharplight.Tokenizers.Unigram;
@@ -28,7 +29,8 @@ public static class TokenizerFactory
             "unigram" => new UnigramTokenizer(data),
             "bpe" => new RankedBpeTokenizer(data),
             "rwkv" => new RwkvWorldTokenizer(data),
-            _ => throw new NotSupportedException($"Tokenizer model '{data.Model}' is not supported (supported: gpt2, clip, spm, bpe, wordpiece, unigram, rwkv)."),
+            "greedy" => new GreedyMatchTokenizer(data),
+            _ => throw new NotSupportedException($"Tokenizer model '{data.Model}' is not supported (supported: gpt2, clip, spm, bpe, wordpiece, unigram, rwkv, greedy)."),
         };
     }
 }

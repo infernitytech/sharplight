@@ -107,6 +107,7 @@ internal static unsafe class HfMarlinLayouts
                 GroupIndex = groupIndex,
                 ScalesFitHalf = HfPackedBits.FitsHalf(scales),
                 SymmetricZero = true,
+                IntegerZero = true,
                 DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
                 {
                     long tileColumn = n / Tile * (Tile * Tile) + n % Tile;

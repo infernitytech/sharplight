@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Sharplight.Audio;
+using Sharplight.Bio;
 using Sharplight.Classification;
 using Sharplight.Embeddings;
 using Sharplight.ImageGeneration;
@@ -53,6 +54,7 @@ public static class TaskKindClients
         [ModelKinds.SpanScoring] = typeof(ISpanScorer),
         [ModelKinds.TimeSeriesForecasting] = typeof(ITimeSeriesForecaster),
         [ModelKinds.ThreeDGeneration] = typeof(IMeshGenerator),
+        [ModelKinds.BioSequence] = typeof(IBioSequenceModel),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>
@@ -102,7 +104,8 @@ public static class TaskKindClients
     /// <summary>
     /// The task kind of a loaded model whose settings name none, where its graphs prove it: <see cref="ModelKinds.EntityExtraction"/> for a model
     /// with the <see cref="WellKnown.ExtractEntitiesGraph"/> (GLiNER), <see cref="ModelKinds.TokenClassification"/> for one with the
-    /// <see cref="WellKnown.TokenClassifyGraph"/>, <see cref="ModelKinds.SpanScoring"/> for a decision model (<see cref="WellKnown.ScoreSpansGraph"/>);
+    /// <see cref="WellKnown.TokenClassifyGraph"/>, <see cref="ModelKinds.SpanScoring"/> for a decision model (<see cref="WellKnown.ScoreSpansGraph"/>), <see cref="ModelKinds.BioSequence"/> for a protein / DNA
+    /// language model (<see cref="WellKnown.PredictMaskedGraph"/>);
     /// else null (the other kinds share their graphs with language models and must be named).
     /// </summary>
     /// <param name="model">The loaded model.</param>
@@ -113,6 +116,7 @@ public static class TaskKindClients
         return graphs.ContainsKey(WellKnown.ExtractEntitiesGraph) ? ModelKinds.EntityExtraction
             : graphs.ContainsKey(WellKnown.TokenClassifyGraph) ? ModelKinds.TokenClassification
             : graphs.ContainsKey(WellKnown.ScoreSpansGraph) ? ModelKinds.SpanScoring
+            : graphs.ContainsKey(WellKnown.PredictMaskedGraph) ? ModelKinds.BioSequence
             : null;
     }
 

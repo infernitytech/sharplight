@@ -1,0 +1,19 @@
+load before: { 8.33 11.15 9.58 }
+device: cpu:0 Apple M6 (Cpu, 16384 MiB)
+RESULT {"manifest":"vit-b16-int8-qdq.json","provider":"cpu","stage":"ok","model":"vit-b16-int8-qdq","batch":8,"reducedPrecision":false,"splitHalf":true,"fastPrecision":false,"device":"cpu:0 Apple M6 (Cpu, 16384 MiB)","importMs":571,"nodes":690,"compileMs":388,"segments":1,"fallbackSegments":0,"fallbackOps":{},"segmentEnds":{},"fixedBatch":false,"firstRunMs":770.544,"outputs":[{"Name":"logits","Count":8000,"MaxAbs":0.9303393363952637,"MaxRel":3.3446693941235535,"Rms":0.083861818293214,"Scale":15.753678321838379,"Ok":true}],"parityOk":true,"worstRms":0.083861818293214,"warmupRuns":6,"earlyRunsMs":[238.243,229.831,220,202.024,210.812],"minMs":195.728,"medMs":209.158,"p90Ms":239.996,"runs":28,"readMinMs":0.004}
+cpu profile T>1: 8908.4 ms total
+  MatMul.F32 768x3072+Bias+Add                 2890.3 ms  32.4%      420 calls
+  MatMul.StaticInt8 3072x768+Scale+QDQ+Bias+Gelu     2160.0 ms  24.2%      420 calls
+  MatMul.StaticInt8 2304x768+Scale+QDQ+Bias     1580.2 ms  17.7%      420 calls
+  Attention.tiled                              1070.1 ms  12.0%      420 calls
+  MatMul.StaticInt8 768x768+Scale+QDQ+Bias+Add      865.5 ms   9.7%      420 calls
+  Row.LayerNorm                                 175.1 ms   2.0%      875 calls
+  MatMul.Q8_0 768x768                            96.1 ms   1.1%       35 calls
+  Binary.Mul                                     21.9 ms   0.2%       35 calls
+  Copy                                           12.9 ms   0.1%       35 calls
+  Binary.Add                                     10.2 ms   0.1%      105 calls
+  FakeQuant                                       9.1 ms   0.1%       35 calls
+  Concat                                          7.2 ms   0.1%       35 calls
+  FakeQuant+Dequant                               7.1 ms   0.1%       70 calls
+  MatMul.StaticInt8 1000x768+Scale+Bias           1.8 ms   0.0%       35 calls
+  Fill                                            0.8 ms   0.0%       35 calls
