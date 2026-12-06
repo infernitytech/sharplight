@@ -36,7 +36,7 @@ internal sealed unsafe partial class DynamicInt8MatMulOp
     private int _shareNext;
     private int _decodeChunks;
 
-    /// <summary>Tests: the columns the last run computed on Accelerate (0: integer tiles only).</summary>
+    /// <summary>Tests: the columns the last run computed on Accelerate or the SME kernel (0: integer tiles only).</summary>
     internal long ShareColumns => _shareCols;
 
     /// <summary>
@@ -56,6 +56,11 @@ internal sealed unsafe partial class DynamicInt8MatMulOp
     {
         _shareCols = 0;
         _panel0 = 0;
+        if (PlanSmeShare())
+        {
+            return;
+        }
+
         int share = MatMulOp.IntGemmAccelerateShare;
         long copyCols = _n * share / 100 / IntGemm.NR * IntGemm.NR;
         long cols = _n * ShareFor(_m) / 100 / IntGemm.NR * IntGemm.NR;
@@ -131,11 +136,15 @@ internal sealed unsafe partial class DynamicInt8MatMulOp
         CpuParallel.For((int)Math.Min(_m, CpuParallel.Threads), _shareFinishBody);
     }
 
-    /// <summary>One participant: items below the call count make one Accelerate call first; all then claim integer tasks.</summary>
+    /// <summary>One participant: items below the call count make one Accelerate or SME call first; all then claim integer tasks.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ShareBody(int item)
     {
-        if (item < _shareCalls)
+        if (item < _shareCalls && _smeA != null)
+        {
+            SmeShareCall(item);
+        }
+        else if (item < _shareCalls)
         {
             long c0 = _shareCols * item / _shareCalls / 16 * 16;
             long c1 = item == _shareCalls - 1 ? _shareCols : _shareCols * (item + 1) / _shareCalls / 16 * 16;

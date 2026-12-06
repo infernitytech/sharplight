@@ -610,11 +610,51 @@ internal sealed partial class GraphLowerer
             return;
         }
 
+        if (_minMaxPairs.TryGetValue(n, out var sibling))
+        {
+            LowerMinMaxPair(n, sibling);
+            return;
+        }
+
+        LowerReduceOne(n);
+    }
+
+    /// <summary>One reduction in its own launch(es).</summary>
+    private void LowerReduceOne(Node n)
+    {
         var x = AsF32(Ref(n.Inputs[0]), "reduce");
-        var a = n.Attributes;
-        var axes = a.Get<long[]>("axes").Select(ax => (int)(ax < 0 ? ax + x.Rank : ax)).ToHashSet();
-        string mode = a.Get("mode", "sum");
+        string mode = n.Attributes.Get("mode", "sum");
         var y = Produce(n.Output);
+        var (kept, red, rTotal, symReduced, symKept) = ReduceDims(x, n);
+        int tpo = rTotal >= 2048 ? 256 : _opt.SubgroupSize;
+        if (ReduceSplit(mode, rTotal, symKept, y.MaxElements) is { } split)
+        {
+            LowerSplitReduce(n, x, y, kept, red, rTotal, symReduced, mode, split);
+            return;
+        }
+
+        var k = Lib("spatial.slang", "reduce", Macros(
+        [
+            .. ReduceDimMacros(kept, red, symReduced ? "p.nRed" : rTotal),
+            ("MODE", mode switch { "sum" => 0, "mean" => 1, "max" => 2, "min" => 3, "prod" => 4, "l1" => 5, "l2" => 6, "sumsquare" => 7, _ => 8 }), ("TPO", tpo),
+        ]));
+        long inner = y.Shape.Skip(1).Aggregate(1L, (acc, v) => acc * v);
+        var tx = x;
+        long perWg = tpo == 256 ? 1 : 256 / tpo;
+        KernelArg count = symKept ? new SymbolArg(x.Symbol!, inner) : new UIntArg((uint)y.MaxElements);
+        KernelArg reduced = symReduced ? new SymbolArg(x.Symbol!, rTotal / Math.Max(1, x.Shape[0])) : new UIntArg((uint)rTotal);
+        Emit($"reduce-{mode} {n.Output.Name}", [n],
+            [Always(k, b => new Grid(Grid.Div(symKept ? b[tx.Symbol!] * inner : y.MaxElements, perWg)))],
+            [Pointer(x), Pointer(y), count, reduced], [x], [y]);
+    }
+
+    /// <summary>
+    /// The kept and reduced dims of reduction <paramref name="n"/> over <paramref name="x"/> (adjacent dims of one class with contiguous
+    /// addresses merged, dims of extent 1 dropped), the reduced element count and whether a symbolic outermost dim is reduced / kept.
+    /// </summary>
+    private static (List<(long Shape, long Stride)> Kept, List<(long Shape, long Stride)> Red, long RTotal, bool SymReduced, bool SymKept) ReduceDims(TensorRef x, Node n)
+    {
+        var axes = n.Attributes.Get<long[]>("axes").Select(ax => (int)(ax < 0 ? ax + x.Rank : ax)).ToHashSet();
         // Split dims into kept / reduced groups, merging adjacent dims of the same class with compatible strides.
         var kept = new List<(long Shape, long Stride)>();
         var red = new List<(long Shape, long Stride)>();
@@ -641,26 +681,17 @@ internal sealed partial class GraphLowerer
         bool sym = x.Symbol is not null;
         bool symReduced = sym && axes.Contains(0);
         bool symKept = sym && !symReduced;
-        int tpo = rTotal >= 2048 ? 256 : _opt.SubgroupSize;
-        if (ReduceSplit(mode, rTotal, symKept, y.MaxElements) is { } split)
-        {
-            LowerSplitReduce(n, x, y, kept, red, rTotal, symReduced, mode, split);
-            return;
-        }
+        return (kept, red, rTotal, symReduced, symKept);
+    }
 
-        var k = Lib("spatial.slang", "reduce", Macros(
+    /// <summary>The dim macros of spatial.slang <c>reduce</c> / <c>reduce_minmax</c> (KN KSH KST RN RSH RST R_TOTAL).</summary>
+    private static (string, object)[] ReduceDimMacros(List<(long Shape, long Stride)> kept, List<(long Shape, long Stride)> red, object total)
+        =>
+        [
             ("KN", Math.Max(1, kept.Count)), ("KSH", kept.Count == 0 ? "1" : IntList(kept.Select(t => t.Shape))), ("KST", kept.Count == 0 ? "0" : IntList(kept.Select(t => t.Stride))),
             ("RN", Math.Max(1, red.Count)), ("RSH", red.Count == 0 ? "1" : IntList(red.Select(t => t.Shape))), ("RST", red.Count == 0 ? "0" : IntList(red.Select(t => t.Stride))),
-            ("R_TOTAL", symReduced ? "p.nRed" : rTotal), ("MODE", mode switch { "sum" => 0, "mean" => 1, "max" => 2, "min" => 3, "prod" => 4, "l1" => 5, "l2" => 6, "sumsquare" => 7, _ => 8 }), ("TPO", tpo)));
-        long inner = y.Shape.Skip(1).Aggregate(1L, (acc, v) => acc * v);
-        var tx = x;
-        long perWg = tpo == 256 ? 1 : 256 / tpo;
-        KernelArg count = symKept ? new SymbolArg(x.Symbol!, inner) : new UIntArg((uint)y.MaxElements);
-        KernelArg reduced = symReduced ? new SymbolArg(x.Symbol!, rTotal / Math.Max(1, x.Shape[0])) : new UIntArg((uint)rTotal);
-        Emit($"reduce-{mode} {n.Output.Name}", [n],
-            [Always(k, b => new Grid(Grid.Div(symKept ? b[tx.Symbol!] * inner : y.MaxElements, perWg)))],
-            [Pointer(x), Pointer(y), count, reduced], [x], [y]);
-    }
+            ("R_TOTAL", total),
+        ];
 
     /// <summary>Fewest reduced elements per output (bound) for <see cref="ReduceSplit"/>.</summary>
     private const long SplitReduceMinElements = 1 << 16;
@@ -697,9 +728,7 @@ internal sealed partial class GraphLowerer
         long outputs = Math.Max(1, y.MaxElements);
         var partials = Temp(DataType.F32, [outputs * split], null);
         var k1 = Lib("spatial.slang", "reduce", Macros(
-            ("KN", Math.Max(1, kept.Count)), ("KSH", kept.Count == 0 ? "1" : IntList(kept.Select(t => t.Shape))), ("KST", kept.Count == 0 ? "0" : IntList(kept.Select(t => t.Stride))),
-            ("RN", Math.Max(1, red.Count)), ("RSH", red.Count == 0 ? "1" : IntList(red.Select(t => t.Shape))), ("RST", red.Count == 0 ? "0" : IntList(red.Select(t => t.Stride))),
-            ("R_TOTAL", symReduced ? "p.nRed" : rTotal), ("MODE", modeCode), ("TPO", 256), ("SPLIT", split)));
+            [.. ReduceDimMacros(kept, red, symReduced ? "p.nRed" : rTotal), ("MODE", modeCode), ("TPO", 256), ("SPLIT", split)]));
         KernelArg reduced = symReduced ? new SymbolArg(x.Symbol!, rTotal / Math.Max(1, x.Shape[0])) : new UIntArg((uint)rTotal);
         Emit($"reduce-{mode}-split{split} {n.Output.Name}", [n], [Always(k1, _ => new Grid((uint)(outputs * split)))],
             [Pointer(x), Pointer(partials), new UIntArg((uint)outputs), reduced], [x], [partials]);

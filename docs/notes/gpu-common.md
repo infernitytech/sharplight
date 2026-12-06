@@ -484,4 +484,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - `Reduce` (spatial.slang `reduce`) puts one workgroup (or one subgroup) on each output. Max / min of at most 16 outputs over at least
   64 Ki values split over 4-256 workgroups per output plus a second `reduce` over the partials (#1716, `ReduceSplit`; exact in any order,
   `SHARPLIGHT_SPLIT_REDUCE=0` off); sum-like modes keep one workgroup (their summation order would change). A whole-tensor max of 1.2 M
-  values took ~270 µs on one workgroup.
+  values took ~270 µs on one workgroup. A max and a min of the same value over the same axes (DynamicQuantizeLinear's pair) are one
+  lowering unit (#1726, `FoldMinMaxReduces`: the earlier unit absorbs the later one): when they split, `reduce_minmax` reads x once into
+  both partial rows and a second `reduce_minmax` (MM_PAIR) writes both outputs (`SHARPLIGHT_MINMAX_REDUCE=0` off).
