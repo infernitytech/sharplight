@@ -1,0 +1,11 @@
+KV cache: f8e4m3_b32 (the checkpoint declares an FP8 KV cache; its static k / v scales are not used, the cache scales every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.
+Graph optimization (sharplight-ir/9): decode 868 -> 868 nodes, decode_embeddings 867 -> 867 nodes, embed 796 -> 796 nodes, classify 796 -> 796 nodes [152 ms]
+Loaded Qwen3-8B-FP4 (decoder, text-generation, components decoder): 399 tensors, 6.25 GB [866 ms]
+Compiling 86 / 86, 86 cached (NVIDIA GeForce RTX 5090)
+Uploading weights 5.82 / 5.82 GB (NVIDIA GeForce RTX 5090)
+Compiled 'decode' in 13142 ms
+slot 0 NVIDIA GeForce RTX 5090: 38 groups, 6.06 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Ready (decode)
+segment 0: 509 launches per step (cuda, one stream)
+device memory, slot 0 NVIDIA GeForce RTX 5090: holds 7573 MiB of 32112 MiB (weights+state 6208 MiB, beyond 1364 MiB; total 32110 MiB, budget 32112 MiB, used 7573 MiB (ours 6695 MiB), available 24539 MiB)

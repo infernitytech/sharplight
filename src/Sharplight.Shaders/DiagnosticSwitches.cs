@@ -2280,6 +2280,13 @@ internal static class DiagnosticSwitches
     public static bool NativeFp4Wide { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_WIDE");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_SK=0</c> keeps whole tiles in the FP4 GEMM's persistent prompt tiles (default: the single and multi-output
+    /// forms split the K steps of their last tiles over all blocks where the whole tiles would leave much of the last round idle, <c>F4_SK</c>
+    /// of gemm_fp4_native.cu, #1961; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4StreamK { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_SK");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps NVFP4 / NVFP4_GS matrices in their stored blocks where the FP4 GEMM serves them (default: the
     /// planar 128-row groups of <c>WeightRepack.Nvfp4Planar</c>, #1188: K-contiguous codes and a scale plane, read like the FP4 activation
     /// rows; the same results bit for bit; expert stacks with N % 128 == 0 per expert since #1267).

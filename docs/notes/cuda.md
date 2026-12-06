@@ -286,6 +286,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (CUDA 13.2, sm_120f; docs/benchmarks/1322.md): none affected. Since #1636 every hand-written MMA kernel stores that way (gemm_f16 / fp8_native /
   fp8_tma / fp8_decode / mmq / kq / moe_native, attn_prefill_native: a per-file `<prefix>_st2` / `_st1` / `_stw2` / `_sth` helper, rows past
   T clamped to the last row for the address and table reads, columns past N clamped for epilogue tables); keep new epilogues the same.
+  Wave quantization of persistent prompt GEMMs (#1961, docs/benchmarks/1961.md): `gemm_fp4_native.cu`'s `F4_SK` splits the last
+  (tiles mod G) + G tiles' K steps between at most two adjacent blocks; the head stores raw f32 accumulators and release-flags per warp, the
+  tail acquires, continues the same MMA chain (bit-identical, row-invariant) and drops the partial with `discard.global.L2` (without it the
+  dirty partials go to DRAM). Splits only at 1-9 whole rounds with >= 30 % of the last round idle; `SHARPLIGHT_NATIVE_FP4_SK=0` turns it off.
+  A tail waiting on a flag deadlocks if its head never saves: never disable the save alone in an ablation.
   Kernel stores through `float2` / `float4` must check the address (rows of an odd width start at odd floats every other row; `gemm_kq_native.cu`'s
   `kq_aligned8`, #1032). Ada's lowering differs from Blackwell's mainly by `native_gemm_int8_preferred` (K-quant 5-8 rows on the int-dot matvec
   instead of `gemm_kq_native` / `gemm_sk`): `SHARPLIGHT_DISABLE_FEATURES=native_gemm_int8_preferred` runs Blackwell's choices on an RTX 4090.

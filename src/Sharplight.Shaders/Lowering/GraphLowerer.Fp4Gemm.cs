@@ -237,9 +237,10 @@ internal sealed partial class GraphLowerer
             variants = Unless(variants, b => p.RowCount(b) < residualMin);
         }
 
+        var (skArgs, skWrites) = UseFp4StreamK(false, false, rowsMax) ? Fp4StreamKArgs() : ([], []);
         Emit($"{label} fp4", [p.Node], variants,
-            [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
-            [quantized, p.W], [p.Y]);
+            [Pointer(quantized), Pointer(p.W), Pointer(p.Y), .. skArgs, TokenArg(p.X, p.RowsPerLead)],
+            [quantized, p.W], [p.Y, .. skWrites]);
         if (residual is null)
         {
             return null;
@@ -259,8 +260,8 @@ internal sealed partial class GraphLowerer
         long readRows = ResidualBf16ReadRows(add, p.Node, res);
         new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, residualMin, quantizedWeights: true)).AddMacros(store);
         Emit($"{label} fp4 +residual", [p.Node, add], NativeFp4Variants(p.W.Type, p.N, p.K, yStride, null, residualMin, rowsMax, p.RowCount, [p.N], store),
-            [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)],
-            [quantized, p.W, res], [y]);
+            [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), .. skArgs, TokenArg(p.X, p.RowsPerLead)],
+            [quantized, p.W, res], [y, .. skWrites]);
         return b => p.RowCount(b) >= residualMin;
     }
 
@@ -311,9 +312,10 @@ internal sealed partial class GraphLowerer
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         var outer = _launchCondition;
         _launchCondition = null;
+        var (skArgs, skWrites) = UseFp4StreamK(false, false, first.MaxRows) ? Fp4StreamKArgs() : ([], []);
         Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} fp4", group.Members, Unless(variants, serves),
-            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), .. weights, .. outputs, first.Tokens],
-            [first.Activations, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output)]);
+            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), .. weights, .. outputs, .. skArgs, first.Tokens],
+            [first.Activations, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output), .. skWrites]);
         _launchCondition = outer;
         group.Fp4Serves = serves;
     }
@@ -380,10 +382,11 @@ internal sealed partial class GraphLowerer
             var copy = AllocateFp4Copy(output!, outRows, n, y.Symbol);
             var scales = Temp(DataType.U8, [outRows, n / 4], y.Symbol);
             var store = new Dictionary<string, string> { ["F4_QOUT"] = "1" };
+            var (skArgs, skWrites) = UseFp4StreamK(true, true, rowsMax) ? Fp4StreamKArgs() : ([], []);
             Emit($"{label} fp4 out", nodes,
                 [.. NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, storeMin, rowsMax, rows, [n], store).Select(v => v with { When = b => qOnly && v.When(b) })],
-                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(copy), Pointer(scales), TokenArg(x, rowsPerLead)],
-                [quantized, weightA, weightB], [copy, scales]);
+                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(copy), Pointer(scales), .. skArgs, TokenArg(x, rowsPerLead)],
+                [quantized, weightA, weightB], [copy, scales, .. skWrites]);
             Emit($"{label} fp4 rescale", nodes, [new KernelVariant(b => qOnly && rows(b) >= storeMin, Fp4RescaleKernel(n), b => new Grid(Grid.Div(rows(b), Fp4RescaleRows)))],
                 [Pointer(scales), Pointer(copy), TokenArg(x, rowsPerLead)], [scales], [copy]);
             Emit($"{label} y→fp4", nodes, [new KernelVariant(b => !qOnly && rows(b) >= storeMin, QuantizeFp4Kernel(n, n, exact: true), b => new Grid((uint)rows(b)))],
@@ -481,6 +484,8 @@ internal sealed partial class GraphLowerer
         Func<Bindings, long> rows, long[] weightRows, IReadOnlyDictionary<string, string>? extra = null)
     {
         bool dual = dualEpilogue is not null;
+        // #1961: the stream-K arguments in every variant of the launch, the stream-K tail in its persistent prompt tiles.
+        bool streamK = UseFp4StreamK(dual, extra?.ContainsKey("F4_QOUT") == true, maxRows);
         long[] bounds = [16, 32, 64, 192, 256, long.MaxValue];
         var variants = new List<KernelVariant>();
         long low = minRows;
@@ -505,7 +510,8 @@ internal sealed partial class GraphLowerer
             if (tma && to > 256 && NativeFp4WideTile(type, extra?.ContainsKey("F4_QOUT") == true) is { } wide)
             {
                 int wideOutputs = dual ? wide.Bn / 2 : wide.Bn;
-                variants.Add(Variant(wide, true, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs)));
+                bool wideSplits = streamK && Fp4StreamKTile(wide.Bm, dual);
+                variants.Add(Variant(wide, true, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs, wideSplits)));
             }
 
             variants.Add(Variant(tile, tma, b => rows(b) >= from && rows(b) <= to));
@@ -530,6 +536,15 @@ internal sealed partial class GraphLowerer
             foreach (var (name, value) in extra ?? new Dictionary<string, string>())
             {
                 macros[name] = value;
+            }
+
+            if (streamK)
+            {
+                macros["F4_SKARGS"] = "1";
+                if (tma && Fp4StreamKTile(tile.Bm, dual))
+                {
+                    macros["F4_SK"] = "1";
+                }
             }
 
             string? maps = null;
@@ -579,15 +594,17 @@ internal sealed partial class GraphLowerer
     /// and a 256-row tile costs about 1.8 128-row tiles (RTX PRO 6000 Max-Q: 0.93-0.97 of two). [17408 → 5120] (40 weight tiles, 188 SMs):
     /// 1,024 rows 1 round against 2 (200 → 186 µs), 1,536 rows 2 against 3 (128-row tile 299, wide 328 µs), 2,048 rows 2 against 4
     /// (397 → 372 µs), 4,096 rows 4 against 7 (780 / 774 µs, the 128-row tile kept); the dual [5120 → 17408] x 2 (272 weight tiles) from 512
-    /// rows on (3-4 % faster).
+    /// rows on (3-4 % faster). With the stream-K tail (<paramref name="streamK"/>, #1961) the wide tile's rounds where it splits are fractional
+    /// (<see cref="Fp4Rounds"/>); the 128-row tile's count whole (its split gained less: [4096 → 4096] at 768 rows 33.5 → 33.7 µs against the
+    /// wide tile's 30.9, RTX 5090). Qwen3-8B q / k / v [4096 → 6144] then takes the wide tile from 1,024 rows (2,048 rows: 90.2 → 83.6 µs).
     /// </summary>
-    private bool NativeFp4WideRows(long rows, long n, int outputs)
+    private bool NativeFp4WideRows(long rows, long n, int outputs, bool streamK)
     {
         long sms = Math.Max(1L, _opt.ComputeUnits);
         long weightTiles = Grid.Div(n, outputs);
-        long narrowRounds = Grid.Div(Grid.Div(rows, 128) * weightTiles, sms);
-        long wideRounds = Grid.Div(Grid.Div(rows, 256) * weightTiles, sms);
-        return wideRounds * 18 < narrowRounds * 10;
+        double narrowRounds = Fp4Rounds(Grid.Div(rows, 128) * weightTiles, sms, false);
+        double wideRounds = Fp4Rounds(Grid.Div(rows, 256) * weightTiles, sms, streamK);
+        return wideRounds * 1.8 < narrowRounds;
     }
 
     /// <summary>

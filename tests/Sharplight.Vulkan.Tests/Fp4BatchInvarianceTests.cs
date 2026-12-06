@@ -86,6 +86,75 @@ public sealed class Fp4BatchInvarianceTests
     }
 
     /// <summary>
+    /// The FP4 GEMM's stream-K tail (#1961, <c>F4_SK</c>): at 2,048 rows the 256-row tiles of a [1024 → 3072] product (single, with the
+    /// residual add of a fused <c>[Add]+RmsNorm</c> (<c>F4_RES</c>), and the q / k / v group 2048 + 512 + 512 as one multi-output launch) and
+    /// of the dual gate / up [1024 → 1536] x 2 storing the down projection's FP4 rows (<c>F4_QOUT</c>) are 8 x 24 = 192 tiles: one round and
+    /// 22 (170 SMs) or 4 (188 SMs) tiles, so the persistent blocks split the K steps of the last tiles between neighbours, the second
+    /// block continuing from the first one's f32 partial. Every row of the 2,048-row step must come out bit for bit as in a 1,024-row step
+    /// over the same rows (4 x 24 = 96 whole tiles, one round; from 768 rows both steps add the residual in the GEMM's store on the bf16
+    /// residual stream, which smaller steps do in the norm), as without the split.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs")]
+    [InlineData("nvfp4")]
+    public void StreamKRowsMatchSmallerSteps(string fmt)
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "No FP4 GEMM on this device.");
+        const int K = 1024;
+        const int Rows = 2048;
+        const int Chunk = 1024;
+        var tg = new TG();
+        var type = DataType.Get(fmt);
+        var x = tg.InF("x", TG.T, K);
+        var r = tg.InF("r", TG.T, 3072);
+        var h = tg.B.RmsNorm(tg.B.Add(x, x), tg.WF("g1", Rnd.F(K, 31, 0.5f), K), 1e-6f);
+        tg.B.Output("q", tg.B.MatMul(h, tg.RandW("wq", type, 1f, 2048, K)));
+        tg.B.Output("k", tg.B.MatMul(h, tg.RandW("wk", type, 1f, 512, K)));
+        tg.B.Output("v", tg.B.MatMul(h, tg.RandW("wv", type, 1f, 512, K)));
+        tg.B.Output("o", tg.B.RmsNorm(tg.B.Add(r, tg.B.MatMul(x, tg.RandW("wo", type, 0.2f, 3072, K))), tg.WF("g2", Rnd.F(3072, 32, 0.5f), 3072), 1e-6f));
+        var gate = tg.B.MatMul(h, tg.RandW("wg", type, 0.2f, 1536, K));
+        var up = tg.B.MatMul(h, tg.RandW("wu", type, 0.2f, 1536, K));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("wd", type, 0.2f, K, 1536)));
+        var graph = tg.B.Build();
+        var xd = Rnd.F((long)Rows * K, 33);
+        var rd = Rnd.F((long)Rows * 3072, 34);
+        var steps = new List<Step> { new(Rows, 0, (x, xd), (r, rd)) };
+        for (int c = 0; c < Rows; c += Chunk)
+        {
+            int t = Math.Min(Chunk, Rows - c);
+            steps.Add(new Step(t, 0, (x, xd[(c * K)..((c + t) * K)]), (r, rd[(c * 3072)..((c + t) * 3072)])));
+        }
+
+        var outputs = Diff.RunVulkan(graph, steps, maxTokens: Rows);
+        int[] widths = [2048, 512, 512, 3072, K];
+        var whole = outputs[0];
+        for (int s = 1; s < steps.Count; s++)
+        {
+            int first = (s - 1) * Chunk, t = (int)steps[s].T;
+            int wholeBase = 0, chunkBase = 0;
+            for (int o = 0; o < widths.Length; o++)
+            {
+                int width = widths[o];
+                for (int row = 0; row < t; row++)
+                {
+                    for (int i = 0; i < width; i++)
+                    {
+                        float a = whole[wholeBase + (first + row) * width + i], b = outputs[s][chunkBase + row * width + i];
+                        if (BitConverter.SingleToInt32Bits(a) != BitConverter.SingleToInt32Bits(b))
+                        {
+                            Assert.Fail($"{fmt}: output {o}, row {first + row}, column {i}: {a:R} in the {Rows}-row step vs {b:R} in a {t}-row step");
+                        }
+                    }
+                }
+
+                wholeBase += Rows * width;
+                chunkBase += t * width;
+            }
+        }
+    }
+
+    /// <summary>
     /// Cached prompt attention followed by an NVFP4 o projection (the attention's [T, HQ, DV] rows reshaped to [T, HQ · DV]; #1900): from 65
     /// rows the attention writes the projection's FP4 rows itself (<c>attn_prefill_native.cu</c>'s <c>FN_F4OUT</c>, then <c>fp4_rescale</c>;
     /// #1276), smaller steps quantize its f32 rows. Since #1900 both code each group in <c>f4n_qerr</c>'s arithmetic (the other steps run

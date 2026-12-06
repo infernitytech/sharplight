@@ -98,6 +98,21 @@
 // runtime test; 0: never) res is read / y is written as bf16 words (element (t, n) as 16-bit word t Y_STRIDE + n, rounded to nearest even
 // after the f32 add), as gemm_fp8_native.cu's RES16_IN / RES16_OUT.
 //
+// F4_SK (#1961, docs/benchmarks/1961.md; the dense form with tensor copies): a stream-K tail without a change of any sum. Persistent
+// blocks walking whole tiles leave SMs idle in the last round when the tile count is not a multiple of the grid (256 tiles of 256 x 128
+// on 170 SMs: 2 rounds for 1.51 rounds of work; on 188: 1.36). Where the whole tiles would take at most F4_SKROUNDS rounds and leave at
+// least F4_SKIDLE % of the last round's blocks idle, the blocks walk all but the last (tiles mod G) + G tiles as before and split the
+// K steps of those evenly: block b takes the range [b U / G, (b + 1) U / G) of their U steps (split points within F4_SKMIN steps of a
+// tile's edge move onto it where every block keeps more than one tile's steps), so a tile is split between at most two adjacent blocks.
+// The block holding a tile's first steps (its head) computes them before the range's whole tiles and stores the raw f32 accumulators
+// (skw, slot = that block: F4_BM x F4_BN floats in the fragment order, one float4 per accumulator quad and thread) and raises one flag per
+// warp (skf, F4_CWARPS per slot); the block holding the tile's last steps (its tail) computes them last, starting its accumulators from the
+// partial (each warp waits for its flag and resets it, so every launch leaves the flags zero), drops the partial's L2 lines without a
+// write-back (discard.global.L2) and stores the tile. The MMA chain over K is the same as a whole tile's, with the f32 partial as the
+// accumulator in between: the same results bit for bit (also row-invariant: no sum depends on the batch). Heads never wait, so every
+// tail's head completes (the grid is at most one block per SM, all resident). F4_SKRECOMP (default: the dual form) recomputes the
+// schedule from the grid at each change of item instead of holding it in registers.
+//
 // MULTI (2 or 3): the q / k / v group sharing x as one launch over the concatenated rows of its matrices (N all rows, MULTI_O1 /
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.
 //
@@ -175,6 +190,35 @@ typedef unsigned long long f4n_u64;
 #endif
 #if (RES16_IN || RES16_OUT) && !F4_RES
 #error "gemm_fp4_native: RES16_IN / RES16_OUT without F4_RES"
+#endif
+// F4_SKARGS (the dense forms' launches, #1961): the parameters hold skw / skf (the stream-K partials and their flags) before T, in every
+// variant of a launch, whether its tile takes the stream-K tail (F4_SK) or not.
+#ifndef F4_SKARGS
+#define F4_SKARGS 0
+#endif
+#ifndef F4_SK
+#define F4_SK 0
+#endif
+#if F4_SK && !(F4_SKARGS && F4_TMA && !F4_MOE)
+#error "gemm_fp4_native: F4_SK needs F4_SKARGS and the dense form with tensor copies"
+#endif
+// F4_SKMIN: the shortest piece of a split tile in K steps of F4_KS values (a split point closer to a tile's edge moves onto it).
+#ifndef F4_SKMIN
+#define F4_SKMIN ((K / 128) / 8 > 0 ? (K / 128) / 8 : 1)
+#endif
+// F4_SKROUNDS: the split applies where the whole tiles take at most this many rounds of the grid (F4_SKROUNDS - 1 whole ones). Beyond, the last round's idle SMs are a
+// small part and the partials' traffic costs more than they gain (RTX 5090, dual [4096 -> 12288] x 2 at 3,072 rows, 14 rounds: 506 -> 518 µs).
+#ifndef F4_SKROUNDS
+#define F4_SKROUNDS 10
+#endif
+// F4_SKIDLE: ... and where at least this percentage of the last round's blocks would idle (dual [4096 -> 12288] x 2 at 1,536 rows, 6.8
+// rounds: 252 -> 262 µs with the split; at 512 rows, 2.26 rounds: 100 -> 92).
+#ifndef F4_SKIDLE
+#define F4_SKIDLE 30
+#endif
+// F4_SKRECOMP: the schedule is recomputed at each change of item instead of held in registers (default: the dual form, see below).
+#ifndef F4_SKRECOMP
+#define F4_SKRECOMP DUAL
 #endif
 #ifndef F4_WP
 #define F4_WP 0
@@ -383,6 +427,10 @@ struct F4nParams
 #if MULTI > 2
     float* y_2;
 #endif
+#endif
+#if F4_SKARGS
+    float* skw;
+    f4n_u32* skf;
 #endif
     f4n_u32 T;
 #if F4_TMA
@@ -920,7 +968,142 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     // Grid x = token tiles, y = weight tiles; one tile per block.
     const f4n_u32 gx = gridDim.x, gy = gridDim.y, cid = blockIdx.y * gridDim.x + blockIdx.x;
 #endif
+#if F4_SK
+    // The stream-K schedule (F4_SK): skd whole tiles cid, cid + G, ..., then the steps [slo, shi) of the tiles from skBase: the head of
+    // tile skBase + shi / nk (its steps before shi % nk), the whole tiles, the tail of tile skBase + slo / nk (its steps from slo % nk).
+    // Without a split (tiles a multiple of the grid, or too few for whole pieces) every tile is whole, as without F4_SK.
+#if F4_SKRECOMP
+    // The schedule's words (skd whole tiles, skBase, slo, shi) are recomputed from the grid at each change of item (a few per block)
+    // instead of living in registers through the products: the grid's size and index come from volatile reads, which the compiler
+    // cannot hoist. With them in registers the dual form's FP4 row store spilled 128 instead of 16 bytes and ran 1-2 % slower also unsplit.
+    auto skSched = [&](f4n_u32& skd, f4n_u32& skBase, f4n_u32& slo, f4n_u32& shi) {
+        f4n_u32 G, b;
+        asm volatile("mov.u32 %0, %%nctaid.x;\n" : "=r"(G));
+        asm volatile("mov.u32 %0, %%ctaid.x;\n" : "=r"(b));
+        const f4n_u32 n = ((p.T + F4_BM - 1) / F4_BM) * ((N + F4_BOUT - 1) / F4_BOUT), q = n / G, rem = n % G;
+        skd = (n - 1 - b) / G + 1;
+        skBase = slo = shi = 0;
+        if (rem != 0 && q >= 1 && q < F4_SKROUNDS && (G - rem) * 100 >= G * F4_SKIDLE)
+        {
+            // The last round's tiles and one round more: at least one tile's steps per block (U > G nk), and the split points move onto
+            // a tile's edge within F4_SKMIN steps only where every block keeps more than nk steps.
+            const f4n_u32 units = (rem + G) * nk, minp = units >= G * (nk + 2 * F4_SKMIN) ? F4_SKMIN : 1;
+            auto snap = [&](f4n_u32 u) {
+                const f4n_u32 k = u % nk;
+                return k < minp ? u - k : nk - k < minp ? u - k + nk : u;
+            };
+            skd = q - 1;
+            skBase = skd * G;
+            slo = snap((f4n_u32)((f4n_u64)units * b / G));
+            shi = snap((f4n_u32)((f4n_u64)units * (b + 1) / G));
+        }
+    };
+    // Items of the block: skd whole tiles, the head, the range's whole tiles, the tail.
+    auto skItems = [&]() {
+        f4n_u32 skd, skBase, slo, shi;
+        skSched(skd, skBase, slo, shi);
+        const f4n_u32 skTail = slo % nk != 0 ? 1u : 0u;
+        return skd + (shi % nk != 0 ? 1u : 0u) + (shi / nk - slo / nk - skTail) + skTail;
+    };
+    // Item i of the block: its tile id, first and end step, and kind (0 a whole tile, 1 a head: store the partial, 2 a tail: start from
+    // the partial of the block before).
+    auto skItem = [&](f4n_u32 i, f4n_u32& id, f4n_u32& k0, f4n_u32& k1, f4n_u32& kind) {
+        f4n_u32 skd, skBase, slo, shi;
+        skSched(skd, skBase, slo, shi);
+        const f4n_u32 skHead = shi % nk != 0 ? 1u : 0u, skTail = slo % nk != 0 ? 1u : 0u, skFirst = slo / nk + skTail;
+        k0 = 0;
+        k1 = nk;
+        kind = 0;
+        if (i < skd)
+        {
+            id = cid + i * stride;
+            return;
+        }
+        i -= skd;
+        if (skHead)
+        {
+            if (i == 0)
+            {
+                id = skBase + shi / nk;
+                k1 = shi % nk;
+                kind = 1;
+                return;
+            }
+            i--;
+        }
+        if (i < shi / nk - skFirst)
+        {
+            id = skBase + skFirst + i;
+            return;
+        }
+        id = skBase + slo / nk;
+        k0 = slo % nk;
+        kind = 2;
+    };
+#else
+    // F4_SKRECOMP 0: the schedule's words in registers (the single and multi-output forms: recomputing them cost [4096 -> 4096] at 8,192
+    // rows 289 -> 336 µs, RTX 5090).
+    f4n_u32 skd = (tiles - 1 - cid) / stride + 1, skBase = 0, slo = 0, shi = 0;
+    {
+        const f4n_u32 q = tiles / stride, rem = tiles % stride;
+        if (rem != 0 && q >= 1 && q < F4_SKROUNDS && (stride - rem) * 100 >= stride * F4_SKIDLE)
+        {
+            // The last round's tiles and one round more: at least one tile's steps per block (U > G nk), and the split points move onto
+            // a tile's edge within F4_SKMIN steps only where every block keeps more than nk steps.
+            const f4n_u32 units = (rem + stride) * nk, minp = units >= stride * (nk + 2 * F4_SKMIN) ? F4_SKMIN : 1;
+            auto snap = [&](f4n_u32 u) {
+                const f4n_u32 k = u % nk;
+                return k < minp ? u - k : nk - k < minp ? u - k + nk : u;
+            };
+            skd = q - 1;
+            skBase = skd * stride;
+            slo = snap((f4n_u32)((f4n_u64)units * cid / stride));
+            shi = snap((f4n_u32)((f4n_u64)units * (cid + 1) / stride));
+        }
+    }
+    const f4n_u32 skHead = shi % nk != 0 ? 1u : 0u, skTail = slo % nk != 0 ? 1u : 0u, skFirst = slo / nk + skTail;
+    const f4n_u32 skWhole = shi / nk - skFirst, items = skd + skHead + skWhole + skTail;
+    auto skItems = [&]() { return items; };
+    // Item i of the block: its tile id, first and end step, and kind (0 a whole tile, 1 a head: store the partial, 2 a tail: start from
+    // the partial of the block before).
+    auto skItem = [&](f4n_u32 i, f4n_u32& id, f4n_u32& k0, f4n_u32& k1, f4n_u32& kind) {
+        k0 = 0;
+        k1 = nk;
+        kind = 0;
+        if (i < skd)
+        {
+            id = cid + i * stride;
+            return;
+        }
+        i -= skd;
+        if (skHead)
+        {
+            if (i == 0)
+            {
+                id = skBase + shi / nk;
+                k1 = shi % nk;
+                kind = 1;
+                return;
+            }
+            i--;
+        }
+        if (i < skWhole)
+        {
+            id = skBase + skFirst + i;
+            return;
+        }
+        id = skBase + slo / nk;
+        k0 = slo % nk;
+        kind = 2;
+    };
+#endif
+    // The computing side's item: index cit, tile id cti, steps [ckb, cke), kind ckind.
+    f4n_u32 cit = 0, cti, ckb0, cke, ckind;
+    skItem(0, cti, ckb0, cke, ckind);
+    ct = f4n_tile(p, cti, gx, gy);
+#else
     ct = f4n_tile(p, cid, gx, gy);
+#endif
     auto xrow = [&](const F4nTile& t, f4n_u32 r) { return min(t.t0 + r, p.T - 1); };
     // Rows past T are not copied (#1176): their products are never stored (each output row depends on its own A row only), and every
     // block copying the clamped last row makes its bytes an L2 hot spot (dual [4096 -> 12288] x 2 in 16-row tiles of 32 weight rows,
@@ -930,7 +1113,18 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #endif
 #if F4_PERSIST
     // Steps of all this block's tiles: one pipeline over them.
+#if F4_SK
+    f4n_u32 total;
+    {
+#if F4_SKRECOMP
+        f4n_u32 skd, skBase, slo, shi;
+        skSched(skd, skBase, slo, shi);
+#endif
+        total = skd * nk + (shi - slo);
+    }
+#else
     const f4n_u32 total = ((tend - 1 - cid) / stride + 1) * nk;
+#endif
 #endif
 
     // The weight bytes of step kb of tile t into stage s: 9 (NVFP4) or 10 (NVFP4_GS) 16-byte chunks per row. An NVFP4 step starting on
@@ -1042,6 +1236,18 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #if F4_PERSIST
     // The copy side's position: tile lt (id lid), step lkb.
     F4nTile lt = ct;
+#if F4_SK
+    // F4_SK: item lit of the block, steps [lkb, lke).
+    f4n_u32 lit = 0, lid, lkb, lke, lkind;
+    skItem(0, lid, lkb, lke, lkind);
+    auto advance = [&]() {
+        if (++lkb == lke && ++lit < skItems())
+        {
+            skItem(lit, lid, lkb, lke, lkind);
+            lt = f4n_tile(p, lid, gx, gy);
+        }
+    };
+#else
     f4n_u32 lid = cid, lkb = 0;
     auto advance = [&]() {
         if (++lkb == nk)
@@ -1061,6 +1267,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #endif
         }
     };
+#endif
 #endif
 
     float acc[F4_FM][F4_FN][4];
@@ -1331,8 +1538,13 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 advance();
             }
             lt = ct;
+#if F4_SK
+            lit = 0;
+            skItem(0, lid, lkb, lke, lkind);
+#else
             lid = cid;
             lkb = 0;
+#endif
         }
         asm volatile("griddepcontrol.wait;\n" ::: "memory");
         if (lane == 0)
@@ -1898,6 +2110,116 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
         }
     }
 
+#elif F4_SK
+    // F4_SK: a head's raw accumulators into this block's slot of skw (one float4 per quad and thread, coalesced), then the warp's flag; a
+    // tail's accumulators from the slot of the block before, after its warp's flag (reset for the next launch). Plain loads would read
+    // the partials through L1, which is not coherent with the other SM's stores: L2 (.cg) loads and stores.
+    const f4n_u32 ctid = warp * 32 + lane;
+    auto skSave = [&]() {
+        float4* dst = (float4*)(p.skw + (f4n_u64)blockIdx.x * (F4_BM * F4_BN)) + ctid;
+#pragma unroll
+        for (int i = 0; i < F4_FM; i++)
+        {
+#pragma unroll
+            for (int j = 0; j < F4_FN; j++)
+            {
+                __stcg(dst + (i * F4_FN + j) * (F4_CWARPS * 32), make_float4(acc[i][j][0], acc[i][j][1], acc[i][j][2], acc[i][j][3]));
+            }
+        }
+        __threadfence();
+        __syncwarp();
+        if (lane == 0)
+        {
+            asm volatile("st.release.gpu.global.u32 [%0], %1;\n" :: "l"(p.skf + blockIdx.x * F4_CWARPS + warp), "r"(1u) : "memory");
+        }
+    };
+    auto skLoad = [&]() {
+        f4n_u32* flag = p.skf + (blockIdx.x - 1) * F4_CWARPS + warp;
+        f4n_u32 ready;
+        asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(ready) : "l"(flag) : "memory");
+        while (ready == 0)
+        {
+            __nanosleep(64);
+            asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(ready) : "l"(flag) : "memory");
+        }
+        __syncwarp();
+        if (lane == 0)
+        {
+            asm volatile("st.relaxed.gpu.global.u32 [%0], %1;\n" :: "l"(flag), "r"(0u) : "memory");
+        }
+        const float4* src = (const float4*)(p.skw + (f4n_u64)(blockIdx.x - 1) * (F4_BM * F4_BN)) + ctid;
+#pragma unroll
+        for (int i = 0; i < F4_FM; i++)
+        {
+#pragma unroll
+            for (int j = 0; j < F4_FN; j++)
+            {
+                const float4 v = __ldcg(src + (i * F4_FN + j) * (F4_CWARPS * 32));
+                acc[i][j][0] = v.x;
+                acc[i][j][1] = v.y;
+                acc[i][j][2] = v.z;
+                acc[i][j][3] = v.w;
+            }
+        }
+        // The partial is dead now: its L2 lines go without a write-back (lanes 0-3 of each warp, one 128-byte line each of the warp's
+        // 512 bytes per float4 index; after the warp barrier, which orders the warp's loads before them). Written back, the 128 KB per
+        // block of the 256 x 128 tile cost [4096 -> 4096] at 4,096 rows 122 -> 134 µs once the L2 was full (RTX 5090).
+        __syncwarp();
+        if (lane < 4)
+        {
+#pragma unroll
+            for (int q = 0; q < F4_FM * F4_FN; q++)
+            {
+                asm volatile("discard.global.L2 [%0], 128;\n" :: "l"(src - lane + q * (F4_CWARPS * 32) + lane * 8) : "memory");
+            }
+        }
+    };
+    if (ckind == 2)
+    {
+        skLoad();
+    }
+    f4n_u32 ckb = ckb0;
+    for (f4n_u32 it = 0; it < total; it++)
+    {
+        f4n_bar_wait(full + (it % F4_STAGES) * 8, (it / F4_STAGES) & 1);
+        products(it % F4_STAGES, ckb);
+        if (++ckb < cke)
+        {
+            continue;
+        }
+
+        // The item's last step: a head stores its partial, a whole tile or a tail the tile (the next item's first copies are in flight).
+        if (ckind == 1)
+        {
+            skSave();
+        }
+        else
+        {
+            store();
+        }
+#pragma unroll
+        for (int i = 0; i < F4_FM; i++)
+        {
+#pragma unroll
+            for (int j = 0; j < F4_FN; j++)
+            {
+#pragma unroll
+                for (int e = 0; e < 4; e++)
+                {
+                    acc[i][j][e] = 0.0f;
+                }
+            }
+        }
+        if (++cit < skItems())
+        {
+            skItem(cit, cti, ckb, cke, ckind);
+            ct = f4n_tile(p, cti, gx, gy);
+            if (ckind == 2)
+            {
+                skLoad();
+            }
+        }
+    }
 #elif F4_PERSIST
     f4n_u32 ckb = 0;
     for (f4n_u32 it = 0; it < total; it++)
