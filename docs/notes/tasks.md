@@ -158,6 +158,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   shims and switches DNABERT-2's Triton attention off; run it with `python -I` from a scratch folder (fedora-ws: `~/.venvs/vllm`, transformers 5.22).
   Models in `~/models/hf/{nucleotide-transformer-v2-{50m,100m,250m,500m}-multi-species,DNABERT-2-117M,DNA_bert_6}` on fedora-ws. DNA fixtures keep
   each row's 32 most likely entries (4,096+ entry vocabularies would make the full rows megabytes).
+  #1849 (docs/model-support/1849.md): Evo 1 (StripedHyena, canonical `striped_hyena`) is a causal language model with `bio.alphabet` "dna": no
+  `predict_masked`; `BioSequenceModelFactory` gives it `CausalBioSequenceModelClient` (decode graph over one whole sequence: likelihoods,
+  log-likelihood-ratio variant scores, mean-hidden embeddings). New interface members get default implementations so the Studio / server fakes
+  keep compiling. Its Hyena long convolution is the `ModalScan` op (CPU only until #1864). References: `Fixtures/make_evo_reference.py` (own
+  venv: torch CPU + safetensors + einops, no transformers / flash-attn; it streams the 7B block by block in f32 with ~16 GB free); the remote code
+  comes from `~/models/hf/evo-1-131k-base` (the 8k repo has none). Tiny model: artifact `models/tiny-random-evo-issue-1849.tar.gz`.
   #1851 (docs/model-support/1851.md): ESMFold (`facebook/esmfold_v1`, kind `protein-structure`, `IProteinStructurePredictor`). The ESM-2 3B trunk is the
   graph `predict_structure` (`ProteinFoldingHead`: softmax(`esm_s_combine`) mix of `_tapValues` + final norm, then `esm_s_mlp`). Everything after it
   (folding trunk, structure module, heads; weights `esmfold.*`, ~693M f32 params) is host code in `Tasks/Bio/Folding`, because [L, L, C] pair
