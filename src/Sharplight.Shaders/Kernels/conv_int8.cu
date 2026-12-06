@@ -22,14 +22,19 @@
 //                    the int8 channels-last input of the next int8 convolutions (y8 [N][HO][WO][O], the value rounded and clamped: the
 //                    group's output is codes). Stores are predicated (no per-lane branch after the MMAs, docs/notes/cuda.md).
 //  conv_int8_stage : x [N, C, H, W] f32 codes (strides XS_*) to the channels-last int8 form [N][H][W][CP], 4 channels per thread
-//                    (channels past C are 0).
+//                    (channels past C are 0); with S2D space-to-depth [N][H/2][W/2][4 * CP] (#1790: the item of a 2 x 2 block holds its
+//                    pixels in the order (dy, dx, channel), so a stride-2 conv over few channels runs as a stride-1 conv over 4 * CP).
 //
 // Macros: C, CP, CHUNK (4, 8 or 16; CP % CHUNK == 0), H, W, O, HO, WO, KH, KW, SH, SW, PH, PW, DH, DW, KP, WARPS_M, WARPS_N, FM, FN (even),
-// SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8, CI8_BK (64), CI8_STAGES (3); the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W.
+// SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8, CI8_BK (64), CI8_STAGES (3), CI8_B_CA (0); the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W,
+// XS_N, XS_C, XS_H, XS_W, S2D (0).
 typedef unsigned int ci8_u32;
 typedef unsigned long long ci8_u64;
 
 #ifdef KERNEL_CONV_INT8_STAGE
+#ifndef S2D
+#define S2D 0
+#endif
 struct Ci8StageParams
 {
     const float* x;
@@ -67,7 +72,13 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
         word |= ci8_code(v) << (8 * j);
     }
 
-    *(ci8_u32*)(p.y8 + (ci8_u64)pix * CP + c0) = word;
+#if S2D
+    // Space-to-depth (#1790): [N][H/2][W/2][4 * CP], the 2 x 2 pixels of a block in the order (dy, dx, channel).
+    const ci8_u64 at = ((((ci8_u64)n * (H / 2) + h / 2) * (W / 2) + w / 2) * 4 + (h & 1u) * 2 + (w & 1u)) * CP + c0;
+#else
+    const ci8_u64 at = (ci8_u64)pix * CP + c0;
+#endif
+    *(ci8_u32*)(p.y8 + at) = word;
 }
 #else
 
@@ -82,6 +93,9 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
 #endif
 #ifndef SPLIT
 #define SPLIT 1
+#endif
+#ifndef CI8_B_CA
+#define CI8_B_CA 0
 #endif
 #ifndef CI8_EPI_FIELDS
 #define CI8_EPI_FIELDS
@@ -142,9 +156,16 @@ static __device__ __forceinline__ void ci8_cp_a(ci8_u32 dst, const void* src, bo
     asm volatile("cp.async.ca.shared.global [%0], [%1], %2, %3;\n" :: "r"(dst), "l"(src), "n"(CHUNK), "r"(ok ? CHUNK : 0));
 }
 
+// The weight copies: with CI8_B_CA through L1 too (#1790), else through L2 only (.cg). The blocks of an SM read the same weight rows (all
+// blocks of a column tile do), so L1 serves most of them: ResNet-18 QDQ on the RTX 4090, the stem ([64][256] weights) at batch 8 in the
+// harness 20.5 → 16.7 µs (without B copies at all: 15.4), the whole network's GPU time b8 0.259 → 0.253 ms, b32 0.782 → 0.777.
 static __device__ __forceinline__ void ci8_cp16(ci8_u32 dst, const void* src, bool ok)
 {
+#if CI8_B_CA
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 16, %2;\n" :: "r"(dst), "l"(src), "r"(ok ? 16 : 0));
+#else
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" :: "r"(dst), "l"(src), "r"(ok ? 16 : 0));
+#endif
 }
 
 static __device__ __forceinline__ void ci8_commit()

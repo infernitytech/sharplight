@@ -32,6 +32,13 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const int ConvInt8StepK = 64;
 
+    /// <summary>
+    /// The fewest 64-value K steps for which <c>conv_int8.cu</c> takes 128-value steps (<see cref="ChooseConvInt8"/>, #1790): with fewer
+    /// (ResNet's stem: 4, its 1x1 s2 shortcuts: 2 / 4) the 128-value tiles' shared memory allows one block per SM instead of two, which
+    /// costs more than the barriers saved (RTX 4090, ResNet-18 QDQ b8 GPU time 0.253 → 0.250 ms, b1 / b32 within 0.001).
+    /// </summary>
+    private const int ConvInt8WideMinSteps = 8;
+
     /// <summary>Shared memory of <c>conv_int8.cu</c>'s largest tiles with 64-value K steps (<see cref="ConvInt8Config.SharedBytes"/>: 192 rows).</summary>
     private const int ConvInt8SharedBytes = ConvInt8Config.Stages * (128 + 64) * (ConvInt8StepK + 16);
 
@@ -92,6 +99,58 @@ internal sealed partial class GraphLowerer
         => c <= 4 ? (4, 4) : c <= 8 ? (8, 8) : ((c + 15) / 16 * 16, 16);
 
     /// <summary>
+    /// True when the int8 channels-last form of <paramref name="x"/> is stored space-to-depth (#1790): [N][H/2][W/2][4·CP], each item the
+    /// 2 x 2 pixels (dy, dx) of a block in the order (dy, dx, channel), so that its int8 convolutions run as stride-1 convolutions over 4·CP
+    /// channels (16 or 32) and gather 16 bytes per copy instead of CP (<see cref="ConvInt8GeometryOf"/>). On CUDA, for an input of at most 8
+    /// channels (an image) and an even H and W whose int8 readers are all stride-2, undilated convolutions (ResNet's 7x7 s2 stem), unless
+    /// <c>SHARPLIGHT_CONV_INT8_S2D=0</c>.
+    /// </summary>
+    private bool Int8SpaceToDepth(Value x)
+        => DiagnosticSwitches.ConvInt8SpaceToDepth && _compiler.CompilesCuda(_opt.Target) && x.Rank == 4 && !x.Shape.Dims.Skip(1).Any(d => d.IsSymbolic)
+           && ConvInt8Channels(x.Shape[1].Fixed).Channels <= 8 && x.Shape[2].Fixed % 2 == 0 && x.Shape[3].Fixed % 2 == 0
+           && _int8ConvInputs.TryGetValue(x, out var readers) && readers.Count > 0
+           && readers.All(r => r.Op.Name == "Conv" && r.Inputs[0] == x && r.Attributes.Get("strides", new long[] { 1, 1 }) is [2, 2]
+                               && r.Attributes.Get("dilations", new long[] { 1, 1 }) is [1, 1]);
+
+    /// <summary>
+    /// The shape <c>conv_int8</c> runs int8 convolution <paramref name="n"/> as (<see cref="ConvInt8Geometry"/>): the ONNX convolution itself
+    /// over the channels-last input, or for a space-to-depth input (<see cref="Int8SpaceToDepth"/>, #1790) a stride-1 convolution over the
+    /// 2 x 2 blocks: kernel row kh of the original is block row (kh + f) / 2, its parity (kh + f) % 2 the block's dy, with f = pad % 2 front zero
+    /// rows so that every window starts at a block boundary (7x7 s2 pad 3 → 4x4 s1 pad 2 over 16 channels, the same 256-value K: 12 real values
+    /// per tap instead of 3 of 4).
+    /// </summary>
+    private ConvInt8Geometry ConvInt8GeometryOf(Node n)
+    {
+        var w = n.Inputs[1];
+        var a = n.Attributes;
+        long[] st = a.Get("strides", new long[] { 1, 1 });
+        long[] pd = a.Get("pads", new long[] { 0, 0, 0, 0 });
+        long[] dl = a.Get("dilations", new long[] { 1, 1 });
+        long c = w.Shape[1].Fixed, kh = w.Shape[2].Fixed, kw = w.Shape[3].Fixed;
+        var (cp, chunk) = ConvInt8Channels(c);
+        ConvInt8Geometry g;
+        if (Int8SpaceToDepth(n.Inputs[0]))
+        {
+            long fh = pd[0] % 2, fw = pd[1] % 2;
+            g = new ConvInt8Geometry(c, 4 * cp, 4 * cp, 16, (kh + fh + 1) / 2, (kw + fw + 1) / 2, 1, 1, (pd[0] + fh) / 2, (pd[1] + fw) / 2, 1, 1, 0, (int)fh, (int)fw, true);
+        }
+        else
+        {
+            g = new ConvInt8Geometry(c, c, cp, chunk, kh, kw, st[0], st[1], pd[0], pd[1], dl[0], dl[1], 0, 0, 0, false);
+        }
+
+        return g with { Kp = (g.Kh * g.Kw * g.Cp + ConvInt8StepK - 1) / ConvInt8StepK * ConvInt8StepK };
+    }
+
+    /// <summary>
+    /// How <c>conv_int8</c> runs an int8 convolution (<see cref="ConvInt8GeometryOf"/>): the channels of the channels-last input it reads
+    /// (<c>C</c>, <c>CP</c>; <see cref="InputChannels"/> those of the ONNX input), the bytes per copy, the kernel, strides, begin pads and
+    /// dilations, the padded reduction length KP, and for a space-to-depth input the front zero rows / columns of the kernel (#1790).
+    /// </summary>
+    private readonly record struct ConvInt8Geometry(long InputChannels, long C, long Cp, int Chunk, long Kh, long Kw, long Sh, long Sw, long Ph, long Pw,
+        long Dh, long Dw, long Kp, int FrontRows, int FrontColumns, bool SpaceToDepth);
+
+    /// <summary>
     /// Counts the int8 convolution readers of each value (<see cref="_int8ConvInputs"/>), so that the value's int8 channels-last form is
     /// written once: by its producer where that is an int8 convolution with whole 16-channel items (<see cref="Int8OutputFor"/>) or a
     /// fused elementwise group (<see cref="TryLowerElementwiseInt8"/>, #1722), else staged by its first reader for the others.
@@ -148,7 +207,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The int8 channels-last form [N][H][W][CP] of convolution <paramref name="n"/>'s input: written by its producer or an earlier reader,
-    /// else staged here from the f32 codes (<c>conv_int8_stage</c>; kept for the value's other int8 readers).
+    /// else staged here from the f32 codes (<c>conv_int8_stage</c>; kept for the value's other int8 readers). Space-to-depth
+    /// (<see cref="Int8SpaceToDepth"/>, #1790): [N][H/2][W/2][4·CP].
     /// </summary>
     private TensorRef ConvInt8Input(Node n, long cp)
     {
@@ -159,7 +219,8 @@ internal sealed partial class GraphLowerer
         }
 
         var x = Ref(value);
-        long[] shape = [x.Shape[0], x.Shape[2], x.Shape[3], cp];
+        bool s2d = Int8SpaceToDepth(value);
+        long[] shape = s2d ? [x.Shape[0], x.Shape[2] / 2, x.Shape[3] / 2, 4 * cp] : [x.Shape[0], x.Shape[2], x.Shape[3], cp];
         TensorRef y;
         if (_int8ConvInputs.GetValueOrDefault(value)?.Count > 1)
         {
@@ -177,7 +238,7 @@ internal sealed partial class GraphLowerer
         bool cuda = _compiler.CompilesCuda(_opt.Target);
         string suffix = cuda ? "ull" : "";
         var macros = Macros(("KERNEL_CONV_INT8_STAGE", 1), ("C", c), ("CP", cp), ("H", x.Shape[2]), ("W", x.Shape[3]),
-            ("XS_N", x.Strides[0] + suffix), ("XS_C", x.Strides[1] + suffix), ("XS_H", x.Strides[2] + suffix), ("XS_W", x.Strides[3] + suffix));
+            ("XS_N", x.Strides[0] + suffix), ("XS_C", x.Strides[1] + suffix), ("XS_H", x.Strides[2] + suffix), ("XS_W", x.Strides[3] + suffix), ("S2D", s2d));
         var kernel = cuda
             ? _compiler.CompileCuda("conv_int8.cu", "", "conv_int8_stage", 256, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken)
             : Lib("conv_int8.slang", "conv_int8_stage", macros);
@@ -190,9 +251,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The int8 weights of int8 convolution weight <paramref name="weight"/> ([O, C, KH, KW], rows int8 codes times one scale): [O][KP]
     /// codes tap-major (k = tap · CP + channel; zero codes for the padding channels and past the taps, KP a multiple of
-    /// <see cref="ConvInt8StepK"/>) and the f32 row scales [O], both derived on the host when uploaded.
+    /// <see cref="ConvInt8StepK"/>) and the f32 row scales [O], both derived on the host when uploaded. Space-to-depth (#1790,
+    /// <see cref="ConvInt8GeometryOf"/>): k = (block tap · 4 + dy · 2 + dx) · CP + channel of the original tap (kh, kw) = (2 · a + dy − f,
+    /// 2 · b + dx − f), zero where that lies outside the kernel.
     /// </summary>
-    private (TensorRef Codes, TensorRef Scales) ConvInt8Weights(Value weight, long cp, long kp)
+    private (TensorRef Codes, TensorRef Scales) ConvInt8Weights(Value weight, ConvInt8Geometry g)
     {
         if (_convInt8Weights.TryGetValue(weight, out var cached))
         {
@@ -201,7 +264,10 @@ internal sealed partial class GraphLowerer
 
         long rows = weight.Shape[0].Fixed;
         long channels = weight.Shape[1].Fixed;
-        long taps = weight.Shape[2].Fixed * weight.Shape[3].Fixed;
+        long kh = weight.Shape[2].Fixed, kw = weight.Shape[3].Fixed;
+        long taps = kh * kw;
+        long kp = g.Kp;
+        long cp = g.SpaceToDepth ? g.Cp / 4 : g.Cp;
         var codes = new Lazy<(sbyte[] Codes, float[] Scales)>(() => QuantizedProducts.ConvCodes(weight)
             ?? throw new InvalidOperationException($"Conv weight {weight.Name} carries {StandardOps.Int8CodesAttribute} but its rows are not int8 codes times one scale."));
         byte[] TapMajor()
@@ -214,7 +280,14 @@ internal sealed partial class GraphLowerer
                 {
                     for (long t = 0; t < taps; t++)
                     {
-                        bytes[o * kp + t * cp + c] = (byte)values[(o * channels + c) * taps + t];
+                        long k = t * cp + c;
+                        if (g.SpaceToDepth)
+                        {
+                            long rh = t / kw + g.FrontRows, rw = t % kw + g.FrontColumns;
+                            k = (((rh / 2) * g.Kw + rw / 2) * 4 + (rh % 2) * 2 + rw % 2) * cp + c;
+                        }
+
+                        bytes[o * kp + k] = (byte)values[(o * channels + c) * taps + t];
                     }
                 }
             }
@@ -229,7 +302,7 @@ internal sealed partial class GraphLowerer
         WeightInfo Cached(string suffix, DataType type, Shape shape, Func<byte[]> produce)
             => weight.Kind == ValueKind.Weight ? DerivedWeightCache.Get(weight.Weight!, (suffix, rows, cp, kp), () => Create(suffix, type, shape, produce)) : Create(suffix, type, shape, produce);
 
-        var codeInfo = Cached("int8:tap-major", DataType.I8, new Shape(rows, kp), TapMajor);
+        var codeInfo = Cached(g.SpaceToDepth ? $"int8:s2d{g.FrontRows}{g.FrontColumns}" : "int8:tap-major", DataType.I8, new Shape(rows, kp), TapMajor);
         var scaleInfo = Cached("int8:scales", DataType.F32, new Shape(rows), Scales);
         var codeRef = new TensorRef(NewBuffer(BufferKind.Weight, codeInfo.Name, codeInfo.ByteSize, w: codeInfo), 0, DataType.I8, [rows, kp], [kp, 1], null);
         var scaleRef = new TensorRef(NewBuffer(BufferKind.Weight, scaleInfo.Name, scaleInfo.ByteSize, w: scaleInfo), 0, DataType.F32, [rows], [1], null);
@@ -275,14 +348,14 @@ internal sealed partial class GraphLowerer
     private ConvInt8Config ChooseConvInt8(long pixels, long o, long steps)
     {
         var cfg = ChooseConvInt8Tiles(pixels, o, steps);
-        if (!_compiler.CompilesCuda(_opt.Target) || steps % 2 != 0)
+        if (!_compiler.CompilesCuda(_opt.Target) || steps % 2 != 0 || steps < (DiagnosticSwitches.ConvInt8WideMinSteps ?? ConvInt8WideMinSteps))
         {
             return cfg;
         }
 
         // conv_int8.cu takes 128 values per K step where KP is a multiple of 128 (#1724, RTX 4090, ResNet-18 QDQ in the harness: half the
         // barriers and waits per value; 3x3 128→128 at batch 8 10.3 → 8.6 µs, 256→256 12.2 → 9.3, 512→512 split in two 13.5 → 11.3). The
-        // split keeps its number of ways.
+        // split keeps its number of ways. Not for short reductions (ConvInt8WideMinSteps, #1790).
         long wide = steps / 2;
         long perSplit = (wide + cfg.Split - 1) / cfg.Split;
         var deep = new ConvInt8Config(cfg.WarpsM, cfg.WarpsN, (int)((wide + perSplit - 1) / perSplit), (int)perSplit, 2 * ConvInt8StepK);
@@ -419,8 +492,8 @@ internal sealed partial class GraphLowerer
     {
         var w = n.Inputs[1];
         var output = n.Output;
-        long o = w.Shape[0].Fixed, c = w.Shape[1].Fixed;
-        long kp = (w.Shape[2].Fixed * w.Shape[3].Fixed * ConvInt8Channels(c).Channels + ConvInt8StepK - 1) / ConvInt8StepK * ConvInt8StepK;
+        long o = w.Shape[0].Fixed;
+        long kp = ConvInt8GeometryOf(n).Kp;
         long hwo = output.Shape[2].Fixed * output.Shape[3].Fixed;
         string? symbol = output.Shape[0].IsSymbolic ? output.Shape[0].Symbol : null;
         long first = symbol is null ? output.Shape[0].Fixed : 1;
@@ -475,16 +548,12 @@ internal sealed partial class GraphLowerer
         }
 
         var w = n.Inputs[1];
-        var a = n.Attributes;
-        long[] st = a.Get("strides", new long[] { 1, 1 });
-        long[] pd = a.Get("pads", new long[] { 0, 0, 0, 0 });
-        long[] dl = a.Get("dilations", new long[] { 1, 1 });
-        long o = w.Shape[0].Fixed, c = w.Shape[1].Fixed, kh = w.Shape[2].Fixed, kw = w.Shape[3].Fixed;
-        var (cp, chunk) = ConvInt8Channels(c);
-        long kp = (kh * kw * cp + ConvInt8StepK - 1) / ConvInt8StepK * ConvInt8StepK;
+        long o = w.Shape[0].Fixed;
+        var g = ConvInt8GeometryOf(n);
+        long kp = g.Kp;
         long steps = kp / ConvInt8StepK;
-        var (codes, scales) = ConvInt8Weights(w, cp, kp);
-        var x = ConvInt8Input(n, cp);
+        var (codes, scales) = ConvInt8Weights(w, g);
+        var x = ConvInt8Input(n, ConvInt8Channels(g.InputChannels).Channels);
         TensorRef? bias = n.Inputs.Length > 2 ? AsDenseF32(Ref(n.Inputs[2]), "conv-bias") : null;
         var outputValue = fused?.Output ?? n.Output;
         var y = Produce(outputValue);
@@ -523,8 +592,8 @@ internal sealed partial class GraphLowerer
 
         var common = new List<(string, object)>
         {
-            ("C", c), ("CP", cp), ("CHUNK", chunk), ("H", x.Shape[1]), ("W", x.Shape[2]), ("O", o), ("HO", ho), ("WO", wo), ("KH", kh), ("KW", kw),
-            ("SH", st[0]), ("SW", st[1]), ("PH", pd[0]), ("PW", pd[1]), ("DH", dl[0]), ("DW", dl[1]), ("KP", kp), ("FM", 2), ("FN", 4),
+            ("C", g.C), ("CP", g.Cp), ("CHUNK", g.Chunk), ("H", x.Shape[1]), ("W", x.Shape[2]), ("O", o), ("HO", ho), ("WO", wo), ("KH", g.Kh), ("KW", g.Kw),
+            ("SH", g.Sh), ("SW", g.Sw), ("PH", g.Ph), ("PW", g.Pw), ("DH", g.Dh), ("DW", g.Dw), ("KP", kp), ("FM", 2), ("FN", 4),
             ("HAS_BIAS", bias is not null), ("CI8_Y", int8Out is not { Only: true }), ("CI8_Y8", int8Out is not null),
         };
         if (ConvOutputGap(y) is var gap and > 0)
@@ -541,6 +610,11 @@ internal sealed partial class GraphLowerer
             {
                 macros["CI8_BK"] = cfg.StepK.ToString(CultureInfo.InvariantCulture);
                 macros["CI8_STAGES"] = ConvInt8Config.Stages.ToString(CultureInfo.InvariantCulture);
+                if (DiagnosticSwitches.ConvInt8WeightsL1)
+                {
+                    macros["CI8_B_CA"] = "1";
+                }
+
                 kernel = _compiler.CompileCuda("conv_int8.cu", prefix, "conv_int8", cfg.Threads, cfg.SharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             }
             else
@@ -559,7 +633,9 @@ internal sealed partial class GraphLowerer
 
         var epilogueArgs = epilogue?.Args ?? [];
         Node[] nodes = fused is null ? [n] : [n, .. fused.Group];
-        string label = $"conv {n.Output.Name} [{c}→{o} {kh}x{kw} s{st[0]} g1]{(fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]")} int8"
+        long[] st = n.Attributes.Get("strides", new long[] { 1, 1 });
+        string label = $"conv {n.Output.Name} [{g.InputChannels}→{o} {w.Shape[2].Fixed}x{w.Shape[3].Fixed} s{st[0]} g1]{(fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(u => u.Op.Name))}]")} int8"
+                       + (g.SpaceToDepth ? " s2d" : "")
                        + (int8Out is { Only: true } ? " int8 out only" : fused?.Codes is not null ? " +int8 codes out" : int8Out is not null ? " +int8 out" : "");
         var writes = new List<TensorRef>();
         if (int8Out is not { Only: true })

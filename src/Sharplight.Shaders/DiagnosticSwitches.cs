@@ -682,6 +682,24 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8Codes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_CODES");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_S2D=0</c>: a stride-2 int8 convolution over at most 8 input channels (ResNet's 7x7 stem) reads the plain
+    /// channels-last input with CP-byte copies instead of its space-to-depth form as a stride-1 convolution over 4·CP channels (#1790).
+    /// </summary>
+    public static bool ConvInt8SpaceToDepth { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_S2D");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_B_L1=0</c>: <c>conv_int8.cu</c> copies the weights through L2 only (<c>cp.async.cg</c>) instead of through L1
+    /// too (<c>CI8_B_CA</c>, #1790).
+    /// </summary>
+    public static bool ConvInt8WeightsL1 { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_B_L1");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_WIDE_MIN=steps</c>: the fewest 64-value K steps for which <c>conv_int8.cu</c> takes 128-value steps (#1724,
+    /// #1790).
+    /// </summary>
+    public static int? ConvInt8WideMinSteps { get; } = ReadInt("SHARPLIGHT_CONV_INT8_WIDE_MIN");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_MMQ_SLICED_EPILOGUE=0</c>: a product whose columns are sliced into the members of a QDQ encoder's merged q / k / v
     /// projection stores its own group's output, and each member's group (output quantize / dequantize, bias) runs as its own launch,
     /// instead of the dense int8 MMA GEMM storing every member's group output (#1710).
