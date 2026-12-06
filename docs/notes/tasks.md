@@ -333,7 +333,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Bio sequence HTTP (#1832, #1847): `/v1/bio/embeddings|predict|variants|contacts` (`BioSequenceApi`, host task models only), Sharplight.Serving.Tests `BioSequenceApiRealTests`
   (ESM-2 8M from `~/models/hf/esm2_t6_8M_UR50D`, reference fixture linked from Embeddings.Tests) and `BioSequenceApiTests` (fake model; contacts).
 - ESMFold's folding trunk on GPUs (#1870): `Architectures/FoldingTrunkGraph` builds the 48 blocks with static shapes for one padded length (multiple
-  of 64; `DeviceFoldingTrunk` keeps compiled lengths while Σ P² ≤ 2 · 512², #1920 — a new length costs 3-4 s of host lowering, no NVRTC, the
+  of 64; `DeviceFoldingTrunk` keeps compiled lengths while Σ P² ≤ 2 · 512², #1920 — a new length costs 3-4 s of host lowering (since #1951 plus a one-time NVRTC compile of the structure module's shape-specialized kernels per machine and length), the
   weights are shared between lengths). Since #1920 the graph is a whole pass: recycling norms + distogram /
   relative-position embeddings (i32 `Gather` inputs), `trunk2sm`, the structure module's `layer_norm_z` + IPA `linear_b`, and the aligned-error
   head; the recycled raw s / z come back in the padded layout and go in again untouched (`EsmFold.RunOnDevice`). Since #1951 the structure
