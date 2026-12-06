@@ -547,7 +547,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   with shared scalars) stores the pooled f32 / int8 codes. Such stems read the image space-to-depth (`Int8SpaceToDepth`, only for convs in
   `_pooledConvs`: [N][H/2][W/2][4·CP], the conv as stride 1 over 4·CP channels, 16-byte copies; without the fold it is slower in the graph,
   b32 77 → 88 µs). The stem's main loop is gather-bound (~73 µs at b32 with no output at all), not bound by its output.
-  ResNet-18 QDQ b32 0.764 → 0.737 ms. `SHARPLIGHT_CONV_INT8_POOL_CONV=0` / `SHARPLIGHT_CONV_INT8_S2D=0` off,
+  ResNet-18 QDQ b32 0.748 → 0.714 ms. `SHARPLIGHT_CONV_INT8_POOL_CONV=0` / `SHARPLIGHT_CONV_INT8_S2D=0` off,
   `SHARPLIGHT_CONV_INT8_POOL_ROWS=128|256` / `_POOL_STAGES` for A/B. The stem is otherwise bound by its QDQ → ReLU → QDQ store epilogue (#1903).
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float
