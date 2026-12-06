@@ -114,8 +114,8 @@ public class MusicGenTests
     }
 
     /// <summary>
-    /// The music generator of a model; skips the 3.3 B melody models where they do not fit: at the default MatrixPrecision.Strict a GPU holds
-    /// ~20 GB for their decoder, more than a 24 GB GPU has next to the codec (#935; SHARPLIGHT_MATRIX_PRECISION=reduced takes ~15 GB).
+    /// The music generator of a model; skips the 3.3 B melody models where they do not fit: their f32 decoder takes ~9.8 GB on a GPU (#1823:
+    /// ~20 GB before, when the split-f16 GEMM's host-split copy was held beside the f32 weights; a 24 GB GPU fits them now).
     /// </summary>
     private static IMusicGenerator ClientOrSkip(TaskModel model, string name)
     {
@@ -125,7 +125,7 @@ public class MusicGenTests
         }
         catch (InsufficientMemoryException error) when (name.EndsWith("-melody-large", StringComparison.Ordinal))
         {
-            Assert.Skip($"{name} does not fit the device at this precision (SHARPLIGHT_MATRIX_PRECISION=reduced fits 24 GB): {error.Message}");
+            Assert.Skip($"{name} does not fit the device: {error.Message}");
             throw;
         }
     }

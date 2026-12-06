@@ -46,6 +46,13 @@
 #ifndef SPLIT_W16
 #define SPLIT_W16 0
 #endif
+// W_F32 (gemm_cm2 with GEMM_SPLIT, three products, no GEMM_FRAG8; #1823): p.w is the f32 weight matrix itself (dense rows of K
+// values), split into hi / lo parts while staged (split_h2 on each row times p.ws, as the host split rounds) instead of the host's
+// split copy (per row K hi halves, then K lo halves). Same bytes per value read; the device holds the f32 weights once instead of
+// beside an equally large split copy (the matvec rows read the f32 weights anyway).
+#ifndef W_F32
+#define W_F32 0
+#endif
 // MM_EPI (gemm_cm2 with SPLITK 1 (split-f16 or, #1707, f16 activations; with X_RS the row scales are undone before it), its
 // slice-sum and fused split-K forms, splitk_reduce): the including generated source defines
 // `float mm_epi(float m0, float a0, float a1, float a2)`, an elementwise group applied to each result m0 in the store, which
@@ -3688,6 +3695,23 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
           { uint4* hp = (uint4*)(uint64_t(wbase) + uint64_t(row) * 2 * uint64_t(K) + uint64_t(g) * 32);  \
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
     #define WSTAGE(set, it, ob, row) { GSTORE8(gB, ob, ws[set][it][0]) GSTORE8(gB, (ob) + 1, ws[set][it][1]) }
+#elif GEMM_SPLIT && !SPLIT_W16 && W_F32
+#if !SPLIT_LO || GEMM_FRAG8
+#error "W_F32 is gemm_cm2's three-product split-f16 form (no SPLIT_PARTS 1, GEMM_FRAG8)"
+#endif
+    // The 16 f32 values of the group stay raw in the hi / lo prefetch registers (as many words as the host's split parts) with their
+    // row's scale and are split when staged, after the MMAs, so the loads stay in flight during them.
+    float wsc[GPF][GB_PER_T];
+    #define WLOAD(set, it, row, g)                                                                      \
+        { ws[set][it][0] = 0; ws[set][it][1] = 0; wsl[set][it][0] = 0; wsl[set][it][1] = 0; wsc[set][it] = 0; \
+          if (N % GBN == 0 || (row) < N)                                                                \
+          { uint4* fp = (uint4*)(uint64_t(wbase) + uint64_t(row) * 4 * uint64_t(K) + uint64_t(g) * 64);  \
+            ws[set][it][0] = GW_LOAD16(fp); ws[set][it][1] = GW_LOAD16(fp + 1);                         \
+            wsl[set][it][0] = GW_LOAD16(fp + 2); wsl[set][it][1] = GW_LOAD16(fp + 3); wsc[set][it] = p.ws[row]; } }
+    #define WSTAGE(set, it, ob, row)                                                                    \
+        { uint4 h0, h1, l0, l1;                                                                         \
+          split16_f32(ws[set][it][0], ws[set][it][1], wsl[set][it][0], wsl[set][it][1], wsc[set][it], h0, h1, l0, l1); \
+          GSTORE8(gB, ob, h0) GSTORE8(gB, (ob) + 1, h1) GSTORE8(gBl, ob, l0) GSTORE8(gBl, (ob) + 1, l1) }
 #elif GEMM_SPLIT && !SPLIT_W16
     #define WLOAD(set, it, row, g)                                                                      \
         { ws[set][it][0] = 0; ws[set][it][1] = 0; wsl[set][it][0] = 0; wsl[set][it][1] = 0;             \

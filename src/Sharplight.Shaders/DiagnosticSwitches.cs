@@ -1261,6 +1261,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
+    /// Key ranges of bidirectional <c>fe</c> on encoder tiles, overriding the fill rule of <c>GraphLowerer.FlashKeySplits</c>
+    /// (measurement knob, #1822): <c>SHARPLIGHT_ATTN_FE_RANGES=N</c> (1-8) takes N ranges wherever the rule may split, still at most one
+    /// range per 32-key tile pair. Unset: the rule.
+    /// </summary>
+    public static int? AttentionEncoderRanges { get; } = ReadInt("SHARPLIGHT_ATTN_FE_RANGES") is int ranges and >= 1 and <= 8 ? ranges : null;
+
+    /// <summary>
     /// True (default): bidirectional attention on <c>fe</c>'s register softmax takes 64-query blocks with 32-key tiles (#1693);
     /// <c>SHARPLIGHT_ATTN_FE_ENCODER_TILES=0</c> keeps the 128-query blocks with 64-key tiles of causal prefill.
     /// </summary>
@@ -1421,6 +1428,13 @@ internal static class DiagnosticSwitches
     /// (<c>CompileOptions.SplitHalfMatMul</c>); <c>SHARPLIGHT_GEMM_SPLIT_F16=0</c> keeps them on the f32 SIMT GEMM.
     /// </summary>
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
+
+    /// <summary>
+    /// True (default) when gemm_cm2's three-product split-f16 form on f32 weights reads the f32 weights and splits them while staging
+    /// (<c>W_F32</c>, #1823) instead of a hi / lo copy split on the host: the device then holds an f32 checkpoint's matmul weights once
+    /// instead of twice (the matvec rows read the f32 weights). <c>SHARPLIGHT_GEMM_SPLIT_ON_LOAD=0</c> uploads the host-split copy again.
+    /// </summary>
+    public static bool GemmSplitOnLoad { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_ON_LOAD");
 
     /// <summary>
     /// True (default) when f32-weight matmuls under reduced precision with f16 activations take the split-f16 GEMM's single scaled
