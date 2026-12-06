@@ -182,8 +182,10 @@ internal sealed partial class GraphLowerer
         units = GatherMultiGemmMembers(units);
 
         PlanConvPools(units);
+        PlanInt8Residuals(units);
         ComputeLiveness(units);
         ExtendChannelsLastSources();
+        ExtendInt8Residuals();
         ExtendConvConcatParts();
         ExtendScaledConcatTargets();
         PlanSharedConcatBuffers(units);

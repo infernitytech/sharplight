@@ -606,6 +606,75 @@ public sealed class QuantizedProductGemmTests
     }
 
     /// <summary>
+    /// An identity residual block as ResNet's QDQ files have it (#1924): x → QDQ → 3x3 conv → ReLU → QDQ = h0 (codes for the block's first
+    /// conv, dequantized for its shortcut); h0 → conv → ReLU → QDQ → conv → QDQ, + h0 → ReLU → QDQ = h1 (an output, and the codes of a last
+    /// conv → ReLU → QDQ = y). The second conv's store reads the shortcut h0 as its int8 codes times the scale.
+    /// </summary>
+    private static (ComputeGraph Graph, Value X) QdqIdentityBlock(int c, int size, int o)
+    {
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, c, size, size);
+        Value Constant(string name, float[] data, params long[] dims)
+            => b.Constant(name, DataType.F32, new Shape([.. dims.Select(d => (Dim)d)]), System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()).ToArray());
+        Value Qdq(Value v, float s)
+        {
+            var scale = Constant($"q{s:R}", [s], 1);
+            return b.Mul(b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, scale)])], Attributes.From(("min", -128f), ("max", 127f))), scale);
+        }
+
+        float[] Weights(int rows, int row, int seed)
+        {
+            var codes = Rnd.F((long)rows * row, seed, 127f);
+            var weights = new float[codes.Length];
+            for (int r = 0; r < rows; r++)
+            {
+                for (int i = 0; i < row; i++)
+                {
+                    weights[r * row + i] = MathF.Round(codes[r * row + i]) * 0.0002f * (1 + r % 5);
+                }
+            }
+
+            return weights;
+        }
+
+        Value Conv(string name, Value input, int inputs, int seed)
+            => b.Emit1("Conv", [input, tg.WF(name, Weights(o, inputs * 9, seed), o, inputs, 3, 3), Constant(name + ".b", Rnd.F(o, seed + 1, 0.5f), o)],
+                Attributes.From(("pads", new long[] { 1, 1, 1, 1 })));
+
+        var h0 = Qdq(b.Emit1("Relu", [Conv("w0", Qdq(x, InputScale), c, 1924)]), OutputScale);
+        var main = Qdq(Conv("w2", Qdq(b.Emit1("Relu", [Conv("w1", h0, o, 1926)]), OutputScale), o, 1928), 0.04f);
+        var h1 = Qdq(b.Emit1("Relu", [b.Add(main, h0)]), OutputScale);
+        b.Output("y", Qdq(b.Emit1("Relu", [Conv("w3", h1, o, 1930)]), OutputScale));
+        b.Output("h", h1);
+        return (GraphOptimizer.Default.Optimize(b.Build()).Graph, x);
+    }
+
+    [Theory]
+    [InlineData(16, 14, 64, false)] // 9 K steps: no split at any batch, so h0's producer stores only its codes
+    [InlineData(16, 32, 128, true)] // 18 K steps: on 128 SMs the second conv splits K at 1 sequence (its group a separate launch reading h0 as f32), not at 4
+    public void QdqIdentityResidualReadsTheShortcutCodes(int c, int size, int o, bool twoBatches)
+    {
+        Gpu.Require();
+        var (g, x) = QdqIdentityBlock(c, size, o);
+        Assert.All(g.Nodes.Where(n => n.Op.Name == "Conv"), n => Assert.True(n.Attributes.Get(StandardOps.Int8CodesAttribute, false)));
+        var labels = new List<string>();
+        Step At(int t) => new(t, 0, [(x, Rnd.F((long)t * c * size * size, 5 + t, 2f))]);
+        Diff.Check("Conv.qdq-int8-identity", g, twoBatches ? [At(1), At(4)] : [At(2)], atol: OutputScale * 4.01, rtol: 1e-4, maxTokens: 4,
+            what: $"c {c} o {o} size {size}", inspect: model => labels.AddRange(model.Segments.SelectMany(s => ConvChannelsLastTests.LaunchLabels(s) ?? [])));
+
+        TestContext.Current.SendDiagnosticMessage(string.Join(" | ", labels));
+        Assert.SkipUnless(Int8ConvAvailable && TestSwitches.Provider == "cuda" && Sharplight.Shaders.DiagnosticSwitches.ConvInt8ResidualCodes,
+            "The residual from codes is CUDA's conv_int8.cu (SHARPLIGHT_CONV_INT8_RESIDUAL_CODES not 0).");
+        Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("Add", StringComparison.Ordinal)
+                                     && l.Contains("residual from codes", StringComparison.Ordinal));
+        if (!twoBatches)
+        {
+            Assert.Contains(labels, l => l.StartsWith("conv ", StringComparison.Ordinal) && l.Contains("int8 codes out only", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
     /// The launches of a LayerNorm → QDQ → int8 product layer per step, lowered without a device for a Vulkan target with int8 matrices
     /// (#1702): from the int8 GEMMs' first row (33) the LayerNorm, the codes and their q8_1 rows are one row kernel and nothing quantizes
     /// or converts the codes; below it the GEMM's f16 path converts them (17-32 rows: the row kernel's f16 copy) and the int-dot rows

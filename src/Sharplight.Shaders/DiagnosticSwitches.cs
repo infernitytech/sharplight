@@ -701,6 +701,13 @@ internal static class DiagnosticSwitches
     public static bool ConvInt8PoolConv { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_POOL_CONV");
 
     /// <summary>
+    /// <c>SHARPLIGHT_CONV_INT8_RESIDUAL_CODES=0</c>: the residual operand of a CUDA int8 convolution's store epilogue that dequantizes int8
+    /// codes with an int8 channels-last form (<c>codes · s</c>, ResNet's identity shortcuts) is read as its stored f32 value instead of as
+    /// the code times s, and its producer keeps storing that f32 value (#1924).
+    /// </summary>
+    public static bool ConvInt8ResidualCodes { get; } = IsNotZero("SHARPLIGHT_CONV_INT8_RESIDUAL_CODES");
+
+    /// <summary>
     /// <c>SHARPLIGHT_CONV_INT8_POOL_ROWS=128|256</c>: the conv pixels per block of an int8 convolution with a folded max pool (#1904);
     /// unset: the one computing the fewest rows.
     /// </summary>
