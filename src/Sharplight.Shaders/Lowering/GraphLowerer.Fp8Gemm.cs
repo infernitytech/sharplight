@@ -107,7 +107,7 @@ internal sealed partial class GraphLowerer
         bool uniform = UniformFp8ScaleGroups(p.Node.Inputs[1], p.W);
         // Batch-invariant serving (#1508): one K split for every row count where the decode grid does not fill the GPU.
         int split = BatchInvariantFp8(p.W.Type, p.N, p.K) ? BatchInvariantFp8Split(p) : 1;
-        if (split > 1 && GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1)) == 0)
+        if (split > 1 && GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1), fp8: true) == 0)
         {
             EmitNativeFp8SplitDecode(p, quantized, xcap, min, Math.Min(max, BatchInvariantFp8SplitLaunchMaxRows), split);
             var sliced = max > BatchInvariantFp8SplitLaunchMaxRows ? NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, kSplit: split) : [];
@@ -129,8 +129,9 @@ internal sealed partial class GraphLowerer
         bool? streamK = NativeFp8TensorCopies ? false : null;
         // Every batch from 65 rows (above the decode form) runs gemm_fp8_native.cu's tiles or, on tensor copies, the 128-row tiles of
         // gemm_fp8_tma.cu (tile by tile, stream-K, or the q / k / v group's multi-output form); all of them then store the output as bf16
-        // where only a fused norm group (#1247) or, under Reduced, a causal conv1d (#1305) reads it (#1300 for the tensor-copy forms).
-        long y16Min = GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1));
+        // where only a fused norm group (#1247), a causal conv1d (#1305) or an attention layer's q / k / v readers (#1373) read it (#1300 for the
+        // tensor-copy forms); the latter two under every precision but Full (#1914).
+        long y16Min = GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1), fp8: true);
         var variants = NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK, y16Min);
         var streamKVariants = streamK is null ? [] : NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK: true, y16Min: y16Min);
         void EmitMatMulStreamK(KernelVariant[] sk) => EmitStreamK($"{MatMulLabel(p)} fp8 native", [p.Node], sk,

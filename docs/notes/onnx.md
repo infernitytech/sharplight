@@ -103,13 +103,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   ReLU → input QDQ every int8 conv of a QDQ CNN ends in, also after the residual Add) becomes one `Clip(Round(x / s))` with the intersected
   bounds ([0, 127] with the ReLU): exact for f32 s in [1e-30, 1e30], so the conv epilogue does one division / rounding / clamp. The divisor and
   the dequantize constant must be the same f32 (not merely `PatternValues.Close`).
-  Through a max pool (#1929, docs/benchmarks/1929.md; `SHARPLIGHT_QDQ_POOLED_CODES=1`, **default off**): `IsInt8` also sees through a max
-  pool whose every window has a tap (`IsCoveringMaxPool`), and `Clip(Round(Relu?(MaxPool(codes) · s) / s))` whose bounds hold every code
-  (ResNet's stem: conv → Q [0, 127] → pool → DQ → Q [-128, 127]) becomes the pooled codes themselves (CPU: one FakeQuant and one Mul
-  pass less). Off because the GPUs' int8 lowering needs that post-pool QDQ as the group the pool folds into (#1735, `PlanPoolHeads`) and,
-  on CUDA, the stem's pooled store (#1904, `ConvPoolOf`); without it the pool runs alone and the next int8 conv stages its input
-  (Vulkan.Tests `QdqStemPoolReadsTheConvsInt8Codes` asserts the folded form). Turn it on once the lowering folds a pool read directly
-  by int8 convs.
+  Through a max pool (#1929, docs/benchmarks/1929.md; on by default since #1931, `SHARPLIGHT_QDQ_POOLED_CODES=0` off): `IsInt8` also sees
+  through a max pool whose every window has a tap (`IsCoveringMaxPool`), and `Clip(Round(Relu?(MaxPool(codes) · s) / s))` whose bounds hold
+  every code (ResNet's stem: conv → Q [0, 127] → pool → DQ → Q [-128, 127]) becomes the pooled codes themselves (CPU: one FakeQuant and one
+  Mul pass less). The GPUs' int8 lowering folds such a pool whose output int8 convs read directly (#1931, docs/benchmarks/1931.md,
+  docs/notes/cuda.md "Pooled codes"): into its dequantized reader's elementwise group, or alone as `_int8CodePools` (int8 codes + the f32
+  output where an epilogue needs it), on CUDA into the stem's store; ResNet-18 QDQ outputs are byte-identical either way.
   CPU (#1794, cpu-kernels.md "Dynamic int8 products"): the codes' Div / Round / Clip, the column scale, the output QDQ and the bias run inside
   `DynamicInt8MatMulOp` (codes packed from the f32 rows), leftover chains as one `FakeQuantOp`.
 - QDQ activation codes from their producer (#1702, docs/benchmarks/1702.md): the row kernel computing `Clip(Round(x / s))` (a LayerNorm folds

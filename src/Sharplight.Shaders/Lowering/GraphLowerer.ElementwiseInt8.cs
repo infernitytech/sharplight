@@ -55,7 +55,7 @@ internal sealed partial class GraphLowerer
 
         // The codes' f32 store only where something besides the group's own nodes and the int8 convolutions reads them.
         int groupReads = group.Sum(n => n.Inputs.Count(i => i == value));
-        bool only = codes is not null || (!_segmentOutputs.Contains(value) && RootOf(value) == value
+        bool only = codes is { } pair ? !outputValues.Contains(pair.Value) : (!_segmentOutputs.Contains(value) && RootOf(value) == value
                                           && _int8ConvInputReads.GetValueOrDefault(value) - groupReads == _int8ConvInputs[value].Count);
         var stored = outputs.Where((_, i) => !(only && i == index)).ToList();
 

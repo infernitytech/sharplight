@@ -172,3 +172,26 @@ Artifacts: `models/minivla-vq-references-issue-1930.tar.gz` (the `sharplight-ref
 `models/tiny-minivla-issue-1911.tar.gz` (the tiny run with its references; extract into `~/models/vla`),
 `models/minivla-references-issue-1911.tar.gz` (the `sharplight-reference/` folders of minivla-vq-libero90 and minivla-libero90; extract into
 `~/models/vla`).
+
+## OpenVLA-OFT variants (#1912)
+
+`reference_openvla_oft.py` also runs FiLM checkpoints (a `vision_backbone--<step>_checkpoint.pt` beside the shards: wrapped as openvla-oft's
+`_apply_film_to_vla` does, which needs peft 0.11.1 in `~/venvs/vla`: `uv pip install --python ~/venvs/vla/bin/python --no-deps peft==0.11.1`) and
+checkpoints without a proprio projector (`--state` may be omitted). The platform keyword may also sit in the model path (openvla-oft reads its whole
+command line). `mk_tiny_openvla_oft.py <src> <out> bridge film` writes a tiny FiLM checkpoint on the Bridge constants, `... aloha` one on ALOHA's
+(give it a source folder whose `dataset_statistics.json` has 14-D min / max statistics).
+
+```bash
+# Bridge (szang18/openvla-oft-bridge-150k): one camera, the dataset's mean state
+R=~/models/vla/openvla-oft-bridge/sharplight-reference   # scene.png: sharplight-sample.png center-cut, 224 px; scene.crop.png by oft_center_crop.py
+python -I tools/vla-reference/reference_openvla_oft.py ~/models/vla/openvla-oft-bridge $R/bridge_dataset --image $R/scene.crop.png \
+    --state=0.3094,0.0306,0.0645,0.0068,-0.0776,0.1076,0.7084 --instruction "put the carrot on the plate" --dataset bridge_dataset \
+    --dtype bfloat16 --device cuda            # and without --dtype / --device to $R/bridge_dataset.fp32 (float32 CPU)
+# FiLM (the 150000-step folder of nikooo6666/openvla-oft-xarm-sft-real_base_tasks_ckpts, moved to openvla-oft-xarm-film-bridge: "bridge" = chunk 5)
+M=~/models/vla/openvla-oft-xarm-film-bridge; R=$M/sharplight-reference
+python -I tools/vla-reference/reference_openvla_oft.py $M $R/lift_the_yellow_pepper --image $R/scene.crop.png \
+    --instruction "lift the yellow pepper" --dataset lift_the_yellow_pepper_rlds/1.0.0 --dtype bfloat16 --device cuda
+```
+
+Artifacts: `models/tiny-openvla-oft-film-issue-1912.tar.gz`, `models/tiny-openvla-oft-aloha-issue-1912.tar.gz` (extract into `~/models/vla`),
+`models/openvla-oft-bridge-references-issue-1912.tar.gz`, `models/openvla-oft-xarm-film-references-issue-1912.tar.gz` (extract into the model folders).
