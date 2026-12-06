@@ -92,6 +92,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`; on macOS through 8 MiB file reads + touches,
   `MappedFileReads`, shared with Metal's `MappedFilePrefault` as linked source, #937). To time cold runs, drop the files
   (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.
+- Derived weights (#1886): `WeightInfo.Derived` (`DerivedWeightSource`: reordered / gathered rows, conversions) caches its `byte[]` until
+  `IWeightSource.Release`. Whoever copies a weight into its own memory releases the source afterwards (package writers; the CPU in
+  `CpuCompiledSegment.LoadWeight`, test `DerivedWeightCopyTests`), or every derived weight lives twice — Evo 2 40B held 20 GB of reordered
+  projections twice and was OOM-killed. GPU upload paths: #1895. Placement counts mapped CPU weights against the cgroup's total memory, so a
+  `systemd-run -p MemoryMax=` below the model's mapped size fails placement ("Model does not fit") even though mapped pages are reclaimable.
 
 - Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA, Vulkan and Metal (#487);
   `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must
