@@ -249,7 +249,7 @@ internal sealed partial class GraphLowerer
         {
             int bm = warpsM * 32;
             if ((DiagnosticSwitches.ConvInt8PoolRows is { } rows && rows != bm)
-                || new ConvInt8Config(warpsM, 2, 1, 1).SharedBytes > _opt.MaxSharedMemory)
+                || ConvInt8PoolSharedBytes(warpsM) > _opt.MaxSharedMemory)
             {
                 continue;
             }
@@ -280,4 +280,10 @@ internal sealed partial class GraphLowerer
         var epilogue = rest is [var f] ? new ConvEpilogue(group, f, c) : new ConvEpilogue(group, c);
         return new ConvInt8Pool(pool, epilogue, chosen.Rows, chosen.Cols, chosen.WarpsM);
     }
+
+    /// <summary>The <c>cp.async</c> stages of <c>conv_int8.cu</c> with a folded pool (<see cref="ConvInt8Pool"/>).</summary>
+    private static int ConvInt8PoolStages => DiagnosticSwitches.ConvInt8PoolStages ?? ConvInt8Config.Stages;
+
+    /// <summary>Dynamic shared memory of <c>conv_int8.cu</c> with a folded pool and <paramref name="warpsM"/> x 2 warps (64-value steps).</summary>
+    private static int ConvInt8PoolSharedBytes(int warpsM) => ConvInt8PoolStages * (warpsM * 32 + 64) * (ConvInt8StepK + 16);
 }

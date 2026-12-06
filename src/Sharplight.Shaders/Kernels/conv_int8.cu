@@ -29,16 +29,20 @@
 //                    (CI8_POOL_EPI(v, o, r, codes), r the dense [N, O, PHO, PWO] index) and stores its f32 output into y
 //                    [N, O, PHO, PWO] (CI8_POOL_Y) and its codes into y8 [N][PHO][PWO][O]. The conv's own codes never reach memory.
 //  conv_int8_stage : x [N, C, H, W] f32 codes (strides XS_*) to the channels-last int8 form [N][H][W][CP], 4 channels per thread
-//                    (channels past C are 0).
+//                    (channels past C are 0); with S2D space-to-depth [N][H/2][W/2][4 * CP] (#1790: the item of a 2 x 2 block holds its
+//                    pixels in the order (dy, dx, channel), so a stride-2 conv over few channels runs as a stride-1 conv over 4 * CP).
 //
 // Macros: C, CP, CHUNK (4, 8 or 16; CP % CHUNK == 0), H, W, O, HO, WO, KH, KW, SH, SW, PH, PW, DH, DW, KP, WARPS_M, WARPS_N, FM, FN (even),
 // SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8, CI8_BK (64), CI8_STAGES (3), CI8_B_CA (0); CI8_POOL with PKH, PKW, PSH, PSW, PPH, PPW
 // (the pool's kernel, strides, leading pads), PHO, PWO (its output), PBH, PBW (pooled pixels per block), PTY, PTX (blocks per image),
-// CI8_POOL_Y; the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W.
+// CI8_POOL_Y; the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W, S2D (0).
 typedef unsigned int ci8_u32;
 typedef unsigned long long ci8_u64;
 
 #ifdef KERNEL_CONV_INT8_STAGE
+#ifndef S2D
+#define S2D 0
+#endif
 struct Ci8StageParams
 {
     const float* x;
@@ -64,8 +68,16 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
     const ci8_u32 c0 = (i / p.pixels) * 4u;
     const ci8_u32 n = pix / (H * W);
     const ci8_u32 r = pix - n * (H * W);
+#if S2D
+    // Space-to-depth (#1790): pix counts pixels in the output's order (2 x 2 blocks, (dy, dx) inside), so neighbouring threads fill whole
+    // items and sectors.
+    const ci8_u32 blk = r >> 2;
+    const ci8_u32 h = (blk / (W / 2)) * 2 + ((r >> 1) & 1u);
+    const ci8_u32 w = (blk % (W / 2)) * 2 + (r & 1u);
+#else
     const ci8_u32 h = r / W;
     const ci8_u32 w = r - h * W;
+#endif
     const ci8_u64 base = (ci8_u64)n * XS_N + (ci8_u64)h * XS_H + (ci8_u64)w * XS_W;
     ci8_u32 word = 0;
 #pragma unroll
