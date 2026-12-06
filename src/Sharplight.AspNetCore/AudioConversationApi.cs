@@ -140,6 +140,11 @@ internal static class AudioConversationApi
         var options = Options(Get, streaming: true);
         var inputFormat = Format(Get("input_audio_format"), "input_audio_format");
         var outputFormat = Format(Get("output_audio_format"), "output_audio_format");
+        if (outputFormat is PcmFormat.Mulaw or PcmFormat.Alaw)
+        {
+            throw ApiException.BadRequest("'output_audio_format' must be pcm16 (the default) or float32.", "output_audio_format");
+        }
+
         bool binaryAudio = Get("binary_audio") is { } binary && (bool.TryParse(binary, out bool b) ? b : throw ApiException.BadRequest("'binary_audio' must be true or false.", "binary_audio"));
         int? inputRate = Int(Get("input_sample_rate"), "input_sample_rate");
         if (inputRate is <= 0)
@@ -288,7 +293,9 @@ internal static class AudioConversationApi
     {
         null or "" or "pcm16" => PcmFormat.Pcm16,
         "float32" => PcmFormat.Float32,
-        _ => throw ApiException.BadRequest($"'{param}' must be pcm16 (the default) or float32.", param),
+        "g711_ulaw" => PcmFormat.Mulaw,
+        "g711_alaw" => PcmFormat.Alaw,
+        _ => throw ApiException.BadRequest($"'{param}' must be pcm16 (the default), float32, g711_ulaw or g711_alaw.", param),
     };
 
     /// <summary>Little-endian mono PCM sample formats of the WebSocket.</summary>
@@ -299,6 +306,12 @@ internal static class AudioConversationApi
 
         /// <summary>32-bit floats in [-1, 1].</summary>
         Float32,
+
+        /// <summary>G.711 mu-law bytes (telephony, usually 8 kHz; input only).</summary>
+        Mulaw,
+
+        /// <summary>G.711 A-law bytes (telephony, usually 8 kHz; input only).</summary>
+        Alaw,
     }
 
     /// <summary>One live conversation over a WebSocket: the client's audio into <see cref="ISpeechConversation.RespondStreamingAsync"/>, the model's audio and words back as events.</summary>

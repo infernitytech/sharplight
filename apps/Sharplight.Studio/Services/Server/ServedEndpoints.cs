@@ -21,7 +21,7 @@ internal static class ServedEndpoints
         return kind switch
         {
             ModelKinds.TextGeneration => [.. openAi ? OpenAiText : [], .. anthropic ? AnthropicText : []],
-            ModelKinds.SpeechRecognition => ["/v1/audio/transcriptions", "/v1/audio/translations"],
+            ModelKinds.SpeechRecognition => ["/v1/audio/transcriptions", "/v1/audio/translations", "/v1/realtime"],
             ModelKinds.SpeechSynthesis => ["/v1/audio/speech"],
             ModelKinds.SpeechToSpeech => ["/v1/audio/conversation"],
             ModelKinds.ImageGeneration => ["/v1/images/generations"],

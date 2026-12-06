@@ -26,11 +26,14 @@ internal sealed partial class GraphLowerer
     /// <summary>The int8 tap-major weights [O][KP] and the row scales [O] of each int8 convolution weight.</summary>
     private readonly Dictionary<Value, (TensorRef Codes, TensorRef Scales)> _convInt8Weights = [];
 
-    /// <summary>Reduction values per K step of <c>conv_int8.cu</c> (<c>CI8_BK</c>).</summary>
+    /// <summary>
+    /// Reduction values per K step of <c>conv_int8.slang</c> and the unit KP is rounded to; <c>conv_int8.cu</c> takes two of them per step
+    /// where KP and the shared memory allow (<see cref="ConvInt8Config.StepK"/>, #1724).
+    /// </summary>
     private const int ConvInt8StepK = 64;
 
-    /// <summary>Shared memory of <c>conv_int8.cu</c>'s largest tiles (<see cref="ConvInt8Config.SharedBytes"/>: 192 rows).</summary>
-    private const int ConvInt8SharedBytes = 4 * (128 + 64) * 80;
+    /// <summary>Shared memory of <c>conv_int8.cu</c>'s largest tiles with 64-value K steps (<see cref="ConvInt8Config.SharedBytes"/>: 192 rows).</summary>
+    private const int ConvInt8SharedBytes = ConvInt8Config.Stages * (128 + 64) * (ConvInt8StepK + 16);
 
     /// <summary>
     /// True when convolution <paramref name="n"/> runs on an int8 implicit-GEMM convolution (#1709): a <c>Conv</c> with
@@ -236,10 +239,17 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// A launch configuration of <c>conv_int8.cu</c>: the warp grid (WARPS_M x WARPS_N warps of 32 pixels x 32 channels: 4 x 2 = 128 x 64,
-    /// 2 x 4 = 64 x 128, 2 x 2 = 64 x 64), the K split and the steps per split.
+    /// 2 x 4 = 64 x 128, 2 x 2 = 64 x 64), the K split, the steps per split and the reduction values per step (<c>CI8_BK</c>: 64, or 128 on
+    /// CUDA, #1724; <c>conv_int8.slang</c> always takes 64).
     /// </summary>
-    private readonly record struct ConvInt8Config(int WarpsM, int WarpsN, int Split, int StepsPerSplit)
+    private readonly record struct ConvInt8Config(int WarpsM, int WarpsN, int Split, int StepsPerSplit, int StepK = ConvInt8StepK)
     {
+        /// <summary>
+        /// <c>cp.async</c> stages of <c>conv_int8.cu</c> (<c>CI8_STAGES</c>): three, so the 8-warp tiles fit twice per SM with 64-value
+        /// steps (RTX 4090, ResNet-18 b8 3x3 64→64: 12.8 µs with four stages, 10.2 with three; 2 to 8 stages are otherwise alike, #1724).
+        /// </summary>
+        public const int Stages = 3;
+
         /// <summary>Output pixels per tile.</summary>
         public int TileRows => WarpsM * 32;
 
@@ -249,8 +259,8 @@ internal sealed partial class GraphLowerer
         /// <summary>Threads per block.</summary>
         public int Threads => WarpsM * WarpsN * 32;
 
-        /// <summary>Dynamic shared memory: four stages of (pixels + channels) rows of 80 bytes.</summary>
-        public int SharedBytes => 4 * (TileRows + TileColumns) * 80;
+        /// <summary>Dynamic shared memory: <see cref="Stages"/> stages of (pixels + channels) rows of StepK + 16 bytes.</summary>
+        public int SharedBytes => Stages * (TileRows + TileColumns) * (StepK + 16);
     }
 
     /// <summary>
@@ -263,6 +273,24 @@ internal sealed partial class GraphLowerer
     /// batch 1 on an RTX 4090 0.217 → 0.203 ms against 6, unchanged at batch 8 / 32) and no split without cross-workgroup fences.
     /// </summary>
     private ConvInt8Config ChooseConvInt8(long pixels, long o, long steps)
+    {
+        var cfg = ChooseConvInt8Tiles(pixels, o, steps);
+        if (!_compiler.CompilesCuda(_opt.Target) || steps % 2 != 0)
+        {
+            return cfg;
+        }
+
+        // conv_int8.cu takes 128 values per K step where KP is a multiple of 128 (#1724, RTX 4090, ResNet-18 QDQ in the harness: half the
+        // barriers and waits per value; 3x3 128→128 at batch 8 10.3 → 8.6 µs, 256→256 12.2 → 9.3, 512→512 split in two 13.5 → 11.3). The
+        // split keeps its number of ways.
+        long wide = steps / 2;
+        long perSplit = (wide + cfg.Split - 1) / cfg.Split;
+        var deep = new ConvInt8Config(cfg.WarpsM, cfg.WarpsN, (int)((wide + perSplit - 1) / perSplit), (int)perSplit, 2 * ConvInt8StepK);
+        return deep.SharedBytes <= _opt.MaxSharedMemory ? deep : cfg;
+    }
+
+    /// <summary>The tiles and the K split of <see cref="ChooseConvInt8"/> in 64-value steps.</summary>
+    private ConvInt8Config ChooseConvInt8Tiles(long pixels, long o, long steps)
     {
         long units = Math.Max(1, _opt.ComputeUnits > 0 ? _opt.ComputeUnits : 64);
         var wide = o >= 256 ? new ConvInt8Config(2, 4, 1, (int)steps) : new ConvInt8Config(4, 2, 1, (int)steps);
@@ -511,6 +539,8 @@ internal sealed partial class GraphLowerer
             CompiledKernel kernel;
             if (cuda)
             {
+                macros["CI8_BK"] = cfg.StepK.ToString(CultureInfo.InvariantCulture);
+                macros["CI8_STAGES"] = ConvInt8Config.Stages.ToString(CultureInfo.InvariantCulture);
                 kernel = _compiler.CompileCuda("conv_int8.cu", prefix, "conv_int8", cfg.Threads, cfg.SharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             }
             else
