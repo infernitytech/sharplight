@@ -4436,12 +4436,27 @@ Design notes:
     the release VAE's encodings of 8 photos and 8 colour fields (tools/fit-cogvideox-latent-rgb.py; 0.083 RMS error on targets of 0.53 RMS in
     [−1, 1]), divided by the VAE's scaling factor (2B 1.15258426, 5B 0.7). Before, no video model described latent colours, so Studio showed no
     previews for any of them.
-  - Previews of the other video families (#837): ComfyUI's latent RGB factors and biases (comfy/latent_formats.py `Wan21`, `Wan22` (48
-    channels), `HunyuanVideo`, `LTXV` (128), `Mochi`; `VideoLatentRgbFactors`) on the Wan / HunyuanVideo / LTX-Video / Mochi adapters' VAE
-    configs. ComfyUI applies them after its `process_in` ((x − mean) / std for Wan and Mochi, x · 0.476986 for HunyuanVideo, LTX's VAE
-    normalizes itself), which is the model space the sampler steps on here, so they are used unchanged. They are given only when the VAE has
-    the release's channel count (Wan 2.2 A14B: the Wan 2.1 VAE's 16); an importer can override them with `<arch>.vae.latent_rgb_factors`.
+  - Previews of the other video families (#837, #1010): latent RGB factors and biases on the Wan / HunyuanVideo / LTX-Video / Mochi adapters'
+    VAE configs (`VideoLatentRgbFactors`), applied to the model-space latents the sampler steps on (ComfyUI's `process_in` space: (x − mean) / std
+    for Wan and Mochi, x · 0.476986 for HunyuanVideo, LTX normalized by its VAE). HunyuanVideo, LTX-Video 0.9.0 and Mochi use ComfyUI's
+    (comfy/latent_formats.py `HunyuanVideo`, `LTXV`, `Mochi`); Wan 2.1 / 2.2 and the LTX-Video 0.9.5 VAE (also 0.9.7 / 0.9.8: the same latent
+    space) use tables fitted on the release VAEs by `tools/fit-video-latent-rgb.py` (#1010: static 9 / 17-frame clips of 96 Imagenette photos at
+    256 px plus 8 colour fields, least squares against the block means; numbers below on 96 held-out photos, RMS error / worst channel-mean error
+    in 0..255). ComfyUI's `Wan21` / `Wan22` fit the first latent frame (one video frame) but tint the later ones (four frames each): Wan 2.1
+    18.2 / 4.8 first, 22.1 / 10.3 later; Wan 2.2 19.2 / 8.1 first, 23.5 / 16.7 later (green lifted). One table cannot serve both (a single fit
+    weighted to the later frames: first-frame RMS 31.5 / 28.3), so Wan has a first-frame table plus `VideoConfigKeys.LaterFrameRgbFactors`:
+    Wan 2.1 15.7 / 0.7 and 18.2 / 0.5, Wan 2.2 14.6 / 1.0 and 15.0 / 0.8. ComfyUI's `LTXV` belongs to the 0.9.0 VAE (21.1 / 4.9) and gives
+    noise on the 0.9.5+ VAE (51.1 / 6.0); its own table reaches 12.5 / 0.4 (`LtxvFor` picks it by the residual upsamplers, `vae.upsample_residual`).
+    HunyuanVideo's ComfyUI table: 13.9 / 2.9 (a refit would give 11.7, kept). They are given only when the VAE has the release's channel count (Wan 2.2 A14B: the Wan 2.1 VAE's 16); an importer can override them with `<arch>.vae.latent_rgb_factors` (then for every latent frame).
     The tiny pipelines' VAEs have fewer channels (except Mochi's 12), so `VideoPreviewTests` passes them its own factors.
+    Real runs (`VideoPreviewColourTests`, #1010; CUDA on the RTX 5090, seed 42, "A red fox runs through a snowy forest under a bright blue sky,
+    ...", the last step's preview of each latent frame with `PreviewInterval = 1` against the decoded frames it covers, averaged and box-filtered
+    to latent size; worst PSNR, worst channel-mean error / 255, before → after #1010): Wan 2.1 1.3B (832 × 480, 17 frames, 20 steps)
+    18.2 dB / 23.4 → 20.7 dB / 6.7; Wan 2.2 TI2V-5B (same) 18.2 / 34.6 → 21.0 / 19.4 (later frames' blue 8-19 low); HunyuanVideo Q4_K_M
+    (same) 23.2 / 11.7 (red 11 high); LTX-Video 0.9.5 (768 × 512, 17 frames, 30 steps) 10.0 dB / 68.3 (noise) → 20.1 / 23.0 (where the
+    decoded sky clips at 233, the preview stays ~16-23 lower). Every family shows the scene in the right hues, no channel swap or inverted
+    brightness (per-channel correlation 0.85-0.99). Not run: Mochi (genmo/mochi-1-preview is gated; the real model is #824), Vulkan (no
+    NVIDIA Vulkan in the RTX 5090 container).
   - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
     of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
     its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the

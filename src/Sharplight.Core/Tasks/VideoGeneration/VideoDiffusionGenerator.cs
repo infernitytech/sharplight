@@ -71,6 +71,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     private readonly double? _boundaryTimestep;
     private readonly string? _defaultNegative;
     private readonly float[] _rgbFactors;
+    private readonly float[] _laterFrameRgbFactors;
     private readonly bool _holdOneStage;
     private readonly bool _wholeVideoDecoder;
     private readonly Dictionary<string, CompiledModel> _compiled = new(StringComparer.Ordinal);
@@ -113,6 +114,10 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         _rgbFactors = rgbFactors ?? (vae.Config.TryGetValue(DiffusionConfigKeys.LatentRgbFactors, out var factors)
             ? [.. factors.EnumerateArray().Select(f => f.GetSingle())]
             : []);
+        // A caller's own factors cover every latent frame; the VAE's later-frame map belongs to its own first-frame map.
+        _laterFrameRgbFactors = rgbFactors is null && vae.Config.TryGetValue(VideoConfigKeys.LaterFrameRgbFactors, out var later)
+            ? [.. later.EnumerateArray().Select(f => f.GetSingle())]
+            : _rgbFactors;
         _wholeVideoDecoder = vae.Graphs.Contains(VideoDiffusionGraphs.VaeDecode);
         _tileFrames = vae.ConfigValue(VideoConfigKeys.DecodeTileFrames, 0);
         _decodeChunkFrames = Math.Max(1, vae.ConfigValue(VideoConfigKeys.DecodeChunkFrames, 1));
@@ -1129,7 +1134,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         for (int t = 0; t < run.LatentFrames; t++)
         {
             var frame = t == 0 && firstFrame is not null ? firstFrame : LatentFrame(latents, t, run);
-            previews.Add(LatentPreview.Render(frame, run.LatentChannels, run.LatentHeight, run.LatentWidth, _rgbFactors));
+            previews.Add(LatentPreview.Render(frame, run.LatentChannels, run.LatentHeight, run.LatentWidth, t == 0 ? _rgbFactors : _laterFrameRgbFactors));
         }
 
         return previews;
