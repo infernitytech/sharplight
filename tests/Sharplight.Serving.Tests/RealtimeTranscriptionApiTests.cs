@@ -214,6 +214,31 @@ public sealed class RealtimeTranscriptionApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ServerVad_UsesTheAttachedDetector_OfARecognizerBoundAtTheFirstAudio()
+    {
+        // #1786: without ?model= the recognizer is bound when the turn detector is created, so its attached detector counts too.
+        var detector = new FakeVoiceActivityDetector();
+        await using var app = await StartAsync(services => services.AddSharplightSpeechRecognizer(new FakeSpeechRecognizer().WithVoiceActivityDetector(detector), "whisper-1",
+            m => m.LiveTranscriptionQueueTimeout = TimeSpan.Zero));
+        using var socket = await ConversationSocket.ConnectWithHeadersAsync(app.GetTestServer(), "/v1/realtime?intent=transcription&update_interval=30&agreement_passes=1", [],
+            "realtime");
+        await socket.ReceiveUntilAsync("session.created");
+
+        float[] audio = [.. Noise(12000), .. Tone(24000), .. Noise(24000)];
+        for (int offset = 0; offset < audio.Length; offset += 4800)
+        {
+            await socket.SendEventAsync(Append(audio[offset..Math.Min(audio.Length, offset + 4800)]));
+        }
+
+        await socket.SendEventAsync("""{"type":"input_audio_buffer.end"}""");
+        await socket.DrainAsync();
+        var started = Assert.Single(socket.OfType("input_audio_buffer.speech_started"));
+        Assert.InRange(started.GetProperty("audio_start_ms").GetInt32(), 160, 240);
+        Assert.True(detector.Calls > 0);
+        Assert.Empty(socket.OfType("error"));
+    }
+
+    [Fact]
     public async Task BetaClients_GetTheBetaSessionEventsAndG711()
     {
         using var socket = await ConnectAsync("?intent=transcription", ("OpenAI-Beta", "realtime=v1"));
