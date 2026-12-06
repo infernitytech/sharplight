@@ -1957,6 +1957,9 @@ internal sealed partial class GraphLowerer
             ? epilogue
             : null;
         Func<Bindings, bool>? served = null;
+        // #1745: the store applies the group on the accumulator registers where their element layout is known (no shared-memory staging).
+        bool direct = DiagnosticSwitches.UnsplitGemmEpilogueDirect && (_compiler.CompilesCuda(_opt.Target) || _opt.Has(DeviceFeatures.MatrixMmaLayout));
+        Dictionary<string, string> StoreMacros(Dictionary<string, string> macros) => direct ? new(macros) { ["MM_EPI_DIRECT"] = "1" } : macros;
         if (p.WorkgroupMatrix)
         {
             gemmVariants =
@@ -1982,7 +1985,7 @@ internal sealed partial class GraphLowerer
                 _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(copyOf, p.GemmMinRows));
                 List<KernelVariant> Forms(int mode) => [.. Unless([.. Gemm2Variants(p, halfMacros, gemmRows, macros =>
                     {
-                        var m = new Dictionary<string, string>(macros) { ["MM_EPI_F16"] = mode.ToString(CultureInfo.InvariantCulture) };
+                        var m = new Dictionary<string, string>(StoreMacros(macros)) { ["MM_EPI_F16"] = mode.ToString(CultureInfo.InvariantCulture) };
                         if (storedFlags is not null)
                         {
                             m["MM_EPI_F16_RANGE"] = "1";
@@ -1995,7 +1998,7 @@ internal sealed partial class GraphLowerer
             else
             {
                 gemmVariants = Gemm2Variants(p, halfMacros, gemmRows,
-                    stored is null ? null : macros => MatMulEpilogueKernel(stored, "gemm_cm2", macros));
+                    stored is null ? null : macros => MatMulEpilogueKernel(stored, "gemm_cm2", StoreMacros(macros)));
             }
 
             if (stored is not null)

@@ -68,6 +68,12 @@
 #ifndef MM_EPI_YSPLIT
 #define MM_EPI_YSPLIT 0
 #endif
+// MM_EPI_DIRECT (gemm_cm2's unsplit MM_EPI store, #1745): the store applies X_RS and the epilogue on the lane's own accumulator
+// elements and writes them from the registers instead of staging each 16x16 accumulator through the subgroup's shared slice. Needs
+// the mma accumulator layout: CUDA C++, or SPIR-V on DeviceFeatures.MatrixMmaLayout devices (verified once by ACC_PROBE).
+#ifndef MM_EPI_DIRECT
+#define MM_EPI_DIRECT 0
+#endif
 // Y_SPLIT (gemm_cm2 with GEMM_SPLIT and SPLITK 1, splitk_reduce; #429): the store also writes the stored values (after MM_EPI) as
 // block-split rows (common.slang, SPLIT_BLOCK_ROW_BYTES) into ys, the x of a split-f16 GEMM reading them with X_BLOCKS; 1 = f32 rows
 // too, 2 = the block-split rows only. Needs N % 32 == 0 (gemm_cm2: FRAG_N even, so a subgroup's fragment pair is one block) and,
@@ -3504,8 +3510,11 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     const uint KS = ((K / GBK + GEMM_SLICES - 1) / GEMM_SLICES) * GBK;
 #endif
 
-#if (Y_SPLIT || (X_BLOCKS && !XB_ROW_REF)) && !SL_TARGET_CUDA
-    // ACC_PROBE (#834): Y_SPLIT's store and X_BLOCKS' block scales address accumulator elements by the mma register layout
+#if MM_EPI_DIRECT && !(MM_EPI && !SPLITK_FUSED && !GEMM_SPLIT && !GEMM_FRAG8 && !MOE && !DUAL && MULTI <= 1 && GEMM_SLICES <= 1)
+#error "MM_EPI_DIRECT is gemm_cm2's unsplit MM_EPI store (no split-f16, 8x8 fragments, K split, experts, dual, multi-output or slices)"
+#endif
+#if (Y_SPLIT || (X_BLOCKS && !XB_ROW_REF) || MM_EPI_DIRECT) && !SL_TARGET_CUDA
+    // ACC_PROBE (#834): Y_SPLIT's store, MM_EPI_DIRECT's store (#1745) and X_BLOCKS' block scales address accumulator elements by the mma register layout
     // (DeviceFeatures.MatrixMmaLayout, which the lowering requires on SPIR-V). Verified once per workgroup, as matmul_skinny's
     // sk_direct_layout does, through the A tile before its first staging: a wrong detection gives NaN outputs, not wrong ones.
     #define ACC_PROBE 1
@@ -4764,6 +4773,131 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #if MM_EPI_F16 && N % 2 != 0
 #error "gemm_cm2's f16 copy (MM_EPI_F16) needs an even N"
 #endif
+#if MM_EPI_DIRECT
+    // Unsplit with a store epilogue on the accumulator registers (#1745; cuda_mma.slang, on SPIR-V the cooperative-matrix elements of
+    // DeviceFeatures.MatrixMmaLayout devices, verified once by ACC_PROBE): element e of lane 4 g + c is, of fragment (i, j), row
+    // g + 8 (e >> 2), column 2 c + (e & 1) + 8 ((e >> 1) & 1). The row-ranged copy's (X_RS) inverse row scale and the group apply to
+    // each element as in the staged form below (same arithmetic, same results), in place; whole 16x16 tiles then leave with the
+    // cooperative-matrix stores (the f16 copy as a half accumulator of the same f32tof16 bits), edge tiles element by element. The
+    // staged form cost ViT-B/16 fp16 b8 (RTX 4090, Vulkan) [768 -> 2304] + bias 1 us and [768 -> 3072] + GELU + f16 copy 1 us
+    // (docs/benchmarks/1745.md). Epilogue operands over the output columns (kind 1, a bias) are loaded once for all rows (as ysa).
+    float eda[3][FRAG_N][4];
+    [ForceUnroll]
+    for (int j = 0; j < FRAG_N; j++)
+    {
+        [ForceUnroll]
+        for (uint q = 0; q < 4; q++)
+        {
+            uint n = min(n0 + wn + j * 16 + 8 * (q >> 1) + 2 * (lane % 4) + (q & 1), uint(N) - 1);
+            eda[0][j][q] = 0; eda[1][j][q] = 0; eda[2][j][q] = 0;
+#if MM_EPI_ARGS > 0
+            if (MM_EPI_K0 == 1) eda[0][j][q] = p.e0[n];
+#endif
+#if MM_EPI_ARGS > 1
+            if (MM_EPI_K1 == 1) eda[1][j][q] = p.e1[n];
+#endif
+#if MM_EPI_ARGS > 2
+            if (MM_EPI_K2 == 1) eda[2][j][q] = p.e2[n];
+#endif
+        }
+    }
+    // The f16 copy's whole tiles as a half accumulator need 16-byte rows (N % 8 == 0); otherwise element by element.
+#if MM_EPI_F16 && N % 8 != 0
+    #define ED_WHOLE_H 0
+#else
+    #define ED_WHOLE_H 1
+#endif
+    #define ED_ARG(e, kind, a, j, q, t, n) ((kind) == 1 ? eda[a][j][q] : mm_epi_arg(p.e, kind, t, n))
+#if MM_EPI_ARGS > 2
+    #define ED_STORE(v, t, n, j, q) mm_epi(v, ED_ARG(e0, MM_EPI_K0, 0, j, q, t, n), ED_ARG(e1, MM_EPI_K1, 1, j, q, t, n), ED_ARG(e2, MM_EPI_K2, 2, j, q, t, n) MM_EPI_SCALARS_READ)
+#elif MM_EPI_ARGS > 1
+    #define ED_STORE(v, t, n, j, q) mm_epi(v, ED_ARG(e0, MM_EPI_K0, 0, j, q, t, n), ED_ARG(e1, MM_EPI_K1, 1, j, q, t, n), 0.0 MM_EPI_SCALARS_READ)
+#elif MM_EPI_ARGS > 0
+    #define ED_STORE(v, t, n, j, q) mm_epi(v, ED_ARG(e0, MM_EPI_K0, 0, j, q, t, n), 0.0, 0.0 MM_EPI_SCALARS_READ)
+#else
+    #define ED_STORE(v, t, n, j, q) mm_epi(v, 0.0, 0.0, 0.0 MM_EPI_SCALARS_READ)
+#endif
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        uint tRow = t0 + GEMM_ROW(i);
+        // The lane's rows g and g + 8, clamped for the operand reads of rows past the batch (whose values are not stored).
+        uint tc[2] = { min(tRow + lane / 4, p.T - 1), min(tRow + lane / 4 + 8, p.T - 1) };
+#ifdef X_RS
+        float inverse[2] = { f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(tc[0]) * 4)),
+                             f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(tc[1]) * 4)) };
+#endif
+#if MM_EPI_F16_RANGE
+        float big[2] = { 0.0, 0.0 };
+#endif
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j++)
+        {
+            uint nCol = n0 + wn + j * 16;
+            bool whole = ED_WHOLE_H && tRow + 16 <= p.T && nCol + 16 <= N;
+#if MM_EPI_F16
+            AccH2 hv = AccH2(0.0h);
+#endif
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint t = tRow + lane / 4 + 8 * (e >> 2), n = nCol + 8 * ((e >> 1) & 1) + 2 * (lane % 4) + (e & 1);
+                float s = acc[i][j][e];
+#ifdef X_RS
+                s *= inverse[e >> 2];
+#endif
+                float v = ED_STORE(s, tc[e >> 2], min(n, uint(N) - 1), j, e & 3);
+                acc[i][j][e] = v;
+#if MM_EPI_F16
+                uint hb = f32tof16(v);
+                hv[e] = asfloat16(uint16_t(hb));
+                bool live = t < p.T && n < N;
+#if MM_EPI_F16_RANGE
+                if (live) big[e >> 2] = max(big[e >> 2], abs(v));
+#endif
+#if MM_EPI_F16 == 2
+                // Only the values whose f16 reaches 2^15 (f16_range_fixup reads those from y).
+                if (live && (hb & 0x7FFFu) >= 0x7800u) yb[uint64_t(t) * Y_STRIDE + n] = v;
+#endif
+#endif
+            }
+            if (whole)
+            {
+#if MM_EPI_F16
+                hv.Store<CoopMatMatrixLayout.RowMajor>((half*)(p.yh16 + (uint64_t(tRow) * N + nCol) * 2), 0u, N);
+#endif
+#if MM_EPI_F16 != 2
+                acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(yb + uint64_t(tRow) * Y_STRIDE + nCol, 0u, Y_STRIDE);
+#endif
+                continue;
+            }
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint t = tRow + lane / 4 + 8 * (e >> 2), n = nCol + 8 * ((e >> 1) & 1) + 2 * (lane % 4) + (e & 1);
+                if (t < p.T && n < N)
+                {
+#if MM_EPI_F16
+                    *(uint16_t*)(p.yh16 + (uint64_t(t) * N + n) * 2) = asuint16(hv[e]);
+#endif
+#if MM_EPI_F16 != 2
+                    yb[uint64_t(t) * Y_STRIDE + n] = acc[i][j][e];
+#endif
+                }
+            }
+        }
+#if MM_EPI_F16_RANGE
+        [ForceUnroll]
+        for (uint h = 0; h < 2; h++)
+        {
+            if (big[h] >= 32768.0) InterlockedMax(p.yh16_flags[tRow + lane / 4 + 8 * h], asuint(big[h]));
+        }
+#endif
+    }
+    #undef ED_STORE
+    #undef ED_ARG
+    #undef ED_WHOLE_H
+#else
     // Unsplit with a store epilogue (#1707; the f16-activation GEMM of f16 / bf16 weights): each subgroup stages its accumulators
     // through its own shared slice, so each lane knows its row and column. A row-ranged copy's (X_RS) scaled rows are undone first,
     // as splitk_reduce does (f16_range_unscale does not run after these launches): the group must see the unscaled products.
@@ -4838,6 +4972,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             GroupMemoryBarrierWithWaveSync();
         }
     }
+#endif
 #endif
     return;
 #endif
