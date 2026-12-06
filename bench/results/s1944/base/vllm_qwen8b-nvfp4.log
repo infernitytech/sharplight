@@ -1,7 +1,4 @@
 gpu util,memused,power,smclk,memclk,temp,pstate: 4 %, 6200 MiB, 34.54 W, 232 MHz, 810 MHz, 58, P5
-3766, /usr/bin/kwin_wayland, 656 MiB
-12143, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/r
-1758581, /app/extra/vscode/code --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/re
 loadavg: 11.67 11.95 10.87 4/4881 2111271
 W1206 20:00:05.065000 2111280 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
 W1206 20:00:05.065000 2111280 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
