@@ -21,15 +21,28 @@
 //                    stored into y [N, O, HO, WO] f32 (+ n * Y_GAP: a batch-strided concatenation slice) unless CI8_Y is 0, and with CI8_Y8 as
 //                    the int8 channels-last input of the next int8 convolutions (y8 [N][HO][WO][O], the value rounded and clamped: the
 //                    group's output is codes). Stores are predicated (no per-lane branch after the MMAs, docs/notes/cuda.md).
+//                    CI8_POOL (#1904): a max pool over the codes folded into the store (ResNet's stem → 3x3 s2 max pool). A block's M
+//                    tile is then a 2-D region of conv pixels: the RH x RW pixels under a block of PBH x PBW pooled pixels (with the
+//                    windows' overlap computed by both neighbours), rows in region order, past RH * RW and outside the image dead. The
+//                    store puts the tile's codes into shared memory, then each pooled pixel takes the largest code of its window
+//                    (__vmaxs4 over 4 channels; taps outside the image skipped, as the pool's padding), the pool's elementwise group
+//                    (CI8_POOL_EPI(v, o, r, codes), r the dense [N, O, PHO, PWO] index) and stores its f32 output into y
+//                    [N, O, PHO, PWO] (CI8_POOL_Y) and its codes into y8 [N][PHO][PWO][O]. The conv's own codes never reach memory.
 //  conv_int8_stage : x [N, C, H, W] f32 codes (strides XS_*) to the channels-last int8 form [N][H][W][CP], 4 channels per thread
-//                    (channels past C are 0).
+//                    (channels past C are 0); with S2D space-to-depth [N][H/2][W/2][4 * CP] (#1790: the item of a 2 x 2 block holds its
+//                    pixels in the order (dy, dx, channel), so a stride-2 conv over few channels runs as a stride-1 conv over 4 * CP).
 //
 // Macros: C, CP, CHUNK (4, 8 or 16; CP % CHUNK == 0), H, W, O, HO, WO, KH, KW, SH, SW, PH, PW, DH, DW, KP, WARPS_M, WARPS_N, FM, FN (even),
-// SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8, CI8_BK (64), CI8_STAGES (3), CI8_B_CA (0); the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W.
+// SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8, CI8_BK (64), CI8_STAGES (3), CI8_B_CA (0); CI8_POOL with PKH, PKW, PSH, PSW, PPH, PPW
+// (the pool's kernel, strides, leading pads), PHO, PWO (its output), PBH, PBW (pooled pixels per block), PTY, PTX (blocks per image),
+// CI8_POOL_Y; the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W, S2D (0).
 typedef unsigned int ci8_u32;
 typedef unsigned long long ci8_u64;
 
 #ifdef KERNEL_CONV_INT8_STAGE
+#ifndef S2D
+#define S2D 0
+#endif
 struct Ci8StageParams
 {
     const float* x;
@@ -55,8 +68,16 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
     const ci8_u32 c0 = (i / p.pixels) * 4u;
     const ci8_u32 n = pix / (H * W);
     const ci8_u32 r = pix - n * (H * W);
+#if S2D
+    // Space-to-depth (#1790): pix counts pixels in the output's order (2 x 2 blocks, (dy, dx) inside), so neighbouring threads fill whole
+    // items and sectors.
+    const ci8_u32 blk = r >> 2;
+    const ci8_u32 h = (blk / (W / 2)) * 2 + ((r >> 1) & 1u);
+    const ci8_u32 w = (blk % (W / 2)) * 2 + (r & 1u);
+#else
     const ci8_u32 h = r / W;
     const ci8_u32 w = r - h * W;
+#endif
     const ci8_u64 base = (ci8_u64)n * XS_N + (ci8_u64)h * XS_H + (ci8_u64)w * XS_W;
     ci8_u32 word = 0;
 #pragma unroll
@@ -92,6 +113,12 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
 #ifndef CI8_EPI_SCALARS
 #define CI8_EPI_SCALARS
 #endif
+#ifndef CI8_POOL
+#define CI8_POOL 0
+#endif
+#ifndef CI8_POOL_Y
+#define CI8_POOL_Y 0
+#endif
 
 #define CI8_THREADS (WARPS_M * WARPS_N * 32)
 #define CI8_BM (WARPS_M * FM * 16)
@@ -110,12 +137,18 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
 #define CI8_A_PER_ROW (CI8_BK / CHUNK)
 #define CI8_A_PER_T (CI8_BM * CI8_A_PER_ROW / CI8_THREADS)
 #define CI8_Y8_ROW (CI8_BN + 16)
-#define CI8_B_PER_T (CI8_BN * (CI8_BK / 16) / CI8_THREADS)
+#define CI8_B_COPIES (CI8_BN * (CI8_BK / 16))
+#define CI8_B_PER_T ((CI8_B_COPIES + CI8_THREADS - 1) / CI8_THREADS)
 
 static_assert(CI8_BM * CI8_A_PER_ROW % CI8_THREADS == 0, "conv_int8: A copies per thread");
-static_assert(CI8_BN * (CI8_BK / 16) % CI8_THREADS == 0 && CI8_B_PER_T >= 1, "conv_int8: B copies per thread");
+static_assert(CI8_B_COPIES % CI8_THREADS == 0 || CI8_B_COPIES < CI8_THREADS, "conv_int8: B copies per thread");
 static_assert(!CI8_Y8 || (CI8_BM * CI8_Y8_ROW <= CI8_STAGES * CI8_STAGE_BYTES && O % 16 == 0), "conv_int8: y8 tile");
 static_assert(KP % CI8_BK == 0 && CP % CHUNK == 0 && FN % 2 == 0, "conv_int8: shapes");
+#if CI8_POOL
+#define CI8_RH ((PBH - 1) * PSH + PKH)
+#define CI8_RW ((PBW - 1) * PSW + PKW)
+static_assert(CI8_RH * CI8_RW <= CI8_BM && SPLIT == 1 && CI8_Y8 && !CI8_Y && Y_GAP == 0, "conv_int8: pool region");
+#endif
 
 struct Ci8Params
 {
@@ -215,20 +248,46 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
     auto stepAt = [&](ci8_u32 t) { const ci8_u32 u = t + rot; return s0 + (u >= steps ? u - steps : u); };
     const ci8_u32 base = ci8_smem(ci8_shared);
 
-    // The pixel rows this thread copies (fixed across steps): their input origin and batch offset; rows past M start far outside the image.
+#if CI8_POOL
+    // The block's pooled pixels (PBH x PBW of image pn) and the origin of the conv region under their windows.
+    const ci8_u32 pn = blockIdx.x / (PTY * PTX);
+    const ci8_u32 ptile = blockIdx.x - pn * (PTY * PTX);
+    const ci8_u32 pty = ptile / PTX, ptx = ptile - pty * PTX;
+    const int poh0 = (int)(pty * PBH * PSH) - PPH, pow0 = (int)(ptx * PBW * PSW) - PPW;
+#endif
+    // Tile row r's output pixel (n, pix = oh * WO + ow); false (and pixel 0) for a dead row: past M, or with CI8_POOL past the region or
+    // outside the image.
+    auto rowPixel = [&](ci8_u32 r, ci8_u32& n, ci8_u32& pix) -> bool
+    {
+#if CI8_POOL
+        const ci8_u32 rh = r / CI8_RW, rw = r - rh * CI8_RW;
+        const int oh = poh0 + (int)rh, ow = pow0 + (int)rw;
+        const bool ok = r < CI8_RH * CI8_RW && pn < p.n && (ci8_u32)oh < (ci8_u32)HO && (ci8_u32)ow < (ci8_u32)WO;
+        n = ok ? pn : 0u;
+        pix = ok ? (ci8_u32)oh * WO + (ci8_u32)ow : 0u;
+        return ok;
+#else
+        const ci8_u32 m = m0 + r;
+        const bool ok = m < M;
+        const ci8_u32 mm = ok ? m : 0u;
+        n = mm / CI8_HWO;
+        pix = mm - n * CI8_HWO;
+        return ok;
+#endif
+    };
+
+    // The pixel rows this thread copies (fixed across steps): their input origin and batch offset; dead rows start far outside the image.
     int ih0[CI8_A_PER_T], iw0[CI8_A_PER_T];
     ci8_u64 xb[CI8_A_PER_T];
 #pragma unroll
     for (int i = 0; i < CI8_A_PER_T; i++)
     {
         const ci8_u32 idx = tid + i * CI8_THREADS;
-        const ci8_u32 m = m0 + idx / CI8_A_PER_ROW;
-        const ci8_u32 mm = m < M ? m : 0u;
-        const ci8_u32 n = mm / CI8_HWO;
-        const ci8_u32 rem = mm - n * CI8_HWO;
-        const ci8_u32 oh = rem / WO;
-        const ci8_u32 ow = rem - oh * WO;
-        ih0[i] = m < M ? (int)(oh * SH) - PH : -(1 << 20);
+        ci8_u32 n, pix;
+        const bool ok = rowPixel(idx / CI8_A_PER_ROW, n, pix);
+        const ci8_u32 oh = pix / WO;
+        const ci8_u32 ow = pix - oh * WO;
+        ih0[i] = ok ? (int)(oh * SH) - PH : -(1 << 20);
         iw0[i] = (int)(ow * SW) - PW;
         xb[i] = (ci8_u64)n * (H * W) * CP;
     }
@@ -289,6 +348,11 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
         for (int i = 0; i < CI8_B_PER_T; i++)
         {
             const ci8_u32 idx = tid + i * CI8_THREADS;
+            if (CI8_B_COPIES < CI8_THREADS && idx >= CI8_B_COPIES)
+            {
+                break;   // more threads than weight copies (CI8_POOL's 16-warp blocks)
+            }
+
             const ci8_u32 r = idx / (CI8_BK / 16), j = idx % (CI8_BK / 16);
             const ci8_u32 o = o0 + r;
             const bool ok = o < O;
@@ -457,12 +521,10 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                const ci8_u32 m = m0 + wm * FM * 16 + i * 16 + g + h * 8;
+                const ci8_u32 lr = wm * FM * 16 + i * 16 + g + h * 8;
                 const ci8_u32 oe = o0 + wn * FN * 8 + j * 8 + tig * 2;
-                const bool live = m < M && oe < O;   // O is even: both channels of the pair or neither
-                const ci8_u32 mc = live ? m : 0u;
-                const ci8_u32 n = mc / CI8_HWO;
-                const ci8_u32 pix = mc - n * CI8_HWO;
+                ci8_u32 n, pix;
+                const bool live = rowPixel(lr, n, pix) && oe < O;   // O is even: both channels of the pair or neither
                 float out[2];
 #pragma unroll
                 for (int e = 0; e < 2; e++)
@@ -490,7 +552,7 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
 #endif
                 }
 #if CI8_Y8
-                const ci8_u32 at = (m - m0) * CI8_Y8_ROW + (oe - o0);
+                const ci8_u32 at = lr * CI8_Y8_ROW + (oe - o0);
                 asm volatile("st.shared.u16 [%0], %1;\n" :: "r"(base + at), "h"((unsigned short)(ci8_byte(out[0]) | (ci8_byte(out[1]) << 8))) : "memory");
 #else
                 (void)out;
@@ -499,7 +561,58 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
         }
     }
 
-#if CI8_Y8
+#if CI8_POOL
+    // The pool over the tile's codes (all 4 bytes of a word are channels of one pixel, O % 16 == 0), then the pool's group. Consecutive
+    // threads take consecutive pooled columns of one channel quad, so each channel's f32 stores cover runs of PBW floats.
+    __syncthreads();
+    for (ci8_u32 idx = tid; idx < PBH * PBW * (CI8_BN / 4); idx += CI8_THREADS)
+    {
+        const ci8_u32 pw = idx % PBW, q = (idx / PBW) % (CI8_BN / 4), ph = idx / (PBW * (CI8_BN / 4));
+        const ci8_u32 gph = pty * PBH + ph, gpw = ptx * PBW + pw, oq = o0 + q * 4u;
+        const bool live = pn < p.n && gph < PHO && gpw < PWO && oq < O;
+        ci8_u32 mx = 0x80808080u;
+        bool any = false;
+#pragma unroll
+        for (ci8_u32 kh = 0; kh < PKH; kh++)
+        {
+            const ci8_u32 rh = ph * PSH + kh;
+            const bool inH = (ci8_u32)(poh0 + (int)rh) < (ci8_u32)HO;
+#pragma unroll
+            for (ci8_u32 kw = 0; kw < PKW; kw++)
+            {
+                const ci8_u32 rw = pw * PSW + kw;
+                const bool in = inH && (ci8_u32)(pow0 + (int)rw) < (ci8_u32)WO;
+                ci8_u32 word;
+                asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(word) : "r"(base + (rh * CI8_RW + rw) * CI8_Y8_ROW + q * 4u));
+                mx = in ? __vmaxs4(mx, word) : mx;
+                any |= in;
+            }
+        }
+
+        const ci8_u32 nc = live ? pn : 0u;
+        const ci8_u32 ppix = live ? gph * PWO + gpw : 0u;
+        ci8_u32 codes = 0;
+#pragma unroll
+        for (ci8_u32 e = 0; e < 4; e++)
+        {
+            const ci8_u32 o = live ? oq + e : 0u;
+            // The window's largest code (the pool's lowest f32 for a window without taps, as PoolWindowMax).
+            float v = any ? (float)(int)(signed char)(mx >> (8u * e)) : -3.4028235e38f;
+            const ci8_u64 r = ((ci8_u64)nc * O + o) * (PHO * PWO) + ppix;
+            float code;
+            v = CI8_POOL_EPI(v, o, r, code);
+#if CI8_POOL_Y
+            ci8_st1(p.y + r, v, live);
+#else
+            (void)v;
+#endif
+            codes |= ci8_byte(code) << (8u * e);
+        }
+
+        asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.u32 [%0], %1;\n}\n"
+                     :: "l"(p.y8 + ((ci8_u64)nc * (PHO * PWO) + ppix) * O + (live ? oq : 0u)), "r"(codes), "r"((ci8_u32)live) : "memory");
+    }
+#elif CI8_Y8
     __syncthreads();
     for (ci8_u32 idx = tid; idx < CI8_BM * (CI8_BN / 16); idx += CI8_THREADS)
     {
