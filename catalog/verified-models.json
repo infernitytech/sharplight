@@ -31546,9 +31546,10 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 9e-7 (CPU) / 1.8e-5 (CUDA) relative RMS",
+        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 9e-7 (CPU) / 1.7e-5 (Vulkan, CUDA) relative RMS",
         "providers": [
           "CPU",
+          "Vulkan",
           "CUDA"
         ],
         "date": "2026-12-02",
