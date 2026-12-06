@@ -85,8 +85,8 @@ internal sealed class Pi0FastAdapter : IModelAdapter
             Attachments = src.Attachments,
             Path = src.Path,
         };
-        // An f32 KV cache unless the load asks for another type: on CUDA, f16 caches change pi0fast-libero's greedy tokens (#1926; the CPU's f16
-        // caches and CUDA's f32 caches reproduce LeRobot's), and the caches are small (one key-value head, a prompt of a few hundred rows).
+        // An f32 KV cache unless the load asks for another type: the caches are small (one key-value head, a prompt of a few hundred rows), and
+        // f16 rounding alone flips late greedy tokens of long chunks (pi0fast-base's token 248 of 256, CPU and CUDA alike; #1926).
         var textOptions = options.RequireKvCacheType ? options : options.ForLoad(DataType.F32, false, options.ContextLength, options.RecurrentStateType);
         var text = new DecoderAdapter().Build(new ModelSourceSet { Primary = decoderSource }, textOptions);
         var graphs = new Dictionary<string, ComputeGraph>(text.Graphs, StringComparer.Ordinal)
