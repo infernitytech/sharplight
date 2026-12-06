@@ -7,7 +7,7 @@ namespace Sharplight.Cpu.Tests;
 /// <summary>
 /// Placement by the bytes a device holds for a weight (#1576, <see cref="IComputeDevice.ResidentWeightBytes"/>): a device whose layout of a
 /// weight is smaller than the stored bytes (CUDA's planar NVFP4_GS, #1269) takes more layers before the rest goes to the fallback, which
-/// still counts the stored bytes; a pipeline of devices counts the largest answer. Simulated devices (nothing is compiled).
+/// still counts the stored bytes; a pipeline of devices counts the largest answer; the footprint estimate counts the same (#1836). Simulated devices (nothing is compiled).
 /// </summary>
 public sealed class PlacementResidentWeightTests
 {
@@ -84,6 +84,22 @@ public sealed class PlacementResidentWeightTests
         Assert.Equal(2, OnDevices(plan, 2));
         Assert.Equal(MiB, plan.BytesPerSlot[0]);
         Assert.Equal(MiB, plan.BytesPerSlot[1]);
+    }
+
+    [Fact]
+    public void TheEstimateCountsTheBytesTheDevicesHold()
+    {
+        // #1836: the footprint FitDecoder / ResolveBatchTokens size the KV pool and the rows by counts the weights as the devices hold them.
+        var graph = BuildGraph();
+        var compile = new CompileOptions { MaxTokens = 4, ContextLength = 4 };
+        using var repacked = new FakeDevice("repacked", DeviceKind.DiscreteGpu, 1L << 30, 0.75);
+        using var stored = new FakeDevice("stored", DeviceKind.DiscreteGpu, 1L << 30, 1.0);
+
+        Assert.Equal(Layers * MiB, PlacementPlanner.Estimate(graph, compile).WeightBytes);
+        Assert.Equal(Layers * MiB, PlacementPlanner.Estimate(graph, compile, []).WeightBytes);
+        Assert.Equal(Layers * MiB * 3 / 4, PlacementPlanner.Estimate(graph, compile, [new DeviceSlot { Device = repacked }]).WeightBytes);
+        // A pipeline counts the largest answer of its devices, as Plan does.
+        Assert.Equal(Layers * MiB, PlacementPlanner.Estimate(graph, compile, [new DeviceSlot { Device = repacked }, new DeviceSlot { Device = stored }]).WeightBytes);
     }
 
     /// <summary>A device of <paramref name="memory"/> bytes that holds each weight read only by MatMuls at <paramref name="resident"/> of its stored bytes.</summary>

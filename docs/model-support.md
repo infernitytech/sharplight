@@ -1301,7 +1301,7 @@ explicit `PromptLookahead` (0 for audio rows, each earlier image's span as the i
 (`tests/Sharplight.Vision.Tests/tools/gemma4ua_reference.py`) and 1.34e-3 from libmtmd (its bf16 projection; the numpy port is 1.34e-3 from it too,
 `mtmd_image_embeddings.c` takes audio files now), and "Transcribe this audio." through `ModelService` gives libmtmd's 95 prompt rows and its greedy answer
 (`mtmd_greedy.c`, llama.cpp b12774 CPU; smallest margin 0.63). Assets: `audio-reference/` in the model folder, artifact
-`refs/gemma4ua-audio-reference-issue-882.tar.gz`. GPU rows (#922, Metal on the Mac mini's M6, `SHARPLIGHT_TEST_PROVIDER=metal`): the 75 rows are 1.67e-4 relative rms from the numpy port (max |diff| 3.7e-3) and 1.36e-3 from libmtmd (its bf16 floor), so the GPU bounds are 1e-3 / 3e-3 (were 5e-3 / 6e-3, guessed from the vision rows; the margin covers f16 activations on Vulkan / CUDA: one weightless norm and one projection), and the chat-service case, now a CPU / GPU theory, gives libmtmd's greedy answer on the GPU too. Vulkan / CUDA rows are left to the nightly runs. Regression of the `AudioPrompts` refactor on MiniCPM-o 4.5 (#922, Mac mini): `MiniCpmoAudioTowerTests` passes and `MiniCpmoAudioChatTests` passes unchanged on openbmb's Q8_0 text GGUF (prompt ids exact, both greedy answers equal to the remote code's). With the Q4_K_M text GGUF the prompt ids are still exact, but the answers drift ("country." in the 11-s clip, "Atom" for "Adam" in the 40-s one), so the answer checks hold only for Q8_0.
+`refs/gemma4ua-audio-reference-issue-882.tar.gz`. GPU rows (#922, Metal on the Mac mini's M6, `SHARPLIGHT_TEST_PROVIDER=metal`): the 75 rows are 1.67e-4 relative rms from the numpy port (max |diff| 3.7e-3) and 1.36e-3 from libmtmd (its bf16 floor), so the GPU bounds are 1e-3 / 3e-3 (were 5e-3 / 6e-3, guessed from the vision rows), and the chat-service case, now a CPU / GPU theory, gives libmtmd's greedy answer on the GPU too. Vulkan and CUDA (#1223, RTX 4090, `SHARPLIGHT_TEST_PROVIDER=vulkan|cuda`) measure the same: 1.67e-4 relative rms / max |diff| 3.74e-3 from the numpy port and 1.36e-3 / 2.47e-2 from libmtmd on both providers (identical to Metal to three digits: one weightless norm and one projection, no accumulation over layers for the backends to differ in), so the 1e-3 / 3e-3 bounds hold with a 6x / 2.2x margin; the GPU chat-service row gives libmtmd's greedy answer ("The country known for its diverse cultures and beautiful landscapes is **India**.") on both. Regression of the `AudioPrompts` refactor on MiniCPM-o 4.5 (#922, Mac mini): `MiniCpmoAudioTowerTests` passes and `MiniCpmoAudioChatTests` passes unchanged on openbmb's Q8_0 text GGUF (prompt ids exact, both greedy answers equal to the remote code's). With the Q4_K_M text GGUF the prompt ids are still exact, but the answers drift ("country." in the 11-s clip, "Atom" for "Adam" in the 40-s one), so the answer checks hold only for Q8_0.
 
 **Qwen2.5-Omni thinker (#869, 2026-12-02).** The HF release folders (`Qwen/Qwen2.5-Omni-3B`, `-7B`; `model_type` `qwen2_5_omni`, class
 `Qwen2_5OmniModel`) import through `Qwen25OmniHfMapping` as a `decoder` chat model that takes audio and images: the thinker only (`thinker.*`);
@@ -7168,10 +7168,10 @@ same entities as names, and a type's embedding is the same whatever it is packed
 |---|---|---|---|---|---|
 | tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 | 5.6e-3 / 6.0e-4 | 5.6e-3 / 6.0e-4 |
 | knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 | 1.1e-3 / 8.2e-5 | 6.2e-4 / 5.9e-5 |
-| knowledgator/gliner-bi-base-v1.0 (deberta-v3-base + BAAI/bge-small-en-v1.5; #1018) | 1.8e-6 | 1.8e-7 | 1.4e-6 | | |
-| knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | | |
-| Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | | |
-| gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | | |
+| knowledgator/gliner-bi-base-v1.0 (deberta-v3-base + BAAI/bge-small-en-v1.5; #1018) | 1.8e-6 | 1.8e-7 | 1.4e-6 | 9.9e-4 / 1.4e-4 | 2.0e-3 / 1.3e-4 |
+| knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | 4.0e-4 / 2.0e-4 | 4.4e-4 / 2.3e-4 |
+| Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | 1.0e-3 / 2.3e-4 | 6.1e-4 / 1.7e-4 |
+| gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | 1.5e-3 / 1.6e-4 | 2.0e-3 / 2.1e-4 |
 | knowledgator/gliner-bi-edge-v2.0 (Ettin jhu-clsp/ettin-encoder-32m + all-MiniLM-L6-v2; #1167; also as `.slm`) | 1.6e-6 | 2.1e-7 | | | |
 | knowledgator/gliner-bi-small-v2.0 (ettin-encoder-68m + sentence-transformers/all-MiniLM-L12-v2; #1167) | 1.3e-6 | 1.8e-7 | | | |
 | knowledgator/gliner-bi-base-v2.0 (ettin-encoder-150m + bge-small-en-v1.5; #1167) | 2.8e-6 | 1.8e-7 | | | |
@@ -7180,7 +7180,8 @@ same entities as names, and a type's embedding is the same whatever it is packed
 | knowledgator/modern-gliner-bi-large-v1.0 (answerdotai/ModernBERT-large + bge-base-en-v1.5; #1167) | 1.9e-6 | 6.6e-7 | | | |
 
 Releases (#1018; `labels_encoder` and `span_mode` of each gliner_config.json, Hub listing of 2026-12-03). gliner 0.2.30 on transformers 5.22.2;
-CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes; the RTX columns are #1168); models in `~/models/hf/gliner`
+CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes); RTX 4090 columns from #1168 (2026-12-06, `SHARPLIGHT_TEST_PROVIDER=cuda` and
+Vulkan with `SHARPLIGHT_VK_DEVICES=0`; every logits, type embedding and entity check passes on both); models in `~/models/hf/gliner`
 with the label encoder folders `bge-small-en-v1.5` / `bge-base-en-v1.5` (config.json, tokenizer.json, tokenizer_config.json, vocab.txt) beside
 them. The five verified bi-encoders also pass with nothing but the catalog's files (the variant's gliner_config.json, pytorch_model.bin,
 tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face cache).
