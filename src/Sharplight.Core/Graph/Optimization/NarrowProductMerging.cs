@@ -12,7 +12,8 @@ namespace Sharplight.Graph.Optimization;
 /// at a 2,048-row prompt step on the GPU each was a split-K GEMM of its own with a reduction, which the merged product halves. Every
 /// output column is still the dot product of the same weight row and the same x row; the GPU kernels may pick another K split for the
 /// wider product (rounding as between any two split counts). Wider products keep their own launches (the GPU's multi-output GEMMs group
-/// q / k / v-like siblings whose widths are multiples of the column tile). Off with <c>SHARPLIGHT_MERGE_NARROW_PRODUCTS=0</c>.
+/// q / k / v-like siblings whose widths are multiples of the column tile), and so do the pieces of a split weight (products joined by a
+/// <c>Concat</c> marked <see cref="WeightSplitting.ProductsAttribute"/>, #1889). Off with <c>SHARPLIGHT_MERGE_NARROW_PRODUCTS=0</c>.
 /// </summary>
 internal static class NarrowProductMerging
 {
@@ -36,10 +37,14 @@ internal static class NarrowProductMerging
             return graph;
         }
 
+        // The pieces of a split weight (#747) stay apart: merging them gives back the weight placement splits again, and the in-place
+        // column stores of their concatenation (#759) would become a Slice → Concat copy (#1889).
+        var splitPieces = graph.Nodes.Where(m => m.Op.Name == "Concat" && m.Attributes.Has(WeightSplitting.ProductsAttribute))
+            .SelectMany(m => m.Inputs).ToHashSet();
         var groups = new Dictionary<(Value X, DataType Type, long K, string Attributes), List<Node>>();
         foreach (var n in graph.Nodes)
         {
-            if (Candidate(n) is { } key)
+            if (Candidate(n) is { } key && !splitPieces.Contains(n.Output))
             {
                 if (!groups.TryGetValue(key, out var list))
                 {
