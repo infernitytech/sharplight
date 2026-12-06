@@ -10,6 +10,11 @@ internal sealed partial class GraphLowerer
     // ---- elementwise codegen -----------------------------------------------------------------
     private void EmitCopy(TensorRef src, TensorRef dst, string name, IEnumerable<Node>? nodes = null)
     {
+        if (TryEmitTiledTranspose(src, dst, name, nodes ?? []))
+        {
+            return;
+        }
+
         if (src.Type == dst.Type && src.Type != DataType.F32)
         {
             EmitRawCopy(src, dst, name, nodes ?? []);

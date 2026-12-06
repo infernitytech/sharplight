@@ -228,41 +228,41 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// K / V of bidirectional attention node <paramref name="n"/> as views of the f16 copy of their projection's K / V columns
-    /// (<see cref="ProducerKvHalfCopy"/>), when <paramref name="k"/> and <paramref name="v"/> are [T, H, D] views of rows of that
-    /// projection's output lying in the copy's columns; else the inputs unchanged. Marks the copy taken by them, or failed when a reader
-    /// would need the f32 rows of its columns (the store then keeps them).
+    /// K / V of bidirectional attention node <paramref name="n"/> as views of the f16 copies of their projection's K / V columns
+    /// (<see cref="ProducerKvHalfCopy"/>: one copy of a fused projection; <see cref="SlicedMemberKvHalfCopy"/>: one per column member,
+    /// #1940), when <paramref name="k"/> and <paramref name="v"/> are [T, H, D] views of rows of those projections' outputs lying in
+    /// the copies' columns; else the inputs unchanged. Marks the copies taken by them, or failed when a reader would need the f32 rows
+    /// of their columns (the store then keeps them).
     /// </summary>
     private (TensorRef K, TensorRef V) KvHalfViews(Node n, TensorRef q, TensorRef k, TensorRef v)
     {
-        var root = RootOf(n.Inputs[1]);
-        if (!_kvHalfCopies.TryGetValue(root, out var copy) || RootOf(n.Inputs[2]) != root)
+        _kvHalfCopies.TryGetValue(RootOf(n.Inputs[1]), out var kc);
+        _kvHalfCopies.TryGetValue(RootOf(n.Inputs[2]), out var vc);
+        var kh = kc is null ? null : KvHalfView(n, q, k, kc);
+        var vh = vc is null ? null : KvHalfView(n, q, v, vc);
+        if (kh is null || vh is null)
         {
-            foreach (int i in (int[])[1, 2])
-            {
-                if (_kvHalfCopies.TryGetValue(RootOf(n.Inputs[i]), out var other))
-                {
-                    other.Failed = true;
-                }
-            }
-
+            kc?.Failed = true;
+            vc?.Failed = true;
             return (k, v);
         }
 
-        // The query rows must lie before the K / V columns (the f32 rows there may be skipped; those of the queries only where fe reads
-        // them from the copy, QueryHalfPlan).
-        bool queryOk = RootOf(n.Inputs[0]) != root || CopyColumns(q, copy) is { } qc && qc.End <= copy.KvColumn0;
-        var kh = CopyView(k, copy, copy.KvColumn0);
-        var vh = CopyView(v, copy, copy.KvColumn0);
-        if (!queryOk || kh is null || vh is null)
-        {
-            copy.Failed = true;
-            return (k, v);
-        }
-
-        copy.Taken.Add((n, 1));
-        copy.Taken.Add((n, 2));
+        kc!.Taken.Add((n, 1));
+        vc!.Taken.Add((n, 2));
         return (kh, vh);
+    }
+
+    /// <summary>
+    /// The f16 view of <paramref name="copy"/> holding K / V input <paramref name="t"/> of attention <paramref name="n"/> (<see cref="CopyView"/>
+    /// from the copy's first K / V column), else null; also null when the queries <paramref name="q"/> come from the same projection
+    /// but do not lie before its K / V columns (the f32 rows there may be skipped; those of the queries only where <c>fe</c> reads them
+    /// from the copy, <see cref="QueryHalfPlan"/>).
+    /// </summary>
+    private TensorRef? KvHalfView(Node n, TensorRef q, TensorRef t, KvHalfCopy copy)
+    {
+        bool queryOk = !_kvHalfCopies.TryGetValue(RootOf(n.Inputs[0]), out var qc) || qc != copy
+                       || CopyColumns(q, copy) is { } columns && columns.End <= copy.KvColumn0;
+        return queryOk ? CopyView(t, copy, copy.KvColumn0) : null;
     }
 
     /// <summary>

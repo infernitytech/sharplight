@@ -269,6 +269,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? LstmKSplit { get; } = ReadInt("SHARPLIGHT_LSTM_KS") is 1 or 2 or 4 ? ReadInt("SHARPLIGHT_LSTM_KS") : null;
 
+    /// <summary>
+    /// True (<c>SHARPLIGHT_TILED_TRANSPOSE=0</c>) when transposing copies (a dense copy of a view whose unit-stride axis is not the innermost
+    /// one) take the generic strided copy instead of the 32 x 32 shared-memory tiles of <c>TryEmitTiledTranspose</c> (#1950).
+    /// </summary>
+    public static bool NoTiledTranspose { get; } = ReadBool("SHARPLIGHT_TILED_TRANSPOSE") is false;
+
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = ReadInt("SHARPLIGHT_COMPILE_IDLE_MS") ?? 5000;
 
@@ -1313,7 +1319,8 @@ internal static class DiagnosticSwitches
     /// True (default): under single f16 products (fast matrix precision, or reduced precision's scaled products), a fused Q / K / V
     /// projection whose every reader is bidirectional attention stores its K / V columns as f16 rows from the split-f16 GEMM's store or
     /// split-K reduction, which attention reads as an f16 cache, and skips their f32 rows (#1705); on Metal with tensor operations the
-    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
+    /// f16 / bf16-weight projection's <c>gemm_sg</c> store does the same (#1797), and so does the Slang int8 GEMM's sliced store for the k / v
+    /// members of a QDQ encoder's merged projection (#1940); <c>SHARPLIGHT_ATTN_KV_F16_COPY=0</c> keeps the f32 K / V slices.
     /// </summary>
     public static bool AttentionKvHalfCopy { get; } = IsNotZero("SHARPLIGHT_ATTN_KV_F16_COPY");
 

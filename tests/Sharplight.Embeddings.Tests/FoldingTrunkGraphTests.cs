@@ -198,9 +198,12 @@ public class FoldingTrunkGraphTests
         return values;
     }
 
-    // The weights of transformers' EsmFoldTriangularSelfAttentionBlock (biases where transformers has them).
-    private static Dictionary<string, WeightInfo> Weights(Random random)
+    // The weights of transformers' EsmFoldTriangularSelfAttentionBlock (biases where transformers has them) and of the heads around the trunk. With
+    // shared, every block gets block 0's values (for compiling a trunk of real sizes without gigabytes of random numbers, #1952).
+    internal static Dictionary<string, WeightInfo> Weights(Random random, int blocks = Blocks, int cs = Cs, int cz = Cz, int inner = Inner, EsmFoldConfig? config = null,
+        int structureS = StructureS, int structureZ = StructureZ, int ipaHeads = IpaHeads, bool shared = false)
     {
+        config ??= s_config;
         var weights = new Dictionary<string, WeightInfo>();
         void Add(string name, float[] values, params long[] shape)
             => weights[name] = new WeightInfo { Name = name, Type = DataType.F32, Shape = new Shape(shape.Select(Dim.Of)), Source = new MemSource(WeightValues.ToBytes(values)) };
@@ -226,53 +229,66 @@ public class FoldingTrunkGraphTests
             Linear(module + ".mlp.3", c, 4 * c);
         }
 
-        Norm(Head + "trunk.recycle_s_norm", Cs);
-        Norm(Head + "trunk.recycle_z_norm", Cz);
-        Add(Head + "trunk.recycle_disto.weight", Values(random, DistogramBins * Cz, 1f), DistogramBins, Cz);
-        Add(Head + "trunk.pairwise_positional_embedding.embedding.weight", Values(random, ((2 * PositionBins) + 2) * Cz, 1f), (2 * PositionBins) + 2, Cz);
-        Linear(Head + "trunk.trunk2sm_s", StructureS, Cs);
-        Linear(Head + "trunk.trunk2sm_z", StructureZ, Cz);
-        Norm(Head + "trunk.structure_module.layer_norm_z", StructureZ);
-        Linear(Head + "trunk.structure_module.ipa.linear_b", IpaHeads, StructureZ);
-        Linear(Head + "ptm_head", ErrorBins, Cz);
-        for (int b = 0; b < Blocks; b++)
+        Norm(Head + "trunk.recycle_s_norm", cs);
+        Norm(Head + "trunk.recycle_z_norm", cz);
+        Add(Head + "trunk.recycle_disto.weight", Values(random, DistogramBins * cz, 1f), DistogramBins, cz);
+        Add(Head + "trunk.pairwise_positional_embedding.embedding.weight", Values(random, ((2 * config.PositionBins) + 2) * cz, 1f), (2 * config.PositionBins) + 2, cz);
+        Linear(Head + "trunk.trunk2sm_s", structureS, cs);
+        Linear(Head + "trunk.trunk2sm_z", structureZ, cz);
+        Norm(Head + "trunk.structure_module.layer_norm_z", structureZ);
+        Linear(Head + "trunk.structure_module.ipa.linear_b", ipaHeads, structureZ);
+        Linear(Head + "ptm_head", ErrorBins, cz);
+        for (int b = 0; b < (shared ? 1 : blocks); b++)
         {
             string m = Prefix + b;
-            Norm(m + ".layernorm_1", Cs);
-            Linear(m + ".seq_attention.proj", 3 * Cs, Cs, bias: false);
-            Linear(m + ".seq_attention.g_proj", Cs, Cs);
-            Linear(m + ".seq_attention.o_proj", Cs, Cs);
-            Norm(m + ".pair_to_sequence.layernorm", Cz);
-            Linear(m + ".pair_to_sequence.linear", Cs / s_config.SequenceHeadWidth, Cz, bias: false);
-            Mlp(m + ".mlp_seq", Cs);
-            Norm(m + ".sequence_to_pair.layernorm", Cs);
-            Linear(m + ".sequence_to_pair.proj", 2 * Inner, Cs);
-            Linear(m + ".sequence_to_pair.o_proj", Cz, 2 * Inner);
+            Norm(m + ".layernorm_1", cs);
+            Linear(m + ".seq_attention.proj", 3 * cs, cs, bias: false);
+            Linear(m + ".seq_attention.g_proj", cs, cs);
+            Linear(m + ".seq_attention.o_proj", cs, cs);
+            Norm(m + ".pair_to_sequence.layernorm", cz);
+            Linear(m + ".pair_to_sequence.linear", cs / config.SequenceHeadWidth, cz, bias: false);
+            Mlp(m + ".mlp_seq", cs);
+            Norm(m + ".sequence_to_pair.layernorm", cs);
+            Linear(m + ".sequence_to_pair.proj", 2 * inner, cs);
+            Linear(m + ".sequence_to_pair.o_proj", cz, 2 * inner);
             foreach (string direction in new[] { "out", "in" })
             {
                 string t = $"{m}.tri_mul_{direction}";
-                Norm(t + ".layer_norm_in", Cz);
-                Norm(t + ".layer_norm_out", Cz);
+                Norm(t + ".layer_norm_in", cz);
+                Norm(t + ".layer_norm_out", cz);
                 foreach (string linear in new[] { "a_p", "a_g", "b_p", "b_g", "g", "z" })
                 {
-                    Linear($"{t}.linear_{linear}", Cz, Cz);
+                    Linear($"{t}.linear_{linear}", cz, cz);
                 }
             }
 
             foreach (string node in new[] { "start", "end" })
             {
                 string t = $"{m}.tri_att_{node}";
-                int heads = Cz / s_config.PairwiseHeadWidth;
-                Norm(t + ".layer_norm", Cz);
-                Linear(t + ".linear", heads, Cz, bias: false);
-                Linear(t + ".mha.linear_q", Cz, Cz, bias: false);
-                Linear(t + ".mha.linear_k", Cz, Cz, bias: false);
-                Linear(t + ".mha.linear_v", Cz, Cz, bias: false);
-                Linear(t + ".mha.linear_g", Cz, Cz);
-                Linear(t + ".mha.linear_o", Cz, Cz);
+                int heads = cz / config.PairwiseHeadWidth;
+                Norm(t + ".layer_norm", cz);
+                Linear(t + ".linear", heads, cz, bias: false);
+                Linear(t + ".mha.linear_q", cz, cz, bias: false);
+                Linear(t + ".mha.linear_k", cz, cz, bias: false);
+                Linear(t + ".mha.linear_v", cz, cz, bias: false);
+                Linear(t + ".mha.linear_g", cz, cz);
+                Linear(t + ".mha.linear_o", cz, cz);
             }
 
-            Mlp(m + ".mlp_pair", Cz);
+            Mlp(m + ".mlp_pair", cz);
+        }
+
+        if (shared)
+        {
+            string first = Prefix + "0.";
+            foreach (var w in weights.Values.Where(w => w.Name.StartsWith(first, StringComparison.Ordinal)).ToList())
+            {
+                for (int b = 1; b < blocks; b++)
+                {
+                    string name = Prefix + b + "." + w.Name[first.Length..];
+                    weights[name] = new WeightInfo { Name = name, Type = w.Type, Shape = w.Shape, Source = w.Source };
+                }
+            }
         }
 
         return weights;

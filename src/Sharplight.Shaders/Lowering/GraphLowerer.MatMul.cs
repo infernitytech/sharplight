@@ -765,14 +765,18 @@ internal sealed partial class GraphLowerer
             throw new NotSupportedException($"GEMM layout {string.Join(',', layout)} does not give {tileRows}-token tiles staged evenly by its threads.");
         }
 
-        var result = new Dictionary<string, string>(m)
+        // Sized for the added macros (copying m and growing it was a measurable part of lowering, #1952); m's entries first, in its order.
+        var result = new Dictionary<string, string>(m.Count + 8, m.Comparer);
+        foreach (var (name, value) in m)
         {
-            ["WARPS_M"] = layout[0].ToString(CultureInfo.InvariantCulture),
-            ["WARPS_N"] = layout[1].ToString(CultureInfo.InvariantCulture),
-            ["FRAG_M"] = layout[2].ToString(CultureInfo.InvariantCulture),
-            ["FRAG_N"] = layout[3].ToString(CultureInfo.InvariantCulture),
-            ["GBK"] = blockK.ToString(CultureInfo.InvariantCulture),
-        };
+            result[name] = value;
+        }
+
+        result["WARPS_M"] = layout[0].ToString(CultureInfo.InvariantCulture);
+        result["WARPS_N"] = layout[1].ToString(CultureInfo.InvariantCulture);
+        result["FRAG_M"] = layout[2].ToString(CultureInfo.InvariantCulture);
+        result["FRAG_N"] = layout[3].ToString(CultureInfo.InvariantCulture);
+        result["GBK"] = blockK.ToString(CultureInfo.InvariantCulture);
         AddTileGroup(result);
         if (blockK == DeepBlockK || FetchAlways(m, blockK, kSplit))
         {

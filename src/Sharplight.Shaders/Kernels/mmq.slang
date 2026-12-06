@@ -146,6 +146,15 @@ struct Params
 #if MM_EPI && MM_EPI_YSPLIT > 2
     float* y2;
 #endif
+#if MM_EPI && MM_EPI_YSPLIT && defined(MM_EPI_YSPLIT_H) && (MM_EPI_YSPLIT_H & 1)
+    uint8_t* yh0;   // MM_EPI_YSPLIT_H (#1940): the f16 copies of the members of its bits (mm_epi.slang)
+#endif
+#if MM_EPI && MM_EPI_YSPLIT && defined(MM_EPI_YSPLIT_H) && (MM_EPI_YSPLIT_H & 2)
+    uint8_t* yh1;
+#endif
+#if MM_EPI && MM_EPI_YSPLIT && defined(MM_EPI_YSPLIT_H) && (MM_EPI_YSPLIT_H & 4)
+    uint8_t* yh2;
+#endif
 #if MM_EPI && MM_EPI_ARGS > 0
     float* e0;   // the epilogue's tensors (MM_EPI_ARGS of them)
 #endif
@@ -567,9 +576,14 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
 #endif
 #define MQ_STORE(v, t, n) mm_epis(member, v, p, t, (n) - cstart)
 #define MQ_Y(t, n) (ym + (uint64_t(t) * ystride + ((n) - cstart)))
+// The member's f32 output and / or its f16 copy (MM_EPI_YSPLIT_H, #1940).
+#define MQ_PUT(t, n, x) mm_member_put(p, member, uint64_t(t) * ystride + ((n) - cstart), x)
+#define MQ_PUT2(t, n, a, b) mm_member_put2(p, member, uint64_t(t) * ystride + ((n) - cstart), a, b)
 #else
 #define MQ_STORE(v, t, n) MM_STORE(v, t, n)
 #define MQ_Y(t, n) (yb + (uint64_t(t) * Y_STRIDE + (n)))
+#define MQ_PUT(t, n, x) (*MQ_Y(t, n) = (x))
+#define MQ_PUT2(t, n, a, b) (*(float2*)MQ_Y(t, n) = float2(a, b))
 #endif
 
 #if Y_SPLIT
@@ -669,11 +683,11 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
                     uint n = n0 + wn + j * 16 + (uint(index[2 * u]) & 15);
                     if (t < p.T && n + 1 < N)
                     {
-                        *(float2*)MQ_Y(t, n) = float2(MQ_STORE(v[2 * u], t, n), MQ_STORE(v[2 * u + 1], t, n + 1));
+                        MQ_PUT2(t, n, MQ_STORE(v[2 * u], t, n), MQ_STORE(v[2 * u + 1], t, n + 1));
                     }
                     else if (t < p.T && n < N)
                     {
-                        *MQ_Y(t, n) = MQ_STORE(v[2 * u], t, n);
+                        MQ_PUT(t, n, MQ_STORE(v[2 * u], t, n));
                     }
                 }
                 continue;
@@ -684,12 +698,14 @@ void mmq_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
             {
                 uint t = t0 + wm + i * 16 + (uint(index[e]) >> 4);
                 uint n = n0 + wn + j * 16 + (uint(index[e]) & 15);
-                if (t < p.T && n < N) *MQ_Y(t, n) = MQ_STORE(v[e], t, n);
+                if (t < p.T && n < N) MQ_PUT(t, n, MQ_STORE(v[e], t, n));
             }
         }
     }
 #undef MQ_STORE
 #undef MQ_Y
+#undef MQ_PUT
+#undef MQ_PUT2
 }
 
 [shader("compute")]

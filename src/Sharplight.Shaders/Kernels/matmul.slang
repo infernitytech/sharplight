@@ -170,6 +170,15 @@ struct Params
 #if MM_EPI && MM_EPI_YSPLIT > 2
     float* y2;
 #endif
+#if MM_EPI && MM_EPI_YSPLIT && defined(MM_EPI_YSPLIT_H) && (MM_EPI_YSPLIT_H & 1)
+    uint8_t* yh0;   // MM_EPI_YSPLIT_H (#1940): the f16 copies of the members of its bits (mm_epi.slang)
+#endif
+#if MM_EPI && MM_EPI_YSPLIT && defined(MM_EPI_YSPLIT_H) && (MM_EPI_YSPLIT_H & 2)
+    uint8_t* yh1;
+#endif
+#if MM_EPI && MM_EPI_YSPLIT && defined(MM_EPI_YSPLIT_H) && (MM_EPI_YSPLIT_H & 4)
+    uint8_t* yh2;
+#endif
 #if MOE && MOE_BIAS
     float* moe_bias;   // [E, N]: the bias row of each tile's expert is added in the store
 #endif

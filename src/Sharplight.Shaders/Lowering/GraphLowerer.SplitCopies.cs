@@ -23,9 +23,9 @@ internal sealed partial class GraphLowerer
     private ActivationCode? SplitReaderCode(Value value, long k, long rowsBound)
     {
         bool any = false;
-        foreach (var node in _seg.Nodes)
+        foreach (var (node, input, _) in ReadersOfRoot(value))
         {
-            if (node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[0]) != value || RootOf(node.Inputs[1]) == value)
+            if (input != 0 || node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[1]) == value)
             {
                 continue;
             }

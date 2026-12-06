@@ -326,11 +326,11 @@ internal sealed partial class GraphLowerer
     /// f32 weight and bias, a fixed row length, and an input that no view unit makes (the channel-strided rows of <c>layernorm_cs</c> stay
     /// with it). <c>SHARPLIGHT_LAYERNORM_HEAD=0</c> disables it.
     /// </summary>
-    private static bool LayerNormHead(Node norm, List<LoweringUnit> units)
+    private static bool LayerNormHead(Node norm, HashSet<Value> viewOutputs)
     {
         var x = norm.Inputs[0];
         return DiagnosticSwitches.LayerNormHead && HasFusableNormWeight(norm) && (norm.Inputs.Length <= 2 || (norm.Inputs[2].Type == DataType.F32 && norm.Inputs[2].Shape.Rank == 1))
-               && x.Type == DataType.F32 && x.Shape.Rank >= 2 && !x.Shape[-1].IsSymbolic && !units.Any(u => u.IsView && u.Node?.Output == x);
+               && x.Type == DataType.F32 && x.Shape.Rank >= 2 && !x.Shape[-1].IsSymbolic && !viewOutputs.Contains(x);
     }
 
     /// <summary>True when a row norm's optional weight is a rank-1 f32 vector (the only form the fused kernel handles).</summary>
@@ -373,6 +373,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void FoldNormHeads(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
+        // The outputs of the view units (the loop removes only norm units, never a view): looked up per LayerNorm instead of a scan of the
+        // units each (#1952).
+        var viewOutputs = units.Where(u => u.IsView).Select(u => u.Node!.Output).ToHashSet();
         for (int i = 0; i < units.Count; i++)
         {
             if (units[i].Node is not { Op.Name: "RmsNorm" or "L2Norm" or "LayerNorm" } norm)
@@ -381,7 +384,7 @@ internal sealed partial class GraphLowerer
             }
 
             bool layerNorm = norm.Op.Name == "LayerNorm";
-            if (layerNorm && !LayerNormHead(norm, units))
+            if (layerNorm && !LayerNormHead(norm, viewOutputs))
             {
                 continue;
             }
@@ -1458,6 +1461,7 @@ internal sealed partial class GraphLowerer
     private void ComputeLiveness(List<LoweringUnit> units)
     {
         // Root of each value: views map to the root of their input; everything else is its own root.
+        _rootVersion++;
         foreach (var u in units)
         {
             foreach (var n in u.Nodes)
