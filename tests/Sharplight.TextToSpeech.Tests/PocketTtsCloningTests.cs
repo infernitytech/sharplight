@@ -9,25 +9,34 @@ using Sharplight.Speech;
 namespace Sharplight.TextToSpeech.Tests;
 
 /// <summary>
-/// Pocket TTS voice cloning (#739; the b6369a24 checkpoint with its Mimi encoder, <see cref="TtsModels.PocketTtsCloning"/>) against the pocket-tts package 4.0.1 (CPU, f32;
-/// <c>tools/make_pocket_tts_reference.py</c> with a .wav voice, case <c>clone</c>: 10 s of a LibriSpeech reader): the voice's speaker-projected latent frames of
-/// <c>get_state_for_audio_prompt</c>, and the flow language model's steps with that voice (teacher forced and free running).
+/// Pocket TTS voice cloning against the pocket-tts package 4.0.1 (CPU, f32; <c>tools/make_pocket_tts_reference.py</c> with a .wav voice: 10 s of a LibriSpeech reader): the
+/// voice's speaker-projected latent frames of <c>get_state_for_audio_prompt</c>, and the flow language model's steps with that voice (teacher forced and free running). Two
+/// checkpoints: <c>english_2026-01</c> (#739; b6369a24 with its Mimi encoder, 512-wide encoder output, no <c>bos_before_voice</c>, <see cref="TtsModels.PocketTtsCloning"/>,
+/// case <c>clone</c>) and the current <c>english</c> = english_2026-10 (#1245; 32-wide encoder output, <c>bos_before_voice</c>, <see cref="TtsModels.PocketTtsCloningEnglish"/>,
+/// case <c>clone-english</c>).
 /// </summary>
 public class PocketTtsCloningTests
 {
-    private const string Case = "clone";
+    /// <summary>The checkpoints with a voice encoder: <c>english_2026-01</c> (#739) and the current <c>english</c> (#1245).</summary>
+    public static TheoryData<string> Variants => ["english_2026-01", "english"];
 
-    private static string Reference(string name) => Path.Combine(TtsModels.PocketTtsReference, Case, name);
+    public static TheoryData<string, bool> VariantsOnDevices => new() { { "english_2026-01", false }, { "english_2026-01", true }, { "english", false }, { "english", true } };
 
-    private static float[] Floats(string name) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Reference(name + ".bin"))).ToArray();
+    private static string ModelOf(string variant) => variant == "english" ? TtsModels.PocketTtsCloningEnglish : TtsModels.PocketTtsCloning;
 
-    private static JsonElement Info() => JsonDocument.Parse(File.ReadAllText(Reference("info.json"))).RootElement;
+    private static string CaseOf(string variant) => variant == "english" ? "clone-english" : "clone";
 
-    private static void RequireFiles() => TtsModels.Require(Path.Combine(TtsModels.PocketTtsCloning, "model.safetensors"), Reference("info.json"));
+    private static string Reference(string variant, string name) => Path.Combine(TtsModels.PocketTtsReference, CaseOf(variant), name);
+
+    private static float[] Floats(string variant, string name) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Reference(variant, name + ".bin"))).ToArray();
+
+    private static JsonElement Info(string variant) => JsonDocument.Parse(File.ReadAllText(Reference(variant, "info.json"))).RootElement;
+
+    private static void RequireFiles(string variant) => TtsModels.Require(Path.Combine(ModelOf(variant), "model.safetensors"), Reference(variant, "info.json"));
 
     private static List<float[]> Rows(float[] values, int width) => [.. Enumerable.Range(0, values.Length / width).Select(r => values.AsSpan(r * width, width).ToArray())];
 
-    private static AudioBuffer Recording() => new(Floats("voice_24k"), 24000);
+    private static AudioBuffer Recording(string variant) => new(Floats(variant, "voice_24k"), 24000);
 
     private static double RelativeRms(ReadOnlySpan<float> actual, ReadOnlySpan<float> expected)
     {
@@ -51,40 +60,38 @@ public class PocketTtsCloningTests
 
     /// <summary>The recording's voice frames (end_on_pause, Mimi encoder, speaker projection) agree with the reference's <c>_encode_audio</c> output.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Voice_frames_match_the_reference(bool gpu)
+    [MemberData(nameof(VariantsOnDevices))]
+    public async Task Voice_frames_match_the_reference(string variant, bool gpu)
     {
-        RequireFiles();
-        using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.PocketTtsCloning);
+        RequireFiles(variant);
+        using var model = TtsModels.Load(TtsModels.Open(gpu), ModelOf(variant));
         using var synthesizer = TtsModels.Synthesizer(model);
         var cloner = synthesizer.GetService(typeof(IVoiceCloner)) as IVoiceCloner;
         Assert.NotNull(cloner);
-        var profile = await cloner.CreateVoiceAsync("reader", Recording(), cancellationToken: TestContext.Current.CancellationToken);
+        var profile = await cloner.CreateVoiceAsync("reader", Recording(variant), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(PocketTtsSynthesizer.VoiceFamily, profile.Architecture);
         var frames = profile.Tensors[PocketTtsSynthesizer.VoiceFramesTensor];
-        var expected = Floats("voice_frames");
+        var expected = Floats(variant, "voice_frames");
         Assert.Equal([expected.Length / 1024, 1024], frames.Shape);
         double error = RelativeRms(frames.ToFloats(), expected);
-        ParityReport.Write($"Pocket TTS voice cloning {(gpu ? "gpu" : "cpu")}: {frames.Shape[0]} voice frames, relative RMS {error:E2}");
+        ParityReport.Write($"Pocket TTS voice cloning {variant} {(gpu ? "gpu" : "cpu")}: {frames.Shape[0]} voice frames, relative RMS {error:E2}");
         Assert.True(error < (gpu ? 2e-2 : 1e-3), $"voice frames relative RMS {error:E2}");
     }
 
     /// <summary>With the cloned voice (as a saved voice), the reference's noise and along its latents, every step agrees with the reference's.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Teacher_forced_steps_with_a_cloned_voice_match_the_reference(bool gpu)
+    [MemberData(nameof(VariantsOnDevices))]
+    public async Task Teacher_forced_steps_with_a_cloned_voice_match_the_reference(string variant, bool gpu)
     {
-        RequireFiles();
-        using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.PocketTtsCloning);
+        RequireFiles(variant);
+        using var model = TtsModels.Load(TtsModels.Open(gpu), ModelOf(variant));
         using var synthesizer = (PocketTtsSynthesizer)TtsModels.Synthesizer(model);
-        var profile = await synthesizer.CreateVoiceAsync("reader", Recording(), cancellationToken: TestContext.Current.CancellationToken);
-        var chunk = Info().GetProperty("chunks")[0];
-        var noise = Rows(Floats("c0_noise"), 32);
-        var hidden = Rows(Floats("c0_hidden"), 1024);
-        var eos = Floats("c0_eos");
-        var latents = Rows(Floats("c0_latents"), 32);
+        var profile = await synthesizer.CreateVoiceAsync("reader", Recording(variant), cancellationToken: TestContext.Current.CancellationToken);
+        var chunk = Info(variant).GetProperty("chunks")[0];
+        var noise = Rows(Floats(variant, "c0_noise"), 32);
+        var hidden = Rows(Floats(variant, "c0_hidden"), 1024);
+        var eos = Floats(variant, "c0_eos");
+        var latents = Rows(Floats(variant, "c0_latents"), 32);
         int step = 1;
         double hiddenError = 0;
         double latentError = 0;
@@ -104,7 +111,7 @@ public class PocketTtsCloningTests
 
                 step++;
             }).ToList();
-        ParityReport.Write($"Pocket TTS cloned voice {(gpu ? "gpu" : "cpu")}: teacher forced over {latents.Count} frames, hidden relative RMS {hiddenError:E2}, "
+        ParityReport.Write($"Pocket TTS cloned voice {variant} {(gpu ? "gpu" : "cpu")}: teacher forced over {latents.Count} frames, hidden relative RMS {hiddenError:E2}, "
             + $"eos logit error {eosError:E2}, latent relative RMS {latentError:E2}");
         Assert.Equal(latents.Count, generated.Count);
         Assert.True(hiddenError < (gpu ? 2e-2 : 1e-3), $"hidden relative RMS {hiddenError:E2}");
@@ -118,43 +125,45 @@ public class PocketTtsCloningTests
     /// frames are compared closely: in the measured run the first 10 latents agreed to 5e-5 (about 3e-3 around frame 20, O(1) from frame 31 on), and generation gave 83
     /// frames for the reference's 82.
     /// </summary>
-    [Fact]
-    public void Free_running_generation_with_a_recording_follows_the_reference()
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public void Free_running_generation_with_a_recording_follows_the_reference(string variant)
     {
-        RequireFiles();
-        using var model = TtsModels.Load(TtsModels.Open(false), TtsModels.PocketTtsCloning);
+        RequireFiles(variant);
+        using var model = TtsModels.Load(TtsModels.Open(false), ModelOf(variant));
         using var synthesizer = (PocketTtsSynthesizer)TtsModels.Synthesizer(model);
-        var chunk = Info().GetProperty("chunks")[0];
-        var noise = Rows(Floats("c0_noise"), 32);
-        var latents = Rows(Floats("c0_latents"), 32);
+        var chunk = Info(variant).GetProperty("chunks")[0];
+        var noise = Rows(Floats(variant, "c0_noise"), 32);
+        var latents = Rows(Floats(variant, "c0_latents"), 32);
         int next = 0;
-        var generated = synthesizer.GenerateLatents(chunk.GetProperty("text").GetString()!, SpeechVoice.FromRecording(Recording()), () => noise[Math.Min(next++, noise.Count - 1)],
+        var generated = synthesizer.GenerateLatents(chunk.GetProperty("text").GetString()!, SpeechVoice.FromRecording(Recording(variant)), () => noise[Math.Min(next++, noise.Count - 1)],
             CancellationToken.None).ToList();
         const int close = 10;
         double error = RelativeRms(generated.Take(close).SelectMany(l => l).ToArray(), latents.Take(close).SelectMany(l => l).ToArray());
-        ParityReport.Write($"Pocket TTS cloned voice cpu: free running {generated.Count} frames (reference {latents.Count}), first {close} latents relative RMS {error:E2}");
+        ParityReport.Write($"Pocket TTS cloned voice {variant} cpu: free running {generated.Count} frames (reference {latents.Count}), first {close} latents relative RMS {error:E2}");
         Assert.True(error < 1e-3, $"latent relative RMS of the first {close} frames {error:E2}");
         Assert.InRange(generated.Count, latents.Count - 6, latents.Count + 6);
     }
 
     /// <summary>The model converted to a <c>.slm</c> package keeps the voice encoder: it clones the same voice frames.</summary>
-    [Fact]
-    public async Task Package_round_trip_keeps_voice_cloning()
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public async Task Package_round_trip_keeps_voice_cloning(string variant)
     {
-        RequireFiles();
+        RequireFiles(variant);
         string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"pockettts-clone-{Guid.NewGuid():N}.slm");
         try
         {
             var token = TestContext.Current.CancellationToken;
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.PocketTtsCloning, path, cancellationToken: token);
-            using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.PocketTtsCloning);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(ModelOf(variant), path, cancellationToken: token);
+            using var original = TtsModels.Load(TtsModels.Open(false), ModelOf(variant));
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (PocketTtsSynthesizer)TtsModels.Synthesizer(original);
             using var b = (PocketTtsSynthesizer)TtsModels.Synthesizer(packaged);
             Assert.True(b.CanClone);
-            var recording = new AudioBuffer(Recording().Samples[..(24000 * 3)], 24000);
+            var recording = new AudioBuffer(Recording(variant).Samples[..(24000 * 3)], 24000);
             var expected = (await a.CreateVoiceAsync("reader", recording, cancellationToken: token)).Tensors[PocketTtsSynthesizer.VoiceFramesTensor].ToFloats();
             var actual = (await b.CreateVoiceAsync("reader", recording, cancellationToken: token)).Tensors[PocketTtsSynthesizer.VoiceFramesTensor].ToFloats();
             Assert.Equal(expected, actual);

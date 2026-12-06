@@ -160,7 +160,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (16 B per term) fits the device's workgroup memory, at most 3072 (`FftMaxLength`, #1172: 2048 on Metal / llvmpipe's 32 KiB, 3072 on NVIDIA's 48 KiB):
   keep the hi + lo values (a plain-f32 FFT is less accurate than the compensated direct sum: Whisper 128 mels at 2.68e-5 of its 2.76e-5 bound),
   the f64-rounded twiddle table (no device sin / cos), `precise` TwoSums and the TwoProduct on `fma`. `SHARPLIGHT_DFT_DIRECT=1` forces the direct form.
-  Other lengths take the direct f32 sum (`GraphLowerer.Signal.cs`): keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),
+  Longer smooth rows run a four-step FFT (`FftShapeFor`, #1242: column FFTs + twiddle into a global double-f32 scratch row, then row FFTs;
+  two kernels), lengths with a prime factor above 7 Bluestein's chirp-z over the smallest smooth size ≥ 2L − 1 (one kernel, or four
+  four-step kernels; the chirp and the kernel's spectrum are f64-computed constant tables, `HostFft`). The direct f32 sum
+  (`GraphLowerer.Signal.cs`) is left for `SHARPLIGHT_DFT_DIRECT=1` and `out_bins` > length: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),
   the `precise` Kahan temporaries and the polynomial sin / cos (NVIDIA's Vulkan driver folds the compensation away and its builtin sin / cos are
   the hardware approximation: Whisper misses its bound without either, #817, §301.4).
 
@@ -247,6 +250,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   importer tests the encoder bytes. Reference: `make_pocket_tts_reference.py out text voice.wav seed "" <config.yaml> 10` with a copy of `english_2026-01.yaml` whose
   `weights_path` is a local file without `mimi.quantizer.input_proj.weight` (the package loads strictly). Free running with a cloned voice drifts from the reference after ~20
   frames (f32 rounding amplifies ~10x per 2-3 frames; teacher forced it agrees to 1e-6), so compare early frames and the frame count.
+  #1245: the gated repo is now readable with the swarm's HF token (`~/.cache/huggingface/token` on fedora-blackwell); its `languages/english` (= english_2026-10,
+  revision db04f0e6, bf16, 32-wide encoder output, `bos_before_voice`) is `~/models/tts/pocket-tts-cloning/languages/english` with reference case `pocket-tts-ref/clone-english`
+  (same text / voice / seed, the package's `english.yaml` with a local `weights_path`; this file loads strictly as is), artifact `models/pocket-tts-cloning-english-issue-1245.tar.gz`
+  (into `~/models/tts`). `PocketTtsCloningTests` runs both checkpoints (`Variants`).
   `PocketTtsImporter.FormatName` is the kebab-case format id (`pocket-tts`, #1089); the architecture and metadata prefix stay `pockettts` (#739 fixed an import that used the format id).
 
 - Qwen3-TTS GGUF pair (#821, `Qwen3TtsGgufTests`, docs/model-support.md 12): `~/models/tts/qwen3-tts-gguf` (0.6B CustomVoice + Base, b12774 `convert_hf_to_gguf.py

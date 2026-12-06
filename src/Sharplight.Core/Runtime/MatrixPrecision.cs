@@ -43,6 +43,8 @@ public enum MatrixPrecision
     /// without row scaling, f16 / bf16 weights read rounded activations, matmuls marked f32-only and weight-only formats (W4A16, W8A16) may
     /// quantize their activations, and models that
     /// support it keep 16-bit caches and recurrent states (bf16 unless <see cref="Tasks.TaskLoadOptions.RecurrentStateType"/> says otherwise).
+    /// Some GPU products store bf16 outputs for readers that round them anyway (on CUDA e.g. the q / k / v projections and the NVFP4 gate / up
+    /// product the down projection quantizes to FP4), the same at every batch size.
     /// The fastest setting and the least accurate; what <c>AllowReducedPrecision = true</c> did before 0.6.
     /// </summary>
     Reduced,

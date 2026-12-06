@@ -448,6 +448,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   that output's dirty lines. The norm, `quantize_fp4` and `rope_qkv` at 8,192 rows run at ~1.7-1.9 TB/s counting that, i.e. at the DRAM
   ceiling: they only get faster by moving fewer bytes (fold a pass into the producer's store, keep values in registers instead of reading
   twice, 16-bit planes: #1483 / #1572 / #1571). No performance counters in the 9031898e6dc8 container (`ncu`: ERR_NVGPUCTRPERM).
+- bf16 down input under `MatrixPrecision.Reduced` (#1572, docs/benchmarks/1572.md, `GraphLowerer.EmitDualFp4GemmBf16`): the dense dual
+  gate / up FP4 GEMM stores SiLU·mul as bf16 (`Y_BF16` with `DUAL`) into the first half of the f32 value's memory once every reader takes the
+  FP4 rows (`ReadersUseCopy`, deferred), and `quantize_fp4` reads it (`Q4N_BF16`). It runs at every row count (`NativeFp4MinRows` 1 only),
+  never mixed with f32 steps: a step-dependent precision would break batch invariance. `SHARPLIGHT_FP4_DUAL_BF16` overrides it. FP4 PPL
+  needs the whole wikitext-2 text (97 x 3,072 tokens) to resolve 0.1 %: on 16 sequences the same change read +0.67 %, on all of them +0.12 % ± 0.11 %.
 - Residual add in the GEMM's store (#1149, docs/benchmarks/1149.md, `GraphLowerer.ResidualGemm.cs`): a `fused[Add]+RmsNorm` whose Add sums a
   weight matmul's product (read nowhere else) and the f32 residual stream takes the matmul as its `MatMulHead` (`FoldResidualMatMuls`, after
   `FoldMatMulEpilogues`; f16 / bf16 weights with `native_gemm_f16`, block-scaled E4M3 with `native_gemm_fp8`, NVFP4 with the FP4 GEMM: `F4_RES`
