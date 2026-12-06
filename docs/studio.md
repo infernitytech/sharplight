@@ -1022,6 +1022,13 @@ matrix in Å, *pLDDT CSV* `position,residue,plddt`. Every run keeps `bio.json` a
 structures `structure.pdb` and `pae.npy`, the Cα trace is read back from the PDB) in its outputs;
 the history restores the result, the sequence and the mode. The page shows the model's alphabet, embedding size and longest sequence, and refuses a
 longer one before the run. DNA / RNA models (none verified yet) get the columns A C G T / A C G U.
+Causal DNA models (#1865; Evo 1 / StripedHyena: the library calls a `stripedhyena` folder with Evo's `ByteTokenizer`, or a text-generation `.slm`
+with a decode graph and `bio.alphabet`, a `bio-sequence` model, so it loads as a task model and runs here rather than in the chat) have no mask
+token or contact head: *Predict masked*, *Contacts* and *Insert mask* are hidden (a page in one of those modes moves to *Likelihood*) and the
+*Likelihood* mode appears — the sequence's log-likelihood (Σ log p(base | the bases before it) over every base but the first, natural log), its
+mean per base and the bases scored; *Export CSV* writes `name,tokens,scored_tokens,log_likelihood,mean_log_likelihood` (`likelihood.csv`).
+Their variant scans always use log-likelihood ratios (the mutant sequence's log-likelihood minus the wild type's; the *Scoring* parameter is
+hidden), one whole sequence per substitution, and their length limit counts no special tokens.
 
 **Robotics** (`robot-action`, `Sharplight.Robotics.IRobotActionPredictor`; OpenVLA `openvla/openvla-7b`, #29; under *Images*, #1806). Vision-language-action
 policies: the page predicts what the robot should do next. The input is the model's camera image(s) (`ImageCount` input blocks, choose or drop a file;

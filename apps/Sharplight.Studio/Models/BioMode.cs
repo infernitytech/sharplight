@@ -17,4 +17,7 @@ internal enum BioMode
 
     /// <summary>The 3D structure (protein structure models, ESMFold: <see cref="Sharplight.Bio.IProteinStructurePredictor"/>).</summary>
     Structure,
+
+    /// <summary>The sequence's log-likelihood under a causal model (<see cref="Sharplight.Bio.IBioSequenceModel.IsCausal"/>: Evo).</summary>
+    Likelihood,
 }
