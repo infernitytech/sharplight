@@ -1,16 +1,16 @@
-== vllm qwen27b-w4a16 (/home/bglueck/models/s1292/Qwen3.8-27B-AWQ-INT4) CTXS="512 4096 16384 32768"
-done vllm qwen27b-w4a16 -> /home/bglueck/scratch/1387/matrix/vllm/vllm_qwen27b-w4a16.json
+== vllm qwen27b-w4a16 (~/models/s1292/Qwen3.8-27B-AWQ-INT4) CTXS="512 4096 16384 32768"
+done vllm qwen27b-w4a16 -> ~/scratch/1387/matrix/vllm/vllm_qwen27b-w4a16.json
    -> ok (4/4 points) 
-status: /home/bglueck/scratch/1387/matrix/vllm/status.tsv; tables: python3 bench/s1292/table.py /home/bglueck/scratch/1387/matrix
-== sharplight-cuda qwen27b-w4a16 (/home/bglueck/models/s1292/Qwen3.8-27B-AWQ-INT4) CTXS="512 4096 16384 32768"
-done sharplight-cuda qwen27b-w4a16 -> /home/bglueck/scratch/1387/matrix/s1387-pass1/sharplight-cuda_qwen27b-w4a16.txt
+status: ~/scratch/1387/matrix/vllm/status.tsv; tables: python3 bench/s1292/table.py ~/scratch/1387/matrix
+== sharplight-cuda qwen27b-w4a16 (~/models/s1292/Qwen3.8-27B-AWQ-INT4) CTXS="512 4096 16384 32768"
+done sharplight-cuda qwen27b-w4a16 -> ~/scratch/1387/matrix/s1387-pass1/sharplight-cuda_qwen27b-w4a16.txt
    -> ok (4/4 points) 
-status: /home/bglueck/scratch/1387/matrix/s1387-pass1/status.tsv; tables: python3 bench/s1292/table.py /home/bglueck/scratch/1387/matrix
-== sharplight-cuda qwen27b-w4a16 (/home/bglueck/models/s1292/Qwen3.8-27B-AWQ-INT4) CTXS="512 4096 16384 32768"
-done sharplight-cuda qwen27b-w4a16 -> /home/bglueck/scratch/1387/matrix/zint0/sharplight-cuda_qwen27b-w4a16.txt
+status: ~/scratch/1387/matrix/s1387-pass1/status.tsv; tables: python3 bench/s1292/table.py ~/scratch/1387/matrix
+== sharplight-cuda qwen27b-w4a16 (~/models/s1292/Qwen3.8-27B-AWQ-INT4) CTXS="512 4096 16384 32768"
+done sharplight-cuda qwen27b-w4a16 -> ~/scratch/1387/matrix/zint0/sharplight-cuda_qwen27b-w4a16.txt
    -> ok (4/4 points) 
-status: /home/bglueck/scratch/1387/matrix/zint0/status.tsv; tables: python3 bench/s1292/table.py /home/bglueck/scratch/1387/matrix
-== sharplight-cuda qwen27b-w4a16 (/home/bglueck/models/s1292/Qwen3.8-27B-AWQ-INT4) CTXS="512 4096 16384 32768"
-done sharplight-cuda qwen27b-w4a16 -> /home/bglueck/scratch/1387/matrix/s1387-pass2/sharplight-cuda_qwen27b-w4a16.txt
+status: ~/scratch/1387/matrix/zint0/status.tsv; tables: python3 bench/s1292/table.py ~/scratch/1387/matrix
+== sharplight-cuda qwen27b-w4a16 (~/models/s1292/Qwen3.8-27B-AWQ-INT4) CTXS="512 4096 16384 32768"
+done sharplight-cuda qwen27b-w4a16 -> ~/scratch/1387/matrix/s1387-pass2/sharplight-cuda_qwen27b-w4a16.txt
    -> ok (4/4 points) 
-status: /home/bglueck/scratch/1387/matrix/s1387-pass2/status.tsv; tables: python3 bench/s1292/table.py /home/bglueck/scratch/1387/matrix
+status: ~/scratch/1387/matrix/s1387-pass2/status.tsv; tables: python3 bench/s1292/table.py ~/scratch/1387/matrix

@@ -1,4 +1,4 @@
-# 27b9883c9 /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider cuda --batch 2048 
+# 27b9883c9 ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider cuda --batch 2048 
 [N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 2 %, 5784 MiB, 150.44 W, 2340 MHz, 13365 MHz, 82, P1
 [N=512] # 3766, /usr/bin/kwin_wayland, 574 MiB
 [N=512] # 12143, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/r
