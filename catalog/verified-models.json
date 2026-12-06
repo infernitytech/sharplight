@@ -536,6 +536,39 @@
           "title": "Verified"
         }
       ]
+    },
+    {
+      "id": "11",
+      "columns": [
+        {
+          "key": "model",
+          "title": "Model"
+        },
+        {
+          "key": "repositories",
+          "title": "Hub repository"
+        },
+        {
+          "key": "formats",
+          "title": "Formats"
+        },
+        {
+          "key": "providers",
+          "title": "Providers"
+        },
+        {
+          "key": "verification",
+          "title": "Verification"
+        },
+        {
+          "key": "notes",
+          "title": "Notes"
+        },
+        {
+          "key": "date",
+          "title": "Verified"
+        }
+      ]
     }
   ],
   "entries": [
@@ -50378,6 +50411,137 @@
             "model": "roberta-base go_emotions",
             "repositories": "SamLowe/roberta-base-go_emotions",
             "task": "text classification (28 emotions, multi-label)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "openvla-7b",
+      "name": "OpenVLA 7B",
+      "kind": "robot-action",
+      "family": "OpenVLA",
+      "architecture": "openvla",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "OpenVLA (Stanford, UC Berkeley, Toyota Research Institute)",
+        "countryOfOrigin": "US",
+        "url": "https://openvla.github.io"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 17747644131,
+          "companions": [],
+          "repository": "openvla/openvla-7b",
+          "revision": "47a0ec7fc4ec123775a391911046cf33cf9ed83f",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors.index.json",
+            "model-*.safetensors",
+            "preprocessor_config.json",
+            "processor_config.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "added_tokens.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 60712,
+              "gitOid": "42ea81c7c783049559839e305afdfe97e30581a3"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 136,
+              "gitOid": "2cefc1e51e6ccfe846d2b509ced403df73a8efe2"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 94764,
+              "gitOid": "d946bb8d409850ee48c26d09457670341e9289cf"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 6948961960,
+              "sha256": "10d8636256018712c5e5c823d12e22b5797f99bb721bd123bf6bf2379892be85"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 6971232040,
+              "sha256": "2050b14f21d48904d269f48d5a980fecea87cd7b36641d9b0f015e72d1fe216a"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 1162406824,
+              "sha256": "ea65305a1577f36f721965bf84c8caec0a948ce7ce84d754701637376c531fef"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 1650,
+              "gitOid": "92975ace548590d24f65f497d7610af3b92b4dcd"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 130,
+              "gitOid": "f892f8a8f53e2f3603a7cf86043a1add317c1787"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1842976,
+              "gitOid": "591f1fc6ff695d967513100f707e66d5bf731414"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 499723,
+              "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1192,
+              "gitOid": "d39defd338dee423ae0a71abfd7ea69a44fb1e52"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 552,
+              "gitOid": "ab75c8e0a22550f0667501a0c52758f071a9efd8"
+            },
+            {
+              "path": "added_tokens.json",
+              "size": 21,
+              "gitOid": "8671820d1bb0dfd4dd92d5bd0fa9b5a7773f843e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "the checkpoint\u0027s remote code (OpenVLAForActionPrediction.predict_action, transformers 4.40.1, bfloat16 on CUDA)",
+        "summary": "the 7 action tokens and actions identical (bridge_orig and fractal20220817_data); projector rows within 1.1e-3 relative RMS of the float32 vision reference",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "one 224 px camera image \u002B instruction \u2192 one 7-D end-effector delta action (x, y, z, roll, pitch, yaw, gripper), un-normalized with one of 25 datasets\u0027 statistics (RobotActionOptions.Dataset)",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "openvla/openvla-7b",
+            "formats": "safetensors; .slm"
           }
         }
       ]
