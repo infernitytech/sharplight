@@ -149,8 +149,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SmeInt8` loads it with `NativeLibrary.TryLoad` + `GetExport` function pointers (no import resolver), checks FEAT_SME, ABI version and 64-byte
   streaming vectors; anything missing = managed kernels. Use: `DynamicInt8MatMulOp.Sme.cs` replaces the Accelerate share (above) where it is
   available: from 32 rows the first 65 % of the columns (multiple of 32) are one SME call while the other cores run the `sdot` tiles
-  (`SHARPLIGHT_CPU_INT8_SME_SHARE` / `_MIN_ROWS` / `_CALLS`; 2 calls and 55-75 % measured, 65 % / 1 call best or tied). Products 1.3-1.9x the
-  tiles alone, 1.15-1.5x the Accelerate share. Bit-equal to the tiles while partial sums stay below 2^24 (`SmeInt8Tests`). Q8_0 `MatMulOp`
+  (`SHARPLIGHT_CPU_INT8_SME_SHARE` / `_MIN_ROWS` / `_CALLS`; 2 calls and 55-75 % measured, 65 % / 1 call best or tied). Products 1.3-2.4x the
+  tiles alone, 1.3-1.7x the Accelerate share (1.1-1.5x end to end). Bit-equal to the tiles while partial sums stay below 2^24 (`SmeInt8Tests`). Q8_0 `MatMulOp`
   products with real per-32 scales stay on NEON / Accelerate: per-group ZA read-outs lose SME's advantage (benchmarks/1795.md §1795.1).
 
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
