@@ -14,7 +14,7 @@ namespace Sharplight.Vulkan.Tests;
 /// them so (<c>SHARPLIGHT_QKV_OUT_BF16</c>). Checked against the CPU across the threshold, and in child runs with the switch on and off:
 /// the steps before the first one of 65 rows or more stay bit-identical, that one changes. The BF16 cases (#1558): bf16 weights on the
 /// hand-written f16 GEMM, which stores q / k / v as bf16 from its 65 rows on, and with q / k / v biases (Qwen2, gpt-oss) from the rows its
-/// bias epilogue serves (1,024).
+/// bias epilogue serves (1,024). The FP8 cases outside Reduced (#1914): Strict stores bf16 q / k / v as Reduced does, Full keeps f32.
 /// </summary>
 public sealed class AttentionInputBf16Tests
 {
@@ -136,6 +136,65 @@ public sealed class AttentionInputBf16Tests
             {
                 File.WriteAllBytes($"{path}.{bias}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
             }
+        }
+    }
+
+    /// <summary>
+    /// FP8 weights outside Reduced (#1914): under Strict the hand-written FP8 GEMM stores q / k / v as bf16 from its 65 rows on too
+    /// (<c>SHARPLIGHT_FP8_OUT_BF16</c>), under Full it does not. Against the CPU; a child run also writes the outputs to a file.
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Strict)]
+    [InlineData(MatrixPrecision.Full)]
+    public void Fp8MatchesCpuOutsideReduced(MatrixPrecision precision)
+    {
+        RequireFp8Cuda();
+        var (tg, h, pos) = Build();
+        var graph = tg.B.Build();
+        var steps = Steps(h, pos);
+        var got = Diff.RunVulkan(graph, steps, maxTokens: 256, ctx: Ctx, precision: precision);
+        AssertClose(got, Diff.RunCpu(graph, steps, maxTokens: 256, ctx: Ctx), s_steps);
+        if (Environment.GetEnvironmentVariable(OutVariable) is { } path)
+        {
+            for (int s = 0; s < got.Count; s++)
+            {
+                File.WriteAllBytes($"{path}.{precision}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
+            }
+        }
+    }
+
+    /// <summary>
+    /// FP8 weights, <c>SHARPLIGHT_FP8_OUT_BF16</c> on and off (#1914): under Strict the steps before the first one of 65 rows or more are
+    /// bit-identical and that one differs; under Full every step is bit-identical (q / k / v stay f32).
+    /// </summary>
+    [Fact]
+    public void Fp8OutsideReducedOnlyPrefillStepsChange()
+    {
+        RequireFp8Cuda();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
+        string dir = Path.Combine(Path.GetTempPath(), $"sl-fp8-out-bf16-{Environment.ProcessId}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_FP8_OUT_BF16"] = "1" }, nameof(Fp8MatchesCpuOutsideReduced), 2);
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_FP8_OUT_BF16"] = "0" }, nameof(Fp8MatchesCpuOutsideReduced), 2);
+            byte[] Read(string name, MatrixPrecision precision, int step) => File.ReadAllBytes(Path.Combine(dir, $"{name}.{precision}.{step}"));
+            for (int s = 0; s < s_steps.Length; s++)
+            {
+                Assert.Equal(Read("f32", MatrixPrecision.Full, s), Read("bf16", MatrixPrecision.Full, s));
+                if (s < FirstPrefill)
+                {
+                    Assert.Equal(Read("f32", MatrixPrecision.Strict, s), Read("bf16", MatrixPrecision.Strict, s));
+                }
+                else if (s == FirstPrefill)
+                {
+                    Assert.NotEqual(Read("f32", MatrixPrecision.Strict, s), Read("bf16", MatrixPrecision.Strict, s));
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
         }
     }
 

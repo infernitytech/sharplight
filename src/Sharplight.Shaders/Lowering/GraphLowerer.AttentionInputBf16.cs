@@ -17,12 +17,14 @@ internal sealed partial class GraphLowerer
     /// groups (no row norm, matmul or conv head; <c>LowerElementwise</c>'s last form) reading views of it (by their reading nodes): a gated
     /// attention layer's q / k / v projections (Qwen3.5 / 3.8: the query rows interleave the output gate, which the gate's Sigmoid · Mul reads).
     /// Null when another reader (or a segment output) sees it, or no such launch does. CUDA only (the merged launch is); under
-    /// <see cref="MatrixPrecision.Reduced"/> unless <c>SHARPLIGHT_QKV_OUT_BF16</c> says otherwise (the attention's q / k / v then enter
-    /// with 8 significant bits, the KV cache with them).
+    /// <see cref="MatrixPrecision.Reduced"/> or, for the hand-written FP8 GEMM (<paramref name="fp8"/>, #1914), every precision but
+    /// <see cref="MatrixPrecision.Full"/> (<see cref="Fp8OutputBf16Allowed"/>), unless <c>SHARPLIGHT_QKV_OUT_BF16</c> says otherwise (the
+    /// attention's q / k / v then enter with 8 significant bits, the KV cache with them).
     /// </summary>
-    private HashSet<Node>? AttentionInputBf16Readers(Value y)
+    private HashSet<Node>? AttentionInputBf16Readers(Value y, bool fp8)
     {
-        if (_ropeQkv.Count == 0 || !(DiagnosticSwitches.QkvOutputBf16 ?? _opt.Compile.AllowReducedPrecision) || !_compiler.CompilesCuda(_opt.Target))
+        if (_ropeQkv.Count == 0 || !(DiagnosticSwitches.QkvOutputBf16 ?? (_opt.Compile.AllowReducedPrecision || Fp8OutputBf16Allowed(fp8)))
+            || !_compiler.CompilesCuda(_opt.Target))
         {
             return null;
         }
