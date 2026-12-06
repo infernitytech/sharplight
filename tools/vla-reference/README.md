@@ -88,3 +88,38 @@ openvla-v01-7b runs through `reference_openvla.py` (the Vicuna prompt is picked 
 ~/models/vla/tiny-openvla-v01` writes its tiny twin (one SigLIP tower, letterbox). Artifacts: `models/tiny-openvla-oft-issue-1807.tar.gz`,
 `models/tiny-openvla-v01-issue-1807.tar.gz` (extract into `~/models/vla`), `models/openvla-oft-libero-references-issue-1807.tar.gz` and
 `models/openvla-v01-7b-references-issue-1807.tar.gz` (extract into the model folder).
+
+## MiniVLA (#1911)
+
+`reference_minivla.py` runs a MiniVLA Prismatic training run with openvla-mini's own code (`load_vla` on the newest `checkpoints/step-*.pt`,
+`OpenVLA.predict_action`, greedy) and writes `<name>.json` (prompt ids, action tokens, the action predict_action returns and, for VQ runs, the codes and
+the whole decoded 8 x 7 chunk), `<name>.f32` (the projector's rows of all images) and `<name>.pixels.f32` (the towers' planes of the first image), which
+`tests/Sharplight.Vision.Tests/MiniVlaTests.cs` compares with. `minivla_stack.py` imports openvla-mini (a clone of
+https://github.com/Stanford-ILIAD/openvla-mini in `~/src/openvla-mini` or `$OPENVLA_MINI`) without its RLDS / TensorFlow data pipeline, and vq_bet's
+`vqvae` (https://github.com/jayLEE0301/vq_bet_official in `~/src/vq_bet_official` or `$VQ_BET`) for the VQ runs; it skips timm's pretrained tower
+download (the checkpoint holds every weight). openvla-mini fetches Qwen/Qwen2.5-0.5B's config and tokenizer from the Hub.
+
+Environment: `~/venvs/minivla` on fedora-ws (Python 3.12; the CUDA torch of `~/venvs/diffusers-cuda` through the same `.pth` file as `~/venvs/vla`;
+`uv pip install --no-deps accelerate==0.30.1 huggingface_hub==0.23.4 "numpy<2.3" pillow safetensors sentencepiece timm==0.9.16 tokenizers==0.19.1
+transformers==4.40.1 draccus==0.8.0 einops mergedeep pyyaml-include==1.4.1 toml typing-inspect mypy-extensions jsonlines rich`). Run with `python -I`.
+
+A run folder for Sharplight and the reference: the repository's `config.json`, `dataset_statistics.json` and `checkpoints/step-*.pt`, Qwen/Qwen2.5-0.5B's
+`tokenizer.json`, `tokenizer_config.json`, `vocab.json`, `merges.txt` in `tokenizer/`, and for the VQ runs Stanford-ILIAD/pretrain_vq's
+`pretrain_vq+mx-libero_90+fach-7+ng-7+nemb-128+nlatent-512/` in `vq/` (openvla-mini opens `vq/<name>` relative to its working directory; the script
+changes into the run folder). The checkpoints are float32: the float32 CPU run is the precise reference, the bfloat16 CUDA run the deployed one.
+
+```bash
+R=~/models/vla/minivla-vq-libero90/sharplight-reference   # full.png: openvla-oft's sample LIBERO observation (see above)
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/minivla-vq-libero90 $R/libero_90.cpu --image $R/full.png
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/minivla-vq-libero90 $R/libero_90 --image $R/full.png --dtype bfloat16 --device cuda
+# the same for ~/models/vla/minivla-libero90 (bins over the extra tokens)
+# tiny (two frames, VQ actions; float32 on the CPU): tiny towers (tiny_vits.py) and a 2-layer Qwen2 (tiny_minivla.py)
+python -I tools/vla-reference/mk_tiny_minivla.py ~/models/vla/minivla-vq-libero90 ~/models/vla/tiny-minivla
+R=~/models/vla/tiny-minivla/sharplight-reference   # scene.png (640 x 480, see above), full.png
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/tiny-minivla $R/libero_90 --image $R/scene.png --image $R/full.png \
+    --instruction "Put the Black Bowl on the plate"
+```
+
+Artifacts: `models/tiny-minivla-issue-1911.tar.gz` (the tiny run with its references; extract into `~/models/vla`),
+`models/minivla-references-issue-1911.tar.gz` (the `sharplight-reference/` folders of minivla-vq-libero90 and minivla-libero90; extract into
+`~/models/vla`).
