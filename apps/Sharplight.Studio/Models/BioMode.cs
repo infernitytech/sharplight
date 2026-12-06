@@ -14,4 +14,7 @@ internal enum BioMode
 
     /// <summary>The residue-residue contact map (models with a contact head, <see cref="Sharplight.Bio.IBioSequenceModel.PredictsContacts"/>).</summary>
     Contacts,
+
+    /// <summary>The sequence's log-likelihood under a causal model (<see cref="Sharplight.Bio.IBioSequenceModel.IsCausal"/>: Evo).</summary>
+    Likelihood,
 }

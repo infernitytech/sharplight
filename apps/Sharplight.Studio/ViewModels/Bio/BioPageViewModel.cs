@@ -22,8 +22,10 @@ namespace Sharplight.Studio.ViewModels.Bio;
 /// <see cref="IBioSequenceModel"/> in one of four modes — embed (the mean vector, copied or exported, and the per-residue matrix as CSV or
 /// <c>.npy</c>), predict (the most likely residue at every position, masked ones filled in, and a positions × letters probability heat map),
 /// variant scan (a list of variants, or every single substitution as a positions × letters score heat map; CSV export) and contacts (models with a
-/// contact head: the residue × residue contact probabilities as a square heat map with the most likely long-range pairs; CSV / <c>.npy</c> export). Built from the shared
-/// inference blocks (picker, parameters, queue, history, outputs).
+/// contact head: the residue × residue contact probabilities as a square heat map with the most likely long-range pairs; CSV / <c>.npy</c> export).
+/// Causal DNA models (<see cref="IBioSequenceModel.IsCausal"/>: Evo, which Studio lists as bio-sequence models) have no masked predictions or contacts:
+/// their modes are embed, variant scan (log-likelihood ratios) and likelihood (the sequence's log-likelihood, sum and mean per token, #1865). Built from
+/// the shared inference blocks (picker, parameters, queue, history, outputs).
 /// </summary>
 internal sealed partial class BioPageViewModel : InferencePageViewModel
 {
@@ -44,6 +46,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     internal const int ContactSeparation = 6;
     private const string MaskedMarginal = "masked";
     private const string WildTypeMarginal = "wild-type";
+    private const string LogLikelihoodRatio = "log-likelihood-ratio";
     private static readonly FileFilter s_sequenceFiles = new("Sequences", ["*.fasta", "*.fa", "*.faa", "*.fna", "*.txt"]);
     private static readonly FileFilter s_allFiles = new("All files", ["*"]);
 
@@ -85,12 +88,23 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     [ObservableProperty]
     public partial string SequenceSummary { get; set; } = "";
 
-    /// <summary>The mode: 0 embed, 1 predict, 2 variant scan, 3 contacts.</summary>
+    /// <summary>The mode: 0 embed, 1 predict, 2 variant scan, 3 contacts, 4 likelihood.</summary>
     [ObservableProperty]
     public partial int ModeIndex { get; set; }
 
     /// <summary>The mode.</summary>
-    public BioMode Mode => (BioMode)Math.Clamp(ModeIndex, 0, 3);
+    public BioMode Mode => (BioMode)Math.Clamp(ModeIndex, 0, (int)BioMode.Likelihood);
+
+    /// <summary>
+    /// The chosen model is a causal language model (Evo; known once the model was probed): the page offers embed, variant scan (log-likelihood
+    /// ratios) and likelihood instead of masked predictions and contacts.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMasked))]
+    public partial bool IsCausal { get; set; }
+
+    /// <summary>The chosen model is not causal (the masked-LM modes are offered).</summary>
+    public bool IsMasked => !IsCausal;
 
     /// <summary>The mode is embed.</summary>
     public bool IsEmbedMode => Mode == BioMode.Embed;
@@ -103,6 +117,9 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     /// <summary>The mode is contacts.</summary>
     public bool IsContactsMode => Mode == BioMode.Contacts;
+
+    /// <summary>The mode is likelihood.</summary>
+    public bool IsLikelihoodMode => Mode == BioMode.Likelihood;
 
     /// <summary>The scan scores every single substitution instead of the listed variants.</summary>
     [ObservableProperty]
@@ -118,6 +135,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         BioMode.Embed => "Embed",
         BioMode.Predict => "Predict",
         BioMode.Contacts => "Predict contacts",
+        BioMode.Likelihood => "Score sequence",
         _ => "Score",
     };
 
@@ -149,6 +167,13 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     /// <summary>The shown result is a contact map.</summary>
     public bool HasContacts => _result?.Mode == BioMode.Contacts;
+
+    /// <summary>The shown result is a sequence likelihood.</summary>
+    public bool HasLikelihood => _result?.Mode == BioMode.Likelihood;
+
+    /// <summary>The shown likelihood: the sum and the mean per scored token (<c>log-likelihood −10.97 · mean −1.371 per token (8 scored)</c>).</summary>
+    [ObservableProperty]
+    public partial string LikelihoodText { get; set; } = "";
 
     /// <summary>The most likely contact pairs of the shown map, one per line (<c>K12 – L45  0.873</c>).</summary>
     [ObservableProperty]
@@ -227,6 +252,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         ModelInfo = "";
         _maxLength = 0;
         _predictsContacts = null;
+        IsCausal = false;
         ModelProbe = model is { State: ResidentState.Ready } ? ProbeAsync(model) : Task.CompletedTask;
         OnInputChanged();
     }
@@ -315,18 +341,35 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     partial void OnModeIndexChanged(int value) => UpdateMode();
 
+    partial void OnIsCausalChanged(bool value)
+    {
+        // A causal model has no masked predictions or contacts, a masked model no likelihood: move to the counterpart mode.
+        if (value && Mode is BioMode.Predict or BioMode.Contacts)
+        {
+            ModeIndex = (int)BioMode.Likelihood;
+        }
+        else if (!value && Mode == BioMode.Likelihood)
+        {
+            ModeIndex = (int)BioMode.Embed;
+        }
+
+        UpdateMode();
+    }
+
     partial void OnScanAllChanged(bool value) => OnInputChanged();
 
     partial void OnVariantsTextChanged(string value) => OnInputChanged();
 
     private void UpdateMode()
     {
-        Panel.SetVisible("method", IsScanMode);
+        // Causal models score variants by the log-likelihood ratio only (the engine's default for them): no choice to show.
+        Panel.SetVisible("method", IsScanMode && !IsCausal);
         OnPropertyChanged(nameof(Mode));
         OnPropertyChanged(nameof(IsEmbedMode));
         OnPropertyChanged(nameof(IsPredictMode));
         OnPropertyChanged(nameof(IsScanMode));
         OnPropertyChanged(nameof(IsContactsMode));
+        OnPropertyChanged(nameof(IsLikelihoodMode));
         OnPropertyChanged(nameof(RunText));
         OnInputChanged();
     }
@@ -336,6 +379,8 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(RunHint));
         RunCommand.NotifyCanExecuteChanged();
     }
+
+    private static string Format(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
 
     private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count.ToString("N0", CultureInfo.InvariantCulture)} {noun}s";
 
@@ -353,9 +398,19 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             return "Paste a sequence or choose a FASTA file first.";
         }
 
-        if (_maxLength > 0 && residues.Count + 2 > _maxLength)
+        if (_maxLength > 0 && residues.Count + SpecialTokens > _maxLength)
         {
-            return $"The sequence has {residues.Count} residues; the model takes at most {_maxLength - 2}.";
+            return $"The sequence has {residues.Count} residues; the model takes at most {_maxLength - SpecialTokens}.";
+        }
+
+        if (IsCausal && Mode is BioMode.Predict or BioMode.Contacts)
+        {
+            return "This model is a causal DNA model: it has no masked predictions or contacts. Score the sequence's likelihood or its variants instead.";
+        }
+
+        if (!IsCausal && Mode == BioMode.Likelihood)
+        {
+            return "Sequence likelihoods need a causal model such as Evo; this one is a masked language model.";
         }
 
         if (Mode == BioMode.Contacts && _predictsContacts == false)
@@ -373,6 +428,9 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
 
     private bool CanRun() => RunProblem() is null;
 
+    /// <summary>The special tokens around a sequence: ESM's start and end tokens; none for causal models (Evo's byte tokens are the bases).</summary>
+    private int SpecialTokens => IsCausal ? 0 : 2;
+
     /// <summary>Reads the alphabet, embedding size, mask token and length limit of the model.</summary>
     private async Task ProbeAsync(ILoadedModel model)
     {
@@ -384,6 +442,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             int max = lease.Client.MaxSequenceLength;
             string mask = lease.Client.MaskToken;
             bool contacts = lease.Client.PredictsContacts;
+            bool causal = lease.Client.IsCausal;
             Services.Dispatcher.Post(() =>
             {
                 if (!ReferenceEquals(model, SelectedModel))
@@ -394,7 +453,8 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                 _maxLength = max;
                 _maskToken = mask;
                 _predictsContacts = contacts;
-                ModelInfo = $"{alphabet} · {dimensions} dimensions · up to {Math.Max(0, max - 2)} residues" + (contacts ? " · contacts" : "");
+                IsCausal = causal;
+                ModelInfo = $"{alphabet} · {dimensions} dimensions · up to {Math.Max(0, max - SpecialTokens)} residues" + (contacts ? " · contacts" : "") + (causal ? " · causal" : "");
                 OnInputChanged();
             });
         }
@@ -419,6 +479,11 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     [RelayCommand]
     private void InsertMask()
     {
+        if (IsCausal)
+        {
+            return;
+        }
+
         int caret = Math.Clamp(SequenceCaret, 0, SequenceText.Length);
         SequenceText = SequenceText.Insert(caret, _maskToken);
         SequenceCaret = caret + _maskToken.Length;
@@ -479,6 +544,12 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                 case BioMode.Contacts:
                     await ContactsAsync(client, file, context).ConfigureAwait(false);
                     break;
+                case BioMode.Likelihood:
+                    context.Report(null, "Scoring the sequence");
+                    var likelihood = (await client.ScoreSequencesAsync([file.Sequence], context.CancellationToken).ConfigureAwait(false))[0];
+                    file.LogLikelihood = likelihood.LogLikelihood;
+                    file.ScoredTokens = likelihood.ScoredTokens;
+                    break;
                 default:
                     await ScanAsync(client, file, variants, options, context).ConfigureAwait(false);
                     break;
@@ -522,6 +593,9 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                     break;
                 case BioMode.Contacts:
                     files[ContactsName] = NpyMatrix.Write(file.Contacts!, file.Residues.Count, file.Residues.Count);
+                    break;
+                case BioMode.Likelihood:
+                    files["likelihood.csv"] = utf8.GetBytes(file.LikelihoodCsv());
                     break;
                 default:
                     metadata["method"] = file.Method ?? "";
@@ -642,7 +716,18 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
     /// </summary>
     private static async Task ScanAsync(IBioSequenceModel client, BioResultFile file, IReadOnlyList<string>? variants, BioVariantScoringOptions options, RunContext context)
     {
-        file.Method = options.Method == BioVariantScoring.WildTypeMarginal ? WildTypeMarginal : MaskedMarginal;
+        if (client.IsCausal)
+        {
+            // Causal models (Evo) score the log-likelihood of the mutant sequence minus the wild type's, whatever the panel says.
+            options = new BioVariantScoringOptions { Method = BioVariantScoring.LogLikelihoodRatio };
+        }
+
+        file.Method = options.Method switch
+        {
+            BioVariantScoring.WildTypeMarginal => WildTypeMarginal,
+            BioVariantScoring.LogLikelihoodRatio => LogLikelihoodRatio,
+            _ => MaskedMarginal,
+        };
         if (variants is not null)
         {
             context.Report(null, "Scoring " + Plural(variants.Count, "variant"));
@@ -659,7 +744,13 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
             grid.Add(scanned.Contains(p) ? new float?[file.Letters.Count] : null);
         }
 
-        int perCall = options.Method == BioVariantScoring.WildTypeMarginal ? Math.Max(1, positions.Count) : ScanChunk(file.Residues.Count);
+        // Masked marginals run one masked copy per position, log-likelihood ratios one whole sequence per substitution (letters − 1 per position).
+        int perCall = options.Method switch
+        {
+            BioVariantScoring.WildTypeMarginal => Math.Max(1, positions.Count),
+            BioVariantScoring.LogLikelihoodRatio => Math.Max(1, ScanChunk(file.Residues.Count) / Math.Max(1, file.Letters.Count - 1)),
+            _ => ScanChunk(file.Residues.Count),
+        };
         var all = new List<BioVariantRecord>();
         for (int start = 0; start < positions.Count; start += perCall)
         {
@@ -707,6 +798,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         BioMode.Embed => $"{file.EmbeddingLength}-float embedding of {Plural(file.Residues.Count, "residue")}",
         BioMode.Predict => $"{file.MostLikely}",
         BioMode.Contacts => $"contact map of {Plural(file.Residues.Count, "residue")}",
+        BioMode.Likelihood => $"log-likelihood {Format(file.LogLikelihood ?? 0)} over {Plural(file.ScoredTokens, "scored token")}",
         _ => file.Grid is not null ? $"every substitution of {Plural(file.Residues.Count, "residue")}" : Plural(file.Variants?.Count ?? 0, "variant") + " scored",
     };
 
@@ -719,6 +811,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         HeatMap = null;
         HeatMapCaption = "";
         TopContactsText = "";
+        LikelihoodText = "";
         EmbeddingPreview = "";
         MostLikelySequence = "";
         string name = file.Name.Length > 0 ? file.Name + " · " : "";
@@ -739,10 +832,14 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
                 ShowContacts(file);
                 ResultSummary = $"{name}{Plural(count, "residue")} · contact map {count} × {count}";
                 break;
+            case BioMode.Likelihood:
+                LikelihoodText = $"log-likelihood {Format(file.LogLikelihood ?? 0)} · mean {Format(file.MeanLogLikelihood)} per token ({Plural(file.ScoredTokens, "scored token")})";
+                ResultSummary = $"{name}{Plural(count, "residue")} · sequence log-likelihood (natural log; the first token is not scored)";
+                break;
             default:
                 ShowScan(file);
                 ResultSummary = $"{name}{Plural(count, "residue")} · "
-                    + (file.Method == WildTypeMarginal ? "wild-type marginals" : "masked marginals") + " · "
+                    + file.Method switch { WildTypeMarginal => "wild-type marginals", LogLikelihoodRatio => "log-likelihood ratios", _ => "masked marginals" } + " · "
                     + (file.Grid is not null ? Plural(file.Variants?.Count ?? 0, "substitution") : Plural(VariantRows.Count, "variant"));
                 break;
         }
@@ -752,6 +849,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(HasPrediction));
         OnPropertyChanged(nameof(HasScan));
         OnPropertyChanged(nameof(HasContacts));
+        OnPropertyChanged(nameof(HasLikelihood));
         OnPropertyChanged(nameof(HasResidueRows));
         OnPropertyChanged(nameof(HasMaskRows));
         OnPropertyChanged(nameof(HasVariantRows));
@@ -910,6 +1008,10 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         {
             await Exporter.SaveTextAsync(Services.Platform, "Export contacts", $"{Stem()}-contacts.csv", file.ContactsCsv());
         }
+        else if (file.Mode == BioMode.Likelihood)
+        {
+            await Exporter.SaveTextAsync(Services.Platform, "Export likelihood", $"{Stem()}-likelihood.csv", file.LikelihoodCsv());
+        }
         else if (file.Mode == BioMode.Scan)
         {
             await Exporter.SaveTextAsync(Services.Platform, "Export scores", $"{Stem()}-{(file.Grid is null ? "variants" : "scan")}.csv", file.ScoresCsv());
@@ -934,6 +1036,7 @@ internal sealed partial class BioPageViewModel : InferencePageViewModel
         ];
         return new ParameterPanelViewModel<BioVariantScoringOptions>(services.Pages, "bio", parameters, panel => new BioVariantScoringOptions
         {
+            // Causal models ignore the choice (ScanAsync scores them by log-likelihood ratios).
             Method = panel.GetChoice("method") == WildTypeMarginal ? BioVariantScoring.WildTypeMarginal : BioVariantScoring.MaskedMarginal,
         });
     }

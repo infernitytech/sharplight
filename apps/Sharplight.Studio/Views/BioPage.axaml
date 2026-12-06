@@ -15,7 +15,7 @@
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Classes="h2" Text="Sequence" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                <Button x:Name="InsertMaskButton" Classes="small" Content="Insert mask" Command="{Binding InsertMaskCommand}"
+                <Button x:Name="InsertMaskButton" Classes="small" Content="Insert mask" Command="{Binding InsertMaskCommand}" IsVisible="{Binding IsMasked}"
                         ToolTip.Tip="Write the mask token at the cursor: the model predicts the residue there" />
                 <Button Classes="small" Content="Choose file" Command="{Binding ChooseFileCommand}" ToolTip.Tip="Read the first record of a FASTA file" />
               </StackPanel>
@@ -26,9 +26,10 @@
             <TextBlock Classes="caption" Text="{Binding SequenceSummary}" />
             <TabControl Classes="pills" SelectedIndex="{Binding ModeIndex}" Padding="0">
               <TabItem Header="Embed" />
-              <TabItem Header="Predict masked" />
+              <TabItem Header="Predict masked" IsVisible="{Binding IsMasked}" />
               <TabItem Header="Variant scan" />
-              <TabItem Header="Contacts" />
+              <TabItem Header="Contacts" IsVisible="{Binding IsMasked}" />
+              <TabItem Header="Likelihood" IsVisible="{Binding IsCausal}" />
             </TabControl>
             <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsEmbedMode}"
                        Text="The embedding is the model's last hidden state averaged over the residues; the per-residue matrix has one row per residue." />
@@ -36,6 +37,8 @@
                        Text="Mask the residues to predict (Insert mask); the model gives a distribution at every position, masked or not." />
             <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsContactsMode}"
                        Text="Predicts which residues touch in the folded protein (from the model's attention; ESM-2 and ESM-1b). The first run compiles the contact graph; long sequences take a while on the CPU." />
+            <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsLikelihoodMode}"
+                       Text="Scores the whole sequence under the causal model: the sum of log p(base | the bases before it) over every base but the first, and its mean per base (higher is more likely)." />
             <StackPanel Spacing="8" IsVisible="{Binding IsScanMode}">
               <CheckBox Content="Every single substitution (deep mutational scan)" IsChecked="{Binding ScanAll}" />
               <TextBox Classes="mono" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160" IsVisible="{Binding !ScanAll}"
@@ -65,11 +68,14 @@
                 <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasPrediction}" ToolTip.Tip="Save the most likely residue and the probabilities at every position" />
                 <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasScan}" ToolTip.Tip="Save the scores" />
                 <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasContacts}" ToolTip.Tip="Save every residue pair and its contact probability" />
+                <Button Classes="small" Content="Export CSV" Command="{Binding ExportCsvCommand}" IsVisible="{Binding HasLikelihood}" ToolTip.Tip="Save the log-likelihood (sum and mean per token)" />
                 <Button Classes="small" Content="Contacts .npy" Command="{Binding ExportContactsNpyCommand}" IsVisible="{Binding HasContacts}" ToolTip.Tip="Save the contact map as a NumPy matrix (residues × residues, float32)" />
               </StackPanel>
             </Grid>
             <TextBlock Classes="muted" Text="Run the model on a sequence; the result appears here." IsVisible="{Binding !HasResult}" />
             <TextBlock Classes="caption" Text="{Binding ResultSummary}" TextWrapping="Wrap" IsVisible="{Binding HasResult}" />
+            <!-- Likelihood -->
+            <SelectableTextBlock x:Name="LikelihoodText" Classes="mono" Text="{Binding LikelihoodText}" TextWrapping="Wrap" IsVisible="{Binding HasLikelihood}" />
             <!-- Embed -->
             <SelectableTextBlock Classes="mono" Text="{Binding EmbeddingPreview}" TextWrapping="Wrap" IsVisible="{Binding HasEmbedding}" />
             <!-- Predict -->

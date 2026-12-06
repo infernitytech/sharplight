@@ -9,7 +9,8 @@ namespace Sharplight.Studio.Tests;
 
 /// <summary>
 /// The Protein / DNA page on the real engine runtime with ESM-2 8M (<c>~/models/hf/esm2_t6_8M_UR50D</c>, facebook/esm2_t6_8M_UR50D, 30 MB; skipped
-/// without it), on the CPU: the library calls the folder a bio-sequence model, and the three modes run end to end.
+/// without it), on the CPU: the library calls the folder a bio-sequence model, and the three modes run end to end. tiny-random-evo (a random Evo 1 /
+/// StripedHyena, artifact <c>models/tiny-random-evo-issue-1849.tar.gz</c> in <c>~/models/hf</c>) as the causal case: likelihood and variant scan (#1865).
 /// </summary>
 [Collection(LargeModelCollection.Name)]
 public sealed class BioPageRealTests
@@ -124,5 +125,38 @@ public sealed class BioPageRealTests
         Assert.Equal(BioPageViewModel.TopContactCount, lines.Length);
         float best = Enumerable.Range(0, Ubiquitin.Length).SelectMany(i => Enumerable.Range(i + 6, Math.Max(0, Ubiquitin.Length - i - 6)).Select(j => map.At(i, j))).Max();
         Assert.EndsWith(best.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture), lines[0], StringComparison.Ordinal);
+    }
+    [Fact]
+    public async Task Evo_IsABioModel_ScoresTheSequenceLikelihood_AndScansByLogLikelihoodRatio()
+    {
+        string folder = Path.GetDirectoryName(RealStudioSession.Require("hf/tiny-random-evo/model.safetensors"))!;
+        string kind = ModelInspector.Inspect(folder).Kind;
+        Assert.Equal(ModelKinds.BioSequence, kind);
+        using var session = new RealStudioSession();
+        var device = session.Runtime.Devices.First(candidate => !candidate.IsGpu);
+        await session.Runtime.LoadAsync(new ModelLoadRequest("tiny-random-evo", folder, new LoadSettings { DeviceId = device.Id }, [], Kind: kind), null,
+            TestContext.Current.CancellationToken);
+        var page = new BioPageViewModel(session.Services, new Fakes.FakeNavigator());
+        await page.ActivateAsync();
+        Assert.True(page.HasModel);
+        await page.ModelProbe;
+        // The task model may still be loading at the first probe; the probe of its Ready state replaces it.
+        await page.ModelProbe;
+        Assert.True(page.IsCausal);
+        page.ModeIndex = (int)BioMode.Likelihood;
+        Assert.StartsWith("dna · ", page.ModelInfo, StringComparison.Ordinal);
+
+        page.SequenceText = ">fragment\nACGTACGTTAGCCGATAGGC";
+        await RunAsync(page);
+        Assert.Equal(19, page.Result!.ScoredTokens);
+        double logLikelihood = page.Result.LogLikelihood!.Value;
+        Assert.True(double.IsFinite(logLikelihood) && logLikelihood < 0, $"log-likelihood {logLikelihood}");
+        Assert.Contains("19 scored tokens", page.LikelihoodText, StringComparison.Ordinal);
+
+        page.ModeIndex = (int)BioMode.Scan;
+        page.VariantsText = "A1G, C2T";
+        await RunAsync(page);
+        Assert.Equal("log-likelihood-ratio", page.Result!.Method);
+        Assert.Equal(2, page.VariantRows.Count);
     }
 }
