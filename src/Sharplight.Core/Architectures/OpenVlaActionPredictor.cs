@@ -15,6 +15,12 @@ namespace Sharplight.Architectures;
 /// with the instruction, the start token, the suffix token appended) is decoded with the image rows right after the start token; greedy decoding
 /// emits one token per action value; token t is bin <c>clamp(vocab - t - 1, 0, bins - 2)</c>, whose center over [-1, 1] is mapped to the dataset's
 /// range <c>low + (x + 1) / 2 · (high - low)</c> where the dataset's mask is set (the gripper keeps the normalized value).
+/// <para>
+/// MiniVLA (Prismatic VLA runs on Qwen2.5, #1911): the prompt names Qwen's special tokens and takes the lower-cased instruction; models with an image
+/// sequence take several images whose rows follow each other; with a VQ action tokenizer (<see cref="OpenVlaAdapter.ActionVqKey"/>) one token per
+/// residual-VQ group is generated and <see cref="ResidualVqActionDecoder"/> turns the codes into a chunk of <see cref="Horizon"/> actions (openvla-mini's
+/// predict_action returns the chunk's first action).
+/// </para>
 /// </summary>
 internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
 {
@@ -28,6 +34,9 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     private readonly string _template;
     private readonly int _suffix;
     private readonly int _positionAxes;
+    private readonly bool _parseSpecial;
+    private readonly bool _lowercase;
+    private readonly ResidualVqActionDecoder? _vq;
     private readonly Dictionary<string, ActionStatistics> _statistics = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private InferenceSession? _session;
@@ -54,6 +63,18 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
         }
 
         Datasets = [.. _statistics.Keys];
+        _parseSpecial = decoder.Config.TryGetValue(OpenVlaAdapter.PromptSpecialTokensKey, out var special) && special.ValueKind == JsonValueKind.True;
+        _lowercase = decoder.Config.TryGetValue(OpenVlaAdapter.PromptLowercaseKey, out var lowercase) && lowercase.ValueKind == JsonValueKind.True;
+        if (decoder.Config.TryGetValue(OpenVlaAdapter.ActionVqKey, out var vq) && vq.ValueKind == JsonValueKind.Object)
+        {
+            _vq = new ResidualVqActionDecoder(model.Definition, vq);
+        }
+
+        var extractor = model.Description.Component(ModelComponentRoles.FeatureExtractor);
+        int images = extractor.Config.TryGetValue(OpenVlaAdapter.ImageCountKey, out var count) ? count.GetInt32() : 1;
+        Cameras = extractor.Config.TryGetValue(OpenVlaAdapter.CamerasKey, out var cameras) && cameras.ValueKind == JsonValueKind.Array
+            ? [.. cameras.EnumerateArray().Select(c => c.GetString() ?? "")]
+            : images == 1 ? ["third-person"] : [.. Enumerable.Range(0, images).Select(i => $"image {i}")];
         _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         _positionAxes = model.Definition.Property(WellKnown.PositionAxes, 1);
@@ -67,13 +88,13 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     public IReadOnlyList<string> Datasets { get; }
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> Cameras { get; } = ["third-person"];
+    public IReadOnlyList<string> Cameras { get; }
 
     /// <inheritdoc/>
     public int StateDimension => 0;
 
     /// <inheritdoc/>
-    public int Horizon => 1;
+    public int Horizon => _vq?.Horizon ?? 1;
 
     /// <summary>Whether <paramref name="model"/> is an OpenVLA-style model this predictor runs.</summary>
     /// <param name="model">A loaded robot-action model.</param>
@@ -115,9 +136,9 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     {
         ArgumentNullException.ThrowIfNull(observation);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (observation.Images is not { Count: 1 })
+        if (observation.Images is null || observation.Images.Count != Cameras.Count)
         {
-            throw new ArgumentException($"This model takes exactly one camera image ({observation.Images?.Count ?? 0} given).", nameof(observation));
+            throw new ArgumentException($"This model takes {Cameras.Count} camera image(s) ({string.Join(", ", Cameras)}; {observation.Images?.Count ?? 0} given).", nameof(observation));
         }
 
         if (string.IsNullOrWhiteSpace(observation.Instruction))
@@ -156,7 +177,8 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
 
     /// <summary>The prompt's tokens for an instruction: the start token, the template's text and the suffix token.</summary>
     /// <param name="instruction">The instruction.</param>
-    internal int[] PromptTokens(string instruction) => OpenVlaPrompt.Tokens(_tokenizer, _template, _suffix, instruction);
+    internal int[] PromptTokens(string instruction)
+        => OpenVlaPrompt.Tokens(_tokenizer, _template, _suffix, _lowercase ? instruction.ToLowerInvariant() : instruction, _parseSpecial);
 
     /// <inheritdoc/>
     public void Dispose()
@@ -182,13 +204,19 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     private RobotActionResult Predict(RobotObservation observation, string dataset, ActionStatistics statistics, CancellationToken cancellationToken)
     {
         Compile(cancellationToken);
-        var rows = EncodeImage(observation.Images[0], cancellationToken);
+        var rows = new float[observation.Images.Count][];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            rows[i] = EncodeImage(observation.Images[i], cancellationToken);
+        }
+
         var tokens = PromptTokens(observation.Instruction);
         var session = _session!;
         session.Reset();
         int dimension = statistics.Low.Length;
+        // openvla-mini generates as many tokens as the action has values (get_action_dim); a VQ tokenizer reads one code per group from them.
         var generated = new int[dimension];
-        var logits = session.Process(Assemble(tokens, session.RopePosition), [rows]);
+        var logits = session.Process(Assemble(tokens, rows.Length, session.RopePosition), rows);
         for (int i = 0; i < dimension; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -197,6 +225,11 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
             {
                 logits = session.Process([generated[i]]);
             }
+        }
+
+        if (_vq is { } vq)
+        {
+            return DecodeChunk(vq, generated, dataset, statistics);
         }
 
         var normalized = new float[dimension];
@@ -212,6 +245,27 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
         return new RobotActionResult { Dataset = dataset, Horizon = 1, Dimension = dimension, Actions = actions, NormalizedActions = normalized, Tokens = generated };
     }
 
+    // The VQ codes' chunk, un-normalized row by row as predict_action un-normalizes its first row (float64 like numpy).
+    private RobotActionResult DecodeChunk(ResidualVqActionDecoder vq, int[] generated, string dataset, ActionStatistics statistics)
+    {
+        int dimension = statistics.Low.Length;
+        if (vq.ActionDim != dimension || generated.Length % vq.Groups != 0)
+        {
+            throw new InvalidDataException($"openvla: the VQ decoder's {vq.ActionDim}-value actions and {vq.Groups} groups do not fit the {dimension}-value statistics of '{dataset}'.");
+        }
+
+        var normalized = vq.Decode(vq.Codes(generated.AsSpan(0, vq.Groups), _vocab));
+        var actions = new float[normalized.Length];
+        for (int i = 0; i < normalized.Length; i++)
+        {
+            int d = i % dimension;
+            double x = normalized[i];
+            actions[i] = statistics.Mask[d] ? (float)((0.5 * (x + 1) * (statistics.High[d] - statistics.Low[d])) + statistics.Low[d]) : (float)x;
+        }
+
+        return new RobotActionResult { Dataset = dataset, Horizon = vq.Horizon, Dimension = dimension, Actions = actions, NormalizedActions = normalized, Tokens = generated };
+    }
+
     // np.linspace(-1, 1, bins) and the mean of neighbouring edges, as the reference computes it (float64).
     private double BinCenter(int bin)
     {
@@ -221,20 +275,21 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
         return (left + right) / 2;
     }
 
-    // The start token, the image rows, then the rest of the prompt; positions count every row.
-    private MultimodalPrompt Assemble(int[] tokens, int startPosition)
+    // The start token, the images' rows one image after the other, then the rest of the prompt; positions count every row.
+    private MultimodalPrompt Assemble(int[] tokens, int images, int startPosition)
     {
-        int length = tokens.Length + _imageRows;
+        int imageRows = images * _imageRows;
+        int length = tokens.Length + imageRows;
         var ids = new int[length];
         var imageIndex = new int[length];
         var imageRow = new int[length];
         var positions = new int[length * _positionAxes];
         for (int r = 0; r < length; r++)
         {
-            bool image = r >= 1 && r <= _imageRows;
-            ids[r] = image ? 0 : tokens[r == 0 ? 0 : r - _imageRows];
-            imageIndex[r] = image ? 0 : -1;
-            imageRow[r] = image ? r - 1 : 0;
+            bool image = r >= 1 && r <= imageRows;
+            ids[r] = image ? 0 : tokens[r == 0 ? 0 : r - imageRows];
+            imageIndex[r] = image ? (r - 1) / _imageRows : -1;
+            imageRow[r] = image ? (r - 1) % _imageRows : 0;
             for (int a = 0; a < _positionAxes; a++)
             {
                 positions[(r * _positionAxes) + a] = startPosition + r;

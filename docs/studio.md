@@ -1051,7 +1051,7 @@ Google's robot; `bridge_orig` is chosen when the model has it, else the first). 
 three rows: the action in the robot's units, the normalized values in [-1, 1] and the raw action tokens. *Export CSV* writes one row per step
 (`step`, the values, `<label>_norm`, `<label>_token`), *Export JSON* the whole result with instruction, state, dataset and labels. Every run keeps `action.json`,
 `action.csv` and the camera image(s) (`camera.png`, or `camera-1.png` ...) in its outputs; the history restores the instruction, state, dataset, image(s) and
-table. The library recognizes OpenVLA folders (`model_type` `openvla`).
+table. The library recognizes OpenVLA folders (`model_type` `openvla`) and Prismatic VLA training runs such as MiniVLA (a `vla` object in `config.json`, #1911).
 
 ![Robotics](images/studio/studio-robotics.png)
 

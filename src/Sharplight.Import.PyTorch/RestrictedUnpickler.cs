@@ -321,6 +321,8 @@ internal sealed class RestrictedUnpickler
         {
             ("torch._utils", "_rebuild_tensor_v2" or "_rebuild_tensor") => PickleGlobal.RebuildTensor,
             ("torch._utils", "_rebuild_parameter") => PickleGlobal.RebuildParameter,
+            ("torch._tensor", "_rebuild_from_type_v2") => PickleGlobal.RebuildFromType,
+            ("torch", "Tensor") => PickleGlobal.TensorType,
             ("collections", "OrderedDict") => PickleGlobal.OrderedDict,
             ("torch", "Size") => PickleGlobal.TorchSize,
             ("_codecs", "encode") => PickleGlobal.CodecsEncode,
@@ -394,6 +396,16 @@ internal sealed class RestrictedUnpickler
                 return args is [string text, "latin1"] ? Encoding.Latin1.GetBytes(text) : throw Refused("_codecs.encode with an encoding other than latin1");
             case PickleGlobal.RebuildTensor:
                 return RebuildTensor(args);
+            case PickleGlobal.RebuildFromType:
+                // A plain tensor (new_type torch.Tensor) rebuilt by one of the allowed functions; its state may only set plain attributes (FSDP checkpoints
+                // carry {'_has_been_cloned': True}), which change nothing about the data. Any other type or state is a subclass.
+                if (args is not [PickleGlobal.RebuildTensor or PickleGlobal.RebuildParameter, PickleGlobal.TensorType, object?[] inner, var state]
+                    || !(state is null || state is PickleDict attributes && attributes.Items.All(a => a.Key is string && a.Value is null or bool or long or double or string)))
+                {
+                    throw Refused("_rebuild_from_type_v2 other than a plain torch.Tensor rebuilt by _rebuild_tensor_v2 (with plain attributes at most)");
+                }
+
+                return Call(args[0], inner);
             default:
                 throw Refused($"calling {callable?.GetType().Name ?? "None"}");
         }

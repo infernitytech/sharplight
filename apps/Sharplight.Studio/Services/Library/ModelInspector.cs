@@ -433,9 +433,10 @@ internal static class ModelInspector
             return ModelKinds.BioSequence;   // Evo 1 (StripedHyena with Evo's ByteTokenizer): a causal DNA model, served as IBioSequenceModel (#1849, #1865)
         }
 
-        if (modelType == "openvla")
+        if (modelType == "openvla" || (modelType is null && root.TryGetProperty("vla", out var vla) && vla.ValueKind == System.Text.Json.JsonValueKind.Object
+                                       && vla.TryGetProperty("base_vlm", out _)))
         {
-            return ModelKinds.RobotAction;   // OpenVLA (OpenVLAForActionPrediction: Prismatic vision towers + Llama 2 decoding action tokens)
+            return ModelKinds.RobotAction;   // OpenVLA (OpenVLAForActionPrediction: Prismatic vision towers + Llama 2 decoding action tokens); Prismatic VLA training runs (MiniVLA, #1911: a "vla" run config)
         }
 
         if (modelType is not null && s_speechRecognitionModelTypes.Contains(modelType))

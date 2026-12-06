@@ -64,11 +64,16 @@ internal static class Pi0Graph
     /// <summary>Builds the vision graph.</summary>
     /// <param name="weights">Finds a weight by name.</param>
     /// <param name="p">The policy's shape.</param>
-    public static ComputeGraph BuildVision(Func<string, WeightInfo?> weights, Pi0Parameters p)
+    public static ComputeGraph BuildVision(Func<string, WeightInfo?> weights, Pi0Parameters p) => BuildVision(weights, VisionTower(p));
+
+    /// <summary>Builds the vision graph of a SigLIP tower (pi0, pi0-FAST: <see cref="Pi0FastAdapter"/>).</summary>
+    /// <param name="weights">Finds a weight by name.</param>
+    /// <param name="o">The tower (weights under <c>vision.</c>, the projector <c>vision.merger.out</c>).</param>
+    public static ComputeGraph BuildVision(Func<string, WeightInfo?> weights, ImageTowerOptions o)
     {
-        var o = VisionTower(p);
+        int grid = o.ImageSize / o.Patch;
         var b = new GraphBuilder(VisionGraph, weights);
-        var patches = b.Input(PatchesInput, InputRole.Media, DataType.F32, new Shape(p.ImageRows, 3 * p.Patch * p.Patch));
+        var patches = b.Input(PatchesInput, InputRole.Media, DataType.F32, new Shape(grid * grid, 3 * o.Patch * o.Patch));
         var x = ImageTowerGraph.Embed(b, patches, o, out int rows);
         x = TowerBlocks.Layers(b, x, o.Tower, rows, causal: false);
         using (b.Group("vision.output"))

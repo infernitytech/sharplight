@@ -1,7 +1,20 @@
+using Sharplight.Runtime;
+
 namespace Sharplight.Graph.Optimization;
 
 internal sealed partial class QuantizedProducts
 {
+    /// <summary>
+    /// True (<c>SHARPLIGHT_QDQ_POOLED_CODES=1</c>, default off) when max-pooled codes count as int8 codes (<see cref="CodesOf"/>) and their
+    /// requantization with the same scale drops (#1929). Off by default: the GPUs' int8 lowering keeps the post-pool QDQ as the group that
+    /// folds the pool (#1735) and, on CUDA, the stem's store (#1904); without that group the pool runs on its own and the next int8 conv
+    /// stages its input. On once the lowering folds a pool whose codes int8 convolutions read directly.
+    /// </summary>
+    internal static bool PooledCodesEnabled => PooledCodesOverride.Value ?? FeatureToggles.ReadBool("SHARPLIGHT_QDQ_POOLED_CODES") ?? false;
+
+    /// <summary>Tests: <see cref="PooledCodesEnabled"/> for the current async flow (feature toggles are read once per process).</summary>
+    internal static readonly AsyncLocal<bool?> PooledCodesOverride = new();
+
     /// <summary>Smallest scale of <see cref="RewriteRequantize"/>: q · s stays a normal f32 for every nonzero code.</summary>
     private const double MinRequantizeScale = 1e-30;
 
@@ -20,6 +33,12 @@ internal sealed partial class QuantizedProducts
     /// or a reciprocal multiply with a correction) stays within 2⁻¹⁵ of q and rounds to q; ReLU commutes with the positive scale. So the
     /// second quantize returns clamp(max(q, 0), lo₂, hi₂), and clamps compose to one clamp while their intervals overlap (an empty
     /// intersection keeps the chain). Bounds stay integers inside the first clip's int8 range, so <see cref="IsInt8"/> still holds.
+    /// <para>
+    /// Codes that reach the dequantize through a max pool or layout ops (#1929, <see cref="CodesOf"/>: ResNet's stem, conv → Q → max pool
+    /// (<see cref="RewriteMaxPool"/>) → DQ → Q → int8 conv) are integers in the first clip's bounds (and 0 behind a zero padding), so the same
+    /// argument makes the chain return them clamped to [lo₂, hi₂] (and to [0, ∞) for the <c>Relu</c>). When those bounds hold every code, the
+    /// codes replace the chain's output; otherwise it stays.
+    /// </para>
     /// </remarks>
     /// <returns>True when the clip was rewritten.</returns>
     private static bool RewriteRequantize(Node n, GraphRewriter rewriter)
@@ -44,8 +63,7 @@ internal sealed partial class QuantizedProducts
         }
 
         if (IntegerActivations(dequantized) is not var (codes, scale) || scale != (float)s || !codes.Shape.Equals(n.Output.Shape)
-            || PatternValues.Producer(codes, "Clip") is not { Inputs.Length: 1 } first
-            || PatternValues.Producer(first.Inputs[0], "Round") is null)
+            || CodesOf(codes) is not var (first, padded) || PatternValues.Producer(first.Inputs[0], "Round") is null)
         {
             return false;
         }
@@ -56,8 +74,25 @@ internal sealed partial class QuantizedProducts
             return false;
         }
 
-        lo = Math.Max(lo, first.Attributes.Get("min", float.NegativeInfinity));
-        hi = Math.Min(hi, first.Attributes.Get("max", float.PositiveInfinity));
+        double firstLo = first.Attributes.Get("min", float.NegativeInfinity);
+        double firstHi = first.Attributes.Get("max", float.PositiveInfinity);
+        if (first.Output != codes)
+        {
+            // Codes behind a max pool or layout ops (#1929): requantizing them returns them clamped to [lo, hi]. Only bounds that every code
+            // already meets drop the chain (the codes themselves take its place); a narrower clamp keeps it.
+            double codesLo = padded ? Math.Min(firstLo, 0) : firstLo;
+            double codesHi = padded ? Math.Max(firstHi, 0) : firstHi;
+            if (!PooledCodesEnabled || lo > codesLo || hi < codesHi || !rewriter.CanSubstitute(n.Output, codes))
+            {
+                return false;
+            }
+
+            rewriter.Substitute(n.Output, codes);
+            return true;
+        }
+
+        lo = Math.Max(lo, firstLo);
+        hi = Math.Min(hi, firstHi);
         if (lo > hi)
         {
             return false;

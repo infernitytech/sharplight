@@ -1,4 +1,4 @@
-# Robot action (VLA) references (#29, #1805)
+# Robot action (VLA) references (#29, #1805, #1906)
 
 `reference_openvla.py` runs an OpenVLA checkpoint's own remote code (`PrismaticProcessor`, `OpenVLAForActionPrediction.predict_action`, greedy)
 on one image and writes the files `tests/Sharplight.Vision.Tests/OpenVlaTests.cs` compares with: `<name>.json` (prompt ids, action tokens,
@@ -56,6 +56,44 @@ python -I tools/vla-reference/reference_pi0.py ~/models/vla/pi0-libero $R/libero
 The tiny checkpoint with its references is the artifact `models/tiny-pi0-issue-1805.tar.gz` (extract into `~/models/vla`); the pi0-libero references
 (with the tokenizer files) are `models/pi0-libero-references-issue-1805.tar.gz` (extract into `~/models/vla/pi0-libero`).
 
+## pi0-FAST (#1906)
+
+`reference_pi0_fast.py` runs a LeRobot pi0-FAST checkpoint with LeRobot's own code: `PI0FastPolicy.predict_action_chunk` (greedy, KV cache) with the
+processors `make_pi0_fast_pre_post_processors` builds from the checkpoint's dataset statistics. It writes `<name>.json` (instruction, image files, state,
+the prompt text with the discretized state, prompt tokens, generated tokens up to the end marker `|`, normalized state, normalized and un-normalized
+actions, and a FAST round trip: a smooth chunk tokenized by LeRobot's `ActionTokenizerProcessorStep` and decoded by `detokenize_actions`),
+`<name>.pixels.f32` and `<name>.image0.f32`, which `tests/Sharplight.Vision.Tests/Pi0FastTests.cs` compares with. `mk_tiny_pi0_fast.py` writes the tiny
+random checkpoint `~/models/vla/tiny-pi0-fast` (lerobot/pi0fast-libero's layout with lerobot/fast-action-tokenizer, two cameras and an empty one, an
+8-value state, 10 x 7 actions, at most 48 decoded tokens; widths from `tiny_pi0_fast.py`; the lm_head rows of the FAST tokens and of `|` are scaled up so
+that greedy decoding emits decodable action tokens).
+
+Environment: the pi0 venv above plus scipy (`uv pip install --no-deps scipy`; `~/venvs/pi0` on 9031898e6dc8 also has torchvision 0.29.1+cu130 for
+torch 2.14.1). Besides PaliGemma's tokenizer files, the model folder needs the FAST tokenizer the config names (`action_tokenizer_name`:
+`jadechoghari/tokenizer-lib-mean` for pi0fast-libero, `lerobot/fast-action-tokenizer` by default) in `action_tokenizer/` (the reference script and
+Sharplight's importer read it from there; the importer also finds it in a folder named like the repository inside or beside the policy's folder).
+Loading pi0fast-libero takes ~4 minutes on the CPU side (LeRobot builds the model in float32 before loading the weights).
+
+```bash
+# tiny (float32 on the CPU)
+python -I tools/vla-reference/mk_tiny_pi0_fast.py ~/models/hf/paligemma-3b-mix-224 ~/models/vla/fast-action-tokenizer ~/models/vla/tiny-pi0-fast
+R=~/models/vla/tiny-pi0-fast/sharplight-reference   # scene.png and wrist.png as for pi0
+python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/tiny-pi0-fast $R/libero --image $R/wrist.png --image $R/scene.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03 --instruction "put the bowl on the plate"
+# lerobot/pi0fast-libero (float32 on CUDA; the checkpoint's config says bfloat16, the reference overrides it)
+R=~/models/vla/pi0fast-libero/sharplight-reference
+python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/pi0fast-libero $R/libero --image $R/wrist.png --image $R/scene.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03 --instruction "put the bowl on the plate" --device cuda
+# lerobot/pi0fast-base (f32; three cameras, the state zero-padded to 32; FAST tokenizer in ~/models/vla/fast-action-tokenizer beside it).
+# The base model does not start with "Action: " here, so LeRobot's prefix assertion is turned off.
+R=~/models/vla/pi0fast-base/sharplight-reference
+python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/pi0fast-base $R/base --image $R/scene.png --image $R/wrist.png --image $R/wrist.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03$(printf ',0%.0s' $(seq 24)) --instruction "put the bowl on the plate" --device cuda --no-prefix-check
+```
+
+The tiny checkpoint with its references is the artifact `models/tiny-pi0-fast-issue-1906.tar.gz` (extract into `~/models/vla`); the pi0fast-libero
+references (with the tokenizer files and `action_tokenizer/`) are `models/pi0fast-libero-references-issue-1906.tar.gz` (a `pi0fast-libero/` folder without `model.safetensors`; extract into `~/models/vla`), the
+pi0fast-base references `models/pi0fast-base-references-issue-1906.tar.gz` (extract into `~/models/vla/pi0fast-base`).
+
 ## OpenVLA-OFT and openvla-v01 (#1807)
 
 `reference_openvla_oft.py` runs an OpenVLA-OFT checkpoint with openvla-oft's own inference path (`get_vla_action`: PrismaticProcessor per camera,
@@ -88,3 +126,38 @@ openvla-v01-7b runs through `reference_openvla.py` (the Vicuna prompt is picked 
 ~/models/vla/tiny-openvla-v01` writes its tiny twin (one SigLIP tower, letterbox). Artifacts: `models/tiny-openvla-oft-issue-1807.tar.gz`,
 `models/tiny-openvla-v01-issue-1807.tar.gz` (extract into `~/models/vla`), `models/openvla-oft-libero-references-issue-1807.tar.gz` and
 `models/openvla-v01-7b-references-issue-1807.tar.gz` (extract into the model folder).
+
+## MiniVLA (#1911)
+
+`reference_minivla.py` runs a MiniVLA Prismatic training run with openvla-mini's own code (`load_vla` on the newest `checkpoints/step-*.pt`,
+`OpenVLA.predict_action`, greedy) and writes `<name>.json` (prompt ids, action tokens, the action predict_action returns and, for VQ runs, the codes and
+the whole decoded 8 x 7 chunk), `<name>.f32` (the projector's rows of all images) and `<name>.pixels.f32` (the towers' planes of the first image), which
+`tests/Sharplight.Vision.Tests/MiniVlaTests.cs` compares with. `minivla_stack.py` imports openvla-mini (a clone of
+https://github.com/Stanford-ILIAD/openvla-mini in `~/src/openvla-mini` or `$OPENVLA_MINI`) without its RLDS / TensorFlow data pipeline, and vq_bet's
+`vqvae` (https://github.com/jayLEE0301/vq_bet_official in `~/src/vq_bet_official` or `$VQ_BET`) for the VQ runs; it skips timm's pretrained tower
+download (the checkpoint holds every weight). openvla-mini fetches Qwen/Qwen2.5-0.5B's config and tokenizer from the Hub.
+
+Environment: `~/venvs/minivla` on fedora-ws (Python 3.12; the CUDA torch of `~/venvs/diffusers-cuda` through the same `.pth` file as `~/venvs/vla`;
+`uv pip install --no-deps accelerate==0.30.1 huggingface_hub==0.23.4 "numpy<2.3" pillow safetensors sentencepiece timm==0.9.16 tokenizers==0.19.1
+transformers==4.40.1 draccus==0.8.0 einops mergedeep pyyaml-include==1.4.1 toml typing-inspect mypy-extensions jsonlines rich`). Run with `python -I`.
+
+A run folder for Sharplight and the reference: the repository's `config.json`, `dataset_statistics.json` and `checkpoints/step-*.pt`, Qwen/Qwen2.5-0.5B's
+`tokenizer.json`, `tokenizer_config.json`, `vocab.json`, `merges.txt` in `tokenizer/`, and for the VQ runs Stanford-ILIAD/pretrain_vq's
+`pretrain_vq+mx-libero_90+fach-7+ng-7+nemb-128+nlatent-512/` in `vq/` (openvla-mini opens `vq/<name>` relative to its working directory; the script
+changes into the run folder). The checkpoints are float32: the float32 CPU run is the precise reference, the bfloat16 CUDA run the deployed one.
+
+```bash
+R=~/models/vla/minivla-vq-libero90/sharplight-reference   # full.png: openvla-oft's sample LIBERO observation (see above)
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/minivla-vq-libero90 $R/libero_90.cpu --image $R/full.png
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/minivla-vq-libero90 $R/libero_90 --image $R/full.png --dtype bfloat16 --device cuda
+# the same for ~/models/vla/minivla-libero90 (bins over the extra tokens)
+# tiny (two frames, VQ actions; float32 on the CPU): tiny towers (tiny_vits.py) and a 2-layer Qwen2 (tiny_minivla.py)
+python -I tools/vla-reference/mk_tiny_minivla.py ~/models/vla/minivla-vq-libero90 ~/models/vla/tiny-minivla
+R=~/models/vla/tiny-minivla/sharplight-reference   # scene.png (640 x 480, see above), full.png
+python -I tools/vla-reference/reference_minivla.py ~/models/vla/tiny-minivla $R/libero_90 --image $R/scene.png --image $R/full.png \
+    --instruction "Put the Black Bowl on the plate"
+```
+
+Artifacts: `models/tiny-minivla-issue-1911.tar.gz` (the tiny run with its references; extract into `~/models/vla`),
+`models/minivla-references-issue-1911.tar.gz` (the `sharplight-reference/` folders of minivla-vq-libero90 and minivla-libero90; extract into
+`~/models/vla`).
