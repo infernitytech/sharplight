@@ -64,6 +64,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Chunked prompts cost the closed loop throughput through idle streams (a prefilling stream does not decode), not through per-row price
   (flat at ~0.11 ms/row on the 27B from 64 to 1,024 rows). Turning it on by default needs #1761 (Vulkan K-quant 64-256-row chunks cost 2x
   per row) and #1762 (prompt-bearing steps pay ~8-10 ms extra in serving). The closed-loop p99 gap to vLLM is wave synchrony (#1763).
+  Tile edges (#1777, `EngineOptions.TileEdgeSteps`, default on, `SHARPLIGHT_STEP_TILE_EDGES=0` for A/Bs): the bound's `PromptRowCost` has a
+  third, fitted term per token tile the prompt rows start beyond the decode rows' (`PromptRowCost.Tiles`: none up to half a
+  `BatchTokensGranule` tile — the decode-sized GEMMs, Vulkan K-quant `gemm_kq` ≤ 64 rows — then one per 128-row tile; ridge to 0 when the
+  steps seen don't identify it, so flat-cost devices keep the plain fit). A bound inside the first tile stops at half a tile, a pace floor
+  past half a tile is filled to the tile, and #1685's short-rest ride is priced (now vs a later step). Edges are the engine's tile
+  constants, not read from the lowering: a provider whose GEMM tiles differ only loses the rounding, the fitted term still prices them.
   Serving A/Bs on fedora-blackwell's desktop: check `nvidia-smi pmon` for the compositor (5-11 % SM when the desktop is in use) and
   never build during a run; two default runs differed by 12 % (docs/benchmarks/1685.md).
   Default wave policy (#1138, §350): kept; the closed-loop p99 of `base` counts prompt-bearing gaps per stream (6-8 per 128 tokens), the whole-wave
