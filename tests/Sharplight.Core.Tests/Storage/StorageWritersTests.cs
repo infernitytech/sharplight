@@ -21,6 +21,7 @@ public sealed partial class StorageWritersTests
         ["src/Sharplight.Video/Ffmpeg/FfmpegLoader.cs"] = "loads the bundled FFmpeg libraries shipped next to the app (read only)",
         ["src/Sharplight.Vulkan/VulkanLibrary.cs"] = "loads the Vulkan loader shipped next to the app (read only)",
         ["src/Sharplight.Cuda/Interop/CudaLibraries.cs"] = "loads the redistributable CUDA libraries shipped next to the app (read only)",
+        ["src/Sharplight.Cpu/SmeInt8.cs"] = "loads the native SME int8 kernel library shipped next to the app (read only, #1803)",
         ["apps/Sharplight.Studio/Services/Documents/PdfCheckCommand.cs"] = "--pdf-check (#720): looks up PDFium next to the executable (read only) and renders a generated PDF in a temp folder it deletes again",
         ["apps/Sharplight.Studio/Services/CodingTools/OpenCodeTool.cs"] = "Settings > Coding tools (#1003, #1066): OpenCode's own config file (~/.config/opencode/opencode.json under XDG_CONFIG_HOME), not Sharplight data",
         ["apps/Sharplight.Studio/Services/CodingTools/CodingToolsService.cs"] = "Settings > Coding tools (#1003): the user's home, where ~/.claude/settings.json and ~/.codex/config.toml live (third-party config, not Sharplight data)",
