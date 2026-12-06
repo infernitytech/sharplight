@@ -506,14 +506,20 @@ public sealed class QuantizedProductGemmTests
 
     /// <summary>
     /// The lowering (SPIR-V with int8 matrices and the MMA fragment layout, fast matrix precision): at the int8 GEMMs' steps the attention
-    /// runs its <c>O_Q8</c> launch (codes only) and neither its f32 launch, the codes' group nor a quantization of the GEMM's own.
+    /// runs its <c>O_Q8</c> launch (codes only) and neither its f32 launch, the codes' group nor a quantization of the GEMM's own. One
+    /// sequence of 1,024 rows (64 blocks of 4 heads on 128 compute units) splits each block's keys into ranges (#1741): fe writes partials
+    /// and the combine merging them writes the codes.
     /// </summary>
-    [Fact]
-    public void AttentionWritesTheInt8GemmsCodes()
+    /// <param name="batch">Sequences (rows of one sequence when <paramref name="tokens"/> is 1).</param>
+    /// <param name="tokens">Rows per sequence.</param>
+    [Theory]
+    [InlineData(8, AttentionTokens)]
+    [InlineData(1024, 1)]
+    public void AttentionWritesTheInt8GemmsCodes(int batch, int tokens)
     {
         Assert.SkipUnless(Sharplight.Shaders.DiagnosticSwitches.AttentionQ8Output && Sharplight.Shaders.DiagnosticSwitches.IntegerQ8Copy,
             "SHARPLIGHT_ATTN_Q8_OUT=0 or SHARPLIGHT_INTEGER_Q8_COPY=0");
-        var (g, x) = QdqAttentionLayer(8, AttentionTokens);
+        var (g, x) = QdqAttentionLayer(batch, tokens);
         Assert.Equal(DataType.Q8_0, Assert.Single(g.Nodes, n => n.Op.Name == "MatMul").Inputs[1].Type);
         var segment = new GraphSegment { Graph = g, Index = 0, Nodes = g.Nodes, Inputs = [x], Outputs = [g.Outputs["y"]], DeviceSlot = 0 };
         var program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
@@ -527,7 +533,7 @@ public sealed class QuantizedProductGemmTests
             MaxSharedMemory = 49152,
             ComputeUnits = 128,
             SubgroupSize = 32,
-            Compile = new CompileOptions { MaxTokens = 8, MatrixPrecision = MatrixPrecision.Fast },
+            Compile = new CompileOptions { MaxTokens = batch, MatrixPrecision = MatrixPrecision.Fast },
         });
 
         List<string> Launched(long batch)
@@ -536,10 +542,12 @@ public sealed class QuantizedProductGemmTests
             return [.. program.Launches.Where(l => l.Select(bindings) is not null).Select(l => l.Name)];
         }
 
-        var names = Launched(8);
+        var names = Launched(batch);
         string all = string.Join("; ", names);
-        Assert.True(names.Count(n => n.StartsWith("attention ", StringComparison.Ordinal)) == 1, all);
-        Assert.Contains(names, n => n.Contains("→int8 q8", StringComparison.Ordinal) && n.StartsWith("attention ", StringComparison.Ordinal));
+        bool keyRanges = tokens == 1;
+        Assert.True(names.Count(n => n.StartsWith("attention ", StringComparison.Ordinal)) == (keyRanges ? 2 : 1), all);
+        Assert.Contains(names, n => n.Contains("→int8 q8", StringComparison.Ordinal) && n.StartsWith("attention ", StringComparison.Ordinal)
+                                    && n.Contains(" combine ", StringComparison.Ordinal) == keyRanges);
         Assert.Contains(names, n => n.Contains("mmq", StringComparison.Ordinal));
         Assert.DoesNotContain(names, n => n.Contains("fused[Div,Round,Clip]", StringComparison.Ordinal) || n.Contains("quantize_q8_1", StringComparison.Ordinal)
                                           || n.Contains("x→int8 q8", StringComparison.Ordinal));
@@ -549,13 +557,16 @@ public sealed class QuantizedProductGemmTests
     /// The layer on the device under test (fast matrix precision) against the CPU's f32 oracle: images at batch 1 and 8, one sequence of 5
     /// rows (matvecs: the codes' group runs) and of 120 rows. A code may move by one where the GPU's attention output lands on
     /// the other side of a rounding boundary than the CPU's (one step of the input scale times a weight). The launches show whether the
-    /// attention wrote the codes.
+    /// attention wrote the codes. One sequence of 600 / 1,100 rows (40 / 72 blocks of 4 heads) splits the keys into ranges on GPUs with
+    /// more compute units than blocks, and then the combine writes the codes (#1741).
     /// </summary>
     [Theory]
     [InlineData(1, AttentionTokens)]
     [InlineData(8, AttentionTokens)]
     [InlineData(5, 1)]
     [InlineData(120, 1)]
+    [InlineData(600, 1)]
+    [InlineData(1100, 1)]
     public void AttentionCodesMatchCpu(int batch, int tokens)
     {
         Gpu.Require();
@@ -578,6 +589,8 @@ public sealed class QuantizedProductGemmTests
             Assert.True(written || batch * tokens < 8 * AttentionTokens, all);
             Assert.False(written && batch * tokens <= 8, all);
             Assert.True(names.Any(n => n.Contains("fused[Div,Round,Clip]", StringComparison.Ordinal)) == !written, all);
+            bool keyRanges = names.Any(n => n.StartsWith("attention ", StringComparison.Ordinal) && n.Contains(" combine ", StringComparison.Ordinal));
+            Assert.True(!written || !keyRanges || names.Any(n => n.Contains(" combine →int8 q8", StringComparison.Ordinal)), all);
         }
     }
 }
