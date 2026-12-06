@@ -73,18 +73,27 @@ public sealed class MetalCodeTests
 
     /// <summary>
     /// The multi-sequence token-parallel conv (#1910) compiles to MSL with its subgroup search over the run table (ballot count and
-    /// lane reads of the entries) and with the binary search of devices without subgroup operations.
+    /// lane reads of the entries) and with the binary search of devices without subgroup operations; also with the fused state
+    /// writes of #1927 (arrival counter, the last workgroup writes the states).
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void MultiSequenceConvTokensCompilesToMsl(bool subgroup)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void MultiSequenceConvTokensCompilesToMsl(bool subgroup, bool stateFused)
     {
         var macros = new Dictionary<string, string>
         {
             ["C"] = "768", ["KS"] = "4", ["XS"] = "768", ["ACT_SILU"] = "1", ["HAS_BIAS"] = "0", ["MULTI_SEQ"] = "1", ["TOK"] = "8",
             ["CONV_SUBGROUP"] = subgroup ? "1" : "0",
         };
+        if (stateFused)
+        {
+            macros["CONV_ARRIVALS"] = "1";
+            macros["STATE_FUSED"] = "1";
+            macros["CONV_GROUPS"] = "6";
+        }
+
         var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("recurrent.slang", "conv1d_tokens", ShaderTarget.Metal, macros, null,
             TestContext.Current.CancellationToken));
 
