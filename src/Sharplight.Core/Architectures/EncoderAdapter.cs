@@ -47,6 +47,8 @@ namespace Sharplight.Architectures;
 /// <c>mlm_head.decoder.bias</c> — also get <see cref="WellKnown.SparseEmbedGraph"/> (<see cref="SparseHead"/>: dense,
 /// <see cref="CanonicalKeys.SparseHeadActivation"/> (default <c>mlp.activation</c>), LayerNorm, the vocabulary projection, max over each
 /// sequence's rows, then the activation; relu and log1p are monotonic, so pooling first is exact).</para>
+/// <para>DNA language models (<see cref="CanonicalKeys.BioSequenceAlphabet"/> set and a masked-LM head <c>mlm_head.*</c>; DNABERT, DNABERT-2) also get
+/// <see cref="WellKnown.PredictMaskedGraph"/> (<see cref="MaskedLmHead"/> on the final hidden rows).</para>
 /// </remarks>
 internal sealed class EncoderAdapter : IModelAdapter
 {
@@ -135,6 +137,11 @@ internal sealed class EncoderAdapter : IModelAdapter
         if (sparse is not null)
         {
             graphs[WellKnown.SparseEmbedGraph] = BuildGraph(WellKnown.SparseEmbedGraph, classify: false);
+        }
+
+        if (MaskedLmHead.IsPresent(src))
+        {
+            graphs[WellKnown.PredictMaskedGraph] = BuildGraph(WellKnown.PredictMaskedGraph, classify: false);
         }
 
         var props = new Dictionary<string, object>
@@ -236,7 +243,11 @@ internal sealed class EncoderAdapter : IModelAdapter
             }
             using (b.Group("output"))
             {
-                if (name == WellKnown.SparseEmbedGraph)
+                if (name == WellKnown.PredictMaskedGraph)
+                {
+                    MaskedLmHead.Output(b, x, (v, n) => LayerNorm(b, v, n));
+                }
+                else if (name == WellKnown.SparseEmbedGraph)
                 {
                     SparseHead.Output(b, src, x, inp.SequenceSpans, act, (v, n) => LayerNorm(b, v, n));
                 }
