@@ -1714,6 +1714,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool SequenceConv2dGemm { get; } = IsNotZero("SHARPLIGHT_SEQCONV2D_GEMM");
 
+    /// <summary>
+    /// Whether a dense ConvTranspose1d of a constant kernel runs as the matmul kernels and an overlap-add instead of the direct per-output
+    /// kernel (#1869; <c>SHARPLIGHT_CONVT1D_GEMM=0</c> keeps the direct kernel).
+    /// </summary>
+    public static bool ConvTranspose1dGemm { get; } = IsNotZero("SHARPLIGHT_CONVT1D_GEMM");
+
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = ReadInt("SHARPLIGHT_CONV1D_TOKENS") ?? 8;
 

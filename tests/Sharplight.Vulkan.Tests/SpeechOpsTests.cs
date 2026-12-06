@@ -13,12 +13,16 @@ public sealed class SpeechOpsTests
     [InlineData(8, 8, 3, 2, 1, 1, 8, true)]
     [InlineData(4, 6, 20, 10, 5, 0, 1, false)]
     [InlineData(4, 4, 12, 6, 3, 0, 1, true)]
-    public void ConvTranspose1d_MatchesTheCpu(int channels, int outputs, int taps, int stride, int cropLeft, int outputPadding, int groups, bool bias)
+    // The GEMM + overlap-add form (#1869): matvec (2 rows), Metal's two-tile matvec_mma (9) and GEMM (33) row counts; Mimi's causal crop (0) and a centred one.
+    [InlineData(128, 64, 8, 4, 0, 0, 1, true)]
+    [InlineData(64, 32, 10, 5, 2, 0, 1, false)]
+    [InlineData(256, 96, 12, 6, 3, 1, 1, true, true)]
+    public void ConvTranspose1d_MatchesTheCpu(int channels, int outputs, int taps, int stride, int cropLeft, int outputPadding, int groups, bool bias, bool halfWeight = false)
     {
         Gpu.Require();
         var tg = new TG();
         var x = tg.InF("x", TG.T, channels);
-        var inputs = new List<Value> { x, tg.RandW("w", DataType.F32, 0.4f, channels, outputs / groups, taps) };
+        var inputs = new List<Value> { x, tg.RandW("w", halfWeight ? DataType.F16 : DataType.F32, 0.4f, channels, outputs / groups, taps) };
         if (bias)
         {
             inputs.Add(tg.RandW("b", DataType.F32, 1f, outputs));
@@ -27,7 +31,9 @@ public sealed class SpeechOpsTests
         var attributes = Attributes.From(("stride", (long)stride), ("crop_left", (long)cropLeft), ("crop_right", (long)cropLeft), ("output_padding", (long)outputPadding), ("groups", (long)groups));
         tg.B.Output("y", tg.B.Emit1("ConvTranspose1d", inputs, attributes));
         var steps = new[] { 2, 9, 33 }.Select((t, i) => new Step(t, 0, (x, Rnd.F((long)t * channels, 30 + i)))).ToList();
-        Diff.Check("ConvTranspose1d", tg.B.Build(), steps, 2e-4, 1e-4, maxTokens: 64, what: $"{channels}->{outputs} k{taps} s{stride}");
+        // f16 kernels run on the f16-weight matmuls, whose few-row kernels round the activations to f16 (~1e-3 relative).
+        double tolerance = halfWeight ? 3e-3 : 2e-4;
+        Diff.Check("ConvTranspose1d", tg.B.Build(), steps, tolerance, halfWeight ? tolerance : 1e-4, maxTokens: 64, what: $"{channels}->{outputs} k{taps} s{stride}");
     }
 
     [Theory]
