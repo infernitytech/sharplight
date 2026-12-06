@@ -25,7 +25,10 @@ public interface IBioSequenceModel : ITaskClient
     /// <summary>The residue alphabet the model was trained on: "protein", "dna" or "rna".</summary>
     public string Alphabet { get; }
 
-    /// <summary>The vocabulary entries in the order of the masked-LM log-probabilities (ESM-2: <c>&lt;cls&gt;</c>, <c>&lt;pad&gt;</c>, ..., L, A, G, ...).</summary>
+    /// <summary>
+    /// The vocabulary entries in the order of the masked-LM log-probabilities (ESM-2: <c>&lt;cls&gt;</c>, <c>&lt;pad&gt;</c>, ..., L, A, G, ...): the tokenizer's
+    /// tokens. A head padded past them (ESM C: 64 rows for 33 tokens) still normalizes over every row, so the log-probabilities match the model's.
+    /// </summary>
     public IReadOnlyList<string> Vocabulary { get; }
 
     /// <summary>The mask token's text (ESM: <c>&lt;mask&gt;</c>), to write where a residue should be predicted.</summary>

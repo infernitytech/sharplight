@@ -147,6 +147,12 @@ internal static partial class HfTokenizerTranslator
             throw new NotSupportedException($"tokenizer.json model type '{modelType}' is not supported (BPE, WordPiece, Unigram).");
         }
 
+        if (IsCharacterVocabularyBpe(tok, model))
+        {
+            AddCharacterVocabulary(md, dir, config, tok, model);
+            return;
+        }
+
         if (IsWhitespaceBpe(tok, model))
         {
             AddWhitespaceBpe(md, dir, config, tok, model);

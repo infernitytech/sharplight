@@ -137,6 +137,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   scaled queries and keys; the graph IR has no [T, T] values), the maps and the regression on the host (`Tasks/Bio/BioContactHead`). On
   fedora-blackwell: `~/models/hf/{esm1b_t33_650M_UR50S,esm1v_t33_650M_UR90S_1,esm2_t12_35M_UR50D,esm2_t12_35M_UR50D-finetuned-*}`; references
   with `~/.venvs/hfmain` (transformers 5.27 dev; the script loads EsmForMaskedLM with eager attention for `predict_contacts`).
+  #1831 (docs/model-support/1831.md): ESM C (`EsmcHfMapping`, model type `esmc`, the biohub/ESMC-* repositories; the old `esm`-package `.pth`
+  releases hold the same weights and are not read). Its head pads the logits to 64 rows for 33 tokens: `BioSequenceModelClient` normalizes over every
+  row and exposes only the tokenizer's tokens. Its tokenizer.json (BPE without merges / pre-tokenizer) becomes `greedy` too
+  (`IsCharacterVocabularyBpe`). References with the `esm` pip package (`pip install esm torch`; no transformers class), checkpoints in
+  `~/models/hf/ESMC-{300M,600M}` on fedora-ws.
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,

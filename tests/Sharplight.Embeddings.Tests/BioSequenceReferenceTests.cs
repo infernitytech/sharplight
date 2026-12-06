@@ -7,8 +7,8 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Embeddings.Tests;
 
 /// <summary>
-/// ESM-2, ESM-1b and ESM-1v protein language models through <see cref="IBioSequenceModel"/> against transformers' EsmForMaskedLM (Fixtures/esm*.json
-/// from Fixtures/make_bio_reference.py, float32 on the CPU): identical token ids, mean residue embeddings (cosine), masked-LM log-probabilities of a
+/// ESM-2, ESM-1b and ESM-1v protein language models through <see cref="IBioSequenceModel"/> against transformers' EsmForMaskedLM, and ESM C against the
+/// esm package's EsmcForMaskedLM (Fixtures/esm*.json / ESMC-*.json from Fixtures/make_bio_reference.py, float32 on the CPU): identical token ids, mean residue embeddings (cosine), masked-LM log-probabilities of a
 /// sequence with mask tokens (ESM's token dropout rescales its embeddings) and without, masked / wild-type marginal variant scores and, where the
 /// fixture has them, EsmModel.predict_contacts' contact maps. Some models also run from a converted <c>.slm</c> package. ESM-2 classifier
 /// fine-tunes (EsmForSequenceClassification / EsmForTokenClassification) run through <see cref="ITextClassifier"/> / <see cref="ITokenClassifier"/>.
@@ -24,6 +24,8 @@ public class BioSequenceReferenceTests
         { "esm2_t33_650M_UR50D", "hf", "cpu" }, { "esm2_t33_650M_UR50D", "hf", "vulkan" },
         { "esm1b_t33_650M_UR50S", "hf", "cpu" }, { "esm1b_t33_650M_UR50S", "hf", "vulkan" }, { "esm1b_t33_650M_UR50S", "slm", "cpu" },
         { "esm1v_t33_650M_UR90S_1", "hf", "cpu" }, { "esm1v_t33_650M_UR90S_1", "hf", "vulkan" },
+        { "ESMC-300M", "hf", "cpu" }, { "ESMC-300M", "hf", "vulkan" }, { "ESMC-300M", "slm", "cpu" },
+        { "ESMC-600M", "hf", "cpu" }, { "ESMC-600M", "hf", "vulkan" },
     };
 
     public static TheoryData<string, string> Classifiers => new()
