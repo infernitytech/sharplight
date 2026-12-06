@@ -130,8 +130,12 @@ internal sealed partial class GraphLowerer
             var res = Ref(ResidualInput(add, p.Node));
             var y = Produce(residual.Output);
             long? residualScales = _rangeScales.TryGetValue(x, out long rrs) ? rrs : null;
+            // #1483: a bf16 residual stream (opt-in) — the residual read and the sum stored as bf16 planes from their rows on.
+            long readRows = ResidualBf16ReadRows(add, p.Node, res);
+            var res16 = new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, LibraryGemmMinRows));
             EmitNativeF16($"{label} native +residual", [p.Node, add],
-                sk => NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: residualScales, streamK: sk, residual: true),
+                sk => NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: residualScales, streamK: sk, residual: true,
+                    res16: res16),
                 [Pointer(x), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X)],
                 [x, p.W, res], [y]);
             return;
