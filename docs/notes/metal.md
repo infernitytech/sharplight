@@ -22,6 +22,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   every entry there was read within 3 days (tests / nightly), so the LRU step frees nothing: the disk is simply too small for the fixtures plus builds. About 40 GB
   of `df`'s 192 GB used lie outside `/Users/m1` (other accounts `/Users/gmh-jacket`, `/Users/ops`, unreadable without sudo); kernel caches stay
   (`~/Library/Caches/sharplight` 2.3 GB, Metal's `$(getconf DARWIN_USER_CACHE_DIR)/com.apple.metal` 2.5 GB).
+  Third sweep (#1493, 2026-12-05, 3 → 13 GB free; admin: "delete everything you think is not needed"): `~/models/gguf/Qwen3.8-27B`
+  (10.9 GB IQ3_XXS, doesn't fit the M6's GPU), Sharplight's `~/Library/Caches/sharplight/artifacts` and the Metal driver cache of dotnet
+  (`$(getconf DARWIN_USER_CACHE_DIR)/com.microsoft.dotnet.dotnet/com.apple.metal`, both regrow). Idle slots' `bin/` / `obj/` freed almost
+  nothing again (APFS clones). Swap (`/System/Volumes/VM`, 1 GB files, up to 4 GB seen) and CoreML compiles share the disk: ORT's CoreML EP
+  writes a `.mlmodel` plus a `.mlmodelc` to `$(getconf DARWIN_USER_TEMP_DIR)` (DINOv2-L fp32: 1.1 + 4.4 GB, freed when the process ends);
+  below ~5 GB free it fails with "volume is out of space".
 - macOS / Arm64 (docs/macos.md): the fleet's Mac mini (Apple M6, `requires: macos, gpu`) runs Metal work directly; CI (`.github/workflows/macos.yml`) runs on GitHub's `macos-15` and
   `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
   `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
