@@ -222,6 +222,11 @@ internal sealed partial class DecoderGraphBuilder
                 packed[WellKnown.SparseEmbedGraph] = BuildPackedSparse();
             }
 
+            if (MaskedLmHead.IsPresent(_src))
+            {
+                packed[WellKnown.PredictMaskedGraph] = BuildPackedMaskedLm();
+            }
+
             if (GlinerSpanHead.IsPresent(_src))
             {
                 packed[WellKnown.ExtractEntitiesGraph] = BuildPackedEntities();
@@ -512,6 +517,10 @@ internal sealed partial class DecoderGraphBuilder
         using (b.Group("input"))
         {
             x = TokenEmbeddings(b, RouteAdapters(b, inp.Tokens, inp.RowSpans));
+            if (_src.Arch("token_dropout.mask_id", -1) is >= 0 and var maskId)
+            {
+                x = MaskedTokenDropout.Apply(b, x, inp.Tokens, inp.RowSpans, maskId, _src.Arch("token_dropout.ratio", 0f));
+            }
             if (IsVisualEmbedder)
             {
                 // DeepStack towers (Qwen3-VL retrievers): the media rows carry one more block per DeepStack layer, added after the first layers.
@@ -654,6 +663,20 @@ internal sealed partial class DecoderGraphBuilder
         using (b.Group("output"))
         {
             SparseHead.Output(b, _src, OutputNorm(b, x), inp.SequenceSpans, "gelu", (v, norm) => _norm.Apply(b, v, norm + ".weight", _hp.Eps, "mlm_head_norm"));
+        }
+
+        return b.Build();
+    }
+
+    // The predict_masked graph of a biological sequence model (ESM-2): the packed layers, the output norm, the masked-LM head plus the hidden rows.
+    private ComputeGraph BuildPackedMaskedLm()
+    {
+        var b = new GraphBuilder(WellKnown.PredictMaskedGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        var x = PackedLayers(b, inp);
+        using (b.Group("output"))
+        {
+            MaskedLmHead.Output(b, OutputNorm(b, x), (v, norm) => _norm.Apply(b, v, norm + ".weight", _hp.Eps, "mlm_head_norm"));
         }
 
         return b.Build();

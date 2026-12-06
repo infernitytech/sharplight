@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Sharplight.Audio;
+using Sharplight.Bio;
 using Sharplight.Classification;
 using Sharplight.Embeddings;
 using Sharplight.ImageGeneration;
@@ -123,6 +124,13 @@ public static class TaskServiceCollectionExtensions
                 services.AddSingleton<ITaskClientFactory>(new TokenClassifierFactory(ModelKinds.TokenClassification));
                 services.AddSingleton<ITaskClientFactory>(new EntityExtractorFactory(ModelKinds.TextGeneration));
                 services.AddSingleton<ITaskClientFactory>(new EntityExtractorFactory(ModelKinds.EntityExtraction));
+            }
+
+            if (!services.Any(d => d.ServiceType == typeof(ITaskClientFactory) && d.ImplementationInstance is BioSequenceModelFactory))
+            {
+                // Protein / DNA language models import as (bidirectional) language models with a masked-LM head.
+                services.AddSingleton<ITaskClientFactory>(new BioSequenceModelFactory(ModelKinds.TextGeneration));
+                services.AddSingleton<ITaskClientFactory>(new BioSequenceModelFactory(ModelKinds.BioSequence));
             }
 
             if (!services.Any(d => d.ServiceType == typeof(ITaskClientFactory) && d.ImplementationInstance is SpanScorerFactory))
@@ -424,6 +432,17 @@ public static class TaskServiceCollectionExtensions
         /// <returns>The service collection.</returns>
         public IServiceCollection AddEntityExtractor(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
         => AddTaskClientCore<IEntityExtractor>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
+
+        /// <summary>
+        /// Adds an <see cref="IBioSequenceModel"/> (protein / DNA language models: ESM-2) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).
+        /// The options start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>; <see cref="TaskLoadOptions.MaxBatchTokens"/> bounds the
+        /// sequence length) before <paramref name="configure"/> runs.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddBioSequenceModel(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<IBioSequenceModel>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ISpanScorer"/> (decision models with a span scoring head: Clef, vLLM Decision 2.0) for one model (see
