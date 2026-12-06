@@ -2694,9 +2694,29 @@ Checked by `MiniCpmoToken2WavSavedVoiceTests` (TextToSpeech.Tests, CPU, GGUF set
 built-in voice and a voice from a 30-token prompt decode bit-identically after a round trip through the library (streamed) and through a profile in
 memory; the chat speech output lists, speaks with and forgets a saved voice.
 
+Metal (#996, Apple M6, `SHARPLIGHT_TEST_PROVIDER=metal`): all 17 `MiniCpmoToken2WavTests` pass, the GPU cases included, with the tolerances
+unchanged. The graphs run in float32 on Metal, so the GPU lands as close to the reference as the CPU does, and loosening was not needed:
+
+| Check (relative RMS error) | CPU (M6) | Metal (M6) | Test bound |
+|---|---|---|---|
+| mu | 4.9e-7 | 3.2e-7 | 1e-4 |
+| first guided velocity pair | 4.1e-7 / 3.9e-7 | 2.1e-7 / 1.9e-7 | 1e-4 |
+| mel after 5 steps | 5.0e-7 | 3.4e-7 | 1e-3 |
+| F0 / waveform (reference mel and source noise) | 1.5e-6 / 7.8e-3 | 1.2e-6 / 5.6e-3 | 1e-4 / 1e-2 |
+| streamed chunks: mel / audio, worst of 11 | 5.9e-7 / 7.1e-3 | 4.4e-7 / 5.8e-3 | 1e-3 / 2e-2 |
+| device flow vs host caches: mel / audio, worst of 11 (two streams) | bit-identical | 2.7e-7 / 5.5e-3 | 1e-4 (1e-6 CPU) / 2e-2 |
+
+The waveform errors (1e-3 to 8e-3, on both providers) come from HiFT's phase: the source is a sine of the summed F0, so a 1e-6 F0 difference becomes a
+small phase shift over thousands of samples. The 1e-2 / 2e-2 bounds leave about 2x headroom over the worst chunk.
+
+Real-time factor, the whole 275-token decode (11.0 s of audio) through `IAudioCodec.DecodeAsync`, model already loaded (`Decodes_speech_tokens_end_to_end`,
+one test at a time): Metal 2.05 s on the first call, which includes kernel compilation and weight upload (RTF 0.19), and 0.97 s on the second
+(RTF 0.088). On the M6 CPU it is 3.58 s / 2.68 s (RTF 0.33 / 0.24). whisper.cpp base.en hears the sentence from both. Loading the device flow's prompt
+cache takes 1.04 s on Metal, and a second stream starts in 20 ms from the resident copy. CUDA and Vulkan have not been run.
+
 Not done yet (follow-ups):
 - Studio's surface for token2wav voices;
-- GPU runs.
+- CUDA / Vulkan runs of the GPU cases.
 
 ### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
 
