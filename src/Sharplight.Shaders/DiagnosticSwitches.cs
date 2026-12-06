@@ -2287,8 +2287,9 @@ internal static class DiagnosticSwitches
     /// product as bf16 (<c>Y_BF16</c> of gemm_fp4_native.cu, round to nearest even) at every row count and <c>quantize_fp4</c> codes the down
     /// projection's FP4 rows from those bf16 rows (<c>Q4N_BF16</c>; #1572: half the bytes of the 403 MB f32 product per 8,192-row Qwen3-8B
     /// layer, written and read; the codes change slightly, the same at every row count). The expert-grouped dual GEMM of an MoE layer does the
-    /// same for its per-item rows at every batch it serves (#1840). Unset: under <c>MatrixPrecision.Reduced</c> only;
-    /// <c>SHARPLIGHT_FP4_DUAL_BF16=1</c> under every precision, <c>=0</c> never.
+    /// same for its per-item rows at every batch it serves (#1840). On under every precision (#1944, the owners' decision Q83; before: under
+    /// <c>MatrixPrecision.Reduced</c> only); <c>SHARPLIGHT_FP4_DUAL_BF16=0</c> keeps the f32 product. The dense dual GEMM's FP4 row store
+    /// (<c>F4_QOUT</c>, on from 65 rows since #1476) takes precedence where it applies.
     /// </summary>
     public static bool? Fp4DualBf16 { get; } = ReadBool("SHARPLIGHT_FP4_DUAL_BF16");
 
@@ -2480,8 +2481,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_RESIDUAL_BF16=1</c>: a bf16 residual stream at prompt sizes (#1483, <c>GraphLowerer.ResidualBf16MinRows</c>) — the residual
-    /// GEMM stores of #1149 read and write the residual as bf16 and the row norms load it so; a precision change (an 8-bit mantissa for the
-    /// hidden state between layers), off by default; <c>=0</c> or unset: f32.
+    /// GEMM stores of #1149 (and the FP4 GEMM's <c>F4_RES</c>, #1944) read and write the residual as bf16 and the row norms load it so; a precision
+    /// change (an 8-bit mantissa for the hidden state between layers). Unset: on except under <c>MatrixPrecision.Full</c> (#1944: wikitext-2 PPL
+    /// within noise on Qwen3-8B-FP4 / -FP8); <c>=0</c> f32 under every precision, <c>=1</c> bf16 under every precision.
     /// </summary>
     public static bool? ResidualBf16 { get; } = ReadBool("SHARPLIGHT_RESIDUAL_BF16");
 

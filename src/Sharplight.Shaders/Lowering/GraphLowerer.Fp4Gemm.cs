@@ -255,6 +255,9 @@ internal sealed partial class GraphLowerer
         var res = Ref(ResidualInput(add, p.Node));
         var y = Produce(residual.Output);
         var store = new Dictionary<string, string> { ["F4_RES"] = "1" };
+        // #1483 / #1944: the bf16 residual stream — the residual read and the sum stored as bf16 planes from their rows on.
+        long readRows = ResidualBf16ReadRows(add, p.Node, res);
+        new ResidualBf16Rows(readRows, ResidualBf16MinRows(p, residual, y, res, readRows, residualMin)).AddMacros(store);
         Emit($"{label} fp4 +residual", [p.Node, add], NativeFp4Variants(p.W.Type, p.N, p.K, yStride, null, residualMin, rowsMax, p.RowCount, [p.N], store),
             [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)],
             [quantized, p.W, res], [y]);
@@ -400,7 +403,7 @@ internal sealed partial class GraphLowerer
     /// (<see cref="Fp4StoreMinRows"/>; since #1476 it does wherever this would, unless <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>).
     /// </summary>
     private bool UseDualFp4Bf16(Value? output, TensorRef y, long n, long minRows)
-        => (DiagnosticSwitches.Fp4DualBf16 ?? _opt.Compile.AllowReducedPrecision) && minRows <= 1 && output is not null && n % 256 == 0
+        => (DiagnosticSwitches.Fp4DualBf16 ?? true) && minRows <= 1 && output is not null && n % 256 == 0
            && y.Type == DataType.F32 && y.IsDense && y.Buffer == _arena && RootOf(output) == output && !_fp4Copies.ContainsKey(output)
            && !_seg.Outputs.Any(o => RootOf(o) == output) && PrefillCopyCode(output, n)?.Code == ActivationCode.Fp4;
 
@@ -883,7 +886,7 @@ internal sealed partial class GraphLowerer
             _deferredCopyChecks.Add(() => qOnly = ReadersUseCopy(output!, storeMin, maxItems));
         }
 
-        // Under MatrixPrecision.Reduced (#1840) the bf16 store of the per-item SiLU·mul rows (Y_BF16) at every batch the grouped launches
+        // Under every precision (#1840, #1944) the bf16 store of the per-item SiLU·mul rows (Y_BF16) at every batch the grouped launches
         // serve, once every reader is known to take the FP4 rows this coded from them (decided after lowering: ReadersUseCopy).
         long firstItems = matvecMaxItems + 1;
         bool bf16Dual = isDual && storeMin == long.MaxValue && !bf16Y && firstItems <= maxItems && UseMoeFp4Bf16(output, y, n);
@@ -1018,7 +1021,7 @@ internal sealed partial class GraphLowerer
     /// the value a dense f32 root of the arena and no segment output. Only where the FP4 row store is off (<see cref="Fp4MoeStoreMinItems"/>).
     /// </summary>
     private bool UseMoeFp4Bf16(Value? output, TensorRef y, long n)
-        => (DiagnosticSwitches.Fp4DualBf16 ?? _opt.Compile.AllowReducedPrecision) && output is not null && n % 256 == 0 && y.Type == DataType.F32
+        => (DiagnosticSwitches.Fp4DualBf16 ?? true) && output is not null && n % 256 == 0 && y.Type == DataType.F32
            && y.IsDense && y.Buffer == _arena && RootOf(output) == output && !_fp4Copies.ContainsKey(output) && !_seg.Outputs.Any(o => RootOf(o) == output)
            && ExpertFp4Readers(output, n);
 

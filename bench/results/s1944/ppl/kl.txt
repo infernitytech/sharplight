@@ -1,0 +1,8 @@
+== FP8_0 || FP4_0
+6144 rows: KL mean 9.290E-002 median 3.880E-002 99% 9.476E-001 max 9.968E+000, top-1 agreement 5344/6144 (86.98 %), max |logit diff| 20.4414
+== FP8_0 || FP4_1
+6144 rows: KL mean 9.342E-002 median 3.865E-002 99% 8.955E-001 max 1.176E+001, top-1 agreement 5332/6144 (86.78 %), max |logit diff| 20.8516
+== FP4_0 || FP4_1
+6144 rows: KL mean 5.881E-002 median 2.372E-002 99% 6.408E-001 max 5.214E+000, top-1 agreement 5476/6144 (89.13 %), max |logit diff| 20.9189
+== FP8_0 || FP8_1
+6144 rows: KL mean 8.214E-003 median 2.938E-003 99% 8.907E-002 max 2.076E+000, top-1 agreement 5912/6144 (96.22 %), max |logit diff| 19.3516

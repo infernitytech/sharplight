@@ -15,7 +15,7 @@ namespace Sharplight.Vulkan.Tests;
 /// tiles run stream-K) and, in child runs with the switch on and off, bit for bit: the
 /// GEMM's store computes the same f32 add the norm's launch did. On devices without the hand-written GEMMs (not CUDA) nothing changes.
 /// The bf16 residual stream (#1483, <c>SHARPLIGHT_RESIDUAL_BF16=1</c>): s1 is then a bf16 plane from the residual stores' rows on, written by
-/// the first GEMM, read by its norm and by the second GEMM's store (NVFP4: the FP4 store reads f32, so the plane is not planned there).
+/// the first GEMM, read by its norm and by the second GEMM's store (NVFP4: the FP4 store's <c>RES16_IN</c> / <c>RES16_OUT</c> from 768 rows, #1944).
 /// </summary>
 public sealed class ResidualGemmTests
 {
@@ -156,8 +156,8 @@ public sealed class ResidualGemmTests
 
     /// <summary>
     /// With the bf16 residual stream (child runs of <see cref="MatchesCpu"/>: the CPU's outputs within its tolerance) the steps below the
-    /// residual stores' rows (64 and fewer) are the f32 stream's bit for bit, and the prompt steps of the f16 / bf16 / FP8 cases differ (the
-    /// residual is rounded to bf16 there); the NVFP4 cases do not change.
+    /// residual stores' rows (64 and fewer; NVFP4: below 768) are the f32 stream's bit for bit, and the prompt steps of every case differ (the
+    /// residual is rounded to bf16 there; NVFP4 from #1944 on, its 2,048-row step).
     /// </summary>
     [Fact]
     public void Bf16ResidualStreamRoundsOnlyPromptSteps()
@@ -181,7 +181,7 @@ public sealed class ResidualGemmTests
                 int k = int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
                 int rows = (k > 1024 ? s_longKSteps : s_steps)[int.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture)];
                 bool same = File.ReadAllBytes(path).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(dir, "off" + Path.GetFileName(path)[2..])));
-                if (rows <= 64 || format.StartsWith("nvfp4", StringComparison.Ordinal))
+                if (rows <= 64 || (format.StartsWith("nvfp4", StringComparison.Ordinal) && rows < 768))
                 {
                     Assert.True(same, $"{format} K {k}, {rows} rows: differs from the f32 residual stream");
                 }
@@ -192,7 +192,7 @@ public sealed class ResidualGemmTests
             }
 
             string[] expected = Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8)
-                ? ["bf16.1024", "bf16.4096", "f16.1024", "f8e4m3_b128.1024", "f8e4m3_b128.4096"]
+                ? ["bf16.1024", "bf16.4096", "f16.1024", "f8e4m3_b128.1024", "f8e4m3_b128.4096", "nvfp4.4096", "nvfp4_gs.4096"]
                 : ["bf16.1024", "bf16.4096", "f16.1024"];
             Assert.Equal(expected, rounded.Order(StringComparer.Ordinal));
         }

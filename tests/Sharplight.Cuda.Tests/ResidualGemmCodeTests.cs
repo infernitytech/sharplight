@@ -13,8 +13,8 @@ namespace Sharplight.Cuda.Tests;
 /// (which compiles every kernel, the residual forms of <c>gemm_f16_native.cu</c>, <c>gemm_fp8_native.cu</c> and, for
 /// compute capability 12.0, <c>gemm_fp8_tma.cu</c>, the f16 GEMM's tensor-copy forms and the FP4 GEMM's <c>F4_RES</c> forms, #1554): both projections of two chained sublayers run as
 /// "+residual" launches, and their norms stay one launch each. Bit-identity with the plain form on a device: <c>ResidualGemmTests</c>.
-/// With the bf16 residual stream (#1483, <c>SHARPLIGHT_RESIDUAL_BF16=1</c>, <see cref="Bf16ResidualFormsCompile"/>) the first projection stores
-/// s1 as bf16 (<c>RES16_OUT</c>) and the second reads it so (<c>RES16_IN</c>), except on the FP4 GEMM.
+/// With the bf16 residual stream (#1483; the default since #1944, <c>SHARPLIGHT_RESIDUAL_BF16=0</c> in <see cref="F32ResidualFormsCompile"/>) the first projection stores
+/// s1 as bf16 (<c>RES16_OUT</c>) and the second reads it so (<c>RES16_IN</c>), on the FP4 GEMM too (#1944).
 /// </summary>
 public sealed class ResidualGemmCodeTests
 {
@@ -71,15 +71,18 @@ public sealed class ResidualGemmCodeTests
         // #1483: the first projection's residual store rounds the sum to bf16 (the only bf16 conversion in a residual form).
         bool bf16Store = program.Launches.Where(l => l.Name.Contains($"[{k}→{Hidden}]", StringComparison.Ordinal) && l.Name.Contains("+residual", StringComparison.Ordinal))
             .SelectMany(l => l.Variants).Any(v => Encoding.UTF8.GetString(v.Kernel.Code).Contains("cvt.rn.bf16.f32", StringComparison.Ordinal));
-        Assert.Equal(Sharplight.Shaders.DiagnosticSwitches.ResidualBf16 is true && !format.StartsWith("nvfp4", StringComparison.Ordinal), bf16Store);
+        Assert.Equal(Sharplight.Shaders.DiagnosticSwitches.ResidualBf16 is not false, bf16Store);
     }
 
-    /// <summary><see cref="ProjectionsAddTheResidualInTheirStore"/> in a child run with the bf16 residual stream: every form compiles.</summary>
+    /// <summary>
+    /// <see cref="ProjectionsAddTheResidualInTheirStore"/> in a child run with the f32 residual stream (<c>SHARPLIGHT_RESIDUAL_BF16=0</c>; bf16 is the
+    /// default since #1944): every form compiles and none rounds to bf16.
+    /// </summary>
     [Fact]
-    public async Task Bf16ResidualFormsCompile()
+    public async Task F32ResidualFormsCompile()
     {
         Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
-        Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.ResidualBf16 is true, "This is the child run.");
+        Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.ResidualBf16 is false, "This is the child run.");
         string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
         var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
         if (Path.GetFileNameWithoutExtension(host) == "dotnet")
@@ -89,7 +92,7 @@ public sealed class ResidualGemmCodeTests
 
         info.ArgumentList.Add("-method");
         info.ArgumentList.Add($"{typeof(ResidualGemmCodeTests).FullName}.{nameof(ProjectionsAddTheResidualInTheirStore)}");
-        info.Environment["SHARPLIGHT_RESIDUAL_BF16"] = "1";
+        info.Environment["SHARPLIGHT_RESIDUAL_BF16"] = "0";
         using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
         var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         string output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
