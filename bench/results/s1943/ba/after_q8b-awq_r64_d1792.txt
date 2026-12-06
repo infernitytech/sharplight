@@ -1,0 +1,24 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 8192 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | sampled |
+|---|---|---|---|---|
+| 64 | 29.0 | 402 / 0 | 17.21 / 17.31, 17.13; mean 17.30 ± 0.06 | 17.47 / 17.57, 17.40; mean 17.59 ± 0.08 |
+--- profile batch 64 (greedy)
+GPU time 353.97 ms
+   220.120 ms  62.2%    720x  min    301.4 us  attention attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    54.253 ms  15.3%    720x  min     73.6 us  matmul2 [4096→12288]x2 q4z_g128 fused[Silu,Mul] native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    27.112 ms   7.7%    720x  min     36.8 us  matmul [12288→4096] q4z_g128 native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    19.364 ms   5.5%    720x  min     25.1 us  matmul [4096→4096+1024+1024] q4z_g128 native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+    14.886 ms   4.2%    720x  min     20.3 us  matmul [4096→4096] q4z_g128 native mmq gemm_mmq_native T=64,U=64,R=64,empty_runs=0|2,3
+     8.639 ms   2.4%     20x  min    429.1 us  matmul [4096→151936] q8_0r mmq gemm_mmq T=64,U=64,R=64,empty_runs=0|2,3
+     3.492 ms   1.0%   1440x  min      1.9 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     2.162 ms   0.6%    720x  min      2.8 us  rope+qkv+cache_write rope_qkv T=64,U=64,R=64,empty_runs=0|2,3
+     2.117 ms   0.6%   1440x  min      1.1 us  matmul [4096→4096] q4z_g128 x→q8 quantize_q8_1 T=64,U=64,R=64,empty_runs=0|2,3
+     1.018 ms   0.3%    720x  min      1.1 us  matmul2 [4096→12288]x2 q4z_g128 fused[Silu,Mul] x→q8 quantize_q8_1 T=64,U=64,R=64,empty_runs=0|2,3
+     0.647 ms   0.2%     20x  min     31.8 us  sample sample T=64,U=64,R=64,empty_runs=0|2,3
+     0.095 ms   0.0%     40x  min      2.0 us  gather gather T=64,U=64,R=64,empty_runs=0|2,3
+     0.043 ms   0.0%     20x  min      2.0 us  RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     0.024 ms   0.0%     20x  min      1.1 us  matmul [4096→151936] q8_0r x→q8 quantize_q8_1 T=64,U=64,R=64,empty_runs=0|2,3
+
+clock warm-ups: 1, 1.0 s
