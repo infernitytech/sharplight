@@ -11,6 +11,8 @@ namespace Sharplight.Vulkan.Tests;
 /// <item><c>SHARPLIGHT_BENCH_REPORT=1</c>: print the per-kernel profile of every matmul benchmark.</item>
 /// <item><c>SHARPLIGHT_BENCH_SHAPES=K,N;K,N</c>: matmul benchmark shapes instead of the default 27B / Mistral set.</item>
 /// <item><c>SHARPLIGHT_BENCH_ROWS=n</c>: activation rows of the matmul benchmarks (default 512).</item>
+/// <item><c>SHARPLIGHT_BENCH_SECONDS=s</c>, <c>SHARPLIGHT_BENCH_STACKS=channels:taps:rows,...</c>, <c>SHARPLIGHT_BENCH_PROFILE=1</c>: length,
+/// stacks and per-launch profile of <c>BenchTests.Conv1dStackStates</c> (#1861).</item>
 /// </list>
 /// </summary>
 internal static class TestSwitches
