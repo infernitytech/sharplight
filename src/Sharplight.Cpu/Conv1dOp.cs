@@ -13,7 +13,7 @@ namespace Sharplight.Cpu;
 /// before a block is packed, the input rows its taps read are activated once into a scratch the size of the block (cache resident), so the activation costs one evaluation
 /// per input value and no round trip of a whole activated tensor through memory; padding stays zeros (the activated tensor's padding).
 /// </summary>
-internal sealed unsafe class Conv1dOp : CpuOp
+internal sealed unsafe partial class Conv1dOp : CpuOp
 {
     private readonly TRef _x;
     private readonly TRef _w;
@@ -108,6 +108,13 @@ internal sealed unsafe class Conv1dOp : CpuOp
         _dilation = dilation;
         _groups = groups;
         _body = Body;
+        _accelerate = _gemm && AppleBlas.Enabled && AccelerateAllowed && w.Dims[0] <= int.MaxValue && w.Dims[1] * w.Dims[2] <= int.MaxValue;
+        if (_accelerate)
+        {
+            _product = new AppleBlasProduct();
+            _gatherBody = GatherBody;
+            _finishBody = FinishBody;
+        }
     }
 
     public override string Name => "Conv1d" + (_inputActivation is { } a ? "(" + a + ")" : "") + _epilogue?.Label;
@@ -159,6 +166,12 @@ internal sealed unsafe class Conv1dOp : CpuOp
         if (_wpack == null || _wpackSource != _w.P)
         {
             PackWeight();
+        }
+
+        if (AccelerateRun())
+        {
+            RunAccelerate();
+            return;
         }
 
         // Rows per block: a multiple of the panel height whose packed rows fit the scratch budget, no more than the output has (the calling thread's scratch).
