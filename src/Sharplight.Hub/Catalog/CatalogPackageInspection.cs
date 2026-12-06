@@ -1,6 +1,6 @@
-namespace Sharplight.FeedTool;
+namespace Sharplight.Hub.Catalog;
 
-/// <summary>What the built <c>.slm</c> says about itself.</summary>
+/// <summary>What a built <c>.slm</c> says about itself, as the package manifest of a catalog variant needs it (<see cref="CatalogPackageInspector.Inspect"/>).</summary>
 /// <param name="Name">Model name.</param>
 /// <param name="Kind">Engine model kind from the description.</param>
 /// <param name="Architecture">Architecture, or <see langword="null"/>.</param>
@@ -9,14 +9,14 @@ namespace Sharplight.FeedTool;
 /// <param name="WeightBytes">Weight bytes.</param>
 /// <param name="FormatVersion">Container version.</param>
 /// <param name="HasChatTemplate">Whether a chat template is embedded.</param>
-internal sealed record PackageInspection(string Name, string Kind, string? Architecture, int? ContextLength, long Parameters, long WeightBytes, int FormatVersion, bool HasChatTemplate)
+public sealed record CatalogPackageInspection(string Name, string Kind, string? Architecture, int? ContextLength, long Parameters, long WeightBytes, int FormatVersion, bool HasChatTemplate)
 {
-    /// <summary>Weight bytes per engine weight type, largest first.</summary>
+    /// <summary>Weight bytes per engine weight type (lower case), largest first.</summary>
     public IReadOnlyList<KeyValuePair<string, long>> WeightTypes { get; init; } = [];
 
     /// <summary>Context memory of the decode graph, or <see langword="null"/> for models without one (encoders, diffusion, ...).</summary>
-    public ContextMemory? Context { get; init; }
+    public PackageContextMemory? Context { get; init; }
 
     /// <summary>The routed experts of the decode graph, or <see langword="null"/> for models without (dense models, models without a decode graph).</summary>
-    public ExpertMemory? Experts { get; init; }
+    public PackageExpertMemory? Experts { get; init; }
 }
