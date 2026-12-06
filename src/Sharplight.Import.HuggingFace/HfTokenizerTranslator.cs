@@ -85,6 +85,12 @@ internal static partial class HfTokenizerTranslator
             return;
         }
 
+        if (!File.Exists(tokenizerPath) && IsCaduceusTokenizer(dir))
+        {
+            AddCaduceusVocabulary(md, dir);
+            return;
+        }
+
         if (!File.Exists(tokenizerPath) && IsDebertaSpm(dir, config))
         {
             AddFromJson(md, ConvertDebertaSpm(dir), dir, config);

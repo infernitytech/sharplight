@@ -12,7 +12,8 @@ namespace Sharplight.Embeddings.Tests;
 /// sequence with mask tokens (ESM's token dropout rescales its embeddings) and without, masked / wild-type marginal variant scores and, where the
 /// fixture has them, EsmModel.predict_contacts' contact maps. Some models also run from a converted <c>.slm</c> package. ESM-2 classifier
 /// fine-tunes (EsmForSequenceClassification / EsmForTokenClassification) run through <see cref="ITextClassifier"/> / <see cref="ITokenClassifier"/>.
-/// Skipped when a model is missing.
+/// The Caduceus DNA models (#1830; Fixtures/caduceus-*.json from Fixtures/make_caduceus_reference.py, the authors' remote code on mamba-ssm's PyTorch
+/// reference kernels) take the same checks: their sequences have no special token in front and [SEP] at the end. Skipped when a model is missing.
 /// </summary>
 public class BioSequenceReferenceTests
 {
@@ -24,6 +25,9 @@ public class BioSequenceReferenceTests
         { "esm2_t33_650M_UR50D", "hf", "cpu" }, { "esm2_t33_650M_UR50D", "hf", "vulkan" },
         { "esm1b_t33_650M_UR50S", "hf", "cpu" }, { "esm1b_t33_650M_UR50S", "hf", "vulkan" }, { "esm1b_t33_650M_UR50S", "slm", "cpu" },
         { "esm1v_t33_650M_UR90S_1", "hf", "cpu" }, { "esm1v_t33_650M_UR90S_1", "hf", "vulkan" },
+        { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "hf", "cpu" }, { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "hf", "vulkan" },
+        { "caduceus-ps_seqlen-131k_d_model-256_n_layer-16", "slm", "cpu" },
+        { "caduceus-ph_seqlen-131k_d_model-256_n_layer-16", "hf", "cpu" }, { "caduceus-ph_seqlen-131k_d_model-256_n_layer-16", "hf", "vulkan" },
     };
 
     public static TheoryData<string, string> Classifiers => new()
@@ -66,7 +70,7 @@ public class BioSequenceReferenceTests
         for (int i = 0; i < sequences.Count; i++)
         {
             var e = embedded.Embeddings[i];
-            Assert.Equal(tokens[i][1..^1], e.TokenIds);
+            Assert.Equal(Residues(reference, tokens[i]), e.TokenIds);
             Assert.Equal(e.TokenIds.Count * e.Dimensions, e.Residues.Length);
             minCos = Math.Min(minCos, Env.Cosine(e.Vector.Span, embeddings[i]));
         }
@@ -111,7 +115,7 @@ public class BioSequenceReferenceTests
             }
         }
 
-        Env.Summary[$"bio {model} {format} {device}"] = $"minCos={minCos:F6} maskedErr={maskedError:F5} unmaskedErr={unmaskedError:F5} scoreErr={scoreError:F5} contactErr={contactError:F5}";
+        Env.Summary[$"bio {model} {format} {device}"] = $"minCos={minCos:F6} maskedErr={maskedError:E2} unmaskedErr={unmaskedError:E2} scoreErr={scoreError:E2} contactErr={contactError:F5}";
         Assert.True(minCos > 0.9999, $"min embedding cosine {minCos:F6}");
         // Float32 on the CPU: 1e-4 (35M) to 2.4e-3 (150M) nats, spread over all positions (accumulation order over up to 33 layers).
         double tolerance = device == "cpu" ? 5e-3 : 3e-2;
@@ -223,7 +227,7 @@ public class BioSequenceReferenceTests
     {
         var expected = reference.GetProperty(key + "_log_probs").EnumerateArray().Select(Env.Floats).ToList();
         using var prediction = await esm.PredictAsync(reference.GetProperty(key).GetString()!, ct);
-        Assert.Equal(Env.Ints(reference.GetProperty(key + "_tokens"))[1..^1], prediction.TokenIds);
+        Assert.Equal(Residues(reference, Env.Ints(reference.GetProperty(key + "_tokens"))), prediction.TokenIds);
         Assert.Equal(expected.Count, prediction.Length);
         double error = 0;
         for (int p = 0; p < prediction.Length; p++)
@@ -240,6 +244,14 @@ public class BioSequenceReferenceTests
         }
 
         return error;
+    }
+
+    // The residue tokens of a fixture's token ids: ESM frames them with <cls> ... <eos>, Caduceus only appends [SEP].
+    private static int[] Residues(System.Text.Json.JsonElement reference, int[] tokens)
+    {
+        int before = reference.TryGetProperty("special_tokens_before", out var b) ? b.GetInt32() : 1;
+        int after = reference.TryGetProperty("special_tokens_after", out var a) ? a.GetInt32() : 1;
+        return tokens[before..^after];
     }
 
     [Fact]
