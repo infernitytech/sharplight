@@ -5,7 +5,7 @@ namespace Sharplight.Llm.Serving;
 /// needs no rows at all; this cache serves the other repeats (an image whose blocks were evicted, a prompt that differs before the image,
 /// a preempted prompt computed again). Used by the scheduler thread only.
 /// </summary>
-internal sealed class MediaEmbeddingCache(long capacityBytes)
+public sealed class MediaEmbeddingCache(long capacityBytes)
 {
     private readonly Dictionary<UInt128, LinkedListNode<(UInt128 Hash, float[] Rows)>> _index = [];
     private readonly LinkedList<(UInt128 Hash, float[] Rows)> _lru = new();

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Sharplight.Graph;
 using Sharplight.Llm.Serving.Hosting;
-using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Runtime;
 using Sharplight.Tokenizers;
 
@@ -15,11 +14,10 @@ namespace Sharplight.Llm.Serving;
 /// refused (<see cref="QueueFullException"/>). Several sessions run side by side but never merge their sequences into one step.
 /// <para>
 /// Inside a session a request keeps: the session's own prefix (a later prompt that extends the context, or on a decoder that truncates shares
-/// its start, skips the shared part: multi-turn KV reuse), single-sequence speculative decoding (draft head or n-gram drafts, verified in one
-/// pass on a decoder that rolls back rejected drafts), output constraints, stop strings and tokens, minimum lengths, log-probabilities, image /
+/// its start, skips the shared part: multi-turn KV reuse), output constraints, stop strings and tokens, minimum lengths, log-probabilities, image /
 /// audio rows, reasoning-effort steering, hidden-state sinks (a spoken answer in the model's own voice) and masked diffusion.
 /// </para>
-/// Thread safety: all members may be called from any thread. The engine owns the decoders, speculators and <see cref="Media"/>.
+/// Thread safety: all members may be called from any thread. The engine owns the decoders and <see cref="Media"/>.
 /// </summary>
 internal sealed class SequentialEngine : IGenerationEngine
 {
@@ -56,16 +54,15 @@ internal sealed class SequentialEngine : IGenerationEngine
     private int _disposed;
     private volatile DeviceLostException? _deviceLost;
 
-    /// <summary>Starts one worker thread per decoder. The engine takes ownership of the decoders and speculators.</summary>
+    /// <summary>Starts one worker thread per decoder. The engine takes ownership of the decoders.</summary>
     /// <param name="decoders">One single-sequence decoder per session (slot 0 is used), of the same model.</param>
-    /// <param name="speculators">Per session its speculator or null (as many as decoders).</param>
     /// <param name="tokenizer">Tokenizer of the model.</param>
     /// <param name="options">Queue length, timeouts and the finish callback.</param>
-    internal SequentialEngine(IReadOnlyList<IBatchDecoder> decoders, IReadOnlyList<ISpeculator?> speculators, ITokenizer tokenizer, ChatModelOptions options)
+    internal SequentialEngine(IReadOnlyList<IBatchDecoder> decoders, ITokenizer tokenizer, ChatModelOptions options)
     {
-        if (decoders.Count == 0 || speculators.Count != decoders.Count)
+        if (decoders.Count == 0)
         {
-            throw new ArgumentException("The engine needs one decoder and one speculator entry per session.", nameof(decoders));
+            throw new ArgumentException("The engine needs one decoder per session.", nameof(decoders));
         }
 
         _tokenizer = tokenizer;
@@ -77,16 +74,7 @@ internal sealed class SequentialEngine : IGenerationEngine
         _sessions = new SequentialSession[decoders.Count];
         for (int i = 0; i < decoders.Count; i++)
         {
-            // A speculator needs a decoder that rolls back rejected drafts and returns a logits row per draft; a draft head its hidden states.
-            var spec = speculators[i];
-            var d = decoders[i];
-            if (spec is not null && !(d.MaxSpeculativeRows > 1 && d.MaxLogitsRows > 1 && (!spec.UsesHiddenStates || d.HiddenSize > 0)))
-            {
-                spec.Dispose();
-                spec = null;
-            }
-
-            _sessions[i] = new SequentialSession(i, d, spec);
+            _sessions[i] = new SequentialSession(i, decoders[i]);
         }
 
         _contextLength = _sessions.Min(s => ContextOf(s.Decoder));
@@ -114,7 +102,7 @@ internal sealed class SequentialEngine : IGenerationEngine
     public int MaxConcurrentRequests => _sessions.Length;
 
     /// <inheritdoc/>
-    public bool Speculates => _sessions.Any(s => s.Speculator is not null);
+    public bool Speculates => false;
 
     /// <inheritdoc/>
     public bool IsDraining => Volatile.Read(ref _draining);
@@ -123,7 +111,7 @@ internal sealed class SequentialEngine : IGenerationEngine
     public DeviceLostException? DeviceLost => _deviceLost;
 
     /// <inheritdoc/>
-    public long DeviceMemoryBytes => _sessions.Sum(s => s.Decoder.DeviceMemoryBytes + (s.Speculator?.DeviceMemoryBytes ?? 0)) + (Media?.DeviceMemoryBytes ?? 0);
+    public long DeviceMemoryBytes => _sessions.Sum(s => s.Decoder.DeviceMemoryBytes) + (Media?.DeviceMemoryBytes ?? 0);
 
     /// <inheritdoc/>
     public string? ChatTemplate { get; init; }
@@ -310,7 +298,7 @@ internal sealed class SequentialEngine : IGenerationEngine
     }
 
     /// <summary>
-    /// Cancels all requests, stops the worker threads and disposes the decoders, speculators and media towers. Only the first call does this.
+    /// Cancels all requests, stops the worker threads and disposes the decoders and media towers. Only the first call does this.
     /// </summary>
     public void Dispose()
     {
@@ -341,7 +329,6 @@ internal sealed class SequentialEngine : IGenerationEngine
 
         foreach (var session in _sessions)
         {
-            session.Speculator?.Dispose();
             session.Decoder.Dispose();
         }
 
@@ -545,7 +532,6 @@ internal sealed class SequentialEngine : IGenerationEngine
         s.Decoder = new StreamingDecoder(_tokenizer, s.Request.SkipSpecialTokens, s.Request.KeepSpecialTokens);
         s.Filter = new StopStringFilter(s.Request.StopStrings);
         s.StopIds = [.. s.Request.StopTokenIds];
-        session.Speculator?.SetLayout(0, s.Layout);
         Metrics.Admitted(s.Prompt.Length, keep, Stopwatch.GetElapsedTime(s.SubmitTicks, s.AdmitTicks));
         if (decoder is DiffusionBatchDecoder diffusion)
         {
@@ -716,11 +702,6 @@ internal sealed class SequentialEngine : IGenerationEngine
                 return false;
             }
 
-            if (session.Speculator is { UsesHiddenStates: true })
-            {
-                // The draft head sees every prompt row with the token that follows it (after the last one: the first sampled token).
-                Observe(session, s, chunk);
-            }
         }
 
         return true;
@@ -750,7 +731,7 @@ internal sealed class SequentialEngine : IGenerationEngine
         return chunk;
     }
 
-    /// <summary>Decodes token after token (with drafts when the session speculates) until the request ends.</summary>
+    /// <summary>Decodes token after token until the request ends.</summary>
     private void Decode(SequentialSession session, EngineSequence s)
     {
         var context = s.Slot!;
@@ -761,31 +742,11 @@ internal sealed class SequentialEngine : IGenerationEngine
                 return;
             }
 
-            int drafts = Propose(session, s);
-            int rows = 1 + drafts;
-            var input = Input(s, new SequenceInput(0, s.Input.AsMemory(0, rows), true, rows, Speculative: drafts > 0));
+            s.InputLength = 1;
+            var input = Input(s, new SequenceInput(0, s.Input.AsMemory(0, 1), true));
             int baseLength = context.Tokens.Count;
             var (logits, sampled) = Step(session, s, input, true);
-            var ending = Sample(session, s, input, logits, sampled, baseLength, out int accepted);
-            if (rows > 1)
-            {
-                Metrics.Speculation(rows - 1, accepted);
-                s.DraftTokens += rows - 1;
-                s.AcceptedDraftTokens += accepted;
-                int keep = baseLength + 1 + accepted;
-                if (keep < context.Tokens.Count)
-                {
-                    session.Decoder.Truncate(0, keep);
-                    context.Tokens.RemoveRange(keep, context.Tokens.Count - keep);
-                    session.Tokens = keep;
-                }
-            }
-
-            s.InputLength = 1;
-            if (session.Speculator is { UsesHiddenStates: true } && s.Finished == 0 && ending is null)
-            {
-                Observe(session, s, rows > 1 ? 1 + accepted : rows);
-            }
+            var ending = Sample(session, s, input, logits, sampled, baseLength, out _);
 
             if (ending is { } e)
             {
@@ -813,7 +774,7 @@ internal sealed class SequentialEngine : IGenerationEngine
     private (Memory<float> Logits, (int[] Tokens, float[] Logprobs)? Sampled) Step(SequentialSession session, EngineSequence s, SequenceInput input, bool wantSample)
     {
         var decoder = session.Decoder;
-        bool capture = s.Request.HiddenStates is not null || session.Speculator is { UsesHiddenStates: true };
+        bool capture = s.Request.HiddenStates is not null;
         if (decoder.HiddenSize > 0 && capture != session.Capturing)
         {
             decoder.CaptureHiddenStates = capture;
@@ -966,63 +927,6 @@ internal sealed class SequentialEngine : IGenerationEngine
 
         s.Pending = tok;
         return null;
-    }
-
-    /// <summary>Drafts for the next step (0 without a speculator, under an output constraint, or without room).</summary>
-    private int Propose(SequentialSession session, EngineSequence s)
-    {
-        s.InputLength = 1;
-        if (session.Speculator is not { } speculator || session.Draft is not { } request || s.Matcher is not null)
-        {
-            return 0;
-        }
-
-        var decoder = session.Decoder;
-        var context = s.Slot!;
-        int room = Math.Min(Math.Min(speculator.MaxDraftTokens, decoder.MaxLogitsRows - 1), decoder.MaxSpeculativeRows - 1);
-        room = Math.Min(room, Math.Min(_contextLength - context.Tokens.Count - 1, s.MaxTokens - s.Generated - 1));
-        if (room <= 0)
-        {
-            return 0;
-        }
-
-        session.View.Set(context.Tokens, s.Pending);
-        request.Context = session.View;
-        request.MaxTokens = room;
-        request.Count = 0;
-        speculator.Propose([request]);
-        int n = Math.Clamp(request.Count, 0, room);
-        s.EnsureInput(1 + n);
-        request.Draft.AsSpan(0, n).CopyTo(s.Input.AsSpan(1));
-        s.InputLength = 1 + n;
-        return n;
-    }
-
-    /// <summary>
-    /// Hands the session's draft head the last <paramref name="kept"/> rows of the context with their hidden states (of the step just run) and
-    /// the token that follows each.
-    /// </summary>
-    private static void Observe(SequentialSession session, EngineSequence s, int kept)
-    {
-        var tokens = s.Slot!.Tokens;
-        int start = tokens.Count - kept;
-        if (kept <= 0 || start < 0)
-        {
-            return;
-        }
-
-        var successors = new int[kept];
-        for (int j = 0; j < kept; j++)
-        {
-            int p = start + j + 1;
-            successors[j] = p < tokens.Count ? tokens[p] : s.Prefilling ? s.Prompt[s.PromptPos] : s.Pending;
-        }
-
-        var speculator = session.Speculator!;
-        if (!speculator.TryObserveOnDevice(0, start, successors, session.Decoder, 0))
-        {
-            speculator.Observe(0, start, successors, session.Decoder.HiddenStates(0, kept).Span);
-        }
     }
 
     /// <summary>
@@ -1195,7 +1099,6 @@ internal sealed class SequentialEngine : IGenerationEngine
             }
         }
 
-        session.Speculator?.Release(0);
         if (failure is DeviceLostException)
         {
             // The device is gone: its state cannot be reset, and nothing will run on the session again.

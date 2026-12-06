@@ -102,7 +102,7 @@ public sealed record CompileOptions
     /// Rows from which a run of a <see cref="BatchInvariant"/> multi-sequence step takes flash attention; shorter runs take split-K decoding.
     /// A run's form follows its own rows, so the serving decoder never pads a run shorter than this into a longer one (shape buckets).
     /// </summary>
-    internal const int BatchInvariantFlashRunRows = 16;
+    public const int BatchInvariantFlashRunRows = 16;
 
     /// <summary>
     /// Whether single-row products on Q8_0 weights stay on the f32 matvec, exact in the activations (true), or take the integer-dot

@@ -9,7 +9,7 @@ namespace Sharplight.Llm;
 /// rows from its first output row to its end, or every row when the runtime reads the hidden states of all rows. Rewrites the output rows into
 /// the pruned rows' coordinates. One instance per runtime (its buffers are reused).
 /// </summary>
-internal sealed class PrunedRowInputs
+public sealed class PrunedRowInputs
 {
     private readonly Value? _rows;
     private readonly Value? _positions;

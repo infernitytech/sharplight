@@ -2,7 +2,7 @@ namespace Sharplight.Llm.Serving;
 
 /// <summary>
 /// Where the time of one finished request went, measured by the engine's scheduler, and how speculative decoding fared for it.
-/// Reported on the final <see cref="GenerationChunk"/> and to <see cref="EngineOptions.RequestFinished"/>.
+/// Reported on the final <see cref="GenerationChunk"/> and to <c>EngineOptions.RequestFinished</c>.
 /// </summary>
 /// <param name="QueueWait">From submission until the request got a slot.</param>
 /// <param name="Prefill">From admission until the first generated token (prompt processing, shared with other sequences' steps).</param>

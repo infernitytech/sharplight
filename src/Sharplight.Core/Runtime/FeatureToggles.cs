@@ -4,8 +4,8 @@ namespace Sharplight.Runtime;
 
 /// <summary>
 /// The process-wide feature toggles: the diagnostic, tuning and A/B switches of the engine (kernel choices, fusions, scheduler
-/// policies, CPU paths, ...). Every switch has a name such as <c>SHARPLIGHT_NO_DUAL</c>; the engine reads them only through
-/// internal readers (<c>Read</c>, <c>ReadBool</c>, <c>ReadInt</c>: one syntax for on / off and numbers everywhere). A value set from code
+/// policies, CPU paths, ...). Every switch has a name such as <c>SHARPLIGHT_NO_DUAL</c>; the engine (and Sharplight Server's scheduler) reads them only through
+/// the readers (<c>Read</c>, <c>ReadBool</c>, <c>ReadInt</c>: one syntax for on / off and numbers everywhere). A value set from code
 /// (<see cref="Set"/> / <see cref="Apply"/>, or <c>SharplightHostingOptions.FeatureToggles</c>, applied before the host's devices open) takes
 /// precedence over the environment variable of the same name, which stays the fallback for command-line experiments. Toggles are not
 /// part of the API promise: a choice an application makes per deployment or model is a typed option (provider, device or load options).
@@ -73,7 +73,7 @@ public static class FeatureToggles
     /// is recorded as read, so a later <see cref="Set"/> to another value fails.
     /// </summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    internal static string? Read(string name)
+    public static string? Read(string name)
     {
         string key = Normalize(name);
         string? value = Effective(key);
@@ -87,14 +87,14 @@ public static class FeatureToggles
     /// another value. Every on / off switch of the engine parses with it, so the same spellings mean the same everywhere.
     /// </summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    internal static bool? ReadBool(string name) => ParseBool(Read(name));
+    public static bool? ReadBool(string name) => ParseBool(Read(name));
 
     /// <summary>
     /// The value of an integer toggle (as <see cref="Read"/>, invariant culture, surrounding blanks ignored), or null when the toggle is
     /// unset, empty or not an integer. A malformed value is ignored like an unset one instead of failing the first read.
     /// </summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    internal static int? ReadInt(string name)
+    public static int? ReadInt(string name)
         => int.TryParse(Read(name)?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int value)
             ? value : null;
 
@@ -102,7 +102,7 @@ public static class FeatureToggles
     /// The value of a 64-bit integer toggle (as <see cref="ReadInt"/>), or null when the toggle is unset, empty or not an integer.
     /// </summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    internal static long? ReadLong(string name)
+    public static long? ReadLong(string name)
         => long.TryParse(Read(name)?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long value)
             ? value : null;
 
@@ -111,13 +111,13 @@ public static class FeatureToggles
     /// unset, empty or not a finite number.
     /// </summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    internal static double? ReadDouble(string name)
+    public static double? ReadDouble(string name)
         => double.TryParse(Read(name)?.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double value)
             && double.IsFinite(value) ? value : null;
 
     /// <summary>The on / off syntax of <see cref="ReadBool"/> applied to <paramref name="value"/>.</summary>
     /// <param name="value">A toggle value, or null.</param>
-    internal static bool? ParseBool(string? value) => value?.Trim().ToLowerInvariant() switch
+    public static bool? ParseBool(string? value) => value?.Trim().ToLowerInvariant() switch
     {
         "1" or "true" or "on" or "yes" => true,
         "0" or "false" or "off" or "no" => false,
@@ -126,7 +126,7 @@ public static class FeatureToggles
 
     /// <summary>The value a toggle currently has (as <see cref="Read"/>), without recording it as read.</summary>
     /// <param name="name">The toggle name, with or without the prefix.</param>
-    internal static string? Peek(string name) => Effective(Normalize(name));
+    public static string? Peek(string name) => Effective(Normalize(name));
 
     /// <summary>
     /// Sets a toggle for the process; it takes precedence over the environment variable. A null value removes the setting (the

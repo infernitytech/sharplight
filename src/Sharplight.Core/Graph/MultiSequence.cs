@@ -35,7 +35,7 @@ namespace Sharplight.Graph;
 /// The <c>n_past</c> scalar is no longer used by the rewritten ops. A slot is cleared by zeroing its recurrent state rows
 /// (KV rows need no clearing: attention only reads rows up to each query's position).
 /// </summary>
-internal static class MultiSequence
+public static class MultiSequence
 {
     /// <summary>Name of the <see cref="InputRole.SequenceRows"/> input added by <see cref="Transform(ComputeGraph, int, int, int)"/>.</summary>
     public const string RowsInput = "sequence_rows";
