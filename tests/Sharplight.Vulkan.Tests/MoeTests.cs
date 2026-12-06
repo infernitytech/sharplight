@@ -582,9 +582,13 @@ public sealed class MoeTests
         var norm = tg.B.RmsNorm(h, tg.WF("nw", Rnd.F(K, 7, 1f), K), 1e-6f);
         tg.B.Output("h", h);
         tg.B.Output("y", norm);
+
+        // Above the matvec's 128 items, K-quant experts may run on CUDA's expert-grouped int8 MMA GEMM, whose q8_1 activations of
+        // all three products reach |d| ~2.6 on h ~9 (#1878); the GEMM's arithmetic is checked by Int8GemmExactActivations.
+        double atol = t * s > 128 && Int8Gemm(fmt, K) ? 4.0 : 2.0;
         Diff.Check("MatMulId.sum-residual." + fmt, tg.B.Build(),
             new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (residual, Rnd.F((long)t * K, 4)), (ids, Ids("random", t, s, E)), (weights, Rnd.F((long)t * s, 5))),
-            atol: 2.0, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
+            atol: atol, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
     }
 
     /// <summary>Two routed expert sums read by one residual Add group with an RmsNorm: one is summed there, the other keeps its launch.</summary>
