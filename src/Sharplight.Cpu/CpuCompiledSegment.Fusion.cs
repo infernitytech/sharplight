@@ -17,6 +17,9 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// <summary><c>SHARPLIGHT_CPU_EPILOGUE_FAKE_QUANT=0</c> keeps fake-quantization chains out of conv epilogues (#1923).</summary>
     private static readonly bool s_epilogueFakeQuant = Runtime.FeatureToggles.ReadBool("SHARPLIGHT_CPU_EPILOGUE_FAKE_QUANT") is not false;
 
+    /// <summary>Dequantizing products not lowered yet (<see cref="PlanDeferredDequants"/>).</summary>
+    private readonly HashSet<Node> _deferredDequants = [];
+
     /// <summary>Consumers of every value inside this segment.</summary>
     private readonly Dictionary<Value, List<Node>> _consumers = [];
 
@@ -222,6 +225,7 @@ internal sealed unsafe partial class CpuCompiledSegment
 
         var stages = new List<EpilogueStage>();
         var nodes = new List<Node>();
+        var deferred = new List<Node>();
         int kept = 0;
         int keptNodes = 0;
         while (true)
@@ -245,6 +249,17 @@ internal sealed unsafe partial class CpuCompiledSegment
             if (next.Op.Name == "Add" && next.Inputs.Length == 2)
             {
                 var other = next.Inputs[0] == current ? next.Inputs[1] : next.Inputs[0];
+                if (other.Producer is { } dq && _deferredDequants.Contains(dq) && DequantOperands(dq) is var (codes, factor)
+                    && _refs.TryGetValue(codes, out var c) && c.Type == Tensors.DataType.F32 && (c.IsDense && y.IsDense || c.Strides.AsSpan().SequenceEqual(y.Strides))
+                    && c.Sym == y.Sym && c.Dims.AsSpan().SequenceEqual(y.Dims))
+                {
+                    stages.Add(new EpilogueStage { Addend = c, AddendScale = Ref(factor) });
+                    nodes.Add(next);
+                    deferred.Add(dq);
+                    current = next.Output;
+                    continue;
+                }
+
                 if (_refs.TryGetValue(other, out var r) && r.Type == Tensors.DataType.F32 && (r.IsDense && y.IsDense || r.Strides.AsSpan().SequenceEqual(y.Strides))
                     && r.Sym == y.Sym && r.Dims.AsSpan().SequenceEqual(y.Dims))
                 {
@@ -274,7 +289,18 @@ internal sealed unsafe partial class CpuCompiledSegment
             return null;
         }
 
-        absorbed.AddRange(nodes.Take(keptNodes));
+        var taken = nodes.Take(keptNodes).ToList();
+        absorbed.AddRange(taken);
+        foreach (var dq in deferred)
+        {
+            if (taken.Contains(SoleConsumer(dq.Output)!))
+            {
+                // Computed by the epilogue that reads the product (scaled addend); never lowered on its own.
+                _deferredDequants.Remove(dq);
+                _absorbed.Add(dq);
+            }
+        }
+
         return [.. stages.Take(kept)];
     }
 
@@ -310,6 +336,68 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         return (Ref(div.Inputs[1]), null, lo, hi, [div, round, clip]);
+    }
+
+    /// <summary>
+    /// Dequantizing products <c>Mul(Clip(...), d)</c> (d a one-element f32 constant) read only by an Add (#1923): in a static QDQ ResNet, the
+    /// dequantized codes a block's residual Add reads beside the next conv. Planned before lowering and lowered only when their Add is reached
+    /// without a conv epilogue having taken it as a scaled addend (<see cref="LowerDeferredInputs"/>).
+    /// </summary>
+    private void PlanDeferredDequants()
+    {
+        if (!s_epilogueFakeQuant || DiagnosticSwitches.NoFusion)
+        {
+            return;
+        }
+
+        foreach (var n in _segment.Nodes)
+        {
+            if (DequantOperands(n) is not null && SoleConsumer(n.Output) is { Op.Name: "Add", Inputs.Length: 2 } add && add.Output.Shape.Equals(n.Output.Shape)
+                && !_absorbed.Contains(n) && !_absorbed.Contains(add))
+            {
+                _deferredDequants.Add(n);
+            }
+        }
+    }
+
+    /// <summary>The codes and the factor of a dequantizing product <c>Mul(Clip(...), d)</c> (d a one-element f32 constant, codes f32 of the product's shape), else null.</summary>
+    private (Value Codes, Value Factor)? DequantOperands(Node n)
+    {
+        if (n.Op.Name != "Mul" || n.Inputs.Length != 2 || n.Outputs.Length != 1)
+        {
+            return null;
+        }
+
+        for (int k = 0; k < 2; k++)
+        {
+            var codes = n.Inputs[k];
+            var factor = n.Inputs[1 - k];
+            // The codes have other readers too (the next conv): a sole Mul belongs to its fake-quantization chain instead.
+            if (codes.Producer is { Op.Name: "Clip" } && codes.Type == Tensors.DataType.F32 && !IsStatic(codes) && StaticScalar(factor)
+                && codes.Shape.Equals(n.Output.Shape) && _consumers.TryGetValue(codes, out var readers) && readers.Count > 1)
+            {
+                return (codes, factor);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Lowers the deferred dequantizing products (<see cref="PlanDeferredDequants"/>) among <paramref name="n"/>'s inputs before <paramref name="n"/>.</summary>
+    private void LowerDeferredInputs(Node n, CpuDevice device)
+    {
+        if (_deferredDequants.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var input in n.Inputs)
+        {
+            if (input.Producer is { } p && _deferredDequants.Remove(p) && !_absorbed.Contains(p))
+            {
+                Lower(p, device);
+            }
+        }
     }
 
     private bool StaticScalar(Value v) => v.Type == Tensors.DataType.F32 && IsStatic(v) && IsOneElement(v);

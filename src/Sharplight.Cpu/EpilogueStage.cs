@@ -22,6 +22,9 @@ internal sealed class EpilogueStage
     /// <summary>Addend with the output's offsets (dense or the output's strides), or null.</summary>
     public TRef? Addend { get; init; }
 
+    /// <summary>One-element f32 factor the <see cref="Addend"/> is multiplied by before the addition (<c>y + fl(a · f)</c>), or null.</summary>
+    public TRef? AddendScale { get; init; }
+
     /// <summary>Activation, or null.</summary>
     public UnaryKind? Activation { get; init; }
 

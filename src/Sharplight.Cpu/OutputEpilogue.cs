@@ -53,7 +53,7 @@ internal sealed unsafe class OutputEpilogue
 
     /// <summary>Tensors the epilogue reads besides the output (for the step's touched list): column bias, residual, shortcut and the tail's operands.</summary>
     public TRef[] Reads
-        => [.. new[] { ColumnBias, Residual, Shortcut }.Concat(Tail?.SelectMany(s => new[] { s.Divisor, s.Dequant, s.Addend }) ?? []).OfType<TRef>()];
+        => [.. new[] { ColumnBias, Residual, Shortcut }.Concat(Tail?.SelectMany(s => new[] { s.Divisor, s.Dequant, s.Addend, s.AddendScale }) ?? []).OfType<TRef>()];
 
     /// <summary>Profile name suffix, e.g. "+Add+Relu".</summary>
     public string Label => (ColumnBias is null ? "" : "+Bias") + (Residual is null ? "" : "+Add") + (Activation is { } a ? "+" + a : "")
@@ -186,6 +186,10 @@ internal sealed unsafe class OutputEpilogue
             {
                 FakeQuant(y, y, n, stage);
             }
+            else if (stage.Addend is { } scaled && stage.AddendScale is { } f)
+            {
+                AddScaled(y, (float*)scaled.P + offset, *(float*)f.P, n);
+            }
             else if (stage.Addend is { } addend)
             {
                 AddInPlace(y, (float*)addend.P + offset, n);
@@ -194,6 +198,36 @@ internal sealed unsafe class OutputEpilogue
             {
                 ScalarMath.Unary(stage.Activation!.Value, y, y, n, stage.Scale, stage.Bias);
             }
+        }
+    }
+
+    /// <summary>y[i] = y[i] + fl(a[i] · f): the product rounded on its own (no FMA), as a separate Mul before the Add.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void AddScaled(float* y, float* a, float f, long n)
+    {
+        long i = 0;
+        if (CpuIsa.Use512)
+        {
+            var vf = Vector512.Create(f);
+            for (; i + 16 <= n; i += 16)
+            {
+                (Vector512.Load(y + i) + Vector512.Load(a + i) * vf).Store(y + i);
+            }
+        }
+
+        if (CpuIsa.Use256)
+        {
+            var vf = Vector256.Create(f);
+            for (; i + 8 <= n; i += 8)
+            {
+                (Vector256.Load(y + i) + Vector256.Load(a + i) * vf).Store(y + i);
+            }
+        }
+
+        for (; i < n; i++)
+        {
+            float p = a[i] * f;
+            y[i] = y[i] + p;
         }
     }
 
