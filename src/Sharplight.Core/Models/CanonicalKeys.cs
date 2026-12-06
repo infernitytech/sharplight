@@ -46,7 +46,8 @@ public static class CanonicalKeys
     /// (NVIDIA ModelOpt <c>kv_cache_quant_algo: FP8</c>, compressed-tensors <c>kv_cache_scheme</c> with <c>num_bits 8</c> and <c>type float</c>),
     /// the checkpoint's own token for anything else. When the load does not set a KV cache type
     /// (<see cref="AdapterOptions.RequireKvCacheType"/> unset), <c>fp8</c> builds the caches as <c>f8e4m3</c> (vLLM's FP8 cache: one E4M3 code
-    /// per value, #1956) when <see cref="KvCacheUnitScales"/> is true, else as <c>f8e4m3_b32</c> (#1023; blocks with their own scales).
+    /// per value, #1956) when <see cref="KvCacheUnitScales"/> is true or the per-layer scales are recorded (<see cref="KvCacheKeyScales"/>,
+    /// #1975), else as <c>f8e4m3_b32</c> (#1023; blocks with their own scales).
     /// </summary>
     public const string KvCacheQuantization = "general.kv_cache_quantization";
 
@@ -55,6 +56,16 @@ public static class CanonicalKeys
     /// absent, so its declared cache is plain E4M3 codes of the values (<c>f8e4m3</c>, #1956). Absent in packages converted before #1956.
     /// </summary>
     public const string KvCacheUnitScales = "general.kv_cache_unit_scales";
+
+    /// <summary>
+    /// With <see cref="KvCacheQuantization"/> <c>fp8</c> and calibrated scales (f32[], #1975): the checkpoint's static per-tensor key cache
+    /// scale of each layer (index = layer, 1 where a layer has none), which an <c>f8e4m3</c> cache divides the keys by
+    /// (<see cref="StateDefinition.KvScale"/>). Absent when the scales are all 1 (<see cref="KvCacheUnitScales"/>) or not per-tensor.
+    /// </summary>
+    public const string KvCacheKeyScales = "general.kv_cache_k_scales";
+
+    /// <summary>The value cache counterpart of <see cref="KvCacheKeyScales"/> (f32[], #1975).</summary>
+    public const string KvCacheValueScales = "general.kv_cache_v_scales";
 
     /// <summary>Tokenizer family (string), for example "bpe", "spm" or "wordpiece".</summary>
     public const string TokenizerModel = "tokenizer.model";

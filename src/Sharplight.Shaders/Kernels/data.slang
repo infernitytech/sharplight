@@ -60,6 +60,9 @@ struct CacheParams
     int* pages; // [slots, PAGE_MB] block table
 #endif
     uint T;
+#if DST_FMT == FMT_F8E4M3
+    float inv;  // f8e4m3 (#1975): 1 / the cache's static per-tensor scale (StateDefinition.KvScale): the codes are of x * inv
+#endif
 };
 
 [shader("compute")]
@@ -141,11 +144,12 @@ void cache_write_q(uint3 dtid : SV_DispatchThreadID, uniform CacheParams p)
         *(uint*)(dst + 4 + 4 * i) = e4m3_pack4(float4(v[4 * i], v[4 * i + 1], v[4 * i + 2], v[4 * i + 3]), d);
     }
 #elif DST_FMT == FMT_F8E4M3
-    // f8e4m3 (#1956): the values' E4M3 codes (unit per-tensor scale, saturated at ±448), rounded to nearest even, as 32-bit words.
+    // f8e4m3 (#1956): the E4M3 codes of the values times p.inv (1 / the static per-tensor scale, #1975; 1 for unit scales), saturated at
+    // ±448, rounded to nearest even, as 32-bit words.
     [ForceUnroll]
     for (uint i = 0; i < 8; i++)
     {
-        *(uint*)(dst + 4 * i) = e4m3_pack4(float4(v[4 * i], v[4 * i + 1], v[4 * i + 2], v[4 * i + 3]), 1.0);
+        *(uint*)(dst + 4 * i) = e4m3_pack4(float4(v[4 * i], v[4 * i + 1], v[4 * i + 2], v[4 * i + 3]) * p.inv, 1.0);
     }
 #elif DST_FMT == FMT_Q8_0
     float d = amax / 127.0;

@@ -1,0 +1,36 @@
+== prompt default
+8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 2040 predictions, mean NLL 3.44659, PPL 31.3931
+argmax hash 17f1f0397538ae02
+== decode default
+2 sequences of 512 tokens (1024 tokens of text), steps of 1 rows: 510 predictions, mean NLL 3.50452, PPL 33.2656
+argmax hash e9be8b2b27dd8954
+== prompt f16
+8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 2040 predictions, mean NLL 3.43612, PPL 31.0661
+argmax hash 1330df526e5d6d96
+== decode f16
+2 sequences of 512 tokens (1024 tokens of text), steps of 1 rows: 510 predictions, mean NLL 3.50282, PPL 33.2091
+argmax hash e8864dee982a727d
+== prompt f8e4m3_b32
+8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 2040 predictions, mean NLL 3.43516, PPL 31.0364
+argmax hash fcaf5fa405e48160
+== decode f8e4m3_b32
+2 sequences of 512 tokens (1024 tokens of text), steps of 1 rows: 510 predictions, mean NLL 3.48726, PPL 32.6964
+argmax hash cae39909aad85ee6
+== prompt f8e4m3
+8 sequences of 512 tokens (4096 tokens of text), steps of 512 rows: 2040 predictions, mean NLL 3.44659, PPL 31.3931
+argmax hash 17f1f0397538ae02
+== decode f8e4m3
+2 sequences of 512 tokens (1024 tokens of text), steps of 1 rows: 510 predictions, mean NLL 3.50452, PPL 33.2656
+argmax hash e9be8b2b27dd8954
+== KL prompt f16 || default
+2040 rows: KL mean 9.486E-003 median 3.807E-003 99% 8.506E-002 max 4.777E-001, top-1 agreement 1946/2040 (95.39 %), max |logit diff| 9.5049
+== KL decode f16 || default
+510 rows: KL mean 3.133E-003 median 9.813E-004 99% 2.707E-002 max 7.296E-002, top-1 agreement 490/510 (96.08 %), max |logit diff| 6.2812
+== KL prompt f16 || f8e4m3_b32
+2040 rows: KL mean 8.861E-003 median 3.624E-003 99% 8.194E-002 max 3.684E-001, top-1 agreement 1948/2040 (95.49 %), max |logit diff| 9.1270
+== KL decode f16 || f8e4m3_b32
+510 rows: KL mean 2.483E-003 median 8.250E-004 99% 2.131E-002 max 4.588E-002, top-1 agreement 497/510 (97.45 %), max |logit diff| 5.8379
+== KL prompt f16 || f8e4m3
+2040 rows: KL mean 9.486E-003 median 3.807E-003 99% 8.506E-002 max 4.777E-001, top-1 agreement 1946/2040 (95.39 %), max |logit diff| 9.5049
+== KL decode f16 || f8e4m3
+510 rows: KL mean 3.133E-003 median 9.813E-004 99% 2.707E-002 max 7.296E-002, top-1 agreement 490/510 (96.08 %), max |logit diff| 6.2812

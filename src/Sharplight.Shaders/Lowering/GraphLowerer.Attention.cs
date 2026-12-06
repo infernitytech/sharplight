@@ -213,7 +213,8 @@ internal sealed partial class GraphLowerer
         var tx = x;
         Emit($"cache_write {state.Buffer.Name}", [n],
             [Always(k, b => new Grid(Grid.Div(Rows(b, tx) * r1 * inner / perThread, 128)))],
-            [Pointer(x), Pointer(state), new PointerArg(_runtime, 0), .. SeqArgs(seq, pages), TokenArg(x)],
+            [Pointer(x), Pointer(state), new PointerArg(_runtime, 0), .. SeqArgs(seq, pages), TokenArg(x),
+             .. state.Type == DataType.F8E4M3 ? (KernelArg[])[new FloatArg(InverseKvScale(n.Inputs[0]))] : []],
             [x, .. PresentTables(seq, pages)], [state]);
     }
 
@@ -1409,7 +1410,7 @@ internal sealed partial class GraphLowerer
         Emit($"attention {plan.Node.Output.Name} kv16", [plan.Node], variants,
             [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(plan.Output), Pointer(part), Pointer(plan.Output), new PointerArg(_runtime, 0),
              .. SeqArgs(plan.Seq, plan.Runs, plan.Pages, plan.Spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead),
-             TokenArg(plan.Q), new UIntArg(0), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [], Pointer(plan.Output)],
+             TokenArg(plan.Q), new UIntArg(0), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [], Pointer(plan.Output), .. KvScaleArgs(plan)],
             [plan.K, plan.V, .. lookahead is null ? [] : (TensorRef[])[lookahead]], [part]);
     }
 
@@ -2498,7 +2499,7 @@ internal sealed partial class GraphLowerer
              .. halfOut is { } hp ? (KernelArg[])[Pointer(hp.Half), Pointer(hp.Flags)] : [],
              .. gate is { } gp ? (KernelArg[])[Pointer(gp.Gate)] : [],
              .. codeScale is { } scale ? (KernelArg[])[new FloatArg(scale)] : [],
-             .. runCount is null ? [] : (KernelArg[])[TokenArg(runCount)]],
+             .. runCount is null ? [] : (KernelArg[])[TokenArg(runCount)], .. KvScaleArgs(plan)],
             [plan.Q, plan.K, plan.V, .. gate is { } gr ? (TensorRef[])[gr.Gate] : [], .. readsPart ? (TensorRef[])[part] : [], .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
             arrivals is null ? outputs : [.. outputs, arrivals]);
     }

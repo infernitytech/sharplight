@@ -242,7 +242,10 @@ internal sealed partial class GraphLowerer
         Emit($"rope+qkv+cache_write {queryRope.Output.Name}", nodes,
             variants,
             [Pointer(xq), Pointer(xk), Pointer(xv), Pointer(pos), Pointer(wq ?? xq), Pointer(wk ?? xk), Pointer(yq), Pointer(kc), Pointer(vc),
-             new PointerArg(_runtime, 0), Pointer(frequencyFactors ?? xq), .. SeqArgs(seq, pages), TokenArg(xq)],
+             new PointerArg(_runtime, 0), Pointer(frequencyFactors ?? xq), .. SeqArgs(seq, pages), TokenArg(xq),
+             .. f8 && kc.Type == DataType.F8E4M3
+                 ? (KernelArg[])[new FloatArg(InverseKvScale(keyWrite.Inputs[0])), new FloatArg(InverseKvScale(valueWrite.Inputs[0])), new FloatArg(KvScale(keyWrite.Inputs[0]))]
+                 : []],
             [xq, xk, xv, pos, .. new[] { wq, wk, frequencyFactors }.OfType<TensorRef>(), .. PresentTables(seq, pages)], [yq, kc, vc]);
         return true;
     }

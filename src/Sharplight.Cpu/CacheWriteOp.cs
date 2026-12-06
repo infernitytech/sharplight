@@ -22,13 +22,15 @@ internal sealed unsafe class CacheWriteOp : CpuOp
     private readonly long _rowsPerToken;
     private readonly WeightFormat? _quantized;   // q8_0 / q4_0 / f8e4m3_b32 cache: rows are quantized in 32-value blocks
     private readonly long _compression;          // positions per cache row (compressed cache: only window-closing rows are written)
+    private readonly float _inverseScale;        // f8e4m3 cache with a static per-tensor scale (#1975): codes of x / scale, else 1
     private long _past;
     private long _rows;
     private long _per;
     public override string Name => "CacheWrite";
 
-    public CacheWriteOp(TRef state, TRef x, string offset, TRef? seqRows = null, int slots = 1, KvPages? pages = null, long compression = 1)
+    public CacheWriteOp(TRef state, TRef x, string offset, TRef? seqRows = null, int slots = 1, KvPages? pages = null, long compression = 1, float kvScale = 1f)
     {
+        _inverseScale = state.Type == DataType.F8E4M3 ? 1f / kvScale : 1f;
         _compression = Math.Max(1, compression);
         _pages = pages?.Compressed(_compression);
         _state = state;
@@ -125,9 +127,22 @@ internal sealed unsafe class CacheWriteOp : CpuOp
         long s = c * _per;
         long e = Math.Min(_rows, s + _per);
         var type = _state.Type;
+        bool scaled = _inverseScale != 1f;
+        float* scaledRow = stackalloc float[scaled ? (int)_rowLen : 0];
         for (long r = s; r < e; r++)
         {
             float* src = _x.F(r);
+            if (scaled)
+            {
+                // f8e4m3 with a static scale (#1975): the codes of x / scale, as cache_write_q / rope_qkv store them (x · (1 / scale)).
+                for (long i = 0; i < _rowLen; i++)
+                {
+                    scaledRow[i] = src[i] * _inverseScale;
+                }
+
+                src = scaledRow;
+            }
+
             long tok = r / _rowsPerToken;
             long dstElem;
             if (_seqRows is not null)

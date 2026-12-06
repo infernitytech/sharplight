@@ -11,7 +11,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <remarks>
 /// vLLM serves such checkpoints with an FP8 KV cache by default (<c>--kv-cache-dtype auto</c> follows the checkpoint), E4M3 codes of the
 /// values divided by the static per-tensor <c>k_scale</c> / <c>v_scale</c>. Where those are all 1 (or absent; <see cref="UnitScales"/>,
-/// recorded as <see cref="Models.CanonicalKeys.KvCacheUnitScales"/>) Sharplight builds the same cache, <c>f8e4m3</c> (#1956); otherwise its
+/// recorded as <see cref="Models.CanonicalKeys.KvCacheUnitScales"/>) Sharplight builds the same cache, <c>f8e4m3</c> (#1956); where they are
+/// calibrated per-tensor scales (<see cref="PerLayerScales"/>) the same cache with them (#1975); otherwise (per-head scales) its
 /// <c>f8e4m3_b32</c> cache, which scales every 32 values of a row dynamically.
 /// </remarks>
 internal static class HfKvCacheScheme
@@ -53,6 +54,75 @@ internal static class HfKvCacheScheme
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The checkpoint's static per-tensor KV cache scales by layer (#1975): for tensors <c>…layers.{i}.….k_scale</c> / <c>….v_scale</c> of
+    /// one value each, arrays indexed by layer i (1 where a layer has none), for <see cref="Models.CanonicalKeys.KvCacheKeyScales"/> /
+    /// <see cref="Models.CanonicalKeys.KvCacheValueScales"/>. Null when there are no such tensors, when any is not a single positive
+    /// finite value (per-head or per-channel scales, which an <c>f8e4m3</c> cache has no form of), or when a layer has two different
+    /// scales of the same kind. Tensors outside <c>layers.{i}</c> (e.g. <c>mtp.layers.{i}</c>, vision towers) are not layers of the
+    /// decoder: their caches keep scale 1 and they are ignored here.
+    /// </summary>
+    /// <param name="tensors">The checkpoint's tensors by name.</param>
+    public static (float[] Keys, float[] Values)? PerLayerScales(IReadOnlyDictionary<string, SafetensorsTensor> tensors)
+    {
+        var keys = new Dictionary<int, float>();
+        var values = new Dictionary<int, float>();
+        foreach (var (name, tensor) in tensors)
+        {
+            bool key = name.EndsWith(".k_scale", StringComparison.Ordinal);
+            if (!key && !name.EndsWith(".v_scale", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var scales = tensor.DecodeScales();
+            if (scales.Length != 1 || !Models.KvCacheScales.Usable(scales[0]))
+            {
+                return null;
+            }
+
+            if (DecoderLayer(name) is not { } layer)
+            {
+                continue;
+            }
+
+            var into = key ? keys : values;
+            if (into.TryGetValue(layer, out float seen) && seen != scales[0])
+            {
+                return null;
+            }
+
+            into[layer] = scales[0];
+        }
+
+        if (keys.Count == 0 && values.Count == 0)
+        {
+            return null;
+        }
+
+        int count = keys.Keys.Concat(values.Keys).Max() + 1;
+        float[] Array(Dictionary<int, float> byLayer) => [.. Enumerable.Range(0, count).Select(i => byLayer.GetValueOrDefault(i, 1f))];
+        return (Array(keys), Array(values));
+    }
+
+    /// <summary>
+    /// Layer i of a tensor named <c>[model.][language_model.]layers.{i}.…</c> (the decoder's layers, as the mappings name them
+    /// <c>layers.{i}</c>), else null.
+    /// </summary>
+    private static int? DecoderLayer(string name)
+    {
+        const string Marker = "layers.";
+        int at = name.IndexOf(Marker, StringComparison.Ordinal);
+        if (at < 0 || (at > 0 && name[..at] is not ("model." or "model.language_model." or "language_model.model." or "language_model.")))
+        {
+            return null;
+        }
+
+        int start = at + Marker.Length, end = name.IndexOf('.', start);
+        return end > start && int.TryParse(name.AsSpan(start, end - start), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int layer) ? layer : null;
     }
 
     private static string? FromSettings(JsonElement settings)
