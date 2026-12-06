@@ -33,4 +33,12 @@ public sealed record ControlCondition(RgbImage Image)
     /// entry), or <see langword="null"/> for 1.
     /// </summary>
     public float? End { get; init; }
+
+    /// <summary>
+    /// How the control image goes into the VAE encoder of a ControlNet that takes VAE latents, or <see langword="null"/> for
+    /// <see cref="ControlImageEncoding.Signed"/> (diffusers' plain ControlNet pipelines). stabilityai/stable-diffusion-3.5-large-controlnet-canny
+    /// was trained on <see cref="ControlImageEncoding.HalfByteRange"/> (its model card and Stability AI's reference inference); its diffusers
+    /// files do not tell, so set it here. ControlNets that take pixels and inpainting ControlNets accept only <see cref="ControlImageEncoding.Signed"/>.
+    /// </summary>
+    public ControlImageEncoding? Encoding { get; init; }
 }

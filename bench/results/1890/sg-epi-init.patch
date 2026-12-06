@@ -1,0 +1,246 @@
+diff --git a/src/Sharplight.Shaders/DiagnosticSwitches.cs b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+index 9c860c1bb..30434a5a7 100644
+--- a/src/Sharplight.Shaders/DiagnosticSwitches.cs
++++ b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+@@ -202,6 +202,8 @@ namespace Sharplight.Shaders;
+ /// <item><c>SHARPLIGHT_HALF_WEIGHT_EPILOGUES=0</c>: fold no elementwise group into f16 / bf16 weight matmuls (#1691).</item>
+ /// <item><c>SHARPLIGHT_SG_EPILOGUE=0</c>: Metal's <c>gemm_sg</c> (tensor operations) and its split-K reduction leave a folded group of f16 / bf16
+ /// weights to its own launch instead of applying it in their store (#1757).</item>
++/// <item><c>SHARPLIGHT_SG_EPI_INIT=0</c>: that store applies a group linear in the product (bias + residual) after the K loop instead of
++/// starting the accumulators from the group's constant part (#1890).</item>
+ /// <item><c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>: the many-tile K split rule ignores the reduction (#1691).</item>
+ /// <item><c>SHARPLIGHT_PART_TILE_MAX_WHOLE=n</c>: whole tiles before a part-filled one that still take the part-tile K split (default 2, #1691).</item>
+ /// <item><c>SHARPLIGHT_FLAT_MATMUL_ROWS=0</c>: keep a weight matmul's static leading axes as leads of rows instead of one row axis (#1691).</item>
+@@ -2325,6 +2327,12 @@ internal static class DiagnosticSwitches
+     /// </summary>
+     public static bool SmallMatrixEpilogue { get; } = IsNotZero("SHARPLIGHT_SG_EPILOGUE");
+ 
++    /// <summary>
++    /// False (<c>SHARPLIGHT_SG_EPI_INIT=0</c>): the unsplit <c>gemm_sg</c> store epilogue of a group linear in the product (bias + residual)
++    /// applies the group after the K loop instead of starting the accumulators from its constant part (<c>SG_EPI_INIT</c>, before #1890).
++    /// </summary>
++    public static int SmallMatrixEpilogueInit { get; } = ReadInt("SHARPLIGHT_SG_EPI_INIT") is 0 or 1 or 2 ? ReadInt("SHARPLIGHT_SG_EPI_INIT")!.Value : 1;
++
+     /// <summary>
+     /// False (<c>SHARPLIGHT_SPLIT_REDUCE_COST=0</c>): the many-tile K split rule ignores its reduction's cost (as before #1691), so short-K
+     /// products of many tiles split K in two where the half waves save 10 %.
+diff --git a/src/Sharplight.Shaders/Kernels/matmul.slang b/src/Sharplight.Shaders/Kernels/matmul.slang
+index f55a59017..65ffd062e 100644
+--- a/src/Sharplight.Shaders/Kernels/matmul.slang
++++ b/src/Sharplight.Shaders/Kernels/matmul.slang
+@@ -2544,12 +2544,57 @@ void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
+ #define SG_ST_ROWS 32
+ #endif
+ #define SG_EPI_STAGED_ON (SG_EPI_STAGED && GEMM_TM == 2 && N % 4 == 0 && SBN % 32 == 0 && SG_BSIZE * 2 >= 32 * SG_ST_S * 4)
++// SG_EPI_INIT (gemm_sg's unsplit MM_EPI store, GEMM_TM 2; #1890): the lowering's promise that the group is linear in the product with
++// unit coefficient (mm_epi(m, a) = m + mm_epi(0, a), e.g. (x·W + bias) + residual, which FoldMatMulEpilogues makes of encoder residual
++// blocks), with no f16 copy (MM_EPI_F16 / Y_HALF). The accumulators then start from mm_epi(0, a) = bias + residual (divided by the
++// row-ranged copy's inverse row scale, a power of two: exact) instead of 0, so the operand loads are issued before the K loop and
++// overlap its first step instead of trailing the last one, and the store is the plain tensor store (after multiplying a ranged row by its
++// inverse scale). The sum is ((bias + residual) + x·W) instead of (x·W + bias) + residual: not bit-identical to the separate group.
++#ifndef SG_EPI_INIT
++#define SG_EPI_INIT 0
++#endif
++#if SG_EPI_INIT && (!MM_EPI || GEMM_TM != 2 || SG_SPLIT || DUAL || MM_EPI_F16 || Y_HALF || GEMM_SPLITK != 1 || MOE || MULTI > 1)
++#error "SG_EPI_INIT is gemm_sg's unsplit single-matrix MM_EPI store on GEMM_TM 2 without an f16 copy"
++#endif
+ #if GEMM_TM == 2 && MM_EPI && !SG_SPLIT && !DUAL
+ // gemm_sg's store epilogue (#1757): epilogue operand e for the four outputs (t, n .. n + 3), n % 4 == 0 (mm_epi_arg's kinds).
+ float4 sg_epi_arg4(float* e, uint kind, uint64_t t, uint n)
+ {
+     return kind == 0 ? float4(e[0]) : kind == 1 ? *(float4*)(e + n) : *(float4*)(e + t * N + n);
+ }
++#if SG_EPI_INIT
++// SG_EPI_INIT: the group's constant part mm_epi(0, a) at (t, n .. n + 3) (n % 4 == 0, n + 3 < N), divided by the row's inverse scale.
++float4 sg_epi_init4(Params p, uint t, uint n, float scale)
++{
++    float4 a0 = 0, a1 = 0, a2 = 0;
++#if MM_EPI_ARGS > 0
++    a0 = sg_epi_arg4(p.e0, MM_EPI_K0, t, n);
++#endif
++#if MM_EPI_ARGS > 1
++    a1 = sg_epi_arg4(p.e1, MM_EPI_K1, t, n);
++#endif
++#if MM_EPI_ARGS > 2
++    a2 = sg_epi_arg4(p.e2, MM_EPI_K2, t, n);
++#endif
++    float4 v;
++    [ForceUnroll] for (int j = 0; j < 4; j++) v[j] = mm_epi(0.0, a0[j], a1[j], a2[j]) * scale;
++    return v;
++}
++// The same for one output (t, n).
++float sg_epi_init1(Params p, uint t, uint n, float scale)
++{
++    return MM_STORE(0.0, t, n) * scale;
++}
++// The factor a row-ranged copy's row t is divided by in the init (1 / f16_range_inverse: a power of two) and multiplied by in the store.
++float sg_epi_row_inverse(Params p, uint t)
++{
++#ifdef X_RS
++    return f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4));
++#else
++    return 1.0;
++#endif
++}
++#endif
+ 
+ // One output (t, n) of product s through the store epilogue, with the row-ranged copy's scale undone and the f16 copy (see gemm_sg).
+ void sg_epi_store(Params p, float* yb, uint yStride, uint t, uint n, float s)
+@@ -2736,6 +2781,38 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
+ #elif GEMM_TM == 2
+     int tokens = int(min(uint(SBM), p.T - t0));
+     SgXT* xt = (SgXT*)(uint64_t(p.x) + uint64_t(t0) * X_STRIDE * sizeof(SgXT));
++#if SG_EPI_INIT
++    // #1890: the accumulators start from the group's constant part (bias + residual), loaded before the K loop (SG_EPI_INIT 2: added
++    // after the first K step instead, so its loads overlap that step).
++    float einit[SGT_CAP];
++    [ForceUnroll] for (int i = 0; i < SGT_CAP; i++) einit[i] = 0;
++    [ForceUnroll]
++    for (int i = 0; i < SGT_CAP; i += 4)
++    {
++        int at = sg_tm2_at(xt, i);
++        if (at < 0) continue;
++        uint t = t0 + uint(at) / SBN, n = n0 + uint(at) % SBN;
++        if (t >= p.T) continue;
++        float scale = 1.0 / sg_epi_row_inverse(p, t);
++        if (N % 4 == 0 && n % 4 == 0 && n + 3 < N && sg_tm2_at(xt, i + 3) == at + 3)
++        {
++            float4 v = sg_epi_init4(p, t, n, scale);
++            einit[i] = v.x; einit[i + 1] = v.y; einit[i + 2] = v.z; einit[i + 3] = v.w;
++            continue;
++        }
++        [ForceUnroll]
++        for (int j = 0; j < 4; j++)
++        {
++            int aj = sg_tm2_at(xt, i + j);
++            if (aj < 0) continue;
++            uint tj = t0 + uint(aj) / SBN, nj = n0 + uint(aj) % SBN;
++            if (tj < p.T && nj < N) einit[i + j] = sg_epi_init1(p, tj, nj, 1.0 / sg_epi_row_inverse(p, tj));
++        }
++    }
++#if SG_EPI_INIT == 1
++    [ForceUnroll] for (int i = 0; i < SGT_CAP; i++) tacc[i] = einit[i];
++#endif
++#endif
+     for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
+     {
+         sg_load_w(p, n0, k0, tid);
+@@ -2743,6 +2820,12 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
+         sg_tm2_step(xt + k0, tokens, int(X_STRIDE), sgB, 0, tacc);
+ #if DUAL
+         sg_tm2_step(xt + k0, tokens, int(X_STRIDE), sgB, SG_BSIZE, tacc2);
++#endif
++#if SG_EPI_INIT == 2
++        if (k0 == kBegin)
++        {
++            [ForceUnroll] for (int i = 0; i < SGT_CAP; i++) tacc[i] += einit[i];
++        }
+ #endif
+         GroupMemoryBarrierWithGroupSync();
+     }
+@@ -2823,6 +2906,18 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
+         if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * yStride + n, tacc[i]);
+     }
+     SPLITK_FINISH(p, tid, SG_THREADS, SBM, SBN, gid.y * ((N + SBN - 1) / SBN) + gid.x, t0, n0)
++#elif GEMM_TM == 2 && SG_EPI_INIT
++    // #1890: the accumulators already hold the group's output (in a ranged row's scale): undo the scales, then the tensor store.
++#ifdef X_RS
++    [ForceUnroll]
++    for (int i = 0; i < SGT_CAP; i++)
++    {
++        int at = sg_tm2_at(xt, i);
++        uint t = t0 + uint(at) / SBN;
++        if (at >= 0 && t < p.T) tacc[i] *= sg_epi_row_inverse(p, t);
++    }
++#endif
++    sg_tm2_store2(xt, tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
+ #elif GEMM_TM == 2 && MM_EPI
+ #if GEMM_SPLITK != 1 || MOE || MULTI > 1
+ #error "gemm_sg's unsplit store epilogue (MM_EPI on GEMM_TM 2 without GEMM_SPLIT) is the single-matrix form without experts or a K split"
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMulEpilogue.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMulEpilogue.cs
+index 3a519f612..f017fa7a8 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMulEpilogue.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMulEpilogue.cs
+@@ -8,9 +8,10 @@ internal sealed partial class GraphLowerer
+ {
+     /// <summary>
+     /// The generated code of a matmul store epilogue: the <c>mm_epi(m0, a0, a1, a2)</c> source, the tensors it reads with their
+-    /// access kinds (see <see cref="MatMulEpilogueArgKind"/>), the tensor it writes and the fused group's label.
++    /// access kinds (see <see cref="MatMulEpilogueArgKind"/>), the tensor it writes and the fused group's label. <paramref name="Linear"/>:
++    /// the group is the product plus terms that do not depend on it (<see cref="IsLinearInProduct"/>).
+     /// </summary>
+-    private sealed record MatMulEpilogueCode(string Source, TensorRef[] Args, int[] Kinds, TensorRef Output, List<Node> Group, string Label, Value OutputValue);
++    private sealed record MatMulEpilogueCode(string Source, TensorRef[] Args, int[] Kinds, TensorRef Output, List<Node> Group, string Label, Value OutputValue, bool Linear);
+ 
+     /// <summary>
+     /// The epilogue code of <paramref name="epilogue"/> applied to matmul <paramref name="matmul"/>'s product, for the kernels of
+@@ -50,7 +51,40 @@ internal sealed partial class GraphLowerer
+         src.AppendLine("}");
+         src.AppendLine($"#include \"{kernelFile}\"");
+         string label = $" fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]";
+-        return new MatMulEpilogueCode(src.ToString(), [.. args], [.. kinds], Produce(epilogue.Output), epilogue.Group, label, epilogue.Output);
++        return new MatMulEpilogueCode(src.ToString(), [.. args], [.. kinds], Produce(epilogue.Output), epilogue.Group, label, epilogue.Output,
++            IsLinearInProduct(matmul.Output, epilogue));
++    }
++
++    /// <summary>
++    /// True when <paramref name="epilogue"/> computes <c>product + c</c> with c independent of the product (#1890): the product reaches the
++    /// output through Add nodes (either operand) and Sub nodes (left operand) only, used once, so <c>mm_epi(m, a) = m + mm_epi(0, a)</c> up
++    /// to rounding. FoldMatMulEpilogues makes <c>(x·W + bias) + residual</c> of encoder residual blocks. gemm_sg then starts its
++    /// accumulators from the constant part (<c>SG_EPI_INIT</c>).
++    /// </summary>
++    private static bool IsLinearInProduct(Value product, MatMulEpilogue epilogue)
++    {
++        var derived = new HashSet<Value> { product };
++        foreach (var node in epilogue.Group)
++        {
++            int uses = node.Inputs.Count(derived.Contains);
++            if (uses == 0)
++            {
++                continue;
++            }
++
++            bool linear = uses == 1 && node.Inputs.Length == 2
++                && (node.Op.Name == "Add" || (node.Op.Name == "Sub" && derived.Contains(node.Inputs[0])));
++            if (!linear || !node.Output.Shape.Equals(product.Shape))
++            {
++                return false;
++            }
++
++            derived.Add(node.Output);
++        }
++
++        // Every derived value but the output is read exactly once within the group (no branch of the product left aside).
++        return derived.Contains(epilogue.Output)
++            && derived.Where(v => v != epilogue.Output).All(v => epilogue.Group.Sum(n => n.Inputs.Count(i => i == v)) == 1);
+     }
+ 
+     /// <summary>
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMulSmall.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMulSmall.cs
+index 96e168470..d601228c0 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMulSmall.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.MatMulSmall.cs
+@@ -273,7 +273,9 @@ internal sealed partial class GraphLowerer
+     /// copy's row scales before the group, so no <c>f16_range_unscale</c> follows, and where every reader of the group's output is an
+     /// f16 GEMM it also writes that output's f16 copy (<c>MM_EPI_F16</c>, as gemm_cm2's #1708 store; the readers' <c>to_f16_ranged</c>
+     /// launch then does not run). Where attention reads the group's output (<see cref="SmallMatrixKvHalfCopy"/>, #1797) it writes the f16
+-    /// K / V rows instead (<c>Y_HALF</c>; 2 without their f32 rows once every reader takes the copy). Returns the bindings it serves.
++    /// K / V rows instead (<c>Y_HALF</c>; 2 without their f32 rows once every reader takes the copy). A group linear in the product without
++    /// either copy (bias + residual) starts the accumulators from its constant part and ends in the tensor store (<c>SG_EPI_INIT</c>, #1890).
++    /// Returns the bindings it serves.
+     /// </summary>
+     private Func<Bindings, bool> EmitSmallMatrixEpilogueGemm(MatMulPlan p, MatMulPlan halfPlan, TensorRef half, MatMulEpilogueCode epilogue, SmallMatrixTile tile)
+     {
+@@ -300,6 +302,12 @@ internal sealed partial class GraphLowerer
+                 macros["SG_TM2_BN"] = "32";
+             }
+ 
++            // #1890: a group linear in the product without an f16 copy starts the accumulators from its constant part (bias + residual).
++            if (epilogue.Linear && copyMode == 0 && kvMode == 0 && DiagnosticSwitches.SmallMatrixEpilogueInit > 0)
++            {
++                macros["SG_EPI_INIT"] = DiagnosticSwitches.SmallMatrixEpilogueInit.ToString(CultureInfo.InvariantCulture);
++            }
++
+             foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
+             {
+                 macros[name] = value;

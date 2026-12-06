@@ -26,7 +26,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `stable-diffusion-3.5-large-companions` + `-gguf` (Q8_0), the ControlNets and `*-reference` folders in `~/models/sd3/controlnet`, and the venv
   `~/venvs/diffusers-cuda` (torch cu130, diffusers 0.43); references: artifact `models/sd3-controlnet-real-refs-issue-840.tar.gz` (into
   `~/models/sd3/controlnet`). Graph checks need realistic inputs (prompt embeddings, noised control latents): on random ones SD3 ControlNets
-  move the prediction by ~1e-4 only.
+  move the prediction by ~1e-4 only. `--control-encoding half-byte-range` (#1744) writes the SD3.5 Large Canny card's encoding
+  (`ControlImageEncoding.HalfByteRange`, case `large-canny-card`, folder `sd35-large-canny-card-reference`, artifact
+  `models/sd3-controlnet-real-refs-issue-1744.tar.gz`).
   Real-weight checks (#719): 68a2a82ba96a has FLUX.1-dev (city96 Q8_0 GGUF + companions in `~/models/flux/gguf{,-dev}`, the dev folder without
   transformer weights), InstantX's Canny ControlNet, SD3.5 Medium, Z-Image-Turbo and FLUX.2 Klein 4B folders and `~/models/lora/<id>` (RealLoraTests);
   its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)

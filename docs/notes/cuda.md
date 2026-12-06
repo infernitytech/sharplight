@@ -508,7 +508,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   of `CI8_BK`) computes its input offset once, three stages, and CUDA takes 128-value K steps where KP % 128 == 0 (`ConvInt8Config.StepK`;
   Vulkan stays at 64): ResNet-18 QDQ b8 0.340 → 0.275 ms on the RTX 4090, bit-identical. Still gather-bound (removing the weight copies
   saves 0.6 of 12.6 µs, removing the gather 3.4; stages, sliced-K warps and copy/MMA interleaving change nothing) with ~3 µs fixed cost
-  per launch; next steps there: a shared-memory input halo per channel chunk (#1789); the C = 3 stem: #1790 below. Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off;
+  per launch; next step there: the C = 3 stem (#1790, below). A shared-memory input halo per channel chunk (#1789, docs/benchmarks/1789.md)
+  was slower at every batch (its copies sit on the first step's critical path in a ~one-wave grid; even a free halo would save only 2-7 % since the
+  128-value steps). Harness: `bench/conv_int8/run.py` (ResNet-18 shapes with `ChooseConvInt8`'s configs, CPU check, output hashes). Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off;
   `SHARPLIGHT_CONV_INT8_ELEMENTWISE=0` / `SHARPLIGHT_CONV_INT8_CODES=0` turn off #1722's two parts.
   Max pools of codes (#1735, docs/benchmarks/1735.md): `QuantizedProducts.RewriteMaxPool` turns `MaxPool(codes · s)` into
   `MaxPool(codes) · s` (bit-exact for s > 0 when every window has a tap), and `PlanPoolHeads` (`GraphLowerer.PoolInt8.cs`, after

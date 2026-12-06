@@ -98,7 +98,10 @@ internal sealed unsafe partial class CpuCompiledSegment
         });
     }
 
-    /// <summary>Makes the weight bytes addressable: used in place when the source is memory mapped, otherwise read into owned memory.</summary>
+    /// <summary>
+    /// Makes the weight bytes addressable: used in place when the source is memory mapped, otherwise read into owned memory (and the source's
+    /// lazily computed data released, <see cref="IWeightSource.Release"/>).
+    /// </summary>
     private Buf LoadWeight(WeightInfo w)
     {
         if (_weightBufs.TryGetValue(w, out var cached))
@@ -130,6 +133,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             if (lease.MustFill)
             {
                 ReadWeight(source, buf.Ptr, bytes);
+                source.Release();
                 lease.Filled();
                 _weightBytes += bytes;
             }
@@ -142,6 +146,9 @@ internal sealed unsafe partial class CpuCompiledSegment
         {
             buf.Ptr = AllocateOwned(bytes, false);
             ReadWeight(source, buf.Ptr, bytes);
+            // A weight derived on first read (reordered or gathered rows, decoded values) keeps its result in the managed heap: this copy is the
+            // one used, so drop that (#1886: Evo 2 40B's 20 GB of reordered projections were held twice). A later reader derives it again.
+            source.Release();
             _weightBytes += bytes;
         }
 

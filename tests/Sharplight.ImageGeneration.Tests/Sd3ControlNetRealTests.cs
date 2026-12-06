@@ -11,7 +11,9 @@ namespace Sharplight.ImageGeneration.Tests;
 /// alimama-creative/SD3-Controlnet-Inpainting (the model card's image and mask as the request's Image + Mask, against
 /// StableDiffusion3ControlNetInpaintingPipeline) on SD3 Medium (an ungated mirror of the diffusers folder, fp16 files) and
 /// stabilityai/stable-diffusion-3.5-large-controlnet-canny / -depth on SD3.5 Large (city96's transformer-only Q8_0 GGUF with the component
-/// files of an ungated SD3.5 Large diffusers folder as companions, the model cards' sample control images), all under <c>~/models/sd3</c>
+/// files of an ungated SD3.5 Large diffusers folder as companions, the model cards' sample control images; <c>large-canny-card</c>: the Canny
+/// ControlNet with its model card's control image processor, x · 255 · 0.5 + 0.5 into the VAE encoder, #1744, as
+/// <see cref="ControlImageEncoding.HalfByteRange"/>), all under <c>~/models/sd3</c>
 /// (<c>controlnet/</c>: the ControlNet folders and <c>&lt;kind&gt;-reference</c>): one ControlNet + transformer evaluation at 512×512 and a
 /// whole controlled image (1024×1024, 28 steps) from the same noise, on Vulkan and on CUDA (with <c>SHARPLIGHT_TEST_CUDA=1</c>). Skips when the
 /// files, the references or the device are missing.
@@ -35,7 +37,7 @@ public sealed class Sd3ControlNetRealTests
         var data = new TheoryData<string, string>();
         foreach (string device in new[] { "vulkan", "cuda" })
         {
-            foreach (string kind in new[] { "instantx-canny", "inpainting", "large-canny", "large-depth" })
+            foreach (string kind in new[] { "instantx-canny", "inpainting", "large-canny", "large-canny-card", "large-depth" })
             {
                 data.Add(device, kind);
             }
@@ -48,7 +50,7 @@ public sealed class Sd3ControlNetRealTests
     {
         "instantx-canny" => "SD3-Controlnet-Canny",
         "inpainting" => "SD3-Controlnet-Inpainting",
-        "large-canny" => "sd3.5-large-controlnet-canny",
+        "large-canny" or "large-canny-card" => "sd3.5-large-controlnet-canny",
         _ => "sd3.5-large-controlnet-depth",
     });
 
@@ -57,6 +59,7 @@ public sealed class Sd3ControlNetRealTests
         "instantx-canny" => "sd3-medium-instantx-canny-reference",
         "inpainting" => "sd3-medium-inpainting-reference",
         "large-canny" => "sd35-large-canny-reference",
+        "large-canny-card" => "sd35-large-canny-card-reference",
         _ => "sd35-large-depth-reference",
     });
 
@@ -67,6 +70,10 @@ public sealed class Sd3ControlNetRealTests
         using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Reference(kind), "index.json")));
         return document.RootElement.Clone();
     }
+
+    /// <summary>The reference's control image encoding (the tool's --control-encoding; references before #1744 have none: signed).</summary>
+    private static ControlImageEncoding? Encoding(JsonElement index)
+        => index.TryGetProperty("control_encoding", out var value) && value.GetString() == "half-byte-range" ? ControlImageEncoding.HalfByteRange : null;
 
     private static bool OnSd3Medium(string kind) => kind is "instantx-canny" or "inpainting";
 
@@ -137,7 +144,7 @@ public sealed class Sd3ControlNetRealTests
         var request = new ImageGenerationRequest
         {
             Prompt = index.GetProperty("prompt").GetString()!,
-            Controls = [new ControlCondition(control) { Scale = index.GetProperty("scale").GetSingle() }],
+            Controls = [new ControlCondition(control) { Scale = index.GetProperty("scale").GetSingle(), Encoding = Encoding(index) }],
         };
         if (kind == "inpainting")
         {
