@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -95,6 +96,45 @@ public sealed class SpeechOpsTests
     public void RelativeAttention_MatchesTheCpu(int heads, int dim, int valueDim, bool spans)
     {
         Gpu.Require();
+        var (graph, steps) = RelativeAttentionCase(heads, dim, valueDim, spans);
+        Diff.Check("RelativeAttention", graph, steps, 2e-4, 2e-4, maxTokens: 160, what: $"h{heads} d{dim} dv{valueDim} spans={spans}");
+    }
+
+    /// <summary>
+    /// RelativeAttention under fast matrix precision (#1481): on devices with Metal 4 tensor operations the single-f16-product kernel
+    /// (<c>relattn-tm</c>, after its f16 copy launch), whose launch the test asserts there; f16 operands, so an f16 tolerance (the M6
+    /// lands between 1e-4 and 5e-4). Row counts below, at and across the 64-row blocks, head sizes of one and several 16-wide steps,
+    /// key ranges per row.
+    /// </summary>
+    [Theory]
+    [InlineData(2, 64, 64, false)]
+    [InlineData(1, 128, 128, false)]
+    [InlineData(3, 48, 16, false)]
+    [InlineData(2, 32, 48, true)]
+    public void RelativeAttention_FastPrecisionMatchesTheCpu(int heads, int dim, int valueDim, bool spans)
+    {
+        Gpu.Require();
+        var (graph, steps) = RelativeAttentionCase(heads, dim, valueDim, spans);
+        IProfiledSegment? segment = null;
+        Diff.Check("RelativeAttention", graph, steps, 1e-3, 1e-3, maxTokens: 160, what: $"fast h{heads} d{dim} dv{valueDim} spans={spans}",
+            precision: MatrixPrecision.Fast, inspect: m =>
+            {
+                segment = m.Segments[0] as IProfiledSegment;
+                if (segment is not null)
+                {
+                    segment.Profile = true;
+                }
+            });
+        if (segment is not null && Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixTensorOps) && Sharplight.Shaders.DiagnosticSwitches.RelativeAttentionTensorOps)
+        {
+            var names = segment.ProfileData.Keys;
+            Assert.True(names.Any(k => k.StartsWith("relattn-tm f16", StringComparison.Ordinal)) && names.Any(k => k.StartsWith("relattn-tm ", StringComparison.Ordinal) && !k.StartsWith("relattn-tm f16", StringComparison.Ordinal)),
+                string.Join("; ", names));
+        }
+    }
+
+    private static (ComputeGraph Graph, List<Step> Steps) RelativeAttentionCase(int heads, int dim, int valueDim, bool spans)
+    {
         var tg = new TG();
         var qc = tg.InF("qc", TG.T, heads, dim);
         var qp = tg.InF("qp", TG.T, heads, dim);
@@ -128,7 +168,7 @@ public sealed class SpeechOpsTests
             }).ToArray();
             return step.With((spanInput, ranges));
         }).ToList();
-        Diff.Check("RelativeAttention", tg.B.Build(), steps, 2e-4, 2e-4, maxTokens: 160, what: $"h{heads} d{dim} dv{valueDim} spans={spans}");
+        return (tg.B.Build(), steps);
     }
 
     /// <summary>
