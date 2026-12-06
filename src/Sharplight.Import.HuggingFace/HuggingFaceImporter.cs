@@ -33,14 +33,14 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     public ModelInspection? Inspect(ModelInspectionSource source) => HfInspector.Inspect(source);
 
     /// <inheritdoc/>
-    /// <remarks>True for a directory (or a <c>.safetensors</c> file inside one) that holds <c>config.json</c> and at least one <c>*.safetensors</c> file (a Decision 2.0 package keeps its weights in <c>backbone/</c>) or PyTorch <c>pytorch_model*.bin</c> shard (read through the restricted unpickler).</remarks>
+    /// <remarks>True for a directory (or a <c>.safetensors</c> file inside one) that holds <c>config.json</c> and at least one <c>*.safetensors</c> file (a Decision 2.0 package keeps its weights in <c>backbone/</c>) or PyTorch <c>pytorch_model*.bin</c> shard (read through the restricted unpickler); also a Prismatic VLA training run (<c>config.json</c> and <c>checkpoints/step-*.pt</c>, or one of those checkpoints).</remarks>
     public bool CanOpen(string path)
     {
         try
         {
             string? dir = ResolveDirectory(path);
             return dir != null && (IsMistralForm(path, dir) || File.Exists(Path.Combine(dir, "config.json"))
-                   && (SafetensorsCheckpoint.HasWeights(dir) || HfDecisionPackage.Find(dir) != null));
+                   && (SafetensorsCheckpoint.HasWeights(dir) || HfDecisionPackage.Find(dir) != null || PrismaticVlaHfMapping.Checkpoint(dir) != null));
         }
         catch (InvalidDataException)
         {
@@ -105,6 +105,13 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         if (IsInkling2DrafterPath(path) && Path.GetDirectoryName(Path.GetFullPath(path)) is { } parent && File.Exists(Path.Combine(parent, "config.json")))
         {
             return parent;
+        }
+
+        // A Prismatic VLA run's training checkpoint (<run>/checkpoints/step-*.pt): the run folder.
+        if (File.Exists(path) && path.EndsWith(".pt", StringComparison.OrdinalIgnoreCase) && Path.GetDirectoryName(Path.GetFullPath(path)) is { } checkpoints
+            && Path.GetFileName(checkpoints) == "checkpoints" && Path.GetDirectoryName(checkpoints) is { } run && File.Exists(Path.Combine(run, "config.json")))
+        {
+            return run;
         }
 
         if (File.Exists(path) && (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path) == HfConfig.MistralParamsFile
@@ -193,7 +200,10 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             throw new NotSupportedException($"{dir}: {string.Join(" ", problems)}");
         }
 
-        var checkpoint = SafetensorsCheckpoint.Open(weightsDir, torch);
+        // A Prismatic VLA run keeps its weights in a training checkpoint (checkpoints/step-*.pt, the state dicts under "model").
+        var checkpoint = config.ModelType == PrismaticVlaHfMapping.ModelType && PrismaticVlaHfMapping.Checkpoint(dir, path) is { } trainingCheckpoint
+            ? SafetensorsCheckpoint.OpenFiles(dir, [trainingCheckpoint], PrismaticVlaHfMapping.CheckpointOptions(torch))
+            : SafetensorsCheckpoint.Open(weightsDir, torch);
         List<IDisposable> owned = [checkpoint];
         try
         {

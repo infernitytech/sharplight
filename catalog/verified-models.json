@@ -53082,6 +53082,125 @@
       ]
     },
     {
+      "id": "minivla-libero90",
+      "name": "MiniVLA LIBERO-90",
+      "kind": "robot-action",
+      "family": "OpenVLA",
+      "architecture": "openvla",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "MiniVLA (Stanford ILIAD)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/Stanford-ILIAD/openvla-mini"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-prismatic",
+          "label": "F32 Prismatic training checkpoint",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 6790768104,
+          "companions": [
+            "qwen25-tokenizer"
+          ],
+          "requires": [
+            "tokenizer"
+          ],
+          "repository": "Stanford-ILIAD/minivla-libero90-prismatic",
+          "revision": "4289f87e8e00706e188c7a3a61fc6e7d72ab2564",
+          "include": [
+            "config.json",
+            "dataset_statistics.json",
+            "checkpoints/step-122500-epoch-55-loss=0.0743.pt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1516,
+              "gitOid": "22240d652b3bec9cefab6f87756c4a13e31bfb96"
+            },
+            {
+              "path": "dataset_statistics.json",
+              "size": 2060,
+              "gitOid": "1053d52ab04afedea3327cddc1c3cfb84172b468"
+            },
+            {
+              "path": "checkpoints/step-122500-epoch-55-loss=0.0743.pt",
+              "size": 5554882540,
+              "sha256": "0aded761f878fba6c851f816da1c2b31e2bc86ce3666c262264783a2314bbc7f"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "qwen25-tokenizer",
+          "role": "tokenizer",
+          "additionalRoles": [],
+          "intoVariantFolder": true,
+          "besideVariantFolder": false,
+          "label": "Qwen2.5 tokenizer",
+          "repository": "Qwen/Qwen2.5-0.5B",
+          "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json",
+            "merges.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "tokenizer.json",
+              "size": 7031645,
+              "gitOid": "443909a61d429dff23010e5bddd28ff530edda00"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 7228,
+              "gitOid": "ba7e4c5637b9732dadcd66286ce48334e8b31e9e"
+            },
+            {
+              "path": "vocab.json",
+              "size": 2776833,
+              "gitOid": "4783fe10ac3adce15ac8f358ef5462739852c569"
+            },
+            {
+              "path": "merges.txt",
+              "size": 1671839,
+              "gitOid": "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "openvla-mini\u0027s load_vla \u002B OpenVLA.predict_action on the Prismatic training checkpoint (greedy), float32 on the CPU and bfloat16 on CUDA",
+        "summary": "the 7 action tokens and actions identical to the float32 reference (and its bfloat16 CUDA run) on the CPU, Vulkan and CUDA; projector rows within 4.3e-6 rel RMS",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "a 224 px third-person image \u002B instruction \u2192 one 7-D end-effector delta action, Qwen2.5-0.5B with DINOv2 \u002B SigLIP (1B parameters), 256 bins over Qwen\u0027s extra tokens, q01 / q99 statistics of LIBERO-90 (dataset libero_90); a Prismatic training checkpoint, the tokenizer comes from Qwen/Qwen2.5-0.5B",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "Stanford-ILIAD/minivla-libero90-prismatic",
+            "formats": "Prismatic .pt; .slm"
+          }
+        }
+      ]
+    },
+    {
       "id": "pi0-libero",
       "name": "pi0 LIBERO (LeRobot)",
       "kind": "robot-action",
