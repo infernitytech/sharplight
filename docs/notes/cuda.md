@@ -102,6 +102,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   shuffles, stores) — F4_QOUT 591 → 570 µs. FP4 PPL moves ±0.1-0.2 % with tie-breaking alone (the same criterion summed in another order),
   so compare bit-exact replicas when a change should not alter numerics. Wide (1024-thread) decode norms can code FP4 four threads per group
   (`Fp4QuadCoding`, `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS`; opt-in: no decode gain measured).
+- Attention-gated output (#1480, docs/benchmarks/1480.md): a plain elementwise unit that is exactly `Mul(o, Sigmoid(gate))` over an attention
+  output read by nothing else (`FindAttentionGateGroups`; Qwen3.5 / 3.8 `attn_output_gate`) is computed in `attn_prefill_native.cu`'s epilogue
+  (`FN_GATE`: gate rows f32 or the q projection's bf16 plane from `G16_MIN` rows; `FN_F8OUT`: the o projection's E4M3 rows, quantize_fp8's
+  layout and arithmetic incl. `E4M3_UE8M0` and the dense scale copy `F8_XCAP`) in launches of their own (`attention <name> ·gate` /
+  `·gate →fp8`, gate pointer last) at the steps the f32 launch would pick a native variant without a mixed-step decode launch
+  (`PlanAttentionGate`); the unit runs at the other steps only (`AttentionGateServed`, `_launchCondition`), followed by quantize_fp8 into the
+  rows where the attention did not write them. Not for 16-bit projections (#1148's row form writes their ranged f16 copy as cheaply), batch-
+  invariant loads or under a launch condition. The sigmoid is Slang's on CUDA bit for bit (`exp` → `ex2.approx` of x · −log2 e, `rcp.rn`):
+  outputs are identical with `SHARPLIGHT_ATTN_GATE=0`. The gate loads come from L2 but sit at the end of every block (on the critical path of
+  a < 1-wave causal grid): one-at-a-time loads cost ~9 µs per Qwen3.5-0.8B layer, batches of 8 fragments loaded ahead (`FN_GB`) ~4 µs; an L2
+  prefetch at block start gains nothing (the rows are already in L2).
 - Attention-written FP4 rows (#1276, docs/benchmarks/1276.md): from 65 rows the prompt attention (`attn_prefill_native.cu`'s `FN_F4OUT`,
   then `fp4_rescale.cu`) writes the o projection's FP4 rows when every reader of the attention output is the FP4 GEMM (found through the
   `[T, HQ · DV]` reshape: `PrefillCopyCode(..., throughReshapes: true)`). It is a launch of its own (`attention <name> fp4`, the native
