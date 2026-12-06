@@ -7365,24 +7365,24 @@ gives the `audio-codec` model `qwen25_omni_token2wav` (`Qwen25OmniToken2WavAdapt
   three AMP blocks each (anti-aliased SnakeBeta: Kaiser-windowed sinc ×2 up / down with replicate padding, as `TorchActivation1d`), clamp ±1. Mels longer than
   3000 frames are vocoded in windows with 64 frames of context on each side (equal to the single pass within 1e-5).
 
-Checked (`Qwen25OmniToken2WavTests`, Sharplight.TextToSpeech.Tests, CPU on the Mac mini) against
+Checked (`Qwen25OmniToken2WavTests`, Sharplight.TextToSpeech.Tests, CPU on the Mac mini; CUDA rows on the RTX 5090, #1030, in brackets) against
 `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py ref` (transformers 5.25 `Qwen2_5OmniToken2WavModel`, f32, the reference's
 noise; it loads only the `token2wav.*` tensors), relative RMS:
 
 | check | tiny random (30 codes) | Qwen2.5-Omni-3B (100 codes, Chelsie) |
 |---|---|---|
 | time points, Kaiser filter | exact (1e-7) | — |
-| speaker conditions (ECAPA of the reference mel, both guidance rows) | 3.3e-7 | 1.1e-6 |
-| first DiT evaluation (t = 0), conditioned / unconditioned | 4.5e-7 / 2.8e-7 | 7.2e-7 / 8.2e-7 |
-| flow mel (9 RK4 steps) | 3.5e-7 | 4.7e-7 |
-| BigVGAN waveform from the reference mel | 4.9e-7 | 9.5e-5 |
+| speaker conditions (ECAPA of the reference mel, both guidance rows) | 3.3e-7 [2.9e-7] | 1.1e-6 [4.7e-7] |
+| first DiT evaluation (t = 0), conditioned / unconditioned | 4.5e-7 / 2.8e-7 [4.7e-7 / 3.0e-7] | 7.2e-7 / 8.2e-7 [8.0e-7 / 8.7e-7] |
+| flow mel (9 RK4 steps) | 3.5e-7 [3.6e-7] | 4.7e-7 [8.0e-7] |
+| BigVGAN waveform from the reference mel | 4.9e-7 [4.5e-7] | 9.5e-5 [9.6e-5] |
 | codes → audio end to end, `.slm` round trip | pass, identical | pass, identical |
-| time (first run, compiles included) | 0.43 s for 0.6 s of audio | 37.4 s for 2.0 s of audio |
+| decode time, cold (compiles included) / warm: CPU M6; [CUDA RTX 5090]; CPU EPYC 7543 | 0.43 s for 0.6 s of audio; [1.95 / 0.02 s]; 0.66 / 0.21 s | 37.4 s for 2.0 s of audio; [4.9 / 0.28 s]; 16-31 / 15-30 s (suite load) |
 
 The tiny folder `~/models/hf/tiny-random-qwen2_5-omni-speech` (the #869 tiny thinker plus a random talker and token2wav, `make_..._reference.py make-tiny`) is artifact
 `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` (into `~/models/hf`), the 3B references `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`
 (into `~/models/hf/Qwen2.5-Omni-3B`). The talker is section 45.4 (#1028). Not done: the conversation (thinker → talker → token2wav as `ISpeechConversation`, chat audio
-output, streaming; #1029; catalog entry there), GPU rows (#1030).
+output, streaming; #1029; catalog entry there), Metal and Vulkan rows (#1867, #1868; CUDA errors are float32-level, so CUDA has the CPU bounds).
 
 ### 45.3 Kyutai delayed-streams TTS (2026-12-02, issue #930)
 
