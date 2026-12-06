@@ -354,6 +354,23 @@ public class GlinerTests
         public int GetHashCode(float obj) => 0;
     }
 
+    /// <summary>
+    /// The head holds MaxSequencesPerPass short windows of 64 words where its widest activation stays within 128 MB (#1859): gliner_small
+    /// (D = 512: 8 KB per span) 512 groups of 32 spans, so 64 texts of ~20 words (5-7 groups each) share one pass; the tiny models 64 short
+    /// windows (64 x 8 span groups at max_width 4, 64 x 2 word groups); the token-level scorer of gliner-multitask-large-v0.5 ([words, 64 types,
+    /// 2048] f32, 512 KB per word) keeps one full window (508 words).
+    /// </summary>
+    [Theory]
+    [InlineData("gliner_small-v2.1", 512)]
+    [InlineData("tiny-random-gliner", 512)]
+    [InlineData("tiny-random-gliner-token", 128)]
+    [InlineData("gliner-multitask-large-v0.5", 16)]
+    public void Head_holds_short_windows_within_its_budget(string model, int groups)
+    {
+        RequireModel(Path(model));
+        Assert.Equal(groups, Load(model, "cpu").HeadGroupCount);
+    }
+
     public static TheoryData<string, string> BatchModels => new()
     {
         { "tiny-random-gliner", "cpu" }, { "tiny-random-gliner", "vulkan" }, { "tiny-random-gliner-noent", "cpu" },

@@ -50,6 +50,18 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     internal const int MaxSequencesPerPass = 64;
 
     private const int GroupRows = WellKnown.EntityGroupRows;
+
+    /// <summary>Span (or word) groups of <see cref="GroupRows"/> rows one pass of the extraction graph holds (<see cref="HeadGroups"/>).</summary>
+    internal int HeadGroupCount => _maxGroups;
+
+    /// <summary>Words of a short window: the head is sized for <see cref="MaxSequencesPerPass"/> of them (#1859).</summary>
+    internal const int ShortWindowWords = 64;
+
+    /// <summary>
+    /// Bound of the head's widest per-row activation (span representations [rows, 4D] f32; token-level scorer [words, C, 4D] f32) when it
+    /// is sized beyond one full window for short windows (#1859).
+    /// </summary>
+    internal const long HeadBytes = 128L << 20;
     private readonly bool _embedEntityToken;
     private readonly bool _wordPrefixSpace;
     private readonly RunParameters _run = new();
@@ -85,9 +97,9 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         MaxWords = Math.Max(1, Math.Min(maxWords, MaxSequenceLength - 4));
         // Token-level spans are bounded by the window only (TokenDecoder has no width limit).
         MaxEntityWords = TokenLevel ? MaxWords : Int(md, CanonicalKeys.GlinerMaxWidth);
-        // Several windows per pass (#1015): the head's rows stay bounded by one full window (its spans, or its words for token-level
-        // models), in groups of GroupRows; a pass packs windows up to that, the batch tokens and MaxSequencesPerPass.
-        _maxGroups = (int)(((TokenLevel ? MaxWords : (long)MaxWords * MaxEntityWords) + GroupRows - 1) / GroupRows);
+        // Several windows per pass (#1015): a pass packs windows up to the head's rows (in groups of GroupRows), the batch tokens and
+        // MaxSequencesPerPass. The head holds one full window, or (#1859) MaxSequencesPerPass short windows while that stays in HeadBytes.
+        _maxGroups = HeadGroups(def, TokenLevel, MaxWords, MaxEntityWords);
         _maxTokens = Math.Max(MaxSequenceLength, model.Options.MaxBatchTokens);
         var symbols = new Dictionary<string, long>
         {
@@ -133,6 +145,42 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         }
 
         Metadata = new TaskClientMetadata(ModelKinds.EntityExtraction, def.Name, def.Architecture);
+    }
+
+    /// <summary>
+    /// Span (or word) groups of the extraction head: at least one full window of <paramref name="maxWords"/> words, and up to
+    /// <see cref="MaxSequencesPerPass"/> windows of <see cref="ShortWindowWords"/> words while the head's widest activation stays within
+    /// <see cref="HeadBytes"/> (#1859; one long window would otherwise bound a pass of short texts to a few windows).
+    /// <c>SHARPLIGHT_GLINER_HEAD_GROUPS</c> sets the groups (a measurement override; at least one full window).
+    /// </summary>
+    internal static int HeadGroups(ModelDefinition def, bool tokenLevel, int maxWords, int maxEntityWords)
+    {
+        long full = tokenLevel ? maxWords : SpanCount(maxWords, maxEntityWords);
+        int fullGroups = (int)((full + GroupRows - 1) / GroupRows);
+        if (FeatureToggles.ReadInt("SHARPLIGHT_GLINER_HEAD_GROUPS") is { } forced && forced > 0)
+        {
+            return Math.Max(fullGroups, forced);
+        }
+
+        int shortWords = Math.Min(ShortWindowWords, maxWords);
+        long shortGroups = (long)MaxSequencesPerPass * (((tokenLevel ? shortWords : SpanCount(shortWords, maxEntityWords)) + GroupRows - 1) / GroupRows);
+        long rowBytes = HeadRowBytes(def, tokenLevel);
+        long budgetGroups = rowBytes > 0 ? HeadBytes / rowBytes / GroupRows : 0;
+        return (int)Math.Max(fullGroups, Math.Min(shortGroups, budgetGroups));
+    }
+
+    // Bytes per head row of the widest activation: span representations' MLP [rows, 4D] f32, the token-level scorer [words, C, 4D] f32
+    // (0 when the weights are not there: the head stays at one full window).
+    private static long HeadRowBytes(ModelDefinition def, bool tokenLevel)
+    {
+        string name = tokenLevel ? "gliner.scorer.in.pair.weight" : "gliner.span.out.in.weight";
+        if (!def.Weights.TryGetValue(name, out var weight) || weight.Shape.Rank != 2)
+        {
+            return 0;
+        }
+
+        long width = Math.Max(weight.Shape[0].Fixed, weight.Shape[1].Fixed);
+        return width * sizeof(float) * (tokenLevel ? Architectures.GlinerSpanHead.TypeCapacity : 1);
     }
 
     // The tokens of one pre-split word or entity type (gliner's is_split_into_words), with the space a ByteLevel add_prefix_space puts in front.
