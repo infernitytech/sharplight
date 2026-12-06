@@ -651,7 +651,7 @@ reports the prompt tokens it reused from a session's previous request (`cached_t
   samples with 0.7 / top-k 40 / top-p 0.95 by default; the C API does not use it. Set the values you want explicitly. A struct zeroed
   by hand (`struct_size` set) samples greedily.
 - **Result** (`sharplight_chat_result`, one `sharplight_free`): `text`, `finish_reason` (`STOP`, `LENGTH`, `TIMEOUT` with the text so
-  far, `TOOL_CALLS` with `tool_calls`), `prompt_tokens`, `cached_tokens` (of the prompt, from the prefix cache), `generated_tokens`, and the engine's timings
+  far, `TOOL_CALLS` with `tool_calls`), `prompt_tokens`, `cached_tokens` (of the prompt, from the session's reused context), `generated_tokens`, and the engine's timings
   `queue_ms`, `prefill_ms` (from getting a slot to the first token), `decode_ms`, `total_ms`.
 - **Failures are errors** (#660): a generation the device or the sampler fails returns `INTERNAL` with the engine's message, never an
   empty answer. A request cut off by `sharplight_model_unload` (after its `drain_ms`) returns `INVALID_STATE`.
@@ -663,7 +663,7 @@ reports the prompt tokens it reused from a session's previous request (`cached_t
 ### Warm-up
 
 `sharplight_model_warm_up(model, prefix, &result, &error)` prefills the prompt prefix that requests starting with `prefix`'s messages
-share into the prefix cache, without an answer: typically the system message, with the schema's instruction when `json_schema` is set.
+share into the session's reusable context, without an answer: typically the system message, with the schema's instruction when `json_schema` is set.
 `on_audio` and `voice` are ignored (a spoken answer's prompt differs: its template variables and the voice's system prompt).
 The prefix is everything the template renders before the text of a following user message (its turn header included), so later
 `sharplight_model_chat` calls with the same leading messages, `json_schema` and flags find it cached (`cached_tokens`). The schema's

@@ -1,5 +1,7 @@
 # Benchmarks: Sharplight vs llama.cpp vs vLLM
 
+> Serving, many-stream, ITL and speculative-decoding results in this file and in `docs/benchmarks/` were measured on the batching engine and its speculators, which are Sharplight Server features since #1947 (the open engine serves one request at a time per session). Kernel, single-stream, load-time and ONNX results are unaffected.
+
 Baseline measured on 2026-11-13. Measurement only: nothing under `src/` or `tests/` was modified. All scripts and raw results
 (JSON/JSONL/text, GPU snapshots, server logs) live in [`bench/`](../bench) and [`bench/results/`](../bench/results).
 

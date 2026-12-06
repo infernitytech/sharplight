@@ -155,8 +155,8 @@ kinds the file-size estimate of the footprint (weights plus a quarter for activa
 
 `responseFormatHint` (defaults or per model, chat models, default `true`; #650): `false` leaves the JSON instruction of a
 `response_format` / `output_format` out of the system prompt (`ModelServiceOptions.ResponseFormatHint`); the grammar still enforces
-the format, and the prompt equals the one without a format, so prefix-cache warm-ups need not repeat the schema. Requests override it
-with `response_format_hint`; see docs/api-overview.md "JSON response formats and the prompt" and docs/kv-cache.md 2.6.
+the format, and the prompt equals the one without a format, so a session's reusable context (and a batching engine's prefix cache) does not depend on the schema. Requests override it
+with `response_format_hint`; see docs/api-overview.md "JSON response formats and the prompt".
 
 Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names, the toggles named stay process-wide overrides):
 
@@ -186,10 +186,12 @@ Engine defaults that changed on 2026-11-23 (can be set back):
 | block-scaled FP8 (device feature `block_scaled_fp8`; turn it off with the host's or a model's `disabledFeatures`, was `blockScaledFp8`) | on | models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x): about 2 % more serving throughput at 64 streams, perplexity +0.3 to +0.8 % against the checkpoints' f32 scales, the form vLLM uses by default. Disabling the feature keeps the f32 scales. No effect on other models and devices (docs/cuda.md, "Block-scaled FP8 by default"). `SHARPLIGHT_FP8_BLOCK_SCALED=1\|0` overrides it for the process |
 
 Batching and scheduling knobs (micro-batches, prefill chunk, prefix cache, step tokens, latency-bounded steps, wave hold, KV admission, KV state snapshots,
-KV window slots, speculation batch limit) and the speculative-decoding keys (`ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`, #1947) are not hosting keys (#1946): the open packages run the sequential engine (`SequentialEngineFactory`, one request
-at a time per session, one token per step; `slots` sessions run side by side, default 1; `maxQueue` bounds the FIFO queue). Speculative decoding (prompt-lookup, draft heads, drafters) is a Sharplight Server feature too; the hosting JSON rejects its keys like the batching ones. Dynamic batching is part of Sharplight Server, which
-registers its own `IGenerationEngineFactory` (`BatchingEngineFactory`) and configures these knobs on `BatchingEngineOptions`. Register another factory with
-`services.AddSingleton<IGenerationEngineFactory>(...)` before or after `AddSharplightHosting()` (the default is only a `TryAdd`).
+KV window slots, speculation batch limit) and the speculative-decoding keys (`ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`) are not hosting
+keys (#1946, #1947): the hosting JSON rejects them as unknown keys. The open packages run the sequential engine (`SequentialEngineFactory`, one request
+at a time per session, one token per step; `slots` sessions run side by side, default 1; `maxQueue` bounds the FIFO queue). Dynamic batching and
+speculative decoding are Sharplight Server features: it registers its own `IGenerationEngineFactory` and takes these knobs in its own configuration.
+Register another factory with `services.AddSingleton<IGenerationEngineFactory>(...)` before or after `AddSharplightHosting()` (the default is only a `TryAdd`).
+`kvCacheTokens` sizes a batching engine's shared KV pool; the sequential engine ignores it.
 
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat

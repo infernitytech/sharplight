@@ -16,8 +16,8 @@ namespace Sharplight.Cli;
 /// <param name="CorsOrigins">Allowed CORS origins.</param>
 /// <param name="Slots">Default requests that run at the same time per model (sequential engine sessions).</param>
 /// <param name="MaxQueue">Waiting requests per model before answering 429.</param>
-/// <param name="KvCacheTokens">Paged KV cache size in tokens shared by the slots; null: the default (every slot's full context, paged
-/// with prefix caching where the device supports it); 0: the contiguous per-slot cache.</param>
+/// <param name="KvCacheTokens">KV budget in tokens for an engine whose sequences share one KV pool (ChatModelOptions.KvCacheTokens); the
+/// open sequential engine keeps one context per session and ignores it.</param>
 /// <param name="MmprojPath">Default vision projector.</param>
 /// <param name="ChatTemplatePath">Chat template file replacing the models' own.</param>
 /// <param name="SamplingOverrides">Sampling for requests that leave fields out, over each model's recommended sampling (<c>--temp</c>, <c>--top-k</c>, <c>--top-p</c>, <c>--min-p</c>; unset fields: the model's, else llama.cpp's defaults).</param>
