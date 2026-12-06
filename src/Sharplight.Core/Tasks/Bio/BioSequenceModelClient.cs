@@ -21,6 +21,8 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     private readonly string[] _vocabulary;
     private readonly int _hidden;
     private readonly int _maskId;
+    private PackedBatchRunner? _contacts;   // compiled at the first contact prediction
+    private float[]? _contactWeights;
 
     /// <summary>Compiles the masked-LM graph of <paramref name="model"/> onto its devices.</summary>
     /// <exception cref="NotSupportedException">The model has no <see cref="WellKnown.PredictMaskedGraph"/> or no mask token.</exception>
@@ -57,6 +59,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         MaskToken = _tokenizer.TokenString(_maskId) ?? "<mask>";
         Alphabet = def.SourceMetadata.TryGetValue(CanonicalKeys.BioSequenceAlphabet, out var alphabet) && alphabet is string a ? a : "protein";
         MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
+        PredictsContacts = def.Graphs.ContainsKey(WellKnown.PredictContactsGraph);
         Metadata = new TaskClientMetadata(ModelKinds.BioSequence, def.Name, def.Architecture);
     }
 
@@ -71,6 +74,8 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     public int EmbeddingLength => _hidden;
 
     public int MaxSequenceLength { get; }
+
+    public bool PredictsContacts { get; }
 
     private int Width => _vocabulary.Length + _hidden;
 
@@ -112,6 +117,19 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         var parsed = variants.Select(v => (Text: v, Substitutions: Resolve(BioVariants.Parse(v), residues, v))).ToList();
         var method = options?.Method ?? BioVariantScoring.MaskedMarginal;
         return BackgroundCompute.RunAsync<IReadOnlyList<BioVariantScore>>(_gate, () => Score(encoded, parsed, method), cancellationToken);
+    }
+
+    public Task<BioContactMap> PredictContactsAsync(string sequence, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sequence);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!PredictsContacts)
+        {
+            throw new NotSupportedException($"Model '{_model.Definition.Name}' has no contact-prediction head ('{WellKnown.PredictContactsGraph}' graph).");
+        }
+
+        var encoded = Encode(sequence);
+        return BackgroundCompute.RunAsync(_gate, () => PredictContacts(encoded), cancellationToken);
     }
 
     // The tokens of a sequence with its special tokens, and the span of its residue tokens.
@@ -197,6 +215,27 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
             }
 
             return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray());
+        }
+        catch
+        {
+            buffer.Dispose();
+            throw;
+        }
+    }
+
+    private BioContactMap PredictContacts(Encoded e)
+    {
+        // The queries and keys of every attention layer, one row per token; the maps and the regression run on the host (BioContactHead).
+        _contacts ??= TextEmbedderClient.Compile(_model, WellKnown.PredictContactsGraph, WellKnown.AttentionQueriesKeysOutput, MaxSequenceLength);
+        var def = _model.Definition;
+        _contactWeights ??= WeightValues.ReadFloats(def.Weights[Architectures.ContactPredictionHead.RegressionWeight]);
+        float bias = def.Weights.TryGetValue(Architectures.ContactPredictionHead.RegressionBias, out var b) ? WeightValues.ReadFloats(b)[0] : 0f;
+        using var rows = _contacts.Run([new PackedSequence(e.Tokens)], _model.BufferPool);
+        var buffer = _model.BufferPool.Rent<float>(e.Count * e.Count);
+        try
+        {
+            BioContactHead.Compute(rows.Memory, e.Tokens.Length, _contactWeights, bias, e.First, e.Count, buffer.Memory);
+            return new BioContactMap(buffer, e.Tokens.AsSpan(e.First, e.Count).ToArray());
         }
         catch
         {
@@ -319,6 +358,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     public void Dispose()
     {
         _runner.Dispose();
+        _contacts?.Dispose();
         _gate.Dispose();
     }
 

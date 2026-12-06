@@ -233,6 +233,16 @@ public class FamilyGenerationTests
         new("Qwen4-35B-A3B Q4_K_M GGUF (llama.cpp)", "gguf/Qwen4-35B-A3B/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf", "def fibonacci(n):", "text", [],
             "\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef",
             NeedsCpuFallback: true, Large: true, Tokens: 32),
+        // Qwen4-35B-A3B BF16 release (Qwen/Qwen4-35B-A3B@849378c8, 114 GB; tokenizer and template from tokenizer-compat/): transformers
+        // 5.27.0.dev0 bf16 on the GPU greedy ids (docs/model-support/1393.md). Where the BF16 weights do not fit, the rest runs on the CPU.
+        // "The capital of France is": 8 tokens; step 9 is a near-tie in transformers bf16 (" Lyon" -0.894 vs runner-up -1.144), which Sharplight's CUDA run takes the other side of.
+        new("Qwen4-35B-A3B BF16 HF (transformers)", "hf/Qwen4-35B-A3B", "The capital of France is", "ids",
+            [11751, 13, 561, 6511, 314, 9338, 369, 524], "", NeedsCpuFallback: true, Large: true),
+        new("Qwen4-35B-A3B BF16 HF, chat turn (transformers)", "hf/Qwen4-35B-A3B",
+            "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n<|im_start|>user\nList the first ten prime numbers, separated by commas.<|im_end|>\n<|im_start|>assistant\n<think>", "ids",
+            [760, 1156, 6587, 279, 1118, 5600, 9944, 4947, 18101, 539, 73982, 13, 8722, 25, 220, 17, 11, 220, 18, 11, 220, 20, 11, 220, 22, 11, 220, 16, 16, 11,
+             220, 16, 18, 11, 220, 16, 22, 11, 220, 16, 24, 11, 220, 17, 18, 11, 220, 17, 24, 13, 248069, 17, 11, 220, 18, 11, 220, 20, 11, 220, 22, 11, 220, 16], "",
+            NeedsCpuFallback: true, Large: true),
         // Generic-decoder families (waves 0 and 2 of docs/model-support.md section 5).
         .. DecoderFamilyCases.All,
         // Routed-MoE families, gpt-oss and BitNet (waves 3 and 6).

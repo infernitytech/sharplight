@@ -5,7 +5,7 @@ namespace Sharplight.Architectures;
 /// <summary>Graph pieces of pre-norm transformer towers: layer norm, activations and the encoder layer stack with optional LayerScale.</summary>
 internal static class TowerBlocks
 {
-    /// <summary>The named MLP activation: gelu (erf), gelu_tanh, quick_gelu, relu or silu.</summary>
+    /// <summary>The named MLP activation: gelu (erf), gelu_tanh, quick_gelu, relu, silu or tanh.</summary>
     public static Value Activation(GraphBuilder b, Value t, string act) => act switch
     {
         "gelu" => b.Unary("Gelu", t),
@@ -13,6 +13,7 @@ internal static class TowerBlocks
         "quick_gelu" => b.Mul(t, b.Sigmoid(b.Scale(t, 1.702f))),
         "relu" => b.Unary("Relu", t),
         "silu" => b.Silu(t),
+        "tanh" => b.Unary("Tanh", t),
         _ => throw new NotSupportedException($"Unknown mlp.activation '{act}'."),
     };
 

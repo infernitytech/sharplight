@@ -29,9 +29,12 @@ public sealed record DeviceInfo
 
     /// <summary>
     /// The key of the physical device: the canonical <see cref="Uuid"/> (<see cref="NormalizeUuid"/>), else <c>provider:index</c>. Devices
-    /// of different providers with the same key are one physical device (one GPU, one memory) and count once.
+    /// of different providers with the same key are one physical device (one GPU, one memory) and count once. An all-zero UUID (some
+    /// Vulkan drivers and software renderers report <c>000…0</c>) is no identity and counts as none (#1825).
     /// </summary>
-    public string PhysicalId => NormalizeUuid(Uuid) ?? $"{Provider}:{Index}";
+    public string PhysicalId => NormalizeUuid(Uuid) is { } uuid && !IsAllZero(uuid) ? uuid : $"{Provider}:{Index}";
+
+    private static bool IsAllZero(string uuid) => uuid.All(digit => digit == '0');
 
     /// <summary>Whether <paramref name="other"/> is the same physical device (the same <see cref="PhysicalId"/>), possibly through another provider.</summary>
     /// <param name="other">The other device.</param>

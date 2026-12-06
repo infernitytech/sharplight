@@ -194,6 +194,30 @@
       ]
     },
     {
+      "id": "qwen4-35b-a3b",
+      "entry": "qwen4-35b-a3b",
+      "source": "bf16-safetensors",
+      "reference": "BF16",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA with CPU offload: PPL 7.924 vs 7.729 (BF16), mean KL 0.1199, top-1 85.5 %; llama.cpp b13023's Q4_K_M of the same checkpoint in Sharplight: PPL 7.941, mean KL 0.1186 (llama-perplexity, CUDA: PPL 7.979, KL 0.1240). This model's own BF16 noise floor is KL 0.009 (BF16 package at 256- vs 512-row prompt steps). #1393.",
+          "recommended": true
+        },
+        {
+          "id": "q6-k",
+          "quantize": "Q6_K",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA with CPU offload: PPL 7.706 vs 7.729 (BF16), mean KL 0.0348, top-1 92.3 %; llama.cpp b13023's Q6_K of the same checkpoint in Sharplight: PPL 7.716, mean KL 0.0347 (llama-perplexity, CUDA: PPL 7.673, KL 0.0373). This model's own BF16 noise floor is KL 0.009 (BF16 package at 256- vs 512-row prompt steps). #1393."
+        },
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA with CPU offload: PPL 7.747 vs 7.729 (BF16), mean KL 0.0210, top-1 95.0 %; llama.cpp b13023's Q8_0 of the same checkpoint in Sharplight: PPL 7.759, mean KL 0.0221 (llama-perplexity, CUDA: PPL 7.726, KL 0.0264). This model's own BF16 noise floor is KL 0.009 (BF16 package at 256- vs 512-row prompt steps). #1393."
+        }
+      ]
+    },
+    {
       "id": "qwen3-0.6b",
       "entry": "qwen3-0.6b",
       "source": "bf16-safetensors",

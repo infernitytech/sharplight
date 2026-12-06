@@ -298,7 +298,7 @@ public static class CanonicalKeys
     public const string RecognitionTasks = "recognition.tasks";
     /// <summary>Rows a sequence classification head reads (string): "cls" (the first row, default) or "mean" (the average of the rows).</summary>
     public const string ClassifierPooling = "classifier.pooling";
-    /// <summary>Activation after the dense layer of a sequence classification head (<c>classifier.pre</c>): "gelu", "gelu_tanh", "relu", "silu" (string).</summary>
+    /// <summary>Activation after the dense layer of a sequence classification head (<c>classifier.pre</c>): "gelu", "gelu_tanh", "relu", "silu", "tanh" (string).</summary>
     public const string ClassifierHeadActivation = "classifier.head_activation";
     /// <summary>Activation applied to classifier logits to get a score: "sigmoid", "softmax", "none" (string).</summary>
     public const string ClassifierActivation = "classifier.activation";

@@ -234,7 +234,7 @@ public sealed class ModelKindTests
     public async Task Library_ShowsKinds_AndFiltersByThem()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("llama", ModelKinds.TextGeneration), Entry("sd", "robotics"),
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("llama", ModelKinds.TextGeneration), Entry("sd", ModelKinds.RobotAction),
             Entry("whisper", ModelKinds.SpeechRecognition, inferred: true)]);
         var library = CreateLibrary(services);
         await library.RefreshAsync();
@@ -248,7 +248,7 @@ public sealed class ModelKindTests
         Assert.Contains("cannot run models of this kind yet", library.Entries[2].KindToolTip, StringComparison.Ordinal);
         Assert.Contains("guessed", library.Entries[3].KindToolTip, StringComparison.Ordinal);
 
-        library.SelectedKindFilter = library.KindFilters.Single(filter => filter.Kind == "robotics");
+        library.SelectedKindFilter = library.KindFilters.Single(filter => filter.Kind == ModelKinds.RobotAction);
         Assert.Equal(["sd"], library.VisibleEntries.Select(entry => entry.Id));
         Assert.False(library.IsFilteredEmpty);
 
@@ -262,10 +262,10 @@ public sealed class ModelKindTests
     public async Task Library_FilterFollowsDeletes_AndFallsBackToAllKinds()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "robotics")]);
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", ModelKinds.RobotAction)]);
         var library = CreateLibrary(services);
         await library.RefreshAsync();
-        library.SelectKind("robotics");
+        library.SelectKind(ModelKinds.RobotAction);
 
         var sd = library.Entries.Single(entry => entry.Id == "sd");
         await library.DeleteCommand.ExecuteAsync(sd);
@@ -281,7 +281,7 @@ public sealed class ModelKindTests
     public async Task Library_DoesNotLoadAKindTheEngineCannotRun()
     {
         using var services = new TestServices();
-        services.Library.Entries.Add(Entry("sd", "robotics"));
+        services.Library.Entries.Add(Entry("sd", ModelKinds.RobotAction));
         var library = CreateLibrary(services);
         await library.RefreshAsync();
 
@@ -323,14 +323,14 @@ public sealed class ModelKindTests
     public async Task TasksPage_CountsModelsPerKind_AndRoutesTheCards()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "robotics"), Entry("sd2", "robotics")]);
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", ModelKinds.RobotAction), Entry("sd2", ModelKinds.RobotAction)]);
         services.Runtime.Add(new FakeModel("qwen"));
         var navigator = new FakeNavigator();
         var page = new TasksPageViewModel(services.Services, navigator);
         await page.ActivateAsync();
 
         var text = page.Kinds.Single(card => card.Info.Id == ModelKinds.TextGeneration);
-        var image = page.Kinds.Single(card => card.Info.Id == "robotics");
+        var image = page.Kinds.Single(card => card.Info.Id == ModelKinds.RobotAction);
         Assert.Equal(1, text.LibraryCount);
         Assert.Equal(1, text.ResidentCount);
         Assert.Equal("1 in library, 1 resident", text.Summary);
@@ -344,7 +344,7 @@ public sealed class ModelKindTests
         image.OpenCommand.Execute(null);
         image.BrowseCommand.Execute(null);
         image.ShowLibraryCommand.Execute(null);
-        Assert.Equal(["chat", "library:robotics", "discover:Robotics", "library:robotics"], navigator.Visited);
+        Assert.Equal(["chat", "library:" + ModelKinds.RobotAction, "discover:Robotics", "library:" + ModelKinds.RobotAction], navigator.Visited);
 
         // A kind without a Hub task (video enhancement) browses the verified list of its kind.
         page.Kinds.Single(card => card.Info.Id == ModelKinds.VideoEnhancement).BrowseCommand.Execute(null);

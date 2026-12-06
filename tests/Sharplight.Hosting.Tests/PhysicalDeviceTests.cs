@@ -32,6 +32,16 @@ public sealed class PhysicalDeviceTests
     }
 
     [Fact]
+    public void PhysicalDevices_KeepDevicesWithAnAllZeroUuidApart()
+    {
+        const string zero = "00000000000000000000000000000000";
+        using var inventory = Inventory(new ListedProvider("vulkan", [Gpu("vulkan", 0, VulkanSpelling), Gpu("vulkan", 1, zero), Gpu("vulkan", 2, zero)]));
+
+        Assert.Equal(["vulkan:0", "vulkan:1", "vulkan:2"], inventory.PhysicalDevices.Select(device => device.Id));
+        Assert.DoesNotContain(inventory.Devices, inventory.IsAlias);
+    }
+
+    [Fact]
     public void ChooseAuto_ComparesTheSharedGpuOnce()
     {
         // The alias would report the same free memory; with more than the other provider's view it must still not be chosen.

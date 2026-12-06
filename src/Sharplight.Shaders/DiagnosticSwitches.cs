@@ -2295,6 +2295,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool ResidualGemm { get; } = IsNotZero("SHARPLIGHT_RESIDUAL_GEMM");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_RESIDUAL_BF16=1</c>: a bf16 residual stream at prompt sizes (#1483, <c>GraphLowerer.ResidualBf16MinRows</c>) — the residual
+    /// GEMM stores of #1149 read and write the residual as bf16 and the row norms load it so; a precision change (an 8-bit mantissa for the
+    /// hidden state between layers), off by default; <c>=0</c> or unset: f32.
+    /// </summary>
+    public static bool? ResidualBf16 { get; } = ReadBool("SHARPLIGHT_RESIDUAL_BF16");
+
     /// <summary>Opt-in (<c>SHARPLIGHT_FP8_SHORT_TILES=1</c>): the fp8 GEMM takes 64-row tiles above 64 rows where they pad fewer rows.</summary>
     public static bool Fp8ShortTiles { get; } = IsSet("SHARPLIGHT_FP8_SHORT_TILES");
 
@@ -2412,6 +2419,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>Two alternating slots for the decoded codebook panels (<c>SHARPLIGHT_CODEBOOK_PANEL_SLOTS</c>), null: the target's default (#635).</summary>
     public static bool? CodebookPanelSlots { get; } = ReadBool("SHARPLIGHT_CODEBOOK_PANEL_SLOTS");
+
+    /// <summary>
+    /// Most rows of the batches whose codebook (AQLM 1x16) products the hand-written f16 GEMM decodes in its weight tile loads instead of
+    /// reading a decoded panel (<c>SHARPLIGHT_CODEBOOK_TILE_DECODE_MAX_ROWS=n</c>, 0: never), null: the default (#1321).
+    /// </summary>
+    public static int? CodebookTileDecodeMaxRows { get; } = ReadInt("SHARPLIGHT_CODEBOOK_TILE_DECODE_MAX_ROWS");
 
     private static string? Read(string name) => FeatureToggles.Read(name);
     private static bool? ReadBool(string name) => FeatureToggles.ReadBool(name);

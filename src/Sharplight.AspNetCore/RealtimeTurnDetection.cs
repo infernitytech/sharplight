@@ -9,7 +9,11 @@ namespace Sharplight.AspNetCore;
 /// <param name="Threshold">Activation threshold in [0, 1] (0.5 by default); higher needs louder audio, or with a detector a higher speech probability.</param>
 /// <param name="PrefixPadding">Audio before the detected start that the turn includes (300 ms by default).</param>
 /// <param name="SilenceDuration">Silence that ends a turn (500 ms by default).</param>
-internal sealed record RealtimeTurnDetection(string Type, float Threshold, TimeSpan PrefixPadding, TimeSpan SilenceDuration)
+/// <param name="Model">
+/// The voice activity model the client named (Sharplight's extension <c>turn_detection.model</c>, or the query's <c>vad_model</c>; #1786): a voice-activity model of the
+/// host or an <see cref="Audio.IVoiceActivityDetector"/> registered under that key. <see langword="null"/> = the server's choice.
+/// </param>
+internal sealed record RealtimeTurnDetection(string Type, float Threshold, TimeSpan PrefixPadding, TimeSpan SilenceDuration, string? Model = null)
 {
     /// <summary>OpenAI's defaults.</summary>
     public static RealtimeTurnDetection Default { get; } = new("server_vad", 0.5f, TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(500));

@@ -15,6 +15,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Vision task models (#20, docs/model-support.md section 14): references from `tools/vision-reference.py <dir> <image>` (68a2a82ba96a: venv `~/venvs/internvl`,
   transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself
   moves 3-8 % under 8-bit-sized noise) are compared on an image already at the processor size, since the host resize rounds to 8 bits per pass.
+  The host resize (`VisionPreprocessor.ResizeInto`, `ImageProcessor`) is Pillow's fixed-point 8-bit resample bit for bit (#1808, `ImageResampling.FixedCoefficients`;
+  Vision `PillowResizeTests` against hashes from `tests/Sharplight.Vision.Tests/tools/pillow_resize_hashes.py`); torchvision's uint8 resize (int16 taps) still
+  differs from it in single values by one level (#1846).
   transformers' `SwinBackbone` passes `always_partition` (windows and shifts also on grids not larger than the window); `SwinBackbone` (Core) follows it.
   Mask2Former instance / panoptic (#723): `IUniversalSegmenter` over graph `segment_queries`, host post-processing in `Mask2FormerPostProcessing` (a port of
   transformers' processor, including `compute_segments`' id reuse for fused classes); kind stays `image-segmentation-semantic` and `UniversalSegmenterFactory`
@@ -61,6 +64,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `ModelInspector` marks it when that mmproj is beside it. fedora-ws has `~/models/gguf/GLM-OCR-GGUF` (Q8_0 pair + the #858 refs; `GlmOcrTests.Gguf_pair_*`). The Mac mini
   has `~/models/vision-r10/glm-ocr` with references (artifact `refs/glm-ocr-refs-issue-858.tar.gz`, Georgia font: not the Linux refs' DejaVu image).
 
+- Robot actions (#29, `robot-action`, `Sharplight.Robotics.IRobotActionPredictor`): OpenVLA is `OpenVlaHfMapping` (Llama-2 via `DecoderHfMapping` with
+  transformers' `LlamaConfig` defaults: the checkpoint's `text_config` only has model type and padded vocabulary) + `OpenVlaAdapter` / `PrismaticVisionGraph`
+  (two `ImageTowerGraph` towers cut after their second-to-last block, patch rows concatenated, `projector.fc1..3`) + `OpenVlaActionPredictor` (image rows after the
+  start token through the decoder's embedding-row multimodal graph, greedy action tokens). timm's SigLIP-So400m runs exact GELU (timm 0.9; the HF SigLIP is tanh).
+  Tower width and depth come from the weights, the head size (64 / 72) from the timm id. Assets on fedora-ws: `~/models/vla/{openvla-7b,tiny-openvla}` with
+  `sharplight-reference/`, reference venv `~/venvs/vla` (tools/vla-reference/README.md). The shared bicubic resize rounds 6 of 150,528 values of the
+  640 x 480 scene one level away from Pillow's fixed point (ties); on the reference's own planes the tiny model's projector rows match to 1e-6.
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the
@@ -122,6 +132,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `decoder.token_dropout.mask_id` / `.ratio`). Tokenizer model `greedy` (`GreedyMatchTokenizer`) for EsmTokenizer vocab.txt files. Checkpoints in
   `~/models/hf/esm2_t{6_8M,12_35M,30_150M,33_650M}_UR50D` on 9031898e6dc8; references: `Fixtures/make_bio_reference.py` with any venv that has
   torch + transformers (set `OMP_NUM_THREADS=16` on big machines: unbounded torch threads made the 8M reference take 9 minutes on 120 cores).
+  #1828 (docs/model-support/1828.md): ESM-1b / ESM-1v (absolute positions; `decoder.embedding_norm.after_positions`), ESM classifier fine-tunes
+  (`classifier.pre` with `tanh`, `token_classifier`) and contact maps: `predict_contacts` → `attention_qk` [T, channels · 2·D] (every layer's
+  scaled queries and keys; the graph IR has no [T, T] values), the maps and the regression on the host (`Tasks/Bio/BioContactHead`). On
+  fedora-blackwell: `~/models/hf/{esm1b_t33_650M_UR50S,esm1v_t33_650M_UR90S_1,esm2_t12_35M_UR50D,esm2_t12_35M_UR50D-finetuned-*}`; references
+  with `~/.venvs/hfmain` (transformers 5.27 dev; the script loads EsmForMaskedLM with eager attention for `predict_contacts`).
 - Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
   SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
   (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,

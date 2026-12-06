@@ -4,15 +4,23 @@ using Sharplight.Models;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Hugging Face <c>esm</c> with rotary positions (ESM-2: <c>EsmForMaskedLM</c>, <c>EsmModel</c>): a pre-norm bidirectional encoder with biased
-/// layer norms, rotary embeddings over the whole head (rotate-half pairing, base 10000), a plain GELU (erf) MLP and a final layer norm
+/// Hugging Face <c>esm</c> (ESM-2, ESM-1b, ESM-1v: <c>EsmForMaskedLM</c>, <c>EsmModel</c>, <c>EsmForSequenceClassification</c>,
+/// <c>EsmForTokenClassification</c>): a pre-norm bidirectional encoder with biased layer norms, rotary embeddings over the whole head
+/// (rotate-half pairing, base 10000; ESM-2) or learned absolute positions (ESM-1b / ESM-1v), a plain GELU (erf) MLP and a final layer norm
 /// (<c>emb_layer_norm_after</c>). It maps onto the canonical decoder with <c>attention.causal</c> = false: <c>attention.LayerNorm</c> is the norm in
 /// front of the attention, the layer's own <c>LayerNorm</c> the one in front of the MLP. The masked-LM head (<c>lm_head.dense</c>, GELU,
 /// <c>lm_head.layer_norm</c>, the vocabulary projection tied to the token embeddings plus <c>lm_head.bias</c>) becomes <c>mlm_head.*</c>, and
 /// <see cref="CanonicalKeys.BioSequenceAlphabet"/> ("protein") marks the model as a biological sequence model, which gives it the
 /// <see cref="WellKnown.PredictMaskedGraph"/>. ESM's token dropout (<c>token_dropout</c>: mask-token embeddings zeroed, every embedding scaled by
-/// 0.88 / (1 − the sequence's mask ratio)) becomes <c>decoder.token_dropout.mask_id</c> / <c>.ratio</c>. The unused absolute position table and
-/// the contact-prediction head are not imported. ESM-1b / ESM-1v (absolute positions), ESMFold and the classification heads are not supported yet.
+/// 0.88 / (1 − the sequence's mask ratio)) becomes <c>decoder.token_dropout.mask_id</c> / <c>.ratio</c>. Absolute positions
+/// (<c>position_embedding_type</c> "absolute") count from padding_idx + 1 like RoBERTa, so the table is imported from that row on as
+/// <c>position_embedding.weight</c>; with rotary positions the table is unused and left out. <c>emb_layer_norm_before</c> (ESM-1b / ESM-1v) is
+/// the layer norm <c>embeddings.layer_norm</c> after the token dropout and the positions: <c>embedding_norm</c> with
+/// <c>decoder.embedding_norm.after_positions</c>. The contact-prediction head (<c>contact_head.regression</c>, a logistic regression over every
+/// layer's and head's symmetrized, APC-corrected attention map) becomes <c>contact_head.regression.*</c>, which gives a masked-LM model the
+/// <see cref="WellKnown.PredictContactsGraph"/>. A sequence classifier's <c>classifier.dense</c> / <c>classifier.out_proj</c> (on the
+/// <c>&lt;cls&gt;</c> row, tanh between them) become <c>classifier.pre</c> / <c>classifier.out</c>, a token classifier's <c>classifier</c>
+/// <c>token_classifier</c>; their <c>id2label</c> are the label names. ESMFold is not supported.
 /// </summary>
 internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
 {
@@ -53,6 +61,28 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
         ["lm_head.layer_norm.bias"] = "mlm_head.norm.bias",
         ["lm_head.decoder.weight"] = "mlm_head.decoder.weight",
         ["lm_head.bias"] = "mlm_head.decoder.bias",
+        ["esm.embeddings.layer_norm.weight"] = "embedding_norm.weight",
+        ["esm.embeddings.layer_norm.bias"] = "embedding_norm.bias",
+        ["embeddings.layer_norm.weight"] = "embedding_norm.weight",
+        ["embeddings.layer_norm.bias"] = "embedding_norm.bias",
+        ["esm.contact_head.regression.weight"] = "contact_head.regression.weight",
+        ["esm.contact_head.regression.bias"] = "contact_head.regression.bias",
+        ["contact_head.regression.weight"] = "contact_head.regression.weight",
+        ["contact_head.regression.bias"] = "contact_head.regression.bias",
+    };
+
+    private static readonly Dictionary<string, string> s_sequenceClassifier = new(StringComparer.Ordinal)
+    {
+        ["classifier.dense.weight"] = "classifier.pre.weight",
+        ["classifier.dense.bias"] = "classifier.pre.bias",
+        ["classifier.out_proj.weight"] = "classifier.out.weight",
+        ["classifier.out_proj.bias"] = "classifier.out.bias",
+    };
+
+    private static readonly Dictionary<string, string> s_tokenClassifier = new(StringComparer.Ordinal)
+    {
+        ["classifier.weight"] = "token_classifier.weight",
+        ["classifier.bias"] = "token_classifier.bias",
     };
 
     [GeneratedRegex(@"^(?:esm\.)?encoder\.layer\.(\d+)\.(.+)$")]
@@ -85,29 +115,62 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
     /// <inheritdoc/>
     protected override float RopeBase(HfConfig c) => 10000f;   // fixed in ESM's rotary embedding
 
+    private static string PositionType(HfConfig c) => c.GetString("position_embedding_type") ?? "absolute";
+
+    private static bool AbsolutePositions(HfConfig c) => PositionType(c) == "absolute";
+
+    // ESM counts learned positions from padding_idx + 1 (fairseq's LearnedPositionalEmbedding, HF create_position_ids_from_input_ids).
+    private static int PositionOffset(HfConfig c) => (c.GetInt("pad_token_id") ?? 1) + 1;
+
     /// <inheritdoc/>
     protected override bool IsIgnored(string name)
         => name.EndsWith("rotary_embeddings.inv_freq", StringComparison.Ordinal)
-        || name.EndsWith("position_ids", StringComparison.Ordinal)
-        || name.EndsWith("embeddings.position_embeddings.weight", StringComparison.Ordinal)   // allocated but unused with rotary positions
-        || name.Contains("contact_head.", StringComparison.Ordinal);
+        || name.EndsWith("position_ids", StringComparison.Ordinal);
+
+    /// <inheritdoc/>
+    protected override bool TryMapSpecialGlobalTensor(HfConfig c, string name, WeightInfo w, HfWeightCollector collector)
+    {
+        if (name.EndsWith("embeddings.position_embeddings.weight", StringComparison.Ordinal))
+        {
+            if (AbsolutePositions(c))
+            {
+                int offset = PositionOffset(c);
+                collector.Add(w.RowSlice("position_embedding.weight", offset, w.Shape[0].Fixed - offset));
+            }
+
+            return true;   // with rotary positions the table is allocated but unused
+        }
+
+        if (HfClassifierLabels.IsSequenceClassifier(c) && s_sequenceClassifier.TryGetValue(name, out var sequenceName))
+        {
+            collector.Add(WeightTransforms.Plain(w, sequenceName));
+            return true;
+        }
+
+        if (HfClassifierLabels.IsTokenClassifier(c) && s_tokenClassifier.TryGetValue(name, out var tokenName))
+        {
+            collector.Add(WeightTransforms.Plain(w, tokenName));
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <inheritdoc/>
+    protected override int? ContextLength(HfConfig c)
+        => c.GetInt("max_position_embeddings") is int positions && AbsolutePositions(c) ? positions - PositionOffset(c) : c.GetInt("max_position_embeddings");
 
     /// <inheritdoc/>
     public override IEnumerable<string> Validate(HfConfig config)
     {
-        if ((config.GetString("position_embedding_type") ?? "absolute") != "rotary")
+        if (PositionType(config) is not ("rotary" or "absolute"))
         {
-            yield return $"esm: position_embedding_type '{config.GetString("position_embedding_type") ?? "absolute"}' (ESM-1b / ESM-1v) is not supported; ESM-2 (rotary) is.";
+            yield return $"esm: position_embedding_type '{PositionType(config)}' is not supported (rotary: ESM-2, absolute: ESM-1b / ESM-1v).";
         }
 
         if (config.GetBool("is_folding_model") == true)
         {
             yield return "esm: ESMFold (EsmForProteinFolding) is not supported.";
-        }
-
-        if (config.GetBool("emb_layer_norm_before") == true)
-        {
-            yield return "esm: emb_layer_norm_before is not supported.";
         }
     }
 
@@ -116,6 +179,23 @@ internal sealed partial class EsmHfMapping : HfDecoderFamilyMapping
     {
         md["decoder.attention.causal"] = false;
         md[CanonicalKeys.BioSequenceAlphabet] = "protein";
+        if (AbsolutePositions(c))
+        {
+            md["decoder.rope.layers"] = new int[LayerCount(c)];
+        }
+
+        if (c.GetBool("emb_layer_norm_before") == true)
+        {
+            md["decoder.embedding_norm.after_positions"] = true;   // HF EsmEmbeddings: token dropout, + positions, then the layer norm
+        }
+
+        HfClassifierLabels.Add(md, c);
+        if (HfClassifierLabels.IsSequenceClassifier(c))
+        {
+            md[CanonicalKeys.ClassifierPooling] = "cls";
+            md[CanonicalKeys.ClassifierHeadActivation] = "tanh";
+        }
+
         if (c.GetBool("token_dropout") == true && c.GetInt("mask_token_id") is int mask)
         {
             md["decoder.token_dropout.mask_id"] = mask;

@@ -113,6 +113,11 @@ internal sealed class FakeBioSequenceModel : IBioSequenceModel
 
     private static List<string> Residues(string sequence) => Sharplight.Studio.Models.BioSequenceInput.Residues(sequence);
 
+    public bool PredictsContacts => false;
+
+    public Task<BioContactMap> PredictContactsAsync(string sequence, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("The fake model has no contact head.");
+
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
     public void Dispose()

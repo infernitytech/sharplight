@@ -536,6 +536,39 @@
           "title": "Verified"
         }
       ]
+    },
+    {
+      "id": "11",
+      "columns": [
+        {
+          "key": "model",
+          "title": "Model"
+        },
+        {
+          "key": "repositories",
+          "title": "Hub repository"
+        },
+        {
+          "key": "formats",
+          "title": "Formats"
+        },
+        {
+          "key": "providers",
+          "title": "Providers"
+        },
+        {
+          "key": "verification",
+          "title": "Verification"
+        },
+        {
+          "key": "notes",
+          "title": "Notes"
+        },
+        {
+          "key": "date",
+          "title": "Verified"
+        }
+      ]
     }
   ],
   "entries": [
@@ -2772,6 +2805,247 @@
               "sha256": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"
             }
           ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 131096384118,
+          "companions": [],
+          "level": "partial",
+          "verification": "Greedy token ids identical to transformers 5.27.0.dev0 (bf16, GPU) on CUDA and Vulkan with the layers that do not fit on the CPU (a 64-token chat turn and 8 tokens of \u0022The capital of France is\u0022). Logits vs transformers float32 on wikitext-2 test (16 x 512 tokens, 4,080 scored rows), CUDA: mean KL 0.0123, top-1 95.6 %, PPL 7.729 vs 7.711; above the 1e-3 / 99 % bar for verified, but this model moves by the same amount under any rounding change (Sharplight against itself at MatrixPrecision.Full instead of Strict: KL 0.0100; transformers bfloat16 vs float32: 0.027) (#1393, docs/benchmarks/1393.md).",
+          "quality": "reference",
+          "qualityNote": "Qwen\u0027s original weights (114 GB; the n-gram table alone is 41 GB).",
+          "repository": "Qwen/Qwen4-35B-A3B",
+          "revision": "849378c8db0d4537b7c6731738147378729d8920",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model*.safetensors*",
+            "preprocessor_config.json",
+            "video_preprocessor_config.json",
+            "tokenizer-compat/*"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 3831,
+              "gitOid": "9158e5703f20a821b60b0b32ee7f56c228a4ca29"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 201,
+              "gitOid": "8fd7f7dbbded6006f8dd45e83fca0bafe48f4a04"
+            },
+            {
+              "path": "model-00001-of-00033.safetensors",
+              "size": 3840087952,
+              "sha256": "8c92922add67a7155277f19a690a2c55714d8076cacfee9d773be4a81c1d8980"
+            },
+            {
+              "path": "model-00002-of-00033.safetensors",
+              "size": 3840087968,
+              "sha256": "d2a8ff40a2b7c3b35748dea244a2ccd6e39a8cb7a9fffa27d5bf7e1afd40fefb"
+            },
+            {
+              "path": "model-00003-of-00033.safetensors",
+              "size": 3840087968,
+              "sha256": "cfd22a6460b68b546f030d45ec2b3aadb8533ec7bf892ec7465f5fb17eaebe71"
+            },
+            {
+              "path": "model-00004-of-00033.safetensors",
+              "size": 3840087968,
+              "sha256": "04315039a4bf4e8db8015ea58252997982064e70ff1c05de0f8b012d99e3b1be"
+            },
+            {
+              "path": "model-00005-of-00033.safetensors",
+              "size": 3840087968,
+              "sha256": "41d12065433d708ff932f6afab0023fdf7a11cb739ed48cafd683614f583a044"
+            },
+            {
+              "path": "model-00006-of-00033.safetensors",
+              "size": 3840087968,
+              "sha256": "d1ed925b6c04a25805199b398ddc6b36c13a65fe533a1d5760b98c3e6918fdce"
+            },
+            {
+              "path": "model-00007-of-00033.safetensors",
+              "size": 3840087968,
+              "sha256": "0bd48269eebf069e28e7ae44f1b63313e10a69c2bcfa1319d2240d3a2d892751"
+            },
+            {
+              "path": "model-00008-of-00033.safetensors",
+              "size": 3840087968,
+              "sha256": "c1db7c60efe11de5d13915f2fb76cbaff5377fc10ec1888aaf800c36cb893779"
+            },
+            {
+              "path": "model-00009-of-00033.safetensors",
+              "size": 3840087976,
+              "sha256": "e46d2f21ee3bacce976e531a09bc08b37609e9ed4c4929cf9b973592b9efe640"
+            },
+            {
+              "path": "model-00010-of-00033.safetensors",
+              "size": 3840087976,
+              "sha256": "5351b09ce9de1f430a3c50b90a1b6b6c17eef3b3299d8468ffc378b0908a5017"
+            },
+            {
+              "path": "model-00011-of-00033.safetensors",
+              "size": 3657863056,
+              "sha256": "fffcdb3f48d07ba205a2c268e33de09fdbe8e6f84134a84f61c2f24bba984e81"
+            },
+            {
+              "path": "model-00012-of-00033.safetensors",
+              "size": 3758097088,
+              "sha256": "40d540e2978e05d088f83514012da5d0af293fc93bfb6805922915eddc41bbfd"
+            },
+            {
+              "path": "model-00013-of-00033.safetensors",
+              "size": 3221226048,
+              "sha256": "9f0e53b093e383e5094d78776288912ddd6f22cb455ae11911167e207d6f6561"
+            },
+            {
+              "path": "model-00014-of-00033.safetensors",
+              "size": 3221226048,
+              "sha256": "b90ae5dfa42b65d406537bf7325bf66e2458e535271c8988b259ee7705d56cb0"
+            },
+            {
+              "path": "model-00015-of-00033.safetensors",
+              "size": 3221226048,
+              "sha256": "c7981bd332476b6f129b9b06a082b5200792eaa23c78a8f66c45c78b601c93e0"
+            },
+            {
+              "path": "model-00016-of-00033.safetensors",
+              "size": 3221226048,
+              "sha256": "d16bc0f0645b20b3e69b62c9b0ad70464cf4507158da52af3d4a41dbcea16eb6"
+            },
+            {
+              "path": "model-00017-of-00033.safetensors",
+              "size": 3221291720,
+              "sha256": "29ff0d4b9865f8f3eb8f9b880838d694784f2d30e073ce9778db59d221be74bb"
+            },
+            {
+              "path": "model-00018-of-00033.safetensors",
+              "size": 3221226048,
+              "sha256": "a09b09057cdb1621da2715158b94b9f90ba69aec5ca7e2e854fdd0ef7e3bab2a"
+            },
+            {
+              "path": "model-00019-of-00033.safetensors",
+              "size": 3238003400,
+              "sha256": "3aef173e0c7d7d9d57cad34ca7fd8ddf25cd388d954b66584351a1cbe1477ee8"
+            },
+            {
+              "path": "model-00020-of-00033.safetensors",
+              "size": 3223389032,
+              "sha256": "5fe2bf09c2b79565ba1e7ca0b9073696b2c7f640c4fbae14ea764b7e1cfaee29"
+            },
+            {
+              "path": "model-00021-of-00033.safetensors",
+              "size": 3225420512,
+              "sha256": "3ce355340220964cec43e80402abdead97509ced363795275813aa17111f0607"
+            },
+            {
+              "path": "model-00022-of-00033.safetensors",
+              "size": 3221226048,
+              "sha256": "f3c4b078e4cbe7922797294fbabe4a2c9d53c86dce2f1248a7efbbe6e1120e84"
+            },
+            {
+              "path": "model-00023-of-00033.safetensors",
+              "size": 3221242576,
+              "sha256": "87a0ffac7540780cd412f98ffffd4036b1f944699bd59c8fea445e3f24eac4a4"
+            },
+            {
+              "path": "model-00024-of-00033.safetensors",
+              "size": 3221226048,
+              "sha256": "47f2123ba0debbacf836e9eba9c14b41455f1ffb9a290e55938900f8436a4285"
+            },
+            {
+              "path": "model-00025-of-00033.safetensors",
+              "size": 3222274752,
+              "sha256": "6431fbd1cc52602fb46e742c2a216522212ed3ba4cebc157a107b0251bcb86be"
+            },
+            {
+              "path": "model-00026-of-00033.safetensors",
+              "size": 3221226048,
+              "sha256": "8c23f517390f25e7c0055f106d3e62617f36a8e8155c4b11564d1ff1713baba8"
+            },
+            {
+              "path": "model-00027-of-00033.safetensors",
+              "size": 3292529656,
+              "sha256": "eaa49b3fea36f5f95493041e681e93bb87b593a5e96d64a852cc7200bb0c2f3a"
+            },
+            {
+              "path": "model-00028-of-00033.safetensors",
+              "size": 3223323344,
+              "sha256": "bc0b4441e9367b0bac72c40d5dc34ae289237c9bb9890f1c7d5e74f87f655990"
+            },
+            {
+              "path": "model-00029-of-00033.safetensors",
+              "size": 3221291736,
+              "sha256": "52b574aedde474bc0628d10f5ba200cc7940ae6827ca9925ec438ef0fc058e4c"
+            },
+            {
+              "path": "model-00030-of-00033.safetensors",
+              "size": 3221242576,
+              "sha256": "e740b7b0c20952d7b1469da82fe041473f8e5527b93f71781b4c894050ffc865"
+            },
+            {
+              "path": "model-00031-of-00033.safetensors",
+              "size": 3990681344,
+              "sha256": "9e8e75e76c5ab79ead919ca3cf76d81490caa8f1efef5fe6e6ecf4f0794b5b2c"
+            },
+            {
+              "path": "model-00032-of-00033.safetensors",
+              "size": 3983571640,
+              "sha256": "8b1e94aea5e9092801b0fa849c2d49bf81392c9afc783a76ba04667f459cd2ca"
+            },
+            {
+              "path": "model-00033-of-00033.safetensors",
+              "size": 1775812056,
+              "sha256": "f0a4425c3f49eeae2ef8c75f4f9b9be314281f179d9f09af378951cb9c7f8089"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 150088,
+              "gitOid": "c6393039cad71006c1fdad8ff242c781b32f6cde"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 476,
+              "gitOid": "5193406987c561d139035b002868f738fa857545"
+            },
+            {
+              "path": "video_preprocessor_config.json",
+              "size": 471,
+              "gitOid": "99c30fc9460d75518770fbbb0f3804d77f671896"
+            },
+            {
+              "path": "tokenizer-compat/chat_template.jinja",
+              "size": 11897,
+              "gitOid": "b197b4ac286fe3d94b5958305738eb4467f7fd0c"
+            },
+            {
+              "path": "tokenizer-compat/merges.txt",
+              "size": 3600846,
+              "gitOid": "082fa0b34cdf962184f3a67d538477c5dc2ee7d8"
+            },
+            {
+              "path": "tokenizer-compat/tokenizer.json",
+              "size": 13305274,
+              "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
+            },
+            {
+              "path": "tokenizer-compat/tokenizer_config.json",
+              "size": 8645,
+              "gitOid": "3d4cff7c4b6ccdd4b1eecebdd23568b6508997ca"
+            },
+            {
+              "path": "tokenizer-compat/vocab.json",
+              "size": 6970804,
+              "gitOid": "c36b3f76fb349636411f482a284d25df1bf7fdd1"
+            }
+          ]
         }
       ],
       "companions": [
@@ -2815,18 +3089,18 @@
           "section": "1.1",
           "cells": {
             "model": "Qwen4 35B-A3B (MoE)",
-            "repositories": "ggml-org/Qwen4-35B-A3B-GGUF",
-            "formats": "GGUF Q4_K_M \u002B mmproj"
+            "repositories": "Qwen/Qwen4-35B-A3B, ggml-org/Qwen4-35B-A3B-GGUF",
+            "formats": "safetensors BF16, GGUF Q4_K_M \u002B mmproj"
           }
         },
         {
           "section": "1.1.1",
           "cells": {
             "model": "Qwen4 35B-A3B (MoE)",
-            "repositories": "ggml-org/Qwen4-35B-A3B-GGUF",
-            "formats": "GGUF Q4_K_M (33 GB) \u002B Q8_0 mmproj",
+            "repositories": "Qwen/Qwen4-35B-A3B, ggml-org/Qwen4-35B-A3B-GGUF",
+            "formats": "safetensors BF16 (114 GB), GGUF Q4_K_M (33 GB) \u002B Q8_0 mmproj",
             "providers": "CUDA, Vulkan (one 24 GB GPU \u002B CPU), CPU",
-            "verification": "tokenizer and templates identical to llama.cpp b12973; PPL and KL within llama.cpp\u0027s own batch-size noise; vision tower and image answer as llama.cpp",
+            "verification": "tokenizer and templates identical to llama.cpp b12973; PPL and KL within llama.cpp\u0027s own batch-size noise; vision tower and image answer as llama.cpp; BF16 greedy ids identical to transformers on CUDA and Vulkan (#1393)",
             "notes": "needs llama.cpp b12973 or later as a reference (\u0022qwen4\u0022 pre-tokenizer); its MTP draft file (\u0060mtp-*-Q8_0.gguf\u0060, CLI \u0060--draft\u0060) works as the draft head: acceptance 0.82 / 0.59 / 0.48 at k = 1 / 2 / 3 on one GPU \u002B CPU, but slower than plain decoding there",
             "date": "2026-12-05"
           }
@@ -47254,6 +47528,514 @@
       ]
     },
     {
+      "id": "esm1b-t33-650m-ur50s",
+      "name": "ESM-1b 650M",
+      "kind": "bio-sequence",
+      "family": "ESM-1b",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3403713208,
+          "companions": [],
+          "repository": "biohub/esm1b_t33_650M_UR50S",
+          "revision": "7b37824baec4d3658e1df7479222a7c79b465b76",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 782,
+              "gitOid": "a8f172b9571fba02e1213e1bd765ff4d37c6b627"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 2609617413,
+              "sha256": "ebb8a35768179581f91fc01b93cf78facba2821c3bab1452abb38ef2a7f6e7b1"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 95,
+              "gitOid": "3f0d47e841e1cb75257aeaf76d156802899a217e"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 3e-5 nats, masked / wild-type marginal variant scores within 2e-5, contact maps (predict_contacts) within 1e-5 (CPU, float32; also from .slm)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "protein language model (33 layers, 1280 hidden, learned absolute positions, embedding layer norm); IBioSequenceModel: embeddings, masked-residue predictions, zero-shot variant scores, contact maps; context 1024 residues \u002B 2 special tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm1b_t33_650M_UR50S",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm1v-t33-650m-ur90s-1",
+      "name": "ESM-1v 650M (1 of 5)",
+      "kind": "bio-sequence",
+      "family": "ESM-1v",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3403697026,
+          "companions": [],
+          "repository": "biohub/esm1v_t33_650M_UR90S_1",
+          "revision": "8bfdb1892536cc77bd0760b9c25ddced2cd0b4c8",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 785,
+              "gitOid": "ac071eb8b450dd7499fbf56f74d34b13380a1ba3"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 2609603341,
+              "sha256": "b0c673e144ee21c82ae32485ee5010cac2b82acf1db269a7811aa48162eae0c9"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 40,
+              "gitOid": "aad24fba9f1bad2d74ed79d414ddcd60e6b0f812"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "3 proteins: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities within 2e-5 nats, masked / wild-type marginal variant scores within 1e-5 (CPU, float32)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "BioSequenceReferenceTests.MatchesTransformers"
+        ]
+      },
+      "notes": "protein language model for zero-shot variant effects (33 layers, 1280 hidden, learned absolute positions); checkpoint 1 of the 5-model ESM-1v ensemble: score variants with each (IBioSequenceModel.ScoreVariantsAsync) and average; no contact head; context 1024 residues \u002B 2 special tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm1v_t33_650M_UR90S_1",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm1v-t33-650m-ur90s-2",
+      "name": "ESM-1v 650M (2 of 5)",
+      "kind": "bio-sequence",
+      "family": "ESM-1v",
+      "architecture": "esm",
+      "level": "partial",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3403697026,
+          "companions": [],
+          "repository": "biohub/esm1v_t33_650M_UR90S_2",
+          "revision": "3c1e9e64480f069b163e456c361bfd80a8bab04c",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 785,
+              "gitOid": "16e3e5b37e4287ce920c44186f4b0deec4b4eda7"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 2609603341,
+              "sha256": "607ebcbf587c309caed221be04de45296061b411bc344343da4386f60d0c351d"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 40,
+              "gitOid": "aad24fba9f1bad2d74ed79d414ddcd60e6b0f812"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "not run on its own: same architecture and config as esm1v-t33-650m-ur90s-1, which matches transformers (BioSequenceReferenceTests.MatchesTransformers)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "protein language model for zero-shot variant effects (33 layers, 1280 hidden, learned absolute positions); checkpoint 2 of the 5-model ESM-1v ensemble: score variants with each (IBioSequenceModel.ScoreVariantsAsync) and average; no contact head; context 1024 residues \u002B 2 special tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm1v_t33_650M_UR90S_2",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm1v-t33-650m-ur90s-3",
+      "name": "ESM-1v 650M (3 of 5)",
+      "kind": "bio-sequence",
+      "family": "ESM-1v",
+      "architecture": "esm",
+      "level": "partial",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3403697026,
+          "companions": [],
+          "repository": "biohub/esm1v_t33_650M_UR90S_3",
+          "revision": "0b00fd112e63f6b5e70a9cd8484d4e660312ce70",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 785,
+              "gitOid": "8cb9ce85b5fd017433f141361ba55bac8b6e2930"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 2609603341,
+              "sha256": "32e42a31ab0cfa4200aa952227a6a12e2d183766611e370d15c0fe099da377a2"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 40,
+              "gitOid": "aad24fba9f1bad2d74ed79d414ddcd60e6b0f812"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "not run on its own: same architecture and config as esm1v-t33-650m-ur90s-1, which matches transformers (BioSequenceReferenceTests.MatchesTransformers)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "protein language model for zero-shot variant effects (33 layers, 1280 hidden, learned absolute positions); checkpoint 3 of the 5-model ESM-1v ensemble: score variants with each (IBioSequenceModel.ScoreVariantsAsync) and average; no contact head; context 1024 residues \u002B 2 special tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm1v_t33_650M_UR90S_3",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm1v-t33-650m-ur90s-4",
+      "name": "ESM-1v 650M (4 of 5)",
+      "kind": "bio-sequence",
+      "family": "ESM-1v",
+      "architecture": "esm",
+      "level": "partial",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3403697026,
+          "companions": [],
+          "repository": "biohub/esm1v_t33_650M_UR90S_4",
+          "revision": "443968f644da132d323bbc6321a6d443149fa57b",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 785,
+              "gitOid": "d2c444e0a130ae7add276bf9d3947e488bd8bed7"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 2609603341,
+              "sha256": "fe1976a0fbece3a730a29afc92400fd93a3bbac559349178e037b59a0db3484a"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 40,
+              "gitOid": "aad24fba9f1bad2d74ed79d414ddcd60e6b0f812"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "not run on its own: same architecture and config as esm1v-t33-650m-ur90s-1, which matches transformers (BioSequenceReferenceTests.MatchesTransformers)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "protein language model for zero-shot variant effects (33 layers, 1280 hidden, learned absolute positions); checkpoint 4 of the 5-model ESM-1v ensemble: score variants with each (IBioSequenceModel.ScoreVariantsAsync) and average; no contact head; context 1024 residues \u002B 2 special tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm1v_t33_650M_UR90S_4",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "esm1v-t33-650m-ur90s-5",
+      "name": "ESM-1v 650M (5 of 5)",
+      "kind": "bio-sequence",
+      "family": "ESM-1v",
+      "architecture": "esm",
+      "level": "partial",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (FAIR)",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3403697026,
+          "companions": [],
+          "repository": "biohub/esm1v_t33_650M_UR90S_5",
+          "revision": "fb2e51cb0f605cbad2c4ca3bb784be7bc8e2f4a8",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 785,
+              "gitOid": "4afaa9f34006153e1e48f65ac0c16769150aa4ce"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 2609603341,
+              "sha256": "81b40eeb5390f82e0347d3e29f90d8ecf9d4a3d340a8bbec7acbe92f395d84ca"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 125,
+              "gitOid": "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 40,
+              "gitOid": "aad24fba9f1bad2d74ed79d414ddcd60e6b0f812"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 93,
+              "gitOid": "6b946952cc35537226f07fd70957ee2f848880d2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "not run on its own: same architecture and config as esm1v-t33-650m-ur90s-1, which matches transformers (BioSequenceReferenceTests.MatchesTransformers)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "protein language model for zero-shot variant effects (33 layers, 1280 hidden, learned absolute positions); checkpoint 5 of the 5-model ESM-1v ensemble: score variants with each (IBioSequenceModel.ScoreVariantsAsync) and average; no contact head; context 1024 residues \u002B 2 special tokens",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "facebook/esm1v_t33_650M_UR90S_5",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
       "id": "deberta-v3-base",
       "name": "DeBERTa-v3 base",
       "kind": "embeddings",
@@ -49629,6 +50411,137 @@
             "model": "roberta-base go_emotions",
             "repositories": "SamLowe/roberta-base-go_emotions",
             "task": "text classification (28 emotions, multi-label)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "openvla-7b",
+      "name": "OpenVLA 7B",
+      "kind": "robot-action",
+      "family": "OpenVLA",
+      "architecture": "openvla",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "OpenVLA (Stanford, UC Berkeley, Toyota Research Institute)",
+        "countryOfOrigin": "US",
+        "url": "https://openvla.github.io"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 17747644131,
+          "companions": [],
+          "repository": "openvla/openvla-7b",
+          "revision": "47a0ec7fc4ec123775a391911046cf33cf9ed83f",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors.index.json",
+            "model-*.safetensors",
+            "preprocessor_config.json",
+            "processor_config.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "added_tokens.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 60712,
+              "gitOid": "42ea81c7c783049559839e305afdfe97e30581a3"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 136,
+              "gitOid": "2cefc1e51e6ccfe846d2b509ced403df73a8efe2"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 94764,
+              "gitOid": "d946bb8d409850ee48c26d09457670341e9289cf"
+            },
+            {
+              "path": "model-00001-of-00003.safetensors",
+              "size": 6948961960,
+              "sha256": "10d8636256018712c5e5c823d12e22b5797f99bb721bd123bf6bf2379892be85"
+            },
+            {
+              "path": "model-00002-of-00003.safetensors",
+              "size": 6971232040,
+              "sha256": "2050b14f21d48904d269f48d5a980fecea87cd7b36641d9b0f015e72d1fe216a"
+            },
+            {
+              "path": "model-00003-of-00003.safetensors",
+              "size": 1162406824,
+              "sha256": "ea65305a1577f36f721965bf84c8caec0a948ce7ce84d754701637376c531fef"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 1650,
+              "gitOid": "92975ace548590d24f65f497d7610af3b92b4dcd"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 130,
+              "gitOid": "f892f8a8f53e2f3603a7cf86043a1add317c1787"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 1842976,
+              "gitOid": "591f1fc6ff695d967513100f707e66d5bf731414"
+            },
+            {
+              "path": "tokenizer.model",
+              "size": 499723,
+              "sha256": "9e556afd44213b6bd1be2b850ebbbd98f5481437a8021afaf58ee7fb1818d347"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1192,
+              "gitOid": "d39defd338dee423ae0a71abfd7ea69a44fb1e52"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 552,
+              "gitOid": "ab75c8e0a22550f0667501a0c52758f071a9efd8"
+            },
+            {
+              "path": "added_tokens.json",
+              "size": 21,
+              "gitOid": "8671820d1bb0dfd4dd92d5bd0fa9b5a7773f843e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "the checkpoint\u0027s remote code (OpenVLAForActionPrediction.predict_action, transformers 4.40.1, bfloat16 on CUDA)",
+        "summary": "the 7 action tokens and actions identical (bridge_orig and fractal20220817_data); projector rows within 1.1e-3 relative RMS of the float32 vision reference",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "one 224 px camera image \u002B instruction \u2192 one 7-D end-effector delta action (x, y, z, roll, pitch, yaw, gripper), un-normalized with one of 25 datasets\u0027 statistics (RobotActionOptions.Dataset)",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "openvla/openvla-7b",
+            "formats": "safetensors; .slm"
           }
         }
       ]

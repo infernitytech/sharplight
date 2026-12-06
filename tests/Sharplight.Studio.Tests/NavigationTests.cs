@@ -99,8 +99,8 @@ public sealed class NavigationTests
             Assert.NotNull(main.Navigation.ForKind(kind.Id));
         }
 
-        Assert.Null(main.Navigation.ForKind("robotics"));
-        Assert.False(main.OpenKind("robotics", null));
+        Assert.Null(main.Navigation.ForKind(ModelKinds.RobotAction));
+        Assert.False(main.OpenKind(ModelKinds.RobotAction, null));
     }
 
     [Fact]

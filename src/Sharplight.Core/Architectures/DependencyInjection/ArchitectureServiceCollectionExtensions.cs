@@ -103,6 +103,8 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<VibeVoiceRecognizerFactory>()
                 .AddModelAdapter<ChatterboxAdapter>()
                 .AddTaskClientFactory<ChatterboxSynthesizerFactory>()
+                .AddModelAdapter<OpenVlaAdapter>()
+                .AddTaskClientFactory<OpenVlaActionPredictorFactory>()
                 .AddCompositeModelAdapter<F5Adapter>()
                 .AddAuxiliaryArchitecture("vocos", AuxiliaryRoles.Vocoder)
                 .AddTaskClientFactory<F5SynthesizerFactory>()
