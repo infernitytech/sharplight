@@ -21,7 +21,7 @@ public class FoldingTrunkLoweringBench
         // esmfold_v1: C_s 1024, C_z 128, the structure module's 384 / 128 channels, 12 IPA heads, 32 position bins.
         var config = new EsmFoldConfig { Blocks = blocks, SequenceHeadWidth = 32, PairwiseHeadWidth = 32, PositionBins = 32 };
         var weights = FoldingTrunkGraphTests.Weights(new Random(1952), blocks, cs: 1024, cz: 128, inner: 64, config, structureS: 384, structureZ: 128,
-            ipaHeads: 12, shared: true);
+            ipaHeads: 12, resnetWidth: 128, shared: true);
         var provider = new CudaProvider();
         var output = TestContext.Current.TestOutputHelper;
         await provider.CompilePortableAsync(new PortableCompilationRequest(provider.CreateKnownProfile("rtx-4090"), (device, artifacts, cancellationToken) =>
@@ -29,7 +29,7 @@ public class FoldingTrunkLoweringBench
             foreach (int p in lengths)
             {
                 var watch = Stopwatch.StartNew();
-                var graph = FoldingTrunkGraph.Build(name => weights.GetValueOrDefault(name), p, blocks, config.SequenceHeadWidth, config.PairwiseHeadWidth);
+                var graph = FoldingTrunkGraph.Build(name => weights.GetValueOrDefault(name), p, config);
                 long build = watch.ElapsedMilliseconds;
                 using var model = CompiledModel.Compile(graph, new PlacementOptions
                 {

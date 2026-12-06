@@ -73,7 +73,9 @@ public sealed class ConvQkPlanesTests
     /// blocks hold up to eight runs each and look up their entries and carried states at once. 16-63 prompt rows take the conv form
     /// without the q / k planes (no run can reach the chunked rule), 80 the planes form; 40 one-row runs need two rounds of the
     /// subgroup search over the run table (more runs than a 32-lane subgroup) and entries past its window; 2- and 3-row runs read
-    /// the carried state for more than one row, and fresh sequences start beside continued ones.
+    /// the carried state for more than one row, and fresh sequences start beside continued ones. #1927: the conv writes the new states
+    /// in the same launch, runs whose first KS - 1 rows cross a block boundary (rows 22, 23 of 8-row blocks; one of 2 rows, whose new
+    /// state keeps a carried value) through the boundary's arrival counter.
     /// </summary>
     [Theory]
     [InlineData(2, 2, 128, 128, false)]
@@ -93,6 +95,7 @@ public sealed class ConvQkPlanesTests
             [.. Decode(40), (40, 24)],
             [(0, 3), .. Decode(15, 1), (16, 80)],
             [.. Decode(20), (20, 2), (41, 1), (42, 3), .. Decode(4, 43)],
+            [.. Decode(23), (23, 2), (24, 1), (25, 40)],
             [.. Decode(47)],
         ];
         var steps = MultiSequenceSteps(single, g, slots, script, channels, hv);

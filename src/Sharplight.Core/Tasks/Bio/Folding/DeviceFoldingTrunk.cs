@@ -7,8 +7,8 @@ namespace Sharplight.Bio;
 /// <summary>
 /// ESMFold's trunk passes on the model's devices (#1870, #1920): <see cref="FoldingTrunkGraph"/> compiled for the residue count rounded up to a
 /// multiple of <see cref="Bucket"/>, the residues padded and masked. A pass takes the recycling distogram bins and gives the structure module's
-/// inputs (single representation, normed pair representation and the invariant point attention's pair bias); the raw states recycled between
-/// passes stay in the padded layout and go back into the graph unchanged, so the host never touches the pair state. Compiled lengths are kept
+/// atoms and last state (the structure module runs in the same graph since #1951); the raw states recycled between passes stay in the padded
+/// layout and go back into the graph unchanged, so the host never touches the pair state. Compiled lengths are kept
 /// (compiling one takes 3-4 s of lowering on the host; the weights are shared, each length holds its own activations, ~2.4 GB at 512) while
 /// their pair rows (Σ P²) stay within <see cref="KeptPairRows"/>; the least recently used go first, and a length alone is always kept.
 /// </summary>
@@ -49,10 +49,11 @@ internal sealed class DeviceFoldingTrunk : IDisposable
 
     /// <summary>Starts a prediction: compiles (or reuses) the graph of the padded length and resets the recycled states to zero.</summary>
     /// <param name="s0">The base sequence state [L, C_s] (language model state + residue embedding).</param>
-    /// <param name="n">L.</param>
-    public void Begin(float[] s0, int n)
+    /// <param name="restypes">The residue types (AlphaFold order, 20 = unknown); L is their count.</param>
+    public void Begin(float[] s0, int[] restypes)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        int n = restypes.Length;
         var length = Compiled(PaddedLength(n));
         _current = length;
         _n = n;
@@ -85,16 +86,20 @@ internal sealed class DeviceFoldingTrunk : IDisposable
         compiled.SetInput<float>(Input(compiled, FoldingTrunkGraph.PairMaskInput), pairMask);
         compiled.SetInput<int>(Input(compiled, FoldingTrunkGraph.RelativePositionInput), positions);
         compiled.SetInput<float>(Input(compiled, FoldingTrunkGraph.AlignedErrorWeightsInput), FoldingTrunkGraph.PtmWeights(n));
+        var (frames, atomGroups, atomPositions) = FoldingStructureGraph.ResidueTables(restypes, p);
+        compiled.SetInput<float>(Input(compiled, FoldingTrunkGraph.ResidueFramesInput), frames);
+        compiled.SetInput<float>(Input(compiled, FoldingTrunkGraph.AtomGroupsInput), atomGroups);
+        compiled.SetInput<float>(Input(compiled, FoldingTrunkGraph.AtomPositionsInput), atomPositions);
     }
 
     /// <summary>
     /// Runs one pass: the recycling embeddings of the previous pass's states (zeros on the first) and <paramref name="bins"/>, every trunk block and
-    /// the structure module's pair inputs.
+    /// the structure module.
     /// </summary>
     /// <param name="bins">The recycling distogram bins [L·L] (zeros on the first pass).</param>
     /// <param name="recycle">Whether another pass follows (then the raw pair state is kept for it).</param>
-    /// <returns>The trunk's sequence state through <c>trunk2sm_s</c> [L, C_sm], the normed pair [L·L, C_zm] and the pair bias [L·L, H_ipa].</returns>
-    public (float[] Single, float[] Pair, float[] PairBias) Pass(int[] bins, bool recycle)
+    /// <returns>The structure module's last atom14 positions [L, 14, 3] (Å) and state [L, C_sm].</returns>
+    public (float[] Atom14, float[] State) Pass(int[] bins, bool recycle)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var length = _current ?? throw new InvalidOperationException("Begin was not called.");
@@ -117,6 +122,17 @@ internal sealed class DeviceFoldingTrunk : IDisposable
             compiled.GetOutput<float>(FoldingTrunkGraph.PairOutput, length.Z);
         }
 
+        return (Rows(length, FoldingTrunkGraph.AtomsOutput, n, 1), Rows(length, FoldingTrunkGraph.StructureStateOutput, n, 1));
+    }
+
+    /// <summary>
+    /// The structure module's inputs of the last <see cref="Pass"/> (for tests): the trunk's sequence state through <c>trunk2sm_s</c> [L, C_sm], the
+    /// normed pair [L·L, C_zm] and the pair bias [L·L, H_ipa].
+    /// </summary>
+    public (float[] Single, float[] Pair, float[] PairBias) StructureInputs()
+    {
+        var length = _current ?? throw new InvalidOperationException("Begin was not called.");
+        int n = _n;
         return (Rows(length, FoldingTrunkGraph.StructureSingleOutput, n, 1), Rows(length, FoldingTrunkGraph.StructurePairOutput, n, n),
             Rows(length, FoldingTrunkGraph.StructurePairBiasOutput, n, n));
     }
@@ -187,7 +203,7 @@ internal sealed class DeviceFoldingTrunk : IDisposable
             _lengths.RemoveAt(0);
         }
 
-        var graph = FoldingTrunkGraph.Build(_weights, p, _config.Blocks, _config.SequenceHeadWidth, _config.PairwiseHeadWidth);
+        var graph = FoldingTrunkGraph.Build(_weights, p, _config);
         var model = _compile(graph);
         var s = graph.Inputs.Single(v => v.Input!.Name == FoldingTrunkGraph.SequenceInput);
         var z = graph.Inputs.Single(v => v.Input!.Name == FoldingTrunkGraph.PairInput);
