@@ -16,7 +16,8 @@ namespace Sharplight.Import.HuggingFace;
 /// ids of "the task is {semantic|instance|panoptic}" (the processor's <c>task_inputs</c>: padded to <c>task_seq_len</c> with 0); they are computed here with the
 /// checkpoint's CLIP tokenizer (<c>vocab.json</c> + <c>merges.txt</c>) and stored as <c>oneformer.task.inputs.*</c>. The text mapper (training only, absent
 /// from the released checkpoints) and the loss weights are not read. The processor's shortest-edge resize (512 px for ADE20K) becomes a fixed square of that
-/// side, since the graph has a fixed input size. Not supported: other backbones, Swin absolute position embeddings, pre-norm layers,
+/// side for the built graphs; its shortest / longest edge are kept as <c>resize.*</c>, with which the client runs Swin models at transformers' aspect-preserving
+/// size on graphs rebuilt per input size (#1863). Not supported: other backbones, Swin absolute position embeddings, pre-norm layers,
 /// input projections in the transformer module.
 /// </summary>
 internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
@@ -79,9 +80,19 @@ internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
     {
         string a = Architecture + ".";
         var processor = HfImageProcessorConfig.Read(c.Directory, 512);
+        int shortestEdge = 0;
+        int longestEdge = 0;
         if (processor.ResizeMode is ImageResizeMode.ShortestEdge or ImageResizeMode.LongestEdge)
         {
             int side = processor.ResizeMode == ImageResizeMode.ShortestEdge ? processor.ShortestEdge : processor.LongestEdge;
+            if (processor.ResizeMode == ImageResizeMode.ShortestEdge)
+            {
+                // The aspect-preserving resize the client runs on rebuilt graphs (#1863): shortest edge, longest edge cap.
+                shortestEdge = processor.ShortestEdge;
+                string file = Path.Combine(c.Directory, "preprocessor_config.json");
+                longestEdge = File.Exists(file) && JsonValues.ReadFile(file).Property("size") is { ValueKind: JsonValueKind.Object } size ? size.Int("longest_edge", 0) : 0;
+            }
+
             processor = processor with { ResizeMode = ImageResizeMode.Exact, Width = side, Height = side };
         }
 
@@ -103,6 +114,12 @@ internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
             [a + "task_norm"] = c.GetBool("use_task_norm") ?? true,
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
+        if (shortestEdge > 0)
+        {
+            md[a + "resize.shortest_edge"] = shortestEdge;
+            md[a + "resize.longest_edge"] = longestEdge;
+        }
+
         if (Mask2FormerHfMapping.IsDinat(c))
         {
             md[a + "backbone.type"] = "dinat";

@@ -6,6 +6,7 @@ using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Tasks;
+using Sharplight.Tests;
 
 namespace Sharplight.TextToSpeech.Tests;
 
@@ -111,7 +112,7 @@ public class Qwen25OmniToken2WavTests
         double error = RelativeError(reference[..half], conditional);
         double uncondError = RelativeError(reference[half..], unconditional);
         ParityReport.Write($"Qwen2.5-Omni token2wav {model} {Provider(gpu)}: DiT velocity at t = 0 relative RMS error {error:E2} (unconditional {uncondError:E2})");
-        double bound = gpu ? 5e-3 : 1e-4;
+        double bound = Bound(gpu, 1e-4, 5e-3);
         Assert.True(error < bound, $"conditional velocity relative RMS error {error:E2}");
         Assert.True(uncondError < bound, $"unconditional velocity relative RMS error {uncondError:E2}");
     }
@@ -126,7 +127,7 @@ public class Qwen25OmniToken2WavTests
         var mel = codec.Mel(Ints(model, "codes.i32"), "Chelsie", Floats(model, "noise.f32"), TestContext.Current.CancellationToken);
         double error = RelativeError(Floats(model, "mel.f32"), mel);
         ParityReport.Write($"Qwen2.5-Omni token2wav {model} {Provider(gpu)}: flow mel relative RMS error {error:E2}");
-        Assert.True(error < (gpu ? 1e-2 : 1e-4), $"mel relative RMS error {error:E2}");
+        Assert.True(error < Bound(gpu, 1e-4, 1e-2), $"mel relative RMS error {error:E2}");
     }
 
     [Theory]
@@ -141,7 +142,7 @@ public class Qwen25OmniToken2WavTests
         Assert.Equal(reference.Length, audio.Length);
         double error = RelativeError(reference, audio);
         ParityReport.Write($"Qwen2.5-Omni token2wav {model} {Provider(gpu)}: BigVGAN waveform relative RMS error {error:E2}");
-        Assert.True(error < (gpu ? 1e-2 : 5e-4), $"waveform relative RMS error {error:E2}");
+        Assert.True(error < Bound(gpu, 5e-4, 1e-2), $"waveform relative RMS error {error:E2}");
     }
 
     /// <summary>Overlapping BigVGAN windows give the single pass's waveform (the tiny model's receptive field is far below the window context).</summary>
@@ -166,19 +167,24 @@ public class Qwen25OmniToken2WavTests
         Assert.True(error < 1e-5, $"windowed waveform relative RMS error {error:E2}");
     }
 
-    /// <summary>The whole decode through the task client: 0.02 s of audio per code, not silent.</summary>
+    /// <summary>The whole decode through the task client: 0.02 s of audio per code, not silent; reports the cold (first) and warm (second) decode time per provider.</summary>
     [Theory]
-    [MemberData(nameof(Models))]
-    public async Task Decodes_codes_end_to_end(string model)
+    [MemberData(nameof(ModelsAndProviders))]
+    public async Task Decodes_codes_end_to_end(string model, bool gpu)
     {
         Require(model);
         var codes = Ints(model, "codes.i32");
-        using var loaded = TtsModels.Load(TtsModels.Open(false), Speakers(model));
+        using var loaded = TtsModels.Load(TtsModels.Open(gpu), Speakers(model));
         using var codec = TtsModels.Services.GetRequiredService<TaskClientProvider>().Create<IAudioCodec>(loaded);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var audio = await codec.DecodeAsync(new CodecCodes(1, codes.Length, codes), TestContext.Current.CancellationToken);
-        ParityReport.Write($"Qwen2.5-Omni token2wav {model} cpu: {audio.Samples.Length / 24000.0:F2} s of audio in {stopwatch.Elapsed.TotalSeconds:F2} s (cold)");
+        double cold = stopwatch.Elapsed.TotalSeconds;
+        stopwatch.Restart();
+        var again = await codec.DecodeAsync(new CodecCodes(1, codes.Length, codes), TestContext.Current.CancellationToken);
+        double warm = stopwatch.Elapsed.TotalSeconds;
+        ParityReport.Write($"Qwen2.5-Omni token2wav {model} {Provider(gpu)}: {audio.Samples.Length / 24000.0:F2} s of audio in {cold:F2} s cold, {warm:F2} s warm");
         Assert.Equal(codes.Length * 480, audio.Samples.Length);
+        Assert.Equal(audio.Samples.Length, again.Samples.Length);
         Assert.Contains(audio.Samples.ToArray(), v => MathF.Abs(v) > 1e-3f);
     }
 
@@ -212,7 +218,13 @@ public class Qwen25OmniToken2WavTests
         }
     }
 
-    private static string Provider(bool gpu) => gpu ? "gpu" : "cpu";
+    private static string Provider(bool gpu) => gpu ? TestGpu.ProviderName : "cpu";
+
+    /// <summary>
+    /// CUDA runs these graphs in float32 like the CPU (#1030 on the RTX 5090: every error within 2x the CPU's, waveform 9.6e-5), so it gets the CPU bound;
+    /// Metal and Vulkan keep #870's looser bounds until they are measured.
+    /// </summary>
+    private static double Bound(bool gpu, double cpu, double otherGpu) => gpu && TestGpu.ProviderName != "cuda" ? otherGpu : cpu;
 
     private static double RelativeError(float[] reference, float[] actual)
     {

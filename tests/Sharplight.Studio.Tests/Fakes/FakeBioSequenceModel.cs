@@ -6,7 +6,8 @@ namespace Sharplight.Studio.Tests.Fakes;
 /// <summary>
 /// A protein model with ESM-2's vocabulary and simple, checkable outputs: the embedding mean is <c>[residues, 1, 2, 3]</c> and residue row r is
 /// <c>[r, r + 0.5, 0, 0]</c>; the prediction gives the input letter (L at a mask) 80 % and the rest evenly; a substitution scores
-/// (mutant − wild type) / 10 in character codes. It records the calls.
+/// (mutant − wild type) / 10 in character codes; the contact probability of residues i and j is 1 / (1 + |i − j|) (while <see cref="PredictsContacts"/>).
+/// As a causal model (<see cref="IsCausal"/>, like Evo) every token after the first has log-probability −ln 4. It records the calls.
 /// </summary>
 internal sealed class FakeBioSequenceModel : IBioSequenceModel
 {
@@ -14,7 +15,12 @@ internal sealed class FakeBioSequenceModel : IBioSequenceModel
 
     public TaskClientMetadata Metadata { get; } = new(Sharplight.Models.ModelKinds.BioSequence, "fake-esm2", "esm");
 
-    public string Alphabet => "protein";
+    public string Alphabet { get; set; } = "protein";
+
+    public bool IsCausal { get; set; }
+
+    /// <summary>The sequences of every likelihood call.</summary>
+    public List<string> LikelihoodCalls { get; } = [];
 
     public IReadOnlyList<string> Vocabulary { get; } =
         ["<cls>", "<pad>", "<eos>", "<unk>", "L", "A", "G", "V", "S", "E", "R", "T", "I", "D", "P", "K", "Q", "N", "F", "Y", "M", "H", "W", "C", "X", "B", "U", "Z", "O", ".", "-", "<null_1>", "<mask>"];
@@ -59,6 +65,18 @@ internal sealed class FakeBioSequenceModel : IBioSequenceModel
         }
 
         return Task.FromResult(new BioSequenceEmbeddingResult(embeddings));
+    }
+
+    public Task<IReadOnlyList<BioSequenceLikelihood>> ScoreSequencesAsync(IReadOnlyList<string> sequences, CancellationToken cancellationToken = default)
+    {
+        if (!IsCausal)
+        {
+            throw new NotSupportedException("The fake model is not causal.");
+        }
+
+        LikelihoodCalls.AddRange(sequences);
+        IReadOnlyList<BioSequenceLikelihood> result = [.. sequences.Select(s => new BioSequenceLikelihood(-(Residues(s).Count - 1) * Math.Log(4), Residues(s).Count - 1))];
+        return Task.FromResult(result);
     }
 
     public Task<BioSequencePrediction> PredictAsync(string sequence, CancellationToken cancellationToken = default)
@@ -112,6 +130,46 @@ internal sealed class FakeBioSequenceModel : IBioSequenceModel
     }
 
     private static List<string> Residues(string sequence) => Sharplight.Studio.Models.BioSequenceInput.Residues(sequence);
+
+    public bool PredictsContacts { get; set; } = true;
+
+    /// <summary>The sequences of every contact prediction.</summary>
+    public List<string> ContactCalls { get; } = [];
+
+    /// <summary>When set, a contact prediction waits for it (to test cancelling a slow map).</summary>
+    public TaskCompletionSource? ContactGate { get; set; }
+
+    /// <summary>Contact maps returned so far (to check that an abandoned one is disposed).</summary>
+    public List<BioContactMap> ContactMaps { get; } = [];
+
+    public async Task<BioContactMap> PredictContactsAsync(string sequence, CancellationToken cancellationToken = default)
+    {
+        if (!PredictsContacts)
+        {
+            throw new NotSupportedException("The fake model has no contact head.");
+        }
+
+        ContactCalls.Add(sequence);
+        if (ContactGate is { } gate)
+        {
+            // Like the engine: the token only cancels before the work runs.
+            await gate.Task.ConfigureAwait(false);
+        }
+
+        int count = Residues(sequence).Count;
+        var values = new float[count * count];
+        for (int i = 0; i < count; i++)
+        {
+            for (int j = 0; j < count; j++)
+            {
+                values[(i * count) + j] = 1f / (1 + Math.Abs(i - j));
+            }
+        }
+
+        var map = new BioContactMap(PooledBuffer<float>.FromArray(values), [.. Enumerable.Range(4, count)]);
+        ContactMaps.Add(map);
+        return map;
+    }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 

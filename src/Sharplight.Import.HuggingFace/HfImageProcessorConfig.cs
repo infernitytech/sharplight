@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Imaging;
+using Sharplight.Models;
 using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
@@ -27,6 +28,7 @@ internal static class HfImageProcessorConfig
             Width = defaultSize,
             Height = defaultSize,
             Filter = Has("resample") ? Filter(root.GetProperty("resample").GetInt32()) : ImageResampleFilter.Bilinear,
+            ResizeReference = ResizeReference(root),
             Rescale = Flag("do_rescale", true) ? (Has("rescale_factor") ? root.GetProperty("rescale_factor").GetSingle() : 1f / 255f) : 1f,
             Mean = Flag("do_normalize", true) ? Floats(root, Has("image_mean"), "image_mean", 0.5f) : [],
             Std = Flag("do_normalize", true) ? Floats(root, Has("image_std"), "image_std", 0.5f) : [],
@@ -59,6 +61,42 @@ internal static class HfImageProcessorConfig
 
         return config;
     }
+
+    /// <summary>
+    /// Whose resize the processor of a <c>preprocessor_config.json</c> runs, following transformers 5.x's <c>AutoImageProcessor</c> (the
+    /// references' transformers): every processor class with a torchvision backend loads that backend and resizes uint8 tensors with torchvision,
+    /// whatever <c>image_processor_type</c> says ("ViTImageProcessor", the legacy "...Fast" and even "...Pil" all resolve to the torchvision
+    /// class; a file without a type goes by the model type, which resolves the same way). Pillow 11+ only for the processors transformers has
+    /// solely as PIL classes (<see cref="PilOnlyProcessors"/>) and for remote-code processors (<c>auto_map.AutoImageProcessor</c>) that are not
+    /// "...Fast" (those derive from transformers' PIL/numpy <c>BaseImageProcessor</c>). Transformers 4.x loaded the slow (Pillow) class for
+    /// non-"Fast" types; that is no longer the reference (#1883).
+    /// </summary>
+    /// <param name="root">The file's root object, or <c>default</c> without a file (transformers' ViT defaults, a torchvision processor).</param>
+    public static ImageResizeReference ResizeReference(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return ImageResizeReference.Torchvision;
+        }
+
+        string? type = root.StringOrNull("image_processor_type");
+        if (type is not null && type.EndsWith("Fast", StringComparison.Ordinal))
+        {
+            return ImageResizeReference.Torchvision;
+        }
+
+        bool remote = root.TryGetProperty("auto_map", out var map) && map.ValueKind == JsonValueKind.Object && map.TryGetProperty("AutoImageProcessor", out _);
+        return remote || (type is not null && PilOnlyProcessors.Contains(type)) ? ImageResizeReference.Pillow : ImageResizeReference.Torchvision;
+    }
+
+    /// <summary>
+    /// Processor classes transformers 5.x has only as PIL backends (<c>IMAGE_PROCESSOR_MAPPING_NAMES</c> entries without a "torchvision" class,
+    /// transformers 5.25).
+    /// </summary>
+    private static readonly HashSet<string> PilOnlyProcessors = new(StringComparer.Ordinal)
+    {
+        "Emu3ImageProcessor", "TimmWrapperImageProcessor", "VideoLlavaImageProcessor",
+    };
 
     /// <summary>The side of the square model input the configuration produces for a square source: the center crop, the exact size, or <paramref name="fallback"/> for the aspect-preserving modes without crop.</summary>
     /// <param name="config">The configuration.</param>

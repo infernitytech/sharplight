@@ -12,7 +12,8 @@ namespace Sharplight.Bio;
 /// </summary>
 internal sealed class BioSequenceModelClient : IBioSequenceModel
 {
-    private const string WarmUpSequence = "MKTAYIAKQR";
+    private const string ProteinWarmUp = "MKTAYIAKQR";
+    private const string NucleotideWarmUp = "ACGTTAGCCATGGACTTAGC";
 
     private readonly TaskModel _model;
     private readonly PackedBatchRunner _runner;
@@ -20,7 +21,11 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string[] _vocabulary;
     private readonly int _hidden;
+    private readonly int _logitRows;   // the head's vocabulary rows; ESM C pads them past the tokenizer's vocabulary (64 for 33 tokens)
     private readonly int _maskId;
+    private readonly int _kmer;
+    private PackedBatchRunner? _contacts;   // compiled at the first contact prediction
+    private float[]? _contactWeights;
 
     /// <summary>Compiles the masked-LM graph of <paramref name="model"/> onto its devices.</summary>
     /// <exception cref="NotSupportedException">The model has no <see cref="WellKnown.PredictMaskedGraph"/> or no mask token.</exception>
@@ -40,12 +45,13 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         try
         {
             _hidden = def.Property(WellKnown.EmbeddingLength, 0);
-            int vocabularyRows = _runner.OutputWidth - _hidden;
-            if (_hidden <= 0 || vocabularyRows <= 0)
+            _logitRows = _runner.OutputWidth - _hidden;
+            if (_hidden <= 0 || _logitRows <= 0)
             {
                 throw new InvalidDataException($"Model '{def.Name}': '{WellKnown.TokenFeaturesOutput}' has {_runner.OutputWidth} columns for a hidden size of {_hidden}.");
             }
 
+            int vocabularyRows = Math.Min(_logitRows, _tokenizer.VocabSize);
             _vocabulary = [.. Enumerable.Range(0, vocabularyRows).Select(i => _tokenizer.TokenString(i) ?? $"<{i}>")];
         }
         catch
@@ -56,7 +62,9 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
 
         MaskToken = _tokenizer.TokenString(_maskId) ?? "<mask>";
         Alphabet = def.SourceMetadata.TryGetValue(CanonicalKeys.BioSequenceAlphabet, out var alphabet) && alphabet is string a ? a : "protein";
+        _kmer = def.SourceMetadata.TryGetValue(CanonicalKeys.BioSequenceKmer, out var kmer) ? Convert.ToInt32(kmer, CultureInfo.InvariantCulture) : 0;
         MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
+        PredictsContacts = def.Graphs.ContainsKey(WellKnown.PredictContactsGraph);
         Metadata = new TaskClientMetadata(ModelKinds.BioSequence, def.Name, def.Architecture);
     }
 
@@ -72,7 +80,9 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
 
     public int MaxSequenceLength { get; }
 
-    private int Width => _vocabulary.Length + _hidden;
+    public bool PredictsContacts { get; }
+
+    private int Width => _logitRows + _hidden;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
@@ -81,7 +91,8 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
     /// <remarks>Predicts one short sequence: the first run of the graph happens at load.</remarks>
     public async Task PrepareAsync(CancellationToken cancellationToken = default)
     {
-        using var prediction = await PredictAsync(WarmUpSequence, cancellationToken).ConfigureAwait(false);
+        string warmUp = Alphabet == "protein" ? ProteinWarmUp : Alphabet == "rna" ? NucleotideWarmUp.Replace('T', 'U') : NucleotideWarmUp;
+        using var prediction = await PredictAsync(warmUp, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<BioSequenceEmbeddingResult> EmbedAsync(IReadOnlyList<string> sequences, BioSequenceEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
@@ -108,16 +119,34 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         ArgumentNullException.ThrowIfNull(variants);
         cancellationToken.ThrowIfCancellationRequested();
         var encoded = Encode(sequence);
-        var residues = ResidueLetters(encoded);
-        var parsed = variants.Select(v => (Text: v, Substitutions: Resolve(BioVariants.Parse(v), residues, v))).ToList();
         var method = options?.Method ?? BioVariantScoring.MaskedMarginal;
+        if (method == BioVariantScoring.LogLikelihoodRatio)
+        {
+            throw new NotSupportedException($"Model '{_model.Definition.Name}' is a masked language model; log-likelihood ratios need a causal model.");
+        }
+
+        var residues = BioResidues.Letters(_tokenizer, encoded.Tokens.AsSpan(encoded.First, encoded.Count));
+        var parsed = variants.Select(v => (Text: v, Substitutions: BioResidues.Resolve(_tokenizer, _vocabulary.Length, BioVariants.Parse(v), residues, v))).ToList();
         return BackgroundCompute.RunAsync<IReadOnlyList<BioVariantScore>>(_gate, () => Score(encoded, parsed, method), cancellationToken);
+    }
+
+    public Task<BioContactMap> PredictContactsAsync(string sequence, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sequence);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!PredictsContacts)
+        {
+            throw new NotSupportedException($"Model '{_model.Definition.Name}' has no contact-prediction head ('{WellKnown.PredictContactsGraph}' graph).");
+        }
+
+        var encoded = Encode(sequence);
+        return BackgroundCompute.RunAsync(_gate, () => PredictContacts(encoded), cancellationToken);
     }
 
     // The tokens of a sequence with its special tokens, and the span of its residue tokens.
     private Encoded Encode(string sequence)
     {
-        var tokens = _tokenizer.Encode(sequence, addSpecial: true, parseSpecial: true);
+        var tokens = _tokenizer.Encode(Kmers(sequence), addSpecial: true, parseSpecial: true);
         if (tokens.Length > MaxSequenceLength)
         {
             throw new ArgumentException($"The sequence has {tokens.Length} tokens (special tokens included); the model accepts at most {MaxSequenceLength}.", nameof(sequence));
@@ -131,6 +160,29 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         int first = _tokenizer.AddBos ? 1 : 0;
         int count = tokens.Length - first - (_tokenizer.AddEos ? 1 : 0);
         return new Encoded(tokens, first, Math.Max(0, count));
+    }
+
+    // Models over overlapping k-mers (DNABERT) read "ACGTAC CGTACG GTACGT ...": a sequence of plain letters is written that way; text with
+    // whitespace (already k-mers, e.g. with mask tokens in place of k-mers) is tokenized as it is.
+    private string Kmers(string sequence)
+    {
+        if (_kmer <= 1 || sequence.Length < _kmer || sequence.AsSpan().ContainsAny(" \t\r\n") || sequence.Contains(MaskToken, StringComparison.Ordinal))
+        {
+            return sequence;
+        }
+
+        var text = new System.Text.StringBuilder((sequence.Length - _kmer + 1) * (_kmer + 1));
+        for (int i = 0; i + _kmer <= sequence.Length; i++)
+        {
+            if (i > 0)
+            {
+                text.Append(' ');
+            }
+
+            text.Append(sequence, i, _kmer);
+        }
+
+        return text.ToString();
     }
 
     private PooledBuffer<float> Run(IReadOnlyList<int[]> sequences) => _runner.Run([.. sequences.Select(t => new PackedSequence(t))], _model.BufferPool);
@@ -151,7 +203,7 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
                 Array.Clear(mean);
                 for (int r = 0; r < e.Count; r++)
                 {
-                    var hidden = block.Slice((e.First + r) * Width + _vocabulary.Length, _hidden);
+                    var hidden = block.Slice((e.First + r) * Width + _logitRows, _hidden);
                     for (int h = 0; h < _hidden; h++)
                     {
                         mean[h] += hidden[h];
@@ -193,10 +245,10 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         {
             for (int r = 0; r < e.Count; r++)
             {
-                LogSoftmax(rows.Span.Slice((e.First + r) * Width, v), buffer.Span.Slice(r * v, v));
+                BioResidues.LogSoftmax(rows.Span.Slice((e.First + r) * Width, _logitRows), buffer.Span.Slice(r * v, v));
             }
 
-            return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray());
+            return new BioSequencePrediction(buffer, _vocabulary, e.Tokens.AsSpan(e.First, e.Count).ToArray(), _kmer);
         }
         catch
         {
@@ -205,7 +257,28 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         }
     }
 
-    private List<BioVariantScore> Score(Encoded e, List<(string Text, ResolvedSubstitution[] Substitutions)> variants, BioVariantScoring method)
+    private BioContactMap PredictContacts(Encoded e)
+    {
+        // The queries and keys of every attention layer, one row per token; the maps and the regression run on the host (BioContactHead).
+        _contacts ??= TextEmbedderClient.Compile(_model, WellKnown.PredictContactsGraph, WellKnown.AttentionQueriesKeysOutput, MaxSequenceLength);
+        var def = _model.Definition;
+        _contactWeights ??= WeightValues.ReadFloats(def.Weights[Architectures.ContactPredictionHead.RegressionWeight]);
+        float bias = def.Weights.TryGetValue(Architectures.ContactPredictionHead.RegressionBias, out var b) ? WeightValues.ReadFloats(b)[0] : 0f;
+        using var rows = _contacts.Run([new PackedSequence(e.Tokens)], _model.BufferPool);
+        var buffer = _model.BufferPool.Rent<float>(e.Count * e.Count);
+        try
+        {
+            BioContactHead.Compute(rows.Memory, e.Tokens.Length, _contactWeights, bias, e.First, e.Count, buffer.Memory);
+            return new BioContactMap(buffer, e.Tokens.AsSpan(e.First, e.Count).ToArray());
+        }
+        catch
+        {
+            buffer.Dispose();
+            throw;
+        }
+    }
+
+    private List<BioVariantScore> Score(Encoded e, List<(string Text, BioResidues.Substitution[] Substitutions)> variants, BioVariantScoring method)
     {
         // Masked marginals: one pass per distinct position with that position masked; wild-type marginals: one pass over the sequence.
         var positions = method == BioVariantScoring.MaskedMarginal
@@ -251,78 +324,12 @@ internal sealed class BioSequenceModelClient : IBioSequenceModel
         return results;
     }
 
-    // The residue letter of every residue token; variant scoring needs one token per letter.
-    private string ResidueLetters(Encoded e)
-    {
-        var letters = new char[e.Count];
-        for (int r = 0; r < e.Count; r++)
-        {
-            string? piece = _tokenizer.TokenString(e.Tokens[e.First + r]);
-            if (piece is not { Length: 1 } || _tokenizer.IsSpecial(e.Tokens[e.First + r]))
-            {
-                throw new ArgumentException($"Variant scoring needs one token per residue letter; token {r} of the sequence is '{piece}'.", "sequence");
-            }
-
-            letters[r] = piece[0];
-        }
-
-        return new string(letters);
-    }
-
-    private ResolvedSubstitution[] Resolve(BioVariants.Substitution[] substitutions, string residues, string variant)
-    {
-        var resolved = new ResolvedSubstitution[substitutions.Length];
-        for (int i = 0; i < substitutions.Length; i++)
-        {
-            var s = substitutions[i];
-            if (s.Position >= residues.Length)
-            {
-                throw new ArgumentException($"Variant '{variant}': position {s.Position + 1} is outside the sequence ({residues.Length} residues).", nameof(variant));
-            }
-
-            if (residues[s.Position] != s.WildType)
-            {
-                throw new ArgumentException($"Variant '{variant}': residue {s.Position + 1} is '{residues[s.Position]}', not '{s.WildType}'.", nameof(variant));
-            }
-
-            resolved[i] = new ResolvedSubstitution(s.Position, LetterId(s.WildType, variant), LetterId(s.Mutant, variant));
-        }
-
-        return resolved;
-    }
-
-    private int LetterId(char letter, string variant)
-        => _tokenizer.TokenId(letter.ToString()) is int id && id < _vocabulary.Length ? id
-            : throw new ArgumentException($"Variant '{variant}': '{letter}' is not in the model's vocabulary.", nameof(variant));
-
-    private static void LogSoftmax(ReadOnlySpan<float> logits, Span<float> destination)
-    {
-        float max = float.NegativeInfinity;
-        foreach (float x in logits)
-        {
-            max = Math.Max(max, x);
-        }
-
-        double sum = 0;
-        foreach (float x in logits)
-        {
-            sum += Math.Exp(x - max);
-        }
-
-        float logSum = max + (float)Math.Log(sum);
-        for (int i = 0; i < logits.Length; i++)
-        {
-            destination[i] = logits[i] - logSum;
-        }
-    }
-
     public void Dispose()
     {
         _runner.Dispose();
+        _contacts?.Dispose();
         _gate.Dispose();
     }
 
     private readonly record struct Encoded(int[] Tokens, int First, int Count);
-
-    private readonly record struct ResolvedSubstitution(int Position, int WildType, int Mutant);
 }

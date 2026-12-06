@@ -86,6 +86,8 @@ internal static class HfArchitectureMappings
         Register(table, new ChronosBoltHfMapping());
         Register(table, new Chronos2HfMapping());
         Register(table, new ChronosHfMapping());
+        Register(table, new CaduceusHfMapping());
+        Register(table, new StripedHyenaHfMapping());
         Register(table, new TimesFmHfMapping());
         Register(table, new TimesFm25HfMapping());
         Register(table, new MoiraiHfMapping());
@@ -188,6 +190,7 @@ internal static class HfArchitectureMappings
         yield return new LladaHfMapping();
         yield return new ModernBertHfMapping();
         yield return new EsmHfMapping();
+        yield return new EsmcHfMapping();
         yield return new HrmTextHfMapping();
         yield return new SenseNovaU1HfMapping();
         yield return new LimiteHfMapping();

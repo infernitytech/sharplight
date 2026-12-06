@@ -1241,6 +1241,20 @@ internal static class DiagnosticSwitches
     public static bool AttentionQ8Output { get; } = IsNotZero("SHARPLIGHT_ATTN_Q8_OUT");
 
     /// <summary>
+    /// True (default): a gated attention output <c>Mul(o, Sigmoid(gate))</c> (Qwen3.5 / 3.6 / 3.8's <c>attn_output_gate</c>) is computed in the
+    /// epilogue of the CUDA prompt attention (<c>attn_prefill_native.cu</c>'s <c>FN_GATE</c>, #1480) at the steps it runs, which then writes
+    /// the product's rows (or the o projection's E4M3 rows, <see cref="AttentionGateFp8"/>) instead of the attention's f32 rows, and the
+    /// <c>fused[Sigmoid,Mul]</c> launch runs only at the other steps; <c>SHARPLIGHT_ATTN_GATE=0</c> keeps the launch at every step.
+    /// </summary>
+    public static bool AttentionGate { get; } = IsNotZero("SHARPLIGHT_ATTN_GATE");
+
+    /// <summary>
+    /// True (default): with <see cref="AttentionGate"/>, the prompt attention writes the gated product as the E4M3 rows of the fp8 GEMM
+    /// reading it (<c>FN_F8OUT</c>, #1480) when every reader takes them; <c>SHARPLIGHT_ATTN_GATE_FP8=0</c> keeps its f32 rows.
+    /// </summary>
+    public static bool AttentionGateFp8 { get; } = IsNotZero("SHARPLIGHT_ATTN_GATE_FP8");
+
+    /// <summary>
     /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
     /// <c>SHARPLIGHT_ATTN_FE_KCHUNK</c>, default 4096; 0 = one workgroup per query block, as before): a block whose last query sees L keys
     /// splits them into ceil(L / chunk) ranges, at most <see cref="AttentionCausalKeyRanges"/>.
@@ -2405,6 +2419,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>Two alternating slots for the decoded codebook panels (<c>SHARPLIGHT_CODEBOOK_PANEL_SLOTS</c>), null: the target's default (#635).</summary>
     public static bool? CodebookPanelSlots { get; } = ReadBool("SHARPLIGHT_CODEBOOK_PANEL_SLOTS");
+
+    /// <summary>
+    /// Most rows of the batches whose codebook (AQLM 1x16) products the hand-written f16 GEMM decodes in its weight tile loads instead of
+    /// reading a decoded panel (<c>SHARPLIGHT_CODEBOOK_TILE_DECODE_MAX_ROWS=n</c>, 0: never), null: the default (#1321).
+    /// </summary>
+    public static int? CodebookTileDecodeMaxRows { get; } = ReadInt("SHARPLIGHT_CODEBOOK_TILE_DECODE_MAX_ROWS");
 
     private static string? Read(string name) => FeatureToggles.Read(name);
     private static bool? ReadBool(string name) => FeatureToggles.ReadBool(name);

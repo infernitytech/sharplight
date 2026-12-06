@@ -1,0 +1,9 @@
+toggle: SHARPLIGHT_ATTN_GATE=0
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+sequence 0: 2047 tokens, mean NLL 2.56539, PPL 13.0057
+sequence 1: 2047 tokens, mean NLL 2.55880, PPL 12.9202
+sequence 2: 2047 tokens, mean NLL 2.72755, PPL 15.2953
+sequence 3: 2047 tokens, mean NLL 2.76171, PPL 15.8269
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.65336, PPL 14.2017
+step ms (mean over sequences 2..4, by depth): 452.0; sum 452.0 ms
+argmax hash 38fb73a7fbc3f911

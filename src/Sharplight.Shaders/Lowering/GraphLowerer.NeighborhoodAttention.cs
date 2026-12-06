@@ -1,5 +1,6 @@
 using System.Text;
 using Sharplight.Graph;
+using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -23,9 +24,9 @@ internal sealed partial class GraphLowerer
     {
         const int Threads = NeighborhoodQueriesPerGroup;
         var a = n.Attributes;
-        var q = AsDenseF32(Ref(n.Inputs[0]), "natten-q");
-        var k = AsDenseF32(Ref(n.Inputs[1]), "natten-k");
-        var v = AsDenseF32(Ref(n.Inputs[2]), "natten-v");
+        var q = AsRowStridedF32(Ref(n.Inputs[0]), "natten-q");
+        var k = AsRowStridedF32(Ref(n.Inputs[1]), "natten-k");
+        var v = AsRowStridedF32(Ref(n.Inputs[2]), "natten-v");
         var rpb = AsDenseF32(Ref(n.Inputs[3]), "natten-rpb");
         var y = Produce(n.Output);
         long height = a.Get<long>("height");
@@ -37,6 +38,7 @@ internal sealed partial class GraphLowerer
         long dim = channels / heads;
         long side = (2 * kernel) - 1;
         long rows = height * width;
+        long qStride = RowStride(q), kStride = RowStride(k), vStride = RowStride(v);
         float scale = a.Get("scale", 1f / MathF.Sqrt(dim));
         if (TryLowerNeighborhoodAttentionTiled(n, q, k, v, rpb, y, height, width, kernel, dilation, heads, dim, scale))
         {
@@ -58,7 +60,8 @@ internal sealed partial class GraphLowerer
               uint bi = p.in4[{{height}}u + i];
               uint sj = p.in4[{{2 * height}}u + j];
               uint bj = p.in4[{{2 * height + width}}u + j];
-              uint qb = query * {{channels}}u + h * {{dim}}u;
+              uint qb = query * {{qStride}}u + h * {{dim}}u;
+              uint yb = query * {{channels}}u + h * {{dim}}u;
               float qv[{{dim}}];
               float acc[{{dim}}];
               for (uint d = 0u; d < {{dim}}u; d++) {
@@ -71,7 +74,9 @@ internal sealed partial class GraphLowerer
                 uint kr = (si + ki * {{dilation}}u) * {{width}}u + sj;
                 uint br = h * {{side * side}}u + (bi + ki) * {{side}}u + bj;
                 for (uint kj = 0u; kj < {{kernel}}u; kj++) {
-                  uint kb = (kr + kj * {{dilation}}u) * {{channels}}u + h * {{dim}}u;
+                  uint kp = kr + kj * {{dilation}}u;
+                  uint kb = kp * {{kStride}}u + h * {{dim}}u;
+                  uint vb = kp * {{vStride}}u + h * {{dim}}u;
                   float s = p.in3[br + kj];
                   for (uint d = 0u; d < {{dim}}u; d++) {
                     s += qv[d] * p.in1[kb + d];
@@ -81,14 +86,14 @@ internal sealed partial class GraphLowerer
                   float e = exp(s - mn);
                   l = l * c + e;
                   for (uint d = 0u; d < {{dim}}u; d++) {
-                    acc[d] = acc[d] * c + e * p.in2[kb + d];
+                    acc[d] = acc[d] * c + e * p.in2[vb + d];
                   }
                   m = mn;
                 }
               }
               float inv = 1.0 / l;
               for (uint d = 0u; d < {{dim}}u; d++) {
-                p.out0[qb + d] = acc[d] * inv;
+                p.out0[yb + d] = acc[d] * inv;
               }
             }
             """);
@@ -169,28 +174,27 @@ internal sealed partial class GraphLowerer
         var table = NeighborhoodTiledTable(height, width, kernel, dilation, rows, cols);
         long channels = heads * dim;
         long side = (2 * kernel) - 1;
-        bool vectorKv = k.ByteOffset % 16 == 0 && v.ByteOffset % 16 == 0;
-        string loadQ = q.ByteOffset % 16 == 0 ? "*(float4*)(p.in0 + qb + 4u * d)"
+        long qStride = RowStride(q), kStride = RowStride(k), vStride = RowStride(v);
+        bool vectorKv = k.ByteOffset % 16 == 0 && v.ByteOffset % 16 == 0 && kStride % 4 == 0 && vStride % 4 == 0;
+        string loadQ = q.ByteOffset % 16 == 0 && qStride % 4 == 0 ? "*(float4*)(p.in0 + qb + 4u * d)"
             : "float4(p.in0[qb + 4u * d], p.in0[qb + 4u * d + 1u], p.in0[qb + 4u * d + 2u], p.in0[qb + 4u * d + 3u])";
-        string store = y.ByteOffset % 16 == 0 ? "*(float4*)(p.out0 + qb + 4u * d) = o;"
-            : "p.out0[qb + 4u * d] = o.x; p.out0[qb + 4u * d + 1u] = o.y; p.out0[qb + 4u * d + 2u] = o.z; p.out0[qb + 4u * d + 3u] = o.w;";
+        string store = y.ByteOffset % 16 == 0 ? "*(float4*)(p.out0 + yb + 4u * d) = o;"
+            : "p.out0[yb + 4u * d] = o.x; p.out0[yb + 4u * d + 1u] = o.y; p.out0[yb + 4u * d + 2u] = o.z; p.out0[yb + 4u * d + 3u] = o.w;";
         string stage = vectorKv
             ? $$"""
                 for (uint e = t; e < colUnion * {{vectors}}u; e += {{Threads}}u) {
                   uint c = e / {{vectors}}u;
                   uint d = e % {{vectors}}u;
-                  uint src = rowBase + c * {{dilation * channels}}u + 4u * d;
-                  ks[c * {{stride}}u + d] = *(float4*)(p.in1 + src);
-                  vs[c * {{stride}}u + d] = *(float4*)(p.in2 + src);
+                  ks[c * {{stride}}u + d] = *(float4*)(p.in1 + keyRow + c * {{dilation * kStride}}u + 4u * d);
+                  vs[c * {{stride}}u + d] = *(float4*)(p.in2 + valueRow + c * {{dilation * vStride}}u + 4u * d);
                 }
               """
             : $$"""
                 for (uint e = t; e < colUnion * {{dim}}u; e += {{Threads}}u) {
                   uint c = e / {{dim}}u;
                   uint d = e % {{dim}}u;
-                  uint src = rowBase + c * {{dilation * channels}}u + d;
-                  ks[c * {{stride}}u + d / 4u][d % 4u] = p.in1[src];
-                  vs[c * {{stride}}u + d / 4u][d % 4u] = p.in2[src];
+                  ks[c * {{stride}}u + d / 4u][d % 4u] = p.in1[keyRow + c * {{dilation * kStride}}u + d];
+                  vs[c * {{stride}}u + d / 4u][d % 4u] = p.in2[valueRow + c * {{dilation * vStride}}u + d];
                 }
               """;
         int rowTileBase = 2 * (h + w);
@@ -223,7 +227,8 @@ internal sealed partial class GraphLowerer
               uint bi = p.in4[{{height}}u + i];
               uint cu = (p.in4[{{2 * height}}u + j] - colLo) / {{dilation}}u;
               uint bj = p.in4[{{2 * height + width}}u + j];
-              uint qb = (i * {{width}}u + j) * {{channels}}u + h * {{dim}}u;
+              uint qb = (i * {{width}}u + j) * {{qStride}}u + h * {{dim}}u;
+              uint yb = (i * {{width}}u + j) * {{channels}}u + h * {{dim}}u;
               float4 qv[{{vectors}}];
               float4 acc[{{vectors}}];
               [ForceUnroll] for (uint d = 0u; d < {{vectors}}u; d++) {
@@ -233,7 +238,9 @@ internal sealed partial class GraphLowerer
               float m = -3.0e38;
               float l = 0.0;
               for (uint u = 0u; u < rowUnion; u++) {
-                uint rowBase = ((rowLo + u * {{dilation}}u) * {{width}}u + colLo) * {{channels}}u + h * {{dim}}u;
+                uint unionRow = (rowLo + u * {{dilation}}u) * {{width}}u + colLo;
+                uint keyRow = unionRow * {{kStride}}u + h * {{dim}}u;
+                uint valueRow = unionRow * {{vStride}}u + h * {{dim}}u;
                 GroupMemoryBarrierWithGroupSync();
             {{stage}}
                 GroupMemoryBarrierWithGroupSync();
@@ -284,6 +291,17 @@ internal sealed partial class GraphLowerer
     }
 
     private static int CeilDiv(int n, int d) => (n + d - 1) / d;
+
+    /// <summary>
+    /// q, k or v of NeighborhoodAttention2D (#1839): an f32 [rows, C] view with contiguous rows is read in place at its row stride (DiNAT's q / k / v are
+    /// column slices of one fused qkv projection [N, 3C], which would otherwise cost three strided-to-dense copies per op); any other layout as a dense copy.
+    /// </summary>
+    private TensorRef AsRowStridedF32(TensorRef r, string why)
+        => r.Type == DataType.F32 && r.Rank == 2 && (r.Strides[1] == 1 || r.Shape[1] == 1) && (r.Shape[0] == 1 || r.Strides[0] >= r.Shape[1])
+            ? r : AsDenseF32(r, why);
+
+    /// <summary>Elements between consecutive rows of a [rows, C] view from <see cref="AsRowStridedF32"/>.</summary>
+    private static long RowStride(TensorRef r) => r.Shape[0] == 1 ? r.Shape[1] : r.Strides[0];
 
     /// <summary>
     /// The tiled kernel's table: the window starts and bias offsets of every grid row and column as in <see cref="NeighborhoodTable"/>, then the row tiles and

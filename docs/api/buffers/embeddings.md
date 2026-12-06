@@ -26,12 +26,18 @@ Converted in #1515:
 <!-- inventory:begin -->
 | Member | Type | Class | Note |
 | --- | --- | --- | --- |
+| `BioContactMap.Probabilities` | `ReadOnlyMemory<float>` | borrowed | view of the map's pooled buffer (`BioContactMap` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
+| `BioContactMap.Row(int)` | `ReadOnlySpan<float>` | borrowed | view of `Probabilities`, valid until `Dispose` |
 | `BioSequenceEmbedding.Residues` | `ReadOnlyMemory<float>` | borrowed | view of the embedding's pooled buffer (`BioSequenceEmbedding` is the `IDisposable` owner, disposed with its `BioSequenceEmbeddingResult`); valid until `Dispose`, throws afterwards |
 | `BioSequenceEmbedding.Vector` | `ReadOnlyMemory<float>` | borrowed | view of the embedding's pooled buffer; valid until `Dispose`, throws afterwards |
 | `BioSequencePrediction.LogProbabilities` | `ReadOnlyMemory<float>` | borrowed | view of the prediction's pooled buffer (`BioSequencePrediction` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
 | `BioSequencePrediction.Position(int)` | `ReadOnlySpan<float>` | borrowed | view of `LogProbabilities`, valid until `Dispose` |
 | `MultiVectorEmbedding.Values` | `ReadOnlyMemory<float>` | borrowed | view of the embedding's pooled token vectors (`MultiVectorEmbedding` is the `IDisposable` owner, disposed with its `MultiVectorEmbeddingResult`); valid until `Dispose`, throws afterwards |
 | `MultiVectorEmbedding.Vector(int)` | `ReadOnlySpan<float>` | borrowed | view of `Values`, valid until `Dispose` |
+| `ProteinStructure.AtomMask` | `ReadOnlyMemory<float>` | borrowed | view of the structure's pooled buffer (`ProteinStructure` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
+| `ProteinStructure.AtomPlddt` | `ReadOnlyMemory<float>` | borrowed | view of the structure's pooled buffer (`ProteinStructure` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
+| `ProteinStructure.AtomPositions` | `ReadOnlyMemory<float>` | borrowed | view of the structure's pooled buffer (`ProteinStructure` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
+| `ProteinStructure.PredictedAlignedError` | `ReadOnlyMemory<float>` | borrowed | view of the structure's pooled buffer (`ProteinStructure` is the `IDisposable` owner); valid until `Dispose`, throws afterwards |
 | `SpanScoringResult.Probabilities()` | `float[]` | keep | one value per candidate span, small |
 | `SparseVector.Indices` | `ReadOnlyMemory<int>` | keep | sparse (tens to hundreds of entries) |
 | `SparseVector.Values` | `ReadOnlyMemory<float>` | keep | sparse (tens to hundreds of entries) |

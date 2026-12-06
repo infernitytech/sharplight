@@ -19,6 +19,7 @@ using Sharplight.Studio.ViewModels.Updates;
 using Sharplight.Studio.ViewModels.Video;
 using Sharplight.Studio.ViewModels.Classify;
 using Sharplight.Studio.ViewModels.Bio;
+using Sharplight.Studio.ViewModels.Robotics;
 using Sharplight.Studio.ViewModels.ThreeD;
 using Sharplight.Studio.ViewModels.TimeSeries;
 using Sharplight.Studio.ViewModels.Vision;
@@ -48,6 +49,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
         TimeSeries = new TimeSeriesPageViewModel(services, this);
         ThreeD = new ThreeDPageViewModel(services, this);
         Bio = new BioPageViewModel(services, this);
+        Robotics = new RoboticsPageViewModel(services, this);
         Tasks = new TasksPageViewModel(services, this);
         Models = new ModelsPageViewModel(services, this);
         Welcome = new WelcomePageViewModel(services, this, Models);
@@ -105,6 +107,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
 
     /// <summary>Protein / DNA page: sequence embeddings, masked-residue predictions and variant effect scores (ESM-2).</summary>
     public BioPageViewModel Bio { get; }
+
+    /// <summary>Robotics page: the next robot action from camera images and an instruction (vision-language-action policies such as OpenVLA).</summary>
+    public RoboticsPageViewModel Robotics { get; }
 
     /// <summary>Tasks page: the model kinds and where each stands.</summary>
     public TasksPageViewModel Tasks { get; }

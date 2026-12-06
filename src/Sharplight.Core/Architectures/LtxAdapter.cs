@@ -169,7 +169,7 @@ internal sealed class LtxAdapter : IModelAdapter
                             .Add(DiffusionConfigKeys.LatentChannels, latentChannels)
                             .Add(DiffusionConfigKeys.Downscale, spatial)
                             .Add(VideoConfigKeys.TemporalDownscale, temporal),
-                        src, Prefix + "vae.", VideoLatentRgbFactors.Ltxv, latentChannels).Build(),
+                        src, Prefix + "vae.", VideoLatentRgbFactors.LtxvFor(src.Get(Prefix + "vae.upsample_residual", Array.Empty<bool>())), latentChannels).Build(),
                 },
                 new ModelComponent
                 {

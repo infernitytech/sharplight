@@ -74,8 +74,8 @@ public class Gemma4UnifiedAudioTests
         Assert.Equal((at + 1, 75), (media.Start, media.Content.Rows));
 
         var ours = audio.Encode([media.Content])[0];
-        // GPU (#922, Metal on the M6): 1.67e-4 from numpy, 1.36e-3 from libmtmd (its own 1.34e-3 bf16 floor); the bounds leave room for f16
-        // activations on Vulkan / CUDA (one weightless RMS norm and one projection, no accumulation over layers).
+        // GPU (#922 Metal on the M6, #1223 Vulkan and CUDA on an RTX 4090, the same on all three): 1.67e-4 from numpy (max |diff| 3.7e-3),
+        // 1.36e-3 from libmtmd (its own 1.34e-3 bf16 floor). One weightless RMS norm and one projection: no accumulation over layers.
         Check(ours, Numpy, "numpy f64", gpu ? 1e-3 : 1e-4, gpu);
         // libmtmd's bf16 projection rounds the normed frames (1.34e-3 relative rms from the numpy reference, as 1.2e-3 for the image rows).
         Check(ours, Embeddings, "libmtmd", gpu ? 3e-3 : 2e-3, gpu);

@@ -131,7 +131,8 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
         var std = root.FloatsOrNull("image_std") ?? ImageNormalization.ImageNetStd;
         if (size >= 384)
         {
-            return new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = size, Height = size, Filter = filter, Mean = mean, Std = std };
+            return new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = size, Height = size, Filter = filter, ResizeReference = HfImageProcessorConfig.ResizeReference(root),
+                Mean = mean, Std = std };
         }
 
         return new ImageProcessorConfig
@@ -141,6 +142,7 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
             CropWidth = size,
             CropHeight = size,
             Filter = filter,
+            ResizeReference = HfImageProcessorConfig.ResizeReference(root),
             Mean = mean,
             Std = std,
         };

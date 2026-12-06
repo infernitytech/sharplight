@@ -819,6 +819,14 @@ model `greedy` (leftmost-longest match over the vocabulary, whitespace dropped).
 - `ScoreVariantsAsync(sequence, ["K2R", "A4G:Y5F"], options)`: zero-shot variant effects, Σ log p(mutant) − log p(wild type) per substitution
   (`BioVariantScoring.MaskedMarginal`, one pass per substituted position with it masked, the default; `WildTypeMarginal`, one pass).
 
+DNA language models (#1829) use the same client with `Alphabet` "dna": the Nucleotide Transformer v2 (ESM with a SwiGLU MLP, 6-mer `EsmTokenizer`
+vocabulary: whole 6-mers left to right, single nucleotides for the tail and around `N`, no end token), DNABERT-2 (MosaicBERT on the canonical encoder:
+ALiBi, GeGLU, BPE) and DNABERT (BERT over overlapping k-mers, `bio.kmer`: a plain sequence is written as its overlapping k-mers separated by spaces; text
+that already has spaces is tokenized as it is, e.g. with `[MASK]` in place of k-mers). Their positions are tokens (k-mers / BPE pieces), not nucleotides:
+residue vectors and prediction rows are per token, `MostLikelySequence()` joins the most likely pieces (overlapping k-mers: one letter each), and
+`ScoreVariantsAsync` throws `ArgumentException`. The alphabet comes from the vocabulary (`bio.alphabet`, set by the importer when every
+non-special entry is made of A / C / G / T (or U) / N).
+
 The text embedder (`ITextEmbedder`) also serves these models (mean over all rows, specials included). Hosts detect the kind from the graph
 (`TaskKindClients.DetectTaskKind`).
 
@@ -834,10 +842,28 @@ HTTP (#1832; Sharplight.AspNetCore `BioSequenceApi`, no OpenAI convention exists
   token or `all_positions` is true; the candidates are the residue letters (single-letter vocabulary entries).
 - `POST /v1/bio/variants` `{ "model", "sequence", "variants": ["K2R", "A4G:Y5F"], "method": "masked_marginal" | "wild_type_marginal" }` →
   `{ "object": "bio.variants", "model", "method", "scores": [{ "index", "variant", "score" }], "usage": { "tokens", "variants" } }`.
+- `POST /v1/bio/contacts` (#1847) `{ "model", "sequence", "map": true, "top": 0, "min_separation": 6 }` → `{ "object": "bio.contacts", "model",
+  "length": L, "contacts": [[L floats], ... L rows] (row i = residue i, symmetric), "top": [{ "i", "j" (1-based, i < j), "probability" }],
+  "usage": { "tokens": L } }` — `PredictContactsAsync` of a model with a contact head (`PredictsContacts`: ESM-2, ESM-1b; others get a 400 with
+  `param` "model"). `top` = K lists the K most likely pairs with j − i ≥ `min_separation` (6 is the usual contact-precision convention), most likely
+  first; `"map": false` leaves the L × L map out (then `top` must be > 0). The first call compiles the contact graph; the host part costs
+  layers · heads · L² · D multiply-adds (ESM-2 650M, 300 residues: ~4 GFLOP).
+- `POST /v1/bio/likelihood` (#1865) `{ "model", "sequences": [...] (or one string) }` → `{ "object": "bio.likelihood", "model", "data": [{ "index",
+  "log_likelihood", "mean_log_likelihood", "scored_tokens" }], "usage": { "tokens" } }` — `ScoreSequencesAsync` of a causal model (`IsCausal`: Evo 1,
+  `sharplight serve --model evo=PATH,task=bio-sequence`): Σ log p(token | the tokens before it) over every token but the first (natural log), its mean
+  and the tokens scored; usage counts every token (scored + 1 per sequence). Masked language models get a 400 (`param` "model"), and causal models
+  get a 400 on `/v1/bio/predict` and `/v1/bio/contacts` (no masked-LM or contact head); their `/v1/bio/variants` default is `log_likelihood_ratio`.
+- `POST /v1/bio/structure` (#1871) `{ "model", "sequence", "recycles": null, "pae": false }` → `{ "object": "bio.structure", "model", "length": L,
+  "sequence" (upper case, whitespace removed), "recycles" (as run: the model's `DefaultRecycles` when null), "pdb": PDB text (`ProteinStructure.ToPdb()`,
+  chain A, pLDDT as B-factor), "mean_plddt", "ptm", "plddt": [L floats, 0-100: each residue's Cα], "pae": [[L floats], ... L rows] (Å; row i = aligned on
+  residue i; only with `"pae": true`), "usage": { "tokens": L } }` — a host `protein-structure` model (`IProteinStructurePredictor`, ESMFold;
+  `sharplight serve --model esmfold=PATH,task=protein-structure`). Folding runs on the host CPU after the language model, cubic in L (ESMFold on the
+  CPU: ~2 s per trunk pass at 72 residues, ~13 s at 256; `recycles` + 1 passes), so `BioSequenceApiOptions.MaxStructureResidues` (1022) and
+  `MaxRecycles` (12) bound a request; longer sequences are 400 `context_length_exceeded`. A client that disconnects cancels the fold between trunk blocks.
 
-Malformed variants, wild-type letters that differ from the sequence and too long sequences are 400 errors. Limits (sequences per request, variants,
-`top_k`, body size) are `BioSequenceApiOptions` (register an instance); `SharplightEndpointOptions.Bio` switches the endpoints off. Usage records name
-them `bio.embeddings`, `bio.predict` and `bio.variants`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
+Malformed variants, wild-type letters that differ from the sequence and too long sequences (`code` "context_length_exceeded") are 400 errors. Limits (sequences per embeddings / likelihood request, variants,
+`top_k`, contact pairs `MaxTopContacts`, structure residues `MaxStructureResidues` and `MaxRecycles`, body size) are `BioSequenceApiOptions` (register an instance); `SharplightEndpointOptions.Bio` switches the endpoints off. Usage records name
+them `bio.embeddings`, `bio.predict`, `bio.variants`, `bio.contacts`, `bio.likelihood` and `bio.structure`. `/v1/embeddings` does not take `bio-sequence` models: they are `TaskModel` models, not
 `Embedding` ones (host the checkpoint as an `embedding` model to get `ITextEmbedder`'s mean over all rows there).
 
 ```csharp
@@ -848,6 +874,22 @@ ReadOnlyMemory<float> vector = embeddings.Embeddings[0].Vector;
 using var prediction = await esm.PredictAsync("MKTAYIAK" + esm.MaskToken + "QRQISFVKSHFSRQ");
 string filled = prediction.MostLikelySequence();
 IReadOnlyList<BioVariantScore> scores = await esm.ScoreVariantsAsync("MKTAYIAKQRQISFVKSHFSRQ", ["K2R", "A4G:Y5F"]);
+```
+
+`protein-structure` models predict a protein's 3D structure from its sequence (`Sharplight.Bio.IProteinStructurePredictor`,
+`services.AddProteinStructurePredictor(...)`, #1851). ESMFold (`facebook/esmfold_v1`) runs its ESM-2 3B language model as the graph
+`predict_structure` (`WellKnown.PredictStructureGraph`: the softmax-weighted mix of every layer's hidden state through `esm_s_mlp`). The folding
+trunk (48 blocks over an [L, L, 128] pair representation), the structure module (invariant point attention, 8 shared blocks) and the pLDDT /
+pTM heads run on the host in f32. That costs about 2 s per pass at 72 residues and 13 s at 256 on a 16-core CPU, and the default is 4 passes
+(3 recycles). The result holds atom37 coordinates and mask, per-atom and mean pLDDT (0-100), pTM and the predicted aligned error.
+`ToPdb()` writes PDB ATOM records with the pLDDT as B-factor.
+
+```csharp
+services.AddProteinStructurePredictor(o => { o.ModelPath = "facebook/esmfold_v1"; });
+var folder = provider.GetRequiredService<IProteinStructurePredictor>();
+using var structure = await folder.PredictStructureAsync("MKTAYIAKQRQISFVKSHFSRQ", new ProteinStructureOptions { Recycles = 3 });
+File.WriteAllText("prediction.pdb", structure.ToPdb());
+Console.WriteLine($"pLDDT {structure.MeanPlddt:F1}, pTM {structure.Ptm:F3}");
 ```
 
 ### Video enhancement
@@ -1246,13 +1288,19 @@ another `intent` is 400, another session type an `error` event (spoken conversat
   (`audio_start_ms` / `audio_end_ms`, `item_id`). With `turn_detection: null` the client ends each turn with `input_audio_buffer.commit`
   (an empty buffer: `error` `input_audio_buffer_commit_empty`); `input_audio_buffer.clear` drops the open turn (`input_audio_buffer.cleared`).
   A commit also closes a server-detected turn early.
-- **Turns with a voice activity model** (#1780): when the bound recognizer has a detector attached (`recognizer.WithVoiceActivityDetector(detector)`)
-  or the container has an `IVoiceActivityDetector` (`services.AddVoiceActivityDetector(...)`, e.g. Silero), `server_vad` classifies the 10 ms
-  frames by the detector's speech probability instead of the level: a frame is speech when a detector frame overlapping it reaches `threshold`
+- **Turns with a voice activity model** (#1780, #1786): when a voice activity detector applies, `server_vad` classifies the 10 ms
+  frames by the detector's speech probability instead of the level. The detector is, first that exists: the model the client names
+  (Sharplight's extension `turn_detection.model`, or the query's `vad_model`: a `voice-activity` model of the host, leased for the session as a
+  companion of the recognizer without a second admission, or an `IVoiceActivityDetector` registered under that key; an unknown name is 404
+  `model_not_found` before the upgrade, an `error` event in a `session.update`; it can change only before the first audio); the recognizer's
+  attached detector (`recognizer.WithVoiceActivityDetector(detector)`; without `?model=` the recognizer is bound at the first audio, so this
+  counts for `transcription.model` too); the server's default model (`SharplightServerOptions.VoiceActivityModel`, per request
+  `SharplightRequestContext.VoiceActivityModel`, same lookup) when this server serves it — a default it does not serve (another node of a
+  cluster holds it) is skipped silently; the container's `IVoiceActivityDetector` (`services.AddVoiceActivityDetector(...)`, e.g. Silero).
+  `session.*` events echo the client's name as `turn_detection.model`. With a detector a frame is speech when a detector frame overlapping it reaches `threshold`
   (a probability, as OpenAI defines it; default 0.5), so loud background noise opens no turn. The detector analyzes 100 ms of audio at a time
   behind 500 ms of the previous audio (its state restarts with every call), so turn events lag the input by up to 100 ms; a commit or the end of
-  the input classifies what is held back first. Without a detector the energy rule above applies. A recognizer attached to a detector counts
-  only when the session is bound to it before the first audio (`?model=`); later sessions resolve the container's detector.
+  the input classifies what is held back first. Without a detector the energy rule above applies.
 - **Text**: each turn (item, `item_…` id) is its own live transcription. `conversation.item.input_audio_transcription.delta` (`item_id`,
   `content_index` 0, `delta`) carries confirmed text as soon as it is confirmed, so text streams while the speaker talks (OpenAI's own models send
   deltas only after the commit); deltas concatenate to the transcript. At the turn's end the server sends `input_audio_buffer.committed`

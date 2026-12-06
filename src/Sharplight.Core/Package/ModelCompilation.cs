@@ -45,7 +45,8 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
         }
         else if (definition.Graphs.ContainsKey(WellKnown.DecodeGraph) || definition.Graphs.ContainsKey(WellKnown.EmbedGraph)
             || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph) || definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph)
-            || definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph) || definition.Graphs.ContainsKey(WellKnown.PredictMaskedGraph))
+            || definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph) || definition.Graphs.ContainsKey(WellKnown.PredictMaskedGraph)
+            || definition.Graphs.ContainsKey(WellKnown.PredictStructureGraph))
         {
             CompileLanguageModel(device, artifacts);
         }
@@ -133,6 +134,11 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             if (definition.Graphs.ContainsKey(WellKnown.PredictMaskedGraph))
             {
                 Optional(WellKnown.PredictMaskedGraph, () => new Bio.BioSequenceModelClient(model));
+            }
+
+            if (definition.Graphs.ContainsKey(WellKnown.PredictStructureGraph))
+            {
+                Optional(WellKnown.PredictStructureGraph, () => new Bio.ProteinStructurePredictorClient(model));
             }
         }
     }

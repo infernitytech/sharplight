@@ -69,7 +69,7 @@ public sealed class SharplightServerOptions
 
     /// <summary>
     /// Serve the host's task models (speech recognition on <c>/v1/audio/transcriptions</c>, speech synthesis on <c>/v1/audio/speech</c>,
-    /// image generation on <c>/v1/images/generations</c>, time-series forecasting on <c>/v1/timeseries/forecast</c>, biological sequence models on <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c>, <c>/v1/bio/variants</c>, text, zero-shot and token classification on <c>/v1/classify</c>, <c>/v1/classify/zero-shot</c>, <c>/v1/classify/tokens</c>) and its embedding and reranking models, looked up in the host per request by
+    /// image generation on <c>/v1/images/generations</c>, time-series forecasting on <c>/v1/timeseries/forecast</c>, biological sequence models on <c>/v1/bio/embeddings</c>, <c>/v1/bio/predict</c>, <c>/v1/bio/variants</c>, <c>/v1/bio/contacts</c>, <c>/v1/bio/likelihood</c>, protein structure predictors on <c>/v1/bio/structure</c>, text, zero-shot and token classification on <c>/v1/classify</c>, <c>/v1/classify/zero-shot</c>, <c>/v1/classify/tokens</c>) and its embedding and reranking models, looked up in the host per request by
     /// the <c>model</c> field. The endpoints are mapped whether or not such a model is registered yet, so models loaded after the
     /// server started are reachable at once (an application that loads and unloads models while serving). Default off: the endpoints
     /// exist only for models registered when they are mapped.
@@ -82,4 +82,12 @@ public sealed class SharplightServerOptions
     /// name. <see langword="null"/> (default) = the default registered synthesizer, if any.
     /// </summary>
     public string? ChatSpeechModel { get; set; }
+
+    /// <summary>
+    /// The voice activity model whose speech probabilities split OpenAI Realtime transcription sessions into turns (<c>/v1/realtime</c>, <c>server_vad</c>; #1786) when the
+    /// client names none (<c>turn_detection.model</c> / <c>?vad_model=</c>) and the recognizer has no detector attached: a <c>voice-activity</c> model of the host (with
+    /// <see cref="ServeHostModels"/>) or an <see cref="Audio.IVoiceActivityDetector"/> registered under that key. A name this server does not serve is skipped (the
+    /// container's unkeyed detector, else the energy rule). The request context's <see cref="SharplightRequestContext.VoiceActivityModel"/> overrides it.
+    /// </summary>
+    public string? VoiceActivityModel { get; set; }
 }

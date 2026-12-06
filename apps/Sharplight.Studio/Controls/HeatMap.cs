@@ -3,14 +3,18 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Media.Immutable;
+using Avalonia.Platform;
 
 namespace Sharplight.Studio.Controls;
 
 /// <summary>
 /// A position × letter heat map (the Bio page's per-position probabilities and substitution scores): sequence positions left to right, letters top to
 /// bottom, a cell per value, an outline on each column's marked cell. It asks for the width of all its columns, so a long sequence scrolls inside a
-/// horizontal <see cref="ScrollViewer"/>; the cell under the pointer is described in the tool tip.
+/// horizontal <see cref="ScrollViewer"/>; the cell under the pointer is described in the tool tip. A <see cref="HeatMapData.Square"/> map (residue × residue,
+/// the contact map) shrinks its cells to fit about <see cref="SquareSide"/> pixels (down to one pixel per residue), numbers both axes and draws its
+/// cells through one bitmap, so a 1,000-residue map is one image instead of a million rectangles.
 /// </summary>
 internal sealed class HeatMap : Control
 {
@@ -29,8 +33,17 @@ internal sealed class HeatMap : Control
     /// <summary>Side of a cell in device-independent pixels.</summary>
     public const double CellSize = 14;
 
+    /// <summary>The side a square map's cells fit into (larger maps keep one pixel per residue and scroll).</summary>
+    public const double SquareSide = 560;
+
     private const double LabelWidth = 22;
+    private const double SquareLabelWidth = 34;
     private const double LabelHeight = 30;
+    private const double SquareLabelHeight = 16;
+
+    private WriteableBitmap? _bitmap;
+    private HeatMapData? _bitmapData;
+    private (Color Low, Color High) _bitmapColors;
 
     static HeatMap()
     {
@@ -50,7 +63,10 @@ internal sealed class HeatMap : Control
     /// <summary>Colour of labels, empty cells and outlines.</summary>
     public IBrush? AxisBrush { get => GetValue(AxisBrushProperty); set => SetValue(AxisBrushProperty, value); }
 
-    /// <summary>The colour of <paramref name="value"/> in <paramref name="data"/>: transparent for NaN, else the low or high colour with an opacity growing with the magnitude.</summary>
+    /// <summary>
+    /// The colour of <paramref name="value"/> in <paramref name="data"/>: transparent for NaN, else the low or high colour with an opacity growing with the
+    /// magnitude (shrinking with it in a <see cref="HeatMapData.Reversed"/> map).
+    /// </summary>
     /// <param name="data">The map.</param>
     /// <param name="value">The value.</param>
     /// <param name="low">The colour of negative values.</param>
@@ -64,6 +80,11 @@ internal sealed class HeatMap : Control
 
         float limit = data.Limit > 0 ? data.Limit : 1;
         double share = Math.Clamp(Math.Abs(value) / limit, 0, 1);
+        if (data.Reversed && !data.Diverging)
+        {
+            share = 1 - share;
+        }
+
         var color = data.Diverging && value < 0 ? low : high;
         return Color.FromArgb((byte)Math.Round(255 * (0.06 + (0.94 * share))), color.R, color.G, color.B);
     }
@@ -73,14 +94,49 @@ internal sealed class HeatMap : Control
     /// <param name="point">A point in the control's coordinates.</param>
     internal static (int Row, int Column)? CellAt(HeatMapData data, Point point)
     {
-        int column = (int)Math.Floor((point.X - LabelWidth) / CellSize);
-        int row = (int)Math.Floor((point.Y - LabelHeight) / CellSize);
-        return point.X < LabelWidth || point.Y < LabelHeight || column >= data.Columns || row >= data.Rows ? null : (row, column);
+        double cell = CellOf(data);
+        var (left, top) = Origin(data);
+        int column = (int)Math.Floor((point.X - left) / cell);
+        int row = (int)Math.Floor((point.Y - top) / cell);
+        return point.X < left || point.Y < top || column >= data.Columns || row >= data.Rows ? null : (row, column);
+    }
+
+    /// <summary>The side of a cell of <paramref name="data"/>: <see cref="CellSize"/>, or for a square map what fits <see cref="SquareSide"/> (1 to <see cref="CellSize"/>).</summary>
+    /// <param name="data">The map.</param>
+    internal static double CellOf(HeatMapData data) => data.Square ? Math.Clamp(SquareSide / Math.Max(1, data.Columns), 1, CellSize) : CellSize;
+
+    /// <summary>The top-left corner of the cells (the labels take the space left of and above it).</summary>
+    /// <param name="data">The map.</param>
+    internal static (double Left, double Top) Origin(HeatMapData data) => data.Square ? (SquareLabelWidth, SquareLabelHeight) : (LabelWidth, LabelHeight);
+
+    /// <summary>Positions between two axis numbers of a square map with cells of <paramref name="cell"/> pixels: 1, 2, 5, 10, 20, 50, … at least ~32 pixels apart.</summary>
+    /// <param name="cell">The cell side.</param>
+    internal static int AxisStep(double cell)
+    {
+        for (int scale = 1; ; scale *= 10)
+        {
+            foreach (int step in (ReadOnlySpan<int>)[1, 2, 5])
+            {
+                if (step * scale * cell >= 32)
+                {
+                    return step * scale;
+                }
+            }
+        }
     }
 
     /// <inheritdoc/>
     protected override Size MeasureOverride(Size availableSize)
-        => Data is { } data ? new Size(LabelWidth + (data.Columns * CellSize) + 4, LabelHeight + (data.Rows * CellSize) + 4) : new Size(0, 0);
+    {
+        if (Data is not { } data)
+        {
+            return new Size(0, 0);
+        }
+
+        double cell = CellOf(data);
+        var (left, top) = Origin(data);
+        return new Size(left + (data.Columns * cell) + 4, top + (data.Rows * cell) + 4);
+    }
 
     /// <inheritdoc/>
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -90,8 +146,8 @@ internal sealed class HeatMap : Control
         if (Data is { } data && CellAt(data, e.GetPosition(this)) is var (row, column))
         {
             float value = data.At(row, column);
-            tip = $"{data.ColumnLabels[column]}{column + 1}{data.RowLabels[row]}: "
-                + (float.IsFinite(value) ? value.ToString(data.Diverging ? "+0.000;-0.000;0" : "0.000", CultureInfo.InvariantCulture) : "—");
+            string cell = data.Square ? $"{data.RowLabels[row]}{row + 1} · {data.ColumnLabels[column]}{column + 1}" : $"{data.ColumnLabels[column]}{column + 1}{data.RowLabels[row]}";
+            tip = cell + ": " + (float.IsFinite(value) ? value.ToString(data.Diverging ? "+0.000;-0.000;0" : "0.000", CultureInfo.InvariantCulture) : "—");
         }
 
         ToolTip.SetTip(this, tip);
@@ -114,6 +170,12 @@ internal sealed class HeatMap : Control
         }
 
         var axis = AxisBrush ?? Brushes.Gray;
+        if (data.Square)
+        {
+            RenderSquare(context, data, axis);
+            return;
+        }
+
         var outline = new Pen(axis, 1.2);
         for (int row = 0; row < data.Rows; row++)
         {
@@ -148,6 +210,78 @@ internal sealed class HeatMap : Control
                 }
             }
         }
+    }
+
+    /// <inheritdoc/>
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _bitmap?.Dispose();
+        _bitmap = null;
+        _bitmapData = null;
+    }
+
+    private void RenderSquare(DrawingContext context, HeatMapData data, IBrush axis)
+    {
+        double cell = CellOf(data);
+        var (left, top) = Origin(data);
+        int step = AxisStep(cell);
+        for (int p = 0; p < data.Columns; p++)
+        {
+            if (p != 0 && (p + 1) % step != 0)
+            {
+                continue;
+            }
+
+            var number = Text((p + 1).ToString(CultureInfo.InvariantCulture), axis);
+            context.DrawText(number, new Point(left + (p * cell), 0));
+            context.DrawText(number, new Point(left - number.Width - 4, top + (p * cell) + ((cell - number.Height) / 2)));
+        }
+
+        if (data.Columns == 0 || data.Rows == 0)
+        {
+            return;
+        }
+
+        var bitmap = SquareBitmap(data);
+        var target = new Rect(left, top, data.Columns * cell, data.Rows * cell);
+        using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.None }))
+        {
+            context.DrawImage(bitmap, new Rect(bitmap.Size), target);
+        }
+
+        context.DrawRectangle(null, new Pen(axis, 0.6), target.Inflate(0.5));
+    }
+
+    /// <summary>One pixel per cell (premultiplied BGRA), rebuilt when <see cref="Data"/> changes.</summary>
+    private WriteableBitmap SquareBitmap(HeatMapData data)
+    {
+        if (_bitmap is not null && ReferenceEquals(_bitmapData, data) && _bitmapColors == (LowColor, HighColor))
+        {
+            return _bitmap;
+        }
+
+        _bitmap?.Dispose();
+        var pixels = new int[data.Rows * data.Columns];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            var color = ColorOf(data, data.Values[i], LowColor, HighColor);
+            uint a = color.A;
+            pixels[i] = (int)((a << 24) | ((uint)(color.R * a / 255) << 16) | ((uint)(color.G * a / 255) << 8) | (uint)(color.B * a / 255));
+        }
+
+        _bitmap = new WriteableBitmap(new PixelSize(data.Columns, data.Rows), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        using (var buffer = _bitmap.Lock())
+        {
+            for (int row = 0; row < data.Rows; row++)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(pixels, row * data.Columns, buffer.Address + (row * buffer.RowBytes), data.Columns);
+            }
+        }
+
+        _bitmapData = data;
+        _bitmapColors = (LowColor, HighColor);
+        return _bitmap;
     }
 
     private static FormattedText Text(string text, IBrush brush)
