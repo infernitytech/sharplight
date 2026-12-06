@@ -46,6 +46,11 @@ internal readonly unsafe struct FloatLanes512(Vector512<float> value) : IFloatLa
     public static FloatLanes512 Min(FloatLanes512 a, FloatLanes512 b) => new(Vector512.Min(a._value, b._value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static FloatLanes512 Clip<TClip>(FloatLanes512 v, FloatLanes512 lo, FloatLanes512 hi)
+        where TClip : struct, IVectorClip =>
+        new(TClip.Clip(v._value, lo._value, hi._value));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static FloatLanes512 Exp(FloatLanes512 x) => new(VectorExp.Exp(x._value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

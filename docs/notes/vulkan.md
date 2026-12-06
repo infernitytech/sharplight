@@ -24,6 +24,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   process always has its own dictionary). The device turns the driver's internal cache off where it can and our device code persists
   pipelines (`_driverCacheOff`): 15-20x faster pipeline creation from a stored pipeline cache.
 
+- 64-bit integer division by a constant that is no power of two is a slow routine in NVIDIA's Vulkan compiler (CUDA's NVRTC
+  multiplies instead): `fe`'s per-key `kv_row(base, j) / HKV` made encoder attention 2x slower than on CUDA at HKV = 6 / 12 (DINOv2-S / -B,
+  ViT-B/16) but not at 16 (#1916, docs/benchmarks/1916.md). Keep 64-bit divisions out of loops (`kv_key(base, j)`: the strided K / V
+  row of key j, a hoisted exact division plus j), or divide in 32 bits where the range allows. Same on Apple GPUs (docs/notes/metal.md).
+
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in

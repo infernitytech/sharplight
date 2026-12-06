@@ -128,9 +128,12 @@ internal sealed partial class GraphLowerer
             }
         }
 
+        // The launch runs only where the lowering's launch condition holds (#1926: a lookahead attention's plain launch serves the passes
+        // without lookahead rows; its lookahead launch reads the f32 rows), so the rows are f16 only at those steps.
+        var launched = _launchCondition;
         bool Active(Bindings b)
         {
-            if (otherReaders is not null && otherReaders(b))
+            if ((launched is not null && !launched(b)) || (otherReaders is not null && otherReaders(b)))
             {
                 return false;
             }

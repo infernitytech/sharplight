@@ -2,7 +2,9 @@ using System.Text.Json;
 using Sharplight.Architectures;
 using Sharplight.Imaging;
 using Sharplight.Robotics;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
+using Sharplight.Tensors;
 
 namespace Sharplight.Vision.Tests;
 
@@ -161,6 +163,25 @@ public class Pi0FastTests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var result = await predictor.PredictAsync(observation, null, TestContext.Current.CancellationToken);
         TestContext.Current.SendDiagnosticMessage($"pi0-FAST pi0fast-libero: warm prediction {watch.Elapsed.TotalMilliseconds:F1} ms ({result.Tokens.Length} tokens)");
+    }
+
+    /// <summary>
+    /// lerobot/pi0fast-libero on the GPU with an f16 KV cache (the default load's f32 cache: <see cref="Pi0FastLibero_MatchesLeRobot_OnTheGpu"/>),
+    /// at Strict and Full matrix precision: the same generated tokens as LeRobot in float32. Regression (#1926): on CUDA the prefix pass read query
+    /// rows that <c>rope_qkv</c> had stored as f16 for the plain attention launch as f32 rows.
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Strict)]
+    [InlineData(MatrixPrecision.Full)]
+    public async Task Pi0FastLibero_F16KvCache_MatchesLeRobot_OnTheGpu(MatrixPrecision precision)
+    {
+        Assert.SkipUnless(Available(LiberoDir, "libero"), "pi0fast-libero or its reference not available");
+        var gpu = Env.Vulkan();
+        Assert.SkipWhen(gpu is null, "no GPU");
+        var options = new TaskLoadOptions { ModelPath = LiberoDir, Devices = [gpu!], KvCacheType = DataType.F16, MatrixPrecision = precision };
+        using var model = TaskModel.Load(TestHost.Loader, options, TestContext.Current.CancellationToken);
+        using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
+        await CheckAgainstReference(predictor, LiberoDir, "libero", rowsRms: 1e-3, actionAbs: 1e-4);
     }
 
     /// <summary>
