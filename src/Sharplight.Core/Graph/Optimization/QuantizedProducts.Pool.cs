@@ -12,21 +12,7 @@ internal sealed partial class QuantizedProducts
     /// <returns>True when the pool was rewritten.</returns>
     private static bool RewriteMaxPool(Node n, GraphRewriter rewriter)
     {
-        if (n.Op.Name != "Pool" || n.Inputs.Length != 1 || n.Outputs.Length != 1 || n.Writes.Length > 0 || n.Attributes.Get("mode", "max") != "max"
-            || n.Inputs[0] is not { Rank: 4 } x || n.Output.Rank != 4 || x.Shape.Dims.Skip(2).Any(d => d.IsSymbolic)
-            || n.Output.Shape.Dims.Skip(2).Any(d => d.IsSymbolic) || x.Producer is not { } scaling
-            || IntegerActivations(x) is not var (codes, _))
-        {
-            return false;
-        }
-
-        long[] kernel = n.Attributes.Get<long[]>("kernel");
-        long[] strides = n.Attributes.Get("strides", new long[] { 1, 1 });
-        long[] pads = n.Attributes.Get("pads", new long[] { 0, 0, 0, 0 });
-        long[] dilations = n.Attributes.Get("dilations", new long[] { 1, 1 });
-        if (kernel.Length != 2 || strides.Length != 2 || pads.Length != 4 || dilations.Length != 2
-            || !EveryWindowCovers(x.Shape[2].Fixed, n.Output.Shape[2].Fixed, kernel[0], strides[0], pads[0], dilations[0])
-            || !EveryWindowCovers(x.Shape[3].Fixed, n.Output.Shape[3].Fixed, kernel[1], strides[1], pads[1], dilations[1]))
+        if (!IsCoveringMaxPool(n) || n.Inputs[0].Producer is not { } scaling || IntegerActivations(n.Inputs[0]) is not var (codes, _))
         {
             return false;
         }
@@ -35,6 +21,29 @@ internal sealed partial class QuantizedProducts
         var pooled = e.Insert(n.Op, n.Attributes, codes);
         var inputs = scaling.Inputs.Select(v => v == codes ? pooled : v).ToArray();
         return e.Finish(scaling.Op, scaling.Attributes, inputs);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="n"/> is a 2-D max pool [N, C, H, W] → [N, C, HO, WO] with fixed spatial sizes whose every output window covers at
+    /// least one input position: then each output value is one of its input's values (a window without taps would be the pool's lowest value),
+    /// and the pool commutes with every monotone elementwise map (a positive scale, a clamp, a rounding).
+    /// </summary>
+    internal static bool IsCoveringMaxPool(Node n)
+    {
+        if (n.Op.Name != "Pool" || n.Inputs.Length != 1 || n.Outputs.Length != 1 || n.Writes.Length > 0 || n.Attributes.Get("mode", "max") != "max"
+            || n.Inputs[0] is not { Rank: 4 } x || n.Output.Rank != 4 || x.Shape.Dims.Skip(2).Any(d => d.IsSymbolic)
+            || n.Output.Shape.Dims.Skip(2).Any(d => d.IsSymbolic) || !n.Attributes.Has("kernel"))
+        {
+            return false;
+        }
+
+        long[] kernel = n.Attributes.Get<long[]>("kernel");
+        long[] strides = n.Attributes.Get("strides", new long[] { 1, 1 });
+        long[] pads = n.Attributes.Get("pads", new long[] { 0, 0, 0, 0 });
+        long[] dilations = n.Attributes.Get("dilations", new long[] { 1, 1 });
+        return kernel.Length == 2 && strides.Length == 2 && pads.Length == 4 && dilations.Length == 2
+               && EveryWindowCovers(x.Shape[2].Fixed, n.Output.Shape[2].Fixed, kernel[0], strides[0], pads[0], dilations[0])
+               && EveryWindowCovers(x.Shape[3].Fixed, n.Output.Shape[3].Fixed, kernel[1], strides[1], pads[1], dilations[1]);
     }
 
     /// <summary>Whether every one of <paramref name="outputs"/> window positions along an axis of <paramref name="size"/> has an input tap.</summary>

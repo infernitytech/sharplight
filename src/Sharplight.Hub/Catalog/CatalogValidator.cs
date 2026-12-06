@@ -110,7 +110,9 @@ public static partial class CatalogValidator
             Problem("more than one variant is recommended");
         }
 
-        var roles = entry.Variants.Select(variant => variant.Companions.SelectMany(id => entry.Companions.Where(companion => companion.Id == id)).SelectMany(companion => companion.AllRoles).ToList());
+        // Roles of the companions passed as auxiliary sources; files that go into or beside the variant's folder (two tokenizers of pi0-FAST, #1906) fill no role.
+        var roles = entry.Variants.Select(variant => variant.Companions.SelectMany(id => entry.Companions.Where(companion => companion.Id == id))
+            .Where(companion => !companion.IntoVariantFolder && !companion.BesideVariantFolder).SelectMany(companion => companion.AllRoles).ToList());
         if (roles.Any(list => list.Count != list.Distinct().Count()))
         {
             Problem("a variant fills a companion role twice");

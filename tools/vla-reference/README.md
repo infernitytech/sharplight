@@ -1,4 +1,4 @@
-# Robot action (VLA) references (#29, #1805)
+# Robot action (VLA) references (#29, #1805, #1906)
 
 `reference_openvla.py` runs an OpenVLA checkpoint's own remote code (`PrismaticProcessor`, `OpenVLAForActionPrediction.predict_action`, greedy)
 on one image and writes the files `tests/Sharplight.Vision.Tests/OpenVlaTests.cs` compares with: `<name>.json` (prompt ids, action tokens,
@@ -55,6 +55,44 @@ python -I tools/vla-reference/reference_pi0.py ~/models/vla/pi0-libero $R/libero
 
 The tiny checkpoint with its references is the artifact `models/tiny-pi0-issue-1805.tar.gz` (extract into `~/models/vla`); the pi0-libero references
 (with the tokenizer files) are `models/pi0-libero-references-issue-1805.tar.gz` (extract into `~/models/vla/pi0-libero`).
+
+## pi0-FAST (#1906)
+
+`reference_pi0_fast.py` runs a LeRobot pi0-FAST checkpoint with LeRobot's own code: `PI0FastPolicy.predict_action_chunk` (greedy, KV cache) with the
+processors `make_pi0_fast_pre_post_processors` builds from the checkpoint's dataset statistics. It writes `<name>.json` (instruction, image files, state,
+the prompt text with the discretized state, prompt tokens, generated tokens up to the end marker `|`, normalized state, normalized and un-normalized
+actions, and a FAST round trip: a smooth chunk tokenized by LeRobot's `ActionTokenizerProcessorStep` and decoded by `detokenize_actions`),
+`<name>.pixels.f32` and `<name>.image0.f32`, which `tests/Sharplight.Vision.Tests/Pi0FastTests.cs` compares with. `mk_tiny_pi0_fast.py` writes the tiny
+random checkpoint `~/models/vla/tiny-pi0-fast` (lerobot/pi0fast-libero's layout with lerobot/fast-action-tokenizer, two cameras and an empty one, an
+8-value state, 10 x 7 actions, at most 48 decoded tokens; widths from `tiny_pi0_fast.py`; the lm_head rows of the FAST tokens and of `|` are scaled up so
+that greedy decoding emits decodable action tokens).
+
+Environment: the pi0 venv above plus scipy (`uv pip install --no-deps scipy`; `~/venvs/pi0` on 9031898e6dc8 also has torchvision 0.29.1+cu130 for
+torch 2.14.1). Besides PaliGemma's tokenizer files, the model folder needs the FAST tokenizer the config names (`action_tokenizer_name`:
+`jadechoghari/tokenizer-lib-mean` for pi0fast-libero, `lerobot/fast-action-tokenizer` by default) in `action_tokenizer/` (the reference script and
+Sharplight's importer read it from there; the importer also finds it in a folder named like the repository inside or beside the policy's folder).
+Loading pi0fast-libero takes ~4 minutes on the CPU side (LeRobot builds the model in float32 before loading the weights).
+
+```bash
+# tiny (float32 on the CPU)
+python -I tools/vla-reference/mk_tiny_pi0_fast.py ~/models/hf/paligemma-3b-mix-224 ~/models/vla/fast-action-tokenizer ~/models/vla/tiny-pi0-fast
+R=~/models/vla/tiny-pi0-fast/sharplight-reference   # scene.png and wrist.png as for pi0
+python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/tiny-pi0-fast $R/libero --image $R/wrist.png --image $R/scene.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03 --instruction "put the bowl on the plate"
+# lerobot/pi0fast-libero (float32 on CUDA; the checkpoint's config says bfloat16, the reference overrides it)
+R=~/models/vla/pi0fast-libero/sharplight-reference
+python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/pi0fast-libero $R/libero --image $R/wrist.png --image $R/scene.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03 --instruction "put the bowl on the plate" --device cuda
+# lerobot/pi0fast-base (f32; three cameras, the state zero-padded to 32; FAST tokenizer in ~/models/vla/fast-action-tokenizer beside it).
+# The base model does not start with "Action: " here, so LeRobot's prefix assertion is turned off.
+R=~/models/vla/pi0fast-base/sharplight-reference
+python -I tools/vla-reference/reference_pi0_fast.py ~/models/vla/pi0fast-base $R/base --image $R/scene.png --image $R/wrist.png --image $R/wrist.png \
+    --state 0.05,-0.1,0.8,2.9,0.1,-0.2,0.03,-0.03$(printf ',0%.0s' $(seq 24)) --instruction "put the bowl on the plate" --device cuda --no-prefix-check
+```
+
+The tiny checkpoint with its references is the artifact `models/tiny-pi0-fast-issue-1906.tar.gz` (extract into `~/models/vla`); the pi0fast-libero
+references (with the tokenizer files and `action_tokenizer/`) are `models/pi0fast-libero-references-issue-1906.tar.gz` (a `pi0fast-libero/` folder without `model.safetensors`; extract into `~/models/vla`), the
+pi0fast-base references `models/pi0fast-base-references-issue-1906.tar.gz` (extract into `~/models/vla/pi0fast-base`).
 
 ## OpenVLA-OFT and openvla-v01 (#1807)
 
