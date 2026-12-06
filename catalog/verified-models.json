@@ -47184,6 +47184,431 @@
       ]
     },
     {
+      "id": "nucleotide-transformer-v2-50m-multi-species",
+      "name": "Nucleotide Transformer v2 50M",
+      "kind": "bio-sequence",
+      "family": "Nucleotide Transformer",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "gated": false,
+      "publisher": {
+        "name": "InstaDeep",
+        "countryOfOrigin": "GB",
+        "url": "https://www.instadeep.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 659842275,
+          "companions": [],
+          "repository": "InstaDeepAI/nucleotide-transformer-v2-50m-multi-species",
+          "revision": "81b29e5786726d891dbf929404ef20adca5b36f1",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1064,
+              "gitOid": "c08c750038a7e12d1229b46dc2e15b2d3c2d41c7"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 223642688,
+              "sha256": "17e75af297556ea56828716d8aa539e8f12b8b625547204b74171ab91aa33569"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 101,
+              "gitOid": "ac47d8ff84d2793441964824395dba33d5146227"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 129,
+              "gitOid": "329c0d1008755f3b4a13c5c731c919a4968da554"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28718,
+              "gitOid": "07d69f8c7001350597818d8853d85ef0c203bda2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "remote code",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 4e-5 nats (CPU, float32; also from .slm) against the checkpoint\u0027s modeling_esm.py",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, 6-mer tokens (12 layers, 512 hidden, SwiGLU MLP, rotary); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 2048 tokens (~12 kb); trained on 850 genomes; non-commercial license",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "InstaDeepAI/nucleotide-transformer-v2-50m-multi-species",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nucleotide-transformer-v2-100m-multi-species",
+      "name": "Nucleotide Transformer v2 100M",
+      "kind": "bio-sequence",
+      "family": "Nucleotide Transformer",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "gated": false,
+      "publisher": {
+        "name": "InstaDeep",
+        "countryOfOrigin": "GB",
+        "url": "https://www.instadeep.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 852990423,
+          "companions": [],
+          "repository": "InstaDeepAI/nucleotide-transformer-v2-100m-multi-species",
+          "revision": "f34324c6fde36a4f635f0f1f06cac5d25acd6798",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1064,
+              "gitOid": "ee226effc2ab2cb3f08904a9e0a4b47a8600d2bb"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 391597600,
+              "sha256": "60d5fe10281f7bf0436e990a55a3cf635eeabaf63b0e3ca4dc73838264d329b8"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 101,
+              "gitOid": "ac47d8ff84d2793441964824395dba33d5146227"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 129,
+              "gitOid": "329c0d1008755f3b4a13c5c731c919a4968da554"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28718,
+              "gitOid": "07d69f8c7001350597818d8853d85ef0c203bda2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "remote code",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 5e-5 nats (CPU, float32) against the checkpoint\u0027s modeling_esm.py",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, 6-mer tokens (22 layers, 512 hidden, SwiGLU MLP, rotary); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 2048 tokens (~12 kb); trained on 850 genomes; non-commercial license",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "InstaDeepAI/nucleotide-transformer-v2-100m-multi-species",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nucleotide-transformer-v2-500m-multi-species",
+      "name": "Nucleotide Transformer v2 500M",
+      "kind": "bio-sequence",
+      "family": "Nucleotide Transformer",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "gated": false,
+      "publisher": {
+        "name": "InstaDeep",
+        "countryOfOrigin": "GB",
+        "url": "https://www.instadeep.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2695107518,
+          "companions": [],
+          "repository": "InstaDeepAI/nucleotide-transformer-v2-500m-multi-species",
+          "revision": "06615c1660c892fc199840c18123f8385b3542a8",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1065,
+              "gitOid": "5de84a4d9f06eac63228d803da37dbfcd086b140"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1993438552,
+              "sha256": "7a00ffaaf8f3ca627741a61e568d7e550b5c79aada70c76c8cb861192fbe7c59"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 101,
+              "gitOid": "ac47d8ff84d2793441964824395dba33d5146227"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 129,
+              "gitOid": "329c0d1008755f3b4a13c5c731c919a4968da554"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28718,
+              "gitOid": "07d69f8c7001350597818d8853d85ef0c203bda2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "remote code",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 7e-5 nats (CPU, float32) against the checkpoint\u0027s modeling_esm.py",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, 6-mer tokens (29 layers, 1024 hidden, SwiGLU MLP, rotary); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 2048 tokens (~12 kb); trained on 850 genomes; non-commercial license",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "InstaDeepAI/nucleotide-transformer-v2-500m-multi-species",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dnabert-2-117m",
+      "name": "DNABERT-2 117M",
+      "kind": "bio-sequence",
+      "family": "DNABERT-2",
+      "architecture": "bert",
+      "level": "verified",
+      "gated": false,
+      "publisher": {
+        "name": "Zhihan Zhou (Northwestern University)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/MAGICS-LAB/DNABERT_2"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 941261414,
+          "companions": [],
+          "repository": "zhihan1996/DNABERT-2-117M",
+          "revision": "7bce263b15377fc15361f52cfab88f8b586abda0",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 904,
+              "gitOid": "8a18497de4d4a3f1cd183e90766f4a06fa25c8d4"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 468354983,
+              "sha256": "7ff39ec77a484dd01070a41bfd6e95cdd7247bec80fe357ab43a4be33687aeba"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 167908,
+              "gitOid": "3b3ab6d7aaf96050dbb992924867043e98bc4332"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 158,
+              "gitOid": "6623217350bd5b1eff2dd4830e6872699d3dc5cd"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "remote code",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 7e-5 nats (CPU, float32; also from .slm) against the checkpoint\u0027s bert_layers.py",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, BPE tokens (MosaicBERT: 12 layers, 768 hidden, ALiBi, GeGLU); IBioSequenceModel: embeddings, masked-token predictions (no per-nucleotide variant scores); context 512 tokens (~2.5 kb); trained on 135 genomes",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "zhihan1996/DNABERT-2-117M",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dna-bert-6",
+      "name": "DNABERT 6-mer",
+      "kind": "bio-sequence",
+      "family": "DNABERT",
+      "architecture": "bert",
+      "level": "verified",
+      "gated": false,
+      "publisher": {
+        "name": "Zhihan Zhou (Northwestern University)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/jerryji1993/DNABERT"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 815733071,
+          "companions": [],
+          "repository": "zhihan1996/DNA_bert_6",
+          "revision": "c56e67ea5827e0ddc67ef059addcf71569b1216e",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1445,
+              "gitOid": "07732c8f0be28e0eda7065b1ce5b994144c88aba"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 359199902,
+              "sha256": "e1688c3a3f881daff02a42b487e04612c4ec9ef33f1f02fa5f4e67d7b9865ca9"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 112,
+              "gitOid": "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 40,
+              "gitOid": "9de0d36b30e859708df4d608b6f6b6d8f48e3243"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28703,
+              "gitOid": "cc9ad53732e21ea9180f18e1fb67a38cc5702d4c"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical (overlapping 6-mers), mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 9e-5 nats (CPU, float32) against BertForMaskedLM",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model over overlapping 6-mers (BERT base: 12 layers, 768 hidden); IBioSequenceModel writes plain sequences as overlapping 6-mers (text with spaces is taken as k-mers, e.g. with [MASK] in place of k-mers); embeddings, masked k-mer predictions; context 512 tokens (~500 nt); human genome",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "zhihan1996/DNA_bert_6",
+            "formats": "PyTorch; .slm"
+          }
+        }
+      ]
+    },
+    {
       "id": "esm2-t6-8m-ur50d",
       "name": "ESM-2 8M",
       "kind": "bio-sequence",

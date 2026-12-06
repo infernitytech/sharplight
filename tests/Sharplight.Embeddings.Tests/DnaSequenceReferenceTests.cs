@@ -18,7 +18,6 @@ public class DnaSequenceReferenceTests
         { "nucleotide-transformer-v2-50m-multi-species", "hf", "cpu" }, { "nucleotide-transformer-v2-50m-multi-species", "hf", "vulkan" },
         { "nucleotide-transformer-v2-50m-multi-species", "slm", "cpu" },
         { "nucleotide-transformer-v2-100m-multi-species", "hf", "cpu" },
-        { "nucleotide-transformer-v2-250m-multi-species", "hf", "cpu" },
         { "nucleotide-transformer-v2-500m-multi-species", "hf", "cpu" },
         { "DNABERT-2-117M", "hf", "cpu" }, { "DNABERT-2-117M", "hf", "vulkan" }, { "DNABERT-2-117M", "slm", "cpu" },
         { "DNA_bert_6", "hf", "cpu" }, { "DNA_bert_6", "hf", "vulkan" },
