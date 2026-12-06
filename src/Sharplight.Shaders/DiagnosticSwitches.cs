@@ -356,6 +356,25 @@ internal static class DiagnosticSwitches
     /// <summary>Row norms do not write the q8_1 rows of the int-dot matvecs reading them (<c>SHARPLIGHT_NO_NORM_Q8_COPY=1</c>).</summary>
     public static bool NoNormQ8Copy { get; } = IsSet("SHARPLIGHT_NO_NORM_Q8_COPY");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_Q8_PREFILL=0</c>: row norms write the q8_1 rows of their int8 GEMM readers (prompt steps) no more; those GEMMs
+    /// quantize the norm's f32 rows in a <c>quantize_q8_1</c> launch of their own (#1778).
+    /// </summary>
+    public static bool NormQ8Prefill { get; } = IsNotZero("SHARPLIGHT_NORM_Q8_PREFILL");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS=n</c>: row norms write their int8 GEMM readers' q8_1 rows from n step rows on (at least
+    /// from the GEMMs' first row count); smaller GEMM steps quantize into them (#1778). Unset: above the 1024-thread "wide" norms' steps
+    /// (up to the SM count) where those apply, else from the GEMMs' first row count.
+    /// </summary>
+    public static long? NormQ8PrefillMinRows { get; } = ReadLong("SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_Q8_SKIP_ROWS=0</c>: a row norm writing its int8 GEMM readers' q8_1 rows for prompt steps (#1778) still stores the f32
+    /// rows at those steps when every reader takes the q8_1 rows.
+    /// </summary>
+    public static bool NormQ8SkipRows { get; } = IsNotZero("SHARPLIGHT_NORM_Q8_SKIP_ROWS");
+
     /// <summary>Elementwise groups after a matmul of int-dot weights run as their own launch (<c>SHARPLIGHT_NO_INT_DOT_EPILOGUE=1</c>).</summary>
     public static bool NoIntDotEpilogue { get; } = IsSet("SHARPLIGHT_NO_INT_DOT_EPILOGUE");
 

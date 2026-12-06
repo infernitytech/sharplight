@@ -1,0 +1,7 @@
+# d361e0396 ./bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider cuda --batch 2048 --toggle SHARPLIGHT_NORM_Q8_PREFILL=0
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 1 MiB, 107.44 W, 2947 MHz, 14001 MHz, 55, P0
+[N=4096] # loadavg: 16.01 17.36 17.83 138/5519 3574986
+[N=4096] prefill 4096 tok: best 625 ms = 6558.7 tok/s | decode: best 83.09, median 82.62, mean 82.32 tok/s | GPU ms/step: best 11.90, median 11.91, wall best 12.04 | prefill median of 5: 628.7 ms = 6515.1 tok/s | per run: prefill 6510.6 ± 46.8 tok/s of 5, decode 82.32 ± 0.00 tok/s of 1 (82.32)
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 109.21 W, 2970 MHz, 13801 MHz, 42, P1
+[N=32768] # loadavg: 10.94 15.08 16.90 27/5523 3575194
+[N=32768] prefill 32768 tok: best 5797 ms = 5652.8 tok/s | decode: best 75.87, median 75.70, mean 75.41 tok/s | GPU ms/step: best 13.03, median 13.05, wall best 13.18 | prefill median of 5: 5853.4 ms = 5598.1 tok/s | per run: prefill 5601.5 ± 37.3 tok/s of 5, decode 75.41 ± 0.00 tok/s of 1 (75.41)
