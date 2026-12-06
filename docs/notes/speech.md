@@ -160,7 +160,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (16 B per term) fits the device's workgroup memory, at most 3072 (`FftMaxLength`, #1172: 2048 on Metal / llvmpipe's 32 KiB, 3072 on NVIDIA's 48 KiB):
   keep the hi + lo values (a plain-f32 FFT is less accurate than the compensated direct sum: Whisper 128 mels at 2.68e-5 of its 2.76e-5 bound),
   the f64-rounded twiddle table (no device sin / cos), `precise` TwoSums and the TwoProduct on `fma`. `SHARPLIGHT_DFT_DIRECT=1` forces the direct form.
-  Other lengths take the direct f32 sum (`GraphLowerer.Signal.cs`): keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),
+  Longer smooth rows run a four-step FFT (`FftShapeFor`, #1242: column FFTs + twiddle into a global double-f32 scratch row, then row FFTs;
+  two kernels), lengths with a prime factor above 7 Bluestein's chirp-z over the smallest smooth size ≥ 2L − 1 (one kernel, or four
+  four-step kernels; the chirp and the kernel's spectrum are f64-computed constant tables, `HostFft`). The direct f32 sum
+  (`GraphLowerer.Signal.cs`) is left for `SHARPLIGHT_DFT_DIRECT=1` and `out_bins` > length: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),
   the `precise` Kahan temporaries and the polynomial sin / cos (NVIDIA's Vulkan driver folds the compensation away and its builtin sin / cos are
   the hardware approximation: Whisper misses its bound without either, #817, §301.4).
 
@@ -193,6 +196,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   threadgroup memory, the softmax in registers (a lane's score elements share its accumulator elements' row; 4 lanes per row, xor 1 / 8) and
   the probabilities fed to P·V as A fragments unchanged. Fragment products of each 32-dim chunk / key step start from zero and are added to
   f32 registers (#907). Staging the qc / qp rows per key step cost as much as the products (first version no faster than the scalar kernel).
+  Under fast / reduced matrix precision on M5 / M6 it runs on Metal 4 tensor operations instead (#1481, docs/benchmarks/1481.md,
+  `GraphLowerer.RelativeAttentionTensorOps.cs`, `SHARPLIGHT_RELATTN_TM=0`): an f16 copy launch with zero rows around the inputs, then `matmul2d`
+  score products from device memory (content 32 x 32 and position 32 x 64 per half of 4 SIMD-groups), the softmax through threadgroup memory
+  (P · 2^14 in f16) and P·V on carried accumulators. Canary 1B: 11.4 → 4.9 + 2.5 (copy) ms over 32 layers. Strict keeps the f32 kernel:
+  `matmul2d` on f32 operands runs at the simdgroup f32 rate, and 3 split-f16 products per term would cost what the f32 products cost.
 - Pointwise SequenceConv2d (#1420, docs/benchmarks/1420.md): 1×1 / stride 1 / one group runs as `seqconv2d-rows` transpose + the weight type's matmul +
   `seqconv2d-cols` transpose with the bias (`LowerPointwiseSequenceConv2d`; `SHARPLIGHT_SEQCONV2D_GEMM=0` for the direct kernel). The 3×3 stride-2 and
   depthwise subsampling convolutions still run the direct kernel (0.74 / 0.88 ms at 2940 frames on the M6). `SHARPLIGHT_SPEECH_TIMING=1` lists only the
@@ -242,6 +250,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   importer tests the encoder bytes. Reference: `make_pocket_tts_reference.py out text voice.wav seed "" <config.yaml> 10` with a copy of `english_2026-01.yaml` whose
   `weights_path` is a local file without `mimi.quantizer.input_proj.weight` (the package loads strictly). Free running with a cloned voice drifts from the reference after ~20
   frames (f32 rounding amplifies ~10x per 2-3 frames; teacher forced it agrees to 1e-6), so compare early frames and the frame count.
+  #1245: the gated repo is now readable with the swarm's HF token (`~/.cache/huggingface/token` on fedora-blackwell); its `languages/english` (= english_2026-10,
+  revision db04f0e6, bf16, 32-wide encoder output, `bos_before_voice`) is `~/models/tts/pocket-tts-cloning/languages/english` with reference case `pocket-tts-ref/clone-english`
+  (same text / voice / seed, the package's `english.yaml` with a local `weights_path`; this file loads strictly as is), artifact `models/pocket-tts-cloning-english-issue-1245.tar.gz`
+  (into `~/models/tts`). `PocketTtsCloningTests` runs both checkpoints (`Variants`).
   `PocketTtsImporter.FormatName` is the kebab-case format id (`pocket-tts`, #1089); the architecture and metadata prefix stay `pockettts` (#739 fixed an import that used the format id).
 
 - Qwen3-TTS GGUF pair (#821, `Qwen3TtsGgufTests`, docs/model-support.md 12): `~/models/tts/qwen3-tts-gguf` (0.6B CustomVoice + Base, b12774 `convert_hf_to_gguf.py

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using Sharplight.Cuda.Interop;
 using Sharplight.Graph;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Shaders.Lowering;
@@ -234,6 +235,11 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
     /// <inheritdoc />
     public bool StreamsSelectedExperts => true;
+
+    /// <inheritdoc />
+    /// <remarks>The lowering's own rule (<c>GraphLowerer.ResidentWeightBytes</c>): NVFP4_GS weights taking the planar repack hold its smaller size.</remarks>
+    public long ResidentWeightBytes(WeightInfo weight, IReadOnlyList<Node> readers, CompileOptions options)
+        => GraphLowerer.ResidentWeightBytes(weight, readers, options.FeaturesFor(this), Code.MaxSharedMemory, Code.Compiler.CompilesCuda(ShaderTarget.Ptx), options);
 
     /// <inheritdoc />
     /// <remarks>

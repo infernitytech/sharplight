@@ -227,3 +227,5 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   ModernBERT / Ettin text encoders (#1167, gliner-bi-*-v2.0, modern-gliner-bi-*-v1.0): the canonical bidirectional `decoder`, GLiNER graphs from
   `DecoderGraphBuilder` / `DecoderAdapter`; `gliner.word_prefix_space` for tokenizers with ByteLevel `add_prefix_space` (since #1212 the byte-level
   BPE applies that flag itself, `tokenizer.byte_level_prefix_space`; the GLiNER key stays for older packages). fedora-ws has the six models and `all-MiniLM-L12-v2` in `~/models/hf/gliner`.
+- Bio sequence HTTP (#1832): `/v1/bio/embeddings|predict|variants` (`BioSequenceApi`, host task models only), Sharplight.Serving.Tests `BioSequenceApiRealTests`
+  (ESM-2 8M from `~/models/hf/esm2_t6_8M_UR50D`, reference fixture linked from Embeddings.Tests).

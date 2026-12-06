@@ -109,6 +109,12 @@ internal static class TtsModels
     public static string PocketTtsCloning => Path.Combine(s_root, "pocket-tts-cloning", "languages", "english_2026-01");
 
     /// <summary>
+    /// Pocket TTS with voice cloning, current release (#1245): the gated kyutai/pocket-tts' <c>languages/english</c> folder (= english_2026-10, revision db04f0e6: Mimi encoder
+    /// with a 32-wide downsample output, <c>flow_lm.speaker_proj_weight</c> [1024, 32], <c>bos_before_voice</c>; bf16) with its tokenizer.json.
+    /// </summary>
+    public static string PocketTtsCloningEnglish => Path.Combine(s_root, "pocket-tts-cloning", "languages", "english");
+
+    /// <summary>
     /// Kyutai's Moshi as released for the moshi package (<c>kyutai/moshiko-pytorch-bf16</c>, in <c>~/models/s2s</c>; <c>SHARPLIGHT_MOSHI</c> names another release of the
     /// same layout, e.g. <c>moshika-pytorch-bf16</c>, with its references in <c>SHARPLIGHT_MOSHI_REF</c>).
     /// </summary>

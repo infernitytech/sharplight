@@ -88,11 +88,18 @@ internal sealed partial class GraphLowerer
     /// grouped <c>gemm_cm2</c>, skinny GEMM; <c>load8</c> / <c>load16h</c>).
     /// </summary>
     private bool NativeFp4PlanarWeight(Value weight)
+        => UsesNativeFp4(weight.Weight, weight.Weight!.Type) && _opt.MaxSharedMemory >= NativeFp4SharedBytes
+           && PlanarFp4Readers(weight.Weight!, _seg.Nodes, v => v == weight, _opt.Compile);
+
+    /// <summary>
+    /// The device-independent part of <see cref="NativeFp4PlanarWeight"/>: the switches, the stored type (not already planar), the shape
+    /// ([N, K] or [E, N, K], N % 128 == 0, K % 256 == 0, K &lt;= 65536), and the readers among <paramref name="nodes"/> (inputs matching
+    /// <paramref name="isWeight"/>): at least one, each the weight input of a MatMul (rank 2) / MatMulId (rank 3) that may quantize its activations.
+    /// </summary>
+    private static bool PlanarFp4Readers(WeightInfo w, IEnumerable<Node> nodes, Func<Value, bool> isWeight, CompileOptions compile)
     {
-        var w = weight.Weight!;
         int rank = w.Shape.Rank;
-        if (!DiagnosticSwitches.Fp4Planar || DiagnosticSwitches.NoWeightRepack || !UsesNativeFp4(w, w.Type) || IsPlanarFp4(w.Type)
-            || _opt.MaxSharedMemory < NativeFp4SharedBytes
+        if (!DiagnosticSwitches.Fp4Planar || DiagnosticSwitches.NoWeightRepack || IsPlanarFp4(w.Type)
             || rank is not (2 or 3) || w.Shape.Dims.Any(d => d.IsSymbolic) || w.Shape[-2].Fixed % WeightRepacker.Fp4GroupRows != 0
             || w.Shape[-1].Fixed % 256 != 0 || w.Shape[-1].Fixed > 65536)
         {
@@ -102,16 +109,16 @@ internal sealed partial class GraphLowerer
         string reader = rank == 2 ? "MatMul" : "MatMulId";
 
         bool any = false;
-        foreach (var node in _seg.Nodes)
+        foreach (var node in nodes)
         {
             for (int i = 0; i < node.Inputs.Length; i++)
             {
-                if (node.Inputs[i] != weight)
+                if (!isWeight(node.Inputs[i]))
                 {
                     continue;
                 }
 
-                if (node.Op.Name != reader || i != 1 || !QuantizedActivationsAllowed(node))
+                if (node.Op.Name != reader || i != 1 || !QuantizedActivationsAllowedUnder(node, compile))
                 {
                     return false;
                 }
@@ -121,6 +128,33 @@ internal sealed partial class GraphLowerer
         }
 
         return any;
+    }
+
+    /// <summary>
+    /// Device memory a CUDA compilation allocates for weight <paramref name="w"/> read by <paramref name="readers"/> (every node of the graph
+    /// that reads it), as the lowering decides it (<see cref="IComputeDevice.ResidentWeightBytes"/>, #1576): an NVFP4_GS weight that takes
+    /// <see cref="WeightRepack.Nvfp4GsPlanar"/> (<see cref="NativeFp4PlanarWeight"/>) holds <see cref="WeightRepacker.RepackedBytes"/>, ~9 %
+    /// less than its stored bytes (#1269); every other weight, and every weight of a compilation that streams its weights (stored layout), its
+    /// <see cref="WeightInfo.ByteSize"/>. Readers from the whole graph make the answer conservative: a segment repacks a weight only when its
+    /// own readers qualify, and those are among them.
+    /// </summary>
+    /// <param name="w">The weight.</param>
+    /// <param name="readers">The nodes reading it.</param>
+    /// <param name="features">The compilation's features (<see cref="CompileOptions.FeaturesFor"/>).</param>
+    /// <param name="maxSharedMemory">The device's dynamic shared memory per block (<see cref="LoweringOptions.MaxSharedMemory"/>).</param>
+    /// <param name="compilesCuda">Whether the device's compiler takes CUDA C++ (<see cref="SlangCompiler.CompilesCuda"/>).</param>
+    /// <param name="compile">The compile options.</param>
+    internal static long ResidentWeightBytes(WeightInfo w, IEnumerable<Node> readers, IReadOnlySet<string> features, long maxSharedMemory, bool compilesCuda,
+        CompileOptions compile)
+    {
+        if (w.Type != DataType.NVFP4_GS || compile.StreamWeights || !DiagnosticSwitches.NativeFp4 || !features.Contains(DeviceFeatures.BlockScaledFp4)
+            || !compilesCuda || maxSharedMemory < NativeFp4SharedBytes || !LowPrecisionActivationsAllowedUnder(w, compile)
+            || !PlanarFp4Readers(w, readers, v => v.Weight == w, compile))
+        {
+            return w.ByteSize;
+        }
+
+        return WeightRepacker.RepackedBytes(WeightRepack.Nvfp4GsPlanar, w.Shape[-1].Fixed, w.ByteSize);
     }
 
     /// <summary>The <c>quantize_fp4</c> kernel (<c>quantize_fp4.cu</c>) for rows of <paramref name="k"/> values <paramref name="xStride"/> floats apart.</summary>

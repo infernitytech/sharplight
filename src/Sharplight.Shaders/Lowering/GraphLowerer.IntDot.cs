@@ -174,8 +174,11 @@ internal sealed partial class GraphLowerer
     /// False for matmuls marked <see cref="StandardOps.F32ActivationsAttribute"/> (unless the compile allows reduced
     /// precision): their activations must not be quantized to int8 (int-dot matvec, int8 GEMM).
     /// </summary>
-    private bool QuantizedActivationsAllowed(Node n)
-        => _opt.Compile.AllowReducedPrecision || !n.Attributes.Get(StandardOps.F32ActivationsAttribute, false);
+    private bool QuantizedActivationsAllowed(Node n) => QuantizedActivationsAllowedUnder(n, _opt.Compile);
+
+    /// <summary><see cref="QuantizedActivationsAllowed(Node)"/> under <paramref name="compile"/>.</summary>
+    private static bool QuantizedActivationsAllowedUnder(Node n, CompileOptions compile)
+        => compile.AllowReducedPrecision || !n.Attributes.Get(StandardOps.F32ActivationsAttribute, false);
 
     /// <summary>
     /// True when products of <paramref name="weight"/> may quantize their activations to a low-precision float format (E4M3 for the
@@ -183,8 +186,11 @@ internal sealed partial class GraphLowerer
     /// <see cref="ActivationScheme.Unquantized"/>: W4A16 NVFP4, W8A16 FP8) unless the compile allows reduced precision; those products
     /// take the kernels that keep the activations (the integer-dot matvec's q8 blocks, the skinny GEMM and the GEMMs on decoded weights).
     /// </summary>
-    private bool LowPrecisionActivationsAllowed(WeightInfo? weight)
-        => _opt.Compile.AllowReducedPrecision || weight?.Activations != ActivationScheme.Unquantized;
+    private bool LowPrecisionActivationsAllowed(WeightInfo? weight) => LowPrecisionActivationsAllowedUnder(weight, _opt.Compile);
+
+    /// <summary><see cref="LowPrecisionActivationsAllowed(WeightInfo)"/> under <paramref name="compile"/>.</summary>
+    private static bool LowPrecisionActivationsAllowedUnder(WeightInfo? weight, CompileOptions compile)
+        => compile.AllowReducedPrecision || weight?.Activations != ActivationScheme.Unquantized;
 
     /// <summary>
     /// Block formats of the integer-dot matvec read 32 values per chunk: the 32-value GGUF blocks, and the group-scaled formats of

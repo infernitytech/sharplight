@@ -493,7 +493,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
 | `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12) and from llama.cpp's GGUF pair (text GGUF + `qwen3tts_gen` mmproj, found beside it; section 12, #821) | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*`, `~/models/tts/qwen3-tts-gguf` |
-| `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders and from llama.cpp's GGUF pair (text GGUF + `pockettts_gen` mmproj, found beside it; section 12.4, #737) | `TTS` | - | `~/models/tts/pocket-tts`, `~/models/tts/pocket-tts-gguf`, `~/models/tts/pocket-tts-cloning` (Mac mini) |
+| `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders and from llama.cpp's GGUF pair (text GGUF + `pockettts_gen` mmproj, found beside it; section 12.4, #737) | `TTS` | - | `~/models/tts/pocket-tts`, `~/models/tts/pocket-tts-gguf`, `~/models/tts/pocket-tts-cloning` (Mac mini; `languages/english` on fedora-blackwell, #1245) |
 | `wavtokenizer-dec` | WavTokenizer decoder | audio codec decoder | **supported** (as the `vocoder` of OuteTTS, see section 12) | `TTS` | `Sharplight.Import.Gguf` mapping, `WavTokenizerGraph` | `tests/Sharplight.TextToSpeech.Tests` |
 
 ### Added by llama.cpp after 8ca5a80 (outside the 172; section 26)
@@ -713,7 +713,9 @@ convolution module), every linear clamped like the vision tower's, then `a.pre_e
 one row per 40 ms. Recordings are encoded in independent 30-s segments (libmtmd's `segment_seconds`), all rows in one `<|audio>` … `<audio|>`
 group, causal like `gemma4ua`. The attention is built blocked (only the block count is symbolic). Verified on the E4B Q8_0 GGUF (`Gemma4E4bAudioTests`,
 CPU, Mac mini M6): whisper.cpp's 11-s jfk.wav gives libmtmd's 275 rows (llama.cpp b12774 CPU) at 1.06e-3 relative rms, and the chat answer to
-"Transcribe this audio." is libmtmd's greedy text word for word (291 prompt rows on both). GPU providers: not yet run.
+"Transcribe this audio." is libmtmd's greedy text word for word (291 prompt rows on both). Metal (#1346, M6): the blocked attention graph (rank-5 broadcast `Add` and `BatchMatMul`, the `Gather` over
+the block axis, the causal depthwise `Conv1d`, `outer_symbol` reshapes) lowers as is; rows at 1.42e-3 relative rms (test bound 3e-3) and the same
+answer word for word. Vulkan / CUDA: not yet run.
 **Gemma 4 unified (`gemma4uv`, #867).** Google's own gemma-4-*-it-qat-q4_0-gguf mmproj files carry an encoder-free tower (llama.cpp's
 `clip_graph_gemma4uv`, b11177): no transformer blocks; 48×48 patches (`clip.vision.patch_size` 16 times the pooling kernel 3, the projector's
 `PatchScale`) of the pixels in [0, 1], LayerNorm `v.patch_norm.1` (canonical `vision.patch_input_norm`, a norm of the raw patch rows) → `v.patch_embd`
@@ -2511,7 +2513,11 @@ fade-out, 80 ms of zeros), is padded to whole frames and encoded. The `VoiceProf
 prompts `bos_before_voice` (when the model has one) and the rows before each chunk's text, as the GGUF's frame voices. A `SpeechVoice.FromRecording` voice is cloned per
 request. The b6369a24 checkpoint (`english_2026-01` in the package's configs; no `bos_before_voice`, encoder output 512 wide) was checked, from the CC-BY-4.0 re-upload
 `3podi/pocket-tts-complete` (our token cannot read the gated files; its flow language model, decoder and speaker projection equal the public `tts_b6369a24.safetensors`, whose
-encoder is zeroed); the newer `languages/*` folders project a 32-wide encoder output (`inner_dim`) and take the same path, unverified. Against `pocket-tts` 4.0.1
+encoder is zeroed). The current `languages/english` folder (= `english_2026-10`, revision db04f0e6, bf16) projects a 32-wide encoder output (`inner_dim`;
+`mimi.downsample.conv.conv.weight` [32, 512, 32], `flow_lm.speaker_proj_weight` [1024, 32]) and prompts `bos_before_voice`; it takes the same path and was checked (#1245,
+same recording, text and seed; case `clone-english`): the 126 voice frames relative RMS 1.6e-6 (CPU) / 2.1e-4 (Vulkan), teacher forced over 74 frames hidden state 4.9e-6 /
+3.4e-4, latents 1.9e-5 / 7.3e-4, end-of-speech logit within 2.4e-5 / 9.4e-4, free running the first 10 latents 3.2e-5 and the reference's 74 frames; `.slm` round trip
+identical. The other `languages/*` folders share that layout (not run). Against `pocket-tts` 4.0.1
 (`make_pocket_tts_reference.py` with a `.wav` voice: 10 s of LibriSpeech 1272-128104-0004 given at 24 kHz; `PocketTtsCloningTests`, CPU): the 126 voice frames relative RMS
 3.4e-6; with the cloned voice and the reference's noise, teacher forced over 82 frames, hidden state 2.4e-6, latents 4.4e-6, end-of-speech logit within 2.0e-5; free running
 the latents agree to 5e-5 over the first 10 frames, then the f32 rounding differences grow about tenfold every two to three frames (to O(1) by frame 33, as any free-running
