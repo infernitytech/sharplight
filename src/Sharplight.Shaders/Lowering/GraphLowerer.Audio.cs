@@ -487,13 +487,13 @@ internal sealed partial class GraphLowerer
         EmitWideFewRowMma(plan);
         EmitMatMulLaunches(plan, half: null);
         _launchCondition = outer;
-        // Output u takes the taps k ≡ u + crop_left (mod stride) of input rows t = (u + crop_left − k) / stride, t falling as k rises.
+        // Output u takes the taps k ≡ u + crop_left (mod stride) of input rows t = (u + crop_left − k) / stride, t falling as k rises (k ≤ u + crop_left keeps t ≥ 0).
         string biasInit = bias is null ? "0.0" : "p.in1[o]";
         string body = $$"""
               uint u = d0, o = d1;
               int num = int(u) + {{cropLeft}};
               float acc = {{biasInit}};
-              for (int k = num % {{stride}}; k < {{taps}}; k += {{stride}}) {
+              for (int k = num % {{stride}}; k < {{taps}} && k <= num; k += {{stride}}) {
                 int ti = (num - k) / {{stride}};
                 if (ti >= int(p.tin)) { continue; }
                 acc += p.in0[uint(ti) * {{columns}}u + o * {{taps}}u + uint(k)];
