@@ -1040,14 +1040,17 @@ Their variant scans always use log-likelihood ratios (the mutant sequence's log-
 hidden), one whole sequence per substitution, and their length limit counts no special tokens.
 
 **Robotics** (`robot-action`, `Sharplight.Robotics.IRobotActionPredictor`; OpenVLA `openvla/openvla-7b`, #29; under *Images*, #1806). Vision-language-action
-policies: the page predicts what the robot should do next. The input is the model's camera image(s) (`ImageCount` input blocks, choose or drop a file;
-OpenVLA takes one third-person view of the workspace), an instruction (*pick up the red block*) and the *Dataset* whose action statistics turn the
+policies: the page predicts what the robot should do next. The input is the model's camera image(s) (one input block per name in `Cameras`, choose or drop a file;
+OpenVLA takes one third-person view of the workspace; with two or more cameras each block is numbered and named, e.g. OpenVLA-OFT / LIBERO's
+*third-person* and *wrist*, pi0 its config's camera features), an instruction (*pick up the red block*), for policies that take it (pi0,
+OpenVLA-OFT: `StateDimension` > 0) the *Robot state* (#1913: comma-separated numbers, prefilled with `StateDimension` zeros and validated against that
+width — LIBERO's 8 values are the end-effector position, its axis-angle rotation and the two gripper joints) and the *Dataset* whose action statistics turn the
 prediction into that robot's units (the model's `Datasets`, e.g. OpenVLA's `bridge_orig` for BridgeData V2 on a WidowX arm or `fractal20220817_data` for
 Google's robot; `bridge_orig` is chosen when the model has it, else the first). *Predict action* shows a table with one column per action dimension
 (7-dimensional actions are labelled x, y, z, roll, pitch, yaw, gripper — the end-effector deltas and the gripper; other sizes a1, a2, ...) and per step
 three rows: the action in the robot's units, the normalized values in [-1, 1] and the raw action tokens. *Export CSV* writes one row per step
-(`step`, the values, `<label>_norm`, `<label>_token`), *Export JSON* the whole result with instruction, dataset and labels. Every run keeps `action.json`,
-`action.csv` and the camera image(s) (`camera.png`, or `camera-1.png` ...) in its outputs; the history restores the instruction, dataset, image(s) and
+(`step`, the values, `<label>_norm`, `<label>_token`), *Export JSON* the whole result with instruction, state, dataset and labels. Every run keeps `action.json`,
+`action.csv` and the camera image(s) (`camera.png`, or `camera-1.png` ...) in its outputs; the history restores the instruction, state, dataset, image(s) and
 table. The library recognizes OpenVLA folders (`model_type` `openvla`).
 
 ![Robotics](images/studio/studio-robotics.png)

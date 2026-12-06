@@ -445,8 +445,15 @@ internal sealed partial class GraphLowerer
         int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
         // The int8 codes of a static quantization read by int8 GEMMs (#1702): their q8_1 rows in the integer form, else the int-dot matvecs' rows.
         var integerQ8 = fp8Output is null && fp4Output is null ? AddIntegerQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
-        var q8Output = integerQ8 is { } iq ? (iq.Index, iq.ReaderRow, $"p.rows >= {iq.From}u")
-            : fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
+        // The int8 GEMMs' q8_1 rows (#1778) only above the wide workgroups' steps (decode batches), as the FP4 rows: RTX 5090, Qwen3.8-27B-AWQ-INT4
+        // decode step at 40 rows 25.96 → 26.12 ms with them (191 launches fewer), 64 rows unchanged (docs/benchmarks/1778.md).
+        long q8PrefillMinRows = wideThreads > 0 ? wideMaxRows + 1 : 0;
+        var normQ8 = integerQ8 is null && fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs, q8PrefillMinRows) : null;
+        (int Index, long ReaderRow, string Guard)? q8Output = integerQ8 is { } iq ? (iq.Index, iq.ReaderRow, $"p.rows >= {iq.From}u")
+            : normQ8 is { } nq ? (nq.Index, nq.ReaderRow, nq.Guard) : null;
+        // The int8 GEMMs' q8_1 rows of prompt steps (#1778): the f32 rows are skipped there where every reader takes those rows.
+        (Value Value, long From, long Group)? promptQ8 = DiagnosticSwitches.NormQ8SkipRows && normQ8 is { From: { } q8From } pq
+            ? (pq.Value, q8From, pq.ReaderRow / rowLength) : null;
         // The split rows of a split-f16 GEMM's x pass through the same shared row as the other quantized copies: only without them (#1352).
         var splitOutput = fp8Output is null && fp4Output is null && q8Output is null ? AddRowNormSplitOutput(pass2Values, pass2Outputs, valueOutputs, prefill) : null;
         // The integer q8_1 rows' direct stores also work on subgroup rows (rows up to 256 values).
@@ -545,7 +552,7 @@ internal sealed partial class GraphLowerer
         }
 
         var variants = Variants(guards, _ => true);
-        if (prefill.Count > 0 || integerQ8 is not null)
+        if (prefill.Count > 0 || integerQ8 is not null || promptQ8 is not null)
         {
             // From prefillRows rows (up to the value's _prefillCopyMaxRows, where its readers switch to the int8 GEMMs) the norm writes
             // the GEMMs' copies; it also skips the f32 rows of those values for those steps when every reader takes the copy there,
@@ -573,7 +580,26 @@ internal sealed partial class GraphLowerer
             var values = prefill.Where(v => integerQ8?.Value != v).ToArray();
             _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, CopyMinRows(v), _prefillCopyMaxRows.GetValueOrDefault(v, long.MaxValue)))
                                                  && (integerQ8 is not { } codes || ReadersUseCopy(codes.Value, codes.From)));
-            variants = [.. Variants(guards, _ => !skip), .. Variants(skipGuards, _ => skip)];
+            if (promptQ8 is { } q8Rows)
+            {
+                // The int8 GEMMs' q8_1 rows (#1778) on top: the value's f32 rows also skipped from their first row count, where every
+                // reader takes them (decided apart from the other copies, so either skip applies without the other).
+                string Q8Guard(string? other) => other is null ? $"p.rows < {q8Rows.From * q8Rows.Group}u" : $"({other} && p.rows < {q8Rows.From * q8Rows.Group}u)";
+                int index = pass2Values!.ToList().IndexOf(q8Rows.Value);
+                var q8Guards = new Dictionary<int, string>(guards) { [index] = Q8Guard(guards.GetValueOrDefault(index)) };
+                var bothGuards = new Dictionary<int, string>(skipGuards) { [index] = Q8Guard(skipGuards.GetValueOrDefault(index)) };
+                bool q8Skip = false;
+                _deferredCopyChecks.Add(() => q8Skip = ReadersUseNormQ8Copy(q8Rows.Value, q8Rows.From));
+                bool others = prefill.Count > 0 || integerQ8 is not null;
+                variants = others
+                    ? [.. Variants(guards, _ => !skip && !q8Skip), .. Variants(skipGuards, _ => skip && !q8Skip), .. Variants(q8Guards, _ => !skip && q8Skip),
+                        .. Variants(bothGuards, _ => skip && q8Skip)]
+                    : [.. Variants(guards, _ => !q8Skip), .. Variants(q8Guards, _ => q8Skip)];
+            }
+            else
+            {
+                variants = [.. Variants(guards, _ => !skip), .. Variants(skipGuards, _ => skip)];
+            }
         }
 
         var weightOrFirstOutput = w ?? outputs[0].Ref;

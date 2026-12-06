@@ -67,7 +67,10 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     public IReadOnlyList<string> Datasets { get; }
 
     /// <inheritdoc/>
-    public int ImageCount => 1;
+    public IReadOnlyList<string> Cameras { get; } = ["third-person"];
+
+    /// <inheritdoc/>
+    public int StateDimension => 0;
 
     /// <inheritdoc/>
     public int Horizon => 1;

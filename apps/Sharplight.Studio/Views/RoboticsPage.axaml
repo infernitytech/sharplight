@@ -36,6 +36,14 @@
             <TextBlock Classes="label" Text="Instruction" />
             <TextBox x:Name="InstructionBox" Text="{Binding Instruction}" AcceptsReturn="False" TextWrapping="Wrap"
                      PlaceholderText="What the robot should do, for example: pick up the red block" />
+            <!-- The robot's proprioceptive state, only for policies that take one (pi0, OpenVLA-OFT). -->
+            <StackPanel Spacing="6" IsVisible="{Binding HasState}">
+              <TextBlock Classes="label" Text="{Binding StateLabel}" />
+              <TextBox x:Name="StateBox" Classes="mono" Text="{Binding State}" AcceptsReturn="False" TextWrapping="Wrap"
+                       PlaceholderText="Comma-separated numbers, for example: 0, 0, 0, 0, 0, 0, 0, 0" />
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="The robot's current state in its own units, in the order the model was trained on (LIBERO: end-effector position x, y, z, rotation as axis-angle, then the two gripper joints)." />
+            </StackPanel>
             <!-- Wraps: the label, the list and its explanation stack in a narrow window. -->
             <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="6">
               <TextBlock Classes="label" Text="Dataset" VerticalAlignment="Center" />

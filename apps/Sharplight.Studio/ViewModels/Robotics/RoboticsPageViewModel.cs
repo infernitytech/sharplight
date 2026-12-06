@@ -19,7 +19,7 @@ namespace Sharplight.Studio.ViewModels.Robotics;
 
 /// <summary>
 /// The Robotics page (kind <c>robot-action</c>): vision-language-action policies (<see cref="IRobotActionPredictor"/>, OpenVLA). The user gives the
-/// model's camera image(s) and an instruction and chooses the dataset whose action statistics turn the prediction into the robot's units; the page
+/// model's camera image(s), an instruction and, for policies that take it (pi0, OpenVLA-OFT), the robot's state, and chooses the dataset whose action statistics turn the prediction into the robot's units; the page
 /// shows the predicted action(s) as a table of steps × dimensions with the normalized values and the raw action tokens, keeps every run in the
 /// history and exports it as JSON or CSV. Built from the shared inference blocks (picker, parameters, queue, history, outputs).
 /// </summary>
@@ -41,7 +41,7 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
     {
         // The dataset is chosen on the input card, beside the instruction it belongs to; the panel still stores it with the presets and the history.
         Panel.SetVisible(DatasetKey, false);
-        SetImageCount(1);
+        SetCameras([]);
     }
 
     /// <inheritdoc/>
@@ -59,12 +59,30 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
     /// <summary>The dataset choice (the model's <see cref="IRobotActionPredictor.Datasets"/> once it has been probed).</summary>
     public ChoiceParameterViewModel Dataset => (ChoiceParameterViewModel)Panel.Parameters.Single(parameter => parameter.Key == DatasetKey);
 
-    /// <summary>The camera images, as many as the model takes (<see cref="IRobotActionPredictor.ImageCount"/>; one until a model is probed).</summary>
+    /// <summary>The camera images, one per camera of the model (<see cref="IRobotActionPredictor.Cameras"/>; one until a model is probed).</summary>
     public ObservableCollection<ImageInputViewModel> Cameras { get; } = [];
 
     /// <summary>What the robot should do, for example <c>pick up the red block</c>.</summary>
     [ObservableProperty]
     public partial string Instruction { get; set; } = "";
+
+    /// <summary>
+    /// The robot's state as comma-separated numbers (<see cref="RobotObservation.State"/>), for models that take one; prefilled with
+    /// <see cref="StateDimension"/> zeros when a model is probed.
+    /// </summary>
+    [ObservableProperty]
+    public partial string State { get; set; } = "";
+
+    /// <summary>The number of state values the model takes (<see cref="IRobotActionPredictor.StateDimension"/>; 0 when it takes none or is not probed yet).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasState), nameof(StateLabel))]
+    public partial int StateDimension { get; set; }
+
+    /// <summary>The model takes a state: the state field is shown.</summary>
+    public bool HasState => StateDimension > 0;
+
+    /// <summary>The state field's label, with the number of values.</summary>
+    public string StateLabel => string.Create(CultureInfo.InvariantCulture, $"Robot state ({StateDimension} values)");
 
     /// <summary>The model's datasets, horizon and action dimension, once known.</summary>
     [ObservableProperty]
@@ -78,7 +96,7 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
         => !HasModel ? "Load a robotics model first."
             : Cameras.Any(camera => !camera.HasImage) ? (Cameras.Count == 1 ? "Choose the camera image first." : $"Choose all {Cameras.Count} camera images first.")
             : string.IsNullOrWhiteSpace(Instruction) ? "Type an instruction first."
-            : "";
+            : StateError(State, StateDimension) ?? "";
 
     /// <summary>The names of the action dimensions (the table's column headings).</summary>
     public ObservableCollection<string> Labels { get; } = [];
@@ -151,6 +169,11 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
 
         Panel.Apply(record.Options);
         Instruction = file.Instruction;
+        if (file.State.Length > 0)
+        {
+            State = FormatState(file.State);
+        }
+
         for (int i = 0; i < Cameras.Count; i++)
         {
             string image = Archive.PathOf(record, CameraFileName(i, Cameras.Count));
@@ -165,17 +188,21 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
 
     partial void OnInstructionChanged(string value) => OnInputChanged();
 
+    partial void OnStateChanged(string value) => OnInputChanged();
+
+    partial void OnStateDimensionChanged(int value) => OnInputChanged();
+
     private void OnInputChanged()
     {
         OnPropertyChanged(nameof(RunHint));
         RunCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>Gives the page <paramref name="count"/> camera inputs, keeping the images already chosen.</summary>
-    private void SetImageCount(int count)
+    /// <summary>Gives the page one camera input per camera name (one unnamed input for none), keeping the images already chosen.</summary>
+    private void SetCameras(IReadOnlyList<string> names)
     {
-        count = Math.Max(1, count);
-        if (count == Cameras.Count)
+        int count = Math.Max(1, names.Count);
+        if (count == Cameras.Count && Enumerable.Range(0, count).All(i => Cameras[i].Title == CameraTitle(i, names) && Cameras[i].Hint == CameraPrompt(i, names)))
         {
             return;
         }
@@ -184,9 +211,7 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
         Cameras.Clear();
         for (int i = 0; i < count; i++)
         {
-            var camera = new ImageInputViewModel(Services.Platform, text => Notice = text, count == 1 ? "Camera image" : $"Camera image {i + 1}",
-                count == 1 ? "Drop the robot's camera view here, or choose a file (OpenVLA: the third-person view of the workspace)." : $"Drop camera view {i + 1} here, or choose a file.",
-                OnInputChanged);
+            var camera = new ImageInputViewModel(Services.Platform, text => Notice = text, CameraTitle(i, names), CameraPrompt(i, names), OnInputChanged);
             if (i < kept.Count && kept[i].Image is { } image)
             {
                 camera.Set(image, kept[i].Path);
@@ -198,6 +223,46 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
         OnInputChanged();
     }
 
+    /// <summary>The title of camera input <paramref name="index"/>: "Camera image" for a single camera, else numbered and named (OFT / LIBERO: third-person, wrist).</summary>
+    private static string CameraTitle(int index, IReadOnlyList<string> names)
+        => names.Count <= 1 ? "Camera image"
+            : names[index].Length == 0 ? string.Create(CultureInfo.InvariantCulture, $"Camera image {index + 1}")
+            : string.Create(CultureInfo.InvariantCulture, $"Camera image {index + 1} · {names[index]}");
+
+    /// <summary>The drop prompt of camera input <paramref name="index"/>, naming the view the model expects there.</summary>
+    private static string CameraPrompt(int index, IReadOnlyList<string> names)
+        => names.Count == 0 ? "Drop the robot's camera view here, or choose a file (OpenVLA: the third-person view of the workspace)."
+            : names[index].Length == 0 ? string.Create(CultureInfo.InvariantCulture, $"Drop camera view {index + 1} here, or choose a file.")
+            : names[index] == "third-person" ? "Drop the third-person view of the workspace here, or choose a file."
+            : $"Drop the {names[index]} camera view here, or choose a file.";
+
+    /// <summary>Why <paramref name="text"/> is not a state of <paramref name="dimension"/> values, or null when it is (or the model takes no state).</summary>
+    private static string? StateError(string text, int dimension)
+    {
+        if (dimension == 0)
+        {
+            return null;
+        }
+
+        string[] parts = SplitState(text);
+        foreach (string part in parts)
+        {
+            if (!float.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) || !float.IsFinite(value))
+            {
+                return $"The robot state has a value that is not a number: {part}";
+            }
+        }
+
+        return parts.Length == dimension ? null : string.Create(CultureInfo.InvariantCulture, $"The robot state needs {dimension} numbers ({parts.Length} given).");
+    }
+
+    /// <summary>The state values of <paramref name="text"/> (separated by commas, semicolons or white space); call after <see cref="StateError"/> passed.</summary>
+    internal static float[] ParseState(string text) => [.. SplitState(text).Select(part => float.Parse(part, NumberStyles.Float, CultureInfo.InvariantCulture))];
+
+    private static string[] SplitState(string text) => text.Split([',', ';', ' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
+
+    private static string FormatState(IEnumerable<float> values) => string.Join(", ", values.Select(value => value.ToString("R", CultureInfo.InvariantCulture)));
+
     private bool CanRun() => RunHint.Length == 0;
 
     /// <summary>Reads the datasets, image count, horizon and action dimension of the model and fills the dataset choice (bridge_orig when present).</summary>
@@ -208,7 +273,8 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
             using var lease = await model.AcquireClientAsync<IRobotActionPredictor>(CancellationToken.None).ConfigureAwait(false);
             var predictor = lease.Client;
             var datasets = predictor.Datasets.ToList();
-            int images = predictor.ImageCount;
+            var cameras = predictor.Cameras.ToList();
+            int state = predictor.StateDimension;
             int horizon = predictor.Horizon;
             var dimensions = datasets.Select(dataset => predictor.GetActionDimension(dataset)).Distinct().ToList();
             Services.Dispatcher.Post(() =>
@@ -223,8 +289,14 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
                     Dataset.SetChoices([.. datasets.Select(dataset => new ParameterChoice(dataset, dataset))], datasets.Contains(DefaultDataset) ? DefaultDataset : datasets[0]);
                 }
 
-                SetImageCount(images);
-                ModelInfo = ModelText(datasets.Count, images, horizon, dimensions);
+                SetCameras(cameras);
+                StateDimension = state;
+                if (state > 0 && StateError(State, state) is not null)
+                {
+                    State = FormatState(new float[state]);
+                }
+
+                ModelInfo = ModelText(datasets.Count, cameras.Count, state, horizon, dimensions);
                 OnInputChanged();
             });
         }
@@ -234,11 +306,12 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
         }
     }
 
-    private static string ModelText(int datasets, int images, int horizon, IReadOnlyList<int> dimensions)
+    private static string ModelText(int datasets, int images, int state, int horizon, IReadOnlyList<int> dimensions)
     {
         string dimension = dimensions.Count == 1 ? $"{dimensions[0]}-dimensional actions" : $"{string.Join(" / ", dimensions)}-dimensional actions";
+        string stateText = state > 0 ? string.Create(CultureInfo.InvariantCulture, $" · {state}-value state") : "";
         return string.Create(CultureInfo.InvariantCulture,
-            $"{datasets} {(datasets == 1 ? "dataset" : "datasets")} · {images} {(images == 1 ? "camera" : "cameras")} · {(horizon == 1 ? "1 step" : $"{horizon} steps")} of {dimension}");
+            $"{datasets} {(datasets == 1 ? "dataset" : "datasets")} · {images} {(images == 1 ? "camera" : "cameras")}{stateText} · {(horizon == 1 ? "1 step" : $"{horizon} steps")} of {dimension}");
     }
 
     /// <summary>Predicts the action for the camera image(s) and the instruction with the chosen model and dataset.</summary>
@@ -249,17 +322,18 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
         var images = Cameras.Select(camera => camera.Image!).ToList();
         var names = Cameras.Select(camera => camera.Name).ToList();
         string instruction = Instruction.Trim();
+        float[] state = StateDimension > 0 ? ParseState(State) : [];
         var options = Panel.Options;
         var values = Panel.Snapshot();
         string title = instruction.Length > 60 ? instruction[..57] + "..." : instruction;
         Panel.Persist();
         Notice = "";
-        Queue.Enqueue(title, model.Id, context => PredictAsync(model, images, names, instruction, options, values, title, context));
+        Queue.Enqueue(title, model.Id, context => PredictAsync(model, images, names, instruction, state, options, values, title, context));
         OnPropertyChanged(nameof(IsPredicting));
         RunCommand.NotifyCanExecuteChanged();
     }
 
-    private async Task PredictAsync(ILoadedModel model, IReadOnlyList<RgbImage> images, IReadOnlyList<string> names, string instruction, RobotActionOptions options,
+    private async Task PredictAsync(ILoadedModel model, IReadOnlyList<RgbImage> images, IReadOnlyList<string> names, string instruction, float[] state, RobotActionOptions options,
         Dictionary<string, string> values, string title, RunContext context)
     {
         var watch = Stopwatch.StartNew();
@@ -271,8 +345,8 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
             context.Report(null, "Loading the model");
             using var lease = await model.AcquireClientAsync<IRobotActionPredictor>(context.CancellationToken).ConfigureAwait(false);
             context.Report(null, "Predicting");
-            var result = await lease.Client.PredictAsync(new RobotObservation { Images = images, Instruction = instruction }, options, context.CancellationToken).ConfigureAwait(false);
-            file = BuildFile(result, instruction, names);
+            var result = await lease.Client.PredictAsync(new RobotObservation { Images = images, Instruction = instruction, State = state }, options, context.CancellationToken).ConfigureAwait(false);
+            file = BuildFile(result, instruction, names, state);
         }
         catch (OperationCanceledException)
         {
@@ -313,7 +387,7 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
             Outcome = outcome,
             Seconds = seconds,
             Error = error,
-            Input = new Dictionary<string, string> { ["instruction"] = instruction, ["image"] = string.Join(", ", names) },
+            Input = StateInput(new Dictionary<string, string> { ["instruction"] = instruction, ["image"] = string.Join(", ", names) }, state),
             Options = values,
             Metadata = metadata,
             Preview = file is null ? null : Preview(file),
@@ -340,9 +414,11 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
     /// <param name="result">The prediction.</param>
     /// <param name="instruction">The instruction it was made for.</param>
     /// <param name="images">The names of the camera images.</param>
-    internal static RobotActionFile BuildFile(RobotActionResult result, string instruction, IReadOnlyList<string> images) => new()
+    /// <param name="state">The robot state it was predicted from (empty when the model takes none).</param>
+    internal static RobotActionFile BuildFile(RobotActionResult result, string instruction, IReadOnlyList<string> images, float[] state) => new()
     {
         Instruction = instruction,
+        State = state,
         Dataset = result.Dataset,
         Images = [.. images],
         Horizon = result.Horizon,
@@ -352,6 +428,17 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
         Normalized = [.. result.NormalizedActions],
         Tokens = [.. result.Tokens],
     };
+
+    /// <summary>Adds the state to a run's input entries when there is one.</summary>
+    private static Dictionary<string, string> StateInput(Dictionary<string, string> input, float[] state)
+    {
+        if (state.Length > 0)
+        {
+            input["state"] = FormatState(state);
+        }
+
+        return input;
+    }
 
     /// <summary>The name a run stores camera image <paramref name="index"/> under.</summary>
     private static string CameraFileName(int index, int count) => count == 1 ? "camera.png" : string.Create(CultureInfo.InvariantCulture, $"camera-{index + 1}.png");
@@ -388,7 +475,7 @@ internal sealed partial class RoboticsPageViewModel : InferencePageViewModel
         }
 
         ResultSummary = string.Create(CultureInfo.InvariantCulture,
-            $"“{file.Instruction}” · dataset {file.Dataset} · {(file.Horizon == 1 ? "1 step" : $"{file.Horizon} steps")} × {file.Dimension} dimensions");
+            $"“{file.Instruction}” · dataset {file.Dataset}{(file.State.Length > 0 ? $" · state {FormatState(file.State)}" : "")} · {(file.Horizon == 1 ? "1 step" : $"{file.Horizon} steps")} × {file.Dimension} dimensions");
         OnPropertyChanged(nameof(Result));
         OnPropertyChanged(nameof(HasResult));
     }

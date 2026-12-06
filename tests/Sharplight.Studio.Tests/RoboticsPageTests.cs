@@ -82,6 +82,7 @@ public sealed class RoboticsPageTests
         Assert.Equal(RoboticsPageViewModel.DefaultDataset, page.Dataset.Value);
         Assert.Equal("bridge_orig", page.Panel.Options.Dataset);
         Assert.Equal("3 datasets · 1 camera · 1 step of 7-dimensional actions", page.ModelInfo);
+        Assert.False(page.HasState);
         Assert.Single(page.Cameras);
         Assert.Equal("Camera image", page.Cameras[0].Title);
         Assert.Contains("camera image", page.RunHint, StringComparison.Ordinal);
@@ -92,11 +93,14 @@ public sealed class RoboticsPageTests
     public async Task Probe_WithoutBridgeOrig_ChoosesTheFirstDataset_AndListsOneInputPerCamera()
     {
         using var services = new TestServices();
-        Predictor(services, new FakeRobotActionPredictor { Datasets = ["kuka", "taco_play"], ImageCount = 2 });
+        Predictor(services, new FakeRobotActionPredictor { Datasets = ["kuka", "taco_play"], Cameras = ["third-person", "wrist"] });
         var page = await OpenAsync(services);
 
         Assert.Equal("kuka", page.Dataset.Value);
-        Assert.Equal(["Camera image 1", "Camera image 2"], page.Cameras.Select(camera => camera.Title));
+        Assert.Equal(["Camera image 1 · third-person", "Camera image 2 · wrist"], page.Cameras.Select(camera => camera.Title));
+        Assert.Contains("third-person view", page.Cameras[0].Hint, StringComparison.Ordinal);
+        Assert.Contains("wrist camera view", page.Cameras[1].Hint, StringComparison.Ordinal);
+        Assert.False(page.HasState);
         await ChooseImageAsync(services, page.Cameras[0], "wrist.png");
         page.Instruction = "open the drawer";
         Assert.Equal("Choose all 2 camera images first.", page.RunHint);
@@ -141,6 +145,51 @@ public sealed class RoboticsPageTests
         Assert.Equal("1 × 7", record.Metadata["action"]);
         Assert.StartsWith("x -1.5000, y -1.0000", record.Preview, StringComparison.Ordinal);
         Assert.Equal(["action.csv", "action.json", "camera.png"], Assert.Single(page.Gallery.Items).Files.Select(file => file.Name));
+    }
+
+    [Fact]
+    public async Task State_IsPrefilledWithZeros_Validated_AndSentWithTheObservation()
+    {
+        using var services = new TestServices();
+        var client = new FakeRobotActionPredictor { Datasets = ["libero_spatial_no_noops"], Cameras = ["third-person", "wrist"], StateDimension = 8, Horizon = 8 };
+        Predictor(services, client);
+        var page = await OpenAsync(services);
+
+        Assert.True(page.HasState);
+        Assert.Equal(8, page.StateDimension);
+        Assert.Equal("Robot state (8 values)", page.StateLabel);
+        Assert.Equal("0, 0, 0, 0, 0, 0, 0, 0", page.State);
+        Assert.Equal("1 dataset · 2 cameras · 8-value state · 8 steps of 7-dimensional actions", page.ModelInfo);
+        await ChooseImageAsync(services, page.Cameras[0], "agentview.png");
+        await ChooseImageAsync(services, page.Cameras[1], "wrist.png");
+        page.Instruction = "put the bowl on the plate";
+        Assert.Equal("", page.RunHint);
+
+        page.State = "0.1, 0.2, 0.3";
+        Assert.Equal("The robot state needs 8 numbers (3 given).", page.RunHint);
+        Assert.False(page.RunCommand.CanExecute(null));
+        page.State = "0.1, 0.2, 0.3, x, 0, 0, 0.04, -0.04";
+        Assert.Equal("The robot state has a value that is not a number: x", page.RunHint);
+        page.State = "-0.05, 0.01, 1.2, 3.14, 0, 0.1, 0.039, -0.039";
+
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        var observation = Assert.Single(client.Observations);
+        Assert.Equal([-0.05f, 0.01f, 1.2f, 3.14f, 0f, 0.1f, 0.039f, -0.039f], observation.State.ToArray());
+        Assert.Equal(2, observation.Images.Count);
+        Assert.Contains("state -0.05, 0.01, 1.2, 3.14, 0, 0.1, 0.039, -0.039", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Equal(observation.State.ToArray(), page.Result!.State);
+        var record = Assert.Single(page.History.Items).Record;
+        Assert.Equal("-0.05, 0.01, 1.2, 3.14, 0, 0.1, 0.039, -0.039", record.Input["state"]);
+        var stored = System.Text.Json.JsonSerializer.Deserialize(
+            await File.ReadAllTextAsync(page.Gallery.Items.Single().Files.Single(file => file.Name == "action.json").Path, TestContext.Current.CancellationToken),
+            Sharplight.Studio.Services.StudioJsonContext.Default.RobotActionFile)!;
+        Assert.Equal(observation.State.ToArray(), stored.State);
+
+        page.State = "1, 1, 1, 1, 1, 1, 1, 1";
+        page.History.RestoreCommand.Execute(page.History.Items.Single());
+        Assert.Equal("-0.05, 0.01, 1.2, 3.14, 0, 0.1, 0.039, -0.039", page.State);
     }
 
     [Fact]
@@ -191,6 +240,7 @@ public sealed class RoboticsPageTests
         Assert.Equal("wipe, the \"table\"", file.Instruction);
         Assert.Equal("bridge_orig", file.Dataset);
         Assert.Equal(["scene.png"], file.Images);
+        Assert.Empty(file.State);
         Assert.Equal((1, 7), (file.Horizon, file.Dimension));
         Assert.Equal(-1.5f, file.Actions[0]);
         Assert.Equal(31993, file.Tokens[6]);

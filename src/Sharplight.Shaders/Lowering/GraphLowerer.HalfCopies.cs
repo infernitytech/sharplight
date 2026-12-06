@@ -59,6 +59,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private readonly Dictionary<Value, List<(Node[] Nodes, long MinRows, long MaxRows, long RowsMax)>> _copyReaders = [];
 
+    /// <summary>The readers of the norm-written q8_1 rows (<see cref="_q8Copies"/>) by value, as <see cref="_copyReaders"/> (#1778).</summary>
+    private readonly Dictionary<Value, List<(Node[] Nodes, long MinRows, long MaxRows, long RowsMax)>> _normQ8Readers = [];
+
     /// <summary>Decisions taken once every launch is lowered (whether row norms may skip their f32 rows).</summary>
     private readonly List<Action> _deferredCopyChecks = [];
 
@@ -386,10 +389,10 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Value, long> _copyRowGroups = [];
 
     /// <summary>
-    /// q8_1 activation rows written by a row norm (see <see cref="AddQ8CopyOutput"/>): the copy as the int-dot matvecs read it ([rows,
-    /// K + K / 4] bytes), the reader row length K and the largest step it is written for.
+    /// q8_1 activation rows written by a row norm (see <see cref="AddQ8CopyOutput"/>): the copy as the int-dot matvecs and int8 GEMMs read
+    /// it ([rows, K + K / 4] bytes), the reader row length K and the step row counts it is written for.
     /// </summary>
-    private readonly Dictionary<Value, (TensorRef Copy, long K, long MaxRows)> _q8Copies = [];
+    private readonly Dictionary<Value, (TensorRef Copy, long K, Func<long, bool> Written)> _q8Copies = [];
 
     /// <summary>
     /// Largest step for which a row norm writes the q8_1 rows of the integer-dot matvecs reading its output: the int-dot range of the
@@ -434,11 +437,25 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Adds an output of q8_1 activation rows (the int-dot matvecs' x, see <see cref="RowNormKernelSource.Q8Output"/>) for the first
-    /// pass-2 value that int-dot matvecs read as x, written for steps of up to <see cref="NormQ8CopyMaxRows"/> rows (decode): those
-    /// matvecs then launch no quantization of their own. Returns the output's index and the guard, or null.
+    /// The first step row count from which a row norm writes the q8_1 rows of the int8 GEMMs reading <paramref name="value"/> as x (rows of
+    /// <paramref name="k"/> values; the smallest <see cref="Int8GemmMinRows"/> of those readers, #1778, and at least <paramref name="minRows"/>
+    /// or <c>SHARPLIGHT_NORM_Q8_PREFILL_MIN_ROWS</c>), or null where none does or <c>SHARPLIGHT_NORM_Q8_PREFILL=0</c>. Smaller steps of those
+    /// readers quantize into the same rows.
     /// </summary>
-    private (int Index, long ReaderRow, string Guard)? AddQ8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count)
+    private long? NormQ8PrefillFrom(Value value, long k, long minRows)
+        => DiagnosticSwitches.NormQ8Prefill && Int8GemmMinRows(value, k) is { } from
+            ? Math.Max(from, Math.Max(DiagnosticSwitches.NormQ8PrefillMinRows ?? minRows, NormQ8CopyMaxRows + 1))
+            : null;
+
+    /// <summary>
+    /// Adds an output of q8_1 activation rows (the int-dot matvecs' and int8 GEMMs' x, see <see cref="RowNormKernelSource.Q8Output"/>) for
+    /// the first pass-2 value that int-dot matvecs or int8 GEMMs read as x: written for steps of up to <see cref="NormQ8CopyMaxRows"/> rows
+    /// (decode) where int-dot matvecs read it, and from the int8 GEMMs' first row count on (<see cref="NormQ8PrefillFrom"/>, prompt steps,
+    /// #1778; from <paramref name="prefillMinRows"/> rows on at least); those readers then launch no quantization of their own for these steps.
+    /// Returns the output's index and the guard, or null.
+    /// </summary>
+    private (int Index, long ReaderRow, string Guard, Value Value, long? From)? AddQ8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
+        int count, long prefillMinRows)
     {
         if (values is null || DiagnosticSwitches.NoNormQ8Copy || !_opt.Has(DeviceFeatures.SubgroupOps) || !_opt.Has(DeviceFeatures.IntDot)
             || _opt.SubgroupSize < 8)
@@ -453,13 +470,16 @@ internal sealed partial class GraphLowerer
             long rowLength = y.Shape.Length == 0 ? 0 : y.Shape[^1];
             if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || rowLength % 32 != 0 || rowLength == 0
                 || rowLength * 4 + 1024 > _opt.MaxSharedMemory || RootOf(value) != value || _q8Copies.ContainsKey(value)
-                || Graph.Optimization.QuantizedProducts.IsInt8(value) || Q8ReaderRow(value, rowLength) is not { } k)
+                || Graph.Optimization.QuantizedProducts.IsInt8(value))
             {
                 continue;
             }
 
+            long? decodeRow = Q8ReaderRow(value, rowLength);
+            long k = decodeRow ?? rowLength;
+            long? from = NormQ8PrefillFrom(value, k, prefillMinRows);
             long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
-            if (elements % k != 0)
+            if ((decodeRow is null && from is null) || elements % k != 0)
             {
                 continue;
             }
@@ -476,11 +496,24 @@ internal sealed partial class GraphLowerer
             list.Add(allocation);
             long[] shape = [rows, rowBytes];
             var copy = new TensorRef(_arena, offset, DataType.U8, shape, TensorRef.DenseStrides(shape), y.Symbol);
-            _q8Copies[value] = (copy, k, NormQ8CopyMaxRows);
+            long upTo = decodeRow is null ? 0 : NormQ8CopyMaxRows;
+            long fromRows = from ?? long.MaxValue;
+            _q8Copies[value] = (copy, k, r => r <= upTo || r >= fromRows);
             long[] words = [rows, rowBytes / 4];
             pass2Outputs.Add((new TensorRef(_arena, offset, DataType.U32, words, TensorRef.DenseStrides(words), y.Symbol), pass2Outputs[i].Expr));
             long normRowsPerReaderRow = k / rowLength;
-            return (pass2Outputs.Count - 1, k, $"p.rows <= {NormQ8CopyMaxRows * normRowsPerReaderRow}u");
+            var guards = new List<string>();
+            if (upTo > 0)
+            {
+                guards.Add($"p.rows <= {upTo * normRowsPerReaderRow}u");
+            }
+
+            if (from is { } f)
+            {
+                guards.Add($"p.rows >= {f * normRowsPerReaderRow}u");
+            }
+
+            return (pass2Outputs.Count - 1, k, guards.Count == 1 ? guards[0] : $"({string.Join(" || ", guards)})", value, from);
         }
 
         return null;
@@ -629,12 +662,12 @@ internal sealed partial class GraphLowerer
             ? (copy.Copy, copy.Written) : null;
 
     /// <summary>
-    /// The norm-written q8_1 rows of <paramref name="root"/> and the largest step they are written for, when they serve x (the root's
+    /// The norm-written q8_1 rows of <paramref name="root"/> and the step row counts they are written for, when they serve x (the root's
     /// own dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
     /// </summary>
-    private (TensorRef Copy, long MaxRows)? NormQ8Copy(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
+    private (TensorRef Copy, Func<long, bool> Written)? NormQ8Copy(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
         => _q8Copies.TryGetValue(root, out var copy) && rowsPerLead == 1 && xStride == k && copy.K == k && x.ByteOffset == Ref(root).ByteOffset
-            ? (copy.Copy, copy.MaxRows) : null;
+            ? (copy.Copy, copy.Written) : null;
 
     /// <summary>
     /// The norm-written E4M3 rows of <paramref name="root"/> and the smallest step the norm writes them for, when they serve x
@@ -650,6 +683,18 @@ internal sealed partial class GraphLowerer
         bool half = _halfCopies.TryGetValue(root, out var h) && h.Half.ByteOffset == result.ByteOffset;
         bool fp8 = _fp8Copies.TryGetValue(root, out var f) && f.Copy.ByteOffset == result.ByteOffset;
         bool q8 = _producerQ8Copies.TryGetValue(root, out var q) && q.Copy.ByteOffset == result.ByteOffset;
+        if (result.Buffer == _arena && _q8Copies.TryGetValue(root, out var nq) && nq.Copy.ByteOffset == result.ByteOffset)
+        {
+            // Kept apart: a reader of these rows converts the steps the norm does not write from the f32 rows (#1778).
+            if (!_normQ8Readers.TryGetValue(root, out var q8Readers))
+            {
+                _normQ8Readers[root] = q8Readers = [];
+            }
+
+            q8Readers.Add((nodes, minRows, maxRows, rowsMax));
+            return;
+        }
+
         bool split = _splitCopies.TryGetValue(root, out var sc) && sc.Copy.ByteOffset == result.ByteOffset;
         bool fp4 = _fp4Copies.TryGetValue(root, out var f4) && f4.Copy.ByteOffset == result.ByteOffset;
         if (result.Buffer != _arena || (!half && !fp8 && !q8 && !split && !fp4))
@@ -670,10 +715,20 @@ internal sealed partial class GraphLowerer
     /// norm-written copy for all steps of <paramref name="fromRows"/> to <paramref name="toRows"/> rows, and the value is not a
     /// segment output: the norm then need not write the f32 rows for those steps.
     /// </summary>
-    private bool ReadersUseCopy(Value value, long fromRows, long toRows = long.MaxValue)
+    private bool ReadersUseCopy(Value value, long fromRows, long toRows = long.MaxValue) => ReadersTakeCopy(_copyReaders, value, fromRows, toRows);
+
+    /// <summary>
+    /// True when every node of the segment reading <paramref name="value"/> (or a view of it) is a GEMM that takes the norm-written q8_1
+    /// rows (<see cref="AddQ8CopyOutput"/>) for all steps from <paramref name="fromRows"/> rows on (where the norm writes them), and the value
+    /// is not a segment output: the norm then need not write the f32 rows for those steps (#1778). Readers of the value's other copies do
+    /// not count here: they may convert the steps their copy is not written for from the f32 rows.
+    /// </summary>
+    private bool ReadersUseNormQ8Copy(Value value, long fromRows) => ReadersTakeCopy(_normQ8Readers, value, fromRows, long.MaxValue);
+
+    private bool ReadersTakeCopy(Dictionary<Value, List<(Node[] Nodes, long MinRows, long MaxRows, long RowsMax)>> copyReaders, Value value, long fromRows, long toRows)
     {
         // Collected input statistics read the f32 rows of every product input (launches without a node of their own).
-        if (_opt.MatMulInputStatistics is not null || _seg.Outputs.Any(o => RootOf(o) == value) || !_copyReaders.TryGetValue(value, out var readers))
+        if (_opt.MatMulInputStatistics is not null || _seg.Outputs.Any(o => RootOf(o) == value) || !copyReaders.TryGetValue(value, out var readers))
         {
             return false;
         }

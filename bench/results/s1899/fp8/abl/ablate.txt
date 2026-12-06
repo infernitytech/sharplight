@@ -1,0 +1,15 @@
+ours in full T=2048 n=10891 yhash 4edd4fbc004a7ca4 energy 231.8 mJ/launch avg 304 W sustained 762.7 us 
+ours in nomma T=2048 n=16813 yhash 776d2e5fbf458b70 energy 155.4 mJ/launch avg 300 W sustained 517.7 us 
+ours in nocopy T=2048 n=17256 yhash a6b0f4b8d39d0383 energy 136.7 mJ/launch avg 295 W sustained 462.9 us 
+ours in nostore T=2048 n=12130 yhash a6b0f4b8d39d0383 energy 205.5 mJ/launch avg 300 W sustained 684.5 us 
+ours in loads T=2048 n=39024 yhash a6b0f4b8d39d0383 energy 68.5 mJ/launch avg 299 W sustained 229.0 us 
+ours o full T=2048 n=30983 yhash 12b77813208c2a34 energy 86.2 mJ/launch avg 303 W sustained 284.6 us 
+ours o nomma T=2048 n=41950 yhash d4e22fbaddb17286 energy 61.6 mJ/launch avg 298 W sustained 206.5 us 
+ours o nocopy T=2048 n=41046 yhash ead2c743119d0383 energy 49.5 mJ/launch avg 255 W sustained 194.3 us 
+ours o nostore T=2048 n=32639 yhash ead2c743119d0383 energy 81.7 mJ/launch avg 303 W sustained 270.2 us 
+ours o loads T=2048 n=88593 yhash ead2c743119d0383 energy 27.3 mJ/launch avg 299 W sustained 91.6 us 
+ours dn full T=2048 n=10107 yhash e8e26bb0278a247d energy 246.2 mJ/launch avg 301 W sustained 817.9 us 
+ours dn nomma T=2048 n=13995 yhash 6cd6cec2cc202dc2 energy 184.7 mJ/launch avg 301 W sustained 612.9 us 
+ours dn nocopy T=2048 n=15729 yhash ead2c743119d0383 energy 132.1 mJ/launch avg 260 W sustained 507.9 us 
+ours dn nostore T=2048 n=10412 yhash ead2c743119d0383 energy 236.2 mJ/launch avg 298 W sustained 791.7 us 
+ours dn loads T=2048 n=37037 yhash ead2c743119d0383 energy 68.0 mJ/launch avg 302 W sustained 225.0 us 

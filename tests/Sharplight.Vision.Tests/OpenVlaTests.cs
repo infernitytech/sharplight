@@ -104,7 +104,8 @@ public class OpenVlaTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = TinyDir, Devices = [Env.Cpu()] }, TestContext.Current.CancellationToken);
         using var predictor = new TaskClientProvider([.. Env.TaskFactories()]).Create<IRobotActionPredictor>(model);
         var image = Scene(TinyDir);
-        Assert.Equal(1, predictor.ImageCount);
+        Assert.Equal(["third-person"], predictor.Cameras);
+        Assert.Equal(0, predictor.StateDimension);
         Assert.Equal(1, predictor.Horizon);
         Assert.Contains("bridge_orig", predictor.Datasets);
         Assert.Equal(7, predictor.GetActionDimension("bridge_orig"));

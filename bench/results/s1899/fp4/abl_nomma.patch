@@ -1,0 +1,21 @@
+--- kern.cu
++++ kern.cu
+@@ -1,3 +1,6 @@
++#ifndef EXP_NOMMA
++#define EXP_NOMMA 0
++#endif
+ // FP4 GEMM written in CUDA C++ for the CUDA provider (DeviceFeatures.BlockScaledFp4, compute capability 12.x, compiled for the
+ // family-specific compute_XYf with SL_FAMILY_ARCH): y[t, n] = sum_k x[t, k] * W[n, k] with both operands in E2M1 codes and a
+ // UE4M3 scale per 16 values, multiplied by the block-scaled MMA (mma.sync ... kind::mxf4nvf4.block_scale.scale_vec::4X m16n8k64:
+@@ -479,6 +482,11 @@
+ // c += A * B with the 16-value scales sa (this lane's row of A: lanes 4g + 0 / 4g + 1 give rows g / g + 8) and sb (lane 4n: column n).
+ static __device__ __forceinline__ void f4n_mma(float* c, const f4n_u32* a, f4n_u32 b0, f4n_u32 b1, f4n_u32 sa, f4n_u32 sb)
+ {
++#if EXP_NOMMA
++    // #1899 ablation: no MMA; an XOR of the operands keeps the fragment and scale loads live.
++    c[0] = __uint_as_float(__float_as_uint(c[0]) ^ a[0] ^ a[1] ^ a[2] ^ a[3] ^ b0 ^ b1 ^ sa ^ sb);
++    return;
++#endif
+     asm volatile("mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3 "
+                  "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, %10, {0, 0}, %11, {0, 0};\n"
+                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
