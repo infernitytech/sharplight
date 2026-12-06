@@ -798,7 +798,9 @@ internal sealed partial class GraphLowerer
     /// store the FP4 activation rows of the expert products reading it (one row per item, <c>F4_QOUT</c>; <c>fp4_rescale</c> completes their
     /// scales) once every reader is known to take them, as <see cref="EmitDualFp4Gemm"/> does for dense pairs: the f32 rows and the down
     /// projection's <c>quantize_fp4</c> go (#1160). With <paramref name="bf16Y"/> (a single product) every launch stores <paramref name="y"/> as bf16
-    /// (<c>Y_BF16</c>: element e as the 16-bit word e of its bytes) for a reader that loads it so (#1354).
+    /// (<c>Y_BF16</c>: element e as the 16-bit word e of its bytes) for a reader that loads it so (#1354). Under
+    /// <see cref="MatrixPrecision.Reduced"/> a dual pair whose row store is off stores its product as bf16 for the down projection's
+    /// <c>quantize_fp4</c> instead (#1840, <see cref="UseMoeFp4Bf16"/>, <see cref="EmitNativeFp4MoeBf16"/>).
     /// </remarks>
     private void EmitNativeFp4Moe(string label, Node[] nodes, Node node, TensorRef x, long xStride, long rowsPerLead, bool perSlot, TensorRef w, TensorRef ids, TensorRef y,
         long maxTiles, long matvecMaxItems, Func<Bindings, long> items, Func<Bindings, int> tile, Func<Bindings, uint> tiles, TensorRef scratch, KernelArg scratchArg,
@@ -835,6 +837,17 @@ internal sealed partial class GraphLowerer
             _deferredCopyChecks.Add(() => qOnly = ReadersUseCopy(output!, storeMin, maxItems));
         }
 
+        // Under MatrixPrecision.Reduced (#1840) the bf16 store of the per-item SiLU·mul rows (Y_BF16) at every batch the grouped launches
+        // serve, once every reader is known to take the FP4 rows this coded from them (decided after lowering: ReadersUseCopy).
+        long firstItems = matvecMaxItems + 1;
+        bool bf16Dual = isDual && storeMin == long.MaxValue && !bf16Y && firstItems <= maxItems && UseMoeFp4Bf16(output, y, n);
+        bool bf16On = false;
+        if (bf16Dual)
+        {
+            _deferredCopyChecks.Add(() => bf16On = ReadersUseCopy(output!, firstItems, maxItems));
+        }
+
+        var bf16Variants = new List<KernelVariant>();
         bool planar = IsPlanarFp4(w.Type);
         foreach (int bm in NativeFp4MoeTiles)
         {
@@ -869,7 +882,15 @@ internal sealed partial class GraphLowerer
             // Tensor copies: persistent blocks (at most MinBlocks per SM) walk the (routing tile, weight tile) pairs the routing words list.
             Func<Bindings, Grid> grid = b => tma ? new Grid((uint)Math.Min(resident, tiles(b) * weightTiles)) : new Grid((uint)weightTiles, tiles(b));
             bool stores = storeMin != long.MaxValue && bm == 128 && columns == shape.Wn * 16;
-            variants.Add(new KernelVariant(b => items(b) > matvecMaxItems && tile(b) == bm && !(stores && qOnly && items(b) >= storeMin), kernel, grid));
+            variants.Add(new KernelVariant(b => items(b) > matvecMaxItems && tile(b) == bm && !(stores && qOnly && items(b) >= storeMin) && !bf16On, kernel, grid));
+            if (bf16Dual)
+            {
+                var bf16Macros = new Dictionary<string, string>(macros) { ["Y_BF16"] = "1" };
+                var bf16Kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual!.Value.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal), "gemm_fp4_native",
+                    (shape.Wm * shape.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(shape, tma, planar, moe: true), _opt.Target, bf16Macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
+                bf16Variants.Add(new KernelVariant(b => bf16On && items(b) > matvecMaxItems && tile(b) == bm, bf16Kernel, grid));
+            }
+
             if (stores)
             {
                 var storeMacros = new Dictionary<string, string>(macros) { ["F4_QOUT"] = "1" };
@@ -885,6 +906,12 @@ internal sealed partial class GraphLowerer
             : [Pointer(quantized), Pointer(w), scratchArg, Pointer(y), .. tables.Select(Pointer), TokenArg(ids)];
         TensorRef[] reads = dual is { } r ? [quantized, w, r.W2, scratch] : [quantized, w, scratch, .. tables];
         Emit($"{label} fp4", nodes, [.. variants], args, reads, [y]);
+        if (bf16Dual)
+        {
+            EmitNativeFp4MoeBf16(label, nodes, ids, y, n, slots, maxItems, firstItems, items, args, reads, bf16Variants, output!, () => bf16On);
+            return;
+        }
+
         if (storeVariants.Count == 0)
         {
             return;
@@ -906,6 +933,41 @@ internal sealed partial class GraphLowerer
             [Pointer(y), Pointer(copy), TokenArg(ids, slots)], [y], [copy]);
         _fp4Copies[output!] = (copy, n, storeMin);
         _fp4ItemCopies.Add(output!);
+    }
+
+    /// <summary>
+    /// True when the grouped dual FP4 GEMM writing <paramref name="output"/> (f32 rows <paramref name="y"/> of <paramref name="n"/> values per item)
+    /// may store its SiLU·mul product as bf16 for the down projection's <c>quantize_fp4</c> (#1840, <see cref="EmitNativeFp4MoeBf16"/>; the
+    /// expert-grouped form of <see cref="UseDualFp4Bf16"/>): under <see cref="MatrixPrecision.Reduced"/> (<c>SHARPLIGHT_FP4_DUAL_BF16</c>
+    /// overrides), every reader an expert product on the grouped FP4 GEMM (<see cref="ExpertFp4Readers"/>; checked once more after lowering),
+    /// the value a dense f32 root of the arena and no segment output. Only where the FP4 row store is off (<see cref="Fp4MoeStoreMinItems"/>).
+    /// </summary>
+    private bool UseMoeFp4Bf16(Value? output, TensorRef y, long n)
+        => (DiagnosticSwitches.Fp4DualBf16 ?? _opt.Compile.AllowReducedPrecision) && output is not null && n % 256 == 0 && y.Type == DataType.F32
+           && y.IsDense && y.Buffer == _arena && RootOf(output) == output && !_fp4Copies.ContainsKey(output) && !_seg.Outputs.Any(o => RootOf(o) == output)
+           && ExpertFp4Readers(output, n);
+
+    /// <summary>
+    /// The bf16 store of the grouped dual FP4 GEMM (#1840; <see cref="EmitDualFp4GemmBf16"/> for expert-grouped pairs): once every reader of
+    /// <paramref name="output"/> takes its FP4 rows for every batch the grouped launches serve (<paramref name="bf16On"/>, decided after
+    /// lowering), <paramref name="bf16Variants"/> (<c>Y_BF16</c> with <c>DUAL</c> and <c>F4_MOE</c>) replace the f32 launches: element e of item row
+    /// t goes to the 16-bit word t · n + e of y's own memory, and <c>quantize_fp4</c> (<c>Q4N_BF16</c>) codes the readers' per-item FP4 rows
+    /// from those bf16 rows. Otherwise the f32 store and <c>quantize_fp4</c> of the f32 rows. Both forms serve every batch from
+    /// <paramref name="firstItems"/> items (the grouped GEMM's first), so an item's codes do not depend on the batch.
+    /// </summary>
+    private void EmitNativeFp4MoeBf16(string label, Node[] nodes, TensorRef ids, TensorRef y, long n, long slots, long maxItems, long firstItems,
+        Func<Bindings, long> items, KernelArg[] args, TensorRef[] reads, List<KernelVariant> bf16Variants, Value output, Func<bool> bf16On)
+    {
+        Emit($"{label} fp4 bf16", nodes, [.. bf16Variants], args, reads, [y]);
+        var copy = AllocateFp4Copy(output, maxItems, n, ids.Symbol);
+        Emit($"{label} y→fp4", nodes,
+            [
+                new KernelVariant(b => !bf16On() && items(b) >= firstItems, QuantizeFp4Kernel(n, n), b => new Grid((uint)items(b))),
+                new KernelVariant(b => bf16On() && items(b) >= firstItems, QuantizeFp4Kernel(n, n, bf16: true), b => new Grid((uint)items(b))),
+            ],
+            [Pointer(y), Pointer(copy), TokenArg(ids, slots)], [y], [copy]);
+        _fp4Copies[output] = (copy, n, firstItems);
+        _fp4ItemCopies.Add(output);
     }
 
     /// <summary>
