@@ -39,6 +39,12 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
     // MapWeights under this prefix.
     private const string SidePrefix = "oft.";
 
+    // openvla-oft with FiLM (#1912): the whole fine-tuned vision backbone (FiLMedPrismaticVisionBackbone's state dict) is saved beside the checkpoint;
+    // it replaces the shards' towers. Its linear layers (and the patch convolutions) are peft LoRA layers — base_layer plus lora_A / lora_B — with
+    // lora_alpha = min(rank, 16) (openvla-oft's finetune.py and openvla_utils._apply_film_to_vla); every block has FiLM's scale / shift projections.
+    private const string FilmPart = "vision_backbone";
+    private const string FilmPrefix = SidePrefix + FilmPart + ".";
+
     // openvla-oft's prompt markers: the placeholders end with the stop token '</s>', the start token '<s>' leads the sequence.
     private const int StartToken = 1;
     private const int StopToken = 2;
@@ -104,10 +110,6 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
                 yield return "openvla-oft: the diffusion action head (noisy_action_projector) is not supported (L1 regression).";
             }
 
-            if (LatestCheckpoint(config.Directory, "vision_backbone") is not null)
-            {
-                yield return "openvla-oft: FiLM (a fine-tuned vision_backbone checkpoint) is not supported.";
-            }
         }
     }
 
@@ -115,7 +117,7 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
     public IReadOnlyList<(string Path, string Prefix)> SideCheckpoints(HfConfig config, string directory)
     {
         var files = new List<(string Path, string Prefix)>();
-        foreach (string part in new[] { "action_head", "proprio_projector" })
+        foreach (string part in new[] { "action_head", "proprio_projector", FilmPart })
         {
             if (LatestCheckpoint(directory, part) is { } path)
             {
@@ -166,7 +168,7 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
             // openvla-oft: the dataset statistics of the fine-tuning data (dataset_statistics.json, which openvla-oft loads over config.json's
             // norm_stats) and the robot platform's constants (prismatic/vla/constants.py).
             var statistics = DatasetStatistics(config.Directory, root);
-            var platform = OftPlatform.Of(statistics.Select(d => d.Key));
+            var platform = OftPlatform.Of(statistics.Select(d => d.Key), config.Directory);
             md[a + "action.head"] = "l1_regression";
             md[a + "action.horizon"] = platform.Horizon;
             md[a + "images"] = platform.Images;
@@ -208,8 +210,24 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
         var textTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         bool parallel = IsParallel(config.Directory);
+        bool film = tensors.Keys.Any(k => k.StartsWith(FilmPrefix, StringComparison.Ordinal));
         foreach (var (name, tensor) in tensors)
         {
+            if (name.StartsWith(FilmPrefix, StringComparison.Ordinal))
+            {
+                foreach (var w in MapFilmTensor(name, tensor, tensors, ids, depths))
+                {
+                    weights[w.Name] = w;
+                }
+
+                continue;
+            }
+
+            if (film && name.StartsWith("vision_backbone.", StringComparison.Ordinal))
+            {
+                continue;                                        // the FiLM checkpoint's towers replace the shards'
+            }
+
             if (name.StartsWith("language_model.", StringComparison.Ordinal))
             {
                 // OpenVLA-OFT reads the last hidden states, never the logits.
@@ -258,6 +276,106 @@ internal sealed class OpenVlaHfMapping : IHfArchitectureMapping
         }
 
         return weights;
+    }
+
+    // One tensor of an openvla-oft FiLM vision backbone ("oft.vision_backbone.vision_backbone.featurizer.blocks.3.block.attn.qkv.base_layer.weight"):
+    // a timm tower tensor (LoRA merged into the base weight, FiLMedVisionTransformerBlock's ".block" level dropped) or a block's FiLM projection.
+    private static IEnumerable<WeightInfo> MapFilmTensor(string name, SafetensorsTensor tensor, IReadOnlyDictionary<string, SafetensorsTensor> tensors, string[] ids,
+        int[] depths)
+    {
+        string inner = name[FilmPrefix.Length..];
+        inner = inner.StartsWith("module.", StringComparison.Ordinal) ? inner["module.".Length..] : inner;
+        if (inner.Contains(".lora_", StringComparison.Ordinal))
+        {
+            yield break;                                         // merged into its base weight
+        }
+
+        int tower = inner.StartsWith("vision_backbone.featurizer.", StringComparison.Ordinal) ? 0
+            : inner.StartsWith("vision_backbone.fused_featurizer.", StringComparison.Ordinal) ? 1
+            : throw new NotSupportedException($"openvla-oft: FiLM tensor '{inner}' has no canonical mapping.");
+        if (tower >= ids.Length)
+        {
+            throw new NotSupportedException($"openvla-oft: FiLM tensor '{inner}' belongs to a vision backbone the config does not list.");
+        }
+
+        string local = inner[(inner.IndexOf("featurizer.", StringComparison.Ordinal) + "featurizer.".Length)..];
+        string[] parts = local.Split('.');
+        if (parts.Length == 4 && parts[0] == "blocks" && parts[2] is "scale" or "shift")
+        {
+            int layer = int.Parse(parts[1], CultureInfo.InvariantCulture);
+            if (layer < depths[tower] - 1)
+            {
+                string canonical = $"vision.{tower}.layers.{layer}.film.{parts[2]}.{parts[3]}";
+                yield return WeightTransforms.Plain(tensor.ToWeightInfo(), canonical);
+            }
+
+            yield break;
+        }
+
+        if (parts.Length > 3 && parts[0] == "blocks" && parts[2] == "block")
+        {
+            local = string.Join('.', parts.Where((_, i) => i != 2));
+        }
+
+        var info = tensor.ToWeightInfo();
+        const string Base = ".base_layer.";
+        int at = local.IndexOf(Base, StringComparison.Ordinal);
+        if (at >= 0)
+        {
+            string module = name[..name.IndexOf(Base, StringComparison.Ordinal)];
+            if (local.EndsWith(".weight", StringComparison.Ordinal)
+                && tensors.TryGetValue(module + ".lora_A.default.weight", out var a) && tensors.TryGetValue(module + ".lora_B.default.weight", out var b))
+            {
+                info = MergeLora(info, a.ToWeightInfo(), b.ToWeightInfo());
+            }
+
+            local = local[..at] + "." + local[(at + Base.Length)..];
+        }
+
+        foreach (var w in MapTowerTensor(local, info, $"vision.{tower}.", s_vits[BaseId(ids[tower])], depths[tower] - 1, PatchSize(ids[tower])))
+        {
+            yield return w;
+        }
+    }
+
+    // A peft LoRA layer's effective weight, f32: W + (alpha / rank) · B A with B [out, rank] and A [rank, in] (a convolution's A [rank, c, kh, kw] and
+    // B [out, rank, 1, 1] flattened alike), alpha = min(rank, 16) as openvla-oft sets it.
+    private static WeightInfo MergeLora(WeightInfo weight, WeightInfo a, WeightInfo b)
+    {
+        long rows = weight.Shape[0].Fixed;
+        long cols = weight.Shape.Elements() / rows;
+        int rank = (int)a.Shape[0].Fixed;
+        if (a.Shape.Elements() != rank * cols || b.Shape.Elements() != rows * rank)
+        {
+            throw new InvalidDataException($"openvla-oft: LoRA pair {a.Shape} / {b.Shape} does not fit the weight {weight.Name} {weight.Shape}.");
+        }
+
+        float scale = Math.Min(rank, 16) / (float)rank;
+        return WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () =>
+        {
+            var w = WeightValues.ReadFloats(weight);
+            var down = WeightValues.ReadFloats(a);
+            var up = WeightValues.ReadFloats(b);
+            Parallel.For(0, rows, r =>
+            {
+                var row = w.AsSpan((int)(r * cols), (int)cols);
+                for (int k = 0; k < rank; k++)
+                {
+                    float s = up[(r * rank) + k] * scale;
+                    if (s == 0)
+                    {
+                        continue;
+                    }
+
+                    var source = down.AsSpan((int)(k * cols), (int)cols);
+                    for (int c = 0; c < source.Length; c++)
+                    {
+                        row[c] += s * source[c];
+                    }
+                }
+            });
+            return System.Runtime.InteropServices.MemoryMarshal.AsBytes(w.AsSpan()).ToArray();
+        });
     }
 
     // One timm ViT tensor under the canonical image-tower names (ImageTowerGraph / TowerBlocks); nothing for the parts past the tapped block.

@@ -96,6 +96,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   placeholders). `OpenVlaOftImagePreprocessing` is TensorFlow's `crop_and_resize` center crop, byte-exact. Letterboxing (v01) pads to a square before
   the resize (`PrismaticImageEncoder.Letterbox`), unlike `ImageResizeMode.Contain`. Assets on fedora-ws: `~/models/vla/{openvla-oft-libero,
   openvla-v01-7b,tiny-openvla-oft,tiny-openvla-v01}`, openvla-oft clone `~/src/openvla-oft`, TF venv `~/venvs/tfcrop`.
+  OFT variants (#1912, model-support/1912.md): FiLM's `vision_backbone--*.pt` replaces the shards' towers (peft LoRA merged at import with alpha
+  min(rank, 16); `layers.{l}.film.scale/shift`), `PrismaticVisionGraph` then takes `film_tokens` (prompt + stop token, averaged over
+  `token_embedding.weight`, which the vision component shares) and modulates after the attention residual (`TowerBlocks.Layers(afterAttention)`).
+  `OftPlatform` falls back to the checkpoint path for datasets without a platform keyword. `~/venvs/vla` has peft 0.11.1 for the FiLM reference.
+  Assets: `~/models/vla/{openvla-oft-bridge,openvla-oft-xarm-film-bridge,tiny-openvla-oft-film,tiny-openvla-oft-aloha}`.
   pi0 (#1805, model-support/1805.md): `Pi0HfMapping` (LeRobot `config.json` with `"type": "pi0"`, model type `lerobot_pi0`; statistics from the processors'
   state files, which `SafetensorsCheckpoint` skips as shards; PaliGemma's tokenizer files must be in the folder or `tokenizer/`) + `Pi0Adapter` / `Pi0Graph`
   (`pi0_vision` per camera; `pi0_sample` = prefix KV + the unrolled Euler steps in one run; the blockwise suffix mask is two unmasked attentions, because

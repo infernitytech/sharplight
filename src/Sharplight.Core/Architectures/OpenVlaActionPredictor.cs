@@ -147,7 +147,7 @@ internal sealed class OpenVlaActionPredictor : IRobotActionPredictor
     /// <param name="processed">The towers' planes.</param>
     /// <param name="cancellationToken">Cancels the lazy compilation.</param>
     internal float[] EncodeProcessed(IReadOnlyList<ProcessedImage> processed, CancellationToken cancellationToken = default)
-        => _encoder.EncodeProcessed(processed, cancellationToken);
+        => _encoder.EncodeProcessed(processed, null, cancellationToken);
 
     /// <summary>The preprocessed planes of tower <paramref name="tower"/> for an image ([3, height, width]).</summary>
     /// <param name="image">The camera image.</param>

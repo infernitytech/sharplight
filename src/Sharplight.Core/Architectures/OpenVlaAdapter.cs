@@ -80,6 +80,12 @@ internal sealed class OpenVlaAdapter : IModelAdapter
     /// <summary>Feature-extractor configuration key (OpenVLA-OFT): the area of the center crop (0 or absent: none).</summary>
     public const string CropScaleKey = "cropScale";
 
+    /// <summary>
+    /// Vision-encoder config (OpenVLA-OFT with FiLM, #1912): true when the towers are modulated by the prompt's mean token embedding
+    /// (<see cref="PrismaticVisionGraph.FilmTokensInput"/>).
+    /// </summary>
+    public const string FilmKey = "film";
+
     /// <inheritdoc/>
     public string Name => "OpenVLA vision-language-action model";
 
@@ -232,6 +238,17 @@ internal sealed class OpenVlaAdapter : IModelAdapter
             .ToList();
         int imageRows = imageCount * grid * grid;
         int context = src.Get("decoder.context_length", 2048);
+        bool film = PrismaticVisionGraph.HasFilm(src.Weight);
+        var visionConfig = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
+        {
+            [PatchSizesKey] = ComponentConfig.Element(patchSizes),
+            [ImageRowsKey] = ComponentConfig.Element(grid * grid),
+        };
+        if (film)
+        {
+            visionConfig[FilmKey] = ComponentConfig.Element(true);
+        }
+
         var description = new ModelDescription
         {
             Kind = ModelKinds.RobotAction,
@@ -250,12 +267,10 @@ internal sealed class OpenVlaAdapter : IModelAdapter
                 {
                     Role = ModelComponentRoles.VisionEncoder,
                     Graphs = [PrismaticVisionGraph.GraphName],
-                    WeightPrefixes = visionPrefixes,
-                    Config = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.Ordinal)
-                    {
-                        [PatchSizesKey] = ComponentConfig.Element(patchSizes),
-                        [ImageRowsKey] = ComponentConfig.Element(grid * grid),
-                    },
+                    // FiLM averages the language model's token embeddings (shared with the decoder).
+                    WeightPrefixes = film ? [.. visionPrefixes, "token_embedding."] : visionPrefixes,
+                    Config = visionConfig,
+                    SymbolBounds = film ? new Dictionary<string, long>(StringComparer.Ordinal) { [PrismaticVisionGraph.FilmTokenSymbol] = context } : new Dictionary<string, long>(),
                 },
                 new ModelComponent
                 {
