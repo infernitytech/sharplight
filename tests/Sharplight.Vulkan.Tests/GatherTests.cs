@@ -64,17 +64,24 @@ public sealed class GatherTests
         ], atol: 1e-6);
     }
 
+    /// <summary>
+    /// Rank-3 weight tables: Q8_0 tables with W % 64 == 0 are repacked to Q8_0R per W-value row, so a gathered [H, W] row is H stored
+    /// rows (#1799: read as one H*W-value repacked row it returned wrong values once #1449 repacked W = 64).
+    /// </summary>
     [Theory]
-    [InlineData("f16")]
-    [InlineData("q8_0")]
-    public void Rank3WeightTable(string fmt)
+    [InlineData("f16", 2, 64)]
+    [InlineData("q8_0", 2, 64)]
+    [InlineData("q8_0", 3, 64)]
+    [InlineData("q8_0", 2, 128)]
+    [InlineData("q8_0", 2, 96)]
+    public void Rank3WeightTable(string fmt, int h, int w)
     {
         Gpu.Require();
         var tg = new TG();
         var ids = tg.In("ids", DataType.I32, TG.T);
-        var table = tg.RandW("emb", DataType.Get(fmt), 1f, 20, 2, 64);
+        var table = tg.RandW("emb", DataType.Get(fmt), 1f, 20, h, w);
         tg.B.Output("y", tg.B.Gather(table, ids));
-        Diff.Check("Gather.rank3." + fmt, tg.B.Build(),
+        Diff.Check($"Gather.rank3.{fmt}.{h}x{w}", tg.B.Build(),
             [new Step(5, 0, (ids, Rnd.I(5, 4, 20))), new Step(7, 0, (ids, Rnd.I(7, 5, 20)))], atol: 1e-6, rtol: 1e-6);
     }
 }

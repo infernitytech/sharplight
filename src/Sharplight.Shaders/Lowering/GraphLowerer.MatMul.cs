@@ -1797,11 +1797,13 @@ internal sealed partial class GraphLowerer
     /// (<see cref="F32AccurateHalfWeights"/>) its two-product form on whole weights (<c>SPLIT_W16</c>, #999): Apple GPUs with
     /// <see cref="DeviceFeatures.MatrixTensorOps"/> running the
     /// tensor-operation form 2, for every row count above the matvecs (K split as for <c>gemm_sg</c>). Reduced precision's f32 weights
-    /// (<see cref="ReducedScaledProducts"/>, #1457) take its single-product form (<c>SPLIT_PARTS</c> 1). Fast matrix precision keeps its
-    /// single-product 8x8-fragment form. <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM.
+    /// (<see cref="ReducedScaledProducts"/>, #1457) and fast matrix precision's (<see cref="FastMatrixProducts"/>, #1758) take its
+    /// single-product form (<c>SPLIT_PARTS</c> 1): fast precision's 8x8-fragment form (gemm_cm2 <c>GEMM_FRAG8</c>, the same products and
+    /// error) reached ~3.1 TFLOPS on the M6 (ViT-B/16 fp32 b1 fc1 [768→3072] at 197 rows 296 µs, now 98 µs; b8 11.7 → 4.3 ms per image).
+    /// <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM (fast precision: on the 8x8-fragment form).
     /// </summary>
     private bool SplitHalfTensorOps
-        => SplitHalfFrag8 && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2 && !FastMatrixProducts && DiagnosticSwitches.GemmSplitTensorOps;
+        => SplitHalfFrag8 && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2 && DiagnosticSwitches.GemmSplitTensorOps;
 
     /// <summary>
     /// True when the gemm_cm2 grid for <paramref name="rows"/> rows (tiles times K splits) stays under
