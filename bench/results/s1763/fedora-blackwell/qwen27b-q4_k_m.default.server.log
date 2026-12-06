@@ -1,0 +1,172 @@
+Graph optimization (sharplight-ir/9): decode 2036 -> 2036 nodes, mtp_draft 36 -> 36 nodes, decode_embeddings 2035 -> 2035 nodes [99 ms]
+Loaded Qwen_Qwen3.8 27B (qwen3_5, text-generation, components decoder): 866 tensors, 16.80 GB [362 ms]
+Rows per forward pass: 2048 (automatic, 92062 MiB available, largest buffer 1048576 MiB).
+[load] lower segment 0: 959 ms (4701 launches, 1006 buffers)
+Compiling 296 / 296, 296 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 16.54 / 16.54 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+[load] upload segment 0: 1517 ms, 16.54 GB
+[load] kernels and pipelines segment 0: waited 0 ms for 296 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; 296 pipelines, 349 ms summed (0 from kernel binaries, 0 stored device code rejected)
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'decode': 10446 MiB available, 82517 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 64 sequences x 9216 tokens, paged KV cache of 589824 tokens with 123 recurrent-state snapshots in 2988 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 66 groups, 78.72 GiB weights+state
+1 segment(s): [0@0: 2037 nodes]
+Ready (decode)
+[load] record T=1,U=1,R=1,empty_runs=0 skip:2986,2989: 11 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=2,U=2,R=2,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=3,U=3,R=3,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=4,U=4,R=4,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=5,U=5,R=5,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=6,U=6,R=6,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=7,U=7,R=7,empty_runs=0 skip:2986,2989: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=8,U=8,R=8,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=9,U=9,R=9,empty_runs=0 skip:2986,2989: 9 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=10,U=10,R=10,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=11,U=11,R=11,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=12,U=12,R=12,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=13,U=13,R=13,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=14,U=14,R=14,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=15,U=15,R=15,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=16,U=16,R=16,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=17,U=17,R=17,empty_runs=0 skip:2986,2989: 11 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=18,U=18,R=18,empty_runs=0 skip:2986,2989: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=19,U=19,R=19,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=20,U=20,R=20,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=21,U=21,R=21,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=22,U=22,R=22,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=23,U=23,R=23,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=24,U=24,R=24,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=25,U=25,R=25,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=26,U=26,R=26,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=27,U=27,R=27,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=28,U=28,R=28,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=29,U=29,R=29,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=30,U=30,R=30,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=31,U=31,R=31,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=32,U=32,R=32,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=33,U=33,R=33,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=34,U=34,R=34,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=35,U=35,R=35,empty_runs=0 skip:2986,2989: 10 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=36,U=36,R=36,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=37,U=37,R=37,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=38,U=38,R=38,empty_runs=0 skip:2986,2989: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=39,U=39,R=39,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=40,U=40,R=40,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=41,U=41,R=41,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=42,U=42,R=42,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=43,U=43,R=43,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=44,U=44,R=44,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=45,U=45,R=45,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=46,U=46,R=46,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=47,U=47,R=47,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=48,U=48,R=48,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=49,U=49,R=49,empty_runs=0 skip:2986,2989: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=50,U=50,R=50,empty_runs=0 skip:2986,2989: 8 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=51,U=51,R=51,empty_runs=0 skip:2986,2989: 8 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=52,U=52,R=52,empty_runs=0 skip:2986,2989: 8 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=53,U=53,R=53,empty_runs=0 skip:2986,2989: 9 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=54,U=54,R=54,empty_runs=0 skip:2986,2989: 8 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=55,U=55,R=55,empty_runs=0 skip:2986,2989: 8 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=56,U=56,R=56,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=57,U=57,R=57,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=58,U=58,R=58,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=59,U=59,R=59,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=60,U=60,R=60,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=61,U=61,R=61,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=62,U=62,R=62,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=63,U=63,R=63,empty_runs=0 skip:2986,2989: 2 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=64,U=64,R=64,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+Model 'Qwen3.8-27B-Q4_K_M' loaded in 4343 ms (estimated 82657 MiB, resident 81872 MiB).
+Serving 'Qwen3.8-27B-Q4_K_M' (both API, VRAM reserve per device) on http://127.0.0.1:18452
+  Qwen3.8-27B-Q4_K_M [Chat] Loaded 80 GiB
+[load] record T=1024,U=2,R=1,empty_runs=0 skip:2986,2989: 10 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=3,R=1,empty_runs=0 skip:2986,2989: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=256,U=4,R=2,empty_runs=0 skip:2986,2989: 8 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1011,U=4,R=2,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=250,U=4,R=3,empty_runs=0 skip:2986,2989: 8 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=675,U=4,R=3,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=27,U=4,R=4,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=3,R=1,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=4,R=1,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=756,U=4,R=2,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=979,U=4,R=3,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=122,U=4,R=3,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=883,U=4,R=3,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=755,U=4,R=3,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=26,U=3,R=3,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=96,U=4,R=4,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=5,R=3,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=6,R=4,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=8,R=7,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=10,R=8,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=896,U=11,R=9,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=896,U=11,R=10,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=13,R=11,empty_runs=0 skip:2986,2989: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=14,R=12,empty_runs=0 skip:2986,2989: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=15,R=13,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=16,R=13,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=16,R=14,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=753,U=16,R=15,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=431,U=16,R=15,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=39,U=16,R=16,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=989,U=14,R=13,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=759,U=14,R=13,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=764,U=16,R=14,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=762,U=15,R=14,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=16,R=13,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=15,R=13,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=764,U=16,R=15,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=559,U=16,R=15,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=14,R=12,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=754,U=16,R=15,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=574,U=15,R=14,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=758,U=16,R=15,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=766,U=16,R=14,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=768,U=16,R=15,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=742,U=16,R=15,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=4,R=2,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1020,U=4,R=3,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=940,U=4,R=4,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1000,U=1,R=1,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1001,U=2,R=2,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1002,U=3,R=3,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1003,U=4,R=4,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=98,U=4,R=4,empty_runs=0 skip:2986,2989: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=24,U=1,R=1,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=25,U=2,R=2,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=28,U=5,R=5,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=29,U=6,R=6,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=30,U=7,R=7,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=31,U=8,R=8,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=32,U=9,R=9,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=33,U=10,R=10,empty_runs=0 skip:2986,2989: 3 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=34,U=11,R=11,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=984,U=9,R=8,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1005,U=6,R=6,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=982,U=7,R=6,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1015,U=9,R=7,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=640,U=10,R=8,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=640,U=11,R=9,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=760,U=11,R=9,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=625,U=11,R=10,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=370,U=11,R=11,empty_runs=0 skip:2986,2989: 8 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1007,U=8,R=8,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1008,U=9,R=9,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1009,U=10,R=10,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1010,U=11,R=11,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=13,R=12,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1015,U=14,R=13,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=997,U=14,R=14,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1013,U=14,R=14,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=16,R=15,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1005,U=16,R=16,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1015,U=16,R=16,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1014,U=15,R=15,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1011,U=12,R=12,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1004,U=5,R=5,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1022,U=8,R=7,empty_runs=0 skip:2986,2989: 7 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1023,U=9,R=8,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1009,U=10,R=9,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1010,U=11,R=10,empty_runs=0 skip:2986,2989: 4 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=978,U=11,R=11,empty_runs=0 skip:2986,2989: 6 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1024,U=14,R=13,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms
+[load] record T=1001,U=14,R=14,empty_runs=0 skip:2986,2989: 5 ms in 1 command buffer(s), of which 0 pipelines 0 ms

@@ -1,0 +1,23 @@
+Graph optimization (sharplight-ir/9): decode 2036 -> 2036 nodes, mtp_draft 36 -> 36 nodes, decode_embeddings 2035 -> 2035 nodes, decode_multimodal 2037 -> 2037 nodes, vision_encode 773 -> 773 nodes [116 ms]
+Loaded Qwen3.8-27B-AWQ-INT4 (qwen3_5, text-generation, components decoder): 1199 tensors, 21.26 GB [5124 ms]
+Rows per forward pass: 2048 (automatic, 91544 MiB available).
+[load] lower segment 0: 2075 ms (5628 launches, 969 buffers)
+Compiling 388 / 388, 388 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 19.49 / 19.49 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+[load] upload segment 0: 84040 ms, 19.49 GB; Runtime 0.0 MiB, Activations 1134.1 MiB, Input 40.2 MiB, State 64843.9 MiB, Output 100.6 MiB
+[load] kernels segment 0: waited 0 ms for 388 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; nvrtc 0 kernels 0 ms; 388 linked, 0 cubins cached, 5654 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'decode_multimodal': 7419 MiB available, 84704 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode_multimodal' for 64 sequences x 9216 tokens, paged KV cache of 589824 tokens with 123 recurrent-state snapshots in 86523 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 66 groups, 81.47 GiB weights+state
+1 segment(s): [0@0: 2086 nodes]
+Ready (decode_multimodal)
+[load] lower segment 0: 598 ms (1150 launches, 353 buffers)
+[load] upload segment 0: 154 ms, 0.92 GB; Runtime 0.0 MiB, Activations 462.7 MiB, Input 24.2 MiB, Output 20.0 MiB
+[load] kernels segment 0: waited 0 ms for 165 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; nvrtc 0 kernels 0 ms; 553 linked, 0 cubins cached, 8399 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'vision_encode': 5945 MiB available, 86091 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'vision_encode' (up to 1024 image tokens) in 864 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 31 groups, 0.86 GiB weights+state
+1 segment(s): [0@0: 773 nodes]
+Model 'Qwen3' loaded in 93234 ms (estimated 87112 MiB, resident 86090 MiB).
+Serving 'Qwen3' (both API, VRAM reserve per device) on http://127.0.0.1:18452
+  Qwen3 [Chat] Loaded 84.1 GiB

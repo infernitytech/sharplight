@@ -91,6 +91,11 @@ internal sealed class EngineSequence
 
     public bool Prefilling => PromptPos < Prompt.Length;
     /// <summary>
+    /// Wave hold (<see cref="EngineOptions.MaxWaveHold"/>): the prompt is done and the first token out, but the sequence does not decode
+    /// until the rest of its wave is prefilled.
+    /// </summary>
+    public bool WaveHeld { get; set; }
+    /// <summary>
     /// Recurrent state with prefix caching: the prompt position of the last state snapshot a later prompt sharing this one could restore
     /// (what a new snapshot saves is the recomputation from there).
     /// </summary>
