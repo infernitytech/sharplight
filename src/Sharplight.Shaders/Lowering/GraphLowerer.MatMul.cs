@@ -1047,6 +1047,14 @@ internal sealed partial class GraphLowerer
         if (_columnSlices.Contains(n.Output) && epilogue is null && !ColumnStoresHonoured(plan, mmq, fp8Gemm, fp4Gemm, library))
         {
             columns = plan.Y;
+            if (_multiMatvecOf.TryGetValue(n, out var matvecGroup))
+            {
+                // The copy below follows this matmul's launches, so its rows must not come from the group's multi-output matvec,
+                // emitted after the last member.
+                matvecGroup.MatvecUsable = false;
+                matvecGroup.IntDotUsable = false;
+            }
+
             var dense = Temp(DataType.F32, columns.Shape, columns.Symbol);
             _refs[n.Output] = dense;
             plan = WithDenseOutput(plan, dense);
