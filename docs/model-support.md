@@ -3009,7 +3009,7 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   parakeet-tdt-0.6b-v3 skips whole sentences of a window that starts in the middle of speech (transformers' `ParakeetForTDT` drops the
   same sentence of the same 30.00-60.00 s slice), hence the cuts in pauses and no context before them; its numbers move by ~0.5 % with one
   skipped sentence. The default costs ~7 % more windows than back-to-back ones (78 vs 72-73 for the 1850 s). `JoinedClipsKeepEveryWordOnce`
-  (all seven frame checkpoints) checks a word on the old cut: hard cuts wrote "as national as As a jingo poem". GPU rows: #968.
+  (all seven frame checkpoints) checks a word on the old cut: hard cuts wrote "as national as As a jingo poem". GPU rows (#968, [model-support/968.md](model-support/968.md)): all seven pass on Vulkan and CUDA, Vulkan and CUDA give the same WER, the default within 0.04 % of the CPU (parakeet-tdt-0.6b-v3 1.86 % on CPU, Vulkan and CUDA).
   ConformerAsrAdapter / Wav2Vec2CtcAdapter round `rowFrames` (Nemotron's causal subsampling gave 7 instead of 8: word times ran 12 % slow).
 
 Parity of round 2 (fixtures from `tools/make_{moonshine,parakeet,canary}_fixtures.py`; jfk.wav and the 29.4 s LibriSpeech dev-clean
