@@ -579,7 +579,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         var ct = _options.CancellationToken;
         if (weights.Count > 0)
         {
-            var materialized = WeightCopier.MaterializeInBackground(weights, ct);
+            var materialized = WeightMaterialization.Start(weights, ct);
             var progress = new LoadProgressCounter(_options.Progress, LoadStage.Uploading, weights.Sum(b => b.Bytes), _dev.Info.Name);
             try
             {
@@ -587,19 +587,13 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
                 {
                     ct.ThrowIfCancellationRequested();
                     CopyWeight(buffer, _alloc[buffer]);
+                    materialized.Uploaded(buffer);
                     progress.Add(buffer.Bytes);
                 }
             }
             finally
             {
-                try
-                {
-                    materialized.Wait(CancellationToken.None);
-                }
-                catch (AggregateException) when (ct.IsCancellationRequested)
-                {
-                    // The background reads stopped because of the cancellation.
-                }
+                materialized.Wait(ct);
             }
         }
 

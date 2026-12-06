@@ -629,7 +629,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
         {
             long largestRow = weights.Where(b => b.Repack != WeightRepack.None).Select(b => WeightRepacker.RowBytes(b.Repack, b.RepackRowElements)).DefaultIfEmpty(1).Max();
             using var uploader = new WeightUploader(_dev, _pool, weights.Sum(b => b.Bytes), largestRow, DiagnosticSwitches.TimingLog(_options));
-            var materialized = WeightCopier.MaterializeInBackground(weights, ct);
+            var materialized = WeightMaterialization.Start(weights, ct);
             var progress = new LoadProgressCounter(_options.Progress, LoadStage.Uploading, weights.Sum(b => b.Bytes), _dev.Info.Name);
             try
             {
@@ -642,6 +642,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
                     }
 
                     uploader.Upload(buffer, _alloc[buffer]);
+                    materialized.Uploaded(buffer);
                     progress.Add(buffer.Bytes);
                 }
 
@@ -650,14 +651,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IDiskExpertBankSe
             }
             finally
             {
-                try
-                {
-                    materialized.Wait(CancellationToken.None);
-                }
-                catch (AggregateException) when (ct.IsCancellationRequested)
-                {
-                    // The background reads stopped because of the cancellation.
-                }
+                materialized.Wait(ct);
             }
         }
 

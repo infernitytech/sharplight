@@ -152,3 +152,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `AvailableMemory` counted the retained bytes as used ("has no room"). `NativeHeapTrim` (Sharplight.Cpu) trims once per 64 MiB released by
   disposed segments and before `CpuDevice.AvailableMemory`; `SHARPLIGHT_CPU_HEAP_TRIM=0` turns it off. To check a live process:
   `grep Anonymous /proc/<pid>/smaps_rollup`, then `gdb -p <pid> -batch -ex 'call (int)malloc_trim(0)'` and compare.
+- Lazily derived weights (`WeightInfo.Derived`, `DerivedWeightSource`: reordered / gathered rows, conversions, repacked quantized formats) cache their
+  bytes until `IWeightSource.Release()`. Every consumer that copies a weight into memory of its own releases it afterwards: package writers, the CPU
+  segment (#1886) and the GPU segments' upload (`WeightMaterialization`, #1895: after the last buffer of the segment that reads the source; the
+  background materializer never produces a released source again). A wrapper source that reads another one must forward `Release()`. A later read
+  produces the weight again (correct, costs time). Qwen3-30B-A3B-GPTQ-Int4 on CUDA: anon RSS peak 3.4 → 0.66 GB (docs/benchmarks/1895.md).
