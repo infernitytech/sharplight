@@ -18,7 +18,10 @@ public sealed class RobotActionResult
     /// <summary>The actions before un-normalization, in the model's [-1, 1] range, laid out as <see cref="Actions"/>. Owned by the result.</summary>
     public required float[] NormalizedActions { get; init; }
 
-    /// <summary>The generated tokens of models that emit actions as tokens (OpenVLA: one per action value); empty for the others. Owned by the result.</summary>
+    /// <summary>
+    /// The generated tokens of models that emit actions as tokens (OpenVLA: one per action value; pi0-FAST: the language model's tokens, <c>Action: </c>,
+    /// the FAST tokens and the end marker); empty for the others. Owned by the result.
+    /// </summary>
     public int[] Tokens { get; init; } = [];
 
     /// <summary>The action at <paramref name="step"/> (a view of <see cref="Actions"/>).</summary>
