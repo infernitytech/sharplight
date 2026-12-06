@@ -63,7 +63,7 @@ internal static class TokenPathBatching
 
             d = MultiSequence.IsKvState(s) ? s : new StateDefinition
             {
-                Name = s.Name, Type = s.Type, Kind = s.Kind, Group = s.Group, Compression = s.Compression,
+                Name = s.Name, Type = s.Type, Kind = s.Kind, Group = s.Group, Compression = s.Compression, KvScale = s.KvScale,
                 Shape = new Shape([Dim.Of(s.Shape[0].Fixed * sources), .. s.Shape.Dims.Skip(1)]),
             };
             return states[s] = d;

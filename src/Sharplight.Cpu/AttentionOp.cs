@@ -37,6 +37,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly bool _vHalf;
     private readonly WeightFormat? _kQuant;   // q8_0 / q4_0 / f8e4m3_b32 / f8e4m3 caches: rows are dequantized before use
     private readonly WeightFormat? _vQuant;
+    private readonly float _keyScale;    // f8e4m3 caches' static per-tensor scales (#1975): the codes are of x / scale; 1 otherwise
+    private readonly float _valueScale;
     private readonly Action<int> _body;
     private readonly TRef? _rows;        // multi-sequence: [T, 4] (slot, pos, ...) per query row
     private readonly TRef? _runs;        // multi-sequence with _rowWindow: [U, 4] (slot, first row, row count, first position) per run
@@ -75,7 +77,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         TRef? rows = null, int slots = 1, TRef? sinks = null, TRef? spans = null, int valueDims = 0, int chunk = 0, float[]? alibiSlopes = null,
         KvPages? pages = null, float[]? positionBias = null, int positionBiasRange = 0, TRef? selection = null, CompressedKv? compressed = null, long sequenceRows = 0, long sequenceKeys = 0,
         TRef? relativeBias = null, int relativeExtent = 0, TRef? lookahead = null, bool lookaheadBlock = false, TRef? disentangled = null,
-        int[]? disentangledIndex = null, TRef? runs = null, bool rowWindow = false)
+        int[]? disentangledIndex = null, TRef? runs = null, bool rowWindow = false, float keyScale = 1f, float valueScale = 1f)
     {
         if (rowWindow && (causal || window <= 0 || (rows is not null && runs is null)))
         {
@@ -149,6 +151,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         _vHalf = v.Type == DataType.F16;
         _kQuant = QuantizedFormat(k.Type);
         _vQuant = QuantizedFormat(v.Type);
+        _keyScale = k.Type == DataType.F8E4M3 ? keyScale : 1f;
+        _valueScale = v.Type == DataType.F8E4M3 ? valueScale : 1f;
         if (_hq % _hkv != 0)
         {
             throw new ArgumentException("Hq must be a multiple of Hkv.");
@@ -477,7 +481,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                     if (_kQuant is { } kFormat)
                     {
                         Quant.Dequantize(kFormat, _k.P + off / Quant.BlockSize(kFormat) * Quant.BlockBytes(kFormat), _d, rowBuf);
-                        dot = Simd.Dot(q, rowBuf, _d);
+                        dot = Simd.Dot(q, rowBuf, _d) * _keyScale;
                     }
                     else
                     {
@@ -591,7 +595,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                     if (_vQuant is { } vFormat)
                     {
                         Quant.Dequantize(vFormat, _v.P + off / Quant.BlockSize(vFormat) * Quant.BlockBytes(vFormat), _dv, rowBuf);
-                        Simd.Axpy(o, rowBuf, sc[entry], _dv);
+                        Simd.Axpy(o, rowBuf, sc[entry] * _valueScale, _dv);
                     }
                     else if (_vHalf)
                     {

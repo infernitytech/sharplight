@@ -223,6 +223,11 @@ struct QkvParams
     int* pages;
 #endif
     uint T;
+#if CACHE_F8 == 2
+    float kinv;  // f8e4m3 (#1975): 1 / the key cache's static per-tensor scale (the codes are of k * kinv)
+    float vinv;  // 1 / the value cache's scale
+    float qks;   // Q_F16: the key cache's scale, folded into the stored Q · scale (the attention reads keys / k_scale)
+#endif
 };
 
 groupshared float qkvRed[64];
@@ -407,7 +412,11 @@ void qkv_rope_head_warp(QkvParams p, float* xb, uint64_t row, float* w, bool nor
         if (Q)
         {
 #if Q_F16
+#if CACHE_F8 == 2
+            const float qs = asfloat(uint(Q_SCALE_BITS)) * p.qks;   // f8e4m3 keys hold k / k_scale (#1975)
+#else
             const float qs = asfloat(uint(Q_SCALE_BITS));
+#endif
             uint16_t* yh = (uint16_t*)p.yq + (uint64_t(t) * HQ + hh) * D;
 #if NEOX
             yh[i0] = f2h(y0 * qs);
@@ -430,16 +439,24 @@ void qkv_rope_head_warp(QkvParams p, float* xb, uint64_t row, float* w, bool nor
 }
 
 #if CACHE_F8
+#if CACHE_F8 == 2
+#define QKV_KINV(p) ((p).kinv)
+#define QKV_VINV(p) ((p).vinv)
+#else
+#define QKV_KINV(p) 1.0
+#define QKV_VINV(p) 1.0
+#endif
 // CACHE_F8 (#1076): f8e4m3_b32 caches (D a multiple of 32). Lane l of a row's warp computes element 32 k + l of the rotated key row or
 // of the value row, so each 32-value block of the cache is one warp step: its scale amax / 448 from a warp max, then the E4M3 codes
 // rounded to nearest even as cache_write_q writes them (the same arithmetic per value: the separate rope_row / cache_write_q launches
 // store the same bytes).
 //
-// CACHE_F8 == 2 (#1956): f8e4m3 caches (one E4M3 code per value, unit per-tensor scale): the codes of the values themselves, no scale.
-void qkv_store_f8(uint8_t* cache, uint64_t blockStart, float y, uint lane)
+// CACHE_F8 == 2 (#1956): f8e4m3 caches (one E4M3 code per value, no stored scale): the codes of the values times inv, 1 / the cache's
+// static per-tensor scale (#1975; p.kinv / p.vinv, 1 for unit scales), as cache_write_q stores them.
+void qkv_store_f8(uint8_t* cache, uint64_t blockStart, float y, uint lane, float inv)
 {
 #if CACHE_F8 == 2
-    uint code = e4m3_code(y);
+    uint code = e4m3_code(y * inv);
     uint word = code | (WaveReadLaneAt(code, (lane + 1) & 31) << 8) | (WaveReadLaneAt(code, (lane + 2) & 31) << 16)
               | (WaveReadLaneAt(code, (lane + 3) & 31) << 24);
     if ((lane & 3) == 0)
@@ -516,7 +533,7 @@ void qkv_rope_key_warp_f8(QkvParams p, float* xb, uint64_t row, float* w, bool n
             y = first ? x0 * c - x1 * s : x0 * s2 + x1 * c2;
         }
 
-        qkv_store_f8(p.kc, qkv_cache_index(p, t, hh, e - lane), y, lane);
+        qkv_store_f8(p.kc, qkv_cache_index(p, t, hh, e - lane), y, lane, QKV_KINV(p));
     }
 }
 #endif
@@ -546,7 +563,7 @@ void rope_qkv_row_warp(QkvParams p, uint row, uint lane)
         for (uint i = lane; i < D; i += 32)
         {
 #if CACHE_F8
-            qkv_store_f8(p.vc, qkv_cache_index(p, t, hv, i - lane), qkv_x(vr, vrow, p.xv, i, b16), lane);
+            qkv_store_f8(p.vc, qkv_cache_index(p, t, hv, i - lane), qkv_x(vr, vrow, p.xv, i, b16), lane, QKV_VINV(p));
 #else
             qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), qkv_x(vr, vrow, p.xv, i, b16));
 #endif
