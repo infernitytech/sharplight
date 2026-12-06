@@ -10,8 +10,12 @@ namespace Sharplight.Cpu;
 // only happen at the borders of channels-last regions. DeviceFeatures.ChannelsLast turns the layout off.
 internal sealed unsafe partial class CpuCompiledSegment
 {
-    /// <summary>Most elementwise ops followed from a value when deciding whether its readers take channels-last input.</summary>
-    private const int MaxLayoutDepth = 8;
+    /// <summary>
+    /// Recursion guard of <see cref="ReadersTakeChannelsLast"/>: most ops followed from a value. Not a cost limit (#1922): every op the
+    /// walk follows runs channels-last at the cost of its NCHW form, so the length of an elementwise chain does not decide the layout.
+    /// Static QDQ CNNs put 9 ops (Div, Round, Clip, Mul, Relu, Div, Round, Clip, Mul) between two convs; the old limit of 8 kept them NCHW.
+    /// </summary>
+    private const int MaxLayoutDepth = 64;
 
     private readonly Dictionary<Value, bool> _channelsLastReaders = [];
     private readonly Dictionary<TRef, TRef> _channelsLastCopies = [];
@@ -113,8 +117,14 @@ internal sealed unsafe partial class CpuCompiledSegment
             return known;
         }
 
+        if (depth >= MaxLayoutDepth)
+        {
+            // Not cached: the same value reached at a smaller depth may still take channels-last input.
+            return false;
+        }
+
         List<Node>? readers = null;
-        bool ok = depth < MaxLayoutDepth && !_segment.Outputs.Contains(v) && _consumers.TryGetValue(v, out readers) && readers.Count > 0;
+        bool ok = !_segment.Outputs.Contains(v) && _consumers.TryGetValue(v, out readers) && readers.Count > 0;
         if (ok)
         {
             foreach (var reader in readers!)
@@ -230,8 +240,8 @@ internal sealed unsafe partial class CpuCompiledSegment
         }
 
         var y = NewChannelsLast(n.Output);
-        var epilogue = AbsorbEpilogue(n.Output, y, shortcut: kind == 1, stridedShortcut: kind == 2);
-        if (epilogue?.Residual is null)
+        var epilogue = AbsorbEpilogue(n.Output, y, shortcut: kind == 1, stridedShortcut: kind == 2, quantTail: true);
+        if (epilogue is not { HasResidual: true })
         {
             // The residual addend is read at the output's own offsets: with one, the conv keeps a buffer of its own.
             PlaceInConcat(_epilogueEnd!, y);
@@ -243,7 +253,7 @@ internal sealed unsafe partial class CpuCompiledSegment
             : WinogradConvOp.Applies((int)x.Dims[1], (int)y.Dims[1], (int)y.Dims[2], (int)y.Dims[3], kh, kw, strides, dil, epilogue)
             ? WinogradConvOp.Create(x, w, bias, y, pads, epilogue, () => ChannelsLastConvOp.Create(x, w, kh, kw, bias, y, strides, pads, dil, epilogue))
             : ChannelsLastConvOp.Create(x, w, kh, kw, bias, y, strides, pads, dil, epilogue);
-        AddStep(op, Touched(x, bias, y, epilogue?.Residual, epilogue?.Shortcut));
+        AddStep(op, Touched([x, bias, y, .. epilogue?.Reads ?? []]));
         _refs[n.Output] = y;
         return true;
     }

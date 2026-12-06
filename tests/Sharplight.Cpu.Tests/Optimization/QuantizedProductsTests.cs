@@ -360,4 +360,108 @@ public class QuantizedProductsTests
         Assert.Equal(2, optimized.Nodes.Count(n => n.Op.Name == "Clip"));
         AssertClose(g, optimized, RandomInputs(g, 2.5f), 0);
     }
+
+    /// <summary>
+    /// x [2, 8, 9, 9] → quantize (s, [lo₁, hi₁]) → dequantize → 3x3 s2 max pool → optional ReLU → quantize (<paramref name="s2"/>,
+    /// [lo₂, hi₂]) → dequantize; the pooled dequantized values are a second output (a residual's input). ResNet's stem (#1929).
+    /// </summary>
+    private static ComputeGraph PooledRequantize(bool relu, float s2, float lo1, float hi1, float lo2 = -128, float hi2 = 127)
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, 8, 9, 9);
+        Value Quantize(Value v, float scale, float lo, float hi)
+            => b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", v, Scalar(b, scale))])], Attributes.From(("min", lo), ("max", hi)));
+
+        var dequantized = b.Mul(Quantize(x, ActivationScale, lo1, hi1), Scalar(b, ActivationScale));
+        var pooled = b.Emit1("Pool", [dequantized], Attributes.From(("kernel", new long[] { 3, 3 }), ("strides", new long[] { 2, 2 }),
+            ("pads", new long[] { 1, 1, 1, 1 }), ("mode", "max")));
+        b.Output("residual", pooled);
+        var requantized = relu ? b.Emit1("Relu", [pooled]) : pooled;
+        b.Output("y", b.Mul(Quantize(requantized, s2, lo2, hi2), Scalar(b, s2)));
+        return b.Build();
+    }
+
+    /// <summary>Runs <paramref name="body"/> with <c>SHARPLIGHT_QDQ_POOLED_CODES=1</c> (#1929, off by default until the GPUs' lowering folds the form).</summary>
+    private static void WithPooledCodes(Action body)
+    {
+        QuantizedProducts.PooledCodesOverride.Value = true;
+        try
+        {
+            body();
+        }
+        finally
+        {
+            QuantizedProducts.PooledCodesOverride.Value = null;
+        }
+    }
+
+    [Fact]
+    public void PooledRequantizeIsKeptByDefault()
+    {
+        // #1929 is off by default: the post-pool QDQ stays for the GPUs' pool folds (#1735 / #1904).
+        var optimized = Optimize(PooledRequantize(false, ActivationScale, 0, 127));
+
+        Assert.Equal(2, optimized.Nodes.Count(n => n.Op.Name == "Clip"));
+        Assert.False(QuantizedProducts.IsInt8(Assert.Single(optimized.Nodes, n => n.Op.Name == "Pool").Output));
+    }
+
+    [Theory]
+    [InlineData(false, 0, 127)] // ResNet's stem: codes of a ReLU'd conv
+    [InlineData(false, -128, 127)]
+    [InlineData(true, 0, 127)] // the ReLU keeps every code
+    public void RequantizeOfPooledCodesIsThePooledCodes(bool relu, float lo1, float hi1)
+    {
+        var g = PooledRequantize(relu, ActivationScale, lo1, hi1);
+        ComputeGraph optimized = null!;
+
+        WithPooledCodes(() => optimized = Optimize(g));
+
+        // #1929: the pool reads the codes (#1735), and its output is the codes of the second quantize too: one quantize, no ReLU.
+        var pool = Assert.Single(optimized.Nodes, n => n.Op.Name == "Pool");
+        WithPooledCodes(() => Assert.True(QuantizedProducts.IsInt8(pool.Output)));
+        Assert.Single(optimized.Nodes, n => n.Op.Name == "Clip");
+        Assert.Single(optimized.Nodes, n => n.Op.Name == "Round");
+        Assert.DoesNotContain(optimized.Nodes, n => n.Op.Name == "Relu");
+        Assert.All(optimized.Nodes.Where(n => n.Op.Name == "Mul"), n => Assert.Contains(pool.Output, n.Inputs));
+        AssertClose(g, optimized, RandomInputs(g, 2.5f), 0);
+    }
+
+    [Theory]
+    [InlineData(false, 0.0175f, 0, 127, -128, 127)] // another scale
+    [InlineData(false, ActivationScale, 0, 127, 5, 100)] // the second clip cuts codes
+    [InlineData(true, ActivationScale, -128, 127, -128, 127)] // the ReLU cuts the negative codes
+    public void OtherRequantizationsOfPooledCodesKeepBothQuantizes(bool relu, float s2, float lo1, float hi1, float lo2, float hi2)
+    {
+        var g = PooledRequantize(relu, s2, lo1, hi1, lo2, hi2);
+        ComputeGraph optimized = null!;
+
+        WithPooledCodes(() => optimized = Optimize(g));
+
+        Assert.Equal(2, optimized.Nodes.Count(n => n.Op.Name == "Clip"));
+        AssertClose(g, optimized, RandomInputs(g, 2.5f), 0);
+    }
+
+    [Fact]
+    public void PoolsWithoutTapsAreNoCodes()
+    {
+        // A window that covers only padding has the pool's lowest value, not a code (OtherPoolsKeepTheirDequantizedInput's 1x1 s2 pad 1 pool).
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 2, 8, 9, 9);
+        var codes = b.Emit1("Clip", [b.Emit1("Round", [b.Binary("Div", x, Scalar(b, ActivationScale))])], Attributes.From(("min", -128f), ("max", 127f)));
+        var pooled = b.Emit1("Pool", [codes], Attributes.From(("kernel", new long[] { 1, 1 }), ("strides", new long[] { 2, 2 }),
+            ("pads", new long[] { 1, 1, 1, 1 }), ("mode", "max")));
+        var covering = b.Emit1("Pool", [codes], Attributes.From(("kernel", new long[] { 3, 3 }), ("strides", new long[] { 2, 2 }),
+            ("pads", new long[] { 1, 1, 1, 1 }), ("mode", "max")));
+        var average = b.Emit1("Pool", [codes], Attributes.From(("kernel", new long[] { 3, 3 }), ("strides", new long[] { 2, 2 }),
+            ("pads", new long[] { 1, 1, 1, 1 }), ("mode", "avg")));
+
+        WithPooledCodes(() =>
+        {
+            Assert.False(QuantizedProducts.IsInt8(pooled));
+            Assert.True(QuantizedProducts.IsInt8(covering));
+            Assert.False(QuantizedProducts.IsInt8(average));
+        });
+    }
 }

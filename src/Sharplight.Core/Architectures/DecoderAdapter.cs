@@ -129,7 +129,8 @@ namespace Sharplight.Architectures;
 /// speech-recognition description (<see cref="AudioLanguageModelDescription"/>); a <see cref="AudioTowerParameters.PooledWhisper"/> tower (MiniCPM-o) is chat audio
 /// input instead, in the primary source or an auxiliary <see cref="AuxiliaryRoles.Audio"/> source whose keys, attachments and weights are merged into the
 /// definition: it gets the tower's graph and the multimodal graph, no description (<c>LlmModel.CreateAudioPrompts</c>). Optional <c>decoder.embedding_input</c> (bool): the multimodal graph is
-/// built for models fed with host-computed embedding rows.
+/// built for models fed with host-computed embedding rows; with <c>decoder.embedding_lookahead</c> (bool) it takes the attention lookahead input, so a
+/// prompt's <c>MultimodalPrompt.Lookahead</c> makes blocks of rows attend to each other (pi0-FAST's prefix).
 /// Semantics: RMS norm weights multiply directly (any "1 + w" convention is folded in by the importer); q/k rows are in
 /// rotate-half (neox) order per head, whatever <c>rope.style</c> says about the pairing the rope op uses on them is the
 /// importer's concern (a llama.cpp "normal"-rope checkpoint is un-permuted on import so canonical weights are format independent).
@@ -349,7 +350,8 @@ internal sealed class DecoderAdapter : IModelAdapter
         // (A bidirectional model has no decode graph; its denoise graph takes the embedding rows itself.)
         if (!graphs.ContainsKey(WellKnown.DecodeMultimodalGraph) && graphs.ContainsKey(WellKnown.DecodeGraph) && src.Arch("embedding_input", false))
         {
-            graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(0);
+            // decoder.embedding_lookahead: the prompt's MultimodalPrompt.Lookahead makes blocks of rows bidirectional (pi0-FAST's image + prompt prefix).
+            graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(0, mediaLookahead: src.Arch("embedding_lookahead", false));
         }
 
         var states = graphBuilder.States;

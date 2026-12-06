@@ -51,6 +51,13 @@ internal sealed class LoweringUnit
     public Node? PoolHead;
 
     /// <summary>
+    /// On a unit with an int8 <see cref="ConvHead"/>: the unit of the folded max pool (<see cref="PoolHead"/>) over this unit's codes and
+    /// its group, computed in the convolution's store (#1904, <c>CI8_POOL</c>), so the codes never reach memory and that unit has no launch
+    /// (<see cref="GraphLowerer"/> PlanConvPools).
+    /// </summary>
+    public LoweringUnit? PoolTail;
+
+    /// <summary>
     /// A weight matmul whose output only feeds this group: the split-f16 GEMM applies the group in its store (bias, activation,
     /// per-column scale, residual), other kernels run the matmul and the group as separate launches.
     /// </summary>
@@ -111,7 +118,8 @@ internal sealed class LoweringUnit
                 return [.. Gathers ?? [], sum.Product, .. Fused, sum.Permute, sum.Reduce];
             }
 
-            return [.. Gathers ?? [], .. dual, .. head, .. Fused, .. tail];
+            Node[] pooled = PoolTail is null ? [] : [.. PoolTail.Nodes];
+            return [.. Gathers ?? [], .. dual, .. head, .. Fused, .. tail, .. pooled];
         }
     }
 }

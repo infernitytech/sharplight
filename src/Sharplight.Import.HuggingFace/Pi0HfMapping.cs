@@ -228,7 +228,7 @@ internal sealed partial class Pi0HfMapping : IHfArchitectureMapping
     }
 
     // The cameras: the VISUAL input features in the config's order, without LeRobot's empty cameras (empty_camera_{i}, i < empty_cameras).
-    private static string[] Cameras(JsonElement root)
+    internal static string[] Cameras(JsonElement root)
     {
         int empty = root.Int("empty_cameras", 0);
         var empties = Enumerable.Range(0, empty).Select(i => $"{Images}empty_camera_{i}").ToHashSet(StringComparer.Ordinal);
@@ -242,17 +242,17 @@ internal sealed partial class Pi0HfMapping : IHfArchitectureMapping
             .Select(f => f.Name.StartsWith(Images, StringComparison.Ordinal) ? f.Name[Images.Length..] : f.Name)];
     }
 
-    private static int? FeatureWidth(JsonElement root, string group, string feature)
+    internal static int? FeatureWidth(JsonElement root, string group, string feature)
         => root.Property(group) is { ValueKind: JsonValueKind.Object } g && g.Property(feature) is { ValueKind: JsonValueKind.Object } f
            && f.Property("shape") is { ValueKind: JsonValueKind.Array } s && s.GetArrayLength() > 0 ? s[s.GetArrayLength() - 1].GetInt32() : null;
 
-    private static int[] Resolution(JsonElement root)
+    internal static int[] Resolution(JsonElement root)
         => root.Property("image_resolution") is { ValueKind: JsonValueKind.Array } r ? [.. r.EnumerateArray().Select(v => v.GetInt32())]
             : root.Property("resize_imgs_with_padding") is { ValueKind: JsonValueKind.Array } p ? [.. p.EnumerateArray().Select(v => v.GetInt32())]
             : [];
 
     // The normalization modes of the processors' (un)normalizer steps by feature type (STATE / ACTION).
-    private static Dictionary<string, string> NormModes(string directory)
+    internal static Dictionary<string, string> NormModes(string directory)
     {
         var modes = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (step, _) in NormalizerSteps(directory))
@@ -292,7 +292,7 @@ internal sealed partial class Pi0HfMapping : IHfArchitectureMapping
     }
 
     // {dataset: {state: {...}, action: {...}}} from the processors' state files; {} when there are none (base models: normalized values).
-    private static JsonObject Statistics(string directory)
+    internal static JsonObject Statistics(string directory)
     {
         JsonObject? state = null;
         JsonObject? action = null;

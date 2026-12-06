@@ -209,6 +209,15 @@ internal sealed unsafe class ChannelsLastDepthwiseOp : CpuOp
             }
         }
 
+        if (_epilogue?.Tail is not null)
+        {
+            // The fake-quantization tail (#1923); the residual's offsets are those of rr above (no shortcut then).
+            for (int ow = 0; ow < _wo; ow++)
+            {
+                _epilogue.ApplyTail(yr + ow * _yps + c0, (pixel + ow) * _c + c0, c1 - c0);
+            }
+        }
+
         if (_epilogue?.Shortcut is { } s)
         {
             AddShortcut(s, yr, n, oh, c0, c1);

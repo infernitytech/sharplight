@@ -9,7 +9,8 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Lowers a fused elementwise group whose output <paramref name="outputs"/> holds the codes an int8 convolution reads (<see cref="UseConvInt8"/>,
     /// #1722: the image's QDQ before a stem, the QDQ after a max pool, the residual Add + ReLU + QDQ of a ResNet stage's first block) into a
-    /// generated kernel that also writes the value's int8 channels-last form [N][H][W][CP] (registered in <see cref="_int8Staged"/>), so the
+    /// generated kernel that also writes the value's int8 channels-last form [N][H][W][CP] (space-to-depth where <see cref="Int8SpaceToDepth"/>,
+    /// #1790 / #1904; registered in <see cref="_int8Staged"/>), so the
     /// readers skip <c>conv_int8_stage</c>. One element per thread as the plain kernel, but 4 lanes per pixel (4 channels) and 8 pixels per
     /// warp, so the lanes of a pixel join their codes into one 32-bit word by shuffles (32-lane warps: CUDA, and Vulkan with 32-lane subgroups, as the readers); channels
     /// past C are 0. The per-element expressions and f32 stores are those of the plain kernel, so every stored value is the same. The codes' own f32 store is
@@ -45,9 +46,10 @@ internal sealed partial class GraphLowerer
         long c = shape[1], h = shape[2], w = shape[3], hw = h * w;
         long cp = ConvInt8Channels(c).Channels;
         long quads = cp / 4;
+        bool s2d = Int8SpaceToDepth(value);
         if (!_int8Staged.TryGetValue(value, out var y8))
         {
-            y8 = RootScratch(DataType.I8, [shape[0], h, w, cp], symbol, value);
+            y8 = RootScratch(DataType.I8, s2d ? [shape[0], h / 2, w / 2, 4 * cp] : [shape[0], h, w, cp], symbol, value);
             _int8Staged[value] = y8;
         }
 
@@ -102,8 +104,21 @@ internal sealed partial class GraphLowerer
             sb.AppendLine("  bool inside = idx < p.n;");
         }
 
-        sb.AppendLine($"  uint d2 = hw / {w}u;");
-        sb.AppendLine($"  uint d3 = hw % {w}u;");
+        if (s2d)
+        {
+            // Space-to-depth (#1790): hw counts pixels in the int8 form's order (2 x 2 blocks, (dy, dx) inside), so the 8 pixels of a warp's
+            // lane group fill 2 whole items = one 32-byte sector; in image order they wrote 8 bytes into each of 4 items, partial sectors that the
+            // reading convolution then waited on.
+            sb.AppendLine("  uint blk = hw >> 2;");
+            sb.AppendLine($"  uint d2 = (blk / {w / 2}u) * 2u + ((hw >> 1) & 1u);");
+            sb.AppendLine($"  uint d3 = (blk % {w / 2}u) * 2u + (hw & 1u);");
+        }
+        else
+        {
+            sb.AppendLine($"  uint d2 = hw / {w}u;");
+            sb.AppendLine($"  uint d3 = hw % {w}u;");
+        }
+
         sb.AppendLine("  uint d1 = cq * 4u + j;");
         sb.AppendLine("  uint code = 0u;");
         sb.AppendLine($"  if (inside && d1 < {c}u) {{");

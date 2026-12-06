@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Runtime;
 
 namespace Sharplight.Cpu.Tests;
 
@@ -256,6 +257,65 @@ public class ChannelsLastTests
         m.Run(p);
         var exp = SRef.Resize(Nchw(x, N, C, H, W), N, C, H, W, oh, ow, mode, coord, "round_prefer_floor").Select(v => Math.Max(0, v)).ToArray();
         Kit.AssertClose(exp, Kit.Out(m, "y", p), 1e-6, 1e-6, $"{mode} {coord}");
+    }
+
+    /// <summary>
+    /// #1922: convs of a static QDQ CNN with the importer's 9-op chain between them (Div, Round, Clip, Mul, Relu, Div, Round, Clip, Mul)
+    /// run channels-last, and the fake-quantization passes (<see cref="FakeQuantOp"/>) keep that layout: no conv in NCHW, no layout copy.
+    /// Results equal the NCHW plan's within one quantization step (the conv sums run in another order).
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void QdqChainStaysChannelsLast(int N)
+    {
+        const int C0 = 3;
+        const int H = 17;
+        const int W = 19;
+        const int C = 16;
+        const float S1 = 0.02f;
+        const float S2 = 0.05f;
+        var x = Kit.Rand(N * C0 * H * W, 31);
+        var w1 = Kit.Rand(C * C0 * 9, 32, 0.4f);
+        var w2 = Kit.Rand(C * C * 9, 33, 0.2f);
+        var tg = new TestGraph();
+        var xin = tg.InF("x", SpatialKit.DSym(C0, H, W));
+        var s1 = tg.WF("s1", [S1], 1);
+        var s2 = tg.WF("s2", [S2], 1);
+        Value Qdq(Value v, Value s) =>
+            tg.B.Mul(tg.B.Emit1("Clip", [tg.B.Unary("Round", tg.B.Binary("Div", v, s))], Attributes.From(("min", -128f), ("max", 127f))), s);
+        var p1 = Attributes.From(("pads", new long[] { 1, 1, 1, 1 }));
+        var y1 = Qdq(tg.B.Unary("Relu", Qdq(tg.B.Emit1("Conv", [xin, tg.WF("w1", w1, C, C0, 3, 3)], p1), s1)), s1);
+        var y2 = Qdq(tg.B.Emit1("Conv", [y1, tg.WF("w2", w2, C, C, 3, 3)], p1), s2);
+        tg.B.Output("y", tg.B.Emit1("Pool", [y2], PoolAttributes("max", false)));
+        var graph = tg.B.Build();
+        var p = Kit.P(N);
+        (float[] Y, CpuOp[] Ops) Run(bool channelsLast)
+        {
+            var disabled = new HashSet<string> { Runtime.DeviceFeatures.IntDot };
+            if (!channelsLast)
+            {
+                disabled.Add(Runtime.DeviceFeatures.ChannelsLast);
+            }
+
+            using var m = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = Kit.Device }],
+                Compile = new CompileOptions { MaxTokens = 3, ContextLength = 64, DisabledFeatures = disabled },
+                DeviceReserveBytes = 0,
+            });
+            Kit.Set(m, xin, x);
+            m.Run(p);
+            return (Kit.Out(m, "y", p), [.. m.Segments.OfType<CpuCompiledSegment>().Single().Ops]);
+        }
+
+        var nchw = Run(false);
+        var cl = Run(true);
+        // Each chain runs as a FakeQuantOp or in a conv epilogue (#1923): three either way.
+        Assert.Equal(3, cl.Ops.Sum(o => o.Name.Split("FakeQuant").Length - 1));
+        Assert.Empty(cl.Ops.OfType<ConvOp>());
+        Assert.Empty(cl.Ops.OfType<CopyOp>());
+        Kit.AssertClose(nchw.Y, cl.Y, S2 * 1.001, 0, $"N={N}");
     }
 
     private static Attributes ConvAttributes(int groups, int[] stride, int[] pad, int[] dil) => Attributes.From(

@@ -30,7 +30,8 @@ namespace Sharplight.Graph.Optimization;
 /// correction per column (<see cref="RewriteDynamic"/>, #1716). Patch convolutions become int8 products
 /// (#1703); every other convolution a convolution of the codes marked <see cref="StandardOps.Int8CodesAttribute"/> (#1709). Max pools of
 /// fake-quantized activations pool the codes and scale after (<see cref="RewriteMaxPool"/>, #1735). A quantize of a dequantize (through an
-/// optional ReLU) with the same scale becomes one clip of the first quantize's rounding (<see cref="RewriteRequantize"/>, #1903).
+/// optional ReLU) with the same scale becomes one clip of the first quantize's rounding (<see cref="RewriteRequantize"/>, #1903), or the
+/// codes themselves when they reach the dequantize through a max pool (#1929, <see cref="PooledCodesEnabled"/>).
 /// </para>
 /// </remarks>
 internal sealed partial class QuantizedProducts : IGraphPass
@@ -310,30 +311,45 @@ internal sealed partial class QuantizedProducts : IGraphPass
 
     /// <summary>
     /// Whether <paramref name="v"/> holds integers inside [-128, 127]: <c>Clip(Round(·))</c> with integer bounds in that range (the int8
-    /// codes of a quantization), possibly reshaped, permuted or padded with zeros.
+    /// codes of a quantization), possibly reshaped, permuted, padded with zeros or max-pooled (<see cref="IsCoveringMaxPool"/>, #1929; with
+    /// <see cref="PooledCodesEnabled"/>).
     /// </summary>
-    internal static bool IsInt8(Value v)
+    internal static bool IsInt8(Value v) => CodesOf(v) is not null;
+
+    /// <summary>
+    /// For int8 codes <paramref name="v"/> (<see cref="IsInt8"/>): the <c>Clip</c> that rounds and clamps them and whether a zero padding lies
+    /// between it and <paramref name="v"/> (so 0 is among the values even outside the clip's bounds); else <see langword="null"/>.
+    /// </summary>
+    private static (Node Clip, bool Padded)? CodesOf(Value v)
     {
-        // Layout ops keep the values: the patch rows of a convolution (#1703) are a reshape / permutation of the codes, padded with zeros.
-        for (int depth = 0; depth < 8 && v.Producer is { Op.Name: "Reshape" or "Permute" or "Contiguous" or "Pad" } p && p.Inputs.Length == 1; depth++)
+        // Layout ops keep the values: the patch rows of a convolution (#1703) are a reshape / permutation of the codes, padded with zeros. A max
+        // pool whose windows all cover the input picks one of its input's values (ResNet's stem: the codes of the conv pooled, #1735 / #1929).
+        bool padded = false;
+        for (int depth = 0; depth < 8 && v.Producer is { Op.Name: "Reshape" or "Permute" or "Contiguous" or "Pad" or "Pool" } p && p.Inputs.Length == 1; depth++)
         {
             if (p.Op.Name == "Pad" && (p.Attributes.Get("mode", "constant") != "constant" || p.Attributes.Get("value", 0f) != 0))
             {
-                return false;
+                return null;
             }
 
+            if (p.Op.Name == "Pool" && (!PooledCodesEnabled || !IsCoveringMaxPool(p)))
+            {
+                return null;
+            }
+
+            padded |= p.Op.Name == "Pad";
             v = p.Inputs[0];
         }
 
         if (v.Type != DataType.F32 || PatternValues.Producer(v, "Clip") is not { } clip || clip.Inputs.Length != 1
             || !IsRoundedCodes(clip.Inputs[0]) || !clip.Attributes.Has("min") || !clip.Attributes.Has("max"))
         {
-            return false;
+            return null;
         }
 
         float lo = clip.Attributes.Get("min", float.NegativeInfinity);
         float hi = clip.Attributes.Get("max", float.PositiveInfinity);
-        return lo >= -128 && hi <= 127 && lo == MathF.Round(lo) && hi == MathF.Round(hi);
+        return lo >= -128 && hi <= 127 && lo == MathF.Round(lo) && hi == MathF.Round(hi) ? (clip, padded) : null;
     }
 
     /// <summary>

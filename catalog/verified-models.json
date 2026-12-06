@@ -53165,11 +53165,12 @@
         {
           "id": "paligemma-tokenizer",
           "role": "tokenizer",
+          "additionalRoles": [],
           "intoVariantFolder": true,
+          "besideVariantFolder": false,
           "label": "PaliGemma tokenizer",
           "repository": "google/paligemma-3b-pt-224",
           "revision": "35e4f46485b4d07967e7e9935bc3786aad50687c",
-          "gated": true,
           "include": [
             "tokenizer.json",
             "tokenizer_config.json",
@@ -53192,7 +53193,8 @@
               "size": 607,
               "gitOid": "0c18fdd94629ea652e2ef36ed9a422474ad0a8e8"
             }
-          ]
+          ],
+          "gated": true
         }
       ],
       "verification": {
@@ -53212,6 +53214,183 @@
           "section": "11",
           "cells": {
             "repositories": "lerobot/pi0_libero_finetuned_v044",
+            "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pi0fast-libero",
+      "name": "pi0-FAST LIBERO (LeRobot)",
+      "kind": "robot-action",
+      "family": "pi0",
+      "architecture": "pi0_fast",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": true,
+      "publisher": {
+        "name": "Physical Intelligence; LeRobot port and LIBERO fine-tune by Hugging Face",
+        "countryOfOrigin": "US",
+        "url": "https://www.physicalintelligence.company/research/fast"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 9291976111,
+          "companions": [
+            "paligemma-tokenizer",
+            "fast-tokenizer"
+          ],
+          "requires": [
+            "tokenizer"
+          ],
+          "repository": "lerobot/pi0fast-libero",
+          "revision": "840f4b503f4c09110421c33c810a85b6684fd658",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "policy_preprocessor.json",
+            "policy_postprocessor.json",
+            "policy_preprocessor_step_2_normalizer_processor.safetensors",
+            "policy_postprocessor_step_0_unnormalizer_processor.safetensors",
+            "train_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2319,
+              "gitOid": "fbcac1dff508ecc3620d8991f4e76ae105d71bad"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 7729830688,
+              "sha256": "f1f8236d44016a533daba7b8249756e84df047f46e20ca17d3fc34d8f2f691ba"
+            },
+            {
+              "path": "policy_preprocessor.json",
+              "size": 2136,
+              "gitOid": "c1743d0db9b0673c1d19d71c6ac4b940e7464205"
+            },
+            {
+              "path": "policy_postprocessor.json",
+              "size": 660,
+              "gitOid": "0ec8146a07f9b92bc5a3c02e2d6b7d49ba6d26e8"
+            },
+            {
+              "path": "policy_preprocessor_step_2_normalizer_processor.safetensors",
+              "size": 7668,
+              "sha256": "a002c0df7f79c5b169c5a899ad151d4ea1bed246c7d82bd93ed1556558d517a9"
+            },
+            {
+              "path": "policy_postprocessor_step_0_unnormalizer_processor.safetensors",
+              "size": 7668,
+              "sha256": "a002c0df7f79c5b169c5a899ad151d4ea1bed246c7d82bd93ed1556558d517a9"
+            },
+            {
+              "path": "train_config.json",
+              "size": 6483,
+              "gitOid": "bc68827f8940343d111a8bcf69692aaccab5ce22"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "paligemma-tokenizer",
+          "role": "tokenizer",
+          "additionalRoles": [],
+          "intoVariantFolder": true,
+          "besideVariantFolder": false,
+          "label": "PaliGemma tokenizer",
+          "repository": "google/paligemma-3b-pt-224",
+          "revision": "35e4f46485b4d07967e7e9935bc3786aad50687c",
+          "include": [
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "tokenizer.json",
+              "size": 17549604,
+              "sha256": "ef6773c135b77b834de1d13c75a4c98ab7a3684ffd602d1831e1f1bf5467c563"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 39968,
+              "gitOid": "960dcec0bccc6e594d865eceb63c8078e164cfb2"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 607,
+              "gitOid": "0c18fdd94629ea652e2ef36ed9a422474ad0a8e8"
+            }
+          ],
+          "gated": true
+        },
+        {
+          "id": "fast-tokenizer",
+          "role": "tokenizer",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "FAST action tokenizer (LIBERO)",
+          "repository": "jadechoghari/tokenizer-lib-mean",
+          "revision": "79ae83e3cbd8786dcb84b628569f8d076ca8151e",
+          "include": [
+            "processor_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "processor_config.json",
+              "size": 250,
+              "gitOid": "3856071aab087953b3a6e5d3a9c62b8526aeaf17"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 60700,
+              "gitOid": "4481f5d79da5dfa59800f4c171b538ed9a0c53dc"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 353,
+              "gitOid": "3e75d6dd08166a6dfdba61cf3f6642cfe73faf5f"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 3,
+              "gitOid": "0967ef424bce6791893e9a57bb952f80fd536e93"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "LeRobot 0.7 PI0FastPolicy.predict_action_chunk (greedy, KV cache) with its processors (float32 on CUDA, transformers 5.22)",
+        "summary": "the same 22 generated tokens (\u0022Action: \u0022, 18 FAST tokens, \u0022|\u0022) and 10 x 7 actions equal to the reference; prompt tokens identical, preprocessed planes within 1e-5",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": []
+      },
+      "notes": "two 224 px cameras (agent view, wrist) \u002B an 8-value state (discretized into the prompt) \u002B instruction \u2192 a chunk of 10 7-D actions decoded autoregressively as FAST tokens (DCT \u002B BPE), MEAN_STD statistics of the LIBERO training set",
+      "licenseNotice": "The policy is Apache 2.0 (its FAST tokenizer comes from jadechoghari/tokenizer-lib-mean), but its tokenizer is downloaded from PaliGemma\u0027s gated repository (google/paligemma-3b-pt-224) under the Gemma Terms of Use: accept the terms on its Hugging Face page and set HF_TOKEN (or Studio\u0027s Hugging Face token setting) before installing.",
+      "doc": [
+        {
+          "section": "11",
+          "cells": {
+            "repositories": "lerobot/pi0fast-libero",
             "formats": "safetensors; .slm"
           }
         }
