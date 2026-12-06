@@ -36,6 +36,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Matmuls marked `f32_activations` on 16-bit weights (#420, §222) take the same split form (`F32AccurateHalfWeights(n, type)`); CUDA's
   library / native f16 GEMM still serves them from its row threshold by intent (row-ranged f16 copy), `SplitHalfGemmTests.MarkedHalfWeights`;
   Vulkan has no such fallback: the split form at prompt-sized rows, f32 kernels for matvec rows / `SmallCoopGrid` / K not in 32-blocks (Z-Image F16 passes -28..-34 %, §222.1).
+  MoE models (#1445, benchmarks/1445.md): `Strict`'s f16-rounded inputs on 16-bit weights are harmless for dense models (KL ~5e-6 vs float32)
+  but change ~5 % of the top-k expert choices of a BF16 MoE model, whichever product's input is rounded (router, experts or dense
+  projections alike), so KL ends at ~1e-3; the f16 KV cache alone gives ~4e-4 (Full's residual). Float32-grade MoE runs need Full + an f32
+  KV cache (3.3x prefill: Full's expert products take `moe_gemm`'s f32 SIMT form). Bisect such gaps with `bench/results/s1445/sim_rounding.py`
+  (transformers in exact f32 on one GPU, f16 rounding per product group) before suspecting a kernel.
 
 - conv_cl inputs (#575, benchmarks §313): a value read by conv_cl gets its channels-last 16-bit form (plain `YS_PLAIN`, or the scaled
   form's `YS` + exponents) from its producer's store (conv_cl / conv_cm / conv_dw / pool / Resize, `ScaledOutputFor`), and concatenation parts

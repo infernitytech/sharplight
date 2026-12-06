@@ -20617,6 +20617,319 @@
       ]
     },
     {
+      "id": "flux.1-dev-controlnet-union",
+      "name": "FLUX.1-dev \u002B ControlNet Union (InstantX)",
+      "kind": "image-generation",
+      "family": "FLUX.1",
+      "architecture": "flux",
+      "level": "verified",
+      "license": "other",
+      "gated": true,
+      "publisher": {
+        "name": "InstantX",
+        "countryOfOrigin": "CN",
+        "url": "https://huggingface.co/InstantX"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 29101211416,
+          "companions": [
+            "clip-l",
+            "t5xxl",
+            "vae",
+            "controlnet-union"
+          ],
+          "repository": "city96/FLUX.1-dev-gguf",
+          "revision": "3c60ac659f4b1f2ab3ca8bd4488272069b36a148",
+          "include": [
+            "flux1-dev-Q8_0.gguf"
+          ],
+          "primary": "flux1-dev-Q8_0.gguf",
+          "files": [
+            {
+              "path": "flux1-dev-Q8_0.gguf",
+              "size": 12708281504,
+              "sha256": "129032f32224bf7138f16e18673d8008ba5f84c1ec74063bf4511a8bb4cf553d"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "clip-l",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "CLIP-L text encoder",
+          "repository": "comfyanonymous/flux_text_encoders",
+          "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
+          "include": [
+            "clip_l.safetensors"
+          ],
+          "primary": "clip_l.safetensors",
+          "files": [
+            {
+              "path": "clip_l.safetensors",
+              "size": 246144152,
+              "sha256": "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd"
+            }
+          ]
+        },
+        {
+          "id": "t5xxl",
+          "role": "text-encoder-2",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "T5-XXL encoder (Q8_0)",
+          "repository": "city96/t5-v1_1-xxl-encoder-gguf",
+          "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
+          "include": [
+            "t5-v1_1-xxl-encoder-Q8_0.gguf"
+          ],
+          "primary": "t5-v1_1-xxl-encoder-Q8_0.gguf",
+          "files": [
+            {
+              "path": "t5-v1_1-xxl-encoder-Q8_0.gguf",
+              "size": 5061584064,
+              "sha256": "9ec60f6028534b7fe5af439fcb535d75a68592a9ca3fcdeb175ef89e3ee99825"
+            }
+          ]
+        },
+        {
+          "id": "vae",
+          "role": "vae",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "FLUX VAE (from FLUX.1-schnell)",
+          "repository": "black-forest-labs/FLUX.1-schnell",
+          "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
+          "include": [
+            "ae.safetensors"
+          ],
+          "primary": "ae.safetensors",
+          "files": [
+            {
+              "path": "ae.safetensors",
+              "size": 335304388,
+              "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+            }
+          ]
+        },
+        {
+          "id": "controlnet-union",
+          "role": "controlnet",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "FLUX.1-dev ControlNet Union (InstantX/FLUX.1-dev-Controlnet-Union)",
+          "repository": "InstantX/FLUX.1-dev-Controlnet-Union",
+          "revision": "4f32d6f2b220f8873d49bb8acc073e1df180c994",
+          "include": [
+            "config.json",
+            "diffusion_pytorch_model.safetensors"
+          ],
+          "primary": "diffusion_pytorch_model.safetensors",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 422,
+              "gitOid": "55c25321fdd0a9129107160b3597198ad21978b0"
+            },
+            {
+              "path": "diffusion_pytorch_model.safetensors",
+              "size": 6603953920,
+              "sha256": "2cd23f9da9f2f24d75ded22c0c2596782312aa0b88e05076b4b8621a0b1fa9d1"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "47.9 dB (CUDA) vs diffusers\u0027 FluxControlNetPipeline on the same files (f32, 768x768, 20 steps, guidance 3.5, canny mode 0, ControlScale 0.5, a Canny map, same latents); ControlNet \u002B transformer 2.8e-4 relative RMS",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "FluxDevControlNetTests"
+        ]
+      },
+      "notes": "Union ControlNet: takes a control image and its mode (ControlCondition.Mode, the model card\u0027s numbering: 0 canny, 1 tile, 2 depth, 3 blur, 4 pose, 5 gray, 6 low quality); a Scale of 0.5 as on the model card. FLUX.1-dev non-commercial license: accept its terms on the Hub. Only the canny mode was compared with diffusers.",
+      "licenseNotice": "FLUX non-commercial licence: the weights are for non-commercial use only; commercial use needs a licence from Black Forest Labs.",
+      "doc": [
+        {
+          "section": "4",
+          "cells": {
+            "repositories": "InstantX/FLUX.1-dev-Controlnet-Union (with city96/FLUX.1-dev-gguf)",
+            "formats": "diffusers folder (FluxControlNetModel, union) \u002B GGUF Q8_0 \u002B companions",
+            "providers": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "flux.1-dev-xlabs-controlnet-canny",
+      "name": "FLUX.1-dev \u002B ControlNet Canny v3 (XLabs)",
+      "kind": "image-generation",
+      "family": "FLUX.1",
+      "architecture": "flux",
+      "level": "verified",
+      "license": "other",
+      "gated": true,
+      "publisher": {
+        "name": "XLabs AI",
+        "url": "https://huggingface.co/XLabs-AI"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 23217431493,
+          "companions": [
+            "clip-l",
+            "t5xxl",
+            "vae",
+            "controlnet-xlabs-canny"
+          ],
+          "repository": "city96/FLUX.1-dev-gguf",
+          "revision": "3c60ac659f4b1f2ab3ca8bd4488272069b36a148",
+          "include": [
+            "flux1-dev-Q8_0.gguf"
+          ],
+          "primary": "flux1-dev-Q8_0.gguf",
+          "files": [
+            {
+              "path": "flux1-dev-Q8_0.gguf",
+              "size": 12708281504,
+              "sha256": "129032f32224bf7138f16e18673d8008ba5f84c1ec74063bf4511a8bb4cf553d"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "clip-l",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "CLIP-L text encoder",
+          "repository": "comfyanonymous/flux_text_encoders",
+          "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
+          "include": [
+            "clip_l.safetensors"
+          ],
+          "primary": "clip_l.safetensors",
+          "files": [
+            {
+              "path": "clip_l.safetensors",
+              "size": 246144152,
+              "sha256": "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd"
+            }
+          ]
+        },
+        {
+          "id": "t5xxl",
+          "role": "text-encoder-2",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "T5-XXL encoder (Q8_0)",
+          "repository": "city96/t5-v1_1-xxl-encoder-gguf",
+          "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
+          "include": [
+            "t5-v1_1-xxl-encoder-Q8_0.gguf"
+          ],
+          "primary": "t5-v1_1-xxl-encoder-Q8_0.gguf",
+          "files": [
+            {
+              "path": "t5-v1_1-xxl-encoder-Q8_0.gguf",
+              "size": 5061584064,
+              "sha256": "9ec60f6028534b7fe5af439fcb535d75a68592a9ca3fcdeb175ef89e3ee99825"
+            }
+          ]
+        },
+        {
+          "id": "vae",
+          "role": "vae",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "FLUX VAE (from FLUX.1-schnell)",
+          "repository": "black-forest-labs/FLUX.1-schnell",
+          "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
+          "include": [
+            "ae.safetensors"
+          ],
+          "primary": "ae.safetensors",
+          "files": [
+            {
+              "path": "ae.safetensors",
+              "size": 335304388,
+              "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+            }
+          ]
+        },
+        {
+          "id": "controlnet-xlabs-canny",
+          "role": "controlnet",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "FLUX.1-dev ControlNet Canny v3 (XLabs-AI/flux-controlnet-canny-v3, original file)",
+          "repository": "XLabs-AI/flux-controlnet-canny-v3",
+          "revision": "89efcb0f8e15c8d0d0912d93a4ff313e20db5eb6",
+          "include": [
+            "flux-canny-controlnet-v3.safetensors"
+          ],
+          "primary": "flux-canny-controlnet-v3.safetensors",
+          "files": [
+            {
+              "path": "flux-canny-controlnet-v3.safetensors",
+              "size": 1487623552,
+              "sha256": "6546f29049796101a6370db0a43d2671d0294287c36b2b4e8792cf9e68f0eaf0"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "45.6 dB (CUDA) vs diffusers\u0027 FluxControlNetPipeline running XLabs-AI/flux-controlnet-canny-diffusers (the same tensors in diffusers\u0027 names) on the same files (f32, 768x768, 20 steps, guidance 3.5, ControlScale 0.7, a Canny map, same latents); ControlNet \u002B transformer 3.4e-4 relative RMS",
+        "providers": [
+          "CUDA"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "FluxDevControlNetTests"
+        ]
+      },
+      "notes": "XLabs ControlNet from XLabs\u0027 original single file: takes a control image (a Canny edge map; a ControlCondition in ImageGenerationRequest.Controls), passed as pixels through its hint block; a Scale of 0.7 as on the diffusers model card. FLUX.1-dev non-commercial license: accept its terms on the Hub. The depth / HED v3 files load the same way; only Canny was compared with diffusers.",
+      "licenseNotice": "FLUX non-commercial licence: the weights are for non-commercial use only; commercial use needs a licence from Black Forest Labs.",
+      "doc": [
+        {
+          "section": "4",
+          "cells": {
+            "repositories": "XLabs-AI/flux-controlnet-canny-v3 (with city96/FLUX.1-dev-gguf)",
+            "formats": "XLabs original safetensors \u002B GGUF Q8_0 \u002B companions",
+            "providers": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "flux.1-kontext-dev",
       "name": "FLUX.1 Kontext dev",
       "kind": "image-generation",

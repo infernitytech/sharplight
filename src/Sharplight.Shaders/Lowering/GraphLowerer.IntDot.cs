@@ -237,7 +237,7 @@ internal sealed partial class GraphLowerer
         Value? output = null)
     {
         epilogueArgs ??= [];
-        var group = member is not null && weights.Length == 1 && epilogueArgs.Length == 0 && rowsPerLead == 1 && _multiGemmOf.TryGetValue(member, out var g)
+        var group = member is not null && weights.Length == 1 && epilogueArgs.Length == 0 && rowsPerLead == 1 && TryGetMatvecGroup(member, out var g)
             ? g : null;
         var buckets = new Dictionary<int, (Dictionary<string, string> Macros, int Subgroups, Func<Bindings, bool> Selects)>();
         var w = weights[0];

@@ -12,11 +12,21 @@ namespace Sharplight.Runtime;
 public enum MatrixPrecision
 {
     /// <summary>
-    /// The default: products as accurate as f32 arithmetic. On devices with f16 matrix units the inputs are split into two
+    /// The default: products on f32 weights as accurate as f32 arithmetic. On devices with f16 matrix units the inputs are split into two
     /// f16 parts and each product is formed from three tensor-core products (see <see cref="CompileOptions.SplitHalfMatMul"/>).
+    /// Products on f16 / bf16 weights (expert products included) read the activations rounded to f16 there (11 significant bits; only
+    /// <see cref="Full"/> keeps them f32-accurate), as do the attention products on an f16 KV cache.
     /// The chunked gated delta rule of hybrid models whose projections have bf16 / f16 / FP8 / quantized weights takes one f16 product per
     /// step: those weights already round what its inputs carry (docs/benchmarks.md section 356).
     /// </summary>
+    /// <remarks>
+    /// Dense BF16 models stay at float32 accuracy with this rounding (KL ~5e-6 against transformers float32), mixture-of-experts models do
+    /// not: any f16 rounding (of the router's, the experts' or the dense projections' inputs alike, or of the KV cache) changes a few percent
+    /// of the top-k expert choices at near-ties, and a changed choice moves the hidden state far more than the rounding. Qwen3.6-35B-A3B BF16
+    /// on CUDA against float32: KL 1.4e-3 / top-1 98.5 % here, 4.3e-4 / 99.2 % under <see cref="Full"/>, 7e-5 / 99.8 % under
+    /// <see cref="Full"/> with an f32 KV cache (<see cref="Tasks.TaskLoadOptions.KvCacheType"/>) — at 3.3x this setting's 2,048-row prefill
+    /// time; PPL moves by under 0.1 % (docs/benchmarks/1445.md). Use that combination for float32-grade MoE references.
+    /// </remarks>
     Strict,
 
     /// <summary>
@@ -34,7 +44,9 @@ public enum MatrixPrecision
     /// parts, since the weight is exact in f16, and each product is formed from two tensor-core products; products that form does not
     /// serve (small grids, expert products, other devices) run the f32 kernels. Quantized weights keep their kernels. The chunked gated
     /// delta rule keeps the two-part f16 split for every checkpoint. See
-    /// docs/benchmarks.md section 208 for the accuracy and the prefill cost.
+    /// docs/benchmarks.md section 208 for the accuracy and the prefill cost. On mixture-of-experts models the expert products run the f32
+    /// kernels, so prefill costs about 3x <see cref="Strict"/>'s there (Qwen3.6-35B-A3B BF16 on CUDA); an f16 KV cache still rounds the
+    /// attention inputs (see the remarks on <see cref="Strict"/>, docs/benchmarks/1445.md).
     /// </summary>
     Full,
 

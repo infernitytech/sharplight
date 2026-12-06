@@ -387,6 +387,13 @@ internal static class DiagnosticSwitches
     public static bool SplitProductsInPlace { get; } = ConcatInPlace && !IsSet("SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE");
 
     /// <summary>
+    /// Strided products of a split <c>MatMul</c> weight (#1885: the pieces of an LM head compiled for several logits rows) keep one multi-output
+    /// matvec (<c>matvec_sk_multi</c> / <c>mmvq_multi</c>) for their single-row and row-invariant steps, each piece storing its rows with the
+    /// concatenation's row stride; off with <c>SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC=0</c> (one matvec per piece).
+    /// </summary>
+    public static bool SplitProductsMultiMatvec { get; } = ReadBool("SHARPLIGHT_SPLIT_PRODUCTS_MULTI_MATVEC") is not false;
+
+    /// <summary>
     /// The activation arena avoids bytes freed within this many dependency levels where other free memory fits (<c>ActivationAllocator</c>,
     /// #589: fewer write-after-read hazards between independent launches, so larger launch batches; default 2,
     /// <c>SHARPLIGHT_ARENA_FRESH_LEVELS=0</c> = plain first fit).
