@@ -418,7 +418,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   exact), so the prompt rows' copies equal the decode rows' quantize_fp8 bit for bit (`BatchInvariantFp8CopiesTests`; the store from
   1,536 rows under the option, `BatchInvariantFp8StoreMinRows`: its 128-output tile pairs lose at 512-768 rows, benchmarks/1697.md;
   `SHARPLIGHT_BATCH_INVARIANT_FP8_QSTORE=0` / `SHARPLIGHT_BATCH_INVARIANT_FP8_NORM_COPY=0` turn them off under the option). Keep any new
-  in-producer E4M3 coding on those helpers' exact arithmetic.
+  in-producer E4M3 coding on those helpers' exact arithmetic. Plain compiles (#1779) run the store only at the steps whose tile-pair
+  walk takes no costly extra wave (`Fp8StoreServes`: 2 · ceil(P / S) vs ceil(2 P / S) f32-unit waves, P = ceil(rows / 128) · N / 128,
+  or 12+ f32 waves), a set that is not one row range: producer-written E4M3 copies carry a `Written` predicate (`_fp8Copies`), the
+  readers quantize the other steps (`Fp8StoreWaveRuleCodeTests` checks the two cover complementary steps).
   Their fixed K split (#1508, `BatchInvariantFp8Split`): products whose decode grid (64 weight rows per block) does not fill two waves,
   counting a q / k / v group's siblings (they run side by side on the concurrent lanes), take S equal slices of whole K blocks at every
   row count: up to `BatchInvariantFp8SplitLaunchMaxRows` (16) rows `gemm_fp8_native.cu`'s split launch (`F8N_KS`; the tile's last block

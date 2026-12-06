@@ -2170,7 +2170,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n</c>: in the block-scaled FP8 mode, the dual gate / up FP8 GEMM on 128-row tiles stores its
-    /// readers' E4M3 rows from n rows on (0: never; default 256, 1,536 under batch-invariant serving, #1697).
+    /// readers' E4M3 rows from n rows on at every step (0: never). Unset: from 65 rows at the steps whose tile-pair walk takes no costly
+    /// extra wave (<c>GraphLowerer.Fp8StoreServes</c>, #1779), from 1,536 rows under batch-invariant serving (#1697).
     /// </summary>
     public static long? Fp8StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP8_QSTORE_MIN_ROWS");
 
