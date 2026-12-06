@@ -43,7 +43,11 @@ public interface IBioSequenceModel : ITaskClient
     /// <summary>Floats per embedding (the model's hidden size).</summary>
     public int EmbeddingLength { get; }
 
-    /// <summary>Longest sequence in tokens, special tokens included: the model's limit, at most <see cref="TaskLoadOptions.MaxBatchTokens"/>.</summary>
+    /// <summary>
+    /// Longest sequence in tokens, special tokens included: the model's limit, at most <see cref="TaskLoadOptions.MaxBatchTokens"/>; causal models
+    /// (<see cref="IsCausal"/>) run longer sequences in chunks and accept up to <see cref="TaskLoadOptions.ContextLength"/> when it is longer (at most
+    /// the model's context).
+    /// </summary>
     public int MaxSequenceLength { get; }
 
     /// <summary>Embeds every sequence (batched); results are in input order.</summary>

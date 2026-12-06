@@ -82,6 +82,34 @@ public sealed class SplitProductColumnsTests
         Assert.All(program.Launches.Where(l => l.Name.EndsWith("split-k", StringComparison.Ordinal)), l => Assert.DoesNotContain(l.Writes, r => r.Buffer == output[0]));
     }
 
+    /// <summary>
+    /// One row (an LM head's last-row logits, #1001): the products' column slices are contiguous, so the concatenation is planned like any
+    /// other and the pieces stay in multi-output groups (one launch for up to three pieces), with no column copy and no concatenation copy.
+    /// </summary>
+    [Theory]
+    [InlineData("F32", 2304)]
+    [InlineData("F16", 3000)]
+    [InlineData("Q8_0", 6000)]
+    public void SingleRowProductsShareMultiOutputLaunches(string type, int n)
+    {
+        // K 1024: the multi-output matvec's least K.
+        var (graph, x) = SplitGraph(type, n, 1024);
+        var y = graph.Outputs["y"];
+        var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [x], Outputs = [y], DeviceSlot = 0 };
+        var program = GraphLowerer.Lower(segment, new SlangCompiler(), new LoweringOptions
+        {
+            Features = new HashSet<string> { DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot },
+            MaxSharedMemory = 32768,
+            ComputeUnits = 8,
+            Compile = new CompileOptions { MaxTokens = 1 },
+        });
+
+        var names = program.Launches.Select(l => l.Name).ToList();
+        Assert.DoesNotContain(names, l => l.StartsWith("concat ", StringComparison.Ordinal) || l.EndsWith("→columns", StringComparison.Ordinal));
+        var multi = names.Where(l => l.StartsWith("matmul", StringComparison.Ordinal) && l.Contains('+', StringComparison.Ordinal)).ToList();
+        Assert.True(multi.Count > 0, string.Join(", ", names));
+    }
+
     [Theory]
     [InlineData("F32", 2304)]
     [InlineData("F16", 3000)]
@@ -103,12 +131,51 @@ public sealed class SplitProductColumnsTests
         }
     }
 
+    /// <summary>
+    /// Long K and prompt-sized batches (#1001): narrow pieces (128 rows of f32 [·, 2048] / f16 [·, 4096], 228 / 237 rows of q8_0) over
+    /// 16-256 rows give few output tiles, so the GEMMs split K. Pieces narrower than 128 rows would be merged back into one product by
+    /// <c>NarrowProductMerging</c> (and split again at placement), so none is. On a tensor-core device that is gemm_cm2 / gemm_nv2 with split-K, whose partials stay dense rows of a piece's width
+    /// (<c>Y_STRIDE</c> N) while the reduction stores into the columns. Records the kernels that ran.
+    /// </summary>
+    [Theory]
+    [InlineData("F32", 1024, 2048)]
+    [InlineData("F16", 2048, 4096)]
+    [InlineData("Q8_0", 3072, 4096)]
+    public void InPlaceProductsMatchTheCopyFormAtLongK(string type, int n, int longK)
+    {
+        Gpu.RequireVulkan();
+        var (graph, x) = SplitGraph(type, n, longK);
+        var copyForm = WithoutProductsMark(graph);
+        // The weights are split for 1 MiB; the device allows 8 MiB (below every whole weight) so that the activation arena of 256 rows fits one allocation.
+        using var device = OpenPhoneLike(8 * Limit);
+        using var inPlace = Compile(graph, device, 256);
+        using var copied = Compile(copyForm, device, 256);
+        var segment = Assert.Single(inPlace.Segments);
+        ConvChannelsLastTests.SetProfile(segment);
+        foreach (int rows in new[] { 1, 16, 64, 256 })
+        {
+            var input = MemoryMarshal.AsBytes(Rnd.F(rows * longK, 11 + rows, 1f).AsSpan()).ToArray();
+            var expected = Run(copied, copyForm, copyForm.Inputs.Single(), input, rows);
+            var actual = Run(inPlace, graph, x, input, rows);
+            Assert.True(expected.AsSpan().SequenceEqual(actual), $"{rows} rows: the in-place products differ from the copy form");
+        }
+
+        var launched = ConvChannelsLastTests.LaunchNames(segment) ?? [];
+        TestContext.Current.SendDiagnosticMessage($"{type} {device.Info.Name}: {string.Join("; ", launched)}");
+        if (type == "F16" && device.Info.Features.Contains(DeviceFeatures.MatrixF16) && device.Info.Features.Contains(DeviceFeatures.Float16))
+        {
+            // The tensor-core GEMMs split K here and store their reduction into the columns (no dense product copied).
+            Assert.Contains(launched, l => l.Contains("split-k", StringComparison.Ordinal));
+            Assert.DoesNotContain(launched, l => l.Contains("→columns", StringComparison.Ordinal));
+        }
+    }
+
     /// <summary>x [T, K] · W [N, K]ᵀ with W split for a 1 MiB largest allocation.</summary>
-    private static (ComputeGraph Graph, Value X) SplitGraph(string type, int n)
+    private static (ComputeGraph Graph, Value X) SplitGraph(string type, int n, int k = K)
     {
         var tg = new TG();
-        var x = tg.InF("x", TG.T, K);
-        var w = tg.RandW("w", DataType.Get(type), 0.05f, n, K);
+        var x = tg.InF("x", TG.T, k);
+        var w = tg.RandW("w", DataType.Get(type), 0.05f, n, k);
         tg.B.Output("y", tg.B.MatMul(x, w));
         var split = WeightSplitting.Split(tg.B.Build(), Limit);
         var concat = Assert.Single(split.Nodes, m => m.Op.Name == "Concat");
@@ -131,22 +198,22 @@ public sealed class SplitProductColumnsTests
         return unmarked;
     }
 
-    private static VulkanDevice OpenPhoneLike()
+    private static VulkanDevice OpenPhoneLike(long limit = Limit)
     {
         var provider = new VulkanProvider();
         var devices = provider.GetDevices();
         var info = TestSwitches.DeviceIndex is { } index && index >= 0 && index < devices.Count ? devices[index]
             : devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
         var options = new DeviceOptions { UseCompilationCache = false };
-        options.MemoryLimits.MaxAllocation = Limit;
+        options.MemoryLimits.MaxAllocation = limit;
         options.DisabledFeatures.Add(DeviceFeatures.SparseBinding);
         return (VulkanDevice)provider.OpenDevice(info, options);
     }
 
-    private static CompiledModel Compile(ComputeGraph graph, IComputeDevice device) => CompiledModel.Compile(graph, new PlacementOptions
+    private static CompiledModel Compile(ComputeGraph graph, IComputeDevice device, int maxTokens = 16) => CompiledModel.Compile(graph, new PlacementOptions
     {
         Devices = [new DeviceSlot { Device = device }],
-        Compile = new CompileOptions { MaxTokens = 16, ContextLength = 16 },
+        Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = maxTokens },
         DeviceReserveBytes = 0,
     });
 
