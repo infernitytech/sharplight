@@ -53,8 +53,9 @@ extern "C" __global__ void __launch_bounds__(Q4N_THREADS) fp4_rescale(Q4nRescale
     }
 
     // The largest scale becomes 448: gx = m / 448 (quantize_fp4's amax(row) / 2688 when the largest group takes the scale at 6).
-    const float gx = m > 0.0f ? m * (1.0f / 448.0f) : 1.0f;
-    const float toScale = m > 0.0f ? 448.0f / m : 0.0f;
+    // Explicit roundings: quantize_fp4.cu's Q4N_EXACT form computes the same scales (#1476).
+    const float gx = m > 0.0f ? __fmul_rn(m, 1.0f / 448.0f) : 1.0f;
+    const float toScale = m > 0.0f ? __fdiv_rn(448.0f, m) : 0.0f;
     f4n_u8* group = p.q + (f4n_u64)(row / 128) * F4_XGB;
     const f4n_u32 gr = row % 128;
     for (f4n_u32 o = lane; o < K / 128; o += 32)
@@ -65,8 +66,8 @@ extern "C" __global__ void __launch_bounds__(Q4N_THREADS) fp4_rescale(Q4nRescale
 #pragma unroll
         for (int i = 0; i < 4; i++)
         {
-            lo |= q4n_e4m3(h[i] * toScale) << (8 * i);
-            hi |= q4n_e4m3(h[i + 4] * toScale) << (8 * i);
+            lo |= q4n_e4m3(__fmul_rn(h[i], toScale)) << (8 * i);
+            hi |= q4n_e4m3(__fmul_rn(h[i + 4], toScale)) << (8 * i);
         }
         *(uint2*)(group + (f4n_u64)128 * (K / 2) + o * 1024 + gr * 8) = make_uint2(lo, hi);
     }

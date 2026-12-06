@@ -10,7 +10,12 @@
 // registers from the maximum pass to the coding pass instead of reading the row again (#1554: at 8,192 rows the rows of the down
 // projection's input, 48 KB each, are evicted from L1 / L2 between the passes; the same arithmetic, the same codes).
 // Q4N_BF16 (#1572): the rows are bf16 (X_STRIDE 16-bit words apart, X_STRIDE % 8 == 0), widened exactly to f32 — the dual FP4 GEMM's
-// bf16 SiLU·mul store under MatrixPrecision.Reduced, read at half the bytes. Specialization macros: K, X_STRIDE, Q4N_THREADS, Q4N_BF16.
+// bf16 SiLU·mul store under MatrixPrecision.Reduced, read at half the bytes.
+// Q4N_EXACT (#1476): the arithmetic of the dual FP4 GEMM's F4_QOUT store and fp4_rescale.cu instead, bit for bit, for the steps of a
+// down projection's input that the store does not write (fewer rows than its 128-column tiles, or a reader that needs the f32 rows), so a
+// row's codes do not depend on the step: each group's codes against its exact scale amax / 6 or amax / 4 (gemm_fp4_native.cu f4n_qerr,
+// the four lanes' parts summed as the quad's shuffles do), then gx = max scale / 448 and each scale's E4M3 code of scale * 448 / max
+// scale. One read of the row. Specialization macros: K, X_STRIDE, Q4N_THREADS, Q4N_BF16, Q4N_EXACT.
 // Grid: one block per row.
 #define SL_FAMILY_ARCH 1
 
@@ -157,8 +162,115 @@ static __device__ __forceinline__ void q4n_code(const float* v, float a, float g
     scales[(g / 8) * 1024 + g % 8] = (f4n_u8)code;
 }
 
+#ifndef Q4N_EXACT
+#define Q4N_EXACT 0
+#endif
+
+#if Q4N_EXACT
+// The values of the two E2M1 codes of byte c (low nibble first; cvt.rn.f16x2.e2m1x2: exact in f16), as gemm_fp4_native.cu.
+static __device__ __forceinline__ float2 f4n_e2m1x2_value(f4n_u32 c)
+{
+    float lo, hi;
+    asm("{\n.reg .b8 t;\n.reg .b32 h;\n.reg .b16 l, u;\ncvt.u8.u32 t, %2;\ncvt.rn.f16x2.e2m1x2 h, t;\nmov.b32 {l, u}, h;\n"
+        "cvt.f32.f16 %0, l;\ncvt.f32.f16 %1, u;\n}" : "=f"(lo), "=f"(hi) : "r"(c));
+    return make_float2(lo, hi);
+}
+
+#define f4n_e2m1x2 q4n_e2m1x2
+
+// gemm_fp4_native.cu's f4n_qerr, the same text (keep both alike): one lane's part of a group's choice between amax / 6 and amax / 4.
+static __device__ __forceinline__ float f4n_qerr(float a0, float b0, float a1, float b1, float i6, float i4, f4n_u32& c6, f4n_u32& c4)
+{
+    const f4n_u32 p0 = f4n_e2m1x2(__fmul_rn(a0, i6), __fmul_rn(b0, i6)), p1 = f4n_e2m1x2(__fmul_rn(a1, i6), __fmul_rn(b1, i6));
+    const f4n_u32 q0 = f4n_e2m1x2(__fmul_rn(a0, i4), __fmul_rn(b0, i4)), q1 = f4n_e2m1x2(__fmul_rn(a1, i4), __fmul_rn(b1, i4));
+    const float2 v0 = f4n_e2m1x2_value(p0), v1 = f4n_e2m1x2_value(p1), u0 = f4n_e2m1x2_value(q0), u1 = f4n_e2m1x2_value(q1);
+    const float d0 = fmaf(a0, i6, -v0.x), d1 = fmaf(b0, i6, -v0.y), d2 = fmaf(a1, i6, -v1.x), d3 = fmaf(b1, i6, -v1.y);
+    const float e0 = fmaf(a0, i4, -u0.x), e1 = fmaf(b0, i4, -u0.y), e2 = fmaf(a1, i4, -u1.x), e3 = fmaf(b1, i4, -u1.y);
+    const float s6 = fmaf(d3, d3, fmaf(d2, d2, fmaf(d1, d1, __fmul_rn(d0, d0))));
+    const float s4 = fmaf(e3, e3, fmaf(e2, e2, fmaf(e1, e1, __fmul_rn(e0, e0))));
+    c6 = p0 | (p1 << 8);
+    c4 = q0 | (q1 << 8);
+    return fmaf(4.0f, s6, __fmul_rn(-9.0f, s4));
+}
+
+// Codes of group g (values v) against its exact scale into the row's code bytes, as the F4_QOUT store; returns the scale.
+static __device__ __forceinline__ float q4n_code_exact(const float* v, f4n_u8* codes, f4n_u32 g)
+{
+    const float a = q4n_amax(v);
+    const float ra = a > 0.0f ? __frcp_rn(a) : 0.0f;
+    const float i6 = __fmul_rn(ra, 6.0f), i4 = __fmul_rn(ra, 4.0f);
+    f4n_u32 c6[4], c4[4];
+    float d[4];
+#pragma unroll
+    for (int c = 0; c < 4; c++)
+    {
+        d[c] = f4n_qerr(v[2 * c], v[2 * c + 8], v[2 * c + 1], v[2 * c + 9], i6, i4, c6[c], c4[c]);
+    }
+
+    // The quad's shuffle sums: lanes 0 + 1 and 2 + 3, then both pairs.
+    const bool four = (d[0] + d[1]) + (d[2] + d[3]) > 0.0f;
+    const f4n_u32 lo = four ? (c4[0] | (c4[1] << 16)) : (c6[0] | (c6[1] << 16));
+    const f4n_u32 hi = four ? (c4[2] | (c4[3] << 16)) : (c6[2] | (c6[3] << 16));
+    *(uint2*)(codes + g * 8) = make_uint2(lo, hi);
+    return __fmul_rn(a, four ? 0.25f : (1.0f / 6.0f));
+}
+#endif
+
 extern "C" __global__ void __launch_bounds__(Q4N_THREADS) quantize_fp4(Q4nParams p)
 {
+#if Q4N_EXACT
+    // Codes first (each group against its exact scale, kept in shared memory), then fp4_rescale's scale plane and global scale.
+    __shared__ float sc[K / 16];
+    __shared__ float warpMax[Q4N_THREADS / 32];
+    const f4n_u32 row = blockIdx.x, tid = threadIdx.x;
+    if (row >= p.T)
+    {
+        return;
+    }
+
+    const q4n_in* xr = p.x + (f4n_u64)row * X_STRIDE;
+    f4n_u8* group = p.q + (f4n_u64)(row / 128) * F4_XGB;
+    const f4n_u32 gr = row % 128;
+    f4n_u8* codes = group + (f4n_u64)gr * (K / 2);
+    float m = 0.0f;
+    for (f4n_u32 g = tid; g < K / 16; g += Q4N_THREADS)
+    {
+        float v[16];
+        q4n_load(xr, g, v);
+        const float s = q4n_code_exact(v, codes, g);
+        sc[g] = s;
+        m = fmaxf(m, s);
+    }
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1)
+    {
+        m = fmaxf(m, __shfl_xor_sync(0xFFFFFFFFu, m, o));
+    }
+    if ((tid & 31) == 0)
+    {
+        warpMax[tid >> 5] = m;
+    }
+    __syncthreads();
+    m = warpMax[0];
+#pragma unroll
+    for (int w = 1; w < Q4N_THREADS / 32; w++)
+    {
+        m = fmaxf(m, warpMax[w]);
+    }
+
+    // fp4_rescale.cu: the largest scale becomes 448.
+    const float gx = m > 0.0f ? __fmul_rn(m, 1.0f / 448.0f) : 1.0f;
+    const float toScale = m > 0.0f ? __fdiv_rn(448.0f, m) : 0.0f;
+    f4n_u8* scales = group + (f4n_u64)128 * (K / 2) + gr * 8;
+    for (f4n_u32 g = tid; g < K / 16; g += Q4N_THREADS)
+    {
+        scales[(g / 8) * 1024 + g % 8] = (f4n_u8)q4n_e4m3(__fmul_rn(sc[g], toScale));
+    }
+    if (tid == 0)
+    {
+        *(float*)(group + (f4n_u64)128 * (K / 2 + K / 16) + gr * 4) = gx;
+    }
+#else
 #if !Q4N_CACHE
     __shared__ float amax[K / 16];
 #endif
@@ -246,4 +358,5 @@ extern "C" __global__ void __launch_bounds__(Q4N_THREADS) quantize_fp4(Q4nParams
     {
         *(float*)(group + (f4n_u64)128 * (K / 2 + K / 16) + gr * 4) = gx;
     }
+#endif
 }

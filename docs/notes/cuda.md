@@ -97,7 +97,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   waits), no stores; the FP4 GEMM at 2,048 rows had loads ≈ compute per stage, with only two 40 KB stages fitting in 99 KB.
 - Fused FP4 activation quantization (#1126, benchmarks §352): a row norm whose every reader is the FP4 GEMM writes the FP4 rows itself above the
   wide (1024-thread) norm steps, i.e. rows > SM count (`RowNormKernelSource.Fp4Output`, `fp4_group` in e4m3.slang: quantize_fp4's arithmetic in software; the f32 rows are
-  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM can store its down projection's FP4 rows from 65 rows (off since #1110; `F4_QOUT`, then
+  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM stores its down projection's FP4 rows from 65 rows (off #1110-#1476; `F4_QOUT`, then
   `fp4_rescale.cu`; `_fp4Copies`, `SHARPLIGHT_NORM_FP4_COPY=0` / `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`). The row maximum spans the GEMM's tiles, so
   each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
   with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
@@ -128,9 +128,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   line inside an `#if` in a kernel shared with non-FP4 GPUs would make every variant family-specific. Epilogue stores: whole groups per lane
   (quad transpose of the code pieces) instead of 2-byte pieces.
 - NVFP4 batch invariance (#1110, docs/benchmarks/1110.md): dense NVFP4 matmuls run the FP4 GEMM from one row (`NativeFp4TakesAllRows`
-  keeps them off the int8 matvec, the dual matvec and the biased single-row matvec), and the dual gate / up's `F4_QOUT` store is off by
-  default (its codes differ from `quantize_fp4`'s). Every FP4 GEMM tile, `quantize_fp4` and the norm-written FP4 rows compute a row bit for
-  bit alike, so a request's products don't depend on the batch; keep it so (`Fp4BatchInvarianceTests`, CUDA). Batch-invariance checks of a
+  keeps them off the int8 matvec, the dual matvec and the biased single-row matvec). Every FP4 GEMM tile, `quantize_fp4` and the
+  norm-written FP4 rows compute a row bit for bit alike, so a request's products don't depend on the batch; keep it so
+  (`Fp4BatchInvarianceTests`, CUDA). The dual gate / up's `F4_QOUT` store codes differently from `quantize_fp4` (exact group scales, then
+  `fp4_rescale`), so #1110 turned it off; since #1476 (docs/benchmarks/1476.md) it is on from 65 rows and every other step of such a value
+  (smaller steps, readers needing the f32 rows) runs `quantize_fp4`'s `Q4N_EXACT` form, the store's arithmetic bit for bit (`_fp4ExactRoots`;
+  `f4n_qerr` is the same text in gemm_fp4_native.cu and quantize_fp4.cu, every rounding explicit: `__fmul_rn` / `fmaf` / `__frcp_rn`, so
+  contraction can't differ between the two; change both together). Batch-invariance checks of a
   server need `--provider cuda`: the CLI's default provider is Vulkan. What still depends on the step (attention forms, the 1024- vs
   256-thread norms): #1453.
 - FP4 decode GEMM tiles (#1176, benchmarks §360): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
