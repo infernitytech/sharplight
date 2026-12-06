@@ -1508,6 +1508,12 @@ internal static class DiagnosticSwitches
     public static bool AttentionMixedSkip { get; } = IsNotZero("SHARPLIGHT_ATTN_MIXED_SKIP");
 
     /// <summary>
+    /// True (default) when the decode rows of a mixed attention step beyond the decode kernel's rows split their keys by the step's runs
+    /// (<c>DEC_MIX_PARTS</c>, #1762) instead of running one key range per row; <c>SHARPLIGHT_ATTN_MIXED_SPLIT=0</c> keeps one range (A/B runs).
+    /// </summary>
+    public static bool AttentionMixedSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_MIXED_SPLIT");
+
+    /// <summary>
     /// Mean rows per run below which a multi-sequence step takes the mixed attention form (<c>SHARPLIGHT_ATTN_MIXED_RUN_ROWS=n</c>; unset:
     /// the lowering's default).
     /// </summary>

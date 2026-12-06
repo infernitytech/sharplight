@@ -802,9 +802,12 @@ internal sealed partial class GraphLowerer
     /// Rows from which the multi-output decode form serves on 64-row token tiles (<see cref="EmitNativeFp8MultiGemm"/>). RTX PRO 4500,
     /// Qwen3-8B-FP8 decode steps (BatchBench <c>--text</c>, GPU ms, two alternated pairs): 48 sequences 15.58-15.59 → 15.45-15.48, 64: 16.65
     /// → 16.48, but 32: 14.66-14.67 → 14.92-14.98 (its 96 blocks of q / k / v run two waves at one block per SM, 42 µs against 40.6 + 2.8
-    /// for the K split). Up to <see cref="NativeFp8ShortTileMaxRows"/> rows the 32-row token tiles serve instead (two blocks per SM).
+    /// for the K split). Up to <see cref="NativeFp8ShortTileMaxRows"/> rows the 32-row token tiles serve instead (two blocks per SM), so
+    /// the bound is their end (#1762; it was 48 from before the short tiles, which left 33-47 rows to the generated GEMM's K split):
+    /// RTX PRO 6000, Qwen3.8-27B-NVFP4 (FP8 q / k / v and delta-net in-projections), 16 decode rows next to a prompt chunk of 17-31 rows
+    /// (GPU ms) 22.03-23.17 → 21.46-22.58, the in-projection [5120 → 10240 + 6144] 79 µs (K split + reduce) → ~63 µs per layer.
     /// </summary>
-    private const long NativeFp8MultiMinRows = 48;
+    private const long NativeFp8MultiMinRows = 33;
 
     /// <summary>
     /// The decode form of the hand-written FP8 GEMM over the group's concatenated weight rows (<c>gemm_fp8_native.cu</c> MULTI: 64-row
