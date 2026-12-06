@@ -396,6 +396,7 @@ internal sealed partial class GraphLowerer
         }
 
         var scalarKernel = Lib("attention.slang", "main", plan.Macros);
+        AttentionSplitStore? combineCodes = null;
         for (int slice = 0; slice < slices; slice++)
         {
             long firstRow = slice * sliceRows;
@@ -518,6 +519,12 @@ internal sealed partial class GraphLowerer
                 {
                     // #1715: or the codes of the static quantization reading the output, as the int8 GEMM's integer q8_1 rows.
                     (variants, splitOut) = PlanAttentionQ8Output(plan, variants, flashVariant, keySplits);
+                    if (splitOut is { InCombine: true })
+                    {
+                        // #1741: the combine below writes the codes (key ranges); fe's launch stays as it is.
+                        combineCodes = splitOut;
+                        splitOut = null;
+                    }
                 }
             }
 
@@ -553,7 +560,7 @@ internal sealed partial class GraphLowerer
             var mixedWhen = mixed?.Decode.When;
             EmitFlashCombine(plan, part, keySplits,
                 b => flashWhen(b) && (decode is null || !decode.When(b)) && (mixedWhen is null || !mixedWhen(b)), mixedWhen,
-                decode is null && mixed is null && plan.Runs is null ? FlashRowsWhen(plan) : null);
+                decode is null && mixed is null && plan.Runs is null ? FlashRowsWhen(plan) : null, combineCodes);
             if (split)
             {
                 EmitAttentionCombine(plan, part, splitMacros);
@@ -1795,11 +1802,22 @@ internal sealed partial class GraphLowerer
     /// rows only (adaptive key ranges), or null.</param>
     /// <param name="flashRows">The step row counts <paramref name="when"/> holds for, when it depends on them alone (no decode or mixed form;
     /// the o projection's f16 copy, <see cref="AttentionHalfCopy"/>), or null.</param>
+    /// <param name="codes">The integer q8_1 codes the combine writes at its steps instead of the f32 launch (<see cref="PlanAttentionQ8Output"/>,
+    /// #1741), or null.</param>
     private void EmitFlashCombine(AttentionPlan plan, TensorRef part, int keySplits, Func<Bindings, bool> when, Func<Bindings, bool>? mixedWhen = null,
-        Func<long, bool>? flashRows = null)
+        Func<long, bool>? flashRows = null, AttentionSplitStore? codes = null)
     {
         var q = plan.Q;
         var o = plan.Output;
+        if (codes is not null)
+        {
+            // The codes' forms (O_Q8 1 / 2, fixed key ranges only) at their steps, the plain combine at the others.
+            var plain = when;
+            when = b => plain(b) && !codes.Stores(b);
+            Emit($"attention {plan.Node.Output.Name} combine →int8 q8", [plan.Node], codes.Variants,
+                [Pointer(part), Pointer(o), Pointer(o), Pointer(codes.Copy), TokenArg(q), new FloatArg(codes.CodeScale!.Value)], [part], [o, codes.Copy]);
+        }
+
         var macros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = keySplits.ToString(CultureInfo.InvariantCulture) };
         bool causal = CausalKeyRanges(plan) > 1;
         if (causal)
@@ -1819,7 +1837,7 @@ internal sealed partial class GraphLowerer
             variants.Add(SkipWithoutLongRuns(new KernelVariant(mixedWhen, Lib("attention.slang", "combine", mixedMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))), q, runs));
         }
 
-        if (!causal && mixedWhen is null && AttentionHalfCopy(plan, flashRows) is { } copy)
+        if (!causal && mixedWhen is null && codes is null && AttentionHalfCopy(plan, flashRows) is { } copy)
         {
             // #1797: the o projection's row-ranged f16 input from the combine.
             EmitFlashCombineHalfCopy(plan, part, macros, when, copy);
@@ -1828,6 +1846,19 @@ internal sealed partial class GraphLowerer
 
         variants.Add(new KernelVariant(when, Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))));
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node], variants, args, [part, .. PresentTables(seq, runs)], [o]);
+    }
+
+    /// <summary>The <c>combine</c> of <paramref name="keySplits"/> fixed key ranges with <paramref name="extra"/> macros (one workgroup per head and row).</summary>
+    private KernelVariant FlashCombineVariant(AttentionPlan plan, int keySplits, Func<Bindings, bool> when, Dictionary<string, string> extra)
+    {
+        var macros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = keySplits.ToString(CultureInfo.InvariantCulture) };
+        foreach (var (name, value) in extra)
+        {
+            macros[name] = value;
+        }
+
+        var q = plan.Q;
+        return new KernelVariant(when, Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)));
     }
 
     /// <summary>

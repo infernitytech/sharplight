@@ -47,6 +47,13 @@ public sealed class WeightInfo
     /// </summary>
     internal bool SymmetricZero { get; init; }
     /// <summary>
+    /// For the integer block types with a zero point (<see cref="DataType.Q4Z_G32"/>, <see cref="DataType.Q4Z_G128"/>, ...): every block's zero
+    /// point is an integer code (0 to 2^bits, as GPTQ / AWQ / compressed-tensors store them; not HQQ's float zero points). The int8 GEMM may then
+    /// fold the zero point into its signed codes q - z (CUDA <c>gemm_mmq_native</c> <c>MQN_ZINT</c>, #1387). Kept by renames, row slices and
+    /// joins of parts that all have it; not stored in packages.
+    /// </summary>
+    internal bool IntegerZero { get; init; }
+    /// <summary>
     /// For a block-scaled weight (<see cref="DataType.Q8_0"/>): every block scale is exactly 1, so the blocks are plain int8 codes (the
     /// integer products of static int8 QDQ files, <see cref="Graph.Optimization.QuantizedProducts"/>, #1692). An int8 GEMM over integer
     /// activations may then sum the int32 block products over all of K and scale once at the end (#1704). Kept by renames, row slices and
@@ -98,7 +105,7 @@ public sealed class WeightInfo
         return new()
         {
             Name = name, Type = Type, Shape = s, Source = Source, InputOrder = InputOrder, ScaleRowBlock = ViewScaleRowBlock(s), Activations = Activations,
-            Codebook = s.Equals(Shape) ? Codebook : null, SymmetricZero = SymmetricZero, UnitBlockScales = UnitBlockScales,
+            Codebook = s.Equals(Shape) ? Codebook : null, SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
         };
     }
 
@@ -107,7 +114,7 @@ public sealed class WeightInfo
         => new()
         {
             Name = Name, Type = Type, Shape = Shape, Source = Source, InputOrder = InputOrder, ScaleRowBlock = scaleRowBlock, Activations = activations, Codebook = Codebook,
-            SymmetricZero = SymmetricZero, UnitBlockScales = UnitBlockScales,
+            SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
         };
 
     /// <summary><see cref="ScaleRowBlock"/> of a view of this tensor as <paramref name="shape"/> (the same elements, row-major).</summary>
@@ -160,7 +167,7 @@ public sealed class WeightInfo
             // Slices of a stack keep whole matrices; slices of a matrix keep the groups where they start on one.
             ScaleRowBlock = Shape.Rank > 2 || (ScaleRowBlock > 0 && firstRow % ScaleRowBlock == 0) ? ScaleRowBlock : 0,
             Activations = Activations,
-            SymmetricZero = SymmetricZero, UnitBlockScales = UnitBlockScales,
+            SymmetricZero = SymmetricZero, IntegerZero = IntegerZero, UnitBlockScales = UnitBlockScales,
         };
     }
 
@@ -195,6 +202,7 @@ public sealed class WeightInfo
             ScaleRowBlock = first.Shape.Rank >= 2 ? CommonScaleRowBlock(parts, _ => true) : 0,
             Activations = CommonActivations(parts),
             SymmetricZero = parts.All(w => w.SymmetricZero),
+            IntegerZero = parts.All(w => w.IntegerZero),
             UnitBlockScales = parts.All(w => w.UnitBlockScales),
         };
     }
@@ -235,6 +243,7 @@ public sealed class WeightInfo
             ScaleRowBlock = CommonScaleRowBlock(parts, w => w.Shape.Rank > 2 || w.Shape[0].Fixed % w.ScaleRowBlock == 0),
             Activations = CommonActivations(parts),
             SymmetricZero = parts.All(w => w.SymmetricZero),
+            IntegerZero = parts.All(w => w.IntegerZero),
             UnitBlockScales = parts.All(w => w.UnitBlockScales),
         };
     }
