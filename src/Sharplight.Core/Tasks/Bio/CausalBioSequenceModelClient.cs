@@ -8,9 +8,12 @@ namespace Sharplight.Bio;
 
 /// <summary>
 /// The <see cref="IBioSequenceModel"/> of causal DNA language models (Evo 1; <see cref="CanonicalKeys.BioSequenceAlphabet"/> on a model with a
-/// <see cref="WellKnown.DecodeGraph"/> and no masked-LM head): runs the language-model graph over one whole sequence at a time from reset states
-/// (logits of every row and the final hidden states) and reads log-likelihoods, log-likelihood ratios and embeddings from them on the host.
-/// Sequences are limited to one pass (<see cref="TaskLoadOptions.MaxBatchTokens"/> tokens).
+/// <see cref="WellKnown.DecodeGraph"/> and no masked-LM head): runs the language-model graph over one sequence at a time from reset states, in
+/// chunks of up to <see cref="TaskLoadOptions.MaxBatchTokens"/> rows that continue the states of the previous chunk (the recurrent states of the
+/// convolutions and scans, the attention KV caches), and reads log-likelihoods, log-likelihood ratios and embeddings from the logits of every row and
+/// the final hidden states on the host (#1866). Sequences are limited to the compiled context: <see cref="TaskLoadOptions.ContextLength"/> when it
+/// is longer than one pass, else one pass (<see cref="TaskLoadOptions.MaxBatchTokens"/>), at most the model's context — the attention KV
+/// caches grow with it (Evo 1 131k: about 6.4 GB at f16 for the full 131,072 tokens), so long contexts are opt-in.
 /// </summary>
 internal sealed class CausalBioSequenceModelClient : IBioSequenceModel
 {
@@ -25,8 +28,12 @@ internal sealed class CausalBioSequenceModelClient : IBioSequenceModel
     private readonly RunParameters _run = new();
     private readonly string[] _vocabulary;
     private readonly int _hidden;
+    private readonly int _chunk;
 
-    /// <summary>Compiles the language-model graph of <paramref name="model"/> for whole sequences of up to <see cref="TaskLoadOptions.MaxBatchTokens"/> tokens.</summary>
+    /// <summary>
+    /// Compiles the language-model graph of <paramref name="model"/> for chunks of up to <see cref="TaskLoadOptions.MaxBatchTokens"/> rows and a context of
+    /// <see cref="TaskLoadOptions.ContextLength"/> tokens (at least one chunk), at most the model's context.
+    /// </summary>
     public CausalBioSequenceModelClient(TaskModel model)
     {
         _model = model;
@@ -40,9 +47,19 @@ internal sealed class CausalBioSequenceModelClient : IBioSequenceModel
         }
 
         int context = def.Property(WellKnown.ContextLength, 0);
-        MaxSequenceLength = context > 0 ? Math.Min(context, model.Options.MaxBatchTokens) : model.Options.MaxBatchTokens;
+        int rows = model.Options.MaxBatchTokens;
+        if (rows <= 0)
+        {
+            throw new ArgumentException($"Model '{def.Name}' needs a positive {nameof(TaskLoadOptions.MaxBatchTokens)} (rows per pass).", nameof(model));
+        }
+
+        // ContextLength only extends the limit beyond one pass: hosting sets it on every task model (4096 by default), which must not cut
+        // the one-pass limit of a model loaded with more rows.
+        int requested = Math.Max(model.Options.ContextLength, rows);
+        MaxSequenceLength = context > 0 ? Math.Min(context, requested) : requested;
+        _chunk = Math.Min(rows, MaxSequenceLength);
         var graph = def.Graph(WellKnown.DecodeGraph);
-        _compiled = model.Compile(graph, new Dictionary<string, long> { [RowsSymbol] = MaxSequenceLength }, MaxSequenceLength, contextLength: MaxSequenceLength);
+        _compiled = model.Compile(graph, new Dictionary<string, long> { [RowsSymbol] = _chunk }, _chunk, contextLength: MaxSequenceLength);
         var g = _compiled.Graph;
         _tokens = g.Input(InputRole.TokenIds);
         _positions = g.Input(InputRole.Positions);
@@ -137,7 +154,8 @@ internal sealed class CausalBioSequenceModelClient : IBioSequenceModel
         var tokens = _tokenizer.Encode(sequence, addSpecial: true, parseSpecial: false);
         if (tokens.Length > MaxSequenceLength)
         {
-            throw new ArgumentException($"The sequence has {tokens.Length} tokens; the model accepts at most {MaxSequenceLength} in one pass.", nameof(sequence));
+            throw new ArgumentException($"The sequence has {tokens.Length} tokens; the model was loaded for at most {MaxSequenceLength} "
+                + $"(raise {nameof(TaskLoadOptions.ContextLength)}, up to the model's context).", nameof(sequence));
         }
 
         if (tokens.Length == 0)
@@ -150,48 +168,70 @@ internal sealed class CausalBioSequenceModelClient : IBioSequenceModel
         return new Encoded(tokens, first, Math.Max(0, count));
     }
 
-    // One pass over the whole sequence from reset states: the logits of every row and, when asked, the final hidden states.
-    private void Forward(int[] tokens, Span<float> logits, Span<float> hidden)
+    // The sequence from reset states in chunks of up to _chunk rows, each continuing the states of the ones before (positions and n_past = the rows
+    // done): per chunk, its first row, its row count and the logits (rows · vocabulary) or hidden states (rows · hidden) of its rows.
+    private void Forward(int[] tokens, bool wantLogits, bool wantHidden, ChunkAction onChunk)
     {
-        int n = tokens.Length;
-        var positions = new int[n];
-        for (int t = 0; t < n; t++)
+        int v = _vocabulary.Length;
+        using var logits = wantLogits ? _model.BufferPool.Rent<float>(_chunk * v) : null;
+        using var hidden = wantHidden ? _model.BufferPool.Rent<float>(_chunk * _hidden) : null;
+        var chunkTokens = new int[_chunk];
+        var positions = new int[_chunk];
+        var rows = new int[_chunk];
+        _run.SkipOutputs.Clear();
+        if (!wantLogits)
         {
-            positions[t] = t;
+            _run.SkipOutputs.Add("logits");
         }
 
-        _compiled.SetInput<int>(_tokens, tokens);
-        _compiled.SetInput<int>(_positions, positions);
-        _compiled.SetInput<int>(_rows, positions);
-        _run.Symbols[WellKnown.TokenSymbol] = n;
-        _run.Symbols[RowsSymbol] = n;
-        _run.Scalars[WellKnown.PastScalar] = 0;
         _compiled.ResetState();
-        _compiled.Run(_run);
-        if (!logits.IsEmpty)
+        for (int start = 0; start < tokens.Length; start += _chunk)
         {
-            _compiled.GetOutput<float>("logits", logits);
-        }
+            int n = Math.Min(_chunk, tokens.Length - start);
+            tokens.AsSpan(start, n).CopyTo(chunkTokens);
+            for (int t = 0; t < n; t++)
+            {
+                positions[t] = start + t;
+                rows[t] = t;
+            }
 
-        if (!hidden.IsEmpty)
-        {
-            _compiled.GetOutput<float>("hidden", hidden);
+            _compiled.SetInput<int>(_tokens, chunkTokens.AsSpan(0, n));
+            _compiled.SetInput<int>(_positions, positions.AsSpan(0, n));
+            _compiled.SetInput<int>(_rows, rows.AsSpan(0, n));
+            _run.Symbols[WellKnown.TokenSymbol] = n;
+            _run.Symbols[RowsSymbol] = n;
+            _run.Scalars[WellKnown.PastScalar] = start;
+            _compiled.Run(_run);
+            Span<float> l = logits is null ? [] : logits.Span[..(n * v)];
+            Span<float> h = hidden is null ? [] : hidden.Span[..(n * _hidden)];
+            if (!l.IsEmpty)
+            {
+                _compiled.GetOutput<float>("logits", l);
+            }
+
+            if (!h.IsEmpty)
+            {
+                _compiled.GetOutput<float>("hidden", h);
+            }
+
+            onChunk(start, n, l, h);
         }
     }
 
+    // The sum of every next-token log-probability: row t of the logits predicts token t + 1, so the last row of a chunk predicts the next chunk's first token.
     private BioSequenceLikelihood Likelihood(Encoded e)
     {
         int n = e.Tokens.Length;
         int v = _vocabulary.Length;
-        using var logits = _model.BufferPool.Rent<float>(n * v);
-        Forward(e.Tokens, logits.Span, []);
         double sum = 0;
-        for (int t = 1; t < n; t++)
+        Forward(e.Tokens, wantLogits: true, wantHidden: false, (start, rows, logits, _) =>
         {
-            var row = logits.Span.Slice((t - 1) * v, v);
-            sum += row[e.Tokens[t]] - BioResidues.LogSumExp(row);
-        }
-
+            for (int r = 0; r < rows && start + r + 1 < n; r++)
+            {
+                var row = logits.Slice(r * v, v);
+                sum += row[e.Tokens[start + r + 1]] - BioResidues.LogSumExp(row);
+            }
+        });
         return new BioSequenceLikelihood(sum, n - 1);
     }
 
@@ -202,27 +242,38 @@ internal sealed class CausalBioSequenceModelClient : IBioSequenceModel
         {
             foreach (var e in encoded)
             {
-                using var hidden = _model.BufferPool.Rent<float>(e.Tokens.Length * _hidden);
-                Forward(e.Tokens, [], hidden.Span);
                 var buffer = _model.BufferPool.Rent<float>(_hidden * (includeResidues ? 1 + e.Count : 1));
-                var mean = new double[_hidden];
-                for (int r = 0; r < e.Count; r++)
+                try
                 {
-                    var row = hidden.Span.Slice((e.First + r) * _hidden, _hidden);
-                    for (int h = 0; h < _hidden; h++)
+                    var mean = new double[_hidden];
+                    Forward(e.Tokens, wantLogits: false, wantHidden: true, (start, rows, _, hidden) =>
                     {
-                        mean[h] += row[h];
-                    }
+                        // The residue rows of this chunk (the tokens after any start token and before any end token).
+                        int from = Math.Max(start, e.First);
+                        int to = Math.Min(start + rows, e.First + e.Count);
+                        for (int t = from; t < to; t++)
+                        {
+                            var row = hidden.Slice((t - start) * _hidden, _hidden);
+                            for (int c = 0; c < _hidden; c++)
+                            {
+                                mean[c] += row[c];
+                            }
 
-                    if (includeResidues)
+                            if (includeResidues)
+                            {
+                                row.CopyTo(buffer.Span[((1 + t - e.First) * _hidden)..]);
+                            }
+                        }
+                    });
+                    for (int c = 0; c < _hidden; c++)
                     {
-                        row.CopyTo(buffer.Span[((1 + r) * _hidden)..]);
+                        buffer.Span[c] = e.Count == 0 ? 0f : (float)(mean[c] / e.Count);
                     }
                 }
-
-                for (int h = 0; h < _hidden; h++)
+                catch
                 {
-                    buffer.Span[h] = e.Count == 0 ? 0f : (float)(mean[h] / e.Count);
+                    buffer.Dispose();
+                    throw;
                 }
 
                 embeddings.Add(new BioSequenceEmbedding(buffer, _hidden, e.Tokens.AsSpan(e.First, e.Count).ToArray()));
@@ -248,4 +299,6 @@ internal sealed class CausalBioSequenceModelClient : IBioSequenceModel
     }
 
     private readonly record struct Encoded(int[] Tokens, int First, int Count);
+
+    private delegate void ChunkAction(int start, int rows, Span<float> logits, Span<float> hidden);
 }
