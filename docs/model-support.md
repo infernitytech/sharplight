@@ -3534,7 +3534,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | Qwen-Image 2.1 image editing, Lumina-Image-2.0, HiDream, AuraFlow, MiniMax-H3-Image | - | missing (recognized in GGUF and safetensors single files and rejected as "Not supported yet: ... (diffusion transformer)") | the graph contract (`DiffusionGraphs`), the description, the flow sampler and the companion-file loading are kind-generic |
 | LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
-| ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ..., tiny checks only) | [below](#controlnet) |
+| ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ...; real SD 1.5 Canny + depth pair on CUDA / Vulkan #1012) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
 | SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; real InstantX Canny, alimama Inpainting, SD3.5 Large Canny / Depth on CUDA #840) | [below](#sd3-controlnet) |
@@ -4233,7 +4233,16 @@ Verification (tools/make-tiny-multi-controlnet-references.py: two random Control
 pipeline, 128×64, Euler, 4 steps, guidance 6; `TinyMultiControlNetTests`): one `denoise_control` evaluation with both ControlNets (2 rows, per-row
 scales [0.8, 0.6] / [0.4, 1.2]) within 9.7e-7 (CPU) / 8.7e-7 (Vulkan llvmpipe) relative RMS; whole images against diffusers: the first ControlNet
 alone 92 / 89 dB, the pair (0.8 + 0.6) 89 / 89 dB, the pair with step ranges [0, 0.5] and [0.25, 1] 87 / 89 dB (CPU / llvmpipe); the other
-references are 22-36 dB away. The `.slm` round trip keeps both. NVIDIA GPUs (CUDA, Vulkan) and real SD 1.5 / SDXL ControlNet pairs: not run yet.
+references are 22-36 dB away. The `.slm` round trip keeps both. On an RTX 4090 (2026-12-06, #1012): the evaluation within 2.1e-6 (Vulkan) /
+8.7e-7 (CUDA), the images single 92 / 92 dB, pair 89 / 86 dB, ranges 87 / 92 dB (Vulkan / CUDA).
+
+Real pair (2026-12-06, #1012; `MultiControlNetTests`; tools/make-controlnet-references.py with `--controlnet2`: diffusers' `MultiControlNetModel`
+in float32 on CUDA, Euler, 20 steps, guidance 7.5, 512×768, the model cards' Canny and depth maps resized with Lanczos): SD 1.5 +
+lllyasviel/control_v11p_sd15_canny (scale 0.8) + control_v11f1p_sd15_depth (scale 1.0; `~/models/sd/controlnet/sd15-depth`). One
+`denoise_control` evaluation (2 rows, scales [0.8, 1.0] / [0.4, 1.5]; the UNet alone 3.5e-2 away) within 9.8e-7 (CPU) / 8.7e-6 (Vulkan) / 6.5e-6
+(CUDA) relative RMS; whole images **62.9 dB** (Vulkan) / **63.9 dB** (CUDA), with per-net step ranges (Canny [0, 0.6], depth [0.2, 1])
+**65.6 dB** / **66.1 dB**; the two references are 12.9 dB apart. The pair stays below the single Canny image's 83 dB (20 steps of two summed
+residual sets amplify float rounding; the images agree visually). Not run: SDXL Canny + depth (diffusers/controlnet-depth-sdxl-1.0).
 
 <a id="flux-controlnet"></a>
 FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or

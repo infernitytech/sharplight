@@ -197,6 +197,14 @@ public static class WellKnown
     public const string PredictContactsGraph = "predict_contacts";
     /// <summary>Name of the output of <see cref="PredictContactsGraph"/>: per row and channel (layer-major, then head) D query values, then D key values.</summary>
     public const string AttentionQueriesKeysOutput = "attention_qk";
+    /// <summary>
+    /// Packed-sequence graph of a protein language model with a folding head (ESMFold) with the inputs of <see cref="EmbedGraph"/>: output
+    /// <see cref="FoldingSequenceStateOutput"/> [T, C_s], per token the folding trunk's initial sequence state (every hidden state of the language
+    /// model mixed and projected); the folding trunk and the structure module run on the host.
+    /// </summary>
+    public const string PredictStructureGraph = "predict_structure";
+    /// <summary>Name of the output of <see cref="PredictStructureGraph"/>.</summary>
+    public const string FoldingSequenceStateOutput = "sequence_state";
     /// <summary>Name of the output of <see cref="SparseEmbedGraph"/>.</summary>
     public const string SparseEmbeddingsOutput = "sparse_embeddings";
     /// <summary>

@@ -31,4 +31,28 @@ public static partial class StandardOps
 
         return [new TensorType(DataType.F32, x)];
     });
+
+    /// <summary>
+    /// Modal (diagonal complex) linear recurrence, one call per layer: the long convolution of a Hyena operator whose filter is
+    /// <c>h[t] = Re Σₙ r[c,n]·p[c,n]^t</c> (StripedHyena / Evo), run as its recurrence. Inputs, in order: <c>x</c> [T, C] f32; <c>poles</c> [C, N, 2] f32
+    /// (p as (re, im)); <c>residues</c> [C, N, 2] f32 (r as (re, im)); <c>state</c> State [C, N, 2] f32 (the op reads it, advances it by the T tokens and
+    /// writes it back: declare it in the node's writes). Per token t and channel c: <c>S[c,n] = p[c,n]·S[c,n] + x[t,c]</c> (complex), then
+    /// <c>y[t,c] = Σₙ Re(r[c,n]·S[c,n])</c>, so <c>y[t] = Σ_{k≤t} h[k]·x[t−k]</c>. Output y [T, C] f32. Multi-sequence form (see <c>MultiSequence</c>):
+    /// fifth input = sequence runs [U, 4] i32 and state [S, C, N, 2]; each run continues its slot's state and a run starting at position 0 starts from
+    /// zero state.
+    /// </summary>
+    /// <remarks>
+    /// Snapshot form (<see cref="RecurrentSnapshots"/>): after the runs table, the snapshots table. Rollback form (<see cref="RecurrentRollback"/>):
+    /// then the commits table and the record state (a record row is x, C floats).
+    /// </remarks>
+    public static readonly OpSchema ModalScan = new("ModalScan", OpCategory.Composite, 4, 8, (i, a) =>
+    {
+        var x = i[0].Shape;
+        if (x.Rank != 2)
+        {
+            throw new ArgumentException("ModalScan x must be [T, C].");
+        }
+
+        return [new TensorType(DataType.F32, x)];
+    });
 }
