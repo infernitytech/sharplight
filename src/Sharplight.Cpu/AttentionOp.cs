@@ -35,7 +35,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly int _dv;
     private readonly bool _kHalf;
     private readonly bool _vHalf;
-    private readonly WeightFormat? _kQuant;   // q8_0 / q4_0 / f8e4m3_b32 caches: rows are dequantized before use
+    private readonly WeightFormat? _kQuant;   // q8_0 / q4_0 / f8e4m3_b32 / f8e4m3 caches: rows are dequantized before use
     private readonly WeightFormat? _vQuant;
     private readonly Action<int> _body;
     private readonly TRef? _rows;        // multi-sequence: [T, 4] (slot, pos, ...) per query row
@@ -476,7 +476,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                     float dot;
                     if (_kQuant is { } kFormat)
                     {
-                        Quant.Dequantize(kFormat, _k.P + off / 32 * Quant.BlockBytes(kFormat), _d, rowBuf);
+                        Quant.Dequantize(kFormat, _k.P + off / Quant.BlockSize(kFormat) * Quant.BlockBytes(kFormat), _d, rowBuf);
                         dot = Simd.Dot(q, rowBuf, _d);
                     }
                     else
@@ -590,7 +590,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                     long off = (slot >= 0 ? _pages!.Row(slot, j) : kvBase + j) * vs0 + hk * vs1;
                     if (_vQuant is { } vFormat)
                     {
-                        Quant.Dequantize(vFormat, _v.P + off / 32 * Quant.BlockBytes(vFormat), _dv, rowBuf);
+                        Quant.Dequantize(vFormat, _v.P + off / Quant.BlockSize(vFormat) * Quant.BlockBytes(vFormat), _dv, rowBuf);
                         Simd.Axpy(o, rowBuf, sc[entry], _dv);
                     }
                     else if (_vHalf)

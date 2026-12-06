@@ -16,7 +16,7 @@ public static class FootprintEstimate
     /// <param name="downloadBytes">The model's download size (weights, plus a vision projector when it has one).</param>
     /// <param name="context">The context length per sequence, in tokens.</param>
     /// <param name="slots">Parallel sequences.</param>
-    /// <param name="kvCacheType">The KV cache type (<c>f16</c>, <c>q8_0</c>, <c>q4_0</c>, <c>f8e4m3_b32</c>, <c>f32</c>).</param>
+    /// <param name="kvCacheType">The KV cache type (<c>f16</c>, <c>q8_0</c>, <c>q4_0</c>, <c>f8e4m3_b32</c>, <c>f8e4m3</c>, <c>f32</c>).</param>
     /// <param name="batchTokens">Rows per prompt pass.</param>
     /// <param name="layers">Layers with a KV cache, when known.</param>
     /// <param name="kvElementsPerTokenLayer">KV cache elements per token and layer (keys and values), when known.</param>
@@ -56,6 +56,7 @@ public static class FootprintEstimate
         "f32" => 4,
         "q8_0" => 34.0 / 32,
         "f8e4m3_b32" => 36.0 / 32,
+        "f8e4m3" => 1,
         "q4_0" => 18.0 / 32,
         _ => 2,
     };

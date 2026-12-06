@@ -86,9 +86,9 @@ public class TaskLoadOptions
     public int ContextLength { get; set; }
 
     /// <summary>
-    /// Element type of the attention KV caches: f16, f32, or the block-quantized q8_0 (about half the memory of f16) / q4_0 (about a
-    /// quarter); caches whose rows per head are not whole 32-value blocks stay f16. Null (default): the model's, f16 or f8e4m3_b32 for a checkpoint
-    /// that declares an FP8 KV cache (docs/kv-cache.md), and a package (<c>.slm</c>) keeps the type it was built with. A type set here is honoured for packages too, by rebuilding their graphs from the stored weights and metadata;
+    /// Element type of the attention KV caches: f16, f32, the block-quantized q8_0 (about half the memory of f16) / f8e4m3_b32 / q4_0 (about a
+    /// quarter), or f8e4m3 (E4M3 codes without a scale, half of f16); caches whose rows per head are not whole 32-value blocks stay f16. Null
+    /// (default): the model's, f16, or for a checkpoint that declares an FP8 KV cache f8e4m3 (unit k / v scales) or f8e4m3_b32 (docs/kv-cache.md), and a package (<c>.slm</c>) keeps the type it was built with. A type set here is honoured for packages too, by rebuilding their graphs from the stored weights and metadata;
     /// the load fails when the package cannot be rebuilt (see <see cref="PackageGraphs"/>; f16 keeps a package's smaller caches unless
     /// <see cref="AdapterOptions.PackageGraphs"/> is <see cref="PackageGraphs.Rebuild"/>). The only home of the setting: loads pass it to the
     /// architecture adapter (<see cref="AdapterOptions.KvCacheType"/>).

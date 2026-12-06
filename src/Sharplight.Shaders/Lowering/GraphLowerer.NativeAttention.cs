@@ -80,16 +80,27 @@ internal sealed partial class GraphLowerer
     {
         long keys = NativeAttentionKeys(Math.Max(plan.D, plan.DV));
         int block = NativeAttentionRawBlockBytes(plan);
-        // FN_F8REG pads raw key rows of head sizes 256 and 512 by 16 bytes (FN_KRS).
-        long keyPad = registers && plan.D >= 256 ? 16 : 0;
+        // FN_F8REG pads raw key rows of head sizes 256 and 512, and f8e4m3 rows (D bytes), by 16 bytes (FN_KRS).
+        long keyPad = registers && (plan.D >= 256 || plan.K.Type == DataType.F8E4M3) ? 16 : 0;
         return (int)(block > 0 ? keys * ((plan.D + plan.DV) / 32 * block + keyPad) : keys * (plan.D + plan.DV) * 2);
     }
 
     /// <summary>
     /// Bytes per 32-value block of the raw cache rows <c>attn_prefill_native.cu</c> stages and converts (<c>FN_RAW</c>): 36 for
-    /// f8e4m3_b32 (<see cref="NativeAttentionFp8"/>), 34 for q8_0 (<see cref="NativeAttentionQ8"/>), 0 for f16 caches.
+    /// f8e4m3_b32 and 32 for f8e4m3 (<see cref="NativeAttentionFp8"/>), 34 for q8_0 (<see cref="NativeAttentionQ8"/>), 0 for f16 caches.
     /// </summary>
-    private static int NativeAttentionRawBlockBytes(AttentionPlan plan) => NativeAttentionFp8(plan) ? 36 : NativeAttentionQ8(plan) ? 34 : 0;
+    private static int NativeAttentionRawBlockBytes(AttentionPlan plan)
+        => NativeAttentionFp8(plan) ? (plan.K.Type == DataType.F8E4M3 ? 32 : 36) : NativeAttentionQ8(plan) ? 34 : 0;
+
+    /// <summary>
+    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32 or both f8e4m3 (per-tensor FP8 without a scale, #1956),
+    /// the FP8 caches the native attention kernels read as raw rows.
+    /// </summary>
+    private static bool Fp8KvCaches(AttentionPlan plan)
+        => (plan.K.Type == DataType.F8E4M3_B32 || plan.K.Type == DataType.F8E4M3) && plan.V.Type == plan.K.Type;
+
+    /// <summary>The <c>FN_KVF8</c> / <c>ND_KVF8</c> form of <paramref name="plan"/>'s FP8 caches: 1 for f8e4m3_b32, 2 for f8e4m3.</summary>
+    private static string Fp8KvForm(AttentionPlan plan) => plan.K.Type == DataType.F8E4M3 ? "2" : "1";
 
     /// <summary>
     /// Dynamic shared memory of <c>attn_prefill_native.cu</c> with <paramref name="stages"/> stages: the stages, the score exchange and,
@@ -109,11 +120,10 @@ internal sealed partial class GraphLowerer
     private int NativeAttentionSharedBytes(AttentionPlan plan) => NativeAttentionSharedBytes(plan, NativeAttentionStages(plan), NativeAttentionFp8Registers(plan));
 
     /// <summary>
-    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32, which <c>attn_prefill_native.cu</c> reads as raw rows
-    /// (<c>FN_KVF8</c>) unless <c>SHARPLIGHT_NATIVE_ATTN_F8=0</c>.
+    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32 or both f8e4m3 (<see cref="Fp8KvCaches"/>), which
+    /// <c>attn_prefill_native.cu</c> reads as raw rows (<c>FN_KVF8</c>) unless <c>SHARPLIGHT_NATIVE_ATTN_F8=0</c>.
     /// </summary>
-    private static bool NativeAttentionFp8(AttentionPlan plan)
-        => DiagnosticSwitches.NativeAttentionFp8 && plan.K.Type == DataType.F8E4M3_B32 && plan.V.Type == DataType.F8E4M3_B32;
+    private static bool NativeAttentionFp8(AttentionPlan plan) => DiagnosticSwitches.NativeAttentionFp8 && Fp8KvCaches(plan);
 
     /// <summary>
     /// True when <paramref name="plan"/>'s key and value caches are both q8_0, which <c>attn_prefill_native.cu</c> reads as raw rows
@@ -188,7 +198,7 @@ internal sealed partial class GraphLowerer
         macros["FN_HG"] = headGroups ? "1" : "0";
         if (NativeAttentionFp8(plan))
         {
-            macros["FN_KVF8"] = "1";
+            macros["FN_KVF8"] = Fp8KvForm(plan);
             macros["FN_F8REG"] = NativeAttentionFp8Registers(plan) ? "1" : "0";
         }
         else if (NativeAttentionQ8(plan))
@@ -348,7 +358,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when the split-K decode attention of <paramref name="plan"/> runs on the hand-written tensor-core kernel
     /// (<see cref="DeviceFeatures.NativeAttention"/>, <c>attn_decode_native.cu</c>) in place of <c>decode</c>: f16 caches (q8_0 caches too at
-    /// head sizes 256 / 512, <see cref="NativeWideDecodeQ8"/>; f8e4m3_b32 caches at 64 / 128, <see cref="NativeDecodeFp8"/>), equal key and
+    /// head sizes 256 / 512, <see cref="NativeWideDecodeQ8"/>; f8e4m3_b32 / f8e4m3 caches at 64 / 128, <see cref="NativeDecodeFp8"/>), equal key and
     /// value head sizes of 64, 128, 256 or 512 (the wide form above 128 when its ring fits the shared memory), at most 8 heads per block,
     /// the forms <see cref="NativeFlashAttention"/> serves (no score biases, spans, masks, selections, compressed entries or relative
     /// biases). The fused combine of narrow groups keeps <c>decode</c> only with <c>SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1</c> (#679).
@@ -410,11 +420,10 @@ internal sealed partial class GraphLowerer
         => DiagnosticSwitches.NativeWideDecodeQ8 && plan.K.Type == DataType.Q8_0 && plan.V.Type == DataType.Q8_0;
 
     /// <summary>
-    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32, which the form for head sizes 64 and 128 reads
-    /// (<c>ND_KVF8</c>) unless <c>SHARPLIGHT_NATIVE_DECODE_F8=0</c>.
+    /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32 or both f8e4m3 (<see cref="Fp8KvCaches"/>), which the
+    /// form for head sizes 64 and 128 reads (<c>ND_KVF8</c> 1 / 2) unless <c>SHARPLIGHT_NATIVE_DECODE_F8=0</c>.
     /// </summary>
-    private static bool NativeDecodeFp8(AttentionPlan plan)
-        => DiagnosticSwitches.NativeDecodeFp8 && plan.K.Type == DataType.F8E4M3_B32 && plan.V.Type == DataType.F8E4M3_B32;
+    private static bool NativeDecodeFp8(AttentionPlan plan) => DiagnosticSwitches.NativeDecodeFp8 && Fp8KvCaches(plan);
 
     /// <summary>
     /// <c>attn_decode_native.cu</c> for the macros <paramref name="decodeMacros"/> of <c>decode</c> (the plan's and the split rule's); it
@@ -441,7 +450,7 @@ internal sealed partial class GraphLowerer
 
         if (NativeDecodeFp8(plan))
         {
-            macros["ND_KVF8"] = "1";
+            macros["ND_KVF8"] = Fp8KvForm(plan);
         }
 
         int shared = 0;

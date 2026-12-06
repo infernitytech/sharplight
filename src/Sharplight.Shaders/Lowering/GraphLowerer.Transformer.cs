@@ -148,7 +148,7 @@ internal sealed partial class GraphLowerer
         var wq = NormWeight(queryNorm);
         var wk = NormWeight(keyNorm);
         bool Rows3(TensorRef r) => r.Rank == 3 && r.Strides[2] == 1;
-        bool f8 = kc.Type == DataType.F8E4M3_B32 && RopeQkvWarp;
+        bool f8 = (kc.Type == DataType.F8E4M3_B32 || kc.Type == DataType.F8E4M3) && RopeQkvWarp;
         if (!Rows3(xq) || !Rows3(xk) || !Rows3(xv) || kc.Rank != 3 || vc.Rank != 3 || kc.Type != vc.Type
             || (kc.Type != DataType.F16 && kc.Type != DataType.F32 && !f8) || !pos.IsDense
             || (queryNorm is not null && wq is null) || (keyNorm is not null && wk is null)
@@ -198,7 +198,7 @@ internal sealed partial class GraphLowerer
             ("NORM_Q", queryNorm is not null), ("EPS_Q", queryNorm?.Attributes.Get<float>("eps") ?? 0f),
             ("NORM_K", keyNorm is not null), ("EPS_K", keyNorm?.Attributes.Get<float>("eps") ?? 0f),
             ("CACHE_F16", kc.Type == DataType.F16),
-            ("CACHE_F8", f8),
+            ("CACHE_F8", !f8 ? 0 : kc.Type == DataType.F8E4M3 ? 2 : 1),
             ("RT_N_PAST", seq is not null ? 0 : Slot(keyWrite)),
             ("MULTI_SEQ", seq is not null),
             ("SLOT_CTX", seq is null ? 0 : SlotContext(keyWrite, kc)),

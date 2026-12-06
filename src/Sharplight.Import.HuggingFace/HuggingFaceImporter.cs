@@ -259,6 +259,10 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             if (HfKvCacheScheme.Declared(config, modelOpt?.RootElement) is { } kvCacheQuantization)
             {
                 md[CanonicalKeys.KvCacheQuantization] = kvCacheQuantization;
+                if (kvCacheQuantization == HfKvCacheScheme.Fp8)
+                {
+                    md[CanonicalKeys.KvCacheUnitScales] = HfKvCacheScheme.UnitScales(checkpoint.Tensors);
+                }
             }
 
             var weights = HfQuantizedHead.Apply(mapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization), options), options);

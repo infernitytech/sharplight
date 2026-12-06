@@ -45,10 +45,16 @@ public static class CanonicalKeys
     /// The KV cache quantization a checkpoint declares (string; absent when it declares none): <c>fp8</c> for an 8-bit float (E4M3) cache
     /// (NVIDIA ModelOpt <c>kv_cache_quant_algo: FP8</c>, compressed-tensors <c>kv_cache_scheme</c> with <c>num_bits 8</c> and <c>type float</c>),
     /// the checkpoint's own token for anything else. When the load does not set a KV cache type
-    /// (<see cref="AdapterOptions.RequireKvCacheType"/> unset), <c>fp8</c> builds the caches as <c>f8e4m3_b32</c> (#1023); the checkpoint's static
-    /// per-tensor k / v scales are not used (the blocks carry their own scales).
+    /// (<see cref="AdapterOptions.RequireKvCacheType"/> unset), <c>fp8</c> builds the caches as <c>f8e4m3</c> (vLLM's FP8 cache: one E4M3 code
+    /// per value, #1956) when <see cref="KvCacheUnitScales"/> is true, else as <c>f8e4m3_b32</c> (#1023; blocks with their own scales).
     /// </summary>
     public const string KvCacheQuantization = "general.kv_cache_quantization";
+
+    /// <summary>
+    /// With <see cref="KvCacheQuantization"/> <c>fp8</c> (bool): true when the checkpoint's static per-tensor k / v cache scales are all 1 or
+    /// absent, so its declared cache is plain E4M3 codes of the values (<c>f8e4m3</c>, #1956). Absent in packages converted before #1956.
+    /// </summary>
+    public const string KvCacheUnitScales = "general.kv_cache_unit_scales";
 
     /// <summary>Tokenizer family (string), for example "bpe", "spm" or "wordpiece".</summary>
     public const string TokenizerModel = "tokenizer.model";

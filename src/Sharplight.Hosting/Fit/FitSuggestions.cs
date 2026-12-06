@@ -187,7 +187,7 @@ public sealed class FitSuggestions
         {
             "f32" => ["f16", "q8_0", "q4_0"],
             "f16" => ["q8_0", "q4_0"],
-            "q8_0" or "f8e4m3_b32" => ["q4_0"],
+            "q8_0" or "f8e4m3_b32" or "f8e4m3" => ["q4_0"],
             _ => [],
         };
         await AddBestAsync(changes, FitChangeKind.SmallerKvCache, report, memory, [.. smallerKv.Select(type => settings with { KvCacheType = type })],
@@ -325,7 +325,7 @@ public sealed class FitSuggestions
     public static string? OtherKvCacheType(string type) => type switch
     {
         "f16" => "q8_0",
-        "q8_0" or "q4_0" or "f8e4m3_b32" or "f32" => "f16",
+        "q8_0" or "q4_0" or "f8e4m3_b32" or "f8e4m3" or "f32" => "f16",
         _ => null,
     };
 

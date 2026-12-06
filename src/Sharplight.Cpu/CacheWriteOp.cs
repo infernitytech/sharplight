@@ -159,7 +159,7 @@ internal sealed unsafe class CacheWriteOp : CpuOp
             }
             else if (_quantized is { } format)
             {
-                Quant.Quantize(format, src, _rowLen, _state.P + dstElem / 32 * Quant.BlockBytes(format));
+                Quant.Quantize(format, src, _rowLen, _state.P + dstElem / Quant.BlockSize(format) * Quant.BlockBytes(format));
             }
             else if (type == DataType.F16) { ushort* d = (ushort*)_state.P + dstElem; for (long i = 0; i < _rowLen; i++)
                 {

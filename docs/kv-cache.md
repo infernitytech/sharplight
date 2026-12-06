@@ -94,8 +94,9 @@ Formats (per row of `head_dim` values, blocks of 32 along `head_dim`, the GGUF b
 | Q8_0 | 34 (f16 scale + 32 × i8) | 0.53x | scale amax / 127, round to nearest |
 | Q4_0 | 18 (f16 scale + 32 × 4 bit) | 0.28x | scale = value of largest magnitude / -8 (llama.cpp's reference quantiser) |
 | F8E4M3_B32 | 36 (f32 scale + 32 × E4M3) | 0.56x | scale amax / 448, E4M3 codes rounded to nearest even (the block-scaled FP8 weight layout `f8e4m3_b32`) |
+| F8E4M3 | 32 (32 × E4M3, no scale) | 0.5x | the values' own E4M3 codes, rounded to nearest even and saturated at ±448: vLLM's FP8 KV cache with a unit per-tensor scale (#1956); kernels read it as 32-value blocks without a scale |
 
-Selecting it: `LlmLoadOptions.KvCacheType` (overrides `AdapterOptions.KvCacheType`), `--kv-type f16|f32|q8_0|q4_0|f8e4m3_b32` in the CLI
+Selecting it: `LlmLoadOptions.KvCacheType` (overrides `AdapterOptions.KvCacheType`), `--kv-type f16|f32|q8_0|q4_0|f8e4m3_b32|f8e4m3` in the CLI
 and in `sharplight serve`. The adapters declare each KV state through `AdapterOptions.KvCacheTypeFor(row length)`: a cache whose
 rows per head are not whole 32-value blocks stays F16, and `TaskModel.Load` logs how many did. K and V share one type, and the
 MLA latent cache (one row holds keys and values) is quantised as a whole. `EstimateFootprint` and placement size states from
@@ -105,10 +106,12 @@ Checkpoints that declare an FP8 KV cache (#1023, benchmarks.md §334): NVIDIA Mo
 `quantization_config` `kv_cache_quant_algo: "FP8"`, e.g. nvidia/Qwen3-8B-FP4) and compressed-tensors checkpoints with a `kv_cache_scheme`
 of `num_bits` 8 / `type` float. The Hugging Face importer records the declaration as `general.kv_cache_quantization` (`fp8`; other
 declarations, e.g. ModelOpt `NVFP4` or an int8 scheme, keep their own token and are only logged), and `ArchitectureCatalog` builds such
-a checkpoint's caches as `f8e4m3_b32` when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
-unset, no `--kv-type`, Studio's *Auto (model's default)* KV cache choice, the default of its settings since #1056), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. The
-checkpoints' static per-tensor `k_scale` / `v_scale` (and vLLM's `q_scale`) are not read: the `f8e4m3_b32` blocks carry their own
-dynamic scale per 32 values, so no calibration is needed. A package converted from such a checkpoint stores FP8 caches (its build
+a checkpoint's caches as `f8e4m3` when its static `k_scale` / `v_scale` tensors are all 1 or absent (`general.kv_cache_unit_scales`, #1956:
+then vLLM's FP8 cache holds the values' own E4M3 codes, and so does `f8e4m3`), else as `f8e4m3_b32`, when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
+unset, no `--kv-type`, Studio's *Auto (model's default)* KV cache choice, the default of its settings since #1056), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. Static
+scales other than 1 are not applied (`f8e4m3` has no scale; such checkpoints get `f8e4m3_b32`, whose blocks carry their own dynamic
+scale per 32 values, so no calibration is needed). On nvidia/Qwen3-8B-FP4 the two FP8 caches are equally close to f16 (KL 0.077 /
+0.078, benchmarks/1956.md) and `f8e4m3` takes 15-17 % less decode attention time. A package converted from such a checkpoint stores FP8 caches (its build
 record says so), and keeps them under `PackageGraphs.Auto` unless another type is requested.
 
 Kernels:
@@ -131,6 +134,12 @@ Kernels:
   the earlier form, both tiles converted into one f16 tile behind a second barrier). Values (and the decode kernel's keys) round
   d · e4m3(q) once to f16, as the generated kernels do. `SHARPLIGHT_NATIVE_DECODE_F8=0` / `SHARPLIGHT_NATIVE_ATTN_F8=0` keep the generated
   kernels. CPU: `Quant.FloatToE4m3` / the FP8 dequantiser.
+- Per-tensor FP8 (`f8e4m3`, #1956): attention.slang reads it as `KV_FP8` blocks of 32 codes without a scale (`KV_FP8_PT`: block bytes
+  32, scale bytes 0, d = 1), `cache_write_q` and `rope_qkv`'s warp form (`CACHE_F8 = 2`) store each value's code. `attn_decode_native.cu`
+  (`ND_KVF8 = 2`) gives each lane a contiguous quarter of a row (two 16-byte loads at head size 128; the head dimensions permuted between
+  Q and K by `ND_DIM`) and converts the codes with `cvt.rn.f16x2.e4m3x2` alone; `attn_prefill_native.cu` (`FN_KVF8 = 2`) runs the
+  f8e4m3_b32 forms with 32-byte blocks and a unit scale, its raw key rows padded by 16 bytes in the stages (`FN_KRS`: rows of 128 bytes
+  would put a fragment's keys on the same banks).
 - Not done: int8 dot products for K (the f16 tile path is used), separate K and V types, the fallback when a backend
   lacks the quantised kernels (both backends have them; an unsupported shape falls back to F16 at definition time).
 

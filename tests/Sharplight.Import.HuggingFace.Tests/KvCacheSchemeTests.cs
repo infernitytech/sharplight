@@ -8,8 +8,9 @@ namespace Sharplight.Import.HuggingFace.Tests;
 
 /// <summary>
 /// A checkpoint's declared KV cache quantization (#1023): ModelOpt's <c>kv_cache_quant_algo</c> and compressed-tensors' <c>kv_cache_scheme</c>
-/// become <see cref="CanonicalKeys.KvCacheQuantization"/>, and a build without a requested KV cache type then gives <c>f8e4m3_b32</c> caches
-/// (as vLLM serves such checkpoints with its FP8 cache); a requested type wins.
+/// become <see cref="CanonicalKeys.KvCacheQuantization"/>, and a build without a requested KV cache type then gives FP8 caches (as vLLM serves
+/// such checkpoints with its FP8 cache): <c>f8e4m3</c> when the checkpoint's k / v scales are 1 (<see cref="CanonicalKeys.KvCacheUnitScales"/>,
+/// #1956), else <c>f8e4m3_b32</c>; a requested type wins.
 /// </summary>
 public sealed class KvCacheSchemeTests
 {
@@ -45,14 +46,40 @@ public sealed class KvCacheSchemeTests
         Assert.Null(HfKvCacheScheme.Declared(plain, none.RootElement));
     }
 
-    [Fact]
-    public void DeclaredFp8GivesBlockScaledFp8Caches()
+    /// <summary>Without the unit-scale record (other scales, or a package converted before #1956): block-scaled FP8.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public void DeclaredFp8GivesBlockScaledFp8Caches(bool? unitScales)
     {
         var log = new List<string>();
-        var def = Build("fp8", new AdapterOptions(), log.Add);
+        var def = Build("fp8", new AdapterOptions(), log.Add, unitScales);
         Assert.All(KvCaches(def), s => Assert.Equal(DataType.F8E4M3_B32, s.Type));
         Assert.Equal(DataType.F8E4M3_B32, def.BuildRecord!.KvCacheType);
         Assert.Contains(log, l => l.Contains("declares an FP8 KV cache", StringComparison.Ordinal));
+    }
+
+    /// <summary>Unit k / v scales (nvidia/Qwen3-8B-FP4's): vLLM's FP8 cache, the E4M3 codes of the values (#1956).</summary>
+    [Fact]
+    public void DeclaredFp8WithUnitScalesGivesPerTensorFp8Caches()
+    {
+        var log = new List<string>();
+        var def = Build("fp8", new AdapterOptions(), log.Add, unitScales: true);
+        Assert.All(KvCaches(def), s => Assert.Equal(DataType.F8E4M3, s.Type));
+        Assert.Equal(DataType.F8E4M3, def.BuildRecord!.KvCacheType);
+        Assert.Contains(log, l => l.Contains("unit k / v scales", StringComparison.Ordinal));
+    }
+
+    /// <summary>A requested FP8 type is taken without the "as requested" note, whichever form the checkpoint's scales give.</summary>
+    [Theory]
+    [InlineData("f8e4m3_b32")]
+    [InlineData("f8e4m3")]
+    public void RequestedFp8TypeIsTaken(string requested)
+    {
+        var log = new List<string>();
+        var def = Build("fp8", new AdapterOptions { KvCacheType = DataType.Get(requested), RequireKvCacheType = true }, log.Add, unitScales: true);
+        Assert.All(KvCaches(def), s => Assert.Equal(DataType.Get(requested), s.Type));
+        Assert.DoesNotContain(log, l => l.Contains("as requested", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -77,7 +104,7 @@ public sealed class KvCacheSchemeTests
 
     private const int Hidden = 64, Heads = 2, Kv = 1, D = 32, Ffn = 64, Vocab = 16, Layers = 2;
 
-    private static ModelDefinition Build(string? declared, AdapterOptions options, Action<string>? log)
+    private static ModelDefinition Build(string? declared, AdapterOptions options, Action<string>? log, bool? unitScales = null)
     {
         var md = new Dictionary<string, object>
         {
@@ -88,6 +115,11 @@ public sealed class KvCacheSchemeTests
         if (declared is not null)
         {
             md[CanonicalKeys.KvCacheQuantization] = declared;
+        }
+
+        if (unitScales is { } unit)
+        {
+            md[CanonicalKeys.KvCacheUnitScales] = unit;
         }
 
         var w = new Dictionary<string, WeightInfo>();

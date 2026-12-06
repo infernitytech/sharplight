@@ -434,8 +434,19 @@ void qkv_rope_head_warp(QkvParams p, float* xb, uint64_t row, float* w, bool nor
 // of the value row, so each 32-value block of the cache is one warp step: its scale amax / 448 from a warp max, then the E4M3 codes
 // rounded to nearest even as cache_write_q writes them (the same arithmetic per value: the separate rope_row / cache_write_q launches
 // store the same bytes).
+//
+// CACHE_F8 == 2 (#1956): f8e4m3 caches (one E4M3 code per value, unit per-tensor scale): the codes of the values themselves, no scale.
 void qkv_store_f8(uint8_t* cache, uint64_t blockStart, float y, uint lane)
 {
+#if CACHE_F8 == 2
+    uint code = e4m3_code(y);
+    uint word = code | (WaveReadLaneAt(code, (lane + 1) & 31) << 8) | (WaveReadLaneAt(code, (lane + 2) & 31) << 16)
+              | (WaveReadLaneAt(code, (lane + 3) & 31) << 24);
+    if ((lane & 3) == 0)
+    {
+        *(uint*)byteAt(cache, blockStart + lane) = word;
+    }
+#else
     float amax = WaveActiveMax(abs(y));
     float d = amax / 448.0;
     float id = d > 0 ? 1.0 / d : 0.0;
@@ -451,6 +462,7 @@ void qkv_store_f8(uint8_t* cache, uint64_t blockStart, float y, uint lane)
     {
         *(uint*)(blk + 4 + lane) = word;
     }
+#endif
 }
 
 // Key head hh of row t into the f8e4m3_b32 key cache: element e = 32 k + lane per step (its pair partner read alongside).

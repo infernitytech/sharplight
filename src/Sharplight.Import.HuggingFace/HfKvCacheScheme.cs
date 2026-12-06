@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -8,9 +9,10 @@ namespace Sharplight.Import.HuggingFace;
 /// compressed-tensors' <c>kv_cache_scheme</c> (<c>num_bits</c>, <c>type</c>; also written by ModelOpt's exporter).
 /// </summary>
 /// <remarks>
-/// vLLM serves such checkpoints with an FP8 KV cache by default (<c>--kv-cache-dtype auto</c> follows the checkpoint). The static
-/// per-tensor <c>k_scale</c> / <c>v_scale</c> tensors these checkpoints carry are not read: Sharplight's <c>f8e4m3_b32</c> cache scales
-/// every 32 values of a row dynamically.
+/// vLLM serves such checkpoints with an FP8 KV cache by default (<c>--kv-cache-dtype auto</c> follows the checkpoint), E4M3 codes of the
+/// values divided by the static per-tensor <c>k_scale</c> / <c>v_scale</c>. Where those are all 1 (or absent; <see cref="UnitScales"/>,
+/// recorded as <see cref="Models.CanonicalKeys.KvCacheUnitScales"/>) Sharplight builds the same cache, <c>f8e4m3</c> (#1956); otherwise its
+/// <c>f8e4m3_b32</c> cache, which scales every 32 values of a row dynamically.
 /// </remarks>
 internal static class HfKvCacheScheme
 {
@@ -32,6 +34,25 @@ internal static class HfKvCacheScheme
         }
 
         return config.TryGetQuantization("quantization_config", out var settings) ? FromSettings(settings) : null;
+    }
+
+    /// <summary>
+    /// True when every static per-tensor KV cache scale of the checkpoint (tensors named <c>*.k_scale</c> / <c>*.v_scale</c>) is 1, or it has
+    /// none: an <c>f8e4m3</c> cache (codes of the values themselves) then holds what vLLM's FP8 cache holds.
+    /// </summary>
+    /// <param name="tensors">The checkpoint's tensors by name.</param>
+    public static bool UnitScales(IReadOnlyDictionary<string, SafetensorsTensor> tensors)
+    {
+        foreach (var (name, tensor) in tensors)
+        {
+            if ((name.EndsWith(".k_scale", StringComparison.Ordinal) || name.EndsWith(".v_scale", StringComparison.Ordinal))
+                && tensor.DecodeScales().Any(static s => s != 1f))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string? FromSettings(JsonElement settings)

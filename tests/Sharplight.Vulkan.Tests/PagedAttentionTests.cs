@@ -27,6 +27,9 @@ public sealed class PagedAttentionTests
     [InlineData("f8e4m3_b32", 64, 64, 8, 2)]
     [InlineData("f8e4m3_b32", 128, 128, 16, 4)]   // FP8 rows on CUDA's tensor-core decode kernel (ND_KVF8)
     [InlineData("f8e4m3_b32", 128, 128, 32, 8)]
+    [InlineData("f8e4m3", 64, 64, 8, 2)]   // per-tensor FP8 rows (#1956): ND_KVF8 = 2 on CUDA
+    [InlineData("f8e4m3", 128, 128, 16, 4)]
+    [InlineData("f8e4m3", 128, 128, 32, 8)]
     [InlineData("f32", 64, 64, 4, 4)]
     [InlineData("f16", 576, 512, 16, 1)]   // latent attention (fa_mqa)
     [InlineData("q4_0", 288, 256, 40, 1)]
@@ -82,6 +85,10 @@ public sealed class PagedAttentionTests
     [InlineData("f8e4m3_b32", 64, 64, 8, 2, 17)]
     [InlineData("f8e4m3_b32", 256, 256, 8, 2, 40)]   // Gemma 4 E4B's window / global layers over FP8 rows: fe (#1325)
     [InlineData("f8e4m3_b32", 512, 512, 16, 2, 0)]
+    [InlineData("f8e4m3", 64, 64, 8, 2, 17)]
+    [InlineData("f8e4m3", 128, 128, 16, 4, 0)]
+    [InlineData("f8e4m3", 256, 256, 8, 2, 40)]
+    [InlineData("f8e4m3", 512, 512, 16, 2, 0)]
     public void PagedSingleRunPrompts(string cacheType, int D, int valueDims, int Hq, int Hkv, int window)
     {
         var script = new List<(int Slot, int Tokens)[]>
@@ -111,6 +118,7 @@ public sealed class PagedAttentionTests
     [InlineData("f16", 256, 8, 2, 40)]
     [InlineData("f16", 512, 16, 2, 0)]
     [InlineData("f8e4m3_b32", 256, 8, 2, 40)]
+    [InlineData("f8e4m3", 128, 16, 4, 0)]
     public void PagedMultiRunPrompts(string cacheType, int D, int Hq, int Hkv, int window)
     {
         const int slots = 72, slotContext = 256;
@@ -138,6 +146,7 @@ public sealed class PagedAttentionTests
     [InlineData("q8_0", 64, 64, 8, 2)]
     [InlineData("f8e4m3_b32", 128, 128, 32, 8)]
     [InlineData("f8e4m3_b32", 64, 64, 8, 2)]
+    [InlineData("f8e4m3", 128, 128, 32, 8)]
     public void ManySequencesDecodeOneRowEach(string cacheType, int D, int valueDims, int Hq, int Hkv)
     {
         const int slots = 72;
@@ -157,6 +166,7 @@ public sealed class PagedAttentionTests
     [Theory]
     [InlineData("f16", 64, 32, 8)]
     [InlineData("f8e4m3_b32", 64, 32, 8)]
+    [InlineData("f8e4m3", 128, 32, 8)]
     [InlineData("f16", 128, 32, 4)]
     public void ManySequencesLongContextsDecode(string cacheType, int D, int Hq, int Hkv)
     {

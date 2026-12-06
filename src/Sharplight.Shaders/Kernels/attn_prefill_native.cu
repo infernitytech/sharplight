@@ -37,6 +37,9 @@
 // and a second barrier publishes it before the products. The next iteration's first barrier keeps the conversion from overwriting a
 // tile a warp still reads.
 //
+// FN_KVF8 == 2 (#1956): f8e4m3 caches (one E4M3 code per value, no scale; vLLM's FP8 KV cache): the f8e4m3_b32 forms with 32-byte
+// blocks and a unit scale (FN_QSB = 0).
+//
 // FN_F8REG (#1076; FN_KVF8, FN_STAGES >= 3): no second barrier. Each warp builds its key fragments of S = Q · Kᵀ in registers from the
 // raw stage (four E4M3 codes per 32-bit load as two f16x2, the exact code values; the query fragments take the codes' order within each
 // 16-value K step) and applies the block scales to the scores: per 32-value
@@ -44,7 +47,7 @@
 // The value rows still become f16 (d * e4m3 rounded once, as FN_RAW), but one tile ahead, into a double-buffered value tile: while the
 // warps multiply tile j0, the block converts the values of tile j0 + FN_BC (whose raw rows completed before the iteration's barrier), and
 // the next iteration's barrier publishes them. A stage's raw key rows are FN_KRS bytes apart (16 bytes of padding at head sizes 256 and
-// 512, where rows of 288 / 576 bytes would put the 8 keys of a fragment on 2 / 4 banks).
+// 512, where rows of 288 / 576 bytes would put the 8 keys of a fragment on 2 / 4 banks, and for f8e4m3 rows of D bytes, a multiple of 128).
 //
 // Macros: HQ, HKV, D, DV (multiples of 64 up to 256), VRS (value row stride), QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP,
 // HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED, PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, FN_WARPS (4 or 8), FN_MR (16-row fragments per
@@ -183,13 +186,14 @@
 #define FN_F8REG 0
 #endif
 #if FN_RAW
-#define FN_QBB (FN_KVQ8 ? 34 : 36)  // bytes of a 32-value block: f16 scale + 32 int8 (q8_0), or f32 scale + 32 E4M3 (f8e4m3_b32)
+#define FN_QSB (FN_KVQ8 ? 2 : FN_KVF8 == 2 ? 0 : 4)   // scale bytes in front of a 32-value block (f8e4m3: none)
+#define FN_QBB (32 + FN_QSB)        // bytes of a 32-value block: f16 scale + 32 int8 (q8_0), f32 scale + 32 E4M3 (f8e4m3_b32), 32 E4M3
 #define FN_RB (D / 32 * FN_QBB)     // bytes of a raw key row
 #define FN_VB (DV / 32 * FN_QBB)    // bytes of a raw value row (the first DV values of a cache row of VRS)
 #define FN_VRB (VRS / 32 * FN_QBB)  // bytes between value rows in the cache
 #define FN_CP ((FN_RB % 16 == 0 && FN_VB % 16 == 0 && FN_VRB % 16 == 0) ? 16 : 8)   // bytes per cp.async
 #if FN_F8REG
-#define FN_KRS (FN_RB + (D >= 256 ? 16 : 0))   // bytes between raw key rows of a stage (FN_F8REG)
+#define FN_KRS (FN_RB + (D >= 256 || FN_KVF8 == 2 ? 16 : 0))   // bytes between raw key rows of a stage (FN_F8REG)
 #else
 #define FN_KRS FN_RB
 #endif
@@ -627,8 +631,12 @@ __device__ __forceinline__ void fn_convert(const unsigned char* raw, unsigned sh
         }
         *(uint4*)(tile + r * width + ((c ^ (r & 7)) * 8)) = make_uint4(w[0], w[1], w[2], w[3]);
 #else
+#if FN_KVF8 == 2
+        const float d256 = 256.0f;
+#else
         const float d256 = *(const float*)blk * 256.0f;
-        const fn_u32 q0 = *(const fn_u32*)(blk + 4 + (c % 4) * 8), q1 = *(const fn_u32*)(blk + 8 + (c % 4) * 8);
+#endif
+        const fn_u32 q0 = *(const fn_u32*)(blk + FN_QSB + (c % 4) * 8), q1 = *(const fn_u32*)(blk + FN_QSB + 4 + (c % 4) * 8);
         *(uint4*)(tile + r * width + ((c ^ (r & 7)) * 8)) = make_uint4(fn_f8x2(q0, d256), fn_f8x2(q0 >> 16, d256), fn_f8x2(q1, d256),
                                                                        fn_f8x2(q1 >> 16, d256));
 #endif
@@ -1208,12 +1216,27 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #pragma unroll
             for (fn_u32 nb = 0; nb < FN_NB; nb++)
             {
-                const unsigned char* krow = kraw + (nb * 8 + g) * FN_KRS + 4 + 4 * c4;
+                const unsigned char* krow = kraw + (nb * 8 + g) * FN_KRS + FN_QSB + 4 * c4;
                 const unsigned char* srow = kraw + (nb * 8 + 2 * c4) * FN_KRS;
 #pragma unroll
                 for (fn_u32 kb = 0; kb < FN_ND / 2; kb++)
                 {
                     const fn_u32 blk = part * (D / FN_DS / 32) + kb;
+#if FN_KVF8 == 2 && FN_F8CVT
+                    // f8e4m3 (#1956): the codes are the values (no scale), so the MMAs accumulate into the scores directly.
+                    (void)srow;
+#pragma unroll
+                    for (fn_u32 half = 0; half < 2; half++)
+                    {
+                        const fn_u32 x = *(const fn_u32*)(krow + blk * FN_QBB + half * 16);
+                        const fn_u32 b0 = fn_e4m3x2<0>(x), b1 = fn_e4m3x2<1>(x);
+#pragma unroll
+                        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                        {
+                            fn_mma(s[mr][nb], qa[mr][kb * 2 + half], b0, b1);
+                        }
+                    }
+#else
                     float t[FN_MR][4];
 #pragma unroll
                     for (fn_u32 mr = 0; mr < FN_MR; mr++)
@@ -1223,7 +1246,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #pragma unroll
                     for (fn_u32 half = 0; half < 2; half++)
                     {
-                        const fn_u32 x = *(const fn_u32*)(krow + blk * 36 + half * 16);
+                        const fn_u32 x = *(const fn_u32*)(krow + blk * FN_QBB + half * 16);
                         const fn_u32 b0 = fn_e4m3x2<0>(x), b1 = fn_e4m3x2<1>(x);
 #pragma unroll
                         for (fn_u32 mr = 0; mr < FN_MR; mr++)
@@ -1231,7 +1254,12 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
                             fn_mma(t[mr], qa[mr][kb * 2 + half], b0, b1);
                         }
                     }
-                    const float d0 = *(const float*)(srow + blk * 36) * FN_F8K, d1 = *(const float*)(srow + FN_KRS + blk * 36) * FN_F8K;
+#if FN_KVF8 == 2
+                    const float d0 = FN_F8K, d1 = FN_F8K;
+                    (void)srow;
+#else
+                    const float d0 = *(const float*)(srow + blk * FN_QBB) * FN_F8K, d1 = *(const float*)(srow + FN_KRS + blk * FN_QBB) * FN_F8K;
+#endif
 #pragma unroll
                     for (fn_u32 mr = 0; mr < FN_MR; mr++)
                     {
@@ -1240,6 +1268,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
                         s[mr][nb][2] = fmaf(d0, t[mr][2], s[mr][nb][2]);
                         s[mr][nb][3] = fmaf(d1, t[mr][3], s[mr][nb][3]);
                     }
+#endif
                 }
             }
         }

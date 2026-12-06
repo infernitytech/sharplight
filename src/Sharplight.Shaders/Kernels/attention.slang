@@ -189,11 +189,13 @@ float score_bias(float* posb, uint h, uint j, uint qp)
 #define SCORE_BIAS(h, j, qp) score_bias((float*)0, h, j, qp)
 #endif
 #endif
-// KV_FP8: f8e4m3_b32 caches, blocks of { f32 d; u8 e4m3[32] } (36 bytes, 4-byte aligned), value = d * e4m3(q).
-#define KV_FP8 (KV_FMT == FMT_F8E4M3_B32)
+// KV_FP8: f8e4m3_b32 caches, blocks of { f32 d; u8 e4m3[32] } (36 bytes, 4-byte aligned), value = d * e4m3(q); or (KV_FP8_PT, #1956)
+// f8e4m3 caches, one E4M3 code per value and no scale (vLLM's FP8 KV cache), read as blocks of 32 codes without a scale (d = 1).
+#define KV_FP8_PT (KV_FMT == FMT_F8E4M3)
+#define KV_FP8 (KV_FMT == FMT_F8E4M3_B32 || KV_FP8_PT)
 #define KV_QUANT (KV_FMT == FMT_Q8_0 || KV_FMT == FMT_Q4_0 || KV_FP8)
-#define KV_BLOCK_BYTES (KV_FP8 ? 36 : KV_FMT == FMT_Q8_0 ? 34 : 18)
-#define KV_SCALE_BYTES (KV_FP8 ? 4 : 2)
+#define KV_BLOCK_BYTES (KV_FP8_PT ? 32 : KV_FP8 ? 36 : KV_FMT == FMT_Q8_0 ? 34 : 18)
+#define KV_SCALE_BYTES (KV_FP8_PT ? 0 : KV_FP8 ? 4 : 2)
 // One byte per value (q8_0, f8e4m3_b32) rather than q4_0's nibbles.
 #define KV_BYTE_QUANTS (KV_FMT == FMT_Q8_0 || KV_FP8)
 
@@ -204,7 +206,9 @@ uint8_t* kv_block(uint8_t* base, uint64_t elem) { return byteAt(base, (elem >> 5
 uint kv_word(uint8_t* blk, uint b) { return uint(*(uint16_t*)(blk + KV_SCALE_BYTES + b)); }
 float kv_scale(uint8_t* blk)
 {
-#if KV_FP8
+#if KV_FP8_PT
+    return 1.0;
+#elif KV_FP8
     return *(float*)blk;
 #else
     return h2f(*(uint16_t*)blk);
@@ -249,7 +253,7 @@ Kv8 load_kv8(uint8_t* cache, uint64_t elem)
     uint b = KV_BYTE_QUANTS ? within : within & 15;
     r.d = kv_scale(blk);
 #if KV_FP8
-    r.q = uint2(*(uint*)(blk + 4 + b), *(uint*)(blk + 8 + b));
+    r.q = uint2(*(uint*)(blk + KV_SCALE_BYTES + b), *(uint*)(blk + KV_SCALE_BYTES + 4 + b));
 #else
     r.q = uint2(kv_word(blk, b) | (kv_word(blk, b + 2) << 16), kv_word(blk, b + 4) | (kv_word(blk, b + 6) << 16));
 #endif
@@ -4729,7 +4733,7 @@ void fm_fetch(out FmTile buf, uint8_t* cache, uint64_t kvRow, uint j0, uint jEnd
             [ForceUnroll] for (uint n = 0; n + 1 < FM_NW; n++) buf.w[k * FM_NW + n] = w[n];
             if (KV_FP8)
             {
-                buf.w[k * FM_NW + FM_NW - 1] = w[FM_NW - 1];   // 4-byte aligned blocks of 9 whole words
+                buf.w[k * FM_NW + FM_NW - 1] = w[FM_NW - 1];   // 4-byte aligned blocks of 9 (f8e4m3: 8) whole words
             }
             else if ((s & 2) != 0)
             {
@@ -4774,7 +4778,7 @@ void fm_store(FmTile buf, uint tid, bool values = false)
                 v[n] = mis ? (buf.w[k * FM_NW + n] >> 16) | hi : buf.w[k * FM_NW + n];
             }
 
-            float d = KV_FP8 ? asfloat(v[0]) : f16tof32(v[0] & 0xFFFF);
+            float d = KV_FP8_PT ? 1.0 : KV_FP8 ? asfloat(v[0]) : f16tof32(v[0] & 0xFFFF);
             uint dst = i / FM_BPR * (FM_KS / 8) + i % FM_BPR * 4;
             [ForceUnroll]
             for (uint c = 0; c < 4; c++)
@@ -4785,7 +4789,7 @@ void fm_store(FmTile buf, uint tid, bool values = false)
                 {
                     uint el = c * 8 + e;
 #if KV_FP8
-                    uint b = 4 + el;
+                    uint b = KV_SCALE_BYTES + el;
                     x[e] = d * e4m3_value(v[b >> 2] >> ((b & 3) * 8));
 #elif KV_FMT == FMT_Q8_0
                     uint b = 2 + el;

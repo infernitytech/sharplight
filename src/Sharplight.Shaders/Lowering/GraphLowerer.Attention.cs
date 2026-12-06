@@ -116,8 +116,12 @@ internal sealed partial class GraphLowerer
     private static (string, object)[] PageMacros(Node n, TensorRef? pages)
         => [("PAGED", pages is not null), ("PAGE_BS", pages is null ? 1 : n.Attributes.Get("block_size", 0L)), ("PAGE_MB", pages is null ? 1 : pages.Shape[1])];
 
-    /// <summary>Whether a KV-cache type is one of the quantized block formats (q8_0, q4_0, f8e4m3_b32) the attention kernels read.</summary>
-    internal static bool IsQuantizedKv(DataType type) => type == DataType.Q8_0 || type == DataType.Q4_0 || type == DataType.F8E4M3_B32;
+    /// <summary>
+    /// Whether a KV-cache type is one of the quantized formats the attention kernels read as 32-value blocks: q8_0, q4_0, f8e4m3_b32 and
+    /// f8e4m3 (one E4M3 code per value without a scale, read as 32-byte blocks with d = 1, #1956).
+    /// </summary>
+    internal static bool IsQuantizedKv(DataType type)
+        => type == DataType.Q8_0 || type == DataType.Q4_0 || type == DataType.F8E4M3_B32 || type == DataType.F8E4M3;
 
     /// <summary>The <c>KV_FMT</c> / <c>DST_FMT</c> kernel id (the <c>FMT_*</c> ids of common.slang) of a KV-cache type.</summary>
     private static int KvFormat(DataType type) => s_weightFormats.TryGetValue(type, out int id) && (type == DataType.F32 || type == DataType.F16 || IsQuantizedKv(type))
@@ -1712,8 +1716,8 @@ internal sealed partial class GraphLowerer
         return kv && paddedD <= 128 && paddedDV <= 128 && sharedBytes <= _opt.MaxSharedMemory;
     }
 
-    /// <summary>The byte-per-value block cache types <c>fe</c> converts into its f16 tiles: q8_0 and f8e4m3_b32 (not q4_0).</summary>
-    private static bool FeByteQuantizedKv(DataType type) => type == DataType.Q8_0 || type == DataType.F8E4M3_B32;
+    /// <summary>The byte-per-value block cache types <c>fe</c> converts into its f16 tiles: q8_0, f8e4m3_b32 and f8e4m3 (not q4_0).</summary>
+    private static bool FeByteQuantizedKv(DataType type) => type == DataType.Q8_0 || type == DataType.F8E4M3_B32 || type == DataType.F8E4M3;
 
     /// <summary>
     /// Whether bidirectional attention on a device without the tensor-core flash kernels runs the f32 encoder flash kernel
