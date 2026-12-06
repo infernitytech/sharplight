@@ -10,7 +10,8 @@ namespace Sharplight.Vulkan.Tests;
 /// must give its single-request text). Until #1110 single rows to 8 rows ran the integer-dot matvec with 8-bit activations (W4A8) and
 /// 9 rows on the FP4 GEMM with FP4 activations (W4A4), and from 65 rows the dual gate / up GEMM stored the down projection's FP4 rows
 /// itself (<c>F4_QOUT</c>), coded differently from <c>quantize_fp4</c>: Qwen3-8B-FP4 served 0 of 16 batched greedy texts as the
-/// single-request ones. Row counts cover the FP4 GEMM's decode tiles (16, 32, 64 rows), its prompt tiles (128 and, past 256 rows, the
+/// single-request ones. Since #1476 the store is on again from 65 rows and every other step codes the down projection's rows as it does
+/// (<c>quantize_fp4</c>'s <c>Q4N_EXACT</c>): the 65-row and larger steps here run the store, the smaller ones the exact coding. Row counts cover the FP4 GEMM's decode tiles (16, 32, 64 rows), its prompt tiles (128 and, past 256 rows, the
 /// wide 256-row tile) and the norm-written FP4 rows (above the SM count). K = 4096 puts the norms of steps up to the SM count on their
 /// 1024-thread form and larger steps on the 256-thread one, whose sums differed in the last bit until #1453 (every weight format; the row's
 /// FP4 global scale then moved by an ulp); the 256-thread form now sums in the wide form's order.
