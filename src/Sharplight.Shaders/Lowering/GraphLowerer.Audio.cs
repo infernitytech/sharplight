@@ -100,51 +100,6 @@ internal sealed partial class GraphLowerer
     private const long Conv1dMidRowMinRows = 2;
 
     /// <summary>
-    /// Metal's (#1046, Apple M6, <c>BenchTests.Conv1dLayerStack</c>: 256 dependent layers per execution) weight elements from which a dense
-    /// Conv1d takes the im2col form from 1 output row, in place of <see cref="Conv1dFewRowMinProduct"/>. Each im2col layer is three dependent
-    /// launches, which cost ~1-2 µs of barrier each inside a pass, so at 1 row the f32 matvec needs a larger weight (im2col against direct, µs per
-    /// layer): 128 ↔ 128 k4 (2^16) 8.9 against 7.0, 128 ↔ 256 k4 (2^17) 11.1 against 12.1, 256 ↔ 256 k3 13.1 against 18.2.
-    /// </summary>
-    private const long Conv1dFewRowMinProductMetal = 1L << 17;
-
-    /// <summary>
-    /// Metal's weight elements from which a dense Conv1d below <see cref="Conv1dFewRowMinProductMetal"/> takes the im2col form from 2 output
-    /// rows (#1046, M6; im2col against direct, µs per layer): below it two rows stay on the direct kernel, whose single launch beats im2col +
-    /// the 2-row f32 matvec on 64 ↔ 64 k3 (8.6 against 4.2) and 64 ↔ 64 k7 (8.1 against 5.2); from 2^15 im2col wins (128 ↔ 128 k2 3.6-6.0
-    /// against 9.5, 128 ↔ 128 k3 4.2 against 12.3).
-    /// </summary>
-    private const long Conv1dTwoRowMinProductMetal = 1L << 15;
-
-    /// <summary>
-    /// Metal's weight elements from which a dense Conv1d below <see cref="Conv1dTwoRowMinProductMetal"/> takes the im2col form from
-    /// <see cref="Conv1dMidRowMinRowsMetal"/> output rows (#1046, M6; im2col against direct, µs per layer): 64 ↔ 128 k3 (24,576) wins at 3 rows
-    /// (3.7 against 9.3) and 64 ↔ 64 k7 (28,672) too (3.9-6.5 against 7.3), while 64 ↔ 64 k3 (12,288) stays on the direct kernel up to
-    /// <see cref="Conv1dGemmDefaultMinRows"/>: it loses at 2-3 rows (9.1 against 5.8 at 3), and at 4-8 rows its 64-column matvecs (a handful
-    /// of workgroups) take 3.2 or 9.2-9.7 depending on the run, against a steady 6.5-7.0 direct.
-    /// </summary>
-    private const long Conv1dMidRowMinProductMetal = 1L << 14;
-
-    /// <summary>
-    /// Metal's fewest output rows of the im2col form for products in [<see cref="Conv1dMidRowMinProductMetal"/>, <see cref="Conv1dTwoRowMinProductMetal"/>)
-    /// (#1046, M6): from 3 rows (<c>matvec_mma</c>'s first row count) im2col wins on each such shape measured (im2col against direct, µs per
-    /// layer: 64 ↔ 128 k3 at 3 rows 3.6 against 9.3, 64 ↔ 64 k7 6.5 against 7.3; at 4 rows 3.7 against 10.3 and 3.9 against 10.2).
-    /// </summary>
-    private const long Conv1dMidRowMinRowsMetal = 3;
-
-    /// <summary>
-    /// The default fewest output rows of the im2col form for a dense Conv1d of <paramref name="product"/> weight elements (outputs · channels ·
-    /// taps), by target: Metal's few-row bounds (#1046) differ from the NVIDIA-measured ones (#985, #1045).
-    /// </summary>
-    private long Conv1dGemmDefaultRows(long product) => _opt.Target == ShaderTarget.Metal
-        ? product >= Conv1dFewRowMinProductMetal ? 1
-            : product >= Conv1dTwoRowMinProductMetal ? 2
-            : product >= Conv1dMidRowMinProductMetal ? Conv1dMidRowMinRowsMetal
-            : Conv1dGemmDefaultMinRows
-        : product >= Conv1dFewRowMinProduct ? 1
-            : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows
-            : Conv1dGemmDefaultMinRows;
-
-    /// <summary>
     /// The fewest output rows from which dense Conv1d <paramref name="y"/> ([T, <paramref name="outputs"/>], reduction
     /// <paramref name="reduction"/> = channels · taps) runs as im2col + GEMM (<see cref="LowerConv1dGemm"/>), or null when it never does: too narrow
     /// a product for a GEMM tile, a reduction the weight kernels cannot walk, or batches that stay below the bound.
@@ -152,7 +107,8 @@ internal sealed partial class GraphLowerer
     private long? Conv1dGemmRows(TensorRef y, long outputs, long reduction, DataType weightType)
     {
         long product = outputs * reduction;
-        long first = DiagnosticSwitches.Conv1dGemmMinRows ?? Conv1dGemmDefaultRows(product);
+        long first = DiagnosticSwitches.Conv1dGemmMinRows
+            ?? (product >= Conv1dFewRowMinProduct ? 1 : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows : Conv1dGemmDefaultMinRows);
         if (first <= 0 || outputs < 32 || reduction < 64 || reduction % 32 != 0 || WeightFormat(weightType) is null)
         {
             return null;
