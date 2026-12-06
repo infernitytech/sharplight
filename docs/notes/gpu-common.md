@@ -47,6 +47,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are written into their channel ranges. A staging launch (`conv_cl_stage`) per conv cost reduced precision ~20 % on NVIDIA Vulkan. A new
   producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /
   `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` stage per conv for A/B.
+- Time-major sequence convs on the matmul kernels: dense Conv1d as im2col + GEMM (#939 / #985 / #1045 / #1860 row bounds,
+  `Conv1dGemmRows`), pointwise SequenceConv2d as transposes around a GEMM (#1420), dense ConvTranspose1d of a constant kernel as a GEMM
+  into Z [T, O·K] through the host-transposed [O·K, C] kernel + the `convt1d-add` overlap-add (#1869, benchmarks/1869.md,
+  `ConvTranspose1dGemm`; `SHARPLIGHT_CONVT1D_GEMM=0`). The generated direct kernels stay for grouped / small ones only.
 - conv_cl tiles (#906, benchmarks/906.md): the plain form shrinks its tile while the grid stays under `TargetWorkgroups` (64 → 32
   pixels, then 2 → 1 subgroup rows) and takes 32-value K steps below a quarter of it, so K splits (the 64-value steps need K >= 512
   to split at all). The scaled form keeps its own rule (FragN / WarpsM whole). `SHARPLIGHT_CONV_CL_TILE` overrides both for sweeps
@@ -232,6 +236,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SHARPLIGHT_EPILOGUE_HALF_COPY=0` off). `QuantizedActivations` shares a producer's copy also with `PlanMatMul`'s flattened [B·T, K] view
   (`FlattenedRowsOf`), which is a new TensorRef, not `Ref(source)`. Kernel variants of one launch that must agree bit for bit (layernorm_wg's
   LN_SPLIT 0 / 1 / 2) need explicit `fma`: NVIDIA Vulkan contracted `r * w + b` differently with the extra copy stores.
+  #1748 adds the two remaining encoder conversions: `fe`'s register-softmax epilogue writes the o projection's **plain** f16 input (`O_H16`,
+  `PlanAttentionHalfOutput`, through `AttentionSplitStore` like #1712's split rows; static row counts, single f16 products): every output value
+  is a convex combination of the V values fe holds as f16, so it lies in f16's range — `ProducerHalfCopy(..., bounded: true)` registers it
+  without range scales, flags or fixup. And `splitk_reduce` applying the group writes the copy at the split row counts (`MM_EPI_F16`, one
+  2-byte store per value + flags; `ReduceHalfStore`, `SplitReduceWritesHalfCopy`: the plain reduction only, not the fused split-K / slice sums /
+  decode GEMMs), followed by its own fixup. Switches: `SHARPLIGHT_ATTN_O_F16_COPY=0`, `SHARPLIGHT_SPLIT_REDUCE_HALF_COPY=0`.
 - gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
   kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
   warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:

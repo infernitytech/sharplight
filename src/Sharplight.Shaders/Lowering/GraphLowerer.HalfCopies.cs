@@ -742,9 +742,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// An f16 copy of <paramref name="value"/> (the output <paramref name="y"/> of a launch about to be emitted) for that launch to
     /// write for the step row counts where <paramref name="written"/> holds (other steps convert into it); null unless a
-    /// tensor-core matmul over non-f32 weights reads the value as x (see <see cref="AddHalfCopyOutputs"/>).
+    /// tensor-core matmul over non-f32 weights reads the value as x (see <see cref="AddHalfCopyOutputs"/>). With <paramref name="bounded"/>
+    /// (the producer's values are known to lie in f16's range, e.g. attention's convex combinations of f16 V rows, #1748) the copy is plain
+    /// f16 rows like a norm's, without range scales, flags or a fixup.
     /// </summary>
-    private TensorRef? ProducerHalfCopy(Value value, TensorRef y, Func<long, bool> written)
+    private TensorRef? ProducerHalfCopy(Value value, TensorRef y, Func<long, bool> written, bool bounded = false)
     {
         long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
         if (!DiagnosticSwitches.NormHalfCopy || value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena
@@ -754,10 +756,11 @@ internal sealed partial class GraphLowerer
         }
 
         // A row-ranged copy: the producer flags the rows that reach 2^15 and f16_range_fixup completes them (see EmitRangeFixup).
+        bool ranged = DiagnosticSwitches.F16RangeGuard && !bounded;
         var allocation = new object();
         long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
         long rows = elements / k;
-        long[] shape = [rows + RangeScaleRows(rows, k), k];
+        long[] shape = ranged ? [rows + RangeScaleRows(rows, k), k] : [rows, k];
         long offset = _alloc.Allocate(allocation, DataType.F16.ByteSize(shape[0] * k));
         var half = new TensorRef(_arena, offset, DataType.F16, shape, TensorRef.DenseStrides(shape), y.Symbol);
         if (!_rootScratch.TryGetValue(value, out var list))
@@ -766,7 +769,7 @@ internal sealed partial class GraphLowerer
         }
 
         list.Add(allocation);
-        if (!DiagnosticSwitches.F16RangeGuard)
+        if (!ranged)
         {
             _halfCopies[value] = (half, 0, long.MaxValue, written, null);
             return half;

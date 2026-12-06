@@ -160,7 +160,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `matvec_mma` over the f32 rows, so it notes itself from `WideFewRowMmaRows(p) + 1`; before, a K % 64 != 0 producer (GEMM from 9 rows) with
   `MM_EPI_F16` 2 left those f32 rows unwritten (tiny DeBERTa, hidden 32 / FFN 64: every 9-16-token prompt wrong; `SmallMatrixHalfCopyTests`).
   So every caller of `EmitMatMulLaunches` on a plan with such rows emits `EmitWideFewRowMma` first (#1897): `LowerMatMul`, the Conv1d
-  im2col matmul and the pointwise SequenceConv2d GEMM — without it their gemm_sg ran rows 9-16 on copy rows nobody converted (Conv1dTests
+  im2col matmul, the pointwise SequenceConv2d GEMM and the ConvTranspose1d GEMM (#1869) — without it their gemm_sg ran rows 9-16 on copy rows nobody converted (Conv1dTests
   256 → 288 k3 f16 at 12 rows).
   Store epilogue of f16 / bf16 weight products on tensor operations (#1757, docs/benchmarks/1757.md): groups folded by `FoldMatMulEpilogues` (an
   encoder's bias + GELU, bias + residual) go into the unsplit form-2 `gemm_sg` (`MM_EPI`, `EmitSmallMatrixEpilogueGemm`: `X_RS` row scale undone
@@ -170,6 +170,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #1814 (benchmarks/1814.md): with the f16 copy the store goes through the W staging buffer as whole lines (`SG_EPI_STAGED`). Products with
   N, K ≤ 1,024 run 128 x 32 tiles (`SmallMatrixNarrowEpilogueTile`). The down projection's residual read (~35 µs per ViT layer at b8) stays
   exposed after the last K step: register prefetch (costs occupancy), cache warming, staging and other tiles did not hide it.
+  #1890 (benchmarks/1890.md, patch in `bench/results/1890/`): starting the accumulators from bias + residual (loads before the K loop,
+  tensor store) did not either: down ±1 %, o projection 3-4 % slower; adding them after the first step cost 7 % (registers). Not merged.
   ViT-B/16 fp16 b8 32.6 -> 26.7 ms GPU time. Without tensor operations (M1-M4, `SHARPLIGHT_GEMM_TM=0`, form 1) or `SHARPLIGHT_SG_EPILOGUE=0`
   nothing applies the group in a store, so f16 / bf16 groups are not folded there (`SmallMatrixWithoutEpilogue`).
   Encoder attention around it (#1797, benchmarks/1797.md): bidirectional attention runs `fa` on Metal (`fe` needs 16x16 fragments), and `fa`
@@ -355,6 +357,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Measure split targets with `SHARPLIGHT_ATTN_DECODE_CFG=<target>,128,64` (append `,2` for head sizes >= 256, the default's two rows
   per batch), which disables both wave rules; per-layer split + combine from the profile: `bench/results/s1478/parse.py`.
   `SHARPLIGHT_PROFILE_TOP=n` lists more than 30 profile lines (attention of short contexts falls below the top 30).
+
+- Audio codec decoders (#1869, benchmarks/1869.md): profile a whole model's Metal segment per kernel with `SHARPLIGHT_MTL_PROFILE=1` and
+  `IProfiledSegment.ProfileReport` of `CompiledModel.Segments` before tuning: Mimi's decode was 95 % one generated kernel (the direct
+  ConvTranspose1d, ~6 GFLOPS: strided weight reads once per output row), now matmuls + `convt1d-add`. Generated per-output kernels that
+  sum over a weight's channels are the first suspects for slow vocoders / codecs on any GPU provider.
 
 ## Command queues (#1424)
 
