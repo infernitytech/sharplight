@@ -152,7 +152,7 @@ public unsafe class QuantTests
         }
     }
 
-    private static (byte[] data, float[] deq) MakeWeight(string type, int n, int k, int seed)
+    internal static (byte[] data, float[] deq) MakeWeight(string type, int n, int k, int seed)
     {
         var w = Kit.Rand(n * k, seed, 0.5f);
         switch (type)

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """#1491 report: images/s of Sharplight, ONNX Runtime and TensorRT on the vision transformer matrix (matrix.py / best_pass.py results).
-usage: report.py [results dir] [--md docs/benchmarks/1491.md] [--svg-dir docs/benchmarks/1491] [--html report.html] [--date TEXT]
+usage: report.py [results dir ...] [--md docs/benchmarks/1491.md] [--svg-dir docs/benchmarks/1491] [--html report.html] [--date TEXT]
 One chart per model x precision (bench/s1292/simple_report.svg_line_chart): images/s (y) over the batch size (x), a GPU panel (Sharplight
 CUDA / Vulkan, ORT CUDA EP / TensorRT EP, TensorRT) and a CPU panel (Sharplight CPU, ORT CPU EP), fixed engine colours
 (simple_report.ENGINE_COLOURS); a cell that failed the quality gate is an x on the baseline, never a point. Under each chart the numbers
 (images/s, median / p90 ms, load or engine build time) in a collapsed <details> table; per model the tally "Sharplight fastest in N of
 M"; a gap table (Sharplight below 0.95x of the fastest engine of its device class) and the build / load times.
+Several result folders (one per host: fedora-blackwell's CUDA / Vulkan / CPU, #1493's Mac mini with Metal / CoreML / arm64 CPU) are
+merged; each host's engines have their own ids, the Mac's panels (dotted Metal lines) go under the first host's, and every device class
+gets its own comparison in the tally.
 --md rewrites only the part between "<!-- report -->" and "<!-- /report -->" when the file has them (hand-written findings stay)."""
 import argparse
 import glob
@@ -32,13 +35,31 @@ SERIES = {
     "tensorrt": ("tensorrt", "TensorRT", "cuda", "gpu"),
     "sharplight-cpu": ("sharplight", "Sharplight CPU", "cpu", "cpu"),
     "ort-cpu": ("ort", "ORT CPU EP", "cpu", "cpu"),
+    "sharplight-metal": ("sharplight", "Sharplight Metal", "metal", "mac-gpu"),
+    "ort-coreml": ("ort", "ORT CoreML EP", "metal", "mac-gpu"),
+    "sharplight-cpu-arm64": ("sharplight", "Sharplight CPU (M6)", "cpu", "mac-cpu"),
+    "ort-cpu-arm64": ("ort", "ORT CPU EP (M6)", "cpu", "mac-cpu"),
 }
+# engines written as n/a rows only (matrix.py): label of their table row
+NA_ROWS = {"ort-vulkan": "ORT Vulkan", "tensorrt-mac": "TensorRT (Mac)"}
 LEGEND = [("sharplight", "Sharplight"), ("ort", "ONNX Runtime"), ("tensorrt", "TensorRT")]
 PRECISION_TITLES = {"fp32": "fp32", "fp16": "fp16", "int8-qdq": "int8, static QDQ (calibrated)", "int8-dyn": "int8, dynamic (Hub file)"}
 PRECISION_FILES = {"fp32": "the fp32 file", "fp16": "the fp16 file (TensorRT and the TensorRT EP: the fp32 file with their fp16 switch)",
                    "int8-qdq": "the QDQ file made by prepare.py", "int8-dyn": "the Hub's dynamic int8 file (MatMulInteger)"}
-CLASSES = {"gpu": "GPU (RTX PRO 6000)", "cpu": "CPU (Ryzen 9 9950X)"}
+CLASSES = {"gpu": "GPU (RTX PRO 6000)", "cpu": "CPU (Ryzen 9 9950X)", "mac-gpu": "Mac mini GPU (Apple M6, Metal / CoreML)",
+           "mac-cpu": "Mac mini CPU (Apple M6, arm64)"}
+# what Sharplight is compared with per device class (tally text)
+RIVALS = {"gpu": "Sharplight's faster GPU backend against the fastest of ORT CUDA EP / ORT TensorRT EP / TensorRT",
+          "cpu": "Sharplight CPU against ORT CPU EP", "mac-gpu": "on the Mac mini Sharplight Metal against ORT CoreML EP",
+          "mac-cpu": "Sharplight CPU (arm64) against ORT CPU EP (arm64)"}
 GAP = 0.95
+
+
+def load_all(dirs):
+    cells = {}
+    for d in dirs:
+        cells.update(load(d))
+    return cells
 
 
 def load(d):
@@ -89,7 +110,7 @@ def series_of(cells, model, precision, engine):
 
 def chart(cells, model, precision):
     panels = []
-    for cls in ("gpu", "cpu"):
+    for cls in CLASSES:
         series = [series_of(cells, model, precision, e) for e, v in SERIES.items() if v[3] == cls]
         series = [s for s in series if s["values"] or s["failed"]]
         if series:
@@ -106,7 +127,7 @@ def tally(cells, model=None):
         if model and m != model:
             continue
         for b in common.BATCHES:
-            for cls in ("gpu", "cpu"):
+            for cls in CLASSES:
                 engines = [e for e, v in SERIES.items() if v[3] == cls]
                 sl = [cells.get((m, p, e, b)) for e in engines if e.startswith("sharplight")]
                 other = [(cells.get((m, p, e, b)), e) for e in engines if not e.startswith("sharplight")]
@@ -147,19 +168,34 @@ def md_table(cells, model, precision):
         build = [c["json"].get("buildS", c["json"].get("loadS")) for c in row if c and c.get("json")]
         build = [x for x in build if x is not None]
         bt = f"{min(build):.1f}-{max(build):.1f} s" if build else ""
+        cov = [c["json"] for c in row if c and c.get("json") and c["json"].get("graphNodes")]
+        if cov:  # CoreML EP: share of the graph CoreML took (the rest runs on the CPU EP)
+            j = cov[-1]
+            bt += f"<br>CoreML: {j['coremlNodes']} of {j['graphNodes']} nodes, {j['coremlPartitions']} partition" + \
+                ("s" if j["coremlPartitions"] != 1 else "")
         out.append(f"| {label} | " + " | ".join(texts) + f" | {bt} |")
-    out.append("| ORT Vulkan | *n/a: ONNX Runtime has no Vulkan EP* |  |  |  |")
+    hosts = {SERIES[k[2]][3] for k in cells if k[0] == model and k[1] == precision and k[2] in SERIES}
+    for e, label in NA_ROWS.items():
+        c = next((cells.get((model, precision, e, b)) for b in common.BATCHES if (model, precision, e, b) in cells), None)
+        if c is not None or (e == "ort-vulkan" and hosts & {"gpu", "cpu"}):
+            out.append(f"| {label} | *n/a: {html.escape(c['note'] if c else 'ONNX Runtime has no Vulkan EP')}* |  |  |  |")
     return "\n".join(out)
 
 
+BUILD_COLUMNS = [("tensorrt", "buildS", "TensorRT build"), ("ort-trt", "buildS", "ORT TensorRT EP build"),
+                 ("sharplight-cuda", "loadS", "Sharplight CUDA load"), ("ort-cuda", "loadS", "ORT CUDA EP load"),
+                 ("sharplight-metal", "loadS", "Sharplight Metal load"), ("ort-coreml", "loadS", "ORT CoreML EP load (incl. CoreML compile)")]
+
+
 def build_times(cells):
-    """Markdown lines: TensorRT engine build vs Sharplight load (import + compile) vs ORT CUDA session, per model and precision."""
-    out = ["| Model | Precision | TensorRT build | ORT TensorRT EP build | Sharplight CUDA load | ORT CUDA EP load |",
-           "|---|---|---:|---:|---:|---:|"]
+    """Markdown lines: TensorRT engine build vs Sharplight load (import + compile) vs ORT CUDA session (and on the Mac: Sharplight Metal
+    vs ORT CoreML EP session), per model and precision; only the columns of engines in the results."""
+    cols = [c for c in BUILD_COLUMNS if any(k[2] == c[0] for k in cells)]
+    out = ["| Model | Precision | " + " | ".join(c[2] for c in cols) + " |", "|---|---|" + "---:|" * len(cols)]
     for m in common.models():
         for p in common.PRECISIONS:
             vals = []
-            for e, key in (("tensorrt", "buildS"), ("ort-trt", "buildS"), ("sharplight-cuda", "loadS"), ("ort-cuda", "loadS")):
+            for e, key, _ in cols:
                 xs = [cells[(m, p, e, b)]["json"].get(key) for b in common.BATCHES
                       if (m, p, e, b) in cells and cells[(m, p, e, b)].get("json") and cells[(m, p, e, b)]["json"].get(key) is not None]
                 vals.append(f"{min(xs):.1f}-{max(xs):.1f} s" if xs else "n/a")
@@ -172,21 +208,28 @@ MODEL_TITLES = {}
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("dir", nargs="?", default=os.path.join(HERE, "..", "results", "s1491", socket.gethostname().split(".")[0]))
+    ap.add_argument("dir", nargs="*", default=[os.path.join(HERE, "..", "results", "s1491", socket.gethostname().split(".")[0])])
     ap.add_argument("--md")
     ap.add_argument("--svg-dir")
     ap.add_argument("--html")
     ap.add_argument("--date", default="")
     a = ap.parse_args()
-    cells = load(a.dir)
+    cells = load_all(a.dir)
     for r in common.manifest():
         MODEL_TITLES[r["model"]] = r["title"]
     models = [m for m in common.models() if any(k[0] == m for k in cells)]
     md = []
     won, total, gaps = tally(cells)
-    md += [f"Sharplight is the fastest engine in **{won} of {total}** comparisons (model x precision x batch x device class: Sharplight's "
-           f"faster GPU backend against the fastest of ORT CUDA EP / ORT TensorRT EP / TensorRT, Sharplight CPU against ORT CPU EP; a "
-           f"cell that failed the quality gate is never the fastest)." + (f" Measured {a.date}." if a.date else ""), ""]
+    classes = [c for c in CLASSES if any(k[2] in SERIES and SERIES[k[2]][3] == c for k in cells)]
+    md += [f"Sharplight is the fastest engine in **{won} of {total}** comparisons (model x precision x batch x device class: "
+           + ", ".join(RIVALS[c] for c in classes) + "; a cell that failed the quality gate is never the fastest)."
+           + (f" Measured {a.date}." if a.date else ""), ""]
+    if len(classes) > 2:
+        md += ["| Device class | Sharplight fastest | Below 0.95x |", "|---|---:|---:|"]
+        for c in classes:
+            w_, t_, g_ = tally({k: v for k, v in cells.items() if k[2] not in SERIES or SERIES[k[2]][3] == c})
+            md.append(f"| {CLASSES[c]} | {w_} of {t_} | {len(g_)} |")
+        md.append("")
     svgs = []
     for m in models:
         w, t, _ = tally(cells, m)
@@ -198,7 +241,9 @@ def main():
             title = f"{MODEL_TITLES[m]}, {PRECISION_TITLES[p]}: images/s"
             svg = sr.svg_line_chart(title, f"Images per second (higher is better) over the batch size; every engine runs {PRECISION_FILES[p]}.",
                                     panels, list(common.BATCHES), "batch size", "images/s", LEGEND,
-                                    note="x on the baseline = the cell failed the quality gate (cosine / top-1 vs ORT CPU fp32) and has no speed.")
+                                    note="x on the baseline = the cell failed the quality gate (cosine / top-1 vs ORT CPU fp32) and has no speed."
+                                    + (" Dotted: Metal / CoreML on the Mac mini (Apple M6)." if any(
+                                        pn["title"] == CLASSES["mac-gpu"] for pn in panels) else ""))
             svgs.append((title, svg))
             if a.svg_dir:
                 os.makedirs(a.svg_dir, exist_ok=True)
@@ -215,7 +260,7 @@ def main():
         md += ["| Model | Precision | Device | Batch | Sharplight | Fastest | Ratio |", "|---|---|---|---:|---|---|---:|"]
         for g in gaps:
             sl = f"{g['sl']} {sr.fmt_full(g['sl_ips'])}" if g["sl_ips"] else g["sl"]
-            md.append(f"| {MODEL_TITLES[g['model']]} | {g['precision']} | {g['class'].upper()} | {g['batch']} | {sl} | {g['best']} "
+            md.append(f"| {MODEL_TITLES[g['model']]} | {g['precision']} | {CLASSES[g['class']].split(' (')[0]} | {g['batch']} | {sl} | {g['best']} "
                       f"{sr.fmt_full(g['best_ips'])} | {f'{g['ratio']:.2f}x' if g['sl_ips'] else 'failed gate'} |")
     else:
         md.append("None.")

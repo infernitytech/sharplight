@@ -183,6 +183,55 @@ public sealed class EncoderEpilogueGemmTests
         }
     }
 
+    /// <summary>
+    /// #1757: the dynamic-batch MLP block under fast matrix precision (f16 activation copies). On Apple GPUs with tensor operations the
+    /// f16 products run on gemm_sg, whose unsplit store applies the bias + GELU (writing the down projection's f16 input) and the bias +
+    /// residual, and whose split-K reduction applies them at the batches that split K (one image of 197 rows). With <paramref name="ranged"/>
+    /// every fifth row is scaled by 10^5: the stores undo the row-ranged copy's scales before the groups, and the GELU rows reaching 2^15
+    /// go through the copy's range flags and fixup. Checked per row.
+    /// </summary>
+    [Theory]
+    [InlineData(197, false)]
+    [InlineData(197, true)]
+    [InlineData(100, true)]
+    public void FastPrecisionMlpBlockMatchesCpu(int tokens, bool ranged)
+    {
+        Gpu.Require();
+        const int Hidden = 256;
+        const int Inner = 1024;
+        const int MaxBatch = 16;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", Dim.Sym("T"), tokens, Hidden);
+        var up = b.Add(tg.Const("b1", Rnd.F(Inner, 11, 0.5f), Inner), b.MatMul(x, tg.RandW("w1", DataType.F16, 0.06f, Inner, Hidden)));
+        var gelu = b.Unary("Gelu", up);
+        var down = b.Add(tg.Const("b2", Rnd.F(Hidden, 12, 0.5f), Hidden), b.MatMul(gelu, tg.RandW("w2", DataType.F16, 0.03f, Hidden, Inner)));
+        b.Output("y", b.Add(down, x));
+        var graph = b.Build();
+        int[] batches = [1, 8, MaxBatch, 3];
+        var steps = batches.Select((n, i) =>
+        {
+            var input = Rnd.F((long)n * tokens * Hidden, 5 + i);
+            for (int row = 0; ranged && row < n * tokens; row += 5)
+            {
+                for (int k = 0; k < Hidden; k++)
+                {
+                    input[row * Hidden + k] *= 1e5f;
+                }
+            }
+
+            return new Step(n, 0, (x, input));
+        }).ToList();
+
+        var got = Diff.RunVulkan(graph, steps, maxTokens: MaxBatch, precision: MatrixPrecision.Fast);
+        var want = Diff.RunCpu(graph, steps, maxTokens: MaxBatch);
+
+        for (int s = 0; s < steps.Count; s++)
+        {
+            AssertRowsClose(got[s], want[s], Hidden, $"batch {batches[s]}: ");
+        }
+    }
+
     /// <summary>Each row of <paramref name="got"/> within 1 % of its largest reference value.</summary>
     private static void AssertRowsClose(ReadOnlySpan<float> got, ReadOnlySpan<float> want, int width, string what)
     {

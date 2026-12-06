@@ -14,6 +14,8 @@ namespace Sharplight.Metal.Tests;
 /// partial token and column tiles, a fused epilogue (bias and GELU in the store), and the 9-16 rows the f32 few-row kernel keeps.
 /// f16 / bf16 weights under full precision (#999) take the two-product form on the whole weights (<c>SPLIT_W16</c>); their reference
 /// is the product with the stored (rounded) weights, and their W rows span 2^-4 to 2^4 (f16 holds a bf16 weight exactly from 2^-17).
+/// Under fast precision (#1758) f32 weights take the single-product form (<c>SPLIT_PARTS</c> 1: the weights' scaled hi parts times
+/// the row-scaled f16 x); its reference is the 8x8-fragment fast form it replaced (gemm_cm2 <c>GEMM_FRAG8</c>, the same products).
 /// </summary>
 public sealed class SplitHalfTensorOpsGemmTests(ITestOutputHelper output)
 {
@@ -30,7 +32,10 @@ public sealed class SplitHalfTensorOpsGemmTests(ITestOutputHelper output)
     [InlineData(200, 200, 1024, true, "f16")]    // partial tiles and the epilogue
     [InlineData(300, 512, 1024, false, "bf16")]  // bf16 weights, staged as f16
     [InlineData(40, 2560, 256, true, "bf16")]
-    public void SplitHalfTensorOpsGemmIsAsAccurateAsTheSimtGemm(int t, int n, int k, bool epilogue, string weights = "f32")
+    [InlineData(197, 3072, 768, true, "f32", true)]   // fast precision (#1758): one scaled f16 product; ViT-B/16's fc1 at batch 1
+    [InlineData(197, 768, 3072, false, "f32", true)]  // its fc2: K split
+    [InlineData(40, 2560, 256, false, "f32", true)]
+    public void SplitHalfTensorOpsGemmIsAsAccurateAsTheSimtGemm(int t, int n, int k, bool epilogue, string weights = "f32", bool fast = false)
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
         var provider = new MetalProvider();
@@ -46,11 +51,13 @@ public sealed class SplitHalfTensorOpsGemmTests(ITestOutputHelper output)
         var bias = Rnd.F(n, 13);
         var simdgroup = new DeviceOptions();
         simdgroup.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
-        var simt = Run(provider.OpenDevice(info, simdgroup), x, stored, type, bias, t, n, k, epilogue, out var simtSources);
-        var split = Run(provider.OpenDevice(info), x, stored, type, bias, t, n, k, epilogue, out var splitSources);
+        var simt = Run(provider.OpenDevice(info, simdgroup), x, stored, type, bias, t, n, k, epilogue, fast, out var simtSources);
+        var split = Run(provider.OpenDevice(info), x, stored, type, bias, t, n, k, epilogue, fast, out var splitSources);
 
-        Assert.DoesNotContain(simtSources, IsSplitTensorOpsGemm);
-        Assert.Contains(splitSources, IsSplitTensorOpsGemm);
+        // Fast precision's single product is one tensor operation per K step, the full forms' two or three.
+        int products = fast ? 1 : 2;
+        Assert.DoesNotContain(simtSources, source => IsSplitTensorOpsGemm(source, products));
+        Assert.Contains(splitSources, source => IsSplitTensorOpsGemm(source, products));
         // Three products read the host-split W parts; two read the stored f16 / bf16 weights.
         Assert.Equal(type == DataType.F32, splitSources.Any(source => source.Contains("sg_load_w_split", StringComparison.Ordinal)));
 
@@ -71,12 +78,14 @@ public sealed class SplitHalfTensorOpsGemmTests(ITestOutputHelper output)
 
         // Relative RMS per row (rows differ in scale by up to 2^24), averaged over the rows.
         double simtError = RowError(simt, reference, t, n), splitError = RowError(split, reference, t, n);
-        output.WriteLine($"{weights} T={t} [{k}->{n}]{(epilogue ? " +epilogue" : "")}: relative error split-f16 {splitError:E2}, f32 SIMT {simtError:E2}");
-        Assert.True(splitError <= 2 * simtError + 1e-7, $"split-f16 tensor-op GEMM relative error {splitError:E2}, f32 SIMT GEMM {simtError:E2}");
+        output.WriteLine($"{weights}{(fast ? " fast" : "")} T={t} [{k}->{n}]{(epilogue ? " +epilogue" : "")}: relative error split-f16 {splitError:E2}, "
+                         + $"{(fast ? "8x8-fragment fast form" : "f32 SIMT")} {simtError:E2}");
+        Assert.True(splitError <= 2 * simtError + 1e-7, $"split-f16 tensor-op GEMM relative error {splitError:E2}, reference GEMM {simtError:E2}");
     }
 
-    private static bool IsSplitTensorOpsGemm(string source)
-        => source.Contains("gemm_sg", StringComparison.Ordinal) && MetalTensorOps.Uses(source) && Regex.Matches(source, @"\bsl_tm2_step<").Count >= 2;
+    private static bool IsSplitTensorOpsGemm(string source, int products)
+        => source.Contains("gemm_sg", StringComparison.Ordinal) && MetalTensorOps.Uses(source)
+           && Regex.Matches(source, @"\bsl_tm2_step<").Count >= products;
 
     /// <summary>The weights as stored: f32 as they are, f16 / bf16 rounded (round to nearest even), as raw bytes.</summary>
     private static byte[] Stored(float[] w, DataType type)
@@ -148,7 +157,7 @@ public sealed class SplitHalfTensorOpsGemmTests(ITestOutputHelper output)
         return total / t;
     }
 
-    private static float[] Run(IComputeDevice device, float[] x, byte[] w, DataType type, float[] bias, int t, int n, int k, bool epilogue, out List<string> sources)
+    private static float[] Run(IComputeDevice device, float[] x, byte[] w, DataType type, float[] bias, int t, int n, int k, bool epilogue, bool fast, out List<string> sources)
     {
         using (device)
         {
@@ -171,7 +180,7 @@ public sealed class SplitHalfTensorOpsGemmTests(ITestOutputHelper output)
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = t, ContextLength = 256, MatrixPrecision = type == DataType.F32 ? MatrixPrecision.Strict : MatrixPrecision.Full },
+                Compile = new CompileOptions { MaxTokens = t, ContextLength = 256, MatrixPrecision = fast ? MatrixPrecision.Fast : type == DataType.F32 ? MatrixPrecision.Strict : MatrixPrecision.Full },
                 DeviceReserveBytes = 0,
             });
             model.SetInput(graph.Inputs[0], MemoryMarshal.AsBytes(x.AsSpan()));

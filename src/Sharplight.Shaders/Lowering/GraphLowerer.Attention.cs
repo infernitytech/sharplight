@@ -498,6 +498,17 @@ internal sealed partial class GraphLowerer
                 (variants, fp4) = PlanAttentionFp4(plan, variants, fp4Forms, mixed?.Decode.When);
             }
 
+            // #1720: fe reads the queries from the fused projection's f16 copy (a launch of its own: the query pointer differs), when the
+            // launch selects fe exactly at FlashWhen's steps (only the few-row main forms and the scalar kernel beside it).
+            AttentionPlan? queryHalf = null;
+            Func<Bindings, bool>? queryWhen = null;
+            if (slices == 1 && fp4 is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch && flashVariant is { Kernel.EntryPoint: "fe" } fe
+                && variants.Count >= 2 && variants[^2] == fe && variants.Take(variants.Count - 2).All(v => v.Kernel.EntryPoint == "main"))
+            {
+                queryHalf = QueryHalfPlan(plan);
+                queryWhen = fe.When;
+            }
+
             // #1712: fe writes the o projection's split rows (a launch of its own: the rows' pointer is one more parameter).
             AttentionSplitStore? splitOut = null;
             if (slices == 1 && fp4 is null && decode is null && mixed is null && tailTiles == 0 && !fmScratch)
@@ -511,10 +522,21 @@ internal sealed partial class GraphLowerer
             }
 
             bool splitLaunch = split || decode is not null || keySplits > 1 || tailTiles > 0 || fmScratch;
-            EmitAttentionLaunch(plan, variants, part, firstRow, splitLaunch, slice == 0 ? tailArrivals ?? arrivals : null, readsPart: fmConverted);
+            var launchArrivals = slice == 0 ? tailArrivals ?? arrivals : null;
+            var queryForms = queryHalf is null ? null : QueryHalfForms(plan, queryHalf, queryWhen!, keySplits, ref variants, splitOut);
+            EmitAttentionLaunch(plan, variants, part, firstRow, splitLaunch, launchArrivals, readsPart: fmConverted);
+            if (queryForms is not null)
+            {
+                EmitAttentionLaunch(queryHalf!, queryForms.Value.Plain, part, firstRow, splitLaunch, launchArrivals);
+            }
+
             if (splitOut is not null)
             {
-                EmitAttentionLaunch(plan, splitOut.Variants, part, firstRow, splitLaunch, splitRows: splitOut.Copy, codeScale: splitOut.CodeScale);
+                EmitAttentionLaunch(plan, queryForms?.SplitOut ?? splitOut.Variants, part, firstRow, splitLaunch, splitRows: splitOut.Copy, codeScale: splitOut.CodeScale);
+                if (queryForms is not null)
+                {
+                    EmitAttentionLaunch(queryHalf!, queryForms.Value.SplitOutHalf!, part, firstRow, splitLaunch, splitRows: splitOut.Copy, codeScale: splitOut.CodeScale);
+                }
             }
 
             if (fp4 is not null)
@@ -2275,7 +2297,8 @@ internal sealed partial class GraphLowerer
         // integer q8_1 rows (its last pointer) with the quantization scale (its last scalar).
         TensorRef[] outputs = [written, .. split ? (TensorRef[])[part] : [], .. fp4 is null ? [] : (TensorRef[])[fp4.Scales], .. splitRows is null ? [] : (TensorRef[])[splitRows]];
         string form = splitRows is null ? "" : codeScale is null ? " →block-split" : " →int8 q8";
-        Emit($"attention {plan.Node.Output.Name}{(fp4 is null ? "" : " fp4")}{form}", [plan.Node],
+        string query = plan.Macros.ContainsKey("Q_F16") ? " f16 q" : "";
+        Emit($"attention {plan.Node.Output.Name}{(fp4 is null ? "" : " fp4")}{query}{form}", [plan.Node],
             variants,
             [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(written), Pointer(part), Pointer(sinks ?? o), new PointerArg(_runtime, 0),
              .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],

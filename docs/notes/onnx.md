@@ -99,6 +99,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the same values, no dequantizing Mul in front), which CUDA runs on `conv_int8.cu` (docs/notes/cuda.md), Vulkan with int8 cooperative matrices on `conv_int8.slang`
   (#1723, docs/notes/vulkan.md) and every other backend as a plain f32 conv; `QuantizedProducts.ConvCodes` gives the backends the codes and row scales back. Not covered: uint8 / non-zero zero points, runtime scales; prologue quantization
   from the producer (#1702, below); a faster Vulkan int8 GEMM (#1704).
+  CPU (#1794, cpu-kernels.md "Dynamic int8 products"): the codes' Div / Round / Clip, the column scale, the output QDQ and the bias run inside
+  `DynamicInt8MatMulOp` (codes packed from the f32 rows), leftover chains as one `FakeQuantOp`.
 - QDQ activation codes from their producer (#1702, docs/benchmarks/1702.md): the row kernel computing `Clip(Round(x / s))` (a LayerNorm folds
   into it as a head norm, `RowNormKernelSource.LayerNormMode`, `SHARPLIGHT_LAYERNORM_HEAD=0` off) stores the integer q8_1 rows of the int8 GEMM
   readers from their first row (`AddIntegerQ8CopyOutput`, `Q8Integer`: a byte per code, subgroup sums per block; readers take them through
@@ -158,3 +160,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   indexes its pointers as `p.inN[...]` / `p.outN[...]` and does not use `dtid` / barriers / subgroup ops; `SHARPLIGHT_NO_LAUNCH_BATCH=1` off.
   MultiHeadAttention's rotary key is now computed in its present-key slice (`TryPlanPermutedSlice`, #437's patch), so a decode step's rotary q /
   k and present K / V copies are one launch (phi-3.5 q4f16 GPU time -1.9 % CUDA, -1.2 % NVIDIA Vulkan (§253.4), bit-identical).
+- ORT CoreML EP as a reference on the Mac (#1493, `bench/s1491/ort_cell.py ... coreml`, benchmarks/1493.md): it compiles static shapes only,
+  and HF exports name *every* input dimension (`batch_size`, `num_channels`, `height`, `width`). Fixing only the batch leaves every later shape
+  dynamic and the EP takes 6 of 615 ViT-B nodes (the rest runs on the CPU EP); fix all of them with `add_free_dimension_override_by_name`.
+  Session creation includes CoreML's compile (1-2 min ViT-B, 5-13 min DINOv2-L, no cache) and the result moves between compiles: the same
+  fp16 file ran 362 or 210 img/s at batch 8 (GPU vs Neural Engine placement), so compare its best pass. `--coreml-units CPUAndGPU`
+  measures without the Neural Engine.

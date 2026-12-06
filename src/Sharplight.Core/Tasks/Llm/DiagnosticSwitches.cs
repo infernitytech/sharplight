@@ -31,6 +31,8 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_STEP_STRETCH=x</c>: overrides <see cref="Serving.EngineOptions.MaxStepStretch"/> (0 = off; #1685 A/B).</item>
 /// <item><c>SHARPLIGHT_STEP_PACE_DIVISOR=n</c>: the latency-bounded steps' prompt pace, waiting prompt rows within 1 / n of a generation
 /// (default 16; #1685 A/B).</item>
+/// <item><c>SHARPLIGHT_STEP_TILE_EDGES=0|1</c>: latency-bounded steps sized on token-tile edges, overriding
+/// <see cref="Serving.EngineOptions.TileEdgeSteps"/> (#1777 A/B).</item>
 /// <item><c>SHARPLIGHT_KV_ADMISSION=queue|preempt</c>: how the serving scheduler admits requests when the paged KV cache runs short,
 /// overriding <see cref="Serving.EngineOptions.KvAdmission"/>.</item>
 /// <item><c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: the block-scaled FP8 mode on (where the device has it) or off for every load of the
@@ -109,6 +111,12 @@ internal static class DiagnosticSwitches
     /// enter within 1 / n of a generation; default 16; for A/B measurements), or null.
     /// </summary>
     public static int? StepPaceDivisor { get; } = FeatureToggles.ReadInt("SHARPLIGHT_STEP_PACE_DIVISOR") is { } n && n > 0 ? n : null;
+
+    /// <summary>
+    /// The <see cref="Serving.EngineOptions.TileEdgeSteps"/> forced for the process (<c>SHARPLIGHT_STEP_TILE_EDGES=0|1</c>, for A/B
+    /// measurements), or null.
+    /// </summary>
+    public static bool? TileEdgeSteps { get; } = FeatureToggles.ReadBool("SHARPLIGHT_STEP_TILE_EDGES");
 
     /// <summary>
     /// The <see cref="Serving.EngineOptions.TileAwarePrompts"/> forced for the process (<c>SHARPLIGHT_STEP_TILE_AWARE=0|1</c>, for A/B

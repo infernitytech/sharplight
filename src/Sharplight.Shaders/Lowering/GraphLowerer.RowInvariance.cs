@@ -77,8 +77,9 @@ internal sealed partial class GraphLowerer
     /// quantize_fp8 from one row on (<see cref="Fp8GemmMinRows"/> 1), single products, gate / up pairs on its dual form
     /// (<see cref="EmitDualFp8Gemm"/>), instead of the f32 matvec / skinny GEMM on f32 / f16 activations below 9 rows, the register-streaming
     /// <c>gemm_fp8_decode.cu</c> (K split across warps, <see cref="UseFp8DecodeKernel"/>), the generated gemm_fp8 with split-K, stream-K
-    /// (<see cref="NativeFp8StreamK"/>), the dual pair's E4M3 output store (<see cref="Fp8StoreMinRows"/>) and bf16 output stores from a row
-    /// count on (<see cref="GemmOutputBf16MinRows"/>), whose arithmetic or rounding changes with the step's rows. Every tile form of
+    /// (<see cref="NativeFp8StreamK"/>) and bf16 output stores from a row count on (<see cref="GemmOutputBf16MinRows"/>), whose arithmetic or
+    /// rounding changes with the step's rows. The dual pair's E4M3 store (<see cref="Fp8StoreMinRows"/>) and norm-written E4M3 copies
+    /// (<see cref="AddFp8CopyOutput"/>) stay (#1697): they code with quantize_fp8's arithmetic, bit for bit. Every tile form of
     /// <c>gemm_fp8_native.cu</c> (32 / 64 / 128 token rows, 64 / 128 weight rows, dual, multi-output) and the tiles of <c>gemm_fp8_tma.cu</c>
     /// sum an output's K blocks alike, so a row comes out bit-identical alone and in a batch: in the block-scaled mode (<see cref="Fp8BlockScaled"/>,
     /// the default where the device has it; #1507) every block-scaled MMA into one running accumulator, K block by K block, then the weight

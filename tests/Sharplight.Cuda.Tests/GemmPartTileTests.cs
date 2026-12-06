@@ -19,7 +19,8 @@ public sealed class GemmPartTileTests
     /// <summary>
     /// Lowered without a device for CUDA (NVRTC) and SPIR-V (slangc), a Q6_K [12288 → 4096] matmul: batches of up to 256 rows add three
     /// split-K gemm_cm2 kernels to those of up to 128 rows (one token tile): the plain kernel for 256 rows and the part-filled tile kernel
-    /// (<c>GEMM_SKIP</c>) for 129-224 rows (its deeper K split) and for 225-255 (the split of 256 rows); every kernel compiles.
+    /// (<c>GEMM_SKIP</c>) for 129-224 rows (its deeper K split) and for 225-255 (the split of 256 rows); every kernel compiles. SPIR-V has no
+    /// part-filled tile kernel (#1761: slower on NVIDIA Vulkan), so its 129-256 rows add only the plain kernel of 256 rows' split.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -55,7 +56,7 @@ public sealed class GemmPartTileTests
 
         var oneTile = Lower(128);
         var twoTiles = Lower(256);
-        Assert.Equal(oneTile.Count + 3, twoTiles.Count);
+        Assert.Equal(oneTile.Count + (cuda ? 3 : 1), twoTiles.Count);
     }
 
     [Theory]

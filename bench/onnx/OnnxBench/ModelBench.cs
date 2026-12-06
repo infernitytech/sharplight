@@ -5,6 +5,7 @@ using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Import.Onnx;
+using Sharplight.Metal;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -42,6 +43,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
         {
             "cpu" => new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder()),
             CudaProvider.ProviderName => new CudaProvider(),
+            MetalProvider.ProviderName => new MetalProvider(),
             _ => new VulkanProvider(),
         };
         var availability = provider.CheckAvailability();

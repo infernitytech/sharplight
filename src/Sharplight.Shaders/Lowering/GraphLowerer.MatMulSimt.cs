@@ -155,12 +155,11 @@ internal sealed partial class GraphLowerer
     /// Split-K SIMT gemm: partial sums into a split-K scratch buffer, then <c>splitk_reduce</c>. <paramref name="activations"/>: what the
     /// GEMM reads (x, or the f16 copy <c>gemm_sg</c> reads).
     /// </summary>
-    private void EmitSimtSplitKMatMul(MatMulPlan p, TensorRef activations)
+    private Func<Bindings, bool>? EmitSimtSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue = null)
     {
         if (p.SmallMatrix)
         {
-            EmitSmallMatrixSplitKMatMul(p, activations);
-            return;
+            return EmitSmallMatrixSplitKMatMul(p, activations, epilogue);
         }
 
         long N = p.N;
@@ -182,7 +181,7 @@ internal sealed partial class GraphLowerer
 
         if (configs.Count == 0)
         {
-            return;
+            return null;
         }
 
         var scratch = SplitScratch(scratchBytes);
@@ -202,5 +201,6 @@ internal sealed partial class GraphLowerer
                 b => new Grid(Grid.Div(p.RowCount(b) * N, 256))))],
             [new PointerArg(scratch, 0), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
             [partial], [p.Y]);
+        return null;
     }
 }

@@ -2964,6 +2964,15 @@ using namespace linalg;
 #if O_Q8 && (O_SPLIT || !FE_REG || FE_DS != 1 || FA_KSPLIT != 1 || FE_CAUSAL || !FULL_ATTN || DV % 32 != 0)
 #error "O_Q8 takes bidirectional fe with the register softmax, FE_DS 1, no key ranges and DV % 32 == 0, without O_SPLIT"
 #endif
+// Q_F16 (fe without FA_SPLIT, D % 8 == 0; #1720): p.q holds the query rows as f16 (rows QS0 halves apart, heads QS1, 16-byte aligned),
+// the f16 copy that an encoder's fused Q / K / V projection stores with its K / V rows (matmul.slang Y_HALF): the staging copies them
+// as they are instead of converting f32 queries (the copy rounds with f32tof16 as pack_half8 does, so the fragments hold the same bits).
+#ifndef Q_F16
+#define Q_F16 0
+#endif
+#if Q_F16 && (FA_SPLIT || D % 8 != 0)
+#error "Q_F16 takes fe without FA_SPLIT and head sizes in 8-value groups"
+#endif
 // O_Q8 (same fe forms as O_SPLIT; #1715): the output o feeds a static quantization Clip(Round(o / s), O_Q8_LO, O_Q8_HI) whose int8 codes
 // the o projection's int8 GEMM reads; the epilogue writes them as that GEMM's integer q8_1 rows (codes as bytes, per 32-value block
 // (1, Σ codes): quantize_q8_1's Q8_INTEGER form, row qRow0 + t of HQ · DV codes), with the elementwise group's arithmetic (div_ieee,
@@ -3529,12 +3538,16 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         {
             uint r = i / FE_KC, d0 = (i % FE_KC) * 8, t = t0 + pass * FE_QR + r;
             uint64_t qi = uint64_t(qRow0 + min(t, qT - 1)) * QS0 + uint64_t(h) * QS1 + d0;
+#if Q_F16
+            feBuf[(r * FE_QS + d0) / 8] = t < qT && d0 < D ? ATT_U4((uint8_t*)(uint64_t(p.q) + qi * 2)) : uint4(0);
+#else
             float x[8];
             [ForceUnroll] for (uint e = 0; e < 8; e++) x[e] = t < qT && d0 + e < D ? p.q[qi + e] : 0.0;
 #if FA_SPLIT
             fe_put8_scaled(x, asfloat(feScales[FE_QSCALE + pass * FE_QR + r]), r * FE_QS + d0, FE_QT + r * FE_QS + d0);
 #else
             fe_put8(x, r * FE_QS + d0, FE_QT + r * FE_QS + d0);
+#endif
 #endif
         }
         if (pass == 0)

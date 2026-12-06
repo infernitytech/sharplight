@@ -881,7 +881,7 @@ internal sealed partial class GraphLowerer
     /// has it (<see cref="Gemm2SkipTile"/>). <paramref name="part"/>: only the variant for part-filled (true) or whole (false) tiles,
     /// for a K split only one kind takes; both when null.
     /// </summary>
-    private static IEnumerable<KernelVariant> Gemm2TileVariants(Func<Bindings, bool> when, Dictionary<string, string> macros, int tileRows,
+    private IEnumerable<KernelVariant> Gemm2TileVariants(Func<Bindings, bool> when, Dictionary<string, string> macros, int tileRows,
         Func<Bindings, long> rows, Func<Dictionary<string, string>, CompiledKernel> compile, Func<Bindings, Grid> grid, bool? part = null)
     {
         if (!Gemm2SkipTile(tileRows, macros))
@@ -940,10 +940,17 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when gemm_cm2's <paramref name="tileRows"/>-token tile with <paramref name="macros"/> has the part-filled tile form (<c>GEMM_SKIP</c>,
     /// matmul.slang): the 128-row tile of the single-product f16 GEMM, not the split-f16, block-split, 8x8-fragment, expert-grouped or dual
-    /// forms; <c>SHARPLIGHT_GEMM_SKIP=0</c> disables it.
+    /// forms, on CUDA C++ compiles (where #791 measured it); <c>SHARPLIGHT_GEMM_SKIP=0</c> disables it there.
     /// </summary>
-    private static bool Gemm2SkipTile(int tileRows, Dictionary<string, string> macros)
-        => DiagnosticSwitches.Gemm2SkipPartTiles && tileRows == Gemm2TileRows && !macros.ContainsKey("MOE") && !macros.ContainsKey("DUAL")
+    /// <remarks>
+    /// Not on SPIR-V (#1761): on NVIDIA Vulkan (RTX 4090, driver 610) the skip kernel's per-warp instantiations and the deeper part-tile split
+    /// (<see cref="PartTileWaveFactor"/>) made batches with a part-filled 128-row tile cost more than the next whole tile: Qwen3.8-27B Q4_K_M,
+    /// 4 decode rows plus a prompt chunk, GPU ms per step with the skip → without: +64 rows 94.8 → 71.7, +128 171 → 118, +1,024 560 → 429;
+    /// Qwen3-8B Q4_K_M +128 53.2 → 30.4, a 144-row prompt 52.3 → 28.3; Q8_0 -2 to -5 %; whole tiles (2,048 rows) unchanged
+    /// (docs/benchmarks/1761.md).
+    /// </remarks>
+    private bool Gemm2SkipTile(int tileRows, Dictionary<string, string> macros)
+        => DiagnosticSwitches.Gemm2SkipPartTiles && _compiler.CompilesCuda(_opt.Target) && tileRows == Gemm2TileRows && !macros.ContainsKey("MOE") && !macros.ContainsKey("DUAL")
            && !macros.ContainsKey("X_BLOCKS") && !macros.ContainsKey("GEMM_FRAG8") && macros.GetValueOrDefault("GEMM_SPLIT") != "1"
            && !macros.ContainsKey("GEMM_SKIP");
 
@@ -1007,7 +1014,14 @@ internal sealed partial class GraphLowerer
         bool gemmEpilogue = n.Inputs[1].Type == DataType.F32 || !intDot;
         bool reduceEpilogue = generic is not null && gemmEpilogue && !plan.SplitHalf && plan.Coop && !plan.WorkgroupMatrix && DiagnosticSwitches.Gemm2
                               && DiagnosticSwitches.GemmHalfActivations && DiagnosticSwitches.SplitKReduceEpilogue;
-        var epilogueCode = generic is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue) ? MatMulEpilogueSource(n, generic) : null;
+        // #1757: Metal's f16 / bf16 weight GEMM (gemm_sg on tensor operations) in its unsplit store and its split-K reduction.
+        bool smallEpilogue = generic is not null && gemmEpilogue && !invariant && plan.SmallMatrix && !plan.SplitHalf && !intDot;
+        var epilogueCode = generic is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue || smallEpilogue) ? MatMulEpilogueSource(n, generic) : null;
+        if (smallEpilogue && !SmallMatrixEpilogue(plan, epilogueCode))
+        {
+            epilogueCode = null;
+        }
+
         Func<Bindings, bool> intDotEpilogue = _ => false;
         // Batches whose group a GEMM store applies (the residual GEMMs of #1149, the int8 MMA GEMM's store epilogue of #1692).
         Func<Bindings, bool> residualServed = _ => false;
@@ -1314,7 +1328,7 @@ internal sealed partial class GraphLowerer
         }
         else if (plan.SmallMatrix)
         {
-            (activations, plan) = EmitSmallMatrixMatMul(plan);
+            (activations, plan, unsplitEpilogue) = EmitSmallMatrixMatMul(plan, epilogue);
         }
         else
         {
@@ -1406,7 +1420,12 @@ internal sealed partial class GraphLowerer
         else if (kvStore is { } kv)
         {
             variants = [.. Gemm2Variants(p, kv.With(p.Macros, 1), b => gemmRows(b) && !kv.HalfOnly, compile),
-                        .. Gemm2Variants(p, kv.With(p.Macros, 2), b => gemmRows(b) && kv.HalfOnly, compile)];
+                        .. Gemm2Variants(p, kv.With(p.Macros, 2), b => gemmRows(b) && kv.HalfOnly && !kv.QueriesHalfAt(b), compile)];
+            if (kv.HasQueries)
+            {
+                // #1720: no f32 column at the steps where every query reader takes the copy too.
+                variants = [.. variants, .. Gemm2Variants(p, kv.With(p.Macros, 2, queries: true), b => gemmRows(b) && kv.HalfOnly && kv.QueriesHalfAt(b), compile)];
+            }
         }
         else
         {
@@ -1778,11 +1797,13 @@ internal sealed partial class GraphLowerer
     /// (<see cref="F32AccurateHalfWeights"/>) its two-product form on whole weights (<c>SPLIT_W16</c>, #999): Apple GPUs with
     /// <see cref="DeviceFeatures.MatrixTensorOps"/> running the
     /// tensor-operation form 2, for every row count above the matvecs (K split as for <c>gemm_sg</c>). Reduced precision's f32 weights
-    /// (<see cref="ReducedScaledProducts"/>, #1457) take its single-product form (<c>SPLIT_PARTS</c> 1). Fast matrix precision keeps its
-    /// single-product 8x8-fragment form. <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM.
+    /// (<see cref="ReducedScaledProducts"/>, #1457) and fast matrix precision's (<see cref="FastMatrixProducts"/>, #1758) take its
+    /// single-product form (<c>SPLIT_PARTS</c> 1): fast precision's 8x8-fragment form (gemm_cm2 <c>GEMM_FRAG8</c>, the same products and
+    /// error) reached ~3.1 TFLOPS on the M6 (ViT-B/16 fp32 b1 fc1 [768→3072] at 197 rows 296 µs, now 98 µs; b8 11.7 → 4.3 ms per image).
+    /// <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM (fast precision: on the 8x8-fragment form).
     /// </summary>
     private bool SplitHalfTensorOps
-        => SplitHalfFrag8 && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2 && !FastMatrixProducts && DiagnosticSwitches.GemmSplitTensorOps;
+        => SplitHalfFrag8 && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2 && DiagnosticSwitches.GemmSplitTensorOps;
 
     /// <summary>
     /// True when the gemm_cm2 grid for <paramref name="rows"/> rows (tiles times K splits) stays under
@@ -2011,8 +2032,8 @@ internal sealed partial class GraphLowerer
     {
         if (!p.Coop)
         {
-            EmitSimtSplitKMatMul(p, activations);
-            return null;
+            // gemm_sg's reduction applies the epilogue where SmallMatrixEpilogue holds (#1757); the SIMT GEMM's does not.
+            return EmitSimtSplitKMatMul(p, activations, epilogue);
         }
 
         if (!DiagnosticSwitches.Gemm2)
@@ -2146,14 +2167,19 @@ internal sealed partial class GraphLowerer
                     Reduce(store.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
             })
             : kvStore is { } kv
-            ? splits.SelectMany(split => new[]
-            {
-                // The reduction also writes the f16 K / V rows attention reads (#1705; Y_HALF 2: their f32 rows not).
+            ? splits.SelectMany(split => (KernelVariant[])
+            [
+                // The reduction also writes the f16 K / V rows attention reads (#1705; Y_HALF 2: their f32 rows not; #1720: nor the
+                // queries' where every query reader takes the copy too).
                 new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && !kv.HalfOnly,
                     Reduce(kv.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
-                new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && kv.HalfOnly,
+                new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && kv.HalfOnly && !kv.QueriesHalfAt(b),
                     Reduce(kv.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
-            })
+                .. kv.HasQueries
+                    ? (KernelVariant[])[new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && kv.HalfOnly && kv.QueriesHalfAt(b),
+                        Reduce(kv.With(splitMacros(split), 2, queries: true)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256)))]
+                    : [],
+            ])
             : splits.Select(split => new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && splitBatch(b),
                 Reduce(splitMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));
         var y = epilogue?.Output ?? p.Y;
