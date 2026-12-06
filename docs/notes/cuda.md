@@ -471,8 +471,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   its own offset (`CI8_ROTATE`): blocks of one wave otherwise read the same weight lines in lockstep (-5-8 %). Its epilogue is generated CUDA
   (`ConvInt8EpilogueSource`, with the int8 GEMM's `NativeMmqEpilogueHelpers` / `NativeMmqEpilogueExpression`) with any number of scalars (`CI8_EPI_SCALARS`, #1740),
   per-channel vectors and residuals, so the fusion planner gives int8 convs `ConvHead`s beyond `MaxConvEpilogueArgs` (`ConvInt8EpilogueFits`).
-  Efficiency is still low (~150-200 TOPS of the RTX 5090's ~1,020 int8 mma.sync TOPS at ResNet-18 b8 shapes; loads-bound, not latency-bound:
-  more stages changed nothing; #1724). Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off;
+  #1724 (docs/benchmarks/1724.md): the gather goes through L1 (`cp.async.ca`; neighbouring taps hit), a step inside one tap (CP a multiple
+  of `CI8_BK`) computes its input offset once, three stages, and CUDA takes 128-value K steps where KP % 128 == 0 (`ConvInt8Config.StepK`;
+  Vulkan stays at 64): ResNet-18 QDQ b8 0.340 → 0.275 ms on the RTX 4090, bit-identical. Still gather-bound (removing the weight copies
+  saves 0.6 of 12.6 µs, removing the gather 3.4; stages, sliced-K warps and copy/MMA interleaving change nothing) with ~3 µs fixed cost
+  per launch; next steps there: a shared-memory input halo per channel chunk, the C = 3 stem. Vulkan has no int8 conv yet (#1723). `SHARPLIGHT_CONV_INT8=0` / `SHARPLIGHT_CONV_INT8_PRODUCERS=0` off;
   `SHARPLIGHT_CONV_INT8_ELEMENTWISE=0` / `SHARPLIGHT_CONV_INT8_CODES=0` turn off #1722's two parts.
 - Store epilogue of the dense int8 MMA GEMM (#1692, docs/benchmarks/1692.md, `GraphLowerer.NativeMmqEpilogue.cs`): `gemm_mmq_native.cu` applies
   `MQN_EPI1(m, n, t)` over `MQN_EPI_FIELDS` (scalars, column vectors, tensors of the product's shape; one-element constants as float

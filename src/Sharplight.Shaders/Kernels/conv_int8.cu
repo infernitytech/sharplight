@@ -7,8 +7,10 @@
 //                    int8 [N][H][W][CP] (CP = C padded to CHUNK; the padding channels may hold anything, their weights are 0), staged by
 //                    conv_int8_stage or written by the producing conv_int8's store (CI8_Y8); w is [O][KP] int8 (KP = KH * KW * CP rounded up
 //                    to BK, zero codes past the taps). A block of WARPS_M x WARPS_N warps covers BM = WARPS_M * FM * 16 pixels x
-//                    BN = WARPS_N * FN * 8 channels; each K step of BK = 64 values arrives by cp.async (CHUNK bytes per copy, zero-filled
-//                    outside the image / past the taps / past M or O) in a ring of STAGES stages with 80-byte rows (conflict-free ldmatrix).
+//                    BN = WARPS_N * FN * 8 channels; each K step of BK = 64 or 128 values (CI8_BK, #1724) arrives by cp.async (CHUNK bytes
+//                    per copy, zero-filled outside the image / past the taps / past M or O; the gather through L1) in a ring of CI8_STAGES
+//                    stages with BK + 16-byte rows (conflict-free ldmatrix). Where CP is a multiple of BK a step lies in one tap, and its input
+//                    offset is computed once per step.
 //                    SPLIT > 1: grid z sums KPS steps each into its int32 slice of part ([SPLIT][M][O]) and counts its arrival in
 //                    arrivals[tile]; the last block of a tile adds the other slices (integer sums: the result does not depend on the
 //                    order), resets the counter and stores.
@@ -23,7 +25,7 @@
 //                    (channels past C are 0).
 //
 // Macros: C, CP, CHUNK (4, 8 or 16; CP % CHUNK == 0), H, W, O, HO, WO, KH, KW, SH, SW, PH, PW, DH, DW, KP, WARPS_M, WARPS_N, FM, FN (even),
-// SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8; the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W.
+// SPLIT, KPS, HAS_BIAS, Y_GAP, CI8_Y, CI8_Y8, CI8_BK (64), CI8_STAGES (3); the stage kernel: KERNEL_CONV_INT8_STAGE, C, CP, H, W, XS_N, XS_C, XS_H, XS_W.
 typedef unsigned int ci8_u32;
 typedef unsigned long long ci8_u64;
 
@@ -96,7 +98,7 @@ extern "C" __global__ void __launch_bounds__(256) conv_int8_stage(Ci8StageParams
 #endif
 #define CI8_ROW (CI8_BK + 16)
 #ifndef CI8_STAGES
-#define CI8_STAGES 4
+#define CI8_STAGES 3
 #endif
 #define CI8_STAGE_BYTES ((CI8_BM + CI8_BN) * CI8_ROW)
 #define CI8_HWO (HO * WO)
@@ -132,14 +134,12 @@ static __device__ __forceinline__ ci8_u32 ci8_smem(const void* p)
     return (ci8_u32)__cvta_generic_to_shared(p);
 }
 
-// cp.async of CHUNK bytes, zero-filled where !ok (src-size 0; src must still be a valid address).
+// cp.async of CHUNK bytes, zero-filled where !ok (src-size 0; src must still be a valid address). Through L1 (.ca, #1724): a block's
+// rows read the same input pixels at neighbouring taps, so most of a 3x3 conv's gather hits L1 (RTX 4090, ResNet-18 b8: 3x3 64→64
+// 16.1 → 12.8 µs, 256→256 15.8 → 12.8 against .cg).
 static __device__ __forceinline__ void ci8_cp_a(ci8_u32 dst, const void* src, bool ok)
 {
-#if CHUNK == 16
-    asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" :: "r"(dst), "l"(src), "r"(ok ? 16 : 0));
-#else
     asm volatile("cp.async.ca.shared.global [%0], [%1], %2, %3;\n" :: "r"(dst), "l"(src), "n"(CHUNK), "r"(ok ? CHUNK : 0));
-#endif
 }
 
 static __device__ __forceinline__ void ci8_cp16(ci8_u32 dst, const void* src, bool ok)
@@ -223,10 +223,36 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
         xb[i] = (ci8_u64)n * (H * W) * CP;
     }
 
-    auto load = [&](ci8_u32 st, ci8_u32 step)
+#if CP % CI8_BK == 0
+    // Every K step lies in one tap (#1724): the step's input offset is the same for all rows (computed once per step), each row only
+    // checks its bounds. xa: the row's window origin at tap 0 (formed, never read, where it lies outside the image).
+    const signed char* xa[CI8_A_PER_T];
+#pragma unroll
+    for (int i = 0; i < CI8_A_PER_T; i++)
+    {
+        const ci8_u32 j = (tid + i * CI8_THREADS) % CI8_A_PER_ROW;
+        xa[i] = p.x + (long long)xb[i] + ((long long)ih0[i] * W + iw0[i]) * CP + j * CHUNK;
+    }
+#endif
+
+    auto loadA = [&](ci8_u32 st, ci8_u32 step)
     {
         const ci8_u32 sa = base + st * CI8_STAGE_BYTES;
-        const ci8_u32 sb = sa + CI8_BM * CI8_ROW;
+#if CP % CI8_BK == 0
+        const ci8_u32 tap = step * CI8_BK / CP;
+        const ci8_u32 c = step * CI8_BK - tap * CP;
+        const ci8_u32 kh = tap / KW, kw = tap - kh * KW;
+        const int dh = (int)(kh * DH), dw = (int)(kw * DW);
+        const long long off = ((long long)dh * W + dw) * CP + c;
+#pragma unroll
+        for (int i = 0; i < CI8_A_PER_T; i++)
+        {
+            const ci8_u32 idx = tid + i * CI8_THREADS;
+            const ci8_u32 r = idx / CI8_A_PER_ROW, j = idx % CI8_A_PER_ROW;
+            const bool ok = (ci8_u32)(ih0[i] + dh) < (ci8_u32)H && (ci8_u32)(iw0[i] + dw) < (ci8_u32)W;
+            ci8_cp_a(sa + r * CI8_ROW + j * CHUNK, ok ? xa[i] + off : p.x, ok);
+        }
+#else
 #pragma unroll
         for (int i = 0; i < CI8_A_PER_T; i++)
         {
@@ -243,7 +269,12 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
             const signed char* src = ok ? p.x + xb[i] + ((ci8_u64)ih * W + (ci8_u32)iw) * CP + c : p.x;
             ci8_cp_a(sa + r * CI8_ROW + j * CHUNK, src, ok);
         }
+#endif
+    };
 
+    auto loadB = [&](ci8_u32 st, ci8_u32 step)
+    {
+        const ci8_u32 sb = base + st * CI8_STAGE_BYTES + CI8_BM * CI8_ROW;
 #pragma unroll
         for (int i = 0; i < CI8_B_PER_T; i++)
         {
@@ -275,7 +306,8 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
     {
         if (s < steps)
         {
-            load(s, stepAt(s));
+            loadA(s, stepAt(s));
+            loadB(s, stepAt(s));
         }
 
         ci8_commit();
@@ -288,7 +320,9 @@ extern "C" __global__ void __launch_bounds__(CI8_THREADS) conv_int8(Ci8Params p)
         const ci8_u32 next = t + CI8_STAGES - 1;
         if (next < steps)
         {
-            load(next % CI8_STAGES, stepAt(next));
+            const ci8_u32 at = stepAt(next);
+            loadA(next % CI8_STAGES, at);
+            loadB(next % CI8_STAGES, at);
         }
 
         ci8_commit();
