@@ -520,7 +520,7 @@ Anthropic endpoints switched on or off separately.
   | Model kind | Endpoint |
   |---|---|
   | Text generation | `/v1/chat/completions`, `/v1/responses`, `/v1/completions` (OpenAI), `/v1/messages`, `/v1/messages/count_tokens` (Anthropic) |
-  | Speech to text | `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` (multipart WAV upload, `json`, `text`, `srt`, `vtt` or `verbose_json`) |
+  | Speech to text | `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` (multipart WAV upload, `json`, `text`, `srt`, `vtt` or `verbose_json`; `stream=true` for events); live over a WebSocket: `GET /v1/audio/transcriptions` and OpenAI's Realtime transcription `GET /v1/realtime?intent=transcription&model=<name>` (docs/api-overview.md) |
   | Text to speech | `POST /v1/audio/speech` (`{"model", "input", "voice", "speed", "instructions", "response_format"}`; `instructions` describes the voice or the style for models that take one (VoxCPM2, OmniVoice, CosyVoice 3); `wav`, or `pcm` streamed while it is generated) |
   | Speech to speech | `/v1/audio/conversation` (Moshi: `POST` a WAV, the reply as JSON with text, words and base64 WAV or as `wav`; `GET` with a WebSocket for a live conversation, see docs/api-overview.md) |
   | Image generation | `POST /v1/images/generations` (`prompt`, `n`, `size`, `steps`, `guidance_scale`, `seed`, `sampler`; base64 PNG) |

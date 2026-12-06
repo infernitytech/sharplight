@@ -19,14 +19,17 @@ internal sealed class ConversationSocket(WebSocket socket) : IDisposable
     public static Task<ConversationSocket> ConnectAsync(TestServer server, string query, string? apiKey = null, params string[] protocols)
         => ConnectToAsync(server, "/v1/audio/conversation" + query, apiKey, protocols);
 
-    public static async Task<ConversationSocket> ConnectToAsync(TestServer server, string pathAndQuery, string? apiKey = null, params string[] protocols)
+    public static Task<ConversationSocket> ConnectToAsync(TestServer server, string pathAndQuery, string? apiKey = null, params string[] protocols)
+        => ConnectWithHeadersAsync(server, pathAndQuery, apiKey is null ? [] : [("Authorization", "Bearer " + apiKey)], protocols);
+
+    public static async Task<ConversationSocket> ConnectWithHeadersAsync(TestServer server, string pathAndQuery, (string Name, string Value)[] headers, params string[] protocols)
     {
         var client = server.CreateWebSocketClient();
         client.ConfigureRequest = request =>
         {
-            if (apiKey is not null)
+            foreach (var (name, value) in headers)
             {
-                request.Headers.Authorization = "Bearer " + apiKey;
+                request.Headers[name] = value;
             }
         };
         foreach (var protocol in protocols)

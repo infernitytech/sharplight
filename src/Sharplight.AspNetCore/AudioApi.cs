@@ -39,7 +39,8 @@ internal static class AudioApi
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
-        /// Maps <c>/v1/audio/transcriptions</c> (<c>POST</c> a file, or a WebSocket for live transcription) and <c>/v1/audio/translations</c> (when a recognizer is
+        /// Maps <c>/v1/audio/transcriptions</c> (<c>POST</c> a file, or a WebSocket for live transcription), <c>/v1/realtime</c> (OpenAI's Realtime transcription
+        /// WebSocket, <see cref="RealtimeTranscriptionApi"/>) and <c>/v1/audio/translations</c> (when a recognizer is
         /// registered or the server serves the host's models) and
         /// <c>/v1/audio/speech</c> (when a synthesizer is registered or the server serves the host's models, <see cref="SharplightServerOptions.ServeHostModels"/>) and
         /// <c>/v1/audio/voices</c> (saved voices, <see cref="VoiceApi"/>; when the host's models are served) and
@@ -59,6 +60,7 @@ internal static class AudioApi
             {
                 routes.MapPost("/v1/audio/transcriptions", http => Handle(http, translate: false));
                 routes.MapMethods("/v1/audio/transcriptions", WebSocketMethods, LiveTranscriptionApi.HandleWebSocketAsync);
+                routes.MapMethods("/v1/realtime", WebSocketMethods, RealtimeTranscriptionApi.HandleWebSocketAsync);
                 routes.MapPost("/v1/audio/translations", http => Handle(http, translate: true));
             }
 
