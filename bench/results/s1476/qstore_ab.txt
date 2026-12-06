@@ -1,0 +1,8 @@
+round 1 N=4096 store on: prefill median of 5: 397.7 ms = 10300.0 tok/s | per run: prefill 10117.9 ± 556.7 tok/s of 5, decode 66.43 ± 0.00 tok/s of 1 (66.43)
+round 1 N=4096 store off: prefill median of 5: 402.6 ms = 10174.6 tok/s | per run: prefill 9921.5 ± 600.8 tok/s of 5, decode 64.89 ± 0.00 tok/s of 1 (64.89)
+round 1 N=32768 store on: prefill median of 5: 4398.5 ms = 7449.8 tok/s | per run: prefill 7466.9 ± 43.2 tok/s of 5, decode 57.50 ± 0.00 tok/s of 1 (57.50)
+round 1 N=32768 store off: prefill median of 5: 4452.9 ms = 7358.7 tok/s | per run: prefill 7355.6 ± 81.5 tok/s of 5, decode 59.84 ± 0.00 tok/s of 1 (59.84)
+round 2 N=4096 store on: prefill median of 5: 398.7 ms = 10274.0 tok/s | per run: prefill 9983.4 ± 837.7 tok/s of 5, decode 65.23 ± 0.00 tok/s of 1 (65.23)
+round 2 N=4096 store off: prefill median of 5: 403.7 ms = 10146.3 tok/s | per run: prefill 10026.8 ± 349.4 tok/s of 5, decode 65.46 ± 0.00 tok/s of 1 (65.46)
+round 2 N=32768 store on: prefill median of 5: 4414.0 ms = 7423.6 tok/s | per run: prefill 7324.3 ± 302.0 tok/s of 5, decode 59.49 ± 0.00 tok/s of 1 (59.49)
+round 2 N=32768 store off: prefill median of 5: 4448.1 ms = 7366.8 tok/s | per run: prefill 7364.9 ± 49.1 tok/s of 5, decode 60.06 ± 0.00 tok/s of 1 (60.06)

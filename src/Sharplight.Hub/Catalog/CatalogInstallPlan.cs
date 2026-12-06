@@ -37,6 +37,9 @@ public sealed record CatalogInstallPlan
     /// <summary><c>entry/variant</c>, recorded in the manifest (<see cref="ModelManifest.Catalog"/>).</summary>
     public string Key => $"{Entry.Id}/{Variant.Id}";
 
+    /// <summary>Host features the variant requires that this host does not implement (<see cref="CatalogHostFeatures"/>); empty when it can be installed.</summary>
+    public IReadOnlyList<string> MissingFeatures => CatalogHostFeatures.Missing(Variant.Requires);
+
     /// <summary>Bytes to download (variant and companions).</summary>
     public long TotalBytes => Variant.TotalBytes + Companions.Sum(companion => companion.TotalBytes);
 
@@ -47,6 +50,7 @@ public sealed record CatalogInstallPlan
     /// <param name="entry">The entry.</param>
     /// <param name="variant">One of its variants.</param>
     /// <exception cref="ArgumentException">The variant is not the entry's, or names an unknown companion.</exception>
+    /// <remarks>A plan is made for a variant that needs a newer host too (Studio lists it); <see cref="MissingFeatures"/> says so and installing it fails.</remarks>
     public static CatalogInstallPlan For(CatalogEntry entry, CatalogVariant variant)
     {
         ArgumentNullException.ThrowIfNull(entry);

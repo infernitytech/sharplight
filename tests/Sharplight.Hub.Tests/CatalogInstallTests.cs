@@ -91,7 +91,7 @@ public sealed class CatalogInstallTests : IDisposable
 
         var error = await Assert.ThrowsAsync<HubException>(() => CreatePuller().PullAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken));
 
-        Assert.Contains("Accept its terms", error.Message, StringComparison.Ordinal);
+        Assert.Contains($"Accept the terms on {FakeHub.Endpoint}owner/Model-GGUF,", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -156,6 +156,62 @@ public sealed class CatalogInstallTests : IDisposable
         Assert.Equal(["ema_vae.pth", "neg_emb.pt", "pos_emb.pt", "seedvr2_ema_7b.pth"], converted);
         Assert.Equal(["SeedVR2-7B/ema_vae.pth", "SeedVR2-7B/neg_emb.pt", "SeedVR2-7B/pos_emb.pt", "SeedVR2-7B/seedvr2_ema_7b.pth"],
             result.Manifest.SourceFiles.Select(file => file.Path).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// A LeRobot pi0 policy ships without PaliGemma's tokenizer (#1907): a <see cref="CatalogCompanion.TokenizerRole"/> companion of the gated
+    /// PaliGemma repository puts the tokenizer files into the policy's folder. The resolver records which set is gated, so an install
+    /// without a token names the tokenizer's repository (the policy's own is open); with a token the files land beside the weights.
+    /// </summary>
+    [Fact]
+    public async Task GatedTokenizerCompanion_GoesIntoThePolicyFolder_AndNamesItsRepositoryWithoutAToken()
+    {
+        _hub.Add("lerobot/pi0_tiny").With("config.json", "{}").WithSize("model.safetensors", 8_000).With("README.md", "readme");
+        _hub.Add("google/paligemma-tiny", commit: VaeCommit, gated: true).WithSize("tokenizer.json", 4_000).With("tokenizer_config.json", "{}")
+            .With("special_tokens_map.json", "{}").WithSize("tokenizer.model", 2_000).WithSize("model.safetensors", 9_000);
+        var variant = new CatalogVariant
+        {
+            Id = "f32-safetensors", Label = "F32 safetensors", Format = ModelFormats.Safetensors, Repository = "lerobot/pi0_tiny",
+            Include = ["config.json", "model.safetensors"], Companions = ["tokenizer"], Requires = [CatalogHostFeatures.Tokenizer],
+        };
+        var companion = new CatalogCompanion
+        {
+            Id = "tokenizer", Role = CatalogCompanion.TokenizerRole, Label = "PaliGemma tokenizer", Repository = "google/paligemma-tiny",
+            Include = ["tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"], IntoVariantFolder = true,
+        };
+        var catalog = CatalogSamples.Catalog(CatalogSamples.Entry("pi0-tiny", variant) with { Kind = "robot-action", Companions = [companion] });
+        var entry = (await new CatalogResolver(new HubClient(_http, _hub.Options()), _ => { }).ResolveAsync(catalog, ResolveMode.Missing, null, TestContext.Current.CancellationToken)).Entries[0];
+        Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(entry)));
+        Assert.True(entry.Gated);
+        Assert.Null(entry.Variants[0].Gated);
+        Assert.True(entry.Companions[0].Gated);
+        var plan = CatalogInstallPlan.For(entry, entry.Variants[0]);
+        Assert.Empty(plan.MissingFeatures);
+
+        var error = await Assert.ThrowsAsync<HubException>(() => CreatePuller().PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Contains($"Accept the terms on {FakeHub.Endpoint}google/paligemma-tiny,", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("lerobot/pi0_tiny", error.Message, StringComparison.Ordinal);
+
+        string[]? converted = null;
+        IReadOnlyList<KeyValuePair<string, string>>? roles = null;
+        var options = _hub.Options(token: "token");
+        var puller = new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Packages)
+        {
+            FreeSpace = _ => 1L << 40,
+            CompositeConverter = (primary, auxiliary, destination, _) =>
+            {
+                converted = [.. Directory.GetFiles(primary).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)];
+                roles = auxiliary;
+                File.WriteAllText(destination, "package");
+                return new ConversionResult(destination, "pi0_tiny", "pi0", "pi0", 4, 1, 7, TimeSpan.Zero, TimeSpan.Zero, 0, 0, "pi0");
+            },
+        };
+
+        var result = await puller.PullAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(roles!);
+        Assert.Equal(["config.json", "model.safetensors", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json"], converted!);
+        Assert.Equal(5, result.Manifest.SourceFiles.Count);
     }
 
     /// <summary>

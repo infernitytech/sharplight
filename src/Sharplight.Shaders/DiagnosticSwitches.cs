@@ -2176,8 +2176,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n</c>: the dual gate / up FP4 GEMM stores its readers' FP4 activation rows (<c>F4_QOUT</c> of
-    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (0: never; minimum 65, the 128-column tiles; #1126). Off by default since #1110:
-    /// its codes differ from <c>quantize_fp4</c>'s, so steps above and below 65 rows computed a row differently.
+    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (default 65, the 128-column tiles, also the minimum; #1126). 0: never, and the
+    /// down projection's rows are coded by plain <c>quantize_fp4</c> at every step. Off from #1110 to #1476 (its codes differed from
+    /// <c>quantize_fp4</c>'s); since #1476 every other step codes the rows as the store does (<c>Q4N_EXACT</c>), so a row computes alike at every step.
     /// </summary>
     public static long? Fp4StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
 

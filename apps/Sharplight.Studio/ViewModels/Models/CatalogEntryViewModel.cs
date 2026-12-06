@@ -53,6 +53,9 @@ internal sealed partial class CatalogEntryViewModel : ObservableObject
 
     public bool IsPartial => Entry.Level == CatalogLevel.Partial;
 
+    /// <summary>No variant can be installed by this Studio (each requires a catalog feature it does not implement).</summary>
+    public bool NeedsNewerVersion => Variants.All(variant => variant.NeedsNewerVersion);
+
     public string? Notes => Entry.Notes;
 
     /// <summary>The licence needs a prominent notice (<c>other</c>, non-commercial): the licence and the notes.</summary>

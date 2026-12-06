@@ -1059,6 +1059,12 @@ enum {
     SHARPLIGHT_GENERATE_TINY_AUTOENCODER = 2u /* decode with the model's tiny autoencoder: faster, visibly lower fidelity (info flags) */
 };
 
+/* How a control image goes into the VAE encoder (sharplight_image_control.encoding; ControlImageEncoding). */
+enum {
+    SHARPLIGHT_CONTROL_ENCODING_SIGNED = 0,         /* 2x - 1 (diffusers' ControlNet pipelines) */
+    SHARPLIGHT_CONTROL_ENCODING_HALF_BYTE_RANGE = 1 /* x * 255 * 0.5 + 0.5: stabilityai/stable-diffusion-3.5-large-controlnet-canny (#1744) */
+};
+
 /* One control condition (ControlNet) of an image generation. Read only fields below struct_size; 0 = the default. */
 typedef struct sharplight_image_control {
     uint32_t struct_size;  /* sizeof(sharplight_image_control) */
@@ -1066,7 +1072,7 @@ typedef struct sharplight_image_control {
     float scale;           /* conditioning scale; 0 = 1 */
     float start;           /* the fraction of the steps where the control starts, 0..1 */
     float end;             /* ... and where it ends; 0 = 1 */
-    uint32_t reserved;     /* 0 */
+    uint32_t encoding;     /* SHARPLIGHT_CONTROL_ENCODING_*, ControlNets that take VAE latents; 0 = signed */
     const sharplight_image *image; /* the condition image; NULL = the request's `image` (inpainting ControlNets) */
 } sharplight_image_control;
 
@@ -1130,7 +1136,8 @@ enum {
     SHARPLIGHT_IMAGE_GENERATION_AESTHETIC_SCORE = 4u,     /* aesthetic_score / negative_aesthetic_score */
     SHARPLIGHT_IMAGE_GENERATION_TINY_AUTOENCODER = 8u,    /* SHARPLIGHT_GENERATE_TINY_AUTOENCODER */
     SHARPLIGHT_IMAGE_GENERATION_CONTROL = 16u,            /* controls */
-    SHARPLIGHT_IMAGE_GENERATION_INPAINTING_CONTROL = 32u  /* an inpainting ControlNet: controls take the request's image and mask */
+    SHARPLIGHT_IMAGE_GENERATION_INPAINTING_CONTROL = 32u, /* an inpainting ControlNet: controls take the request's image and mask */
+    SHARPLIGHT_IMAGE_GENERATION_CONTROL_ENCODING = 64u    /* a latent ControlNet: sharplight_image_control.encoding applies */
 };
 
 /* What an image generation model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */

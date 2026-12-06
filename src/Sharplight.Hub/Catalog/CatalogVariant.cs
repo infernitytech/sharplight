@@ -43,4 +43,15 @@ public sealed record CatalogVariant : CatalogFileSet
 
     /// <summary>A limitation of this variant only, or <see langword="null"/>.</summary>
     public string? Notes { get; init; }
+
+    /// <summary>
+    /// Host features (<see cref="CatalogHostFeatures"/>, e.g. <c>join</c>) installing this variant needs, or <see langword="null"/> for none
+    /// (not written then). A host that does not implement one lists the variant as needing a newer version instead of installing it; hosts
+    /// older than this property (#1902) never see such variants: they read the legacy copy of the published catalog, which leaves them out
+    /// (<see cref="VerifiedCatalog.ForLegacyHosts"/>).
+    /// </summary>
+    public IReadOnlyList<string>? Requires { get; init; }
+
+    /// <summary>Whether this host can install the variant: it implements every feature of <see cref="Requires"/>.</summary>
+    public bool IsSupported => CatalogHostFeatures.Missing(Requires).Count == 0;
 }

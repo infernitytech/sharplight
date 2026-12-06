@@ -907,10 +907,11 @@ sharplight_free(result);
 - **Image inputs**: `image` + `strength` (image-to-image, 0..1, 0 = 0.75), `image` + `mask` (inpainting: white = regenerate; GRAY8 or
   the first channel of a colour image, the size of `image`), `image` + `image_guidance_scale` (instruction editing models),
   `reference_images` (editing models; at most `max_reference_images`), `controls` (`sharplight_image_control`: ControlNet condition
-  image, `scale`, `start` / `end`, union ControlNets' `mode` + 1; an inpainting ControlNet takes the request's `image` when its `image`
+  image, `scale`, `start` / `end`, union ControlNets' `mode` + 1, `encoding` (`SHARPLIGHT_CONTROL_ENCODING_HALF_BYTE_RANGE` for
+  stabilityai/stable-diffusion-3.5-large-controlnet-canny, `ControlCondition.Encoding`); an inpainting ControlNet takes the request's `image` when its `image`
   is NULL). SDXL refiners: `aesthetic_score`, `negative_aesthetic_score`, `refiner_start`.
 - **Info**: `sharplight_model_get_image_generation_info` gives the defaults (size, steps, guidance, sampler, image guidance, aesthetic
-  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags, `max_reference_images`, `control_nets`, `control_modes`), the same as
+  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags — `SHARPLIGHT_IMAGE_GENERATION_CONTROL_ENCODING`: the ControlNet takes `encoding` —, `max_reference_images`, `control_nets`, `control_modes`), the same as
   the server's `image_generation` model info.
 - Not exposed: explicit initial noise (`ImageGenerationOptions.InitialNoise`, for reproducing other implementations).
 

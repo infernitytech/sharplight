@@ -425,6 +425,24 @@ static __device__ __forceinline__ float2 f4n_e2m1x2_value(f4n_u32 c)
         "cvt.f32.f16 %0, l;\ncvt.f32.f16 %1, u;\n}" : "=f"(lo), "=f"(hi) : "r"(c));
     return make_float2(lo, hi);
 }
+
+// One lane's part of a group's choice between the scales amax / 6 and amax / 4 (i6 = 6 / amax, i4 = 4 / amax): the code bytes of its
+// values a0, b0 (byte 2 c4: values 2 c4, 2 c4 + 8) and a1, b1 (byte 2 c4 + 1) at both scales (c6, c4: the two bytes, low first), and
+// 4 s6 - 9 s4 of their squared errors in units of each scale. Every operation is explicit (no contraction left to the compiler):
+// quantize_fp4.cu (Q4N_EXACT) codes the rows of the steps without this store with this very function, bit for bit (#1476).
+static __device__ __forceinline__ float f4n_qerr(float a0, float b0, float a1, float b1, float i6, float i4, f4n_u32& c6, f4n_u32& c4)
+{
+    const f4n_u32 p0 = f4n_e2m1x2(__fmul_rn(a0, i6), __fmul_rn(b0, i6)), p1 = f4n_e2m1x2(__fmul_rn(a1, i6), __fmul_rn(b1, i6));
+    const f4n_u32 q0 = f4n_e2m1x2(__fmul_rn(a0, i4), __fmul_rn(b0, i4)), q1 = f4n_e2m1x2(__fmul_rn(a1, i4), __fmul_rn(b1, i4));
+    const float2 v0 = f4n_e2m1x2_value(p0), v1 = f4n_e2m1x2_value(p1), u0 = f4n_e2m1x2_value(q0), u1 = f4n_e2m1x2_value(q1);
+    const float d0 = fmaf(a0, i6, -v0.x), d1 = fmaf(b0, i6, -v0.y), d2 = fmaf(a1, i6, -v1.x), d3 = fmaf(b1, i6, -v1.y);
+    const float e0 = fmaf(a0, i4, -u0.x), e1 = fmaf(b0, i4, -u0.y), e2 = fmaf(a1, i4, -u1.x), e3 = fmaf(b1, i4, -u1.y);
+    const float s6 = fmaf(d3, d3, fmaf(d2, d2, fmaf(d1, d1, __fmul_rn(d0, d0))));
+    const float s4 = fmaf(e3, e3, fmaf(e2, e2, fmaf(e1, e1, __fmul_rn(e0, e0))));
+    c6 = p0 | (p1 << 8);
+    c4 = q0 | (q1 << 8);
+    return fmaf(4.0f, s6, __fmul_rn(-9.0f, s4));
+}
 #endif
 
 // c += A * B with the 16-value scales sa (this lane's row of A: lanes 4g + 0 / 4g + 1 give rows g / g + 8) and sb (lane 4n: column n).
@@ -1327,17 +1345,9 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
         for (int q = 0; q < F4_QR; q++)
         {
-            const float ra = qm[q] > 0.0f ? 1.0f / qm[q] : 0.0f;
-            const float i6 = ra * 6.0f, i4 = ra * 4.0f;
-            const float a0 = qa0[q], a1 = qa1[q], b0 = qb0[q], b1 = qb1[q];
-            const f4n_u32 p0 = f4n_e2m1x2(a0 * i6, b0 * i6), p1 = f4n_e2m1x2(a1 * i6, b1 * i6);
-            const f4n_u32 q0 = f4n_e2m1x2(a0 * i4, b0 * i4), q1 = f4n_e2m1x2(a1 * i4, b1 * i4);
-            const float2 v0 = f4n_e2m1x2_value(p0), v1 = f4n_e2m1x2_value(p1), u0 = f4n_e2m1x2_value(q0), u1 = f4n_e2m1x2_value(q1);
-            const float d0 = fmaf(a0, i6, -v0.x), d1 = fmaf(b0, i6, -v0.y), d2 = fmaf(a1, i6, -v1.x), d3 = fmaf(b1, i6, -v1.y);
-            const float e0 = fmaf(a0, i4, -u0.x), e1 = fmaf(b0, i4, -u0.y), e2 = fmaf(a1, i4, -u1.x), e3 = fmaf(b1, i4, -u1.y);
-            qd[q] = 4.0f * (d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3) - 9.0f * (e0 * e0 + e1 * e1 + e2 * e2 + e3 * e3);
-            qc6[q] = p0 | (p1 << 8);
-            qc4[q] = q0 | (q1 << 8);
+            const float ra = qm[q] > 0.0f ? __frcp_rn(qm[q]) : 0.0f;
+            const float i6 = __fmul_rn(ra, 6.0f), i4 = __fmul_rn(ra, 4.0f);
+            qd[q] = f4n_qerr(qa0[q], qb0[q], qa1[q], qb1[q], i6, i4, qc6[q], qc4[q]);
         }
 #pragma unroll
         for (int o = 1; o <= 2; o <<= 1)
@@ -1360,7 +1370,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 *(f4n_u16*)(qr + group * 8 + c4 * 2) = (f4n_u16)(four ? qc4[q] : qc6[q]);
                 if (c4 == 0)
                 {
-                    p.ys[(f4n_u64)t * (N / 16) + group] = qm[q] * (four ? 0.25f : (1.0f / 6.0f));
+                    p.ys[(f4n_u64)t * (N / 16) + group] = __fmul_rn(qm[q], four ? 0.25f : (1.0f / 6.0f));
                 }
             }
         }

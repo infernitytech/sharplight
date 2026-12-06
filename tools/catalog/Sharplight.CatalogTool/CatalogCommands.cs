@@ -13,6 +13,7 @@ internal sealed class CatalogCommands
     private readonly Option<bool> _update = new("--update") { Description = "Pin every file set to the repository's current main (verify the models first)." };
     private readonly Option<string?> _entry = new("--entry") { Description = "Only this entry." };
     private readonly Option<bool> _check = new("--check") { Description = "Do not write: fail when the document differs from the catalog." };
+    private readonly Option<string> _output = new("--output") { Description = "The file to write.", Required = true };
 
     /// <summary>The root command with its subcommands.</summary>
     public RootCommand Build()
@@ -39,6 +40,10 @@ internal sealed class CatalogCommands
         schema.Options.Add(_check);
         schema.SetAction(Schema);
 
+        var legacy = new Command("legacy", "Writes the copy published for hosts older than #1902 (catalog/verified-models.json on R2): without the variants that require host features.");
+        legacy.Options.Add(_output);
+        legacy.SetAction(Legacy);
+
         var check = new Command("check", "Checks over the network that every pinned file still exists with its size and checksum.");
         check.SetAction(CheckAsync);
 
@@ -46,6 +51,7 @@ internal sealed class CatalogCommands
         root.Subcommands.Add(resolve);
         root.Subcommands.Add(docs);
         root.Subcommands.Add(schema);
+        root.Subcommands.Add(legacy);
         root.Subcommands.Add(check);
         return root;
     }
@@ -112,6 +118,33 @@ internal sealed class CatalogCommands
 
         File.WriteAllText(path, schema);
         Console.Error.WriteLine($"Wrote {path}");
+        return 0;
+    }
+
+    private int Legacy(ParseResult result)
+    {
+        var catalog = Load(result);
+        if (!Validate(catalog))
+        {
+            return 1;
+        }
+
+        var legacy = catalog.ForLegacyHosts();
+        var problems = CatalogValidator.Validate(legacy);
+        foreach (var problem in problems)
+        {
+            Console.WriteLine($"legacy copy: {problem}");
+        }
+
+        if (problems.Count > 0)
+        {
+            return 1;
+        }
+
+        var path = result.GetValue(_output)!;
+        File.WriteAllText(path, VerifiedCatalogSerializer.Serialize(legacy));
+        int removed = catalog.Entries.Sum(entry => entry.Variants.Count) - legacy.Entries.Sum(entry => entry.Variants.Count);
+        Console.Error.WriteLine($"Wrote {path}: {removed} variant(s) that require host features left out, {legacy.Entries.Count(entry => entry.IsInstallable)} installable entries.");
         return 0;
     }
 

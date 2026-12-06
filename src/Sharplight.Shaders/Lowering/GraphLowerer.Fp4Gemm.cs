@@ -163,15 +163,21 @@ internal sealed partial class GraphLowerer
     /// after its weight copies) no wait at its entry, and this kernel reads the previous launch's rows from its first instruction.
     /// </remarks>
     /// <remarks>
-    /// With <paramref name="bf16"/> the rows are bf16, <paramref name="xStride"/> 16-bit words apart (<c>Q4N_BF16</c>, #1572).
+    /// With <paramref name="bf16"/> the rows are bf16, <paramref name="xStride"/> 16-bit words apart (<c>Q4N_BF16</c>, #1572). With
+    /// <paramref name="exact"/> the codes of the dual FP4 GEMM's FP4 row store (<c>Q4N_EXACT</c>, #1476; see <see cref="_fp4ExactRoots"/>).
     /// </remarks>
-    private CompiledKernel QuantizeFp4Kernel(long k, long xStride, bool bf16 = false)
+    private CompiledKernel QuantizeFp4Kernel(long k, long xStride, bool bf16 = false, bool exact = false)
     {
         int threads = QuantizeFp4Threads(k);
         var macros = Macros(("K", k), ("X_STRIDE", xStride), ("Q4N_THREADS", threads));
         if (bf16)
         {
             macros["Q4N_BF16"] = "1";
+        }
+
+        if (exact)
+        {
+            macros["Q4N_EXACT"] = "1";
         }
 
         return _compiler.CompileCuda("quantize_fp4.cu", "", "quantize_fp4", threads, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
@@ -328,13 +334,20 @@ internal sealed partial class GraphLowerer
 
         var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, minRows, rowsMax, ActivationCode.Fp4);
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
-        long storeMin = Math.Max(minRows, Fp4StoreMinRows(output, y, n));
+        long storeFrom = Fp4StoreMinRows(output, y, n);
+        long storeMin = Math.Max(minRows, storeFrom);
+        if (storeFrom != long.MaxValue)
+        {
+            // Every step codes the readers' FP4 rows as the store does, also where this compile's steps never reach it (#1476).
+            _fp4ExactRoots.Add(output!);
+        }
+
         if (storeMin > rowsMax)
         {
             storeMin = long.MaxValue;
         }
 
-        if (storeMin == long.MaxValue && UseDualFp4Bf16(output, y, n, minRows))
+        if (storeFrom == long.MaxValue && UseDualFp4Bf16(output, y, n, minRows))
         {
             EmitDualFp4GemmBf16(label, nodes, x, rowsPerLead, quantized, weightA, weightB, y, n, k, cudaEpilogue, output!, rows, minRows, rowsMax);
             return r => r >= minRows;
@@ -370,7 +383,7 @@ internal sealed partial class GraphLowerer
                 [quantized, weightA, weightB], [copy, scales]);
             Emit($"{label} fp4 rescale", nodes, [new KernelVariant(b => qOnly && rows(b) >= storeMin, Fp4RescaleKernel(n), b => new Grid(Grid.Div(rows(b), Fp4RescaleRows)))],
                 [Pointer(scales), Pointer(copy), TokenArg(x, rowsPerLead)], [scales], [copy]);
-            Emit($"{label} y→fp4", nodes, [new KernelVariant(b => !qOnly && rows(b) >= storeMin, QuantizeFp4Kernel(n, n), b => new Grid((uint)rows(b)))],
+            Emit($"{label} y→fp4", nodes, [new KernelVariant(b => !qOnly && rows(b) >= storeMin, QuantizeFp4Kernel(n, n, exact: true), b => new Grid((uint)rows(b)))],
                 [Pointer(y), Pointer(copy), TokenArg(x, rowsPerLead)], [y], [copy]);
             _fp4Copies[output!] = (copy, n, storeMin);
         }
@@ -383,7 +396,8 @@ internal sealed partial class GraphLowerer
     /// the product as bf16 for the down projection's <c>quantize_fp4</c> (#1572, <see cref="EmitDualFp4GemmBf16"/>): under
     /// <see cref="MatrixPrecision.Reduced"/> (<c>SHARPLIGHT_FP4_DUAL_BF16</c> overrides), the GEMM serving every row count
     /// (<paramref name="minRows"/> 1, so each row is coded alike alone and in a batch), every reader an FP4 GEMM (checked once more after
-    /// lowering), the value a dense f32 root of the arena and no segment output.
+    /// lowering), the value a dense f32 root of the arena and no segment output. Only where the FP4 row store does not apply
+    /// (<see cref="Fp4StoreMinRows"/>; since #1476 it does wherever this would, unless <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>).
     /// </summary>
     private bool UseDualFp4Bf16(Value? output, TensorRef y, long n, long minRows)
         => (DiagnosticSwitches.Fp4DualBf16 ?? _opt.Compile.AllowReducedPrecision) && minRows <= 1 && output is not null && n % 256 == 0
@@ -804,6 +818,12 @@ internal sealed partial class GraphLowerer
         // From storeMin items the 128-row tiles store the readers' FP4 rows instead of f32 rows, once every reader is known to take them
         // (decided after lowering: ReadersUseCopy). Otherwise the plain launch writes y there too and quantize_fp4 fills the copy rows.
         long storeMin = isDual && output is not null ? Fp4MoeStoreMinItems(output, y, n, experts, matvecMaxItems) : long.MaxValue;
+        if (storeMin != long.MaxValue)
+        {
+            // Every batch codes the readers' FP4 rows as the store does (#1476).
+            _fp4ExactRoots.Add(output!);
+        }
+
         if (storeMin > maxItems)
         {
             storeMin = long.MaxValue;
@@ -882,7 +902,7 @@ internal sealed partial class GraphLowerer
             [quantized, w, dw, scratch], [copy, scales]);
         Emit($"{label} fp4 rescale", nodes, [new KernelVariant(b => qOnly && stored(b), Fp4RescaleKernel(n), b => new Grid(Grid.Div(items(b), Fp4RescaleRows)))],
             [Pointer(scales), Pointer(copy), TokenArg(ids, slots)], [scales], [copy]);
-        Emit($"{label} y→fp4", nodes, [new KernelVariant(b => !qOnly && stored(b), QuantizeFp4Kernel(n, n), b => new Grid((uint)items(b)))],
+        Emit($"{label} y→fp4", nodes, [new KernelVariant(b => !qOnly && stored(b), QuantizeFp4Kernel(n, n, exact: true), b => new Grid((uint)items(b)))],
             [Pointer(y), Pointer(copy), TokenArg(ids, slots)], [y], [copy]);
         _fp4Copies[output!] = (copy, n, storeMin);
         _fp4ItemCopies.Add(output!);

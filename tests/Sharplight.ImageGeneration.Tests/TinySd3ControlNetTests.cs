@@ -63,6 +63,7 @@ public sealed class TinySd3ControlNetTests
         using var generator = Env.Clients.Create<IImageGenerator>(model);
         Assert.True(generator.Capabilities.SupportsControl);
         Assert.Equal(folder == Inpaint, generator.Capabilities.SupportsInpaintingControl);
+        Assert.Equal(folder != Inpaint, generator.Capabilities.SupportsControlImageEncoding);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         var result = await generator.GenerateAsync(request with { Prompt = index.GetProperty("prompt").GetString()! }, options with
@@ -173,6 +174,59 @@ public sealed class TinySd3ControlNetTests
         var multi = Assert.ThrowsAny<NotSupportedException>(() => Env.Load(Sd3, slot,
             new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Inpaint, [AuxiliaryRoles.ControlNet + ":2"] = InstantX }));
         Assert.Contains("inpainting ControlNet", multi.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// <see cref="ControlCondition.Encoding"/> (#1744): an explicit <see cref="ControlImageEncoding.Signed"/> is the default, and
+    /// <see cref="ControlImageEncoding.HalfByteRange"/> (x · 255 · 0.5 + 0.5 into the VAE encoder) moves the image; inpainting ControlNets refuse
+    /// it. Real SD3.5 Large Canny against diffusers with the model card's processor: Sd3ControlNetRealTests, <c>large-canny-card</c>.
+    /// </summary>
+    [Fact]
+    public async Task ControlImageEncodingReachesTheVaeEncoder()
+    {
+        var (document, slot) = Prepare(Large, "cpu");
+        using var documentScope = document;
+        var index = document.RootElement;
+        int width = index.GetProperty("width").GetInt32();
+        int height = index.GetProperty("height").GetInt32();
+        using (var model = Env.Load(Sd35, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Large }))
+        {
+            using var generator = Env.Clients.Create<IImageGenerator>(model);
+            var options = new ImageGenerationOptions
+            {
+                Width = width,
+                Height = height,
+                Steps = index.GetProperty("steps").GetInt32(),
+                GuidanceScale = index.GetProperty("guidance").GetSingle(),
+                InitialNoise = Tensor(Large, "noise"),
+            };
+            async Task<byte[]> Generate(ControlImageEncoding? encoding)
+            {
+                var control = new ControlCondition(Control(Large)) { Scale = index.GetProperty("full").GetProperty("scale").GetSingle(), Encoding = encoding };
+                var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()!, Controls = [control] },
+                    options, TestContext.Current.CancellationToken);
+                return result.Images[0].Rgb.AsArray();
+            }
+
+            var unset = await Generate(null);
+            Assert.Equal(unset, await Generate(ControlImageEncoding.Signed));
+            double psnr = Env.Psnr(await Generate(ControlImageEncoding.HalfByteRange), unset);
+            TestContext.Current.SendDiagnosticMessage($"HalfByteRange vs Signed control image: {psnr:F1} dB");
+            Assert.True(psnr < 40, $"the half-byte-range encoding barely changes the image ({psnr:F1} dB)");
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () => await Generate((ControlImageEncoding)7));
+        }
+
+        var (inpaintDocument, _) = Prepare(Inpaint, "cpu");
+        inpaintDocument.Dispose();
+        using (var model = Env.Load(Sd3, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Inpaint }))
+        {
+            using var generator = Env.Clients.Create<IImageGenerator>(model);
+            var image = Control(Inpaint, "image");
+            var error = await Assert.ThrowsAsync<NotSupportedException>(async () => await generator.GenerateAsync(
+                new ImageGenerationRequest { Prompt = "x", Image = image, Mask = Control(Inpaint, "mask"), Controls = [new ControlCondition(image) { Encoding = ControlImageEncoding.HalfByteRange }] },
+                new ImageGenerationOptions { Width = image.Width, Height = image.Height, Steps = 1 }, TestContext.Current.CancellationToken));
+            Assert.Contains("inpainting ControlNet", error.Message, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>Two SD3.5 Large-style ControlNets (roles <c>controlnet</c>, <c>controlnet:2</c>) with one image each.</summary>

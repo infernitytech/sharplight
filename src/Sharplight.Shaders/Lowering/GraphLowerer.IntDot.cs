@@ -502,7 +502,8 @@ internal sealed partial class GraphLowerer
             // The norm or the dual FP4 GEMM writes the rows from fp4Copy.MinRows rows on; smaller steps quantize into the same rows.
             if (_quantizedActivations.TryAdd(cacheKey, fp4Copy.Copy))
             {
-                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp4Copy.Copy, rows => rows >= fp4Copy.MinRows);
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp4Copy.Copy, rows => rows >= fp4Copy.MinRows,
+                    fp4Exact: _fp4ExactRoots.Contains(root));
             }
 
             return fp4Copy.Copy;
@@ -568,24 +569,26 @@ internal sealed partial class GraphLowerer
             _rangeScales[quantized] = rowsMax * k * 2;
         }
 
-        EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, quantized, integerRows: integerRows);
+        EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, quantized, integerRows: integerRows,
+            fp4Exact: code == ActivationCode.Fp4 && _fp4ExactRoots.Contains(root));
         return quantized;
     }
 
     /// <summary>
     /// The launch converting x into <paramref name="quantized"/> while x has <paramref name="minRows"/> to <paramref name="maxRows"/> rows,
     /// except for the row counts where <paramref name="written"/> holds (the producer of x wrote the copy). With <paramref name="integerRows"/>
-    /// (q8_1 of integers in [-128, 127]) the codes are x itself and every block scale 1 (<c>Q8_INTEGER</c>).
+    /// (q8_1 of integers in [-128, 127]) the codes are x itself and every block scale 1 (<c>Q8_INTEGER</c>). With <paramref name="fp4Exact"/>
+    /// (FP4 rows of a value in <see cref="_fp4ExactRoots"/>) <c>quantize_fp4</c> codes as the dual FP4 GEMM's row store (<c>Q4N_EXACT</c>).
     /// </summary>
     private void EmitActivationConversion(string label, Node[] nodes, TensorRef x, long xStride, long rowsPerLead, long k, long minRows, long maxRows,
-        ActivationCode code, TensorRef quantized, Func<long, bool>? written = null, bool integerRows = false)
+        ActivationCode code, TensorRef quantized, Func<long, bool>? written = null, bool integerRows = false, bool fp4Exact = false)
     {
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
         bool ranged = code == ActivationCode.F16 && _rangeScales.ContainsKey(quantized);
         var kernel = code switch
         {
             ActivationCode.Fp8 => Lib("gemm_fp8.slang", "quantize_fp8", QuantizeFp8Macros(k, xStride, quantized)),
-            ActivationCode.Fp4 => QuantizeFp4Kernel(k, xStride),
+            ActivationCode.Fp4 => QuantizeFp4Kernel(k, xStride, exact: fp4Exact),
             ActivationCode.F16 when ranged => Lib("data.slang", "to_f16_ranged",
                 AlignConversion(Macros(("K", k), ("X_STRIDE", xStride), ("Y_RS", _rangeScales[quantized] + "ull")), x, xStride, quantized, k)),
             ActivationCode.F16 => Lib("data.slang", "to_f16", AlignConversion(Macros(("K", k), ("X_STRIDE", xStride)), x, xStride, quantized, k)),

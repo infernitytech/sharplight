@@ -1,0 +1,20 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97286 MiB)
+sequence 0: 3071 tokens, mean NLL 2.11441, PPL 8.2847
+sequence 1: 3071 tokens, mean NLL 2.56503, PPL 13.0011
+sequence 2: 3071 tokens, mean NLL 2.18663, PPL 8.9052
+sequence 3: 3071 tokens, mean NLL 1.95493, PPL 7.0634
+sequence 4: 3071 tokens, mean NLL 1.70057, PPL 5.4771
+sequence 5: 3071 tokens, mean NLL 2.18186, PPL 8.8627
+sequence 6: 3071 tokens, mean NLL 2.30913, PPL 10.0657
+sequence 7: 3071 tokens, mean NLL 2.28454, PPL 9.8212
+sequence 8: 3071 tokens, mean NLL 2.29702, PPL 9.9445
+sequence 9: 3071 tokens, mean NLL 2.32436, PPL 10.2202
+sequence 10: 3071 tokens, mean NLL 2.57560, PPL 13.1392
+sequence 11: 3071 tokens, mean NLL 2.35470, PPL 10.5350
+sequence 12: 3071 tokens, mean NLL 2.15184, PPL 8.6007
+sequence 13: 3071 tokens, mean NLL 2.10260, PPL 8.1874
+sequence 14: 3071 tokens, mean NLL 2.36891, PPL 10.6857
+sequence 15: 3071 tokens, mean NLL 2.30719, PPL 10.0461
+16 sequences of 3072 tokens (49152 tokens of text), steps of 64 rows: 49136 predictions, mean NLL 2.23621, PPL 9.3578
+step ms (mean over sequences 2..16, by depth): 10.6 8.8 10.2 8.6 9.7 9.6 9.8 10.3 11.4 11.8 10.6 11.5 13.0 11.6 11.9 12.7 9.9 10.1 10.1 9.5 10.6 10.5 11.0 10.3 10.8 12.2 12.1 13.4 11.3 10.6 10.2 12.0 13.4 12.0 12.8 11.3 13.6 13.7 12.5 12.1 12.6 12.5 12.0 11.4 13.1 13.0 13.2 13.7; sum 550.0 ms
+argmax hash 352cb5cb045ddb04

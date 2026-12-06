@@ -22430,7 +22430,7 @@
           "Sd3ControlNetRealTests"
         ]
       },
-      "notes": "Takes a control image (a Canny edge map) as given: the model card\u0027s diffusers example rescales it with a custom image processor (x * 127.5 \u002B 0.5 instead of 2x - 1), which the engine does not apply, so results match the plain StableDiffusion3ControlNetPipeline. 19 image-only blocks on the transformer\u0027s patch embedding, pooled text. A ControlScale of 0.8 as recommended; the card suggests 50-60 Euler steps.",
+      "notes": "Trained on the model card\u0027s control image encoding (x * 127.5 \u002B 0.5 into the VAE instead of 2x - 1): set ControlCondition.Encoding = HalfByteRange (HTTP encoding half-byte-range; Studio picks it for this entry), otherwise the ControlNet barely follows the edges and results match the plain StableDiffusion3ControlNetPipeline (#1744). 19 image-only blocks on the transformer\u0027s patch embedding, pooled text. A ControlScale of 0.8 as recommended; the card suggests 50-60 Euler steps.",
       "licenseNotice": "Stability AI Community License: free for research and for commercial use while your annual revenue is below 1 million US dollars; above that you need an enterprise licence.",
       "doc": [
         {
@@ -49931,6 +49931,93 @@
       ]
     },
     {
+      "id": "evo2-40b",
+      "name": "Evo 2 40B (StripedHyena 2, 1M context)",
+      "kind": "bio-sequence",
+      "family": "Evo",
+      "architecture": "striped_hyena",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Arc Institute",
+        "countryOfOrigin": "US",
+        "url": "https://arcinstitute.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-pytorch",
+          "label": "BF16 PyTorch",
+          "format": "pytorch",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 94994168632,
+          "companions": [],
+          "requires": [
+            "join"
+          ],
+          "repository": "arcinstitute/evo2_40b",
+          "revision": "d529aa57c30771814217ad89baaeaf6e2315c7d7",
+          "include": [
+            "config.json",
+            "evo2_40b.pt.part0",
+            "evo2_40b.pt.part1"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 89,
+              "gitOid": "acbf937945f56c189883fac9cdc46125c00702a8"
+            },
+            {
+              "path": "evo2_40b.pt.part0",
+              "size": 41126745847,
+              "sha256": "3b74fa4e6158d49265e3e270ba8869390d064358f8bf3d2af0b3e1772728f485"
+            },
+            {
+              "path": "evo2_40b.pt.part1",
+              "size": 41126745847,
+              "sha256": "bdc4a76e0f23f8295e7061c2f0deff24f723bd916dc4cdc4d9216cac9c2d49d5"
+            }
+          ],
+          "join": [
+            {
+              "into": "evo2_40b.pt",
+              "parts": [
+                "evo2_40b.pt.part0",
+                "evo2_40b.pt.part1"
+              ]
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "vortex (github.com/Zymrael/vortex), the evo2 package\u0027s reference implementation (float32, CPU; Transformer Engine FP8 input projections in float32, flash-attn / triton kernels replaced by torch, Hyena convolutions by FFT)",
+        "summary": "3 DNA sequences: sequence log-likelihoods within 1.2e-5 nats per base, variant log-likelihood-ratio scores within 0.0017 nats, prompt logits within 1.6e-5 of the logit scale, token-by-token decoding (FIR / modal recurrences) within 3.2e-4, the greedy continuation identical at all 16 steps (CPU, float32 activations)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "EvoReferenceTests.ScoresLikeTheRemoteCode",
+          "EvoReferenceTests.GeneratesLikeTheRemoteCode"
+        ]
+      },
+      "notes": "Causal DNA language model: StripedHyena 2 (50 blocks: 14 short-FIR HCS, 14 medium-FIR HCM with 128-tap filters, 14 modal long-convolution HCL, 8 rotary attention blocks with 64 heads and 128x linear position scaling; hidden 8,192); byte tokens, one per base; a language model (sequence generation) and an IBioSequenceModel (alphabet dna, causal): sequence log-likelihoods, log-likelihood-ratio variant scores, embeddings; context 1,048,576 bases (evo2-40b-1m config); 82 GB of bf16 weights, published as two parts of one torch checkpoint that the installer joins into evo2_40b.pt (needs one part\u0027s size, 41 GB, of extra disk while joining); on the CPU ~24 GB of memory beside the page cache for the mapped weights; CPU only until GPU checks",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "arcinstitute/evo2_40b",
+            "formats": "PyTorch"
+          }
+        }
+      ]
+    },
+    {
       "id": "esmc-300m",
       "name": "ESM C 300M",
       "kind": "bio-sequence",
@@ -50168,7 +50255,7 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "3 proteins (33-72 residues): one trunk pass atom RMSD 0.011 Å, per-atom pLDDT within 0.08, pTM within 2e-5, aligned error within 0.013 Å; default 3 recycles Cα RMSD 0.47 Å (low-confidence peptide), mean pLDDT within 0.04, pTM within 2e-4; same PDB atom records (CPU, float32)",
+        "summary": "3 proteins (33-72 residues): one trunk pass atom RMSD 0.011 \u00C5, per-atom pLDDT within 0.08, pTM within 2e-5, aligned error within 0.013 \u00C5; default 3 recycles C\u03B1 RMSD 0.47 \u00C5 (low-confidence peptide), mean pLDDT within 0.04, pTM within 2e-4; same PDB atom records (CPU, float32)",
         "providers": [
           "CPU"
         ],
@@ -50177,7 +50264,7 @@
           "ProteinStructureReferenceTests.MatchesTransformers"
         ]
       },
-      "notes": "single-sequence structure prediction: ESM-2 3B language model (graph) + 48-block folding trunk, structure module and pLDDT / pTM heads (host CPU); IProteinStructurePredictor: atom37 coordinates, pLDDT, pTM, aligned error, PDB; up to 1024 residues (time and memory grow with L³ / L²)",
+      "notes": "single-sequence structure prediction: ESM-2 3B language model (graph) \u002B 48-block folding trunk, structure module and pLDDT / pTM heads (host CPU); IProteinStructurePredictor: atom37 coordinates, pLDDT, pTM, aligned error, PDB; up to 1024 residues (time and memory grow with L\u00B3 / L\u00B2)",
       "doc": [
         {
           "section": "9.1",

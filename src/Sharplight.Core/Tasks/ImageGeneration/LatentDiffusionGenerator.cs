@@ -217,6 +217,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         ControlNets = _controlNet ? Math.Max(1, _controlNets) : 0,
         ControlModes = _controlModes,
         SupportsInpaintingControl = _controlNet && InpaintingControlNet,
+        SupportsControlImageEncoding = _controlNet && _controlLatent && !InpaintingControlNet,
     };
 
     /// <inheritdoc/>
@@ -1023,7 +1024,20 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             float start = condition.Start ?? 0f;
             float end = condition.End ?? 1f;
             CheckControlRange(start, end, $"Control condition {k + 1}'s Start", "End");
-            resolved.Add(new ResolvedControl(condition.Image, condition.Scale ?? 1f, modes > 0 ? mode!.Value : 0, start, end));
+            var encoding = condition.Encoding ?? ControlImageEncoding.Signed;
+            if (!Enum.IsDefined(encoding))
+            {
+                throw new ArgumentOutOfRangeException(nameof(conditions), $"Control condition {k + 1} has an unknown Encoding ({(int)encoding}).");
+            }
+
+            if (encoding != ControlImageEncoding.Signed && (!_controlLatent || InpaintingControlNet))
+            {
+                throw new NotSupportedException($"Control condition {k + 1} asks for the {encoding} control image encoding, but {_model.Definition.Name}'s "
+                    + (InpaintingControlNet ? "ControlNet is an inpainting ControlNet" : "ControlNet takes the control image's pixels, not its VAE latents")
+                    + $"; only {ControlImageEncoding.Signed} applies.");
+            }
+
+            resolved.Add(new ResolvedControl(condition.Image, condition.Scale ?? 1f, modes > 0 ? mode!.Value : 0, start, end, encoding));
         }
 
         for (int k = resolved.Count; k < _controlNets; k++)
@@ -1050,7 +1064,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             }
 
             var values = run.ControlMask is { } mask ? InpaintControlLatents(image, mask, run, cancellationToken)
-                : _controlLatent ? EncodeImage(image, run, lanczos: true, tiny: false, cancellationToken) : ControlPixels(image, run);
+                : _controlLatent ? EncodeImage(image, run, lanczos: true, tiny: false, cancellationToken, run.Controls[k].Encoding) : ControlPixels(image, run);
             values.CopyTo(inputs, k * size);
         }
 
@@ -1368,13 +1382,23 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
     /// <summary>
     /// The model latents of the input image (resized to the output size): the VAE encoder's scaled mean; with <paramref name="tiny"/> the
-    /// tiny autoencoder's when the run asks for it.
+    /// tiny autoencoder's when the run asks for it; a control image with <paramref name="encoding"/>.
     /// </summary>
-    private float[] EncodeImage(RgbImage image, DiffusionRun run, bool lanczos = false, bool tiny = true, CancellationToken cancellationToken = default)
+    private float[] EncodeImage(RgbImage image, DiffusionRun run, bool lanczos = false, bool tiny = true, CancellationToken cancellationToken = default,
+        ControlImageEncoding encoding = ControlImageEncoding.Signed)
     {
         var planes = new float[3 * image.Width * image.Height];
         image.ToPlanar(planes, 0f, 1f);
         var resized = PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width, lanczos);
+        if (encoding == ControlImageEncoding.HalfByteRange)
+        {
+            // The encoder graph maps its [0, 1] input y to 2y − 1; x · 255 · 0.5 + 0.5 into the encoder is y = 63.75 · x + 0.75.
+            for (int i = 0; i < resized.Length; i++)
+            {
+                resized[i] = (resized[i] * 127.5f + 1.5f) * 0.5f;
+            }
+        }
+
         var encoder = tiny && run.TinyAutoencoder && _tinyEncoder
             ? Compiled(DiffusionGraphs.TinyVaeRole, DiffusionGraphs.TinyVaeEncode, run.Dimensions, cancellationToken)
             : Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, run.Dimensions, cancellationToken);

@@ -31,6 +31,26 @@ public sealed record VerifiedCatalog
     /// <summary>The models.</summary>
     public IReadOnlyList<CatalogEntry> Entries { get; init; } = [];
 
+    /// <summary>
+    /// The copy published for hosts older than <see cref="CatalogVariant.Requires"/> (#1902), which ignore that property and would offer
+    /// variants they cannot install: without the variants that require a host feature, and without the companions only those variants
+    /// used (those hosts' validator rejects a catalog with an unused companion). An entry left without variants is listed by no such host.
+    /// </summary>
+    public VerifiedCatalog ForLegacyHosts() => this with
+    {
+        Entries = [.. Entries.Select(entry =>
+        {
+            if (entry.Variants.All(variant => variant.Requires is not { Count: > 0 }))
+            {
+                return entry;
+            }
+
+            var variants = entry.Variants.Where(variant => variant.Requires is not { Count: > 0 }).ToList();
+            var companions = entry.Companions.Where(companion => variants.Any(variant => variant.Companions.Contains(companion.Id, StringComparer.Ordinal))).ToList();
+            return entry with { Variants = variants, Companions = companions };
+        })],
+    };
+
     /// <summary>The entry with <paramref name="id"/>, or <see langword="null"/>.</summary>
     /// <param name="id">The entry id (case-insensitive).</param>
     public CatalogEntry? Find(string id) => Entries.FirstOrDefault(entry => string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase));
