@@ -14,9 +14,10 @@ internal static class OpenVlaPrompt
     /// <param name="template">The template with an <c>{instruction}</c> placeholder.</param>
     /// <param name="suffix">The suffix token, or -1.</param>
     /// <param name="instruction">The instruction.</param>
-    public static int[] Tokens(ITokenizer tokenizer, string template, int suffix, string instruction)
+    /// <param name="parseSpecial">Whether the template's text names special tokens (Qwen's <c>&lt;|im_start|&gt;</c>, #1911), as transformers' tokenizers parse them.</param>
+    public static int[] Tokens(ITokenizer tokenizer, string template, int suffix, string instruction, bool parseSpecial = false)
     {
-        var tokens = new List<int>(tokenizer.Encode(template.Replace("{instruction}", instruction, StringComparison.Ordinal), addSpecial: true, parseSpecial: false));
+        var tokens = new List<int>(tokenizer.Encode(template.Replace("{instruction}", instruction, StringComparison.Ordinal), addSpecial: true, parseSpecial: parseSpecial));
         if (suffix >= 0 && (tokens.Count == 0 || tokens[^1] != suffix))
         {
             tokens.Add(suffix);

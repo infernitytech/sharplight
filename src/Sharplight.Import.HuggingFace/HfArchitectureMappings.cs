@@ -53,6 +53,7 @@ internal static class HfArchitectureMappings
         Register(table, new PaliGemmaHfMapping());
         Register(table, new OpenVlaHfMapping());
         Register(table, new Pi0HfMapping());
+        Register(table, new PrismaticVlaHfMapping());
         Register(table, new VisualRetrievalHfMapping());
         Register(table, new ColModernVBertHfMapping());
         Register(table, new LlavaPixtralHfMapping());

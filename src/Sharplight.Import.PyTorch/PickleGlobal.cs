@@ -9,6 +9,16 @@ internal enum PickleGlobal
     /// <summary><c>torch._utils._rebuild_parameter</c>: returns its first argument.</summary>
     RebuildParameter,
 
+    /// <summary>
+    /// <c>torch._tensor._rebuild_from_type_v2(func, new_type, args, state)</c>, accepted only as the plain-tensor form FSDP state dicts are pickled in
+    /// (#1911): <c>func</c> one of the rebuild functions above, <c>new_type</c> <see cref="TensorType"/>, <c>state</c> plain attributes at most (FSDP's
+    /// <c>{'_has_been_cloned': True}</c>); the result is <c>func(*args)</c>.
+    /// </summary>
+    RebuildFromType,
+
+    /// <summary><c>torch.Tensor</c>, only as the <c>new_type</c> of <see cref="RebuildFromType"/>.</summary>
+    TensorType,
+
     /// <summary><c>collections.OrderedDict</c>.</summary>
     OrderedDict,
 
