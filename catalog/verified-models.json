@@ -47191,7 +47191,6 @@
       "architecture": "esm",
       "level": "verified",
       "license": "cc-by-nc-sa-4.0",
-      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
       "gated": false,
       "publisher": {
         "name": "InstaDeep",
@@ -47260,6 +47259,7 @@
         ]
       },
       "notes": "DNA language model, 6-mer tokens (12 layers, 512 hidden, SwiGLU MLP, rotary); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 2048 tokens (~12 kb); trained on 850 genomes; non-commercial license",
+      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
       "doc": [
         {
           "section": "9.1",
@@ -47278,7 +47278,6 @@
       "architecture": "esm",
       "level": "verified",
       "license": "cc-by-nc-sa-4.0",
-      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
       "gated": false,
       "publisher": {
         "name": "InstaDeep",
@@ -47347,12 +47346,100 @@
         ]
       },
       "notes": "DNA language model, 6-mer tokens (22 layers, 512 hidden, SwiGLU MLP, rotary); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 2048 tokens (~12 kb); trained on 850 genomes; non-commercial license",
+      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
       "doc": [
         {
           "section": "9.1",
           "cells": {
             "repositories": "InstaDeepAI/nucleotide-transformer-v2-100m-multi-species",
             "formats": "safetensors; .slm"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nucleotide-transformer-v2-250m-multi-species",
+      "name": "Nucleotide Transformer v2 250M",
+      "kind": "bio-sequence",
+      "family": "Nucleotide Transformer",
+      "architecture": "esm",
+      "level": "verified",
+      "license": "cc-by-nc-sa-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "InstaDeep",
+        "countryOfOrigin": "GB",
+        "url": "https://www.instadeep.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1484350282,
+          "companions": [],
+          "repository": "InstaDeepAI/nucleotide-transformer-v2-250m-multi-species",
+          "revision": "c0f0359229f36ff6bc3a021247eefe0a9c344bd1",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "special_tokens_map.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1064,
+              "gitOid": "0be75ceb9f26addf6712764bc6eb2f50932d1416"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 940606173,
+              "sha256": "ad9be6f4ca8c744dde5794a0cdc443eb2d76d776d9da2377f6d9fe4f4d96fcd9"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 101,
+              "gitOid": "ac47d8ff84d2793441964824395dba33d5146227"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 129,
+              "gitOid": "329c0d1008755f3b4a13c5c731c919a4968da554"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 28718,
+              "gitOid": "07d69f8c7001350597818d8853d85ef0c203bda2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "remote code",
+        "summary": "4 DNA sequences (42-298 nt, one with N): token ids identical, mean token embeddings cosine 1.000000, masked-LM log-probabilities (32 most likely entries per position, with and without mask tokens) within 6e-5 nats (CPU, float32) against the checkpoint\u0027s modeling_esm.py; the PyTorch checkpoint stores its attention projections transposed, read through the permuted-tensor view (#1855)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-06",
+        "tests": [
+          "DnaSequenceReferenceTests.MatchesReference"
+        ]
+      },
+      "notes": "DNA language model, 6-mer tokens (24 layers, 768 hidden, SwiGLU MLP, rotary); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 2048 tokens (~12 kb); trained on 850 genomes; non-commercial license",
+      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
+      "doc": [
+        {
+          "section": "9.1",
+          "cells": {
+            "repositories": "InstaDeepAI/nucleotide-transformer-v2-250m-multi-species",
+            "formats": "PyTorch; .slm"
           }
         }
       ]
@@ -47365,7 +47452,6 @@
       "architecture": "esm",
       "level": "verified",
       "license": "cc-by-nc-sa-4.0",
-      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
       "gated": false,
       "publisher": {
         "name": "InstaDeep",
@@ -47434,6 +47520,7 @@
         ]
       },
       "notes": "DNA language model, 6-mer tokens (29 layers, 1024 hidden, SwiGLU MLP, rotary); IBioSequenceModel: embeddings, masked k-mer predictions (no per-nucleotide variant scores); context 2048 tokens (~12 kb); trained on 850 genomes; non-commercial license",
+      "licenseNotice": "Nucleotide Transformer v2 weights are licensed CC BY-NC-SA 4.0: non-commercial use only, share-alike.",
       "doc": [
         {
           "section": "9.1",
@@ -48686,7 +48773,7 @@
       "companions": [],
       "verification": {
         "reference": "esm",
-        "summary": "3 proteins against the esm package's EsmcForMaskedLM: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 4e-5 nats, masked / wild-type marginal variant scores within 5e-5 (CPU, float32; Hugging Face folder and .slm)",
+        "summary": "3 proteins against the esm package\u0027s EsmcForMaskedLM: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 4e-5 nats, masked / wild-type marginal variant scores within 5e-5 (CPU, float32; Hugging Face folder and .slm)",
         "providers": [
           "CPU"
         ],
@@ -48772,7 +48859,7 @@
       "companions": [],
       "verification": {
         "reference": "esm",
-        "summary": "3 proteins against the esm package's EsmcForMaskedLM: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 1e-4 nats, masked / wild-type marginal variant scores within 5e-5 (CPU, float32)",
+        "summary": "3 proteins against the esm package\u0027s EsmcForMaskedLM: token ids identical, mean residue embeddings cosine 1.000000, masked-LM log-probabilities (with and without mask tokens) within 1e-4 nats, masked / wild-type marginal variant scores within 5e-5 (CPU, float32)",
         "providers": [
           "CPU"
         ],
