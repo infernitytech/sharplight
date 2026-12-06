@@ -39,6 +39,7 @@ public class PrefixCacheParityTests
             ("gguf/tiny-random-lfm3-f32.gguf", true),                        // short convolutions + attention
             ("gguf/tiny-random-arwkv7-f32.gguf", true),
             ("hf/tiny-random-evo", true),                                    // Hyena (modal scan) + attention
+            ("hf/tiny-random-evo2", true),                                   // Hyena HCS / HCM (128-tap FIR) / HCL + attention
         ];
         foreach (var (path, recurrent) in models)
         {

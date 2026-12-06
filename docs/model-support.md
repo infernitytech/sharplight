@@ -1245,8 +1245,8 @@ against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPM
 `models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases (#778, 1e-2 of the peak): CUDA (RTX PRO 4500 Blackwell) lowers the
 whole tower (symbolic frame axis, `Conv1d` row mask, `Gather` positions, block-causal `Attention` row spans, `Reshape [0, 5, 4096]` + `Reduce mean`
 pooling) at 8.8e-3 of 7 and 2.2e-2 of 15 (rms 5.7e-4 / 4.9e-4); Metal (Apple M6, #887) lowers it too, at 9.4e-3 of 7 and 1.7e-2 of 15.2 (rms 5.6e-4 /
-4.5e-4); Vulkan (#886) not measured yet. Chat with audio: #777 (below); MiniCPM-o 2.6's tower
-from the safetensors: #780 (below).
+4.5e-4); Vulkan (RTX 4090, #886) lowers it as well, at 1.1e-2 of 7 and 2.4e-2 of 15.2 (rms 7.4e-4 / 4.6e-4). Chat with audio: #777 (below);
+MiniCPM-o 2.6's tower from the safetensors: #780 (below).
 
 **MiniCPM-o 2.6 audio tower from the safetensors (#780).** openbmb ships no audio GGUF for 2.6; its tower is in `openbmb/MiniCPM-o-2_6`'s
 safetensors: `apm.*` (`MiniCPMWhisperEncoder` = HF `WhisperEncoder` names, Whisper-medium, bf16) and `audio_projection_layer.linear{1,2}`.
@@ -1260,7 +1260,7 @@ weights), which `minicpmo_audio_remote_check.py` checks against 2.6's own remote
 concatenation): the engine is 2.9e-5 of 10.5, 5.5e-4 of 30 and 2.6e-4 of 29.5 (the 29-s `indian-accent` clip) from it. Assets: artifact
 `models/minicpmo26-audio-tower-issue-780.tar.gz` (into `~/models/hf/`: config.json and a model.safetensors holding only the audio tensors, fetched
 by byte ranges of shard 4, plus the wavs and references). GPU on CUDA (#778): 7.8e-3 of 10.5 and 5.5e-2 of 30 (rms 4.8e-4 / 9.5e-4); on Metal (Apple M6, #887): 3.5e-3 of 10.5 and
-4.1e-2 of 30.1 (rms 4.1e-4 / 9.8e-4).
+4.1e-2 of 30.1 (rms 4.1e-4 / 9.8e-4); on Vulkan (RTX 4090, #886): 2.6e-3 of 10.5 and 4.4e-2 of 30.1 (rms 3.9e-4 / 9.3e-4).
 
 **MiniCPM-o audio chat (#777, 2026-12-02).** The audio GGUF loads as the `audio` auxiliary source (`AuxiliaryRoles.Audio`; hosted `auxiliary: {audio: …}`,
 `LlmLoadOptions.Auxiliary`), and `GgufImporter.FindCompanions` finds it beside a text GGUF on its own: the first `whisper` GGUF with `audio_pool_step` in
@@ -2716,11 +2716,32 @@ small phase shift over thousands of samples. The 1e-2 / 2e-2 bounds leave about 
 Real-time factor, the whole 275-token decode (11.0 s of audio) through `IAudioCodec.DecodeAsync`, model already loaded (`Decodes_speech_tokens_end_to_end`,
 one test at a time): Metal 2.05 s on the first call, which includes kernel compilation and weight upload (RTF 0.19), and 0.97 s on the second
 (RTF 0.088). On the M6 CPU it is 3.58 s / 2.68 s (RTF 0.33 / 0.24). whisper.cpp base.en hears the sentence from both. Loading the device flow's prompt
-cache takes 1.04 s on Metal, and a second stream starts in 20 ms from the resident copy. CUDA and Vulkan have not been run.
+cache takes 1.04 s on Metal, and a second stream starts in 20 ms from the resident copy.
+
+CUDA (#997, RTX 5090 + EPYC 7543, `SHARPLIGHT_TEST_PROVIDER=cuda`): all 17 `MiniCpmoToken2WavTests` pass with the tolerances unchanged. The graphs run in
+float32 on CUDA as well (no f16 GEMMs on this path), so the GPU lands as close to the reference as the CPU. The streamed-chunk case reads
+`token2wav-ref/stream/` from artifact `refs/minicpmo45-token2wav-ref-issue-993.tar.gz` (only that folder; the other files come from #781's artifact):
+
+| Check (relative RMS error) | CPU (EPYC 7543) | CUDA (RTX 5090) | Test bound |
+|---|---|---|---|
+| mu | 5.0e-7 | 5.5e-7 | 1e-4 |
+| first guided velocity pair | 3.3e-7 / 2.6e-7 | 4.6e-7 / 4.1e-7 | 1e-4 |
+| mel after 5 steps | 4.3e-7 | 5.5e-7 | 1e-3 |
+| F0 / waveform (reference mel and source noise) | 1.4e-6 / 2.2e-3 | 1.2e-6 / 2.1e-3 | 1e-4 / 1e-2 |
+| streamed chunks: mel / audio, worst of 11 | 5.8e-7 / 1.04e-2 | 4.0e-7 / 1.33e-2 | 1e-3 / 2e-2 |
+| device flow vs host caches: mel / audio, worst of 11 (two streams) | bit-identical | 3.1e-7 / 2.1e-3 | 1e-4 (1e-6 CPU) / 2e-2 |
+
+The worst streamed audio chunk is chunk 8 on both providers (CPU 1.04e-2, CUDA 1.33e-2; the other chunks stay below 5.2e-3). It is the HiFT phase effect
+described above, not a CUDA error: the mel of that chunk is 3e-7 off. It leaves 1.5x headroom under the 2e-2 bound, less than on Metal.
+
+Real-time factor on CUDA, same 11.0-s decode: 2.30 s on the first call (RTF 0.21, includes NVRTC compilation and weight upload) and 0.25 s on the second
+(RTF 0.023). On the EPYC 7543 CPU 5.64 s / 4.83 s (RTF 0.51 / 0.44). whisper.cpp base.en hears the sentence from both. Loading the device flow's prompt
+cache takes 3.25 s on CUDA, and a second stream starts in 12.5 ms from the resident copy. Vulkan has not been run (#1888; NVIDIA Vulkan does not
+initialize on the RTX 5090 container).
 
 Not done yet (follow-ups):
 - Studio's surface for token2wav voices;
-- CUDA / Vulkan runs of the GPU cases.
+- Vulkan run of the GPU cases (#1888).
 
 ### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
 
@@ -3009,7 +3030,7 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   parakeet-tdt-0.6b-v3 skips whole sentences of a window that starts in the middle of speech (transformers' `ParakeetForTDT` drops the
   same sentence of the same 30.00-60.00 s slice), hence the cuts in pauses and no context before them; its numbers move by ~0.5 % with one
   skipped sentence. The default costs ~7 % more windows than back-to-back ones (78 vs 72-73 for the 1850 s). `JoinedClipsKeepEveryWordOnce`
-  (all seven frame checkpoints) checks a word on the old cut: hard cuts wrote "as national as As a jingo poem". GPU rows: #968.
+  (all seven frame checkpoints) checks a word on the old cut: hard cuts wrote "as national as As a jingo poem". GPU rows (#968, [model-support/968.md](model-support/968.md)): all seven pass on Vulkan and CUDA, Vulkan and CUDA give the same WER, the default within 0.04 % of the CPU (parakeet-tdt-0.6b-v3 1.86 % on CPU, Vulkan and CUDA).
   ConformerAsrAdapter / Wav2Vec2CtcAdapter round `rowFrames` (Nemotron's causal subsampling gave 7 instead of 8: word times ran 12 % slow).
 
 Parity of round 2 (fixtures from `tools/make_{moonshine,parakeet,canary}_fixtures.py`; jfk.wav and the 29.4 s LibriSpeech dev-clean
@@ -4772,7 +4793,7 @@ column says what is missing), **community only**, **not run** (selected, not rea
 | 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | **verified** (CPU, Vulkan, CUDA) in section 41 (#279): all four revisions (e2e / raw, RNN-T / CTC) |
 | 14 | nvidia/parakeet-ctc-1.1b | NVIDIA | 2023-12-28 | 47k / 67 | HF `parakeet_ctc`, NVIDIA's own `q8_0.gguf` | not run (maps like the verified parakeet-ctc-0.6b) |
 | 15 | moonshine-ai/moonshine-streaming-medium | Moonshine AI | 2026-01-06 | 44k / 35 | HF `moonshine_streaming` | needs arch: sliding-window streaming encoder |
-| 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | **supported** (section 45.1, #875): `MoshiImporter` + `MoshiSpeechRecognizer`; verified on kyutai/stt-1b-en_fr (CPU), the 2.6b itself is #931 |
+| 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | **supported** (section 45.1, #875): `MoshiImporter` + `MoshiSpeechRecognizer`; verified on kyutai/stt-1b-en_fr and stt-2.6b-en (CPU, CUDA; #931) |
 | 17 | facebook/omniASR-LLM-7B | Meta | 2025-11-27 | 0 / 49 | fairseq2 checkpoint | needs arch: wav2vec2 encoder + LLM decoder in fairseq2 layout |
 | 18 | nvidia/canary-qwen-2.5b | NVIDIA | 2025-06-26 | 25k / 474 | `.nemo` | needs a `.nemo` (tar of NeMo checkpoint) reader plus the FastConformer + Qwen3 SALM wrapper |
 | 19 | openai/whisper-small | OpenAI | 2022-09 | 4.5M / 657 | HF, whisper.cpp | verified |
@@ -7385,15 +7406,36 @@ References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_stt_reference.
 `~/models/s2s/stt-1b-en_fr` with `stt-1b-en_fr-ref`, torch from `~/venvs/diffusers`. `MoshiSttTests` (Sharplight.TextToSpeech.Tests; `SHARPLIGHT_MOSHI_STT` /
 `SHARPLIGHT_MOSHI_STT_REF` for another model):
 
-| check (stt-1b-en_fr, jfk.wav, 145 frames) | CPU (Apple M6) |
-|---|---|
-| Mimi codes of the padded recording (32 codebooks) vs the package's whole encode / streaming encode | 0 / 3 frames differ (the package's own two encodes differ in the same 3, deep acoustic codebooks) |
-| teacher forced: input tokens, text argmax disagreements | identical, 0 |
-| worst top text logit error, temporal output relative RMS | 1.8e-3, 3.8e-4 |
-| `TranscribeAsync` (greedy, word timestamps) | the reference's text and all 22 word times |
-| speed (first run, compiles included) | 135 ms per 80 ms frame |
+| check (stt-1b-en_fr, jfk.wav, 145 frames) | CPU (Apple M6) | CPU (EPYC 7543, #931) | CUDA (RTX 5090, #931) |
+|---|---|---|---|
+| Mimi codes of the padded recording (32 codebooks) vs the package's whole encode / streaming encode | 0 / 3 frames differ (the package's own two encodes differ in the same 3, deep acoustic codebooks) | 0 / 3 | 0 / 3 |
+| teacher forced: input tokens, text argmax disagreements | identical, 0 | identical, 0 | identical, 0 |
+| worst top text logit error, temporal output relative RMS | 1.8e-3, 3.8e-4 | 1.8e-3, 4.0e-4 | 1.4e-3, 4.7e-4 |
+| `TranscribeAsync` (greedy, word timestamps) | the reference's text and all 22 word times | the same | the same |
+| speed (first run, compiles included) | 135 ms per 80 ms frame | 101 ms per 80 ms frame | 498 ms per 80 ms frame (CUDA compiles) |
+| live (250 ms buffers, 240 ms steps): updates, first final, wall time per frame | — | 21 final (19 before the end) / 30 partial, 1.50 s, 67.1 ms | 21 final (19 before the end) / 31 partial, 1.50 s, 21.1 ms |
+| live codec + temporal step per frame: windowed / streaming encode | — | 96.7 / 70.1 ms | 7.3 / 2.3 ms |
 
-The reference's smallest top-2 text margin is 0.012. `kyutai/stt-2.6b-en` and the GPU rows are #931.
+The reference's smallest top-2 text margin is 0.012. Metal rows: docs/model-support/962.md.
+
+**kyutai/stt-2.6b-en** (@ a07aec56, #931): the same code (head dim 64, 48 layers, sliding window 375, 1 s silence prefix = 13 frames, 2.5 s delay = 32
+frames; English only, a 4000-entry text vocabulary). Reference `make_moshi_stt_reference.py` on 9031898e6dc8 (moshi 0.2.13 in `~/venvs/moshi`, CPU f32, ~11 GB);
+the package's own whole and streaming Mimi encodes differ in 16 of the 183 frames (deep acoustic codebooks), its smallest top-2 text margin is 0.198.
+`MoshiSttTests` with `SHARPLIGHT_MOSHI_STT=~/models/s2s/stt-2.6b-en SHARPLIGHT_MOSHI_STT_REF=~/models/s2s/stt-2.6b-en-ref`, CPU and `SHARPLIGHT_TEST_PROVIDER=cuda`:
+
+| check (stt-2.6b-en, jfk.wav, 183 frames) | CPU (EPYC 7543) | CUDA (RTX 5090) |
+|---|---|---|
+| Mimi codes vs the package's whole / streaming encode | 0 / 16 frames differ | 0 / 16 |
+| teacher forced: input tokens, text argmax disagreements | identical, 0 | identical, 0 |
+| worst top text logit error, temporal output relative RMS | 5.7e-3, 2.1e-3 | 1.0e-2, 3.4e-3 |
+| `TranscribeAsync` (greedy, word timestamps) | the reference's text ("and so, my fellow americans ask not ...") and all 22 word times | the same |
+| speed (first run, compiles included) | 159 ms per 80 ms frame | 17.7 ms per 80 ms frame |
+| live (250 ms buffers, 240 ms steps): updates, first final, wall time per frame | 8 final (6 before the end) / 10 partial, 3.75 s, 175 ms | 15 final (13 before the end) / 22 partial, 3.25 s, 22.9 ms |
+| live codec + temporal step per frame: windowed / streaming encode | 154 / 169 ms (6 updates: slower than real time) | 7.9 / 4.6 ms |
+
+The 2.6b runs ~2x slower than real time on the EPYC's CPU (in the parallel suite), so the live test's source is paced by the recognizer's steps (at most two
+buffers ahead) instead of wall-clock time alone; with the wall-clock source every buffer arrived before the first step and no update was final before the end.
+CPU timings are with the class's other tests running in parallel. References: artifact `refs/moshi-stt-refs-issue-931.tar.gz` (both models, into `~/models/s2s`).
 
 ### 45.2 Qwen2.5-Omni token2wav (2026-12-02, issue #870)
 

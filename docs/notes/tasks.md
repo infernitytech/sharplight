@@ -169,11 +169,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   nucleotide-transformer-{500m-human-ref,500m-1000g,2.5b-1000g,2.5b-multi-species},DNABERT-2-117M,DNA_bert_6}` on fedora-ws. DNA fixtures keep
   each row's 32 most likely entries (4,096+ entry vocabularies would make the full rows megabytes).
   #1849 (docs/model-support/1849.md): Evo 1 (StripedHyena, canonical `striped_hyena`) is a causal language model with `bio.alphabet` "dna": no
-  `predict_masked`; `BioSequenceModelFactory` gives it `CausalBioSequenceModelClient` (decode graph over one whole sequence: likelihoods,
-  log-likelihood-ratio variant scores, mean-hidden embeddings). New interface members get default implementations so the Studio / server fakes
-  keep compiling. Its Hyena long convolution is the `ModalScan` op (CPU only until #1864). References: `Fixtures/make_evo_reference.py` (own
+  `predict_masked`; `BioSequenceModelFactory` gives it `CausalBioSequenceModelClient` (decode graph over a sequence: likelihoods,
+  log-likelihood-ratio variant scores, mean-hidden embeddings). #1866: it runs a sequence in chunks of `MaxBatchTokens` rows that continue the
+  states (n_past = rows done; the last logits row of a chunk predicts the next chunk's first token) and compiles the KV caches for
+  `TaskLoadOptions.ContextLength` when longer than one chunk (hosting sets 4096 on every task model, so it only extends) — opt-in because Evo 131k's 3 attention blocks need ~6.4 GB at f16 for 131,072 tokens. New interface members get default implementations so the Studio / server fakes
+  keep compiling. Its Hyena long convolution is the `ModalScan` op (GPU kernel `modal.slang` since #1864, one thread per channel; `HalfPrecisionMatrices` keeps `hyena.poles` / `.residues` / `.conv.weight` / `.filter.weight` f32). References: `Fixtures/make_evo_reference.py` (own
   venv: torch CPU + safetensors + einops, no transformers / flash-attn; it streams the 7B block by block in f32 with ~16 GB free); the remote code
   comes from `~/models/hf/evo-1-131k-base` (the 8k repo has none). Tiny model: artifact `models/tiny-random-evo-issue-1849.tar.gz`.
+  #1850 (docs/model-support/1850.md): Evo 2 imports from vortex `.pt` checkpoints (`Evo2Importer`, Import.PyTorch; config from the evo2 YAML
+  beside it or `Evo2Config`'s copy of the published ones) onto the same `striped_hyena` (+ kind `hyena_fir`). Reference: `Fixtures/make_evo2_reference.py`
+  (vortex clone + own venv: torch CPU, einops, pyyaml, rich, tqdm; stubs vortex.ops, FP8 projections in f32). vortex rotates with the stored bf16
+  `inv_freq`: keep `attention.rope_factors`.
   #1851 (docs/model-support/1851.md): ESMFold (`facebook/esmfold_v1`, kind `protein-structure`, `IProteinStructurePredictor`). The ESM-2 3B trunk is the
   graph `predict_structure` (`ProteinFoldingHead`: softmax(`esm_s_combine`) mix of `_tapValues` + final norm, then `esm_s_mlp`). Everything after it
   (folding trunk, structure module, heads; weights `esmfold.*`, ~693M f32 params) is host code in `Tasks/Bio/Folding`, because [L, L, C] pair

@@ -97,7 +97,21 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `AppleBlasTests` pins it and row-count invariance). `SHARPLIGHT_CPU_ACCELERATE=0|1` off / on for any macOS (M1-M3 AMX: unmeasured),
   `SHARPLIGHT_CPU_ACCELERATE_SPLIT=n` concurrent calls per product (default 2), `SHARPLIGHT_CPU_ACCELERATE_MIN_ROWS=n` the f32 threshold. ORT 1.32's CPU EP on the M6 runs KleidiAI SME kernels
   (`kai_run_*_sme` under `ArmKleidiAI::MlasGemmBatch`, macOS `sample`), not Accelerate. Accelerate's sgemm is single-threaded (user time =
-  wall time); two concurrent calls add ~10-30 %, more add nothing. Still on NEON: `BatchMatMulOp`, im2col convs.
+  wall time); two concurrent calls add ~10-30 %, more add nothing.
+  `BatchMatMulOp`, `ChannelsLastConvOp`, `ConvOp` (NCHW) and `Conv1dOp` (im2col GEMM path) take Accelerate too (#1796, benchmarks/1796.md;
+  `*.Accelerate.cs`, shared call splitting in `AppleBlasProduct`). Bit-identical to their NEON paths (`AcceleratedProductsTests` compiles each
+  case with and without): cblas with beta = 1 continues each output's FMA chain from the value in C, so the convs fill C with the bias and
+  accumulate (the NEON tiles start their chains at the bias), and Conv1d adds its bias afterwards as its NEON path does. Pitfalls found:
+  (1) Accelerate takes another, not in-order kernel for calls under 16 rows or columns or tiny ones; `AppleBlas.InOrder` (m, n ≥ 16,
+  m·n·k ≥ 32768) gates every call, and blocks / chunks are split evenly (`AppleBlasProduct.EvenBlock`) so no remainder block falls below it.
+  (2) cblas **exits the process** (`cblas_xerbla`) on a leading dimension below the row length, so overlapping im2col rows (Conv1d stride
+  < kernel) cannot be read in place; `AppleBlas.Gemm` checks and throws. (3) alpha is applied to the finished sum, so `BatchMatMulOp` takes
+  Accelerate only for alpha 1 or a power of two (its NEON path scales A first). (4) Two concurrent calls only beat the NEON tiles on all
+  cores for wide products: convs take Accelerate where `AppleBlas.Pays` (≥ 32 outputs and K · outputs ≥ 8192); 16-output convs and 1x1
+  64 -> 64 lost up to 1.8x per conv in YOLO26n. Channels-last convs run as a pipeline of 8 MB blocks (GEMM of block s beside the im2col gather
+  of s + 1 and the epilogue of s - 1); 2 MB blocks were 1.3x slower. NCHW convs read in place (1x1) run one whole (image, group) product per
+  call; splitting one such product by columns was 3x slower. **Memory**: those convs keep a dense f32 weight copy beside the NEON packed one
+  (2x conv weights). Still on NEON: `Attention.tiled`, Winograd (x86 only), depthwise convs.
   Integer GEMM beside Accelerate (#1795, benchmarks/1795.md, `MatMulOp.Hybrid.cs`): integer-GEMM products (Q8_0 / qdq, Q4_0, K-quants) of static
   weights from `IntGemmAccelerateMinRows` (64) rows give their first `IntGemmAccelerateShare` (40) % of columns to one `cblas_sgemm` call on
   a decoded f32 copy of those weight rows (item 0 of the loop; that thread then claims `sdot` tasks like the others, through an `Interlocked`
@@ -122,6 +136,22 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   8,224 x 1,024: 34 MB; an int8 fc2 with K = 4,096 would take 135 MB), beside the weight copies under the budget.
   ViT-B/16 / DINOv2-L int8-qdq at batch 8 / 32 run 1.06-1.35x faster than without the share; without it, #1794's fused store had only
   matched the old `MatMulOp` + hybrid lowering on the M6. Open: ViT-B/16 batch 1 (197 rows) was slower end to end in 2 of 3 noisy passes.
+
+- Native SME int8 kernel (#1803, benchmarks/1803.md): Sharplight.Cpu's only native dependency, `native/sharplight_cpu` (one C file,
+  `libsharplight_cpu.dylib`, osx-arm64 only), because .NET 11 has no SME (or i8mm) intrinsics. `slcpu_sme_gemm_s8`: `svmopa_za32_s8` on four
+  16x16 int32 ZA tiles (32x32 outputs per K step of 4), int32 sums over all of K, converted to f32 once; one `__arm_locally_streaming` entry per
+  call (all its column panels and row blocks); ~4.4 TOP/s from one thread on the M6. Operands packed [rows / 32][K / 4][32][4] int8: the weight
+  prefix once per op (`SmeInt8.PackB`, int8, no f32 copy, not under the hybrid copy budget), the activation codes by `IntGemm.PackDynamic(smeA)`
+  while it packs the tiles. Built with `-mcpu=apple-m1+sme` (M1 baseline outside the kernel; never `-march=armv9.2-a`, Apple cores SIGILL on
+  non-streaming SVE). The csproj builds it on macOS hosts (`BuildSharplightCpuNative`, Inputs/Outputs, a failed build only prints a message);
+  native.yml's macos job builds it for the packages made on Linux (`native-cpu-osx` artifact into `native/sharplight_cpu/out/`); packed as
+  `runtimes/osx-arm64/native/`, flat next to the output in osx-arm64 builds / publishes (NativeAOT, the C API package lists it in package.sh).
+  `SmeInt8` loads it with `NativeLibrary.TryLoad` + `GetExport` function pointers (no import resolver), checks FEAT_SME, ABI version and 64-byte
+  streaming vectors; anything missing = managed kernels. Use: `DynamicInt8MatMulOp.Sme.cs` replaces the Accelerate share (above) where it is
+  available: from 32 rows the first 65 % of the columns (multiple of 32) are one SME call while the other cores run the `sdot` tiles
+  (`SHARPLIGHT_CPU_INT8_SME_SHARE` / `_MIN_ROWS` / `_CALLS`; 2 calls and 55-75 % measured, 65 % / 1 call best or tied). Products 1.3-2.4x the
+  tiles alone, 1.3-1.7x the Accelerate share (1.1-1.5x end to end). Bit-equal to the tiles while partial sums stay below 2^24 (`SmeInt8Tests`). Q8_0 `MatMulOp`
+  products with real per-32 scales stay on NEON / Accelerate: per-group ZA read-outs lose SME's advantage (benchmarks/1795.md §1795.1).
 
 - Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
   (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering

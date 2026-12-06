@@ -21,7 +21,8 @@ namespace Sharplight.Cpu;
 /// QuantizeLinear → DequantizeLinear, <c>clip(round(v / q), lo, hi) · q</c>) before the bias. On tiers without <see cref="IntGemm.ExactProducts"/>
 /// (<c>pmaddubsw</c>, the x86 <c>sdot</c> emulation) the code -128 is packed as -127 and each such code's -1 · w is subtracted from the
 /// sums afterwards (rows with one are scanned again), which keeps the sums exact on every integer tile. On Macs with SME a share of the
-/// columns runs on Accelerate from f32 copies of the same codes (<c>DynamicInt8MatMulOp.Accelerate.cs</c>, #1812), with the same sums.
+/// columns runs on Accelerate from f32 copies of the same codes (<c>DynamicInt8MatMulOp.Accelerate.cs</c>, #1812), with the same sums, or on
+/// the native SME int8 kernel where its library is available (<c>DynamicInt8MatMulOp.Sme.cs</c>, #1803).
 /// </remarks>
 internal sealed unsafe partial class DynamicInt8MatMulOp : CpuOp
 {
@@ -158,6 +159,7 @@ internal sealed unsafe partial class DynamicInt8MatMulOp : CpuOp
         _shareFinishBody = ShareFinishBody;
         _decodeShareBody = DecodeShareBody;
         _accelerate = AppleBlas.Enabled && MatMulOp.AccelerateAllowed && !_correctLow && n <= int.MaxValue && k <= int.MaxValue;
+        _sme = SmeInt8.Available && !_correctLow && n <= int.MaxValue && k <= SmeInt8.MaxK;
     }
 
     /// <inheritdoc/>
@@ -176,6 +178,7 @@ internal sealed unsafe partial class DynamicInt8MatMulOp : CpuOp
         Mem.Free((byte*)_columnRequant);
         Mem.Free((byte*)_xrows);
         FreeShareCopy();
+        FreeSmeCopy();
         if (_correctLow)
         {
             Mem.Free((byte*)_codesT);
@@ -258,7 +261,7 @@ internal sealed unsafe partial class DynamicInt8MatMulOp : CpuOp
         int rows = (int)Math.Min(IntGemm.MR, _m - r0);
         byte* scratch = ThreadScratch.Get(ThreadScratch.Worker, IntGemm.PackDynamicScratchBytes(_k));
         IntGemm.PackDynamic(_xrows + r0, rows, _k, _aGroup, _s, _z, _aTiles + tile * _aTileBytes, scratch, _correctLow ? _lowCounts + r0 : null,
-            _shareCols > 0 ? _codesF32 + r0 * _k : null, _k);
+            _shareCols > 0 && _smeA == null ? _codesF32 + r0 * _k : null, _k, _smeA, r0);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

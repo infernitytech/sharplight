@@ -49,7 +49,8 @@ case "$rid" in
         runtime=(libSharplight.Native.so libslang-compiler.so)
         symbols=(libSharplight.Native.so.dbg) ;;
     osx-*)
-        runtime=(libSharplight.Native.dylib libslang-compiler.dylib)
+        # libsharplight_cpu.dylib: the SME int8 kernel of Apple M4+ (#1803, native/sharplight_cpu; the CPU provider runs without it).
+        runtime=(libSharplight.Native.dylib libslang-compiler.dylib libsharplight_cpu.dylib)
         symbols=(libSharplight.Native.dylib.dSYM) ;;
     win-x64)
         runtime=(Sharplight.Native.dll Sharplight.Native.lib slang-compiler.dll nvrtc64_130_0.dll nvrtc-builtins64_130.dll "${cuda_headers[@]}")

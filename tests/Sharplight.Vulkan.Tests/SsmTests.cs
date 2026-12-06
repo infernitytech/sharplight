@@ -67,4 +67,42 @@ public sealed class SsmTests
         var steps = chunks.Select((c, i) => new Step(c, 0, (x, Rnd.F((long)c * C, 100 + i)))).ToList();
         Diff.Check("CausalConv1d.bias", tg.B.Build(), steps, atol: 2e-5, rtol: 1e-4, maxTokens: 8, what: $"C={C} K={K} silu={silu}");
     }
+    /// <summary>
+    /// ModalScan (StripedHyena's long convolution) against the CPU across steps: channels, poles (tiny, odd channel counts, Evo 1's N = 8 at
+    /// C = 4096, poles not a power of two).
+    /// </summary>
+    [Theory]
+    [InlineData(5, 3)]
+    [InlineData(16, 8)]
+    [InlineData(70, 4)]
+    [InlineData(4096, 8)]
+    public void ModalScanAcrossSteps(int C, int N)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, C);
+        var state = tg.State("ms", DataType.F32, StateKind.Recurrent, C, N, 2);
+        var y = tg.B.Emit("ModalScan", [x, tg.WF("poles", ModalPoles(C, N, 2), C, N, 2), tg.WF("residues", Rnd.F((long)C * N * 2, 3, 0.5f), C, N, 2), state],
+            null, writes: [state])[0];
+        tg.B.Output("y", y);
+        int[] chunks = [3, 1, 2, 1, 9];
+        var steps = chunks.Select((c, i) => new Step(c, 0, (x, Rnd.F((long)c * C, 100 + i)))).ToList();
+        Diff.Check("ModalScan", tg.B.Build(), steps, atol: 1e-4, rtol: 1e-3, maxTokens: 16, what: $"C={C} N={N}");
+    }
+
+    /// <summary>Stable complex poles [C, N, 2] (|p| in [0.5, 0.98], any phase), as in the Evo checkpoints.</summary>
+    internal static float[] ModalPoles(int c, int n, int seed)
+    {
+        var poles = new float[c * n * 2];
+        var rng = new Random(seed);
+        for (int i = 0; i < c * n; i++)
+        {
+            double magnitude = 0.5 + 0.48 * rng.NextDouble();
+            double phase = (rng.NextDouble() * 2 - 1) * Math.PI;
+            poles[2 * i] = (float)(magnitude * Math.Cos(phase));
+            poles[2 * i + 1] = (float)(magnitude * Math.Sin(phase));
+        }
+
+        return poles;
+    }
 }

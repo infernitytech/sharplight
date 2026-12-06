@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Models;
+using Sharplight.Tokenizers.Greedy;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -27,21 +28,5 @@ internal static partial class HfTokenizerTranslator
     /// are unused entries, so they (and characters past the vocabulary) become the unknown token, id 32.
     /// </summary>
     private static void AddByteTokenizerVocabulary(IDictionary<string, object> md)
-    {
-        var tokens = new string[ByteTokenizerVocabulary];
-        var types = new int[ByteTokenizerVocabulary];
-        for (int i = 0; i < tokens.Length; i++)
-        {
-            tokens[i] = ((char)i).ToString();
-            types[i] = i < ByteTokenizerFirstId ? TypeUnused : TypeNormal;
-        }
-
-        md[CanonicalKeys.TokenizerModel] = "greedy";
-        md[CanonicalKeys.TokenizerTokens] = tokens;
-        md[CanonicalKeys.TokenizerTokenTypes] = types;
-        md[CanonicalKeys.TokenizerUnknownPerCharacter] = true;
-        md[CanonicalKeys.TokenizerAddBos] = false;
-        md[CanonicalKeys.TokenizerAddEos] = false;
-        md[CanonicalKeys.TokenizerUnkId] = ByteTokenizerFirstId;
-    }
+        => CodePointVocabulary.Add(md, ByteTokenizerVocabulary, ByteTokenizerFirstId, ByteTokenizerVocabulary, ByteTokenizerFirstId);
 }
