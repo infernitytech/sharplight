@@ -2326,7 +2326,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_SK_COST=r</c>: the rounds a stream-K split adds to the FP4 GEMM's 256-row tile when the lowering weighs it against
-    /// the 128-row tile (default 0.5, #1986; GraphLowerer.Fp4StreamKSplitRounds). For measurements.
+    /// the 128-row tile (default 0.4, #1986; GraphLowerer.Fp4StreamKSplitRounds). For measurements.
     /// </summary>
     public static double? NativeFp4StreamKCost { get; } = ReadDouble("SHARPLIGHT_NATIVE_FP4_SK_COST");
 
