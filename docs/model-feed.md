@@ -93,6 +93,10 @@ Qwen3 0.6B and 1.7B (Q8_0, Q4_K_M; #1459) were added afterwards as the feed's sm
 (~4.3 GB with a 4,096-token context) the smallest, Studio's starter flow (3 GiB CPU cap) offered no chat model on machines without a
 usable GPU. Their packages need 1.6-3.1 GB with one 4,096-token slot ([benchmarks/1459.md](benchmarks/1459.md)).
 
+RAG models (#2041), for the model sets ("Model sets"): the embedding models BGE small en v1.5, multilingual E5 small, Granite Embedding
+311M multilingual r2 and Qwen3 Embedding 4B, the rerankers MiniLM-L6 ms-marco, mmBERT multilingual reranker small, BGE reranker v2 M3
+and Qwen3 Reranker 4B, and GLM-OCR as document parser, each one variant with the publisher's own weights.
+
 ## Quality checks
 
 `tools/model-feed/quality/quality-check.py <model> --work <dir> --text wikitext2_test.txt [--llama <llama.cpp>] [--hf-python <python>]`
@@ -232,6 +236,7 @@ packages/<id>/<version>/manifest.json, manifest.sig,
 <channel>/catalog/index.json                              list of pages
 <channel>/catalog/page/<n>.json                           package summaries, 200 per page, ordered by id
 <channel>/catalog/models.json                             the model groups with their variants (see "Model groups and variants")
+<channel>/catalog/sets.json                               model sets: models that work together, per purpose and hardware (see "Model sets")
 <channel>/packages/<id>/index.json                        the versions listed in this channel: manifest digest, size, publication
                                                           time, current state in this channel, requirements and dependencies
 ```
@@ -254,15 +259,15 @@ packages/<id>/<version>/manifest.json, manifest.sig,
   "expires": "2026-12-17T10:05:00Z",     // freeze protection: an expired index is rejected (accepted with a warning when allowed offline)
   "sequence": 412,                        // strictly increasing per channel; lower than last seen is rejected (rollback protection)
   "channel": "stable",                    // the channel this index lists (absent for a feed without channels)
-  "resources": { "catalog": "stable/catalog/index.json", "models": "stable/catalog/models.json",
+  "resources": { "catalog": "stable/catalog/index.json", "models": "stable/catalog/models.json", "sets": "stable/catalog/sets.json",
                  "packages": "stable/packages/{id}/index.json", "keys": "keys/keyset.json" },
-  "catalog": { "pages": 3, "packages": 412, "digest": "sha256:...", "models": 97, "modelsDigest": "sha256:..." }
+  "catalog": { "pages": 3, "packages": 412, "digest": "sha256:...", "models": 97, "modelsDigest": "sha256:...", "sets": 5, "setsDigest": "sha256:..." }
 }
 ```
 
 Digests (`sha256:<hex>` over the exact bytes) chain index → catalog index → pages → package index → manifest → `.slm` (and its chunks),
 so one signature check on the index authenticates every listing, and the manifest signature authenticates each package on its own:
-mirrors and peers need no trust (the model listing hangs off the index the same way: `catalog.modelsDigest`). A page entry carries
+mirrors and peers need no trust (the model listing and the set listing hang off the index the same way: `catalog.modelsDigest`, `catalog.setsDigest`). A page entry carries
 what a listing needs without further requests: id, latest version, all versions, display, group, publisher and country of origin,
 license, model (kind, tasks, capabilities, size data), ratings, requirements, verification (level, reference, summary, providers, date),
 dependencies, size, state, manifest and package index digests.
@@ -374,6 +379,76 @@ fetch):
 - `disk`: bytes of the `.slm` (the download is written to `<file>.part` and renamed, so the size is needed once).
 - `engine`, `server`, `packageFormat`: versions, checked by `PackageCompatibility`.
 
+## Model sets
+
+A **model set** (#2041) is a recommended combination of feed models that work together for one purpose on a class of hardware, so a
+host installs and configures all of them in one step. The first purpose is RAG: an embedding model, a reranker, a document parser (OCR
+of scanned pages), a captioner (pictures and video frames), speech recognition (audio and the sound of videos) and optionally a chat
+model that answers. Sets reference packages; they are not packages themselves and have no versions.
+
+**Definition.** `tools/model-feed/feed-sets.json` (same shape as the published listing, only the definition fields):
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "sets": [                                   // order = preference: the most capable first, CPU sets last
+    {
+      "id": "rag-gpu-medium",                 // [a-z0-9.-]
+      "name": "RAG, medium (GPU, 12-16 GB)",
+      "purpose": "rag",                       // FeedSetPurposes
+      "device": "gpu",                        // gpu | cpu: whose memory figures are summed
+      "languages": [],                        // ISO 639-1 when the set is for some languages only; empty = multilingual
+      "summary": "...",
+      "components": [
+        { "role": "embedding", "model": "granite-embedding-311m-multilingual-r2" },          // no variant: the model's recommended one
+        { "role": "captioner", "model": "gemma4-e4b", "variant": "qat-q4-0" },
+        { "role": "generation", "model": "gemma4-e4b", "variant": "qat-q4-0", "optional": true, "note": "..." }
+      ]
+    }
+  ]
+}
+```
+
+Roles (`FeedSetRoles`, Sharplight Server's knowledge model roles plus a few for later): `embedding`, `reranker`, `sparse-embedding`,
+`document-parser`, `captioner`, `speech-recognition`, `voice-activity`, `image-embedding`, `visual-document-embedding`, `generation`.
+Readers ignore roles they don't know. One package may fill several roles (Gemma 4 E4B as captioner and as the answering model); it is
+downloaded and counted once. `optional` components are offered, not needed: a host installs them when the user or the hardware allows.
+`feedtool sets` checks the file against `feed-models.json` (every component names a feed model and, if given, one of its variants)
+and lists the components; `--sets` uses another file.
+
+**Publication.** Every indexing of a channel (`publish`, `promote`, `reindex`, state changes) resolves the definitions against the
+channel's listed packages (`FeedSetListing.Resolve`) into `<channel>/catalog/sets.json`: each component gets its package id, latest
+version, display name, download size, memory on the set's device with one slot (`MemoryRequirement.TotalFor(1)`, the CPU figure when the
+package has none for the device, the package size when it has no figure at all) and the package's version requirements (host, engine,
+package format); each set gets `requiredDownload`, `requiredMemory`, `download`, `memory` (all components) and `largestComponentMemory`.
+A set whose required component the channel does not list is left out of that channel; a missing optional component is dropped from its
+set; feedtool prints both as warnings. So a channel only lists sets it can install completely, and a set appears once its packages are
+promoted. Outside a repository (no `feed-sets.json`, no `--sets`) a channel keeps the sets of its previous listing, re-resolved against
+the new packages. `feedtool verify` checks the listing's digest and count, and that every component names a listed package at its latest
+version.
+
+**Hosts.** `FeedClient.GetSetListingAsync(snapshot)` reads the listing, verified against the signed index (an empty listing for a feed
+published without one). `FeedSetSelector.Choose(listing, FeedSetPurposes.Rag, hardware, environment)` takes the first set of the
+purpose, in listing order, that fits: GPU sets need their required memory within all GPUs together (`SetHardware.GpuMemoryBytes`, a
+machine or a cluster's nodes added up) and their largest component within the largest GPU; CPU sets within system memory; the download
+(already `Installed` packages excluded) within `FreeDiskBytes`; every required package must pass `PackageCompatibility` against the
+host. `Evaluate` returns the fit of every set with the reasons, and whether the optional components fit too (`OptionalFits`). A host
+then installs the set's packages (`DependencyResolver` as for any package, so required dependencies such as Silero VAD come along) and
+fills its settings per role: the one-click RAG setup of Sharplight Server.
+
+The official sets (`feed-sets.json`, #2041), most capable first:
+
+| Set | Device | Embedding | Reranker | Document parser | Captioner | Speech | Answers (optional) |
+|---|---|---|---|---|---|---|---|
+| `rag-gpu-large` | GPU, 32 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
+| `rag-gpu-medium` | GPU, 12-16 GB | Granite Embedding 311M multilingual r2 | BGE reranker v2 M3 | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
+| `rag-gpu-small` | GPU, 6-8 GB | Granite Embedding 311M multilingual r2 | mmBERT reranker small | GLM-OCR | Ministral 3 3B (optional) | Whisper small Q5_1 | Ministral 3 3B |
+| `rag-cpu` | CPU | multilingual E5 small | mmBERT reranker small | GLM-OCR (optional) | Ministral 3 3B (optional) | Whisper base Q5_1 | Qwen3 1.7B |
+| `rag-cpu-en` | CPU, English | BGE small en v1.5 | MiniLM-L6 ms-marco | GLM-OCR (optional) | - | Whisper base.en Q5_1 | Qwen3 1.7B |
+
+The embedding, reranker and OCR models are published as the publishers' own weights (F32 / BF16, quality tier `reference`, the catalog's
+verification), no re-quantization.
+
 ## Ratings
 
 `ratings` (manifest, copied into each catalog-page summary, each model-listing variant and the model entry; `PackageRatings`) is a
@@ -425,6 +500,7 @@ applications don't carry it (#1095).
 | `PackageManifest` and parts, `FeedServiceIndex`, `FeedCatalogPage`, `FeedPackageIndex`, `FeedJson` | documents (source-generated JSON; `FeedJson.Read<T>` / `Write<T>` for any feed document type) |
 | `FeedClient` (transport from `FeedTransports.Create`: HTTP(S) URL or folder; or an own `IFeedTransport`) | `GetSnapshotAsync` (all checks above, records the sequence in an `IFeedStateStore`), `GetPackageIndexAsync`, `GetManifestAsync` → `VerifiedManifest` |
 | `FeedClientOptions` | `Location` (for `AddModelFeedClient`), `Channel`, trusted roots (several for key rotation), `RequireSignature` (default on), `AllowExpiredIndex` (offline), document size limit |
+| `FeedSetListing`, `FeedModelSet`, `FeedSetComponent`, `FeedSetSelector`, `SetHardware` (namespace `Sharplight.ModelFeed.Sets`) | model sets: `FeedClient.GetSetListingAsync`, resolution at publication, the set that fits a host ("Model sets") |
 | `DependencyResolver`, `FeedCandidates`, `PackageCompatibility` | highest (or preferred, e.g. installed) version per id satisfying every range, host compatibility, not yanked; required and selected optional dependencies; conflicts reported, nothing partial |
 | `SemanticVersion`, `VersionRange` | SemVer 2 precedence; ranges as NuGet intervals (`[1.0.0,2.0.0)`, `1.0.0` = at least) or comparator sets (`>=1.0.0 <2.0.0`) |
 | `PackageDownloader` | download with resume (complete chunks of a `.part` file are re-checked and kept), chunk verification, fallback to the next source, final SHA-256 |
@@ -458,6 +534,7 @@ feedtool keygen   --out keys/feed
 feedtool keyset   --feed out/ --root-key keys/root.key.json --feed-key keys/feed.pub.json [--revoke <kid>] [--version 2]
 feedtool plan     [--feed out/]                                       # feed variants without a package for their pinned source revision
 feedtool list     [--model <model>[:<variant>] ...]                   # package id, model:variant, source, source bytes (build order)
+feedtool sets                                                         # checks feed-sets.json against feed-models.json; set, role, package, optional
 feedtool build    --model gemma4-e4b[:q4-k-m] ... (--out staging/ | --work-dir work/) [--feed out/] [--store <model store>] [--keep-store] [--keep-source]
 feedtool publish  staging/<id>-<version> ... --feed out/ --key keys/feed.key.json --channel unstable [--validity-days 30] [--move]
 feedtool promote  <id>[@<version>] ... --feed out/ --key keys/feed.key.json [--to stable] [--from unstable]   # no file copies
@@ -470,7 +547,7 @@ feedtool mirror   --feed <url|folder> --channel stable [--root ...] --out bundle
 
 (`dotnet run --project tools/model-feed/Sharplight.FeedTool -- <command>`.)
 
-All commands take `--catalog`, `--overlay` and `--models` (the feed definition) to use other files than the repository's.
+All commands take `--catalog`, `--overlay`, `--models` (the feed definition) and `--sets` (the model set definitions) to use other files than the repository's.
 
 - `build` downloads exactly the pinned files of the variant's catalog source and its companions (checksums verified), converts them with
   companions merged, re-quantizes when the variant names a mix, opens the result, hashes and chunks it and writes `manifest.json` from the catalog entry (license, publisher, verification,
@@ -541,7 +618,7 @@ A run has three jobs, one publication at a time (concurrency group `model-feed`,
       fails the run (published objects are never replaced). A multipart upload becomes an object only when complete;
    3. unlists the `unlist` packages in both channels (small pass), promotes the listed versions into `stable`, re-signs both channels' indexes (so every run refreshes both expiries) and verifies
       both channels against the official public key;
-   4. uploads per channel (`models/unstable/`, then `models/stable/`) the package indexes, catalog pages, `catalog/index.json`, `catalog/models.json`,
+   4. uploads per channel (`models/unstable/`, then `models/stable/`) the package indexes, catalog pages, `catalog/index.json`, `catalog/models.json`, `catalog/sets.json`,
       `index.json` and `index.sig` (`no-cache`). Nothing is ever deleted.
 
    The large pass runs only after the small one succeeded, for a push or a dispatch on main, when the repository variable

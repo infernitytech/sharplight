@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sharplight.ModelFeed.Client;
 using Sharplight.ModelFeed.Index;
+using Sharplight.ModelFeed.Sets;
 using Sharplight.ModelFeed.Signing;
 
 namespace Sharplight.ModelFeed;
@@ -20,6 +21,7 @@ namespace Sharplight.ModelFeed;
 [JsonSerializable(typeof(FeedCatalogPage))]
 [JsonSerializable(typeof(FeedPackageIndex))]
 [JsonSerializable(typeof(FeedModelListing))]
+[JsonSerializable(typeof(FeedSetListing))]
 [JsonSerializable(typeof(FeedKeySet))]
 [JsonSerializable(typeof(FeedKeyFile))]
 [JsonSerializable(typeof(FeedState))]

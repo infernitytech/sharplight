@@ -5,6 +5,7 @@ using Sharplight.ModelFeed;
 using Sharplight.ModelFeed.Client;
 using Sharplight.ModelFeed.Index;
 using Sharplight.ModelFeed.Publishing;
+using Sharplight.ModelFeed.Sets;
 using Sharplight.ModelFeed.Signing;
 
 namespace Sharplight.FeedTool;
@@ -26,6 +27,7 @@ internal sealed class FeedCommands
     private readonly Option<int?> _keySetDays = new("--expires-days") { Description = "Days until the key set expires (none by default)." };
     private readonly Option<string> _out = new("--out") { Description = "Output path.", Required = true };
     private readonly Option<string?> _comment = new("--comment") { Description = "Comment stored in the key file." };
+    private readonly Option<string?> _sets = new("--sets") { Description = "The model set definitions (default: tools/model-feed/feed-sets.json of the repository; outside a repository the channel keeps its sets).", Recursive = true };
     private readonly Option<string?> _models = new("--models") { Description = "The feed definition (default: tools/model-feed/feed-models.json of the repository).", Recursive = true };
     private readonly Option<string[]> _specs = new("--model") { Description = "Feed models to build: model (every variant), model:variant or the package id model.variant.", Required = true, AllowMultipleArgumentsPerToken = true };
     private readonly Option<string[]> _listSpecs = new("--model") { Description = "Feed models to list: model, model:variant or model.variant (default: every variant).", AllowMultipleArgumentsPerToken = true };
@@ -63,10 +65,12 @@ internal sealed class FeedCommands
         root.Options.Add(_catalog);
         root.Options.Add(_overlay);
         root.Options.Add(_models);
+        root.Options.Add(_sets);
         root.Subcommands.Add(Command("keygen", "Generates an ECDSA P-384 signing key: <out>.key.json (private) and <out>.pub.json.", KeyGen, _out, _comment));
         root.Subcommands.Add(Command("keyset", "Writes the feed's key set (feed public keys) signed by the root key.", KeySet, _feedFolder, _rootKey, _feedKeys, _revoke, _keySetVersion, _keySetDays));
         root.Subcommands.Add(Command("plan", "Lists feed variants without a package for their pinned source revision in the feed.", Plan, _buildFeed));
         root.Subcommands.Add(Command("list", "Lists feed variants in build order: package id, model:variant, source (catalog entry/variant) and source bytes, tab separated.", List, _listSpecs));
+        root.Subcommands.Add(Command("sets", "Checks the model set definitions against the feed definition and lists each set's components: set, role, package id, optional.", ListSets));
         root.Subcommands.Add(Command("build", "Builds feed variants into staging folders (download, convert with companions, quantize, hash, manifest).", BuildAsync, _specs, _buildOut, _workDir, _store, _keepStore, _keepSource, _buildFeed, _feedUrl, _calibrationText, _calibrationChunks, _calibrationDevice));
         root.Subcommands.Add(Command("publish", "Adds staged packages to the feed folder (stored once for all channels), lists them in --channel, signs manifests and the channel's new index (sequence + 1).", PublishAsync, _folders, _feedFolder, _key, _channel, _name, _validityDays, _move));
         root.Subcommands.Add(Command("promote", "Lists published versions in another channel (default: unstable to stable) without copying files, and re-signs that channel's index.", PromoteAsync, _promoted, _feedFolder, _key, _to, _from, _name, _validityDays));
@@ -362,6 +366,8 @@ internal sealed class FeedCommands
         MovePackageFiles = result.GetValue(_move),
         Name = result.GetValue(_name)!,
         Ratings = LoadOverlay(result).RatingsOf,
+        Sets = LoadSets(result),
+        SetProblem = problem => Console.Error.WriteLine($"warning: {problem}"),
         Validity = TimeSpan.FromDays(result.GetValue(_validityDays)),
     };
 
@@ -412,5 +418,71 @@ internal sealed class FeedCommands
         }
 
         return overlay;
+    }
+
+    private int ListSets(ParseResult result)
+    {
+        var sets = LoadSets(result) ?? throw new FileNotFoundException($"No model set definitions: {FeedToolPaths.Sets} is not in a repository here; pass --sets.");
+        foreach (var set in sets)
+        {
+            foreach (var component in set.Components)
+            {
+                Console.WriteLine($"{set.Id}\t{component.Role}\t{component.Model}.{component.Variant ?? "(recommended)"}\t{(component.Optional ? "optional" : "required")}");
+            }
+        }
+
+        return 0;
+    }
+
+    // The set definitions, checked against the feed definition when there is one: every component names a feed model and, when it
+    // names one, a variant of it. Null outside a repository without --sets: publishing then keeps the channel's sets.
+    private IReadOnlyList<FeedModelSet>? LoadSets(ParseResult result)
+    {
+        var explicitPath = result.GetValue(_sets);
+        var path = explicitPath ?? FeedToolPaths.FindInRepository(FeedToolPaths.Sets);
+        if (explicitPath is not null && !File.Exists(explicitPath))
+        {
+            throw new FileNotFoundException($"The model set definitions {explicitPath} do not exist.");
+        }
+
+        if (path is null || !File.Exists(path))
+        {
+            return null;
+        }
+
+        IReadOnlyList<FeedModelSet> sets;
+        try
+        {
+            sets = FeedJson.Read<FeedSetListing>(File.ReadAllBytes(path), path).Sets;
+        }
+        catch (FeedFormatException exception)
+        {
+            throw new InvalidDataException($"{path} is not a valid model set definition: {exception.Message}", exception);
+        }
+
+        var modelsPath = result.GetValue(_models) ?? FeedToolPaths.FindInRepository(FeedToolPaths.Models);
+        if (modelsPath is not null && File.Exists(modelsPath))
+        {
+            var models = LoadDefinition(result).Models.ToDictionary(model => model.Id, StringComparer.Ordinal);
+            foreach (var set in sets)
+            {
+                foreach (var component in set.Components)
+                {
+                    if (!models.TryGetValue(component.Model, out var model))
+                    {
+                        throw new InvalidDataException($"{path}: set '{set.Id}' names feed model '{component.Model}', which the feed definition does not have.");
+                    }
+
+                    if (component.Variant is { } variant && model.Variants.All(entry => entry.Id != variant))
+                    {
+                        throw new InvalidDataException($"{path}: set '{set.Id}' names variant '{variant}' of '{component.Model}', which has {string.Join(", ", model.Variants.Select(entry => entry.Id))}.");
+                    }
+                }
+            }
+        }
+
+        // Checks ids, purposes, devices and duplicates the way publication does.
+        _ = FeedSetListing.Resolve(sets, []);
+        return sets;
     }
 }

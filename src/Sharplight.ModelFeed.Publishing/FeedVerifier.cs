@@ -29,6 +29,7 @@ public static class FeedVerifier
         logger?.LogInformation("Index sequence {Sequence}, {Packages} package(s), {Models} model(s), expires {Expires:u}, {Signed}",
             snapshot.Index.Sequence, snapshot.Packages.Count, snapshot.Models.Models.Count, snapshot.Index.Expires, snapshot.Verified ? "signed" : "unsigned");
         problems.AddRange(await VerifyModelsAsync(client, snapshot, cancellationToken).ConfigureAwait(false));
+        problems.AddRange(await VerifySetsAsync(client, snapshot, cancellationToken).ConfigureAwait(false));
         foreach (var summary in snapshot.Packages)
         {
             try
@@ -82,6 +83,42 @@ public static class FeedVerifier
         foreach (var model in snapshot.Models.Models.Where(model => model.Variants.Count(variant => variant.Recommended) > 1))
         {
             problems.Add($"{model.Id}: {model.Variants.Count(variant => variant.Recommended)} variants are marked recommended (at most one).");
+        }
+
+        return problems;
+    }
+
+    // The published model sets must match their digest and count and name only listed packages, at their latest listed version.
+    private static async Task<IReadOnlyList<string>> VerifySetsAsync(FeedClient client, FeedSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        var problems = new List<string>();
+        try
+        {
+            var published = await client.GetSetListingAsync(snapshot, cancellationToken).ConfigureAwait(false);
+            if (snapshot.Index.Catalog.SetsDigest is not null && snapshot.Index.Catalog.Sets != published.Sets.Count)
+            {
+                problems.Add($"sets: the index counts {snapshot.Index.Catalog.Sets} set(s), the listing has {published.Sets.Count}.");
+            }
+
+            foreach (var set in published.Sets)
+            {
+                foreach (var component in set.Components)
+                {
+                    var package = component.Package is { } id ? snapshot.Find(id) : null;
+                    if (package is null || package.State?.Listed == false)
+                    {
+                        problems.Add($"sets: {set.Id} names {component.Package ?? component.Model} ({component.Role}), which the channel does not list.");
+                    }
+                    else if (package.LatestVersion != component.Version)
+                    {
+                        problems.Add($"sets: {set.Id} names {package.Id} {component.Version}, the channel's latest is {package.LatestVersion}.");
+                    }
+                }
+            }
+        }
+        catch (Exception exception) when (exception is FeedVerificationException or FeedFormatException or IOException)
+        {
+            problems.Add($"sets: {exception.Message}");
         }
 
         return problems;

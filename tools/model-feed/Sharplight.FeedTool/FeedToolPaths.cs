@@ -12,6 +12,9 @@ internal static class FeedToolPaths
     /// <summary>The feed definition (what the official feed publishes), relative to the repository root.</summary>
     public const string Models = "tools/model-feed/feed-models.json";
 
+    /// <summary>The model set definitions (docs/model-feed.md "Model sets"), relative to the repository root.</summary>
+    public const string Sets = "tools/model-feed/feed-sets.json";
+
     /// <summary>
     /// The calibration text of variants with <c>"calibrate"</c> (<see cref="FeedCalibration"/>), relative to the repository root: the first
     /// 617,650 bytes of wikitext-2-raw-v1 <b>train</b> (whole articles), so the wikitext-2 test text the quality check scores stays unseen.
