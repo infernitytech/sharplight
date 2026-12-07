@@ -219,27 +219,12 @@ internal static class Gemma4AudioTowerGraph
     // A linear (stem.weight, optional stem.bias) with Gemma's optional input / output clamp bounds around the product.
     private static Value Linear(GraphBuilder b, Value x, string stem, string? name = null)
     {
-        x = Clamp(b, x, b.TryWeight(stem + ".input_min"), b.TryWeight(stem + ".input_max"), null);
+        x = GraphClamp.Clamp(b, x, b.TryWeight(stem + ".input_min"), b.TryWeight(stem + ".input_max"), null);
         var lo = b.TryWeight(stem + ".output_min");
         var hi = b.TryWeight(stem + ".output_max");
         bool clampOutput = lo is not null || hi is not null;
         var y = b.Linear(x, stem + ".weight", b.HasWeight(stem + ".bias") ? stem + ".bias" : null, clampOutput ? null : name);
-        return clampOutput ? Clamp(b, y, lo, hi, name) : y;
-    }
-
-    private static Value Clamp(GraphBuilder b, Value x, Value? lo, Value? hi, string? name)
-    {
-        if (lo is not null)
-        {
-            x = b.Binary("Max", x, lo, hi is null ? name : null);
-        }
-
-        if (hi is not null)
-        {
-            x = b.Binary("Min", x, hi, name);
-        }
-
-        return x;
+        return clampOutput ? GraphClamp.Clamp(b, y, lo, hi, name) : y;
     }
 
     // Sinusoids of the distances 0 … 12 (sines of all timescales, then cosines; llama.cpp's pos_emb) and a zero row 13, [14, hidden].

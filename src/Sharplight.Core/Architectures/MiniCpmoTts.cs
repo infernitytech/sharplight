@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Runtime.InteropServices;
 using Sharplight.Llm;
 using Sharplight.Models;
@@ -129,7 +128,7 @@ internal sealed class MiniCpmoTts : ITaskClient
             var projected = tables.Project(hidden.Slice(i * LlmHiddenSize, LlmHiddenSize));
             if (_normalize)
             {
-                float norm = MathF.Sqrt(Dot(projected, projected));
+                float norm = MathF.Sqrt(DenseMath.Dot(projected, projected));
                 float scale = 1f / MathF.Max(norm, 1e-12f);
                 for (int j = 0; j < projected.Length; j++)
                 {
@@ -409,24 +408,6 @@ internal sealed class MiniCpmoTts : ITaskClient
         return session.Process(prompt, [rows]);
     }
 
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var sum = Vector<float>.Zero;
-        int i = 0;
-        for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-        {
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-        }
-
-        float total = Vector.Sum(sum);
-        for (; i < a.Length; i++)
-        {
-            total += a[i] * b[i];
-        }
-
-        return total;
-    }
-
     /// <summary>The host-side tables: the code embedding (read once), the text embedding (rows read on demand) and the projector.</summary>
     private sealed class Tables
     {
@@ -471,25 +452,13 @@ internal sealed class MiniCpmoTts : ITaskClient
         // projector_semantic: linear1 (LLM width → width), ReLU, linear2.
         public float[] Project(ReadOnlySpan<float> hidden)
         {
-            var inner = Linear(_w1, _b1, hidden, _llmWidth);
+            var inner = DenseMath.Linear(_w1, _b1, hidden, _llmWidth);
             for (int i = 0; i < inner.Length; i++)
             {
                 inner[i] = MathF.Max(inner[i], 0f);
             }
 
-            return Linear(_w2, _b2, inner, _width);
-        }
-
-        private static float[] Linear(float[] weight, float[] bias, ReadOnlySpan<float> x, int inputs)
-        {
-            int outputs = weight.Length / inputs;
-            var y = new float[outputs];
-            for (int o = 0; o < outputs; o++)
-            {
-                y[o] = Dot(weight.AsSpan(o * inputs, inputs), x) + bias[o];
-            }
-
-            return y;
+            return DenseMath.Linear(_w2, _b2, inner, _width);
         }
     }
 }

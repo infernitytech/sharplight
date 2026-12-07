@@ -169,7 +169,7 @@ internal sealed partial class StripedHyenaHfMapping : IHfArchitectureMapping
             case "inner_mha_cls.rotary_emb.inv_freq":
                 return true;   // recomputed from rotary_emb_base, as the remote code does for a bf16 copy
             case "projections.weight":
-                collector.Add(columnSplit ? w.GatherRows(prefix + "hyena.in.weight", SplitBlocks(heads, headDim)) : WeightTransforms.Plain(w, prefix + "hyena.in.weight"));
+                collector.Add(columnSplit ? w.GatherRows(prefix + "hyena.in.weight", WeightRowBlocks.PerHeadSplit(heads, headDim)) : WeightTransforms.Plain(w, prefix + "hyena.in.weight"));
                 return true;
             case "projections.bias":
                 collector.Add(SplitF32(w, prefix + "hyena.in.bias", new Shape(3L * hidden), heads, headDim, 1, columnSplit));
@@ -194,19 +194,7 @@ internal sealed partial class StripedHyenaHfMapping : IHfArchitectureMapping
         }
     }
 
-    /// <summary>The row blocks of the column split, in the order x2 (all heads) | x1 | v: source rows head · 3·d + part · d.</summary>
-    private static IEnumerable<(long FirstRow, long Rows)> SplitBlocks(int heads, int headDim)
-    {
-        for (int part = 0; part < 3; part++)
-        {
-            for (int head = 0; head < heads; head++)
-            {
-                yield return ((long)(head * 3 + part) * headDim, headDim);
-            }
-        }
-    }
-
-    /// <summary>A small tensor with rows of <paramref name="inner"/> values, in f32 and (with the column split) in the order of <see cref="SplitBlocks"/>.</summary>
+    /// <summary>A small tensor with rows of <paramref name="inner"/> values, in f32 and (with the column split) in the order of <see cref="WeightRowBlocks.PerHeadSplit"/>.</summary>
     private static WeightInfo SplitF32(WeightInfo w, string name, Shape shape, int heads, int headDim, long inner, bool columnSplit)
     {
         if (!columnSplit)

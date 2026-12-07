@@ -19,7 +19,7 @@ public enum AudioFeatureExtraction
     Graph,
 
     /// <summary>
-    /// The default: <see cref="Graph"/> when the model's first device is a CUDA or Metal GPU or a discrete Vulkan GPU (faster than the host
+    /// The default: <see cref="Graph"/> when the model's first device reports <see cref="Runtime.DeviceInfo.PrefersGraphFrontEnds"/> (today CUDA, Metal and discrete Vulkan GPUs: faster than the host
     /// there with the same parity bounds, docs/benchmarks.md §301.4, docs/benchmarks/1170.md, docs/benchmarks/1546.md), otherwise
     /// <see cref="Host"/> (the CPU graph and integrated / software Vulkan GPUs do not win consistently).
     /// </summary>

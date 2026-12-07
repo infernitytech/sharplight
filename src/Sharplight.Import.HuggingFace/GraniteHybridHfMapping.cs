@@ -82,7 +82,7 @@ internal sealed partial class GraniteHybridHfMapping : IHfArchitectureMapping
             var m = LayerName().Match(name);
             bool mapped = m.Success
                 ? TryMapLayerTensor(m.Groups[1].Value, m.Groups[2].Value, w, collector, layersWithExperts.Contains(m.Groups[1].Value))
-                : TryMapGlobalTensor(c, name, w, collector);
+                : HfDecoderGlobalTensors.TryMap(c, name, w, collector);
             if (!mapped)
             {
                 collector.AddUnmapped(name);
@@ -91,28 +91,6 @@ internal sealed partial class GraniteHybridHfMapping : IHfArchitectureMapping
 
         collector.ThrowIfUnmapped("granitemoehybrid");
         return collector.Weights;
-    }
-
-    private static bool TryMapGlobalTensor(HfConfig c, string name, WeightInfo w, HfWeightCollector collector)
-    {
-        switch (name)
-        {
-            case "model.embed_tokens.weight":
-                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
-                return true;
-            case "model.norm.weight":
-                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
-                return true;
-            case "lm_head.weight":
-                if (!(c.GetBool("tie_word_embeddings") ?? false))
-                {
-                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
-                }
-
-                return true;
-            default:
-                return false;
-        }
     }
 
     private static bool TryMapLayerTensor(string layer, string suffix, WeightInfo w, HfWeightCollector collector, bool hasExperts)

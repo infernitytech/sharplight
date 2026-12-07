@@ -74,7 +74,7 @@ internal sealed partial class YolosHfMapping : IHfArchitectureMapping
             [a + "mid_position_embeddings"] = c.GetBool("use_mid_position_embeddings") == true,
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
         }
@@ -209,16 +209,6 @@ internal sealed partial class YolosHfMapping : IHfArchitectureMapping
 
             return WeightValues.ToBytes(result);
         });
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, System.Globalization.CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
     }
 
     [GeneratedRegex(@"^(class_labels_classifier|bbox_predictor)\.layers\.(\d+)\.(weight|bias)$")]

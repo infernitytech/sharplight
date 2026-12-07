@@ -241,8 +241,8 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
 
         if (isYuv)
         {
-            int_array4 source = Coefficients(ffmpeg.SWS_CS_DEFAULT);
-            int_array4 destination = Coefficients(ffmpeg.SWS_CS_ITU709);
+            int_array4 source = FfmpegColorspace.Coefficients(ffmpeg.SWS_CS_DEFAULT);
+            int_array4 destination = FfmpegColorspace.Coefficients(ffmpeg.SWS_CS_ITU709);
             ffmpeg.sws_setColorspaceDetails(_scale, in source, 1, in destination, 0, 0, 1 << 16, 1 << 16);
         }
     }
@@ -448,18 +448,6 @@ internal sealed unsafe class FfmpegVideoWriter : IDisposable
         }
 
         return padded;
-    }
-
-    private static int_array4 Coefficients(int colorspace)
-    {
-        int* table = ffmpeg.sws_getCoefficients(colorspace);
-        var result = new int_array4();
-        for (uint i = 0; i < 4; i++)
-        {
-            result[i] = table[i];
-        }
-
-        return result;
     }
 
     private static int PickSampleRate(AVCodec* codec, int preferred)

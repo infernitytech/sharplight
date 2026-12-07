@@ -345,8 +345,8 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
             }
 
             int matrix = Matrix(frame->colorspace, frame->height);
-            int_array4 sourceTable = Coefficients(matrix);
-            int_array4 targetTable = Coefficients(rgb ? ffmpeg.SWS_CS_DEFAULT : matrix);
+            int_array4 sourceTable = FfmpegColorspace.Coefficients(matrix);
+            int_array4 targetTable = FfmpegColorspace.Coefficients(rgb ? ffmpeg.SWS_CS_DEFAULT : matrix);
             int sourceRange = frame->color_range == AVColorRange.AVCOL_RANGE_JPEG ? 1 : 0;
             ffmpeg.sws_setColorspaceDetails(_scale, in sourceTable, sourceRange, in targetTable, rgb ? 1 : 0, 0, 1 << 16, 1 << 16);
             _scaleSource = source;
@@ -414,18 +414,6 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
         AVColorSpace.AVCOL_SPC_FCC => ffmpeg.SWS_CS_FCC,
         _ => height >= 720 ? ffmpeg.SWS_CS_ITU709 : ffmpeg.SWS_CS_ITU601,
     };
-
-    private static int_array4 Coefficients(int colorspace)
-    {
-        int* table = ffmpeg.sws_getCoefficients(colorspace);
-        var result = new int_array4();
-        for (uint i = 0; i < 4; i++)
-        {
-            result[i] = table[i];
-        }
-
-        return result;
-    }
 
     private static double FrameRateOf(AVStream* stream)
     {

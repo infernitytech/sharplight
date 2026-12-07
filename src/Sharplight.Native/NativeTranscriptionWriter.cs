@@ -25,9 +25,9 @@ internal static unsafe class NativeTranscriptionWriter
                 StructSize = (uint)sizeof(NativeTranscriptionSegment),
                 StartMs = segment.Start.TotalMilliseconds,
                 EndMs = segment.End.TotalMilliseconds,
-                Text = Put(segment.Text, ref text),
-                Language = Put(segment.Language, ref text),
-                Speaker = Put(segment.Speaker, ref text),
+                Text = Utf8Block.Put(segment.Text, ref text),
+                Language = Utf8Block.Put(segment.Language, ref text),
+                Speaker = Utf8Block.Put(segment.Speaker, ref text),
             };
         }
 
@@ -39,24 +39,12 @@ internal static unsafe class NativeTranscriptionWriter
             DurationMs = transcription.Duration.TotalMilliseconds,
             WaitMs = wait.TotalMilliseconds,
             TotalMs = total.TotalMilliseconds,
-            Text = Put(transcription.Text, ref text),
-            Language = Put(transcription.Language, ref text),
+            Text = Utf8Block.Put(transcription.Text, ref text),
+            Language = Utf8Block.Put(transcription.Language, ref text),
             Segments = segments.Count > 0 ? first : null,
         };
         return result;
     }
 
     private static int SizeOf(string? text) => text is null ? 0 : Utf8.SizeOf(text);
-
-    private static byte* Put(string? text, ref byte* next)
-    {
-        if (text is null)
-        {
-            return null;
-        }
-
-        var start = next;
-        next += Utf8.Write(text, start);
-        return start;
-    }
 }

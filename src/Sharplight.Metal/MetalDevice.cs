@@ -82,9 +82,6 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
     /// <summary>Artifact store keys of the segments this device compiled (<see cref="StoredSegmentKey"/>; tests).</summary>
     internal ConcurrentQueue<string> StoredSegmentKeys { get; } = new();
 
-    /// <summary>Cache keys of the kernels whose pipelines this device holds (tests).</summary>
-    internal IReadOnlyCollection<string> PipelineKernelKeys => [.. _pipelines.Keys];
-
     /// <summary>Waits for the pending pipelines to be written into the artifact store's archive (tests); the device's disposal does it too.</summary>
     internal void FlushStoredArchive() => _archiveSaves?.Flush();
 
@@ -217,18 +214,6 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
             _modelQueues.Remove(model);
             Residency?.Detach(queue);
             Foundation.Release(queue);
-        }
-    }
-
-    /// <summary>The models' own command queues the device holds (tests).</summary>
-    internal int ModelQueues
-    {
-        get
-        {
-            lock (_modelQueues)
-            {
-                return _modelQueues.Count;
-            }
         }
     }
 
@@ -431,7 +416,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         }
         catch
         {
-            WaitQuietly(pipelines);
+            TaskWaiting.WaitQuietly(pipelines);
             throw;
         }
 
@@ -475,18 +460,6 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
             Pipeline(kernel, cache, stored);
             device.Add();
         }, ct);
-
-    private static void WaitQuietly(Task task)
-    {
-        try
-        {
-            task.GetAwaiter().GetResult();
-        }
-        catch (Exception)
-        {
-            // The caller is already failing; the pipeline error would only hide the original one.
-        }
-    }
 
     /// <summary>
     /// The pipeline of <paramref name="kernel"/>, created on first use (thread-safe); its library comes from the kernel's metallib in

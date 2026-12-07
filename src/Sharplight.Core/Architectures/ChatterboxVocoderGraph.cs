@@ -211,7 +211,8 @@ internal static class ChatterboxVocoderGraph
         return b.Emit1("Conv1d", [x, ones], Attributes.From(("pad_left", 1L), ("groups", channels), ("pad_mode", "reflect")));
     }
 
-    // torch.stft's windowed DFT as convolution weights: cosines then negated sines, [2 · bins, 1, n_fft].
+    /// <summary>The weights of a forward real DFT as a convolution (<c>torch.stft</c> with a periodic Hann window): <c>[2 · bins, 1, n_fft]</c>, cosines then negated sines.</summary>
+    /// <param name="nFft">The FFT size.</param>
     internal static float[] StftBasis(int nFft)
     {
         int bins = (nFft / 2) + 1;
@@ -223,6 +224,7 @@ internal static class ChatterboxVocoderGraph
             {
                 double angle = 2 * Math.PI * k * t / nFft;
                 basis[(k * nFft) + t] = (float)(window[t] * Math.Cos(angle));
+                // The imaginary parts of the DC and Nyquist bins are exactly zero (a real FFT's output): their phase is 0 or pi, never a rounding artifact.
                 basis[((bins + k) * nFft) + t] = k == 0 || 2 * k == nFft ? 0f : (float)(-window[t] * Math.Sin(angle));
             }
         }

@@ -7,7 +7,6 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -205,7 +204,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         var depth = _depth ??= CreateSession(CsmAdapter.DepthGraph);
         backbone.Reset();
         var prompt = PromptFor(text, options?.Voice?.Name);
-        var logits = Process(backbone, prompt, prompt.Length / h);
+        var logits = SpeechSessionRows.Process(backbone, prompt, prompt.Length / h);
         var hidden = backbone.LastHidden[^h..].ToArray();
         int budget = Math.Min(_maxFrames, backbone.ContextLength - (prompt.Length / h) - 1);
         for (int step = 0; step < budget; step++)
@@ -219,7 +218,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
             var rows = new float[2 * tables.DepthHidden];
             tables.Project(hidden).CopyTo(rows, 0);
             tables.Project(tables.Embedding(0, first)).CopyTo(rows, tables.DepthHidden);
-            Process(depth, rows, 2);
+            SpeechSessionRows.Process(depth, rows, 2);
             for (int g = 1; g < _codebooks; g++)
             {
                 var head = tables.Head(g - 1, depth.LastHidden[^tables.DepthHidden..]);
@@ -227,7 +226,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
                 frame[g] = forced is not null ? (step < forced.Count ? forced[step][g] : 0) : depthSampler.Sample(head);
                 if (g < _codebooks - 1)
                 {
-                    Process(depth, tables.Project(tables.Embedding(g, frame[g])), 1);
+                    SpeechSessionRows.Process(depth, tables.Project(tables.Embedding(g, frame[g])), 1);
                 }
             }
 
@@ -244,7 +243,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
                 Add(next, tables.Embedding(g, frame[g]));
             }
 
-            logits = Process(backbone, next, 1);
+            logits = SpeechSessionRows.Process(backbone, next, 1);
             hidden = backbone.LastHidden[^h..].ToArray();
         }
     }
@@ -319,44 +318,12 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         return session;
     }
 
-    private static float[] Process(InferenceSession session, float[] rows, int count)
-    {
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(session.RopePosition, count)],
-            PositionAxes = 1,
-            NextPosition = session.RopePosition + count,
-        };
-        return session.Process(prompt, [rows]);
-    }
-
     private static void Add(Span<float> target, ReadOnlySpan<float> values)
     {
         for (int i = 0; i < target.Length; i++)
         {
             target[i] += values[i];
         }
-    }
-
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var sum = Vector<float>.Zero;
-        int i = 0;
-        for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-        {
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-        }
-
-        float total = Vector.Sum(sum);
-        for (; i < a.Length; i++)
-        {
-            total += a[i] * b[i];
-        }
-
-        return total;
     }
 
     /// <inheritdoc/>
@@ -412,7 +379,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
             var y = new float[DepthHidden];
             for (int o = 0; o < y.Length; o++)
             {
-                y[o] = Dot(_projector.AsSpan(o * Hidden, Hidden), row);
+                y[o] = DenseMath.Dot(_projector.AsSpan(o * Hidden, Hidden), row);
             }
 
             return y;

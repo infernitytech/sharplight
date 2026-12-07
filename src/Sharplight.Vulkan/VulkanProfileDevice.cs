@@ -35,6 +35,7 @@ internal sealed class VulkanProfileDevice : IComputeDevice
             Vendor = profile.Vendor,
             Features = new HashSet<string>(profile.Features, StringComparer.OrdinalIgnoreCase),
             SubmissionBudgetMs = profile.SubmissionBudgetMs,
+            PrefersGraphFrontEnds = profile.Kind == DeviceKind.DiscreteGpu,
             ConcurrentWorkgroups = profile.ConcurrentWorkgroups,
             Capabilities = profile.Properties,
         };

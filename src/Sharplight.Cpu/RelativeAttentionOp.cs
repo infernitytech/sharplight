@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using Sharplight.Runtime;
 
@@ -107,7 +106,7 @@ internal sealed unsafe class RelativeAttentionOp : CpuOp
             {
                 float* key = k + (j * keyStride) + (h * dim);
                 float* relative = pos + (((rows - 1 - i) + j) * keyStride) + (h * dim);
-                float score = _scale * (Dot(content, key, dim) + Dot(position, relative, dim));
+                float score = _scale * (AttentionDot.Dot(content, key, dim) + AttentionDot.Dot(position, relative, dim));
                 scores[j] = score;
                 max = MathF.Max(max, score);
             }
@@ -138,25 +137,5 @@ internal sealed unsafe class RelativeAttentionOp : CpuOp
                 output[d] = accumulator[d] * inverse;
             }
         }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float Dot(float* a, float* b, int length)
-    {
-        int width = Vector<float>.Count;
-        var sum = Vector<float>.Zero;
-        int d = 0;
-        for (; d + width <= length; d += width)
-        {
-            sum += Unsafe.ReadUnaligned<Vector<float>>(a + d) * Unsafe.ReadUnaligned<Vector<float>>(b + d);
-        }
-
-        float result = Vector.Sum(sum);
-        for (; d < length; d++)
-        {
-            result += a[d] * b[d];
-        }
-
-        return result;
     }
 }

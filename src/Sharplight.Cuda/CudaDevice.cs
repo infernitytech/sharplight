@@ -588,7 +588,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         }
         catch
         {
-            WaitQuietly(loading);
+            TaskWaiting.WaitQuietly(loading);
             throw;
         }
 
@@ -624,18 +624,6 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             Kernel(kernel, cache);
             device.Add();
         }, ct);
-
-    private static void WaitQuietly(Task task)
-    {
-        try
-        {
-            task.GetAwaiter().GetResult();
-        }
-        catch (Exception)
-        {
-            // The caller is already failing; the kernel error would only hide the original one.
-        }
-    }
 
     /// <summary>The loaded kernel of <paramref name="kernel"/>, loaded on first use (thread-safe).</summary>
     /// <param name="kernel">The compiled kernel (PTX).</param>

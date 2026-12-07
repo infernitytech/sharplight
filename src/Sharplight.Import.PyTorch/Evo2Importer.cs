@@ -289,10 +289,10 @@ internal sealed partial class Evo2Importer : IModelImporter
                         Add(ExpandFilter(w, prefix + "hyena.filter.weight", hidden));
                         break;
                     case "inner_mha_cls.Wqkv.weight":
-                        Add(w.GatherRows(prefix + "attention.qkv.weight", SplitBlocks(heads, headDim)));
+                        Add(w.GatherRows(prefix + "attention.qkv.weight", WeightRowBlocks.PerHeadSplit(heads, headDim)));
                         break;
                     case "inner_mha_cls.Wqkv.bias":
-                        Add(WeightValues.ToF32(w, w.Name).GatherRows(prefix + "attention.qkv.bias", SplitBlocks(heads, headDim)));
+                        Add(WeightValues.ToF32(w, w.Name).GatherRows(prefix + "attention.qkv.bias", WeightRowBlocks.PerHeadSplit(heads, headDim)));
                         break;
                     case "inner_mha_cls.out_proj.weight":
                         Add(WeightTransforms.Plain(w, prefix + "attention.o.weight"));
@@ -428,18 +428,6 @@ internal sealed partial class Evo2Importer : IModelImporter
 
             return WeightValues.ToBytes(factors);
         });
-    }
-
-    /// <summary>The row blocks of the per-head q | k | v layout, in the order q (all heads) | k | v: source rows head · 3·d + part · d.</summary>
-    private static IEnumerable<(long FirstRow, long Rows)> SplitBlocks(int heads, int headDim)
-    {
-        for (int part = 0; part < 3; part++)
-        {
-            for (int head = 0; head < heads; head++)
-            {
-                yield return ((long)(head * 3 + part) * headDim, headDim);
-            }
-        }
     }
 
     [GeneratedRegex(@"^blocks\.(\d+)\.(.+)$")]

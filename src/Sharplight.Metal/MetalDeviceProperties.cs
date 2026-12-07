@@ -249,6 +249,8 @@ internal sealed class MetalDeviceProperties
         Driver = KnownOsVersion ?? OsVersionWithBuild(),
         Uuid = RegistryId.ToString("X16", CultureInfo.InvariantCulture),
         Features = Features(),
+        // #1170 (benchmarks/1170.md): graph front ends are 4-7.5x faster than the host on M6 (FFT Dft of #1022).
+        PrefersGraphFrontEnds = true,
         ConcurrentWorkgroups = UnifiedMemory ? SmallDeviceWorkgroups : 0,
         PreferredPrefillRows = PreferredPrefillRowsOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),
         PlacementReserveBytes = PlacementReserveBytesOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),

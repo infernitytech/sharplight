@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
 using Sharplight.Import.Safetensors;
@@ -81,7 +80,7 @@ internal sealed partial class DetrHfMapping : IHfArchitectureMapping
             [a + "pre_norm"] = c.ModelType == "table-transformer",
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (Labels(c) is { Length: > 0 } labels)
+        if (HfIdLabels.Read(c) is { Length: > 0 } labels)
         {
             md[CanonicalKeys.ClassifierLabels] = labels;
         }
@@ -194,16 +193,6 @@ internal sealed partial class DetrHfMapping : IHfArchitectureMapping
         }
 
         HfConvBatchNorm.Add(collector, canonical, tensors[rawName].ToWeightInfo(), null, p => tensors[BackbonePrefix + bnName + "." + p].ToWeightInfo(), 1e-5f);
-    }
-
-    private static string[] Labels(HfConfig c)
-    {
-        if (c.Get("id2label") is not { ValueKind: JsonValueKind.Object } map)
-        {
-            return [];
-        }
-
-        return [.. map.EnumerateObject().Select(p => (Index: int.Parse(p.Name, System.Globalization.CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? "")).OrderBy(p => p.Index).Select(p => p.Label)];
     }
 
     [GeneratedRegex(@"^bbox_predictor\.layers\.(\d+)\.(weight|bias)$")]
