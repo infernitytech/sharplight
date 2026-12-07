@@ -49,6 +49,7 @@ public static class CatalogPackageInspector
             template)
         {
             WeightTypes = types,
+            HasVisionTower = definition.Graphs.Any(graph => graph.Name == WellKnown.VisionEncodeGraph),
         };
         return definition.Graphs.Any(graph => graph.Name == WellKnown.DecodeGraph) ? MeasureDecoder(path, contextLength ?? DefaultContextTokens, inspection) : inspection;
     }

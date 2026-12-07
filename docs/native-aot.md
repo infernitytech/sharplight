@@ -349,15 +349,22 @@ WASM_AOT=1 tools/wasm-check/run.sh model.gguf             # Mono AOT to WebAssem
 `tools/wasm-check/Sharplight.WasmCheck` (SDK `Microsoft.NET.Sdk.WebAssembly`, not in `Sharplight.slnx` because it needs the
 workload) loads the model on the CPU and generates greedily; `main.mjs` runs it under Node and copies the model into the runtime's
 in-memory file system (Emscripten MEMFS). `run.sh` fails on trim warnings, then runs the same program on the host
-(`Sharplight.WasmCheck.Host`, `SHARPLIGHT_CPU_ISA=v128 DOTNET_EnableSSSE3=0`: the kernels WebAssembly gets) and fails when the token
+(`Sharplight.WasmCheck.Host`, `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1 SHARPLIGHT_CPU_INT_DOT_MAX_ROWS=4`: the
+kernels WebAssembly gets, bit for bit) and fails when the token
 ids differ. CI (`ci.yml`, step "WebAssembly check") runs the interpreter build with SmolLM2-135M-Instruct Q8_0.
 
 What WebAssembly gets: one thread in the default build (`Environment.ProcessorCount` is 1, the CPU device reports `threads=1`; several
 threads: below), SIMD128 only
 (`Vector128.IsHardwareAccelerated`, no `Vector256`, no fused multiply-add), so the CPU provider runs its `v128` tier (`isa=v128`)
-without the packed int8 dot products, and quantized matmuls dequantize their weight rows to f32. #2092 added generic `Vector128`
+with integer dot products (#2124): decode-sized matmuls (1-4 rows) quantize the activations to 8 bits and run the fused integer dots
+of the Arm64 `sdot` kernels on `IntDotSdotV128` (bytes sign-extended in place by `i16x8` shifts, `i32x4.dot_i16x8_s`, the same int32
+lanes as `sdot`; float FMAs through f64x2, `Vec128.FusedMultiplyAdd`, bit for bit the FMA hosts'); from 5 rows they take the f32 row /
+GEMM paths, which dequantize a weight row once for all rows (`MatMulOp.IntDotMaxRows`). #2092 added generic `Vector128`
 forms of the row decoders' stores (`Simd.StoreI8x16` / `StoreU8x16`, rounding exactly as the scalar loop) and of `Simd.Dot4` /
-`Dot4x2` (unfused, `Simd.V128.cs`); before, that tier fell to scalar loops outside NEON.
+`Dot4x2` (unfused, `Simd.V128.cs`); before, that tier fell to scalar loops outside NEON. Mono's WebAssembly AOT compiler leaves some
+generic `Vector128` operations as out-of-line software calls — int16 `ShiftLeft` / `ShiftRightArithmetic` and `FusedMultiplyAdd`
+(four calls of `fmaf`) at least — so hot WebAssembly loops use `PackedSimd` explicitly; check a profile for `corlib_System_Runtime_Intrinsics_Vector128_*`
+frames.
 
 SmolLM2-135M Q8_0, "The capital of France is", 16 greedy tokens, Node 24 (V8) on an EPYC 7543 (9031898e6dc8), all with the same
 token ids:
@@ -368,14 +375,15 @@ token ids:
 | browser-wasm, Mono interpreter (8 tokens) | 2.9 tok/s | 0.8 tok/s |
 | browser-wasm, Mono AOT, before the `Vector128` kernels | 6.2 tok/s | 3.1 tok/s |
 | browser-wasm, Mono AOT | 24.0 tok/s | 6.0 tok/s |
+| browser-wasm, Mono AOT, int8 dot products (#2124; Ryzen 9 7950X, Node 22, before on that host: 49 / 15 tok/s) | 48 tok/s | 27 tok/s |
 | host JIT, 1 thread, `scalar` tier | 5.2 tok/s | 3.3 tok/s |
 | host JIT, 1 thread, `v128` without SSSE3 (before the `Vector128` kernels) | 17.5 tok/s | 23.8 tok/s |
 | host JIT, 1 thread, AVX2 | 27.5 tok/s | 38.8 tok/s |
 
 Profile a build with `-p:RunAOTCompilation=true -p:WasmNativeStrip=false` (function names stay in the binary) and
-`node --cpu-prof main.mjs model.gguf`. After #2092 a decode step spends ~41 % in `Quant.Q8_0` (dequantizing weight rows) and ~28 % in
-`Dot4` / `Dot4x2`. Open work: int8 dot products on SIMD128 (#2124), a browser sample with
-a JavaScript API and model download (#2126), a WebGPU provider (#2093). Native code is reachable from the browser build through
+`node --cpu-prof main.mjs model.gguf` (`-p:WasmEmitSymbolMap=true` writes `dotnet.native.*.js.symbols`, which maps the profile's
+`wasm-function[N]` frames to names when they lack them). After #2092 a decode step spent ~41 % in `Quant.Q8_0` (dequantizing weight rows)
+and ~28 % in `Dot4` / `Dot4x2`; after #2124 ~62 % in the fused Q8_0 dot (benchmarks/2124.md). Open work: a WebGPU provider (#2093). Native code is reachable from the browser build through
 `DllImport` into C linked into `dotnet.native.wasm` (`NativeFileReference`, Emscripten) or through `[JSImport]`.
 
 ### Several threads (web workers)
@@ -404,7 +412,7 @@ What a threaded app needs:
   synchronous `[JSExport]` call from the page throws). Call the engine through async `[JSExport]` methods or `dotnet.run()`, never
   through synchronous exports. The check's page runs a 10 ms ticker: no stall over 50 ms while generating; the one stall (~70 ms for the
   145 MB model) is the model load, because Emscripten runs every file-system call on the page's thread and the GGUF reader maps the
-  file (MEMFS copies a mapped file). It grows with the model; loading weights without the file system (a stream-backed weight source) is part of #2126.
+  file (MEMFS copies a mapped file). It grows with the model; the browser sample (below) places the model in linear memory so the mapping is in place, without a second copy, but the file-system calls still run on the page's thread.
 - **Enough pre-started workers.** A thread starts only on a web worker the runtime started in advance
   (`pthreadPoolInitialSize`, default 7); a thread beyond that pool waits forever ("Failed to find unused WebWorker, this may deadlock",
   with diagnostic tracing). The pool must cover the runtime's own threads (deputy, I/O, finalizer, thread pool gate, ...), the thread
@@ -413,6 +421,17 @@ What a threaded app needs:
   `2 × hardwareConcurrency + 8` workers (`dotnet.withConfig({ pthreadPoolInitialSize })`).
 - The single-threaded build stays the default (Node, CI's "WebAssembly check"); the threaded build's intermediates go to `obj/mt`.
   CI's "WebAssembly check (threads)" runs the threaded interpreter build with 2 threads in Chrome.
+
+### In a web page
+
+`samples/Sharplight.WebSample` (#2126, [web.md](web.md)) chats in the browser: the runtime in a web worker, a `[JSExport]` /
+`[JSImport]` API (`WebChat.cs`), the GGUF downloaded with `fetch` into the origin private file system and streamed tokens. Memory: a model
+lives in linear memory, at most 4 GiB on wasm32 — the prebuilt runtime declares 2 GiB, so the sample relinks it with
+`EmccMaximumHeapSize=4294967296` (`WasmBuildNative=true`); model, KV cache and runtime together must fit, about 3 GB of GGUF. There is no
+mmap: `MappedFile` / `MappedWeightSource` go through Emscripten's emulation, which copies the file into fresh linear memory unless the
+in-memory file's contents already are linear memory; the sample places the model there so it exists once (web.md, "Memory"). On WebAssembly
+`BackgroundCompute.StreamAsync` returns to the event loop (a 1 ms timer) after each streamed item, or a single-threaded runtime runs the
+whole generation before the consumer or the host's events get a turn.
 
 ## Rules for library code
 

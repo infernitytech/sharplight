@@ -31,7 +31,7 @@ internal static class ManifestFactory
         ArgumentNullException.ThrowIfNull(inspection);
         var entry = plan.Entry;
         var variant = plan.Variant;
-        var (tasks, capabilities, modalities) = CatalogManifestFactory.Describe(entry);
+        var (tasks, capabilities, modalities) = CatalogManifestFactory.Describe(entry, inspection);
         var engine = SemanticVersion.TryParse(engineVersion, out var parsedEngine) ? parsedEngine : SemanticVersion.Create(0, 0, 0);
         // The catalog's memory estimate is for the source's weights; a re-quantized package is sized from itself.
         var memory = CatalogManifestFactory.Memory(plan.Quantize is null ? variant.MemoryBytes : 0, inspection);
@@ -53,7 +53,7 @@ internal static class ManifestFactory
         {
             Id = plan.PackageId,
             Version = version,
-            Display = new PackageDisplay { Name = plan.ModelName, Variant = plan.Label, Family = entry.Family.Length == 0 ? null : entry.Family, Summary = overlay?.Summary, Tags = entry.Tags },
+            Display = new PackageDisplay { Name = plan.ModelName, Variant = plan.Label, Family = entry.Family.Length == 0 ? null : entry.Family, Summary = overlay?.Summary, Tags = CatalogManifestFactory.Tags(entry, inspection) },
             Group = Group(plan, inspection, file),
             Publisher = entry.Publisher is { } publisher ? new PackagePublisher { Name = publisher.Name, CountryOfOrigin = publisher.CountryOfOrigin, Url = publisher.Url } : null,
             Packager = new PackagePackager { Name = PackagerName, Feed = feed },

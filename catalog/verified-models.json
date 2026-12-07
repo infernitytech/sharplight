@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-06",
+  "updated": "2026-12-07",
   "docSections": [
     {
       "id": "1.1",
@@ -3793,7 +3793,9 @@
         "countryOfOrigin": "US",
         "url": "https://ai.google.dev"
       },
-      "tags": [],
+      "tags": [
+        "vision"
+      ],
       "variants": [
         {
           "id": "q4-0-gguf",
@@ -3801,8 +3803,10 @@
           "format": "gguf",
           "quantization": "Q4_0",
           "recommended": true,
-          "memoryBytes": 6330835656,
-          "companions": [],
+          "memoryBytes": 7471120750,
+          "companions": [
+            "mmproj"
+          ],
           "repository": "google/gemma-4-E4B-it-qat-q4_0-gguf",
           "revision": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
           "include": [
@@ -3818,15 +3822,37 @@
           ]
         }
       ],
-      "companions": [],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Vision and audio projector (BF16)",
+          "repository": "google/gemma-4-E4B-it-qat-q4_0-gguf",
+          "revision": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
+          "include": [
+            "gemma-4-E4B-it-mmproj.gguf"
+          ],
+          "primary": "gemma-4-E4B-it-mmproj.gguf",
+          "files": [
+            {
+              "path": "gemma-4-E4B-it-mmproj.gguf",
+              "size": 991552256,
+              "sha256": "7498a37cb619e55f2fcf87eb931f56e99389ed6d432e4c5c66110694c0d65578"
+            }
+          ]
+        }
+      ],
       "verification": {
         "reference": "llama.cpp",
-        "summary": "greedy identical to llama.cpp",
+        "summary": "greedy identical to llama.cpp; with Google\u0027s mmproj (BF16 gemma4v tower) the moon-landing image is described as by libmtmd, 48 greedy tokens teacher-forced within 0.13 logits, the free text leaving libmtmd\u0027s only at its own near ties (CPU, Vulkan; #2080)",
         "providers": [
           "CPU",
           "Vulkan"
         ],
-        "date": "2026-11-15",
+        "date": "2026-12-07",
         "tests": []
       },
       "doc": [
@@ -3834,7 +3860,7 @@
           "section": "1.1",
           "cells": {
             "repositories": "google/gemma-4-E4B-it-qat-q4_0-gguf",
-            "formats": "GGUF q4_0"
+            "formats": "GGUF q4_0 \u002B mmproj"
           }
         }
       ]
@@ -3853,7 +3879,9 @@
         "countryOfOrigin": "US",
         "url": "https://ai.google.dev"
       },
-      "tags": [],
+      "tags": [
+        "vision"
+      ],
       "variants": [
         {
           "id": "q4-0-gguf",
@@ -3861,8 +3889,10 @@
           "format": "gguf",
           "quantization": "Q4_0",
           "recommended": true,
-          "memoryBytes": 8424914374,
-          "companions": [],
+          "memoryBytes": 8626297332,
+          "companions": [
+            "mmproj"
+          ],
           "repository": "google/gemma-4-12B-it-qat-q4_0-gguf",
           "revision": "29d097773436b69ff9feafd636ab4cf873786537",
           "include": [
@@ -3878,10 +3908,32 @@
           ]
         }
       ],
-      "companions": [],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Vision and audio projector (BF16)",
+          "repository": "google/gemma-4-12B-it-qat-q4_0-gguf",
+          "revision": "29d097773436b69ff9feafd636ab4cf873786537",
+          "include": [
+            "mmproj-gemma-4-12b-it-qat-q4_0.gguf"
+          ],
+          "primary": "mmproj-gemma-4-12b-it-qat-q4_0.gguf",
+          "files": [
+            {
+              "path": "mmproj-gemma-4-12b-it-qat-q4_0.gguf",
+              "size": 175115616,
+              "sha256": "cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7"
+            }
+          ]
+        }
+      ],
       "verification": {
         "reference": "llama.cpp",
-        "summary": "greedy vs llama.cpp: 4 of 5 chat prompts identical on CPU, 3 of 5 on CUDA, the rest split at near ties (model-support 10.1)",
+        "summary": "greedy vs llama.cpp: 4 of 5 chat prompts identical on CPU, 3 of 5 on CUDA, the rest split at near ties (model-support 10.1); with Google\u0027s mmproj (encoder-free gemma4uv tower) the moon-landing image is described as by libmtmd (Vulkan identical, CPU up to a 0.03-logit near tie; #867, #2080)",
         "providers": [
           "CPU",
           "CUDA"
@@ -3895,7 +3947,7 @@
           "section": "1.1",
           "cells": {
             "repositories": "google/gemma-4-12B-it-qat-q4_0-gguf",
-            "formats": "GGUF q4_0"
+            "formats": "GGUF q4_0 \u002B mmproj"
           }
         }
       ]

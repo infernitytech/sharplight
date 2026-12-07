@@ -12,24 +12,29 @@ namespace Sharplight.WebGpu.Tests;
 /// </summary>
 public sealed class WebGpuCodeTests
 {
-    internal static DeviceProfile Profile(int subgroupSize = 32, int slots = 15, bool f16 = false) => new()
+    internal static DeviceProfile Profile(int subgroupSize = 32, int slots = 15, bool f16 = false, bool logical = false) => new()
     {
         Provider = "webgpu",
         Name = "WebGPU test profile",
-        CodeTarget = WebGpuCodeGenerator.CodeTargetOf(subgroupSize, slots),
+        CodeTarget = WebGpuCodeGenerator.CodeTargetOf(subgroupSize, logical, slots),
         SubgroupSize = subgroupSize,
         MaxSharedMemory = 32768,
-        Features = f16 ? [DeviceFeatures.SubgroupOps, DeviceFeatures.Float16] : [DeviceFeatures.SubgroupOps],
+        Features = [.. subgroupSize > 1 ? new[] { DeviceFeatures.SubgroupOps } : [], .. f16 ? new[] { DeviceFeatures.Float16 } : []],
         Properties = new Dictionary<string, string> { ["max_workgroup_invocations"] = "1024" },
     };
 
     public static TheoryData<string> Graphs => ["block", "attention", "experts", "conv"];
 
+    // Native subgroups of 32 lanes, logical ones of 8 / 16 lanes (varying hardware sizes) and none (#2131).
+    public static TheoryData<string, string> GraphsAndSubgroups => new MatrixTheoryData<string, string>(["block", "attention", "experts", "conv"], ["32", "8v", "16v", "1"]);
+
     [Theory]
-    [MemberData(nameof(Graphs))]
-    public void ProfileDeviceCompilesEveryKernelOfAGraph(string graph)
+    [MemberData(nameof(GraphsAndSubgroups))]
+    public void ProfileDeviceCompilesEveryKernelOfAGraph(string graph, string subgroups)
     {
-        using var device = new WebGpuProfileDevice(Profile(), new DeviceOptions());
+        bool logical = subgroups.EndsWith('v');
+        int size = int.Parse(subgroups.TrimEnd('v'), System.Globalization.CultureInfo.InvariantCulture);
+        using var device = new WebGpuProfileDevice(Profile(size, logical: logical), new DeviceOptions());
         var artifacts = new CompilationArtifacts();
         var (g, reduced) = Build(graph);
         using var model = CompiledModel.Compile(g, new PlacementOptions
@@ -41,7 +46,31 @@ public sealed class WebGpuCodeTests
         var portable = artifacts.PortableCodeFor(device);
         Assert.NotEmpty(portable.Entries);
         Assert.All(portable.Entries.Values, code => Assert.Contains("@compute", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
+        if (size == 1)
+        {
+            // Without subgroups no kernel may call a subgroup builtin.
+            Assert.All(portable.Entries.Values, code => Assert.DoesNotContain("subgroup", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
+        }
     }
+
+    [Theory]
+    [InlineData(32, false, 15, "wgsl_sg32_s15")]
+    [InlineData(8, true, 7, "wgsl_sg8v_s7")]
+    [InlineData(1, false, 15, "wgsl_sg1_s15")]
+    public void CodeTargetsRoundTrip(int size, bool logical, int slots, string expected)
+    {
+        Assert.Equal(expected, WebGpuCodeGenerator.CodeTargetOf(size, logical, slots));
+        Assert.True(WebGpuCodeGenerator.TryParseCodeTarget(expected, out int s, out bool l, out int n));
+        Assert.Equal((size, logical, slots), (s, l, n));
+    }
+
+    [Theory]
+    [InlineData("wgsl_sg1v_s15")]
+    [InlineData("wgsl_sg12_s15")]
+    [InlineData("wgsl_sg256_s15")]
+    [InlineData("wgsl_sg32_s0")]
+    public void MalformedCodeTargetsAreRejected(string target)
+        => Assert.False(WebGpuCodeGenerator.TryParseCodeTarget(target, out _, out _, out _));
 
     internal static (ComputeGraph Graph, bool Reduced) Build(string name) => name switch
     {

@@ -63,6 +63,12 @@ internal sealed class SlangCompiler : IDisposable
     internal int WgslBufferSlots { get; init; } = 7;
 
     /// <summary>
+    /// True when <see cref="ShaderTarget.Wgsl"/> kernels run their subgroups of <c>SG</c> lanes as logical ones inside larger or varying
+    /// hardware subgroups (<c>SL_WAVE_LOGICAL</c> of <c>wgsl_ptr.slang</c>, #2131). Part of every WGSL cache key.
+    /// </summary>
+    internal bool WgslLogicalSubgroups { get; init; }
+
+    /// <summary>
     /// What to do when a kernel is missing and there is no kernel compiler (<see cref="KernelCompiler"/>), appended to the
     /// <see cref="KernelCompilerUnavailableException"/>'s message; null for <see cref="DefaultMissingCompilerHint"/>. Providers name their
     /// precompile profiles here.
@@ -290,7 +296,8 @@ internal sealed class SlangCompiler : IDisposable
     {
         var translator = _translator is { } t && t.Target == target ? t : null;
         macros = WithAlignedLoads(macros, target);
-        var key = CacheKey(sourceDigest, entryPoint, target, macros, translator?.Id, HalfConversions(target), target == ShaderTarget.Wgsl ? WgslBufferSlots : 0);
+        var key = CacheKey(sourceDigest, entryPoint, target, macros, translator?.Id, HalfConversions(target), target == ShaderTarget.Wgsl ? WgslBufferSlots : 0,
+            target == ShaderTarget.Wgsl && WgslLogicalSubgroups);
         string ckey = KernelKeyPrefix + key;
         if (DiagnosticSwitches.DumpKernelsDirectory is { } dumpDirectory)
         {
@@ -447,7 +454,8 @@ internal sealed class SlangCompiler : IDisposable
             }
 
             IEnumerable<KeyValuePair<string, string>> targetMacros = target == ShaderTarget.Wgsl
-                ? [.. TargetMacros(target), new KeyValuePair<string, string>("SL_WG_SLOTS", WgslBufferSlots.ToString(CultureInfo.InvariantCulture))]
+                ? [.. TargetMacros(target), new KeyValuePair<string, string>("SL_WG_SLOTS", WgslBufferSlots.ToString(CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>("SL_WAVE_LOGICAL", WgslLogicalSubgroups ? "1" : "0")]
                 : TargetMacros(target);
             IEnumerable<KeyValuePair<string, string>> kernelMacros = target == ShaderTarget.Wgsl
                 ? macros.Select(kv => new KeyValuePair<string, string>(kv.Key, WgslSourceRewriter.RewriteLiterals(kv.Value)))
@@ -510,7 +518,7 @@ internal sealed class SlangCompiler : IDisposable
     private bool HalfConversions(ShaderTarget target) => SpirvWithoutFloat16 && target == ShaderTarget.SpirV;
 
     private static string CacheKey(string sourceDigest, string entry, ShaderTarget target, IReadOnlyDictionary<string, string> macros, string? translatorId,
-        bool halfConversions = false, int wgslSlots = 0)
+        bool halfConversions = false, int wgslSlots = 0, bool wgslLogical = false)
     {
         var sb = new StringBuilder();
         sb.Append(Version).Append('\n').Append(sourceDigest).Append('\n').Append(target).Append('\n').Append(entry).Append('\n');
@@ -531,7 +539,7 @@ internal sealed class SlangCompiler : IDisposable
 
         if (target == ShaderTarget.Wgsl)
         {
-            sb.Append(WgslSourceRewriter.Version).Append(" slots=").Append(wgslSlots).Append('\n');
+            sb.Append(WgslSourceRewriter.Version).Append(" slots=").Append(wgslSlots).Append(wgslLogical ? " logical" : "").Append('\n');
         }
 
         foreach (var kv in macros.OrderBy(k => k.Key, StringComparer.Ordinal))
