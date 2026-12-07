@@ -1,6 +1,6 @@
-# Node.js
+# Node.js, Bun and Deno
 
-`bindings/node` (#2091) holds the Node.js (server-side JavaScript) bindings of the [C API](c-api.md), the NativeAOT library
+`bindings/node` (#2091) holds the server-side JavaScript bindings (Node.js; Bun and Deno since #2094) of the [C API](c-api.md), the NativeAOT library
 `Sharplight.Native`: the npm package `sharplight`, ES modules with TypeScript types, over [koffi](https://koffi.dev) (an FFI with prebuilt
 binaries: no compiler and no node-gyp step for users). The package's [README](../bindings/node/README.md) is the user guide (also the npm
 page); this page is the maintainer's view.
@@ -13,8 +13,8 @@ page); this page is the maintainer's view.
 | `lib/chat.js` | chat requests (messages with text / image / audio parts, replayed tool calls, tools, tool choice, JSON schema / object, thinking, sampling, penalties, logit bias, stop strings, timeout, spoken answers), results, `ChatStream` |
 | `lib/tasks.js` | transcription, embeddings, reranking, text classification, speech synthesis |
 | `lib/cancel.js` | `AbortSignal` → `sharplight_cancellation` for one call |
-| `lib/wav.js` | `readWav`, `parseWav`, `encodeWav`, `writeWav` (Node only) |
-| `index.d.ts` | the types (checked by `test/types`, strict `tsc`) |
+| `lib/wav.js` | `readWav`, `parseWav`, `encodeWav`, `writeWav` (`node:fs`, which Bun and Deno provide) |
+| `index.d.ts` | the types (checked by `test/types`, strict `tsc` and `deno check`; `index.js` names it in `@ts-self-types` for Deno) |
 
 ## Coverage
 
@@ -58,6 +58,29 @@ sparse embeddings, zero-shot, token classification, entities, span scoring, deci
 - **Lifetimes.** `Engine` tracks its models: `engine.close()` destroys them in the library and marks them closed. `close()` twice is a
   no-op; calls on a closed engine or model are `invalid_state`. Both implement `Symbol.asyncDispose`.
 
+## Runtimes (#2094)
+
+One package for Node.js, Bun and Deno: there is no runtime switch in the code. All three load koffi's Node-API module (koffi's binaries
+come from its `@koromix/koffi-<platform>` optional dependencies, so the install script Bun and Deno skip by default is not needed) and run
+the whole test suite. Rules that keep it that way:
+
+- Only `node:` built-ins that Bun and Deno implement (`fs`, `path`, `os`, `process`, `module`); no `require`, no Node-only globals.
+- JSDoc `import('../index.js')` with the extension: Deno type-checks the JavaScript files of a test run and does not resolve
+  extensionless specifiers.
+- The library lookup's "next to the executable" uses `process.execPath`: `node` / `bun` / `deno`, or the executable `deno compile`
+  made.
+
+| Runtime | Asynchronous calls | Single executable |
+| --- | --- | --- |
+| Node.js ≥ 20 | libuv's thread pool, 4 threads unless `UV_THREADPOOL_SIZE` | — |
+| Bun (1.4.5 checked) | Bun's Node-API work pool | `bun build --compile` does not embed koffi's `.node` (koffi loads it through `createRequire` with a computed name): only with `--external koffi` and koffi in a `node_modules` reachable from the working folder (#2123) |
+| Deno 2 (2.9.8 checked) | Deno's Node-API work pool | `deno compile` works (library next to the executable or `SHARPLIGHT_LIBRARY`) |
+
+Deno's permissions: `--allow-ffi --allow-env --allow-read --allow-sys` (`--allow-write` for `writeWav` only); the library itself is not
+sandboxed. Measured on Mac-mini (Apple M6, CPU device, 2026-12-07, Qwen3-0.6B Q8_0): with 6 chats running on one model, a further
+`engine.devices()` waited 1,313 ms on Node with the default pool and 0-1 ms on Node with `UV_THREADPOOL_SIZE=16`, Bun and Deno; with 24
+chats it waited 42 ms on Bun and 1 ms on Deno.
+
 ## Development and tests
 
 ```sh
@@ -67,6 +90,9 @@ cd bindings/node
 npm install
 npm test                       # node --test: models SHARPLIGHT_TEST_* in test/library.test.js, default ~/models paths; missing ones skip
 npm run typecheck              # strict tsc over test/types/usage.ts against index.d.ts
+bun test                       # npm run test:bun: the same node:test files under Bun
+deno test --allow-all test/    # npm run test:deno
+deno check test/types/usage.ts # npm run typecheck:deno
 node examples/chat.js ~/models/gguf/SmolLM2-135M/SmolLM2-135M.Q8_0.gguf cpu
 ```
 
@@ -76,3 +102,8 @@ in `STRUCTS` with koffi's layout; after a header change that touches a mirrored 
 Measured on fedora-ws (Ryzen 9 7950X, CPU device, 2026-12-07, Node.js 22.23, koffi 3.4.1): 34 of the 35 tests pass in 10 s on a quiet
 host (SmolLM2-135M Q8_0 chat / embedding / reranking, whisper-tiny Q8_0 transcribing jfk.wav, pocket-tts speaking); the text
 classification test skips without `SHARPLIGHT_TEST_CLASSIFIER_MODEL`.
+
+Measured on Mac-mini (Apple M6, CPU device, 2026-12-07, koffi 3.4.1, Qwen3-0.6B Q8_0 as `SHARPLIGHT_TEST_CHAT_MODEL`, whisper-tiny Q8_0,
+pocket-tts): every test but the classifier's (no model) passes on Node.js 22.21 (34 of 35, 3.8 s), Bun 1.4.5 (33 of 34, 4.9 s) and Deno
+2.9.8 (all 29 steps but one, 4.5 s); `examples/chat.js` streams and answers with the JSON schema on all three, Deno also without a
+`node_modules` folder (`--node-modules-dir=none`) and as a `deno compile` executable.

@@ -1,6 +1,6 @@
-# Sharplight for Node.js
+# Sharplight for JavaScript (Node.js, Bun, Deno)
 
-Node.js bindings of [Sharplight](https://github.com/infernitytech/sharplight), an inference engine for LLMs, speech recognition and
+JavaScript bindings of [Sharplight](https://github.com/infernitytech/sharplight), an inference engine for LLMs, speech recognition and
 synthesis, embeddings, reranking, classification and more, on CUDA, Vulkan, Metal and the CPU. The package calls Sharplight's C API, the
 NativeAOT library `Sharplight.Native`, through [koffi](https://koffi.dev): no .NET runtime, no compiler and no native build step are needed.
 Every call that does work returns a promise and runs off the main thread, so a server keeps serving while models load and answer.
@@ -19,7 +19,7 @@ await engine.close();
 ```
 
 Models are GGUF files or Sharplight `.slm` packages (other formats: convert them once with the `sharplight convert` CLI). Node.js 20 or
-later, ES modules (`import`), 64-bit Linux, macOS and Windows; TypeScript types are included.
+later, Bun or Deno 2 (see "Bun and Deno"), ES modules (`import`), 64-bit Linux, macOS and Windows; TypeScript types are included.
 
 ## The library
 
@@ -27,7 +27,8 @@ The package does not bundle the library yet; it loads it at run time and looks f
 
 1. `loadLibrary(path)` (the file or its folder), called before anything else;
 2. `SHARPLIGHT_LIBRARY` (the file or its folder);
-3. the folder of the `node` executable, then the folder of the main script;
+3. the folder of the running executable (`node`, `bun`, `deno`, or an executable `deno compile` made), then the folder of the main
+   script;
 4. the system's search path (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `PATH`).
 
 Get it from a C API package (the release asset `sharplight-c-<version>-<rid>`, its `lib/` folder), the `Sharplight.Native` NuGet package
@@ -118,18 +119,40 @@ const speech = await tts.synthesizeSpeech('Hello there.', { voice: (await tts.ta
 await writeWav('hello.wav', speech);
 ```
 
+## Bun and Deno
+
+The same package runs unchanged on [Bun](https://bun.sh) and [Deno](https://deno.com) 2: both load koffi's prebuilt Node-API module.
+
+```sh
+bun add sharplight                 # Bun: then `bun app.js` / `bun app.ts`
+deno add npm:sharplight            # Deno: or import from 'npm:sharplight' directly
+deno run --allow-ffi --allow-env --allow-read --allow-sys app.js
+```
+
+Deno needs `--allow-ffi` (loading koffi and the library), `--allow-env` (`SHARPLIGHT_LIBRARY`), `--allow-read` (the library lookup) and
+`--allow-sys` (the home folder for the default storage root; or pass `storageRoot`); `writeWav` needs `--allow-write`. Native code is not sandboxed: with `--allow-ffi` the
+library reads models and writes its cache whatever the other flags say. Deno reads the types through `index.js`'s `@ts-self-types`.
+
+- `bun install` reports a blocked postinstall of koffi: that is fine, koffi's binaries come from its platform packages, not that script.
+- `deno compile` makes a working single executable; ship the library folder next to it (lookup step 3) or set `SHARPLIGHT_LIBRARY`.
+- `bun build --compile` does not embed koffi's native module yet: build with `--external koffi` and keep a `node_modules` with koffi in
+  the working folder, or run the script with `bun`.
+- Thread pools differ (see "Thread pool" below): `UV_THREADPOOL_SIZE` applies to Node only; Bun and Deno run the calls on pools of their
+  own that did not hold up a further call with 24 requests running.
+- The WAV helpers use `node:fs`, which both provide; the test suite runs under `bun test` and `deno test` as well.
+
 ## Errors, callbacks and threads
 
 Every failure is a `SharplightError` with the C API's `status` (`invalid_argument`, `invalid_state`, `file`, `model_unsupported`,
 `out_of_memory`, `device_lost`, `cancelled`, `internal`) and the library's message. A request on a model that is not loaded is
 `invalid_state`; a request of another task (chat on an embedder) is `model_unsupported`.
 
-The calls run on libuv's thread pool (koffi's asynchronous calls); callbacks (`onText`, `onAudio`, `onProgress`, `onLog`) come on the
+The calls run on a worker pool (koffi's asynchronous calls: libuv's thread pool on Node); callbacks (`onText`, `onAudio`, `onProgress`, `onLog`) come on the
 main thread, while the native thread that produced them waits. So keep callbacks short and never block the main thread (no
 `Atomics.wait`, no synchronous loop waiting for a request) while requests run. An exception thrown in a callback is swallowed; cancel
 through the `signal` instead. Cancelling itself is synchronous and immediate.
 
-**Thread pool.** Each running call holds one pool thread until it returns, and the pool also serves Node's own `fs`, `dns`, `crypto` and
+**Thread pool (Node).** Each running call holds one pool thread until it returns, and the pool also serves Node's own `fs`, `dns`, `crypto` and
 `zlib` work. Its default size is 4: four streaming answers would hold all of it, and further requests (and file reads) would wait. A
 server sets `UV_THREADPOOL_SIZE` (up to 1024) to the requests it runs at once plus a few, in the environment that starts Node
 (`UV_THREADPOOL_SIZE=64 node server.js`). The package does not change it.

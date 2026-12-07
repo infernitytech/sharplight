@@ -73,7 +73,7 @@ export class Engine {
 
   /**
    * Creates an engine. Opens no device and loads no model.
-   * @param {import('../index').EngineOptions} [options]
+   * @param {import('../index.js').EngineOptions} [options]
    */
   static async create(options = {}) {
     const arena = new native.Arena();
@@ -180,7 +180,7 @@ export class Engine {
   /**
    * Whether a model with these options fits the device it would load on. Reads only the description at the start of the file (the
    * start of a download is enough); loads nothing.
-   * @param {string | import('../index').ModelOptions} options
+   * @param {string | import('../index.js').ModelOptions} options
    */
   async planFit(options) {
     const arena = new native.Arena();
@@ -214,8 +214,8 @@ export class Engine {
   /**
    * Compiles a model for the device it would load on and stores the code where a later load finds it (the engine's artifact store, or
    * with `intoPackage` the model's .slm package). Loads no weights.
-   * @param {string | import('../index').ModelOptions} options
-   * @param {import('../index').PrecompileOptions} [precompile]
+   * @param {string | import('../index.js').ModelOptions} options
+   * @param {import('../index.js').PrecompileOptions} [precompile]
    */
   async precompile(options, precompile = {}) {
     const arena = new native.Arena();
@@ -254,7 +254,7 @@ export class Engine {
 
   /**
    * Creates a model of the engine; loads nothing and reads no file yet (`model.load()`).
-   * @param {string | import('../index').ModelOptions} options
+   * @param {string | import('../index.js').ModelOptions} options
    */
   async createModel(options) {
     const arena = new native.Arena();
@@ -270,7 +270,7 @@ export class Engine {
 
   /**
    * Creates and loads a model. On failure the model is released.
-   * @param {string | import('../index').ModelOptions & import('../index').LoadOptions} options
+   * @param {string | import('../index.js').ModelOptions & import('../index.js').LoadOptions} options
    */
   async loadModel(options) {
     const model = await this.createModel(options);

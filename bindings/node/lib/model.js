@@ -92,7 +92,7 @@ export class Model {
 
   /**
    * Loads the model: reads the weights, compiles (from stored code where there is some) and uploads. Nothing to do when it is loaded.
-   * @param {import('../index').LoadOptions} [options]
+   * @param {import('../index.js').LoadOptions} [options]
    */
   async load(options = {}) {
     const arena = new native.Arena();
@@ -194,8 +194,8 @@ export class Model {
 
   /**
    * Answers a chat request on the loaded model.
-   * @param {string | Array<string | import('../index').Message>} messages one user message, or the conversation
-   * @param {import('../index').ChatOptions} [options]
+   * @param {string | Array<string | import('../index.js').Message>} messages one user message, or the conversation
+   * @param {import('../index.js').ChatOptions} [options]
    */
   async chat(messages, options = {}) {
     return this.#chat('sharplight_model_chat', messages, options);
@@ -203,8 +203,8 @@ export class Model {
 
   /**
    * Prefills the prompt prefix that requests starting with these messages share into the prefix cache, without an answer.
-   * @param {Array<string | import('../index').Message>} messages
-   * @param {import('../index').ChatOptions} [options] the json schema / object and thinking settings the later requests use
+   * @param {Array<string | import('../index.js').Message>} messages
+   * @param {import('../index.js').ChatOptions} [options] the json schema / object and thinking settings the later requests use
    */
   async warmUp(messages, options = {}) {
     return this.#chat('sharplight_model_warm_up', messages, { ...options, onText: undefined, onAudio: undefined });
@@ -240,8 +240,8 @@ export class Model {
   /**
    * Streams the answer: an async iterable of text pieces; `stream.result` resolves to the whole result. Leaving the loop early
    * (break, return, throw) cancels the request.
-   * @param {string | Array<string | import('../index').Message>} messages
-   * @param {import('../index').ChatOptions} [options]
+   * @param {string | Array<string | import('../index.js').Message>} messages
+   * @param {import('../index.js').ChatOptions} [options]
    */
   stream(messages, options = {}) {
     return new ChatStream(this, messages, options);
