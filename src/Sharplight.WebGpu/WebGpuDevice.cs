@@ -29,6 +29,7 @@ internal sealed class WebGpuDevice : IComputeDevice
     public WebGpuDevice(WebGpuContext context, WebGpuAdapterSummary summary, DeviceInfo info, DeviceOptions options, bool disableUniformityAnalysis = false)
     {
         DisableUniformityAnalysis = disableUniformityAnalysis;
+        Options = options;
         Context = context;
         Summary = summary;
         Info = info;
@@ -39,6 +40,9 @@ internal sealed class WebGpuDevice : IComputeDevice
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [Code.CreateCodeTarget(info.Provider)];
     }
+
+    /// <summary>The options the device was opened with.</summary>
+    public DeviceOptions Options { get; }
 
     /// <summary>Whether kernels are compiled with Chromium's uniformity analysis turned off.</summary>
     public bool DisableUniformityAnalysis { get; }
@@ -74,7 +78,13 @@ internal sealed class WebGpuDevice : IComputeDevice
     public long AvailableMemory => Info.TotalMemory;
 
     /// <inheritdoc />
-    public long LargestWeightBuffer => (long)Math.Min(Summary.Limits.MaxBufferSize, long.MaxValue);
+    /// <remarks>
+    /// A launch binds each buffer as one storage binding (at most <c>maxStorageBufferBindingSize</c>) and addresses at most 2^offset bits
+    /// bytes of it (28 above 8 slots, 29 else; Kernels/wgsl_ptr.slang), so larger weights are split into row ranges (#2132: a 327 MB f16
+    /// vocabulary projection read garbage past 256 MB).
+    /// </remarks>
+    public long LargestWeightBuffer => (long)Math.Min(Summary.Limits.MaxBufferSize,
+        Math.Min(Summary.Limits.MaxStorageBufferBindingSize, 1UL << (Code.BufferSlots > 8 ? 28 : 29)));
 
     /// <inheritdoc />
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);

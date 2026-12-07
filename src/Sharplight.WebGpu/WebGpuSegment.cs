@@ -17,7 +17,7 @@ namespace Sharplight.WebGpu;
 /// and the buffers its pointers address at bindings 1 + slot, each as a window that starts at the lowest address the launch uses.
 /// </summary>
 /// <remarks>
-/// First part (#2093): no weight streaming, no sparse experts, no shared weights or arenas between segments (each segment owns its
+/// First part (#2093, #2132): no weight streaming, no sparse experts, no shared weights or arenas between segments (each segment owns its
 /// buffers; states are shared by the segments of one graph), no transfer-queue overlap and no recording reuse beyond cached bind groups.
 /// </remarks>
 internal sealed class WebGpuSegment : IProfiledSegment
@@ -54,6 +54,7 @@ internal sealed class WebGpuSegment : IProfiledSegment
     private nint _queryResolve;
     private double _profileMs;
     private SegmentRunTimings _lastRunTimings;
+    private IDisposable? _inputStatistics;
     private int _parameterLaunches;
     private byte[] _parameterShadow = [];
     private bool _disposed;
@@ -63,11 +64,6 @@ internal sealed class WebGpuSegment : IProfiledSegment
         if (options.StreamWeights || options.SparseExpertSlots > 0)
         {
             throw new NotSupportedException("The WebGPU provider does not stream weights or experts yet (#2093).");
-        }
-
-        if (program.InputStatisticsCollector is not null)
-        {
-            throw new NotSupportedException("The WebGPU provider does not collect matmul input statistics yet (#2093).");
         }
 
         _dev = dev;
@@ -113,6 +109,11 @@ internal sealed class WebGpuSegment : IProfiledSegment
                 UploadWeights();
                 KernelLaunch.WaitForKernels(program.ResetLaunches, options.CancellationToken);
                 Run(program.ResetLaunches, new Bindings(new Dictionary<string, long>()));
+                if (program.InputStatistics.Count > 0)
+                {
+                    ZeroInputStatistics([.. program.InputStatistics.Select(st => st.Buffer)]);
+                    _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
+                }
             }
             catch
             {
@@ -255,6 +256,31 @@ internal sealed class WebGpuSegment : IProfiledSegment
             ObjectDisposedException.ThrowIf(_disposed, this);
             Run(_program.ResetLaunches, new Bindings(new Dictionary<string, long>()));
         }
+    }
+
+    // Adds the device sums of the matmul input statistics to their entries and zeroes them (MatMulInputStatistics.Flush, #2132).
+    private void FlushInputStatistics()
+    {
+        lock (_dev.Gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            InputStatisticsReadback.AddTo(_program, (b, bytes) => Read(_buffers[b], 0, bytes), ZeroInputStatistics);
+        }
+    }
+
+    private void ZeroInputStatistics(IReadOnlyList<BufferDecl> buffers)
+    {
+        foreach (var b in buffers)
+        {
+            var buffer = _buffers[b];
+            _dev.Context.ClearBuffer(buffer.Handle, 0, buffer.Size);
+        }
+
+        _dev.Context.Flush();
     }
 
     /// <summary>The slots, windows and argument layout of a launch (static: its pointers do not depend on the bindings).</summary>
@@ -655,6 +681,7 @@ internal sealed class WebGpuSegment : IProfiledSegment
             }
 
             _disposed = true;
+            _inputStatistics?.Dispose();
             try
             {
                 _dev.Context.Synchronize();

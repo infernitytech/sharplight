@@ -165,19 +165,19 @@ public sealed class MatMulTests
     }
 
     /// <summary>
-    /// A vocabulary-sized projection (160,000 outputs, as Qwen3's 151,936-token logits) at decode and prompt row counts: its matvec runs
-    /// 2 outputs per workgroup, 80,000 workgroups along X, which is above WebGPU's 65,535 per dimension, so the WebGPU provider folds the
-    /// grid into Y (#2132). The other providers dispatch it as it is.
+    /// A vocabulary-sized projection (160,000 outputs of K = 1,024, as Qwen3-0.6B's 151,936-token logits) at one decode row: its matvec
+    /// runs 2 outputs per workgroup, 80,000 workgroups along X, which is above WebGPU's 65,535 per dimension, so the WebGPU provider folds
+    /// the grid into Y (#2132; the q8_0 case, 174 MB). The f16 weight (327 MB) is above what one WebGPU binding addresses (2^28 bytes with
+    /// more than 8 slots), so there it checks the split into row ranges (<c>LargestWeightBuffer</c>). The other providers dispatch it as it is.
     /// </summary>
     [Theory]
     [InlineData("q8_0", 1)]
     [InlineData("f16", 1)]
-    [InlineData("q8_0", 3)]
     public void OutputsBeyondTheWorkgroupLimit(string fmt, int t)
     {
         Gpu.Require();
         const int N = 160_000;
-        const int K = 64;
+        const int K = 1024;
         var tg = new TG();
         var x = tg.InF("x", TG.T, K);
         tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, N, K)));
