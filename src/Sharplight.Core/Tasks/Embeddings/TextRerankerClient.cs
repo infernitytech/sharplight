@@ -105,7 +105,19 @@ internal sealed class TextRerankerClient : ITextReranker
         options ??= new TextRerankingOptions();
         if (Kind == RerankerKind.YesNo)
         {
-            var body = _tokenizer.Encode($"<Instruct>: {options.Instruction ?? _instruction}\n<Query>: {query}\n<Document>: {document}", addSpecial: false, parseSpecial: false);
+            var head = $"<Instruct>: {options.Instruction ?? _instruction}\n<Query>: {query}\n<Document>:";
+            var body = _tokenizer.Encode($"{head} {document}", addSpecial: false, parseSpecial: false);
+            if (options.MaxDocumentTokens is int cap && body.Length > cap)
+            {
+                // The document alone, cut to the cap (#2128). The pre-tokenizer splits at the space after "<Document>:", so encoding the two halves
+                // apart gives the same tokens as the whole string.
+                var doc = _tokenizer.Encode($" {document}", addSpecial: false, parseSpecial: false);
+                if (doc.Length > cap)
+                {
+                    body = [.. _tokenizer.Encode(head, addSpecial: false, parseSpecial: false), .. doc.AsSpan(0, Math.Max(0, cap))];
+                }
+            }
+
             int room = MaxSequenceLength - _prefixTokens.Length - _suffixTokens.Length;
             if (body.Length > room)
             {
@@ -121,6 +133,11 @@ internal sealed class TextRerankerClient : ITextReranker
 
         var a = _tokenizer.Encode(query, addSpecial: false);
         var b = _tokenizer.Encode(document, addSpecial: false);
+        if (options.MaxDocumentTokens is int limit && b.Length > limit)
+        {
+            b = b[..Math.Max(0, limit)];
+        }
+
         return _layout!.Pair(a, b, MaxSequenceLength, options.Truncate);
     }
 
