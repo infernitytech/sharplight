@@ -341,6 +341,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   tail acquires, continues the same MMA chain (bit-identical, row-invariant) and drops the partial with `discard.global.L2` (without it the
   dirty partials go to DRAM). Splits only at 1-9 whole rounds with >= 30 % of the last round idle; `SHARPLIGHT_NATIVE_FP4_SK=0` turns it off.
   A tail waiting on a flag deadlocks if its head never saves: never disable the save alone in an ablation.
+  Since #1986 (docs/benchmarks/1986.md) the lowering compiles `F4_SK` only into the variant for row counts that split (`Fp4StreamKSplits`,
+  the kernel's condition); unsplit rows take the same tile with `F4_SKARGS` only. The tail compiled in costs 1-23 % where it does not split.
+  The wide-tile choice counts a split as 0.4 round (`SHARPLIGHT_NATIVE_FP4_SK_COST`), the dual form's choice whole rounds only.
   Kernel stores through `float2` / `float4` must check the address (rows of an odd width start at odd floats every other row; `gemm_kq_native.cu`'s
   `kq_aligned8`, #1032). Ada's lowering differs from Blackwell's mainly by `native_gemm_int8_preferred` (K-quant 5-8 rows on the int-dot matvec
   instead of `gemm_kq_native` / `gemm_sk`): `SHARPLIGHT_DISABLE_FEATURES=native_gemm_int8_preferred` runs Blackwell's choices on an RTX 4090.

@@ -549,7 +549,10 @@ internal sealed partial class GraphLowerer
             {
                 int wideOutputs = dual ? wide.Bn / 2 : wide.Bn;
                 bool wideSplits = streamK && Fp4StreamKTile(wide.Bm, dual);
-                Tile(wide, true, wideSplits, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs, wideSplits));
+                // The dual form's choice counts whole rounds (#1986): its split gains ~1 % (RTX PRO 6000 Max-Q, [4096 -> 12288] x 2 at 2,048 rows
+                // 517 -> 511 µs), and where counting it moved the form onto the wide tile, the 128-row tile was faster (1,152 rows 294 vs 327,
+                // 1,920 rows 482 vs 520 µs per layer).
+                Tile(wide, true, wideSplits, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs, wideSplits && !dual));
             }
 
             Tile(tile, tma, streamK && tma && Fp4StreamKTile(tile.Bm, dual), b => rows(b) >= from && rows(b) <= to);
