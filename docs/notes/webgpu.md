@@ -22,7 +22,8 @@ rewrite or prelude change):
 - Integer addresses (`uint64_t(p)`, `(T*)addr`) are `slot << SL_WG_OFFSET_BITS | offset` in 32 bits (29 offset bits, 28 above 8 slots).
 - `*x` → `(x)[0]` (also `*(ptr)` opening a `#define` body), casts, `nullptr` → `SlNull()` (implicit to every `SlPtr`),
   `Interlocked*` on groupshared → `Atomic<uint>`, on pointers → `sl_atomic_*`, 64-bit / 8-bit / 16-bit ints → 32-bit or marker
-  element types (`SlU8`, `SlF16`, ...), `144ull` → `144u` (also in macro values), `WaveIsFirstLane` → lane == first lane
+  element types (`SlU8`, `SlF16`, ...; `int64_t*` → `SlI64`: 8-byte elements read as their low word, stored with the sign-extended
+  high word; `uint64_t*` → `SlU64`: both words as a `uint2`, for the lowering's bit-exact 8-byte copies, #2179), `144ull` → `144u` (also in macro values), `WaveIsFirstLane` → lane == first lane
   (naga has no `subgroupElect`).
 - `uniform Params p` → a read-only `ByteAddressBuffer` at binding 0, `p = buf.Load<Params>(0)` (naga's SPIR-V backend panics on
   pointers to std430 struct members, which Slang's uniform-pointer form produces).
@@ -108,7 +109,7 @@ A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workloa
   E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass, except the prefill attention at `sg1` (no subgroups: Tint's
   parser depth on an unrolled 128-deep `max` chain, #2166). The whole kernel suite (~12,350 kernels per profile at `wgsl_sg4_s9`,
   `sg8v_s9`, `sg32_s9`, checked with `GPU=1` so f16 kernels are covered) has no uniformity error left; 12 per profile fail otherwise:
-  `int64_t*` parameters (#2179), NaN constants (#2176; write infinities as `1.0 / 0.0`, not `asfloat(0x7F800000u)`, which Tint rejects
+  `int64_t*` parameters (#2179, fixed: `SlI64` / `SlU64`), NaN constants (#2176; write infinities as `1.0 / 0.0`, not `asfloat(0x7F800000u)`, which Tint rejects
   as a folded constant) and 128-tap `fma` chains in `recurrent_conv1d` (#2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
   (`enable chromium_disable_uniformity_analysis;`, Chrome accepts it only with `--enable-unsafe-webgpu`) is left as a diagnostic; run.sh
   keeps the analysis on unless `UNIFORMITY=off`.
