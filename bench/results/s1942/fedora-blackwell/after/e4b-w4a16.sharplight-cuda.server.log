@@ -1,0 +1,2 @@
+Model 'gemma-4-E4B-it-qat-w4a16-ct' loaded in 23612 ms (estimated 20315 MiB, resident 20085 MiB).
+Serving ~/models/s1292/gemma-4-E4B-it-qat-w4a16-ct with the batching engine on http://127.0.0.1:18452

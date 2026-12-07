@@ -1,0 +1,2 @@
+Model 'gemma-4-E4B-it-NVFP4' loaded in 42807 ms (estimated 13625 MiB, resident 13440 MiB).
+Serving ~/models/s1292/gemma-4-E4B-it-NVFP4 with the batching engine on http://127.0.0.1:18452
