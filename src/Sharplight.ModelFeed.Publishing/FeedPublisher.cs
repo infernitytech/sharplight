@@ -1,4 +1,5 @@
 using Sharplight.ModelFeed.Index;
+using Sharplight.ModelFeed.Sets;
 using Sharplight.ModelFeed.Signing;
 using Sharplight.ModelFeed.Versioning;
 
@@ -296,6 +297,16 @@ public sealed class FeedPublisher
         var modelsPath = FeedLayout.InChannel(channel, FeedLayout.ModelListing);
         var modelsBytes = FeedJson.Write(models, FeedJsonContext.Default.FeedModelListing);
         WriteAtomic(feedFolder, modelsPath, modelsBytes);
+        var setsPath = FeedLayout.InChannel(channel, FeedLayout.SetListing);
+        var setDefinitions = options.Sets ?? PreviousSets(feedFolder, setsPath);
+        var (sets, setProblems) = FeedSetListing.Resolve(setDefinitions, summaries);
+        foreach (var problem in setProblems)
+        {
+            options.SetProblem?.Invoke(problem);
+        }
+
+        var setsBytes = FeedJson.Write(sets, FeedJsonContext.Default.FeedSetListing);
+        WriteAtomic(feedFolder, setsPath, setsBytes);
         var catalogBytes = FeedJson.Write(new FeedCatalogIndex { Pages = pages }, FeedJsonContext.Default.FeedCatalogIndex);
         WriteAtomic(feedFolder, FeedLayout.InChannel(channel, FeedLayout.CatalogIndex), catalogBytes);
 
@@ -316,6 +327,7 @@ public sealed class FeedPublisher
                 Catalog = FeedLayout.InChannel(channel, FeedLayout.CatalogIndex),
                 Packages = FeedLayout.InChannel(channel, FeedLayout.PackageIndexTemplate),
                 Models = modelsPath,
+                Sets = setsPath,
             },
             Catalog = new FeedCatalogSummary
             {
@@ -324,12 +336,21 @@ public sealed class FeedPublisher
                 Digest = FeedDigest.Of(catalogBytes),
                 Models = models.Models.Count,
                 ModelsDigest = FeedDigest.Of(modelsBytes),
+                Sets = sets.Sets.Count,
+                SetsDigest = FeedDigest.Of(setsBytes),
             },
         };
         var indexBytesOut = FeedJson.Write(index, FeedJsonContext.Default.FeedServiceIndex);
         WriteAtomic(feedFolder, FeedLayout.InChannel(channel, FeedLayout.ServiceIndex), indexBytesOut);
         WriteAtomic(feedFolder, FeedLayout.InChannel(channel, FeedLayout.ServiceIndexSignature), key.SignDocument(indexBytesOut, "feed-index"));
         return (index.Sequence, summaries.Count);
+    }
+
+    /// <summary>The set definitions of a channel's previous set listing (its resolved fields are resolved again), none without one.</summary>
+    private static IReadOnlyList<FeedModelSet> PreviousSets(string feedFolder, string setsPath)
+    {
+        var path = Path.Combine(feedFolder, setsPath);
+        return File.Exists(path) ? FeedJson.Read(File.ReadAllBytes(path), FeedJsonContext.Default.FeedSetListing, "The previous model set listing").Sets : [];
     }
 
     /// <summary>

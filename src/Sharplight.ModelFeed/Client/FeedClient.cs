@@ -1,4 +1,5 @@
 using Sharplight.ModelFeed.Index;
+using Sharplight.ModelFeed.Sets;
 using Sharplight.ModelFeed.Signing;
 using Sharplight.ModelFeed.Versioning;
 
@@ -167,6 +168,27 @@ public sealed class FeedClient
         var bytes = await RequireAsync(path, cancellationToken).ConfigureAwait(false);
         FeedDigest.Require(bytes, digest, "The model listing");
         return FeedJson.Read(bytes, FeedJsonContext.Default.FeedModelListing, "The model listing");
+    }
+
+    /// <summary>
+    /// Reads the channel's model sets (<c>catalog/sets.json</c>, docs/model-feed.md "Model sets"), verified against the snapshot's index
+    /// digest. A feed published without set listing has no sets: the result is empty.
+    /// </summary>
+    /// <param name="snapshot">A snapshot of this feed.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <returns>The set listing.</returns>
+    /// <exception cref="FeedVerificationException">The listing does not match its digest.</exception>
+    public async Task<FeedSetListing> GetSetListingAsync(FeedSnapshot snapshot, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.Index.Resources.Sets is not { } path || snapshot.Index.Catalog.SetsDigest is not { } digest)
+        {
+            return new FeedSetListing();
+        }
+
+        var bytes = await RequireAsync(path, cancellationToken).ConfigureAwait(false);
+        FeedDigest.Require(bytes, digest, "The model set listing");
+        return FeedJson.Read(bytes, FeedJsonContext.Default.FeedSetListing, "The model set listing");
     }
 
     /// <summary>Reads a package's version list, verified against the snapshot.</summary>
