@@ -118,7 +118,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Locally: `SHARPLIGHT_LIBRARY=<publish dir> cargo test --manifest-path bindings/rust/Cargo.toml` (models default to `~/models`, missing ones skip).
 - C++ bindings (#2090, docs/cpp.md): header-only `bindings/cpp/include/sharplight/*.hpp`, linked against the library (not loaded). A new
   result field is read with `detail::field` (older libraries), a new callback goes through `detail::CallbackGuard`. Locally:
-  `SHARPLIGHT_LIBRARY=<publish dir> bindings/cpp/tools/test.sh` (same `SHARPLIGHT_TEST_*` models as Rust). Never call the C API after `main`
+  `SHARPLIGHT_LIBRARY=<publish dir> bindings/cpp/tools/test.sh` (same `SHARPLIGHT_TEST_*` models as Rust). The headers ship in the C API
+  package / NuGet with a CMake config (`bindings/cpp/cmake/`, #2117); c-api.yml builds them with GCC, Clang, Apple clang and MSVC
+  `/W4 /WX` (`bindings/cpp/tools/ci-test.sh`), so no constructor parameter named like a member, `detail::flag` for flags, `detail::env`
+  instead of `std::getenv`. Never call the C API after `main`
   returned: the runtime has detached the main thread and aborts (the bindings' destructors skip their release calls then).
 - Node.js bindings (#2091, docs/node.md): `bindings/node` is a koffi package over the C API. A C API change is mirrored in
   `bindings/node/lib/native.js` (struct layouts, prototypes; since #2118 Node wraps every function, and a function missing from the library is an ABI mismatch at load); `bindings/node/test/layout.test.js` compiles a C program

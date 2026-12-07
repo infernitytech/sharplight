@@ -154,7 +154,7 @@ public:
     Transcription transcribe(const float *samples, size_t frames, uint32_t sample_rate, uint32_t channels = 1,
                              const TranscriptionOptions &options = {}) const {
         sharplight_transcription_options raw = SHARPLIGHT_TRANSCRIPTION_OPTIONS_INIT;
-        raw.flags = options.translate ? SHARPLIGHT_TRANSCRIBE_TRANSLATE : 0u;
+        raw.flags = detail::flag(options.translate, SHARPLIGHT_TRANSCRIBE_TRANSLATE);
         raw.language = detail::arg(options.language, "language");
         raw.prompt = detail::arg(options.prompt, "prompt");
         raw.cancellation = detail::handle(options.cancellation);
@@ -191,8 +191,8 @@ public:
     Embeddings embed(const std::vector<std::string> &texts, const EmbeddingOptions &options = {}) const {
         std::vector<const char *> items = detail::args(texts, "text");
         sharplight_embedding_options raw = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
-        raw.flags = (options.query ? SHARPLIGHT_EMBED_QUERY : 0u) | (options.document ? SHARPLIGHT_EMBED_DOCUMENT : 0u) |
-                    (options.no_truncate ? SHARPLIGHT_EMBED_NO_TRUNCATE : 0u);
+        raw.flags = detail::flag(options.query, SHARPLIGHT_EMBED_QUERY) | detail::flag(options.document, SHARPLIGHT_EMBED_DOCUMENT) |
+                    detail::flag(options.no_truncate, SHARPLIGHT_EMBED_NO_TRUNCATE);
         raw.prompt = detail::arg(options.prompt, "prompt");
         raw.cancellation = detail::handle(options.cancellation);
         raw.dimensions = options.dimensions;
@@ -215,7 +215,7 @@ public:
         std::vector<const char *> items = detail::args(documents, "document");
         const char *q = detail::arg(query, "query");
         sharplight_rerank_options raw = SHARPLIGHT_RERANK_OPTIONS_INIT;
-        raw.flags = options.no_truncate ? SHARPLIGHT_RERANK_NO_TRUNCATE : 0u;
+        raw.flags = detail::flag(options.no_truncate, SHARPLIGHT_RERANK_NO_TRUNCATE);
         raw.instruction = detail::arg(options.instruction, "instruction");
         raw.cancellation = detail::handle(options.cancellation);
         sharplight_rerank_result *r = nullptr;
@@ -242,7 +242,7 @@ public:
         std::vector<const char *> items = detail::args(texts, "text");
         std::vector<const char *> second = detail::args(pairs, "text pair");
         sharplight_classification_options raw = SHARPLIGHT_CLASSIFICATION_OPTIONS_INIT;
-        raw.flags = options.no_truncate ? SHARPLIGHT_CLASSIFY_NO_TRUNCATE : 0u;
+        raw.flags = detail::flag(options.no_truncate, SHARPLIGHT_CLASSIFY_NO_TRUNCATE);
         raw.cancellation = detail::handle(options.cancellation);
         raw.top_k = options.top_k;
         sharplight_classification_result *r = nullptr;
@@ -272,7 +272,7 @@ public:
         detail::StreamSink sink;
         sink.on_audio = &on_audio;
         sharplight_speech_options raw = SHARPLIGHT_SPEECH_OPTIONS_INIT;
-        raw.flags = options.seed ? SHARPLIGHT_SPEECH_SEED : 0u;
+        raw.flags = detail::flag(options.seed.has_value(), SHARPLIGHT_SPEECH_SEED);
         raw.voice = detail::arg(options.voice, "voice");
         raw.language = detail::arg(options.language, "language");
         raw.instructions = detail::arg(options.instructions, "instructions");

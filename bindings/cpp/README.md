@@ -29,8 +29,9 @@ Models are GGUF files or Sharplight `.slm` packages (other formats: convert them
 
 ## Getting the library
 
-Take a C API package (the release asset `sharplight-c-<version>-<rid>`: `include/sharplight.h`, `lib/`), the `Sharplight.Native` NuGet
-package (`build/native/include/`, `runtimes/<rid>/native/`), or build it:
+Take a C API package (the release asset `sharplight-c-<version>-<rid>`: `include/sharplight.h`, these headers in `include/sharplight/`,
+`lib/` and a CMake config in `lib/cmake/Sharplight/`), the `Sharplight.Native` NuGet package (`build/native/include/` with these headers,
+`runtimes/<rid>/native/`), or build it:
 
 ```sh
 dotnet publish src/Sharplight.Native -c Release -r linux-x64 -o out   # linux-arm64, osx-arm64, win-x64, win-arm64
@@ -40,7 +41,16 @@ Ship everything of `lib/` next to your executable (Slang, NVRTC and its headers 
 
 ## Building
 
-CMake (3.16+): add this folder and link `sharplight::cpp`; `SHARPLIGHT_ROOT` names the unpacked package (or `SHARPLIGHT_LIBRARY` the folder
+CMake (3.16+) with the package alone, no checkout needed:
+
+```cmake
+list(APPEND CMAKE_PREFIX_PATH /opt/sharplight-c-0.6.0-linux-x64)   # or -DSharplight_DIR=<package>/lib/cmake/Sharplight
+find_package(Sharplight 0.6 REQUIRED)                               # targets sharplight::cpp and sharplight::native (C)
+target_link_libraries(app PRIVATE sharplight::cpp)
+sharplight_copy_runtime(app)                                        # lib/ next to the executable (Windows needs the DLLs there)
+```
+
+Or from a checkout of this repository: add this folder and link `sharplight::cpp`; `SHARPLIGHT_ROOT` names the unpacked package (or `SHARPLIGHT_LIBRARY` the folder
 with the library, the header then comes from this repository).
 
 ```cmake
