@@ -189,6 +189,53 @@ public sealed class PackedSequenceTests
             what: $"causal={causal} f16={f16Products} Hq={Hq} Hkv={Hkv} D={D} window={window} alibi={alibiSlopes is not null} [{string.Join(",", lengths)}]");
     }
 
+    /// <summary>
+    /// Prefix spans [T, 4] (#2074, <see cref="PrefixSpans"/>): a shared prefix of P rows leads the pass, each sequence after it sees the prefix and
+    /// its own rows (the last sequence none of the prefix). Short passes take the scalar kernel, long ones <c>fa</c>, whose blocks read the
+    /// prefix tiles, skip the gap and read their own tiles.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 4, 2, 64, 5, new[] { 3, 1, 2 })]
+    [InlineData(false, 8, 4, 64, 75, new[] { 7, 40, 1, 33, 64, 19 })]
+    [InlineData(true, 8, 4, 64, 75, new[] { 7, 40, 1, 33, 64, 19, 130 })]
+    [InlineData(true, 16, 8, 128, 32, new[] { 90, 2, 50, 64 })]
+    [InlineData(false, 4, 2, 12, 40, new[] { 29, 31, 2, 90 })]   // head size not a multiple of 8
+    public void AttentionWithPrefixSpans(bool f16Products, int Hq, int Hkv, int D, int prefix, int[] lengths)
+    {
+        int T = prefix + lengths.Sum();
+        var spans = new int[T * 4];
+        for (int t = 0; t < prefix; t++)
+        {
+            spans[t * 4 + 3] = prefix;
+        }
+
+        int first = prefix;
+        for (int i = 0; i < lengths.Length; i++)
+        {
+            bool shares = i < lengths.Length - 1;
+            for (int t = first; t < first + lengths[i]; t++)
+            {
+                spans[t * 4 + 1] = shares ? prefix : 0;
+                spans[t * 4 + 2] = first;
+                spans[t * 4 + 3] = lengths[i];
+            }
+
+            first += lengths[i];
+        }
+
+        var tg = new TG();
+        var Tm = TG.T;
+        var q = tg.InF("q", Tm, Hq, D);
+        var k = tg.InF("k", Tm, Hkv, D);
+        var v = tg.InF("v", Tm, Hkv, D);
+        var s = tg.In("spans", DataType.I32, Tm, PrefixSpans.Columns);
+        var attrs = Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("causal", true), (StandardOps.F16ProductsAttribute, f16Products));
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v, s], attrs));
+        var step = new Step(T, 0, (q, Rnd.F(T * Hq * D, 1)), (k, Rnd.F(T * Hkv * D, 2)), (v, Rnd.F(T * Hkv * D, 3)), (s, spans));
+        Diff.Check("Attention.prefixSpans", tg.B.Build(), step, atol: 3e-3, rtol: 1e-2, maxTokens: 512,
+            what: $"f16={f16Products} Hq={Hq} Hkv={Hkv} D={D} prefix={prefix} [{string.Join(",", lengths)}]");
+    }
+
     [Theory]
     [InlineData(2), InlineData(40)]
     public void CrossAttentionWithSpans(int queries)

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -181,27 +180,10 @@ public sealed class Fp8GemmTests
 
     /// <summary><see cref="ShortTilesBelowMaxTokens"/> with the opt-in 64-row tiles (read once per process, so in a child run).</summary>
     [Fact]
-    public async Task ShortTilesBelowMaxTokensOptIn()
+    public void ShortTilesBelowMaxTokensOptIn()
     {
         Gpu.Require();
-        string method = $"{typeof(Fp8GemmTests).FullName}.{nameof(ShortTilesBelowMaxTokens)}";
-        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
-        {
-            info.ArgumentList.Add(typeof(Fp8GemmTests).Assembly.Location);
-        }
-
-        info.ArgumentList.Add("-method");
-        info.ArgumentList.Add(method);
-        info.Environment["SHARPLIGHT_FP8_SHORT_TILES"] = "1";
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{await stderr}");
-        Assert.Contains("Total: 4,", output);
-        Assert.Contains("Failed: 0,", output);
+        ChildTestRun.Run(typeof(Fp8GemmTests), nameof(ShortTilesBelowMaxTokens), new Dictionary<string, string> { ["SHARPLIGHT_FP8_SHORT_TILES"] = "1" }, 4);
     }
 
     /// <summary>A grid large enough to run without split-K (and the 128-token tile with partial row and column tiles).</summary>

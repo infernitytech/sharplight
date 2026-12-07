@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -110,26 +109,9 @@ public sealed class SkinnyGemmTests
     /// started at 17 rows for every width, and 9-16 rows of matmuls below 4096 outputs returned zeros.
     /// </summary>
     [Fact]
-    public async Task NarrowAboveSkinnyRangeWithF32Staging()
+    public void NarrowAboveSkinnyRangeWithF32Staging()
     {
         Gpu.Require();
-        string method = $"{typeof(SkinnyGemmTests).FullName}.{nameof(NarrowAboveSkinnyRange)}";
-        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
-        {
-            info.ArgumentList.Add(typeof(SkinnyGemmTests).Assembly.Location);
-        }
-
-        info.ArgumentList.Add("-method");
-        info.ArgumentList.Add(method);
-        info.Environment["SHARPLIGHT_SKINNY_X16"] = "0";
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{await stderr}");
-        Assert.Contains("Total: 5,", output);
-        Assert.Contains("Failed: 0,", output);
+        ChildTestRun.Run(typeof(SkinnyGemmTests), nameof(NarrowAboveSkinnyRange), new Dictionary<string, string> { ["SHARPLIGHT_SKINNY_X16"] = "0" }, 5);
     }
 }

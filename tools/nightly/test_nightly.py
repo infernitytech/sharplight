@@ -592,6 +592,36 @@ def occupancy(foreign_percent, foreign_mib=None):
             "foreign": [{"pid": 4711, "name": "/home/x/.venvs/vllm/bin/python3", "mib": foreign_mib, "gpu": "0"}] if foreign_mib else []}
 
 
+class ResultsTests(unittest.TestCase):
+    """results() (#2158): the failed cases of a theory share the type.method key; none of them is dropped."""
+
+    OOM = "System.InsufficientMemoryException : Model does not fit: needs 17.74 GiB, group 'layers.23' (0.72 GiB) has no room"
+
+    def parse(self, *cases):
+        with tempfile.TemporaryDirectory() as folder:
+            xml = Path(folder) / "r.xml"
+            tests = "".join(
+                f'<test type="T" method="m" name="T.m(family: {family})" result="{"Fail" if message else "Pass"}">'
+                + (f"<failure><message>{message}</message></failure>" if message else "") + "</test>" for family, message in cases)
+            xml.write_text(f"<assemblies><assembly><collection>{tests}</collection></assembly></assemblies>")
+            return run.results(xml)
+
+    def test_every_failed_case_of_a_theory_is_kept(self):
+        failed, total = self.parse(("hunyuan", self.OOM.replace("17.74", "0.54")), ("ltx", self.OOM), ("wan", None))
+        self.assertEqual(total, 3)
+        self.assertEqual(list(failed), ["T.m"])
+        self.assertEqual(failed.cases, 2)
+        name, message = failed["T.m"]
+        self.assertEqual(name, "T.m(family: hunyuan); T.m(family: ltx)")
+        self.assertIn("0.54 GiB", message)
+        self.assertIn("17.74 GiB", message)
+
+    def test_a_real_failure_wins_over_a_placement_oom_of_another_case(self):
+        failed, _ = self.parse(("hunyuan", self.OOM), ("ltx", "Assert.True() Failure: preview tint"))
+        self.assertEqual(failed["T.m"][1], "Assert.True() Failure: preview tint")
+        self.assertFalse(run.gpu_occupancy.is_placement_oom(failed["T.m"][1]))
+
+
 class FakeWatch:
     def __init__(self, summary):
         self.value = summary
@@ -687,6 +717,9 @@ class GpuOccupancyTests(unittest.TestCase):
         self.assertTrue(run.gpu_occupancy.is_placement_oom("group 'input' (0.00 GiB) has no room"))
         self.assertTrue(run.gpu_occupancy.is_placement_oom(
             "Sharplight.Runtime.DeviceOutOfMemoryException : out of memory allocating 512 MiB (ErrorOutOfDeviceMemory)"))
+        self.assertTrue(run.gpu_occupancy.is_placement_oom(
+            "The child test run could not open the device under test, so it skipped its tests (#2161): "
+            "No usable cuda device: CUDA cuDevicePrimaryCtxRetain failed: out of memory (2)"))
         self.assertFalse(run.gpu_occupancy.is_placement_oom("Assert.Equal() Failure: expected 3, actual 4"))
 
     def test_wait_until_free_is_bounded(self):
@@ -825,6 +858,52 @@ class SharedGpuNightTests(unittest.TestCase):
         self.assertIn("| GPU: used before / total, foreign peak |", report)
         self.assertIn("86.4 / 96.0 GiB, 86.4 GiB (90 %)", report)
         self.assertFalse(any(e["status"] == "fail" for e in state["tests"].values()))
+
+    def night_with_probe(self, culprit):
+        """The OOM night of #2159: the full run fails one test with a placement OOM on a busy GPU; bisect returns culprit for it."""
+        night = RunMainTests()
+        gpu = fake_gpu(lambda n: occupancy(87))
+        saved = run.NightGpu
+        run.NightGpu = lambda *a, **k: gpu
+        gpu.available = lambda: True
+        saved_results = run.results
+
+        def results(xml):
+            failed, total = saved_results(xml)
+            return ({k: (name, OOM) for k, (name, _) in failed.items()} if failed else failed), total
+
+        def bisect(worktree, suite, env, tests, *rest):
+            return {t: culprit for t in tests}
+        try:
+            run.results = results
+            with tempfile.TemporaryDirectory() as folder:
+                work = Path(folder)
+                night.night(work, {"Sharplight.TextToSpeech.Tests": ["Pass", "Pass"]})
+                for d in (work / "runs").iterdir():
+                    for f in d.iterdir():
+                        f.unlink()
+                    d.rmdir()
+                gpu.log.clear()
+                _, _, report, drafts = night.night(work, {"Sharplight.TextToSpeech.Tests": ["Fail", "Pass"]}, bisect=bisect)
+        finally:
+            run.NightGpu, run.results = saved, saved_results
+        return report, drafts
+
+    def test_a_shared_oom_that_passes_alone_is_the_shared_gpu_case(self):
+        # #2159: BatchBench held 87 % of the GPU during the suite; the probe at head passed once it had gone.
+        report, drafts = self.night_with_probe(None)
+        self.assertEqual(len(drafts), 1)
+        self.assertIn("1 tests of Sharplight.TextToSpeech.Tests failed with GPU placement OOMs on a shared GPU", drafts[0]["title"])
+        self.assertIn("other processes held 87 % of VRAM", drafts[0]["title"])
+        self.assertEqual(file_pending.search_query(drafts[0]), "Sharplight.TextToSpeech.Tests on a shared GPU")
+        self.assertIn("GPU placement OOMs on a shared GPU (not bisected, #1686): 1 tests", report)
+        self.assertNotIn("Failed only in the full run", report)
+
+    def test_a_reproduced_failure_keeps_its_bisect_result(self):
+        report, drafts = self.night_with_probe(("0123456789abcdef", "fedcba9876543210", True))
+        self.assertEqual(len(drafts), 1)
+        self.assertIn("fails on main", drafts[0]["title"])
+        self.assertNotIn("on a shared GPU", drafts[0]["title"])
 
 
 if __name__ == "__main__":
