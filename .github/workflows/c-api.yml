@@ -249,12 +249,28 @@ jobs:
           tools/aot-check/ci-step.sh "$RID rust" cargo run --release --manifest-path samples/c-api/rust/Cargo.toml -- "$RUNNER_TEMP/aot-model/model.gguf" cpu \
             --speech "$RUNNER_TEMP/speech-model/model.gguf" "$RUNNER_TEMP/speech-model/jfk.wav"
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Python bindings (#2038, bindings/python, docs/python.md): the wheel of this runtime's package (sharplight-<pep440>-py3-none-<platform>.whl,
+      # next to the archives, so it goes into the artifact and the release assets), installed into a new environment and tested with the
+      # smoke test's chat model and whisper-tiny.en on the CPU (the speech synthesis test skips: no model here).
+      - name: Python wheel
+        timeout-minutes: 20
+        run: |
+          export SHARPLIGHT_TEST_CHAT_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          export SHARPLIGHT_TEST_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_TEST_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
+          export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_STORAGE="$RUNNER_TEMP/python-storage"
+          tools/aot-check/ci-step.sh "$RID python" bindings/python/tools/ci-test.sh "$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID" "$RUNNER_TEMP/dist"
+
       - uses: actions/upload-artifact@v4
         with:
           name: c-api-${{ matrix.rid }}
           path: |
             ${{ runner.temp }}/dist/*.tar.gz
             ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/*.whl
           if-no-files-found: error
 
       # The sharplight CLI's AVX-512 companion on Windows (#750), the only Windows run of its hand-over (a child process on the same
@@ -385,7 +401,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Sharplight $TAG" "${notes[@]}" $prerelease \
               || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
-          gh release upload "$TAG" assets/*.tar.gz assets/*.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" assets/*.tar.gz assets/*.zip assets/*.whl --repo "$GITHUB_REPOSITORY" --clobber
 
       # nuget.org's trusted publishing policy names one workflow file, prerelease.yml (#1386), so this run only hands
       # Sharplight.Native (and Sharplight.Native.KernelCompiler.Android) over: artifact nuget-org-push, which prerelease.yml's job

@@ -15,6 +15,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | 6 (#982) | whole-recording transcription (`sharplight_model_transcribe`), speech in CI and in the Rust sample | done |
 | 7 (#1485) | every task kind loads (`task`); embeddings, reranking, text classification, speech synthesis; task coverage table ("Tasks") | done |
 | ABI 2 (#1090) | 0.6: consistent names, no mid-struct `reserved`, flags instead of booleans, process-wide settings in the engine options ([migration.md](migration.md#c-api-abi-2)) | done |
+| Python (#2038) | the `sharplight` Python package over this API (`bindings/python`, [python.md](python.md)), wheels with the library per runtime | first part done |
 
 ## Build and files
 
