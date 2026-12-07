@@ -240,7 +240,7 @@ internal sealed class AudioPrompts : IMediaEncoder, IDisposable
             foreach (int rows in Groups(recording.Rows))
             {
                 output.Add(_startId);
-                media.Add(new PromptMedia(output.Count, new AudioMedia(this, recording, first, rows, GroupHash(recording.Hash, first, rows))));
+                media.Add(new PromptMedia(output.Count, new AudioMedia(this, recording, first, rows, MediaContent.PartHash(recording.Hash, first, rows))));
                 for (int r = 0; r < rows; r++)
                 {
                     output.Add(_rowId);
@@ -340,7 +340,7 @@ internal sealed class AudioPrompts : IMediaEncoder, IDisposable
 
                 var recording = prepared[track];
                 int rows = Math.Min(end - i, recording.Rows - first);
-                media.Add(new PromptMedia(i, new AudioMedia(this, recording, first, rows, GroupHash(recording.Hash, first, rows))));
+                media.Add(new PromptMedia(i, new AudioMedia(this, recording, first, rows, MediaContent.PartHash(recording.Hash, first, rows))));
                 i += rows;
                 first += rows;
                 if (first == recording.Rows)
@@ -462,19 +462,5 @@ internal sealed class AudioPrompts : IMediaEncoder, IDisposable
         Span<byte> digest = stackalloc byte[32];
         sha.GetHashAndReset(digest);
         return new AudioRecording(samples, MemoryMarshal.Read<UInt128>(digest), rows);
-    }
-
-    /// <summary>The content hash of rows <paramref name="first"/> … of a recording (the tower's rows depend on the samples alone).</summary>
-    private static UInt128 GroupHash(UInt128 recording, int first, int rows)
-    {
-        using var sha = Sha256.Create();
-        Span<byte> header = stackalloc byte[24];
-        MemoryMarshal.Write(header, in recording);
-        MemoryMarshal.Write(header[16..], in first);
-        MemoryMarshal.Write(header[20..], in rows);
-        sha.AppendData(header);
-        Span<byte> digest = stackalloc byte[32];
-        sha.GetHashAndReset(digest);
-        return MemoryMarshal.Read<UInt128>(digest);
     }
 }

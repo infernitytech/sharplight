@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Architectures;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -193,7 +194,7 @@ internal sealed partial class DecoderHfMapping
         int sharedKvLayers = c.GetInt("num_kv_shared_layers") ?? 0;
         if (sharedKvLayers > 0)
         {
-            md[a + "attention.kv_source_layers"] = KvSourceLayers(layerCount, sharedKvLayers, types);
+            md[a + "attention.kv_source_layers"] = DecoderHyperParameters.KvSourceLayers(layerCount, sharedKvLayers, types);
         }
 
         if (c.GetInt("hidden_size_per_layer_input") is { } perLayerSize and > 0)
@@ -222,25 +223,6 @@ internal sealed partial class DecoderHfMapping
         }
 
         return md;
-    }
-
-    /// <summary>
-    /// For KV-sharing models the last <paramref name="sharedKvLayers"/> layers reuse the KV cache of the last earlier
-    /// layer of the same type; every other layer is its own source. When no earlier layer has the type (every layer shares, as in a Gemma 4
-    /// assistant, whose keys and values come from its target), the first layer of the type is the source.
-    /// </summary>
-    private static int[] KvSourceLayers(int layerCount, int sharedKvLayers, string[] layerTypes)
-    {
-        int firstSharedLayer = layerCount - sharedKvLayers;
-        var source = new int[layerCount];
-        for (int il = 0; il < layerCount; il++)
-        {
-            source[il] = il < firstSharedLayer ? il
-                : Enumerable.Range(0, firstSharedLayer).LastOrDefault(j => layerTypes[j] == layerTypes[il], -1) is var earlier and >= 0 ? earlier
-                : Array.IndexOf(layerTypes, layerTypes[il]);
-        }
-
-        return source;
     }
 
     /// <summary>

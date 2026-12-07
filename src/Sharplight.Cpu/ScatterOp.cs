@@ -88,7 +88,7 @@ internal sealed unsafe class ScatterOp : CpuOp
     private void ScatterNd<T>(RunParameters p) where T : unmanaged, INumber<T>
     {
         var yd = OpHelpers.Dims(_x, p);
-        var ys = OpHelpers.Strides(yd);
+        var ys = TRef.RowMajor(yd);
         T* y = (T*)_y.P;
         T* u = (T*)_upd.P;
         var id = OpHelpers.Dims(_idx, p);
@@ -123,7 +123,7 @@ internal sealed unsafe class ScatterOp : CpuOp
     private void RunElements(RunParameters p)
     {
         _yd = OpHelpers.Dims(_x, p);
-        _ys = OpHelpers.Strides(_yd);
+        _ys = TRef.RowMajor(_yd);
         _id = OpHelpers.Dims(_idx, p);
         int r = _id.Length;
         _outer = OpHelpers.Prod(_id, 0, _axis);

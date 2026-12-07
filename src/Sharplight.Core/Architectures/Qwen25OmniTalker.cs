@@ -1,7 +1,6 @@
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Tasks;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -277,10 +276,10 @@ internal sealed class Qwen25OmniTalker : ITaskClient
 
             // generate: inputs_embeds[:, -2] += codec_pad embedding, inputs_embeds[:, -1] += codec_bos embedding, then thinker_to_talker_proj.
             var first = (float[])prompt.Clone();
-            AddInPlace(first.AsSpan((rows - 2) * e, e), tables.CodecRow(CodecPad));
-            AddInPlace(first.AsSpan((rows - 1) * e, e), tables.CodecRow(_codecBos));
+            DenseMath.AddInPlace(first.AsSpan((rows - 2) * e, e), tables.CodecRow(CodecPad));
+            DenseMath.AddInPlace(first.AsSpan((rows - 1) * e, e), tables.CodecRow(_codecBos));
             int next = axes.Max() + 1;
-            var logits = Process(session, tables.Project(first, rows), rows, axes, next);
+            var logits = SpeechSessionRows.Process(session, tables.Project(first, rows), rows, axes, DecoderHyperParameters.MRopeAxes, next);
             var codes = new List<int>();
             var row = new float[e];
             for (int step = 0; step < steps; step++)
@@ -310,9 +309,9 @@ internal sealed class Qwen25OmniTalker : ITaskClient
                     }
 
                     replyRow.Span.CopyTo(row);
-                    AddInPlace(row, tables.CodecRow(code));
+                    DenseMath.AddInPlace(row, tables.CodecRow(code));
                     int position = session.RopePosition;
-                    logits = Process(session, tables.Project(row, 1), 1, [position, position, position, position], position + 1);
+                    logits = SpeechSessionRows.Process(session, tables.Project(row, 1), 1, [position, position, position, position], DecoderHyperParameters.MRopeAxes, position + 1);
                 }
             }
 
@@ -378,33 +377,11 @@ internal sealed class Qwen25OmniTalker : ITaskClient
         return result;
     }
 
-    private static float[] Process(InferenceSession session, float[] rows, int count, int[] positions, int next)
-    {
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = positions,
-            PositionAxes = DecoderHyperParameters.MRopeAxes,
-            NextPosition = next,
-        };
-        return session.Process(prompt, [rows]);
-    }
-
     private static void AddRows(Span<float> target, ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
         for (int i = 0; i < target.Length; i++)
         {
             target[i] = a[i] + b[i];
-        }
-    }
-
-    private static void AddInPlace(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
         }
     }
 
