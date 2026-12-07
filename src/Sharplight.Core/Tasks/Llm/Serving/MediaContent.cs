@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using Sharplight.Runtime;
+
 namespace Sharplight.Llm.Serving;
 
 /// <summary>
@@ -26,4 +29,21 @@ public abstract class MediaContent
 
     /// <summary>The encoder that computes the rows; contents with the same encoder are encoded together.</summary>
     public abstract IMediaEncoder Encoder { get; }
+
+    /// <summary>The content hash of rows <paramref name="first"/> … of a whole content (a split video slice's part, a recording's group of rows).</summary>
+    /// <param name="whole">The hash of the whole content.</param>
+    /// <param name="first">The first row of the part.</param>
+    /// <param name="rows">The rows of the part.</param>
+    internal static UInt128 PartHash(UInt128 whole, int first, int rows)
+    {
+        using var sha = Sha256.Create();
+        Span<byte> header = stackalloc byte[24];
+        MemoryMarshal.Write(header, in whole);
+        MemoryMarshal.Write(header[16..], in first);
+        MemoryMarshal.Write(header[20..], in rows);
+        sha.AppendData(header);
+        Span<byte> digest = stackalloc byte[32];
+        sha.GetHashAndReset(digest);
+        return MemoryMarshal.Read<UInt128>(digest);
+    }
 }

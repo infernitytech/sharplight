@@ -524,7 +524,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var sum = tables.Codec(frame[0]).ToArray();
         for (int g = 1; g < _groups; g++)
         {
-            Add(sum, tables.PredictorEmbedding(g - 1, frame[g]));
+            DenseMath.AddInPlace(sum, tables.PredictorEmbedding(g - 1, frame[g]));
         }
 
         return sum;
@@ -533,7 +533,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     private static float[] Sum(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
         var sum = a.ToArray();
-        Add(sum, b);
+        DenseMath.AddInPlace(sum, b);
         return sum;
     }
 
@@ -628,7 +628,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             observe?.Invoke(logits, predictorLogits!);
             yield return frame;
             var next = FrameSum(frame);
-            Add(next, step < trailing ? prompt.Trailing.AsSpan(step * h, h) : pad);
+            DenseMath.AddInPlace(next, step < trailing ? prompt.Trailing.AsSpan(step * h, h) : pad);
 
             logits = SpeechSessionRows.Process(talker, next, 1);
             hidden = talker.LastHidden[^h..].ToArray();
@@ -748,14 +748,6 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var session = _llm.CreateSession(graph);
         session.CaptureHidden = true;
         return session;
-    }
-
-    private static void Add(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
     }
 
     /// <inheritdoc/>

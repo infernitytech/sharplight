@@ -7,7 +7,6 @@ using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -235,7 +234,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
             var bare = withoutText.AsSpan((conditionRows + i) * _hidden, _hidden);
             tables.TextPosition(i).CopyTo(target);
             tables.TextPosition(i).CopyTo(bare);
-            Add(target, tables.TextEmbedding(textTokens[i]));
+            DenseMath.AddInPlace(target, tables.TextEmbedding(textTokens[i]));
         }
 
         var start = SpeechRow(tables, _startSpeech, 0);
@@ -245,8 +244,8 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
             start.CopyTo(withoutText, r * _hidden);
         }
 
-        var cond = Process(conditional, withText, rows);
-        var uncond = Process(unconditional, withoutText, rows);
+        var cond = SpeechSessionRows.Process(conditional, withText, rows);
+        var uncond = SpeechSessionRows.Process(unconditional, withoutText, rows);
         var sampler = new Sampler(sampling with { RepetitionPenalty = 1f });
         var history = new List<int> { _startSpeech };
         var tokens = new List<int>();
@@ -282,8 +281,8 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
             tokens.Add(token);
             onToken?.Invoke(tokens);
             var row = SpeechRow(tables, token, i + 1);
-            cond = Process(conditional, row, 1);
-            uncond = Process(unconditional, row, 1);
+            cond = SpeechSessionRows.Process(conditional, row, 1);
+            uncond = SpeechSessionRows.Process(unconditional, row, 1);
         }
 
         return [.. tokens];
@@ -675,34 +674,12 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         estimator.GetOutput<float>(ChatterboxEstimatorGraph.VelocityOutput, output);
     }
 
-    private float[] Process(InferenceSession session, float[] rows, int count)
-    {
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(session.RopePosition, count)],
-            PositionAxes = 1,
-            NextPosition = session.RopePosition + count,
-        };
-        return session.Process(prompt, [rows]);
-    }
-
     private float[] SpeechRow(Tables tables, int token, int position)
     {
         var row = new float[_hidden];
         tables.SpeechEmbedding(token).CopyTo(row);
-        Add(row, tables.SpeechPosition(position));
+        DenseMath.AddInPlace(row, tables.SpeechPosition(position));
         return row;
-    }
-
-    private static void Add(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
     }
 
     private static void ApplyRepetitionPenalty(float[] logits, List<int> history, float penalty)

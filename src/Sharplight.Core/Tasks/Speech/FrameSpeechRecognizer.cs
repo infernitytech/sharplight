@@ -273,7 +273,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
             long start = window.Start + ((long)tokens[first].Row * _settings.RowFrames);
             long end = window.Start + ((long)(tokens[i - 1].Row + tokens[i - 1].Rows) * _settings.RowFrames);
             string text = _tokenizer.Decode(tokens.GetRange(first, i - first).Select(t => t.Token).ToArray(), skipSpecial: true);
-            words.Add(new FrameWord(first, i - first, start, end, WordKey(text)));
+            words.Add(new FrameWord(first, i - first, start, end, OverlapTextMerge.Key(text)));
             first = i;
         }
 
@@ -320,21 +320,6 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
         }
 
         return result.ToString();
-    }
-
-    // A word's text in lower case without punctuation (the two windows of a word may punctuate or capitalize it differently).
-    private static string WordKey(string text)
-    {
-        var key = new StringBuilder(text.Length);
-        foreach (char c in text)
-        {
-            if (char.IsLetterOrDigit(c))
-            {
-                key.Append(char.ToLowerInvariant(c));
-            }
-        }
-
-        return key.ToString();
     }
 
     // SentencePiece pieces start a word with their marker; character vocabularies have a space token.

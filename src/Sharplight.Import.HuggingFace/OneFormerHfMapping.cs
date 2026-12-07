@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
@@ -141,11 +140,9 @@ internal sealed partial class OneFormerHfMapping : IHfArchitectureMapping
             md[a + "task.inputs." + task] = string.Join(',', TaskInputs(tokenizer, task, length));
         }
 
-        if (c.Get("id2label") is { ValueKind: JsonValueKind.Object } map)
+        if (HfIdLabels.ReadOrNull(c, trim: true) is { } labels)
         {
-            md[CanonicalKeys.ClassifierLabels] = map.EnumerateObject()
-                .Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: (p.Value.GetString() ?? "").Trim()))
-                .OrderBy(p => p.Index).Select(p => p.Label).ToArray();
+            md[CanonicalKeys.ClassifierLabels] = labels;
         }
 
         return md;

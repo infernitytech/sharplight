@@ -130,7 +130,7 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
                 throw new NotSupportedException("The architecture lays an image's rows out of order; the engine takes them in encoder order.");
             }
 
-            media.Add(new PromptMedia(start, new ImageMedia(this, pre, first, rows, whole ? hashes[image] : PartHash(hashes[image], first, rows))));
+            media.Add(new PromptMedia(start, new ImageMedia(this, pre, first, rows, whole ? hashes[image] : MediaContent.PartHash(hashes[image], first, rows))));
             placed[image] += rows;
         }
 
@@ -214,20 +214,6 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
     {
         using var ids = new PooledBufferWriter<int>(initialCapacity: 8);
         return _tokenizer.Encode(text, ids, addSpecial: false, parseSpecial: true) == 1 ? ids.WrittenSpan[0] : null;
-    }
-
-    /// <summary>The content hash of rows <paramref name="first"/> … of an image (the hash of a split video slice's part).</summary>
-    private static UInt128 PartHash(UInt128 image, int first, int rows)
-    {
-        using var sha = Sha256.Create();
-        Span<byte> header = stackalloc byte[24];
-        MemoryMarshal.Write(header, in image);
-        MemoryMarshal.Write(header[16..], in first);
-        MemoryMarshal.Write(header[20..], in rows);
-        sha.AppendData(header);
-        Span<byte> digest = stackalloc byte[32];
-        sha.GetHashAndReset(digest);
-        return MemoryMarshal.Read<UInt128>(digest);
     }
 
     /// <summary>128 bits of SHA-256 of everything the encoder's output depends on: the preprocessed pixels, the grid and the output layout.</summary>

@@ -1,3 +1,4 @@
+using Sharplight.Architectures;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -245,7 +246,7 @@ internal sealed partial class DecoderGgufMapping
         int sharedKvLayers = g.Int("attention.shared_kv_layers", 0);
         if (sharedKvLayers > 0)
         {
-            md[a + "attention.kv_source_layers"] = KvSourceLayers(layerCount, sharedKvLayers, sliding);
+            md[a + "attention.kv_source_layers"] = DecoderHyperParameters.KvSourceLayers(layerCount, sharedKvLayers, sliding);
         }
 
         // Gemma 4 MoE (26B-A4B): softmax routing over expert_count experts, the selected weights renormalized (then scaled per expert).
@@ -285,24 +286,5 @@ internal sealed partial class DecoderGgufMapping
         }
 
         return md;
-    }
-
-    /// <summary>
-    /// For KV-sharing models the last <paramref name="sharedKvLayers"/> layers reuse the KV cache of the last earlier
-    /// layer with the same attention kind (sliding or global); every other layer is its own source. When no earlier layer has the kind (every
-    /// layer shares, as in a Gemma 4 assistant, whose keys and values come from its target), the first layer of the kind is the source.
-    /// </summary>
-    private static int[] KvSourceLayers(int layerCount, int sharedKvLayers, int[] sliding)
-    {
-        int firstSharedLayer = layerCount - sharedKvLayers;
-        var source = new int[layerCount];
-        for (int il = 0; il < layerCount; il++)
-        {
-            source[il] = il < firstSharedLayer ? il
-                : Enumerable.Range(0, firstSharedLayer).LastOrDefault(j => sliding[j] == sliding[il], -1) is var earlier and >= 0 ? earlier
-                : Array.IndexOf(sliding, sliding[il]);
-        }
-
-        return source;
     }
 }

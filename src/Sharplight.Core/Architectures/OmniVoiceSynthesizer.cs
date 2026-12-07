@@ -367,7 +367,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
             {
                 for (int q = 0; q < prompt.Codebooks; q++)
                 {
-                    Add(row, tables.AudioRow(q, ids[(q * c) + i]));
+                    DenseMath.AddInPlace(row, tables.AudioRow(q, ids[(q * c) + i]));
                 }
             }
             else
@@ -381,7 +381,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
             var row = embeddings.AsSpan((c - t + i) * h, h);
             for (int q = 0; q < prompt.Codebooks; q++)
             {
-                Add(row, tables.AudioRow(q, target[(q * t) + i]));
+                DenseMath.AddInPlace(row, tables.AudioRow(q, target[(q * t) + i]));
             }
 
             row.CopyTo(embeddings.AsSpan((c + i) * h, h));
@@ -634,14 +634,6 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
         }
 
         return cleanUp ? OmniVoiceAudio.FadeAndPad(audio, 0.1, 0.1, SampleRate) : audio;
-    }
-
-    private static void Add(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
     }
 
     /// <inheritdoc/>

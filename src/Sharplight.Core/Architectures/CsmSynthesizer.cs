@@ -240,7 +240,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
             var next = new float[h];
             for (int g = 0; g < _codebooks; g++)
             {
-                Add(next, tables.Embedding(g, frame[g]));
+                DenseMath.AddInPlace(next, tables.Embedding(g, frame[g]));
             }
 
             logits = SpeechSessionRows.Process(backbone, next, 1);
@@ -316,14 +316,6 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         var session = _llm.CreateSession(graph);
         session.CaptureHidden = true;
         return session;
-    }
-
-    private static void Add(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
     }
 
     /// <inheritdoc/>
