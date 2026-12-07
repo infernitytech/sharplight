@@ -12,6 +12,12 @@
       "default": "./index.js"
     }
   },
+  "imports": {
+    "#koffi-addon": {
+      "bun": "./lib/koffi-addon-bun.js",
+      "default": "./lib/koffi-addon.js"
+    }
+  },
   "files": [
     "index.js",
     "index.d.ts",

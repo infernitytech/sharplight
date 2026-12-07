@@ -33,4 +33,22 @@ public sealed class WebGpuKernelSourceTests
         Assert.DoesNotContain("// sharplight-", native, StringComparison.Ordinal);
         Assert.Contains("enable f16;", native, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void StandardSubgroupsTurnOffTheSubgroupUniformityDiagnosticAfterTheDirectives()
+    {
+        string[] lines = WebGpuKernelSource.Parse(Kernel, standardSubgroups: true).Wgsl.Split('\n');
+        Assert.Equal(["enable f16;", "enable subgroups;", "diagnostic(off, subgroup_uniformity);"], lines[..3]);
+        Assert.DoesNotContain("diagnostic(", WebGpuKernelSource.Parse(Kernel, standardSubgroups: false).Wgsl, StringComparison.Ordinal);
+        string withoutSubgroups = Kernel.Replace("enable subgroups;\n", "", StringComparison.Ordinal);
+        Assert.DoesNotContain("diagnostic(", WebGpuKernelSource.Parse(withoutSubgroups, standardSubgroups: true).Wgsl, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UniformityAnalysisIsDisabledOnlyOnRequest()
+    {
+        string[] lines = WebGpuKernelSource.Parse(Kernel, standardSubgroups: true, disableUniformityAnalysis: true).Wgsl.Split('\n');
+        Assert.Equal(["enable f16;", "enable subgroups;", "diagnostic(off, subgroup_uniformity);", "enable chromium_disable_uniformity_analysis;"], lines[..4]);
+        Assert.DoesNotContain("chromium_disable_uniformity_analysis", WebGpuKernelSource.Parse(Kernel, standardSubgroups: true).Wgsl, StringComparison.Ordinal);
+    }
 }

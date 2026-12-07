@@ -7,6 +7,7 @@ page); this page is the maintainer's view.
 
 | File | Contents |
 | --- | --- |
+| `lib/koffi-addon-bun.js`, `lib/koffi-addon.js` | the `#koffi-addon` import (package.json `imports`, imported by `lib/native.js` before koffi): under Bun literal requires of koffi's `.node` files so `bun build` embeds them (#2123); elsewhere empty |
 | `lib/native.js` | the library lookup and ABI check, the struct layouts (koffi structs named as in `sharplight.h`, `STRUCTS`), the function prototypes, `callSync` / `callAsync`, `read` (fields below `struct_size`), `Arena` (argument memory) |
 | `lib/engine.js` | `Engine`: create (storage root, providers, log level, `onLog`, the process-wide settings), devices, select, restart-required, plan-fit, precompile, create / load models, close |
 | `lib/model.js` | `Model`: load (progress, `AbortSignal`), unload, info, load statistics, task info, chat / warm-up / stream, the tasks, close |
@@ -143,11 +144,13 @@ tests pass (60 steps), the model-less ones ignored. `deno check` passes.
 
 ## Runtimes (#2094)
 
-One package for Node.js, Bun and Deno: there is no runtime switch in the code. All three load koffi's Node-API module (koffi's binaries
+One package for Node.js, Bun and Deno: there is no runtime switch in the code, except the `#koffi-addon` import below (a package.json
+`imports` condition, not a run-time check). All three load koffi's Node-API module (koffi's binaries
 come from its `@koromix/koffi-<platform>` optional dependencies, so the install script Bun and Deno skip by default is not needed) and run
 the whole test suite. Rules that keep it that way:
 
-- Only `node:` built-ins that Bun and Deno implement (`fs`, `path`, `os`, `process`, `module`); no `require`, no Node-only globals.
+- Only `node:` built-ins that Bun and Deno implement (`fs`, `path`, `os`, `process`, `module`); no `require` (except in
+  `lib/koffi-addon-bun.js`, which only Bun loads), no Node-only globals.
 - JSDoc `import('../index.js')` with the extension: Deno type-checks the JavaScript files of a test run and does not resolve
   extensionless specifiers.
 - The library lookup's "next to the executable" uses `process.execPath`: `node` / `bun` / `deno`, or the executable `deno compile`
@@ -156,8 +159,25 @@ the whole test suite. Rules that keep it that way:
 | Runtime | Asynchronous calls | Single executable |
 | --- | --- | --- |
 | Node.js ≥ 20 | libuv's thread pool, 4 threads unless `UV_THREADPOOL_SIZE` | — |
-| Bun (1.4.5 checked) | Bun's Node-API work pool | `bun build --compile` does not embed koffi's `.node` (koffi loads it through `createRequire` with a computed name): only with `--external koffi` and koffi in a `node_modules` reachable from the working folder (#2123) |
+| Bun (1.4.5 checked) | Bun's Node-API work pool | `bun build --compile` works since #2123 (library next to the executable or `SHARPLIGHT_LIBRARY`; below) |
 | Deno 2 (2.9.8 checked) | Deno's Node-API work pool | `deno compile` works (library next to the executable or `SHARPLIGHT_LIBRARY`) |
+
+Bun single executables (#2123): koffi 3 loads its `.node` file through `createRequire(import.meta.url)` with a package name computed at
+run time (`@koromix/koffi-<os>-<cpu>`), which Bun's bundler cannot follow, so before #2123 the executable failed with "Cannot find the
+native Koffi module". Now package.json maps `#koffi-addon` to `lib/koffi-addon-bun.js` under the `bun` condition (`lib/koffi-addon.js`, empty,
+for Node.js, Deno and other bundlers); `lib/native.js` imports it before koffi. It requires the `.node` files with literal paths
+(`@koromix/koffi-darwin-arm64/darwin_arm64/koffi.node`, ...; on Linux the glibc file, then the musl one), which `bun build --compile`
+embeds (it defines `process.platform` / `process.arch` for its `--target`), and answers koffi's own `require('@koromix/koffi-<os>-<cpu>')`
+with the embedded file through `Module._resolveFilename`, only when that resolution fails (koffi has no hook for a preloaded addon).
+`bun app.js` and `bun test` resolve koffi as before. The requires sit in `try` blocks so a bundle for a platform whose koffi package is not
+installed still builds (`bun build --target=bun` resolves every branch): such an executable fails at start with koffi's message, so for a
+cross-compile (`--target=bun-linux-x64`, ...) install that platform's koffi package first (`bun install --os=linux --cpu=x64`); with
+every platform's package installed, each executable carries all eight `.node` files (~10 MB more). The bundle-only `bun build --target=bun`
+emits the addon as an asset beside the script. `test/bun-compile.test.js` compiles `examples/chat.js`, copies the library next to it and runs
+it from a temporary folder without `node_modules` (skips without `bun` on PATH or `SHARPLIGHT_TEST_BUN`). Measured on Mac-mini (Apple M6,
+Bun 1.4.5, 2026-12-07, SmolLM2-135M Q8_0 on the CPU): the 91 MB executable streams the story and the JSON answer; cross-compiles for
+`bun-linux-x64`, `bun-linux-x64-musl`, `bun-linux-arm64`, `bun-windows-x64` and `bun-darwin-x64` build and contain the addons (not run
+there).
 
 Deno's permissions: `--allow-ffi --allow-env --allow-read --allow-sys` (`--allow-write` for `writeWav` only); the library itself is not
 sandboxed. Measured on Mac-mini (Apple M6, CPU device, 2026-12-07, Qwen3-0.6B Q8_0): with 6 chats running on one model, a further

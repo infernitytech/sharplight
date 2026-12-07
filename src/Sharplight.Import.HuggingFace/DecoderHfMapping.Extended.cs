@@ -16,7 +16,7 @@ internal sealed partial class DecoderHfMapping
 
     private static bool IsGemma4OrMuse(string? modelType) => IsGemma4(modelType) || IsGemma3n(modelType) || modelType == "muse_glimmer";
 
-    /// <summary>Vision / audio towers and their projectors live in other canonical sources.</summary>
+    /// <summary>Vision / audio towers and their projectors the importer does not read (Gemma 4's image tower is <see cref="Gemma4VisionHfMapping"/>'s).</summary>
     private static bool IsNonTextTensor(string name)
         => name.StartsWith("model.vision_tower.", StringComparison.Ordinal)
         || name.StartsWith("model.audio_tower.", StringComparison.Ordinal)
@@ -215,6 +215,11 @@ internal sealed partial class DecoderHfMapping
         if (c.Get("activation_sparsity_pattern") is { ValueKind: JsonValueKind.Array } sparsity && sparsity.EnumerateArray().Any(e => e.GetDouble() > 0))
         {
             md[a + "mlp.activation_sparsity"] = sparsity.EnumerateArray().Select(e => (float)e.GetDouble()).ToArray();
+        }
+
+        if (IsGemma4(c.ModelType) && Gemma4VisionHfMapping.HasTower(c))
+        {
+            Gemma4VisionHfMapping.AddVisionHyperParameters(c, md, Architecture);
         }
 
         return md;

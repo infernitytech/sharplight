@@ -11,4 +11,9 @@
     <InternalsVisibleTo Include="Sharplight.WebGpu.Tests" />
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Browser WebAssembly build integration (#2130): imported by browser-wasm apps (project import, or buildTransitive from the package). -->
+    <None Include="browser/**" Pack="true" PackagePath="browser/" />
+    <None Include="buildTransitive/**" Pack="true" PackagePath="buildTransitive/" />
+  </ItemGroup>
 </Project>

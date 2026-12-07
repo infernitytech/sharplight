@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Host side of the WebGPU browser check (#2130, tools/webgpu-browser/run.sh): converts a GGUF model to a package precompiled (WGSL) for the
+    browser's WebGPU device profile, and generates the CPU reference tokens with the same code as the browser app (WebGpuBrowserCheck.cs).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Sharplight.WebGpuBrowser/WebGpuBrowserCheck.cs" Link="WebGpuBrowserCheck.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <ProjectReference Include="../../../src/Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.WebGpu/Sharplight.WebGpu.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
+  </ItemGroup>
+</Project>
