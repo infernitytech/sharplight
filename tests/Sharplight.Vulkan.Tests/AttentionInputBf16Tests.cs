@@ -15,6 +15,8 @@ namespace Sharplight.Vulkan.Tests;
 /// the steps before the first one of 65 rows or more stay bit-identical, that one changes. The BF16 cases (#1558): bf16 weights on the
 /// hand-written f16 GEMM, which stores q / k / v as bf16 from its 65 rows on, and with q / k / v biases (Qwen2, gpt-oss) from the rows its
 /// bias epilogue serves (1,024). The FP8 cases outside Reduced (#1914): Strict stores bf16 q / k / v as Reduced does, Full keeps f32.
+/// The NVFP4 cases (#1963): the FP4 GEMM's q / k / v multi-output launch stores every member as bf16 from its first row (every step) under
+/// every precision but Full (<c>SHARPLIGHT_FP4_OUT_BF16</c>).
 /// </summary>
 public sealed class AttentionInputBf16Tests
 {
@@ -198,7 +200,68 @@ public sealed class AttentionInputBf16Tests
         }
     }
 
-    private static void AssertClose(IReadOnlyList<float[]> got, IReadOnlyList<float[]> want, int[] sizes)
+    private static void RequireFp4Cuda()
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4), "The device has no block-scaled FP4 matrices.");
+    }
+
+    /// <summary>
+    /// NVFP4 weights (#1963): under Strict the FP4 GEMM's q / k / v launch stores bf16 rows from its first row on, under Full it does not.
+    /// Against the CPU (E2M1 activations: a relative RMS error within 25 %; a misread plane gives garbage); a child run also writes the
+    /// outputs to a file.
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Strict)]
+    [InlineData(MatrixPrecision.Full)]
+    public void Fp4MatchesCpu(MatrixPrecision precision)
+    {
+        RequireFp4Cuda();
+        var (tg, h, pos) = Build(DataType.NVFP4);
+        var graph = tg.B.Build();
+        var steps = Steps(h, pos);
+        var got = Diff.RunVulkan(graph, steps, maxTokens: 256, ctx: Ctx, precision: precision);
+        AssertClose(got, Diff.RunCpu(graph, steps, maxTokens: 256, ctx: Ctx), s_steps, 0.25);
+        if (Environment.GetEnvironmentVariable(OutVariable) is { } path)
+        {
+            for (int s = 0; s < got.Count; s++)
+            {
+                File.WriteAllBytes($"{path}.{precision}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
+            }
+        }
+    }
+
+    /// <summary>
+    /// NVFP4 weights, <c>SHARPLIGHT_FP4_OUT_BF16</c> on and off (#1963): under Strict the first step (1 row) already differs (the bf16 store
+    /// starts at the GEMM's first row), under Full every step is bit-identical (q / k / v stay f32).
+    /// </summary>
+    [Fact]
+    public void Fp4StoresBf16FromTheFirstRow()
+    {
+        RequireFp4Cuda();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable(OutVariable) is not null, "This is the child run.");
+        string dir = Path.Combine(Path.GetTempPath(), $"sl-fp4-out-bf16-{Environment.ProcessId}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_FP4_OUT_BF16"] = "1" }, nameof(Fp4MatchesCpu), 2);
+            RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_FP4_OUT_BF16"] = "0" }, nameof(Fp4MatchesCpu), 2);
+            byte[] Read(string name, MatrixPrecision precision, int step) => File.ReadAllBytes(Path.Combine(dir, $"{name}.{precision}.{step}"));
+            for (int s = 0; s < s_steps.Length; s++)
+            {
+                Assert.Equal(Read("f32", MatrixPrecision.Full, s), Read("bf16", MatrixPrecision.Full, s));
+            }
+
+            Assert.NotEqual(Read("f32", MatrixPrecision.Strict, 0), Read("bf16", MatrixPrecision.Strict, 0));
+            Assert.NotEqual(Read("f32", MatrixPrecision.Strict, FirstPrefill), Read("bf16", MatrixPrecision.Strict, FirstPrefill));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static void AssertClose(IReadOnlyList<float[]> got, IReadOnlyList<float[]> want, int[] sizes, double tolerance = 0.1)
     {
         for (int s = 0; s < want.Count; s++)
         {
@@ -210,7 +273,7 @@ public sealed class AttentionInputBf16Tests
                 norm += (double)want[s][i] * want[s][i];
             }
 
-            Assert.True(diff <= 0.1 * 0.1 * norm, $"step {s} ({sizes[s]} rows): relative RMS error {Math.Sqrt(diff / norm):F4}");
+            Assert.True(diff <= tolerance * tolerance * norm, $"step {s} ({sizes[s]} rows): relative RMS error {Math.Sqrt(diff / norm):F4}");
         }
     }
 
