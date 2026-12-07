@@ -69,6 +69,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   of memory bandwidth differ by up to 15 %, a static split ends on the slowest), and so did persistent blocks with a work counter. Time
   decode GEMMs with "rotating cold" launches (back to back over several weight copies, in a CUDA graph): a single launch after an L2 flush by
   memset runs against dirty-line write-backs and reads 10 µs slower than in the step.
+- Narrow f16 decode products (#1960, docs/benchmarks/1960.md): f16 products whose decode-form tiles fill less than half the SMs
+  (`UseNativeF16Decode` refuses them; Gemma 4's per-layer-input gate [2560 → 256] and projection [256 → 2560]) run at 9-64 rows on the
+  decode form's K-split (`H_DKS`, `GraphLowerer.NativeF16Slices.cs`): 32-column tiles in slices of at least 4 K steps that fit one wave,
+  the last block of a tile adds the slices in order and runs the store (row scales, `H_BIAS` or the generated group as `H_EPI1`, the
+  split reduction's f16 copy; the copy's range fix-up stays a launch: done in the grid's last block it lost ~0.05 ms per step). Unsplit
+  batches (K too short for gemm_cm2 to split) take it too when the product has no epilogue, which also drops their `f16_range_unscale`.
+  Fewer K steps per slice lost (more partials for the last block to add); `SHARPLIGHT_NATIVE_F16_DECODE_SLICES=n|0`.
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation

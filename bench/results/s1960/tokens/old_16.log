@@ -1,0 +1,4 @@
+toggle: SHARPLIGHT_NATIVE_F16_DECODE_SLICES=0
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 262144, device sampling: True, KV paged 8192 x 16, window pool 2272 blocks (35 per slot)
+engine: 16 chats x (256 prompt + 128 generated), concurrent: 1.0 s, 2149.8 completion tok/s, 6449 tok/s with prompts, 0 errors, preemptions 0, steps 136, cached prompt tokens 0

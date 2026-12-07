@@ -2156,6 +2156,13 @@ internal static class DiagnosticSwitches
     public static long? NativeF16DecodeMinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_F16_DECODE_MIN_ROWS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_F16_DECODE_SLICES=n</c>: K slices of the hand-written f16 GEMM's K-split decode form (<c>H_DKS</c>, #1960) for
+    /// decode batches of f16 products whose weight tiles fill few SMs (Gemma 4's per-layer-input products), or null for the default (the
+    /// most slices of at least two K steps whose blocks fit one wave); 0 turns the form off (gemm_cm2's launches as before), 1 keeps one slice.
+    /// </summary>
+    public static int? NativeF16DecodeSlices { get; } = ReadInt("SHARPLIGHT_NATIVE_F16_DECODE_SLICES");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_NARROW=0|1</c>: prompt batches of narrow f16 products (at most 128 outputs) that gemm_cm2 would split over K
     /// never (0) or always (1) run on the narrow tiles of the hand-written f16 GEMM's decode form, or null for the estimate per batch (#1283).
     /// </summary>

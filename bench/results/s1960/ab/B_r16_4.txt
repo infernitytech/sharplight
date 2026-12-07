@@ -1,0 +1,8 @@
+toggle: SHARPLIGHT_NATIVE_F16_DECODE_SLICES=0
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 262144, device sampling: True, KV paged 4352 x 16, window pool 592 blocks (35 per slot)
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 16 | 23.8 | 926 / 0 | 6.10 / 6.11, 6.04; mean 6.13 ± 0.06 |
+clock warm-ups: 1, 1.0 s
