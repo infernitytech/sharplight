@@ -83,12 +83,15 @@ public sealed class HipProviderTests
     [Theory]
     [InlineData("hip", "hsaco_gfx1201", true)]
     [InlineData("hip", "hsaco_gfx1030", true)]
-    // Wave64 architectures (GCN / CDNA) are not compiled for yet.
-    [InlineData("hip", "hsaco_gfx90a", false)]
-    [InlineData("hip", "hsaco_gfx942", false)]
+    // CDNA (wave64): the kernels run as two logical 32-lane warps per wavefront.
+    [InlineData("hip", "hsaco_gfx90a", true)]
+    [InlineData("hip", "hsaco_gfx942", true)]
+    [InlineData("hip", "hsaco_gfx950", true)]
+    // GCN (Vega) and older wave64 GPUs are not compiled for.
+    [InlineData("hip", "hsaco_gfx906", false)]
     [InlineData("hip", "ptx_89", false)]
     [InlineData("cuda", "hsaco_gfx1100", false)]
-    public void CompilesForRdnaTargetsOnly(string provider, string codeTarget, bool expected)
+    public void CompilesForRdnaAndCdnaTargets(string provider, string codeTarget, bool expected)
     {
         var profile = new DeviceProfile { Provider = provider, Name = "x", CodeTarget = codeTarget, SubgroupSize = 32, MaxSharedMemory = 65536 };
 
@@ -116,12 +119,32 @@ public sealed class HipProviderTests
     public void RuntimeVersionIsMajorDotMinor() => Assert.Equal("7.1", HipDeviceProperties.RuntimeVersionText(70_151_234));
 
     [Fact]
-    public void Wave64DevicesAreUnsupported()
+    public void RdnaAndCdnaDevicesAreSupportedOlderGcnIsNot()
     {
         var mi300 = new HipDeviceProperties { Name = "AMD Instinct MI300X", Architecture = "gfx942", WarpSize = 64 };
         var w7900 = new HipDeviceProperties { Name = "AMD Radeon PRO W7900", Architecture = "gfx1100", WarpSize = 32 };
+        var vega = new HipDeviceProperties { Name = "AMD Radeon VII", Architecture = "gfx906", WarpSize = 64 };
 
-        Assert.NotNull(mi300.Unsupported);
+        Assert.Null(mi300.Unsupported);
         Assert.Null(w7900.Unsupported);
+        Assert.NotNull(vega.Unsupported);
+    }
+
+    [Fact]
+    public void InstinctProfilesLowerFor32LaneSubgroups()
+    {
+        var provider = new HipProvider();
+
+        var profile = provider.CreateKnownProfile("mi300x");
+
+        Assert.Equal("AMD Instinct MI300X", profile.Name);
+        Assert.Equal("hsaco_gfx942", profile.CodeTarget);
+        Assert.Equal(32, profile.SubgroupSize);
+        Assert.Equal("32", profile.Properties["subgroup_size"]);
+        Assert.Equal("64", profile.Properties["wavefront_size"]);
+        Assert.Equal(192L << 30, profile.TotalMemory);
+        Assert.True(provider.CanCompileFor(profile));
+        Assert.Equal("hsaco_gfx950", provider.CreateKnownProfile("mi355x").CodeTarget);
+        Assert.Equal(DeviceKind.IntegratedGpu, provider.CreateKnownProfile("mi300a").Kind);
     }
 }
