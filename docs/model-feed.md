@@ -401,7 +401,7 @@ model that answers. Sets reference packages; they are not packages themselves an
       "summary": "...",
       "components": [
         { "role": "embedding", "model": "granite-embedding-311m-multilingual-r2" },          // no variant: the model's recommended one
-        { "role": "captioner", "model": "gemma4-e4b", "variant": "qat-q4-0" },
+        { "role": "captioner", "model": "ministral3-3b", "variant": "q4-k-m" },
         { "role": "generation", "model": "gemma4-e4b", "variant": "qat-q4-0", "optional": true, "note": "..." }
       ]
     }
@@ -411,7 +411,7 @@ model that answers. Sets reference packages; they are not packages themselves an
 
 Roles (`FeedSetRoles`, Sharplight Server's knowledge model roles plus a few for later): `embedding`, `reranker`, `sparse-embedding`,
 `document-parser`, `captioner`, `speech-recognition`, `voice-activity`, `image-embedding`, `visual-document-embedding`, `generation`.
-Readers ignore roles they don't know. One package may fill several roles (Gemma 4 E4B as captioner and as the answering model); it is
+Readers ignore roles they don't know. One package may fill several roles (Ministral 3 3B as captioner and as the answering model); it is
 downloaded and counted once. `optional` components are offered, not needed: a host installs them when the user or the hardware allows.
 `feedtool sets` checks the file against `feed-models.json` (every component names a feed model and, if given, one of its variants)
 and lists the components; `--sets` uses another file.
@@ -440,11 +440,16 @@ The official sets (`feed-sets.json`, #2041), most capable first:
 
 | Set | Device | Embedding | Reranker | Document parser | Captioner | Speech | Answers (optional) |
 |---|---|---|---|---|---|---|---|
-| `rag-gpu-large` | GPU, 32 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
-| `rag-gpu-medium` | GPU, 12-16 GB | Granite Embedding 311M multilingual r2 | BGE reranker v2 M3 | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
+| `rag-gpu-large` | GPU, 32 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | GLM-OCR | Ministral 3 3B Q8_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
+| `rag-gpu-medium` | GPU, 12-16 GB | Granite Embedding 311M multilingual r2 | BGE reranker v2 M3 | GLM-OCR | Ministral 3 3B | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
 | `rag-gpu-small` | GPU, 6-8 GB | Granite Embedding 311M multilingual r2 | mmBERT reranker small | GLM-OCR | Ministral 3 3B (optional) | Whisper small Q5_1 | Ministral 3 3B |
 | `rag-cpu` | CPU | multilingual E5 small | mmBERT reranker small | GLM-OCR (optional) | Ministral 3 3B (optional) | Whisper base Q5_1 | Qwen3 1.7B |
 | `rag-cpu-en` | CPU, English | BGE small en v1.5 | MiniLM-L6 ms-marco | GLM-OCR (optional) | - | Whisper base.en Q5_1 | Qwen3 1.7B |
+
+Captioners must be vision chat models whose package carries the vision tower (manifest capability `vision`, which Sharplight Server's
+captioner check reads). The Gemma 4 feed packages have none yet: the safetensors importer drops Gemma 4's vision tower, and the QAT
+Q4_0 variants pin Google's GGUF without its mmproj file. So the GPU sets caption with Ministral 3 3B (mmproj included) and keep
+Gemma 4 E4B for answers (#2069).
 
 The embedding, reranker and OCR models are published as the publishers' own weights (F32 / BF16, quality tier `reference`, the catalog's
 verification), no re-quantization.
