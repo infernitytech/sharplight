@@ -19,4 +19,12 @@ public sealed record CatalogPackageInspection(string Name, string Kind, string? 
 
     /// <summary>The routed experts of the decode graph, or <see langword="null"/> for models without (dense models, models without a decode graph).</summary>
     public PackageExpertMemory? Experts { get; init; }
+
+    /// <summary>
+    /// Whether the package carries a vision tower (a <c>vision_encode</c> graph), or <see langword="null"/> when not inspected. A chat package
+    /// without one does not get the <c>vision</c> capability even when its catalog entry has the tag: the entry describes the model, a
+    /// package built from a source without the tower (a text-only GGUF without its mmproj, safetensors whose tower the importer drops) cannot
+    /// take images (#2080).
+    /// </summary>
+    public bool? HasVisionTower { get; init; }
 }

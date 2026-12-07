@@ -6,7 +6,8 @@
   // model is dropped from the set. Order = preference: hosts take the first set of a purpose that fits their hardware
   // (FeedSetSelector), so the most capable sets come first and CPU sets last.
   // A captioner must be a vision chat model whose package carries the vision tower (manifest capability "vision"; Sharplight Server's
-  // role check). The Gemma 4 feed packages have none yet (built from safetensors, or Google's QAT GGUF without its mmproj; #2069).
+  // role check). Of the Gemma 4 feed packages only the QAT Q4_0 ones carry it (Google's mmproj companion, #2080); those built from
+  // safetensors have none (the HF importer drops Gemma 4's tower), so their manifests do not list "vision".
   "schemaVersion": 1,
   "sets": [
     {
@@ -14,12 +15,12 @@
       "name": "RAG, large (GPU, 32 GB and more)",
       "purpose": "rag",
       "device": "gpu",
-      "summary": "The most accurate multilingual retrieval: Qwen3 Embedding 4B and Qwen3 Reranker 4B, GLM-OCR for scanned pages, Ministral 3 3B (Q8_0) for pictures, Whisper large-v3 turbo for audio and video, Gemma 4 E4B (Google's QAT Q4_0) for answers. For a 32 GB GPU or several GPUs and nodes.",
+      "summary": "The most accurate multilingual retrieval: Qwen3 Embedding 4B and Qwen3 Reranker 4B, GLM-OCR for scanned pages, Whisper large-v3 turbo for audio and video, Gemma 4 E4B (Google's QAT Q4_0 with its vision tower) for pictures and answers. For a 32 GB GPU or several GPUs and nodes.",
       "components": [
         { "role": "embedding", "model": "qwen3-embedding-4b", "note": "Multilingual dense embeddings, 32K context." },
         { "role": "reranker", "model": "qwen3-reranker-4b", "note": "Re-scores the search hits." },
         { "role": "document-parser", "model": "glm-ocr", "note": "Reads scanned pages, tables and formulas." },
-        { "role": "captioner", "model": "ministral3-3b", "variant": "q8-0", "note": "Describes pictures and video frames." },
+        { "role": "captioner", "model": "gemma4-e4b", "variant": "qat-q4-0", "note": "Describes pictures and video frames." },
         { "role": "speech-recognition", "model": "whisper-large-v3-turbo", "variant": "q8-0", "note": "Transcribes audio and the sound of videos." },
         { "role": "generation", "model": "gemma4-e4b", "variant": "qat-q4-0", "optional": true, "note": "Answers from the retrieved passages." }
       ]
