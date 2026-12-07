@@ -352,7 +352,8 @@ in-memory file system (Emscripten MEMFS). `run.sh` fails on trim warnings, then 
 (`Sharplight.WasmCheck.Host`, `SHARPLIGHT_CPU_ISA=v128 DOTNET_EnableSSSE3=0`: the kernels WebAssembly gets) and fails when the token
 ids differ. CI (`ci.yml`, step "WebAssembly check") runs the interpreter build with SmolLM2-135M-Instruct Q8_0.
 
-What WebAssembly gets: one thread (`Environment.ProcessorCount` is 1, the CPU device reports `threads=1`), SIMD128 only
+What WebAssembly gets: one thread in the default build (`Environment.ProcessorCount` is 1, the CPU device reports `threads=1`; several
+threads: below), SIMD128 only
 (`Vector128.IsHardwareAccelerated`, no `Vector256`, no fused multiply-add), so the CPU provider runs its `v128` tier (`isa=v128`)
 without the packed int8 dot products, and quantized matmuls dequantize their weight rows to f32. #2092 added generic `Vector128`
 forms of the row decoders' stores (`Simd.StoreI8x16` / `StoreU8x16`, rounding exactly as the scalar loop) and of `Simd.Dot4` /
@@ -373,9 +374,55 @@ token ids:
 
 Profile a build with `-p:RunAOTCompilation=true -p:WasmNativeStrip=false` (function names stay in the binary) and
 `node --cpu-prof main.mjs model.gguf`. After #2092 a decode step spends ~41 % in `Quant.Q8_0` (dequantizing weight rows) and ~28 % in
-`Dot4` / `Dot4x2`. Open work: int8 dot products on SIMD128 (#2124), several threads on web workers (#2125), a browser sample with
-a JavaScript API and model download (#2126), a WebGPU provider (#2093). Native code is reachable from the browser build through
+`Dot4` / `Dot4x2`. Open work: int8 dot products on SIMD128 (#2124), a WebGPU provider (#2093). Native code is reachable from the browser build through
 `DllImport` into C linked into `dotnet.native.wasm` (`NativeFileReference`, Emscripten) or through `[JSImport]`.
+
+### Several threads (web workers)
+
+`-p:WasmEnableThreads=true` (#2125) builds the multithreaded runtime: every .NET thread is a web worker, `Environment.ProcessorCount`
+is `navigator.hardwareConcurrency`, and the CPU provider's workers (`CpuParallel`, one per processor less one, or
+`DeviceOptions.Threads`) run on their own workers. SmolLM2-135M Q8_0 in Chrome, AOT, 9950X: decode 17 / 32 / 52 / 71 tok/s and
+prefill (341 tokens) 112 / 209 / 378 / 590 tok/s with 1 / 2 / 4 / 8 threads, the same token ids as the host
+([benchmarks/2125.md](benchmarks/2125.md)).
+
+```bash
+WASM_THREADS=4 tools/wasm-check/run.sh model.gguf               # interpreter, threaded, in headless Chrome
+WASM_AOT=1 WASM_THREADS=4 tools/wasm-check/run.sh model.gguf    # AOT
+tools/wasm-check/bench-threads.sh model.gguf [MAX_TOKENS]       # 1 / 2 / 4 / 8 threads, decode and prefill, AOT
+```
+
+What a threaded app needs:
+
+- **A browser, not Node.** The threaded runtime refuses shell environments ("This build of dotnet is multi-threaded, it doesn't
+  support shell environments like V8 or NodeJS"). The page must be cross-origin isolated (`crossOriginIsolated`, for
+  `SharedArrayBuffer`): serve it with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (or
+  `credentialless`). `tools/wasm-check/browser-run.mjs` serves the published `wwwroot` with those headers and drives headless Chrome over
+  the DevTools protocol (no packages); `browser.html` / `browser.mjs` are the page.
+- **The engine is off the main thread by itself.** The runtime starts Main on its "deputy" web worker (`Managed Main Deputy`); the
+  page's thread only runs JavaScript and calls into .NET asynchronously (`jsThreadBlockingMode` `PreventSynchronousJSExport`: a
+  synchronous `[JSExport]` call from the page throws). Call the engine through async `[JSExport]` methods or `dotnet.run()`, never
+  through synchronous exports. The check's page runs a 10 ms ticker: no stall over 50 ms while generating; the one stall (~70 ms for the
+  145 MB model) is the model load, because Emscripten runs every file-system call on the page's thread and the GGUF reader maps the
+  file (MEMFS copies a mapped file). It grows with the model; the browser sample (below) places the model in linear memory so the mapping is in place, without a second copy, but the file-system calls still run on the page's thread.
+- **Enough pre-started workers.** A thread starts only on a web worker the runtime started in advance
+  (`pthreadPoolInitialSize`, default 7); a thread beyond that pool waits forever ("Failed to find unused WebWorker, this may deadlock",
+  with diagnostic tracing). The pool must cover the runtime's own threads (deputy, I/O, finalizer, thread pool gate, ...), the thread
+  pool, the engine's session thread and the CPU provider's `ProcessorCount - 1` workers: the check bounds the thread pool
+  (`ThreadPool.SetMaxThreads(Environment.ProcessorCount, ...)` when `OperatingSystem.IsBrowser()`) and starts
+  `2 × hardwareConcurrency + 8` workers (`dotnet.withConfig({ pthreadPoolInitialSize })`).
+- The single-threaded build stays the default (Node, CI's "WebAssembly check"); the threaded build's intermediates go to `obj/mt`.
+  CI's "WebAssembly check (threads)" runs the threaded interpreter build with 2 threads in Chrome.
+
+### In a web page
+
+`samples/Sharplight.WebSample` (#2126, [web.md](web.md)) chats in the browser: the runtime in a web worker, a `[JSExport]` /
+`[JSImport]` API (`WebChat.cs`), the GGUF downloaded with `fetch` into the origin private file system and streamed tokens. Memory: a model
+lives in linear memory, at most 4 GiB on wasm32 — the prebuilt runtime declares 2 GiB, so the sample relinks it with
+`EmccMaximumHeapSize=4294967296` (`WasmBuildNative=true`); model, KV cache and runtime together must fit, about 3 GB of GGUF. There is no
+mmap: `MappedFile` / `MappedWeightSource` go through Emscripten's emulation, which copies the file into fresh linear memory unless the
+in-memory file's contents already are linear memory; the sample places the model there so it exists once (web.md, "Memory"). On WebAssembly
+`BackgroundCompute.StreamAsync` returns to the event loop (a 1 ms timer) after each streamed item, or a single-threaded runtime runs the
+whole generation before the consumer or the host's events get a turn.
 
 ## Rules for library code
 
