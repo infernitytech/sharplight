@@ -52,6 +52,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   minutes): run it in batches of classes (`-list classes`, then `-class A -class B ...`; ten batches stay under 45 GB), each under a cap that
   protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll ...`.
 
+- Child test runs in Sharplight.Vulkan.Tests (switches read once per process, `SHARPLIGHT_*_BF16` and the like) go through
+  `ChildTestRun.Run(typeof(X), method, environment, total)`, never a hand-written `Process.Start` (#2161): a child that cannot open the
+  device skips with `Failed: 0`, and the helper turns that into a failure with the child's reason ("No usable cuda device: ... out of
+  memory (2)" when another process fills the GPU) instead of a later `FileNotFoundException` on the child's outputs. Skips for other reasons
+  (a missing device feature) still pass the check: a parent that reads the child's outputs must expect only the cases the device runs.
+
 ## Models shared across test cases (#1285)
 
 Test classes that reuse a loaded model across theory rows must not keep it in an unbounded static dictionary: a suite that runs

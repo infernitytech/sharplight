@@ -372,6 +372,9 @@ public static partial class StandardOps
     /// <item>i32 [T, 2] spans (packed sequences, see <see cref="Models.InputRole.RowSpans"/>): query row t sees key rows
     /// [first, first + count) of its span; with <c>causal</c> additionally only rows ≤ t (self-attention, so q and k rows
     /// coincide). An empty span yields zeros. Lets one pass attend independently within many concatenated sequences.</item>
+    /// <item>i32 [T, 4] prefix spans (see <see cref="PrefixSpans"/>, #2074): (prefix first row, count, own first row, count); query row t sees the
+    /// key rows of both spans (with <c>causal</c> only rows ≤ t), so packed sequences share rows placed once in the pass. The spans of a row do not
+    /// overlap; no window, ALiBi, position bias, disentangled bias or batched form.</item>
     /// </list>
     /// With attribute <c>disentangled_index</c> a last input follows: DeBERTa's disentangled relative position bias (see
     /// <see cref="DisentangledAttention"/>), beside spans or an f32 mask.

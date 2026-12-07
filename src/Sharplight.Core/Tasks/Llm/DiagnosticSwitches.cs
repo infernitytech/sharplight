@@ -43,6 +43,8 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_FOLDING_DEVICE_TRUNK=0</c> (#1870): ESMFold's folding trunk runs on the host (<c>Bio.FoldingTrunkBlock</c>) also when the model is on a
 /// GPU, instead of the trunk graph on the model's devices (<c>Bio.DeviceFoldingTrunk</c>); <c>1</c> takes the graph on any device, also the CPU. A/B
 /// measurements only. Read when a structure predictor is created.</item>
+/// <item><c>SHARPLIGHT_RERANK_SHARED_PREFIX=0</c> (#2074): decoder rerankers (Qwen3-Reranker) compute the judging prompt, instruction and query in front
+/// of every candidate instead of once per pass (prefix spans, <see cref="Graph.PrefixSpans"/>). A/B measurements only; peeked when a reranker is created.</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -59,6 +61,12 @@ internal static class DiagnosticSwitches
     /// (<see cref="FeatureToggles.Set"/>).
     /// </summary>
     public static bool MoshiWindowedCodec => FeatureToggles.ParseBool(FeatureToggles.Peek("SHARPLIGHT_MOSHI_WINDOWED_CODEC")) is true;
+
+    /// <summary>
+    /// False when decoder rerankers must not share the instruction and query prefix between candidates (<c>SHARPLIGHT_RERANK_SHARED_PREFIX=0</c>, #2074);
+    /// peeked when a reranker is created, so a test can compare both in one process (<see cref="FeatureToggles.Set"/>).
+    /// </summary>
+    public static bool RerankerSharedPrefix => FeatureToggles.ParseBool(FeatureToggles.Peek("SHARPLIGHT_RERANK_SHARED_PREFIX")) is not false;
 
     /// <summary>The device reserve forced for the process in bytes, or null (<c>SHARPLIGHT_DEVICE_RESERVE_MIB</c>).</summary>
     public static long? DeviceReserve { get; } = FeatureToggles.ReadLong("SHARPLIGHT_DEVICE_RESERVE_MIB") is { } mib && mib >= 0 ? mib << 20 : null;

@@ -72,7 +72,9 @@ occupancy. The placement planner sizes models against *free* VRAM, so a test fai
 than `--foreign-vram-percent` (10; `SHARPLIGHT_NIGHTLY_FOREIGN_VRAM_PERCENT`) of the GPU says nothing about the merges: when its probe
 at the night's commit fails that way, it is not bisected and joins the suite's memory-pressure draft ("N tests of <suite> failed with
 GPU placement OOMs on a shared GPU on <host> (other processes held P % of VRAM)", search `<suite> on a shared GPU`; mixed with tests
-that passed alone it keeps the #1637 title), with the occupancy of the suite's run and probes, and is not recorded as failing. Such a
+that passed alone it keeps the #1637 title), with the occupancy of the suite's run and probes, and is not recorded as failing. A
+placement OOM of the full run on a shared GPU whose probe at head passed (#2159) joins that draft too: it is the same shared-GPU case, not
+an interaction between tests (a test the probe reproduced keeps its bisect result). Such a
 failure at a probe inside the range counts as unknown. A placement OOM at the night's commit on an idle GPU is a real regression and is
 bisected as before; with `--no-bisect`, the full run's occupancy decides. Before each suite and probe the run waits for foreign
 processes to drop under the threshold, at most `--gpu-wait` minutes per run in total (30; `SHARPLIGHT_NIGHTLY_GPU_WAIT`, 0 = never),
@@ -214,6 +216,25 @@ card (#1680: "device-local 97887 MiB, budget 4432.1 MiB, process usage 2096.1 Mi
 Several tests of one suite failing with the same message in one night (#1676 / #1677 / #1678: three MoshiTests, Moshi 7B "needs 14.22 GiB") point the
 same way; #1677 ran the whole MoshiTests class on an idle RTX 5090 (CUDA; Vulkan does not start there): 15 passed, 2 skipped, 17.6 GB peak VRAM.
 Agent sessions share fedora-blackwell's GPU with the nightly (vLLM benchmarks take ~90 % of it); since #1686 the runner records that.
+#2158 (9031898e6dc8, 2026-12-07, the first night the real video models ran there): BatchBench of an agent session held 14.4 / 19.3 GiB of
+the RTX 5090's 31.8 GiB during ImageGeneration's suite and probe, so LTX-Video 0.9.5 (needs 17.74 GiB) and HunyuanVideo did not fit, and in the
+probe neither did Wan 2.1 / 2.2 — the same shared-GPU case. The draft named only LTX because `results()` keyed failures by `type.method`
+and a theory's last failed case overwrote the others; since #2158 the cases of a theory share one entry (all names, every case counted
+in the report; the message is a case's non-OOM failure if there is one, so a shared-GPU OOM never hides a real failure of another case).
+#2159 (9031898e6dc8, 2026-12-07): BatchBench held 27.7 of the RTX 5090's 31.8 GiB (87 %) during TextToSpeech's suite, so MiniCPM-o
+Token2Wav, Moshi 7B and Qwen2.5-Omni 3B Token2Wav hit placement / cuMemAlloc OOMs; the probe at head (the GPU free again, 2.6 GiB peak) passed
+all six. Until #2159 a passing probe always gave the "failed only in the full run" draft (pointing at leaks and test parallelism); now
+such placement OOMs on a shared GPU file as "on a shared GPU".
+#2160 (same night, same BatchBench at 27.7 / 31.8 GiB): Sharplight.Vision.Tests' MiniCPM-o audio chat (2 cases) and Pi0Fast GPU tests
+(3; "group 'input'" / "group 'layers.N'" has no room) passed in the probe at head (0.7 GiB foreign) — the shared-GPU case again, filed before
+#2159 merged; with #2159 such a night files them under "on a shared GPU".
+#2161 (same night, BatchBench at 29.8 / 31.8 GiB, 94 %): 5 Vulkan.Tests parents (AttentionInputBf16Tests / DeltaOutputBf16Tests
+`*OnlyPrefillStepsChange`) failed with `FileNotFoundException` on their child runs' output files. The child test processes could not create a
+CUDA context ("No usable cuda device: CUDA cuDevicePrimaryCtxRetain failed: out of memory (2)"), so they skipped, still reported
+`Failed: 0`, and the parents read files nobody wrote (reproduced on an RTX 4090 filled to 250 MiB free after the parent opened its device).
+Since #2161 every Vulkan.Tests child run goes through `ChildTestRun.Run`, which fails the parent with the child's reason when the child
+could not open the device, and `: out of memory (2)` (any CUDA driver call's out-of-memory text) counts as a placement OOM, so such a night
+files under "on a shared GPU".
 #1679 (Qwen3-TTS 1.7B VoiceDesign, "needs 0.24 GiB, group 'input' (0.00 GiB) has no room") passed CPU + Vulkan on an idle RTX 4090; on fedora-ws
 its checkpoint came from ModelScope (`uvx modelscope download --model Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local_dir
 ~/models/tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign`) because Hugging Face answered "not found" for that repo on 2026-12-05.

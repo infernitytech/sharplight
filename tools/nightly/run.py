@@ -269,19 +269,34 @@ def run_suite(worktree, suite, env, result_xml, log, timeout_minutes, filters=()
     return code, time.time() - started
 
 
+class Failures(dict):
+    """{test key: (display name, message)} of a result XML; cases counts the failed test cases (#2158: a theory's cases share a key)."""
+
+    cases = 0
+
+
 def results(result_xml):
-    """{test key: failure message} of the failed tests, and the count of all tests; None when there is no result file."""
+    """{test key: (display name, message)} of the failed tests (a Failures), and the count of all tests; None when there is no result
+    file. The key is type.method, the -method filter of the probes and the key of the state, so the failed cases of a theory share
+    one entry (#2158; before, the last case overwrote the others): its name lists them all, and its message is the first that is not
+    a GPU placement OOM (so a shared-GPU OOM of one case does not excuse another case's real failure), else all messages."""
     if not result_xml.exists():
         return None, 0
     root = ET.parse(result_xml).getroot()
-    failed = {}
+    cases = {}
     total = 0
     for test in root.iter("test"):
         total += 1
         if test.get("result") == "Fail":
             failure = test.find("failure")
             message = "".join(failure.itertext()).strip() if failure is not None else ""
-            failed[f"{test.get('type')}.{test.get('method')}"] = (test.get("name"), message)
+            cases.setdefault(f"{test.get('type')}.{test.get('method')}", []).append((test.get("name"), message))
+    failed = Failures()
+    for key, entries in cases.items():
+        names = "; ".join(name for name, _ in entries)
+        other = [message for _, message in entries if not gpu_occupancy.is_placement_oom(message)]
+        failed[key] = (names, other[0] if other else "\n\n".join(message for _, message in entries))
+        failed.cases += len(entries)
     return failed, total
 
 
@@ -588,7 +603,7 @@ def main():
         (code, seconds), occupancy = gpu.watched(suite, run) if gpu else (run(), None)
         failed, total = results(xml)
         suite_results[suite] = {"exit": code, "seconds": round(seconds), "total": total,
-                                "failed": None if failed is None else len(failed)}
+                                "failed": None if failed is None else getattr(failed, "cases", len(failed))}
         if occupancy:
             suite_results[suite]["gpu"] = occupancy
         for test, (name, message) in (failed or {}).items():
@@ -608,10 +623,13 @@ def main():
             good = state["suites"][suite]["last_commit"]
             culprits.update(bisect(worktree, suite, env, tests, good, head, run_dir, log, options.max_probes, options.suite_timeout,
                                    cap, gpu))
-    elif new and gpu:
-        # Nothing probed (#1686): a GPU placement OOM of the full run on a shared GPU is not blamed on the merges either.
+    if new and gpu:
+        # Nothing probed (#1686), or the probe at head passed (#2159: 6 TextToSpeech tests failed with placement OOMs while an agent's
+        # BatchBench held 87 % of the GPU, and passed alone once it had gone): a GPU placement OOM of the full run on a shared GPU is
+        # the shared-GPU case, not a leak or an interaction between tests. A test the probe reproduced keeps its bisect result.
         for test, (_, message, suite) in new.items():
-            if gpu.shared_oom(message, suite_results[suite].get("gpu")):
+            if (options.no_bisect or culprits.get(test, "probed") is None) and \
+                    gpu.shared_oom(message, suite_results[suite].get("gpu")):
                 culprits[test] = "shared"
 
     # Tests that passed when probed alone at head (#1637) or failed with a GPU placement OOM on a shared GPU (#1686): one draft per
