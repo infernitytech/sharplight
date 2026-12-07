@@ -169,6 +169,44 @@ conversation.push_audio(&question)?;
 conversation.finish()?;
 ```
 
+## Vision, generation and audio tasks
+
+Images go in as `Image` (`PixelFormat` RGB8 / RGBA8 / BGRA8 / GRAY8, an optional stride; borrowed during the call); generated images,
+masks, frames and maps come back as owned values whose large arrays the library wrote straight into their `Vec`s (no copy).
+
+```rust
+use sharplight::{Image, ImageGenerationOptions, MeshView, SegmentPrompt, VisionOptions};
+
+let picture = Image::rgb(320, 240, pixels);
+resnet.classify_image::<&str>(&picture, &[], &VisionOptions { top_k: 3, ..Default::default() })?.label();
+siglip.classify_image(&picture, &["a photo of a dog", "a red square"], &Default::default())?;  // zero-shot
+let boxes = detr.detect_objects(&picture, &VisionOptions { score_threshold: Some(0.3), ..Default::default() })?;
+let depth = depth_model.estimate_depth(&picture, &Default::default())?;          // width * height floats
+let encoded = sam.encode_image(&picture, &Default::default())?;                  // encode once, prompt many times
+let masks = encoded.segment(&SegmentPrompt::point(160.0, 120.0), &Default::default())?.masks;
+
+let images = flux.generate_image_with("a cat", &ImageGenerationOptions { steps: 4, seed: Some(7), ..Default::default() }, |p| {
+    println!("{:?} {}/{}", p.phase, p.step, p.total_steps);                     // previews in p.previews
+})?;
+let video = cogvideo.generate_video("a cat", &Default::default())?;            // frames, fps, optional sound track
+let mesh = triposr.generate_mesh(&[MeshView::from(picture)], &Default::default())?;
+
+let speech_parts = silero.detect_voice(&audio.samples, audio.sample_rate, audio.channels, &Default::default())?.segments;
+let stems = demucs.separate_audio(&audio.samples, audio.sample_rate, audio.channels, &Default::default())?.stems;
+let codes = encodec.encode_audio(&audio.samples, audio.sample_rate, audio.channels, &Default::default())?;
+let back = encodec.decode_audio(&codes, &Default::default())?.audio;
+let music = musicgen.generate_music("lo-fi beat", &Default::default())?.audio;
+```
+
+Large float results can go into your own buffers (`Output`): `embed_into`, `embed_multi_vector_into` and `synthesize_speech_into` let
+the library write the values / samples straight into a `Vec<f32>` (resized), a slice, or the buffers a closure hands out per array.
+
+```rust
+let mut values = Vec::new();
+let e = embedder.embed_into(&texts, &Default::default(), &mut sharplight::Output::vec(&mut values))?;
+// values.len() == e.len() * e.dimensions; e.values is empty
+```
+
 ## Errors and callbacks
 
 Every call returns `sharplight::Result<T>`; `Error::status()` is the C API's status (`InvalidArgument`, `InvalidState`, `File`,
@@ -177,8 +215,3 @@ Every call returns `sharplight::Result<T>`; `Error::status()` is the C API's sta
 
 Callbacks never unwind into the library: a panic in a progress, text or audio callback stops its further calls, and once the C call
 returned the panic continues on the caller's thread. Log callbacks run on any thread at once; a panic there is swallowed.
-
-## Not wrapped yet
-
-Audio tasks, vision, image / video / 3D generation and output allocators are in `sharplight::sys` only for now (docs/rust.md
-"Coverage").

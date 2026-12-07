@@ -13,7 +13,8 @@ the artifact ``models/python-task-models-issue-2046.tar.gz`` (extract into ``~/m
     CODEC_MODEL             encodec.slm           facebook/encodec_24khz (audio codec)
 
 Vision defaults are the real small models of ``~/models/vision/slm`` (resnet-18, siglip-base-patch16-224, rtdetr-r18vd,
-depth-anything-v2-small, sam2.1-hiera-tiny, segformer-b0-ade-512, pp-ocrv5-mobile, real-esrgan-x4plus). Without a default (only through
+depth-anything-v2-small, sam2.1-hiera-tiny, segformer-b0-ade-512, pp-ocrv5-mobile, real-esrgan-x4plus; all but the last two are the
+artifact ``models/vision-slm-issue-2105.tar.gz``). Without a default (only through
 the variables): ENHANCE_MODEL, MESH_MODEL, AUDIO_EMBED_MODEL, SEPARATION_MODEL, MUSIC_MODEL.
 """
 
