@@ -299,8 +299,10 @@ library reads models and writes its cache whatever the other flags say. Deno rea
 
 - `bun install` reports a blocked postinstall of koffi: that is fine, koffi's binaries come from its platform packages, not that script.
 - `deno compile` makes a working single executable; ship the library folder next to it (lookup step 3) or set `SHARPLIGHT_LIBRARY`.
-- `bun build --compile` does not embed koffi's native module yet: build with `--external koffi` and keep a `node_modules` with koffi in
-  the working folder, or run the script with `bun`.
+- `bun build --compile app.js --outfile app` makes a working single executable: it embeds koffi's native module. Ship the library folder
+  next to it (lookup step 3) or set `SHARPLIGHT_LIBRARY`. To build for another platform (`--target=bun-linux-x64`, ...) install that
+  platform's koffi package first, e.g. `bun install --os=linux --cpu=x64`; otherwise the executable fails at start with "Cannot find the
+  native Koffi module".
 - Thread pools differ (see "Thread pool" below): `UV_THREADPOOL_SIZE` applies to Node only; Bun and Deno run the calls on pools of their
   own that did not hold up a further call with 24 requests running.
 - The WAV helpers use `node:fs`, which both provide; the test suite runs under `bun test` and `deno test` as well.
