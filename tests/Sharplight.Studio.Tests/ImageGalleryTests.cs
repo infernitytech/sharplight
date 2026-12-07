@@ -184,6 +184,19 @@ public sealed class ImageGalleryTests
     }
 
     [Fact]
+    public void NewIds_MadeOnSeveralThreadsAtOnce_AreUnique()
+    {
+        // With 24 random bits two of 2,000 ids made in the same milliseconds collided in ~1.7 % of batches (#2142).
+        var ids = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.For(0, 20000, new ParallelOptions { MaxDegreeOfParallelism = 4 }, _ =>
+        {
+            ids.Add(ImageGalleryStore.NewId());
+            ids.Add(Sharplight.Studio.Services.Pages.PageArchive.NewId());
+        });
+        Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
     public Task OpeningAGalleryOf2000Images_DoesNotBlockTheUiThread() => HeadlessApp.RunAsync(async () =>
     {
         using var services = new TestServices(dispatcher: new Sharplight.Studio.Platform.AvaloniaDispatcher());
