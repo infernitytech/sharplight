@@ -1,0 +1,2 @@
+Model 'gemma-4-E4B-it-FP8-dynamic' loaded in 9658 ms (estimated 21995 MiB, resident 21715 MiB).
+Serving ~/models/s1292/gemma-4-E4B-it-FP8-dynamic with the batching engine on http://127.0.0.1:18452
