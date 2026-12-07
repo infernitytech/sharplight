@@ -179,7 +179,7 @@ void nms_class(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Nm
         }
     }
     AllMemoryBarrierWithGroupSync();
-    uint n = sCount;
+    uint n = SL_UNIFORM(sCount);   // bounds the sort's barrier loops: a workgroup read, non-uniform to WGSL's analysis (#2146)
     uint slots = 2u;
     while (slots < n)
     {
