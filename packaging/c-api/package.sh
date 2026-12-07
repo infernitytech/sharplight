@@ -4,8 +4,9 @@
 # Lays out a published C API library (dotnet publish src/Sharplight.Native -r RID) as the release package of that runtime and
 # archives it (docs/c-api.md "Distribution"):
 #
-#   OUT_DIR/sharplight-c-VERSION-RID/            include/sharplight.h, lib/ (the library, Slang, the Windows import library; linux-x64 /
-#                                                win-x64 also NVRTC and the CUDA floating-point headers, #1120), LICENSE,
+#   OUT_DIR/sharplight-c-VERSION-RID/            include/sharplight.h, include/sharplight/*.hpp (the C++ bindings, #2117), lib/ (the
+#                                                library, Slang, the Windows import library; linux-x64 / win-x64 also NVRTC and the CUDA
+#                                                floating-point headers, #1120), lib/cmake/Sharplight/ (find_package(Sharplight)), LICENSE,
 #                                                THIRD-PARTY-NOTICES.md, licenses/ (linux-x64 / win-x64 with NVIDIA's CUDA EULA), README.md
 #   OUT_DIR/sharplight-c-VERSION-RID.tar.gz      (.zip for win-*): that folder
 #   OUT_DIR/sharplight-c-VERSION-RID-symbols.*   debug information (.dbg, .dSYM, .pdb), not needed at run time
@@ -110,6 +111,15 @@ if [[ -n "$slang_bionic" ]]; then
     cp "$slang_bionic" "$package/lib/libslang-compiler.so"
 fi
 cp "$repo/src/Sharplight.Native/include/sharplight.h" "$package/include/"
+# The header-only C++17 bindings (#2117, bindings/cpp, docs/cpp.md) and the CMake package config: find_package(Sharplight) on the unpacked
+# package gives sharplight::native and sharplight::cpp. The version file takes the release's major.minor.patch (no prerelease suffix:
+# CMake versions are numeric) and accepts requests of the same major.minor (0.x: minor versions break the API) up to that version.
+mkdir -p "$package/include/sharplight" "$package/lib/cmake/Sharplight"
+cp "$repo"/bindings/cpp/include/sharplight/*.hpp "$package/include/sharplight/"
+cp "$repo/bindings/cpp/cmake/SharplightConfig.cmake" "$package/lib/cmake/Sharplight/"
+cmake_version="${version%%-*}"
+cmake_version="${cmake_version%%+*}"
+sed "s/@SHARPLIGHT_VERSION@/$cmake_version/" "$repo/bindings/cpp/cmake/SharplightConfigVersion.cmake.in" > "$package/lib/cmake/Sharplight/SharplightConfigVersion.cmake"
 cp "$repo/LICENSE" "$package/LICENSE"
 cp "$here/THIRD-PARTY-NOTICES.md" "$here/README.md" "$package/"
 cp "$here/licenses/"* "$package/licenses/"

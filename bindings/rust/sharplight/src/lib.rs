@@ -1,5 +1,6 @@
 //! Rust bindings of [Sharplight](https://github.com/infernitytech/sharplight), an inference engine for LLMs, speech recognition and
-//! synthesis, embeddings, reranking, classification, entities, decisions, forecasting and more, on CUDA, Vulkan, Metal and the CPU.
+//! synthesis, embeddings, reranking, classification, entities, decisions, forecasting, vision, image / video / 3D generation, audio
+//! tasks and more, on CUDA, Vulkan, Metal and the CPU.
 //!
 //! The crate calls Sharplight's C API, the NativeAOT library `Sharplight.Native` (no .NET runtime needed), which it loads at run time
 //! (`sharplight-sys`): from [`load_library`], `SHARPLIGHT_LIBRARY` (the file or its folder), the folder of the executable or the
@@ -20,22 +21,32 @@
 //! # Ok::<(), sharplight::Error>(())
 //! ```
 //!
-//! Handles ([`Engine`], [`Model`], [`Cancellation`]) are `Send + Sync` and cheap to clone; results are copied out of the library's
-//! memory. Callbacks never unwind into the library: a panic in one is held and continues once the call returned. The C contract
+//! Handles ([`Engine`], [`Model`], [`Cancellation`]) are `Send + Sync` and cheap to clone; results are owned Rust values (large arrays
+//! such as pixels, samples and embeddings are written by the library straight into their `Vec`s; [`Output`] places them in your own
+//! buffers). Callbacks never unwind into the library: a panic in one is held and continues once the call returned. The C contract
 //! (threads, ownership) is docs/c-api.md; this crate's guide is docs/rust.md.
 
+mod audio_tasks;
 mod cancel;
 mod chat;
 mod engine;
 mod error;
+mod generation;
 mod image;
 mod model;
+mod output;
 mod sessions;
 mod tasks;
 mod text_tasks;
 mod util;
+mod vision;
 mod wav;
 
+pub use audio_tasks::{
+    AudioClassification, AudioClassificationOptions, AudioCodecOptions, AudioCodes, AudioEmbeddingOptions, AudioGenerationOptions,
+    AudioProgress, GeneratedAudio, LongAudio, MusicOptions, Separation, SeparationOptions, Stem, VoiceActivity, VoiceActivityOptions,
+    VoiceSegment,
+};
 pub use cancel::Cancellation;
 pub use chat::{ChatRequest, ChatResult, ChatStream, FinishReason, Message, Part, Tool, ToolCall, ToolChoice};
 pub use engine::{
@@ -43,8 +54,14 @@ pub use engine::{
     RestartRequired,
 };
 pub use error::{Error, Result, Status};
+pub use generation::{
+    ColorCorrection, GeneratedImages, GenerationPhase, GenerationProgress, ImageControl, ImageGenerationInfo, ImageGenerationOptions, Mesh,
+    MeshGenerationInfo, MeshGenerationOptions, MeshView, Side, Video, VideoEnhancementInfo, VideoEnhancementOptions, VideoGenerationInfo,
+    VideoGenerationOptions,
+};
 pub use image::{Image, PixelFormat};
 pub use model::{LoadOptions, LoadStatistics, Model, ModelInfo, ModelOptions, ModelState, Phase, Progress, TaskInfo};
+pub use output::Output;
 pub use sessions::{
     ConversationEvent, ConversationOptions, ConversationSampling, Events, LiveTranscription, LiveTranscriptionOptions, SpeechConversation,
     TranscriptKind, TranscriptUpdate,
@@ -58,6 +75,10 @@ pub use text_tasks::{
     Forecast, ForecastOptions, Forecasts, MultiVectorEmbeddings, MultiVectorOptions, Question, QuestionKind, Segment, SegmentRole,
     SpanScores, SpanScoringOptions, SparseEmbeddingOptions, SparseEmbeddings, SparseVector, TextEntities, TokenClassificationOptions,
     ZeroShotOptions,
+};
+pub use vision::{
+    BoundingBox, DepthMap, DetectedObject, Detections, EncodedImage, ImageClassification, SegmentMask, SegmentPoint, SegmentPrompt,
+    Segmentation, SemanticSegmentation, TextRecognition, TextRegion, Upscaled, VisionOptions,
 };
 pub use wav::{parse_wav, read_wav, write_wav};
 

@@ -1,6 +1,10 @@
-// Sharplight HIP compatibility layer: what the CUDA C++ Slang generates expects from the CUDA headers, on HIP (hiprtc,
-// wave32 RDNA targets). HIP's own *_sync builtins insist on 64-bit masks while Slang's prelude and the kernels pass 32-bit
-// ones (a warp has 32 lanes): the wave32 forms are defined here under sl_ names, and macros send the CUDA names to them.
+// Sharplight HIP compatibility layer: what the CUDA C++ Slang generates expects from the CUDA headers, on HIP (hiprtc).
+// The kernels' CUDA forms assume 32-lane warps (lane = thread index & 31, 32-bit masks, shuffles within 32 lanes). RDNA runs
+// 32-lane wavefronts; CDNA (gfx9: MI200 / MI300 / MI350) runs 64-lane ones, where the same code runs as two logical 32-lane
+// warps per wavefront: shuffles take a width of 32 (HIP's __shfl* stay within the lane's half), ballots and the active mask
+// return the 32 bits of the lane's half (bits 32-63 of the 64-bit ballot for lanes 32-63), and a warp barrier is a wavefront
+// barrier. HIP's own *_sync builtins insist on 64-bit masks while Slang's prelude and the kernels pass 32-bit ones: these forms
+// are defined here under sl_ names, and macros send the CUDA names to them.
 #define SL_HIP 1
 typedef __hip_internal::int8_t int8_t;
 typedef __hip_internal::uint8_t uint8_t;
@@ -14,12 +18,65 @@ typedef long intptr_t;
 typedef unsigned long uintptr_t;
 typedef __hip_bfloat16 __nv_bfloat16;
 typedef __hip_bfloat162 __nv_bfloat162;
+#if HIP_FP8_TYPE_OCP
 typedef __hip_fp8_e4m3 __nv_fp8_e4m3;
 typedef __hip_fp8_e5m2 __nv_fp8_e5m2;
+#else
+// gfx942 (MI300) has only the FNUZ 8-bit floats in HIP's headers (another exponent bias and NaN encoding). CUDA's types are the OCP
+// formats the weights are stored in, so they are software OCP E4M3 / E5M2 here (conversions from float saturate to the largest
+// finite value, as CUDA's __NV_SATFINITE constructors; NaN stays NaN). No kernel computes in them so far (Slang's prelude names them).
+struct __nv_fp8_e4m3
+{
+    unsigned char __x;
+    __nv_fp8_e4m3() = default;
+    __device__ explicit __nv_fp8_e4m3(float f)
+    {
+        unsigned sign = __float_as_uint(f) >> 31 << 7;
+        float a = fminf(fabsf(f), 448.0f);
+        unsigned bits;
+        if (f != f) { bits = 0x7f; }
+        else if (a < 0.015625f) { bits = (unsigned)rintf(a * 512.0f); } // subnormal: m * 2^-9 (m = 8 is the smallest normal)
+        else
+        {
+            int e;
+            float m = frexpf(a, &e); // a = m * 2^e, m in [0.5, 1)
+            unsigned q = (unsigned)rintf((m * 2.0f - 1.0f) * 8.0f);
+            bits = (unsigned)(e - 1 + 7) << 3;
+            bits = q == 8 ? bits + 8 : bits | q;
+            bits = bits > 0x7e ? 0x7e : bits;
+        }
+        __x = (unsigned char)(bits | sign);
+    }
+    __device__ explicit __nv_fp8_e4m3(__half h) : __nv_fp8_e4m3(__half2float(h)) {}
+    __device__ operator float() const
+    {
+        unsigned e = (__x >> 3) & 15, m = __x & 7;
+        float v = e == 15 && m == 7 ? __int_as_float(0x7fc00000) : e == 0 ? m * 0.001953125f : ldexpf(1.0f + m * 0.125f, (int)e - 7);
+        return __x & 0x80 ? -v : v;
+    }
+    __device__ operator __half() const { return __float2half((float)*this); }
+};
+struct __nv_fp8_e5m2
+{
+    unsigned char __x;
+    __nv_fp8_e5m2() = default;
+    __device__ explicit __nv_fp8_e5m2(float f)
+    {
+        // The upper byte of the half, rounded to nearest even; finite values saturate at 57344 (0x7b).
+        unsigned h = __half_as_ushort(__float2half(fminf(fmaxf(f, -57344.0f), 57344.0f)));
+        __x = f != f ? 0x7f : (unsigned char)((h + 0x7f + ((h >> 8) & 1)) >> 8);
+    }
+    __device__ explicit __nv_fp8_e5m2(__half h) : __nv_fp8_e5m2(__half2float(h)) {}
+    __device__ operator float() const { return __half2float(__ushort_as_half((unsigned short)(__x << 8))); }
+    __device__ operator __half() const { return __ushort_as_half((unsigned short)(__x << 8)); }
+};
+#endif
 
-__device__ __forceinline__ unsigned sl__activemask() { return __builtin_amdgcn_ballot_w32(true); }
+// The 32 bits of a 64-bit ballot that belong to the calling lane's logical warp (on wave32 the lane id is below 32: the low half).
+__device__ __forceinline__ unsigned sl__warp_bits(unsigned long long ballot) { return __builtin_amdgcn_wavefrontsize() == 64 ? (unsigned)(ballot >> (__lane_id() & 32u)) : (unsigned)ballot; }
+__device__ __forceinline__ unsigned sl__activemask() { return sl__warp_bits(__builtin_amdgcn_ballot_w64(true)); }
 __device__ __forceinline__ void sl__syncwarp(unsigned mask = 0xffffffffu) { __builtin_amdgcn_wave_barrier(); __builtin_amdgcn_fence(__ATOMIC_RELEASE, "wavefront"); __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "wavefront"); }
-__device__ __forceinline__ unsigned sl__ballot_sync(unsigned mask, int predicate) { return __builtin_amdgcn_ballot_w32(predicate != 0) & mask; }
+__device__ __forceinline__ unsigned sl__ballot_sync(unsigned mask, int predicate) { return sl__warp_bits(__builtin_amdgcn_ballot_w64(predicate != 0)) & mask; }
 __device__ __forceinline__ int sl__any_sync(unsigned mask, int predicate) { return sl__ballot_sync(mask, predicate) != 0; }
 __device__ __forceinline__ int sl__all_sync(unsigned mask, int predicate) { return sl__ballot_sync(mask, predicate) == (mask & sl__activemask()); }
 template<class T> __device__ __forceinline__ T sl__shfl_sync(unsigned mask, T v, int lane, int width = 32) { return __shfl(v, lane, width); }

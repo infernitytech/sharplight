@@ -8,11 +8,12 @@ use sharplight_sys as sys;
 
 use crate::error::{check, Error, Result, Status};
 use crate::image::{images_ptr, raw_images, Image};
+use crate::output::{Buffers, Output};
 use crate::tasks::{cancel_ptr, read_classifications, TextClassification};
 use crate::util::{self, field, Arena, Owned};
 use crate::{Cancellation, Model};
 
-fn embed_flags(query: bool, document: bool, no_truncate: bool) -> u32 {
+pub(crate) fn embed_flags(query: bool, document: bool, no_truncate: bool) -> u32 {
     let mut flags = 0;
     if query {
         flags |= sys::SHARPLIGHT_EMBED_QUERY;
@@ -74,6 +75,11 @@ impl MultiVectorEmbeddings {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Vectors of all texts.
+    pub fn rows_total(&self) -> usize {
+        self.offsets.last().copied().unwrap_or(0)
     }
 
     /// Vectors of text `index`.
@@ -635,12 +641,74 @@ pub struct Forecasts {
     pub total_ms: f64,
 }
 
+/// A multi-vector result without its vectors.
+fn read_multi_vector(r: &Owned<sys::sharplight_multi_vector_result>) -> MultiVectorEmbeddings {
+    let p = r.ptr as *const sys::sharplight_multi_vector_result;
+    type T = sys::sharplight_multi_vector_result;
+    let count = field!(p, T, count);
+    // SAFETY: arrays of the result with their sizes (offsets first: it gives the row count).
+    unsafe {
+        let offsets = util::slice(field!(p, T, offsets, ptr::null()), count + 1);
+        let rows = offsets.last().copied().unwrap_or(0);
+        MultiVectorEmbeddings {
+            dimensions: field!(p, T, dimensions) as usize,
+            values: Vec::new(),
+            token_ids: util::slice(field!(p, T, token_ids, ptr::null()), rows),
+            token_counts: util::slice(field!(p, T, token_counts, ptr::null()), count),
+            offsets: if offsets.is_empty() { vec![0] } else { offsets },
+            total_tokens: field!(p, T, total_tokens),
+            total_ms: field!(p, T, total_ms),
+        }
+    }
+}
+
 // ---- The calls ---------------------------------------------------------------------------------------------------------------------
 
 impl Model {
     /// Embeds texts as one vector per token on a late-interaction model (ColBERT; task "multi-vector-embedding"). Score a query against
     /// a document with [`MultiVectorEmbeddings::max_sim`].
     pub fn embed_multi_vector<S: AsRef<str>>(&self, texts: &[S], options: &MultiVectorOptions) -> Result<MultiVectorEmbeddings> {
+        let buffers = Buffers::default();
+        let output = buffers.raw();
+        let r = self.multi_vector_raw(texts, options, &output)?;
+        let mut e = read_multi_vector(&r);
+        // SAFETY: rows * dimensions floats.
+        e.values = unsafe {
+            buffers.take(
+                field!(r.ptr as *const sys::sharplight_multi_vector_result, sys::sharplight_multi_vector_result, vectors, ptr::null()),
+                e.rows_total() * e.dimensions,
+            )
+        };
+        Ok(e)
+    }
+
+    /// Embeds texts as one vector per token into `out` (see [`crate::Output`]): the vectors go straight into the caller's buffer; the
+    /// result's `values` stays empty (`offsets` index rows of `out`).
+    pub fn embed_multi_vector_into<S: AsRef<str>>(
+        &self,
+        texts: &[S],
+        options: &MultiVectorOptions,
+        out: &mut Output<'_>,
+    ) -> Result<MultiVectorEmbeddings> {
+        let output = out.begin();
+        let r = out.end(self.multi_vector_raw(texts, options, &output))?;
+        let e = read_multi_vector(&r);
+        // SAFETY: rows * dimensions floats.
+        unsafe {
+            out.settle(
+                field!(r.ptr as *const sys::sharplight_multi_vector_result, sys::sharplight_multi_vector_result, vectors, ptr::null()),
+                e.rows_total() * e.dimensions,
+            )?
+        };
+        Ok(e)
+    }
+
+    fn multi_vector_raw<S: AsRef<str>>(
+        &self,
+        texts: &[S],
+        options: &MultiVectorOptions,
+        output: *const sys::sharplight_output_allocator,
+    ) -> Result<Owned<sys::sharplight_multi_vector_result>> {
         let lib = self.lib();
         let mut arena = Arena::default();
         let list = arena.strs(texts)?;
@@ -648,29 +716,11 @@ impl Model {
             struct_size: std::mem::size_of::<sys::sharplight_multi_vector_options>() as u32,
             flags: embed_flags(options.query, options.document, options.no_truncate),
             cancellation: cancel_ptr(&options.cancellation),
-            output: ptr::null(),
+            output,
         };
         let mut result = ptr::null_mut();
         check(lib, |e| unsafe { lib.sharplight_model_embed_multi_vector(self.ptr(), list, texts.len(), &raw, &mut result, e) })?;
-        let r = Owned::new(lib, result)?;
-        let p = r.ptr as *const sys::sharplight_multi_vector_result;
-        type T = sys::sharplight_multi_vector_result;
-        let count = field!(p, T, count);
-        let dimensions = field!(p, T, dimensions) as usize;
-        // SAFETY: arrays of the result with their sizes (offsets first: it gives the row count).
-        unsafe {
-            let offsets = util::slice(field!(p, T, offsets, ptr::null()), count + 1);
-            let rows = offsets.last().copied().unwrap_or(0);
-            Ok(MultiVectorEmbeddings {
-                dimensions,
-                values: util::slice(field!(p, T, vectors, ptr::null()), rows * dimensions),
-                token_ids: util::slice(field!(p, T, token_ids, ptr::null()), rows),
-                token_counts: util::slice(field!(p, T, token_counts, ptr::null()), count),
-                offsets: if offsets.is_empty() { vec![0] } else { offsets },
-                total_tokens: field!(p, T, total_tokens),
-                total_ms: field!(p, T, total_ms),
-            })
-        }
+        Owned::new(lib, result)
     }
 
     /// Embeds texts as sparse vocabulary-weight vectors on a learned-sparse model (SPLADE; task "sparse-embedding"). Score with

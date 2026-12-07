@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!--
+    Browser sample (docs/web.md, #2126): a chat model in a web page. The engine (Core, the CPU provider, the GGUF importer) runs on .NET's
+    Mono WebAssembly runtime inside a web worker; wwwroot/worker.js downloads the GGUF, caches it in the origin private file system and
+    streams it into the runtime's linear memory, and WebChat.cs ([JSExport] / [JSImport]) streams the tokens back. Needs the wasm-tools
+    workload, hence not in Sharplight.slnx. Publish: dotnet publish samples/Sharplight.WebSample -c Release (add -p:RunAOTCompilation=true
+    for the ~4x faster ahead-of-time build); serve bin/Release/net11.0/publish/wwwroot over HTTP(S).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <!--
+      The worker imports _framework/dotnet.js by name: import maps (how fingerprinted names reach index.html) do not apply to workers.
+    -->
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
+    <!--
+      The model lives in linear memory. The prebuilt runtime (dotnet.native.wasm) caps it at 2 GiB; relinking with Emscripten raises the cap
+      to wasm32's 4 GiB. SHARPLIGHT_WASM_MAX_HEAP=0 keeps the prebuilt runtime (faster interpreter builds, 2 GiB).
+    -->
+    <EmccMaximumHeapSize Condition="'$(SHARPLIGHT_WASM_MAX_HEAP)' != '0'">4294967296</EmccMaximumHeapSize>
+    <WasmBuildNative Condition="'$(SHARPLIGHT_WASM_MAX_HEAP)' != '0'">true</WasmBuildNative>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <ProjectReference Include="../../src/Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
+  </ItemGroup>
+</Project>

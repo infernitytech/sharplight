@@ -42,4 +42,15 @@ internal static class DenseMath
 
         return y;
     }
+
+    /// <summary>Adds <paramref name="values"/> element-wise to <paramref name="target"/>.</summary>
+    /// <param name="target">The accumulator.</param>
+    /// <param name="values">The added values (at least as long as <paramref name="target"/>).</param>
+    internal static void AddInPlace(Span<float> target, ReadOnlySpan<float> values)
+    {
+        for (int i = 0; i < target.Length; i++)
+        {
+            target[i] += values[i];
+        }
+    }
 }

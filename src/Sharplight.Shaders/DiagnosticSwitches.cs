@@ -1820,6 +1820,16 @@ internal static class DiagnosticSwitches
     public static bool Fp8OutputBf16 { get; } = IsNotZero("SHARPLIGHT_FP8_OUT_BF16");
 
     /// <summary>
+    /// Whether CUDA's FP4 GEMM (gemm_fp4_native.cu, its single-product and q / k / v multi-output forms, <c>Y_BF16</c>) stores the outputs that
+    /// <see cref="QkvOutputBf16"/> describes (an attention layer's q / k / v, read by <c>rope_qkv</c> and plain elementwise groups) as bf16 under
+    /// every matrix precision except <c>MatrixPrecision.Full</c> (#1963; <see cref="Fp8OutputBf16"/>'s rule: the products read E2M1 activations
+    /// and weights, and vLLM's FP4 GEMMs write bf16). From the GEMM's first row (every step: a row's q / k / v are the same alone and in a batch).
+    /// Default on; <c>SHARPLIGHT_FP4_OUT_BF16=0</c> keeps them f32 outside Reduced. Needs <see cref="GemmOutputBf16"/> and <see cref="QkvOutputBf16"/>
+    /// not 0. A load that sets <c>TaskLoadOptions.Performance.Bf16ProjectionOutputs</c> decides instead of this rule.
+    /// </summary>
+    public static bool Fp4OutputBf16 { get; } = IsNotZero("SHARPLIGHT_FP4_OUT_BF16");
+
+    /// <summary>
     /// Whether a row norm read by fp8 GEMMs and f16 tensor-core GEMMs at once writes the E4M3 rows of the former and the f16 copy of the
     /// latter at prefill sizes (#1214: a gated DeltaNet layer's pre-norm; <c>SHARPLIGHT_NORM_MIXED_COPIES=0</c>: the readers convert
     /// the f32 rows themselves).
@@ -2255,6 +2265,13 @@ internal static class DiagnosticSwitches
     /// GraphLowerer.NativeFp8DualTailSplit). Null: on.
     /// </summary>
     public static bool? Fp8DualTailSplit { get; } = ReadBool("SHARPLIGHT_FP8_DUAL_TAIL_SPLIT");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_DECODE_TWO_BLOCKS=0</c> (#2027): the 64-row decode tiles of the FP8 GEMMs keep their four-stage ring (one block per SM)
+    /// where their blocks fill one to two waves, instead of two stages that put two blocks on each SM (GraphLowerer.NativeFp8TwoBlockDecode).
+    /// Null: on.
+    /// </summary>
+    public static bool? Fp8DecodeTwoBlocks { get; } = ReadBool("SHARPLIGHT_FP8_DECODE_TWO_BLOCKS");
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: where the device has <c>block_scaled_fp8</c>, run the 128-row tiles of the FP8 GEMM on the

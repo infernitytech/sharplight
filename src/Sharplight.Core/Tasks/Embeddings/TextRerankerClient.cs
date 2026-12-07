@@ -1,4 +1,8 @@
+using Sharplight.Graph;
+using Sharplight.Graph.Optimization;
+using Sharplight.Tensors;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
 
@@ -7,7 +11,9 @@ namespace Sharplight.Embeddings;
 /// <summary>
 /// The built-in <see cref="ITextReranker"/>: cross-encoders read "query, document" as one pair through the model's
 /// <see cref="WellKnown.ClassifyGraph"/>; decoder rerankers (causal attention) get a judging prompt and score P(yes) from the last
-/// token's "yes" / "no" logits. Documents are batched as packed sequences.
+/// token's "yes" / "no" logits. Documents are batched as packed sequences. A decoder reranker computes the part of the prompt that every
+/// candidate shares (judging prompt, instruction and query) once per pass (#2074): its graph takes prefix spans (<see cref="PrefixSpans"/>,
+/// <see cref="SharedPrefixSpans"/>) and each candidate's rows continue the shared rows.
 /// </summary>
 internal sealed class TextRerankerClient : ITextReranker
 {
@@ -55,7 +61,58 @@ internal sealed class TextRerankerClient : ITextReranker
 
         MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
         Metadata = new TaskClientMetadata(ModelKinds.TextReranking, def.Name, def.Architecture);
-        _runner = TextEmbedderClient.Compile(model, WellKnown.ClassifyGraph, WellKnown.LogitsOutput);
+        bool halfProducts = model.Options.Performance.F16RerankerAttention ?? model.Options.CompileMatrixPrecision() != MatrixPrecision.Full;
+        bool sharedPrefix = Kind == RerankerKind.YesNo && Llm.DiagnosticSwitches.RerankerSharedPrefix;
+        _runner = TextEmbedderClient.Compile(model, WellKnown.ClassifyGraph, WellKnown.LogitsOutput,
+            prepare: !halfProducts && !sharedPrefix ? null : graph =>
+            {
+                graph = halfProducts ? HalfAttentionProducts(graph) : graph;
+                return sharedPrefix ? SharedPrefixSpans(graph) : graph;
+            });
+    }
+
+    /// <summary>
+    /// The graph with prefix spans [T, 4] (<see cref="PrefixSpans"/>) instead of the [T, 2] row spans, so a pass can lead with the rows every
+    /// candidate shares (#2074): when the row spans feed only causal <see cref="StandardOps.Attention"/> nodes that take prefix spans; else the
+    /// graph unchanged.
+    /// </summary>
+    internal static ComputeGraph SharedPrefixSpans(ComputeGraph graph)
+    {
+        if (graph.TryInput(InputRole.RowSpans) is not { Rank: 2 } spans || spans.Shape[1] != Dim.Of(2))
+        {
+            return graph;
+        }
+
+        var users = graph.Nodes.Where(n => n.Inputs.Contains(spans) || n.Writes.Contains(spans)).ToList();
+        if (users.Count == 0 || users.Any(n => n.Op != StandardOps.Attention || n.Inputs.Count(v => v == spans) != 1 || DisentangledAttention.LeadingInputs(n) != 4
+                                              || n.Inputs[3] != spans || !n.Attributes.Get("causal", false)))
+        {
+            return graph;
+        }
+
+        var rewriter = new GraphRewriter(graph);
+        rewriter.ReplaceInput(spans, new Shape(spans.Shape[0], Dim.Of(PrefixSpans.Columns)));
+        var built = rewriter.Build();
+        return built.Nodes.Any(n => PrefixSpans.Invalid(n) is not null) ? graph : built;
+    }
+
+    /// <summary>
+    /// The graph with f16 products in its attention (<see cref="StandardOps.F16ProductsAttribute"/> on every <see cref="StandardOps.Attention"/>
+    /// node): tensor-core flash attention with one f16 product per multiply-add instead of the split-f16 products strict precision takes over
+    /// f32 queries and keys (#2059; <see cref="PerformanceOptions.F16RerankerAttention"/>). Everything else keeps the load's precision.
+    /// </summary>
+    internal static ComputeGraph HalfAttentionProducts(ComputeGraph graph)
+    {
+        var rewriter = new GraphRewriter(graph);
+        foreach (var node in graph.Nodes)
+        {
+            if (node.Op == StandardOps.Attention && !node.Attributes.Get(StandardOps.F16ProductsAttribute, false))
+            {
+                rewriter.TryRewrite(node, node.Op, node.Attributes.With(StandardOps.F16ProductsAttribute, true), node.Inputs);
+            }
+        }
+
+        return rewriter.HasChanges ? rewriter.Build() : graph;
     }
 
     public TaskClientMetadata Metadata { get; }
@@ -76,13 +133,50 @@ internal sealed class TextRerankerClient : ITextReranker
     public Task PrepareAsync(CancellationToken cancellationToken = default)
         => RerankAsync("warm-up", ["warm-up"], null, cancellationToken);
 
+    /// <summary>
+    /// The tokens every pair of a call starts with when the runner shares them (<see cref="PackedBatchRunner.SharesPrefix"/>): the judging prompt,
+    /// instruction and query up to "&lt;Document&gt;:", or null (cross-encoders, or a graph without prefix spans).
+    /// </summary>
+    internal int[]? SharedPrefix(string query, TextRerankingOptions? options = null)
+        => Kind == RerankerKind.YesNo && _runner.SharesPrefix
+            ? [.. _prefixTokens, .. _tokenizer.Encode(YesNoBody(query, options ?? new TextRerankingOptions(), "")[..^1], addSpecial: false, parseSpecial: false)]
+            : null;
+
+    /// <summary>
+    /// The pair's input for a call sharing <paramref name="prefix"/> (<see cref="SharedPrefix"/>): the pair's tokens after it, marked
+    /// <see cref="PackedSequence.AfterPrefix"/>, when the whole pair's tokens start with it; else the whole pair (a tokenizer that merges across
+    /// the boundary). <paramref name="tokens"/>: the whole pair's token count.
+    /// </summary>
+    internal PackedSequence Encode(string query, string document, TextRerankingOptions? options, int[]? prefix, out int tokens)
+    {
+        var whole = Encode(query, document, options);
+        tokens = whole.Tokens.Length;
+        return prefix is not null && whole.Tokens.Length > prefix.Length && whole.Tokens.AsSpan().StartsWith(prefix)
+            ? new PackedSequence(whole.Tokens[prefix.Length..], AfterPrefix: true)
+            : whole;
+    }
+
+    private string YesNoBody(string query, TextRerankingOptions options, string document)
+        => $"<Instruct>: {options.Instruction ?? _instruction}\n<Query>: {query}\n<Document>: {document}";
+
     /// <summary>The model input of one (query, document) pair.</summary>
     internal PackedSequence Encode(string query, string document, TextRerankingOptions? options = null)
     {
         options ??= new TextRerankingOptions();
         if (Kind == RerankerKind.YesNo)
         {
-            var body = _tokenizer.Encode($"<Instruct>: {options.Instruction ?? _instruction}\n<Query>: {query}\n<Document>: {document}", addSpecial: false, parseSpecial: false);
+            var body = _tokenizer.Encode(YesNoBody(query, options, document), addSpecial: false, parseSpecial: false);
+            if (options.MaxDocumentTokens is int cap && body.Length > cap)
+            {
+                // The document alone, cut to the cap (#2128). The pre-tokenizer splits at the space after "<Document>:", so encoding the two halves
+                // apart gives the same tokens as the whole string, and the cut pair still starts with the shared prefix (SharedPrefix).
+                var doc = _tokenizer.Encode($" {document}", addSpecial: false, parseSpecial: false);
+                if (doc.Length > cap)
+                {
+                    body = [.. _tokenizer.Encode(YesNoBody(query, options, "")[..^1], addSpecial: false, parseSpecial: false), .. doc.AsSpan(0, Math.Max(0, cap))];
+                }
+            }
+
             int room = MaxSequenceLength - _prefixTokens.Length - _suffixTokens.Length;
             if (body.Length > room)
             {
@@ -98,6 +192,11 @@ internal sealed class TextRerankerClient : ITextReranker
 
         var a = _tokenizer.Encode(query, addSpecial: false);
         var b = _tokenizer.Encode(document, addSpecial: false);
+        if (options.MaxDocumentTokens is int limit && b.Length > limit)
+        {
+            b = b[..Math.Max(0, limit)];
+        }
+
         return _layout!.Pair(a, b, MaxSequenceLength, options.Truncate);
     }
 
@@ -111,40 +210,60 @@ internal sealed class TextRerankerClient : ITextReranker
 
     private TextRerankingResult Score(string query, IReadOnlyList<string> documents, TextRerankingOptions? options)
     {
-        var seqs = documents.Select(d => Encode(query, d ?? throw new ArgumentNullException(nameof(documents)), options)).ToList();
-        var rows = _runner.Run(seqs);
-        var scores = new float[rows.Length];
-        var logits = new float[rows.Length];
-        for (int i = 0; i < rows.Length; i++)
+        var prefix = SharedPrefix(query, options);
+        var tokens = new int[documents.Count];
+        var seqs = new List<PackedSequence>(documents.Count);
+        for (int i = 0; i < documents.Count; i++)
         {
+            seqs.Add(Encode(query, documents[i] ?? throw new ArgumentNullException(nameof(documents)), options, prefix, out tokens[i]));
+        }
+
+        // One pooled block for every pair's output row (a decoder reranker's row is its vocabulary: 151,669 floats for Qwen3-Reranker), read in place.
+        using var block = _runner.Run(seqs, _model.BufferPool, seqs.Any(s => s.AfterPrefix) ? prefix : null);
+        int width = _runner.OutputWidth;
+        var scores = new float[seqs.Count];
+        var logits = new float[seqs.Count];
+        for (int i = 0; i < seqs.Count; i++)
+        {
+            var row = block.Span.Slice(i * width, width);
             if (Kind == RerankerKind.YesNo)
             {
-                logits[i] = rows[i][_yes] - rows[i][_no];
+                logits[i] = row[_yes] - row[_no];
                 scores[i] = Sigmoid(logits[i]);
             }
             else
             {
-                logits[i] = rows[i][0];
+                logits[i] = row[0];
                 scores[i] = _activation switch
                 {
-                    "sigmoid" => Sigmoid(rows[i][0]),
+                    "sigmoid" => Sigmoid(row[0]),
                     // Multi-label heads: the last label's probability (binary relevant / not relevant classifiers).
-                    "softmax" when rows[i].Length > 1 => Softmax(rows[i])[^1],
-                    _ => rows[i][0],
+                    "softmax" when row.Length > 1 => LastSoftmax(row),
+                    _ => row[0],
                 };
             }
         }
-        return new TextRerankingResult(scores, logits, [.. seqs.Select(s => s.Tokens.Length)]);
+        return new TextRerankingResult(scores, logits, tokens);
     }
 
     private static float Sigmoid(float x) => 1f / (1f + MathF.Exp(-x));
 
-    private static float[] Softmax(float[] x)
+    // The probability of the last label.
+    private static float LastSoftmax(ReadOnlySpan<float> x)
     {
-        float m = x.Max();
-        var e = x.Select(v => MathF.Exp(v - m)).ToArray();
-        float s = e.Sum();
-        return [.. e.Select(v => v / s)];
+        float m = float.NegativeInfinity;
+        foreach (float v in x)
+        {
+            m = MathF.Max(m, v);
+        }
+
+        float s = 0;
+        foreach (float v in x)
+        {
+            s += MathF.Exp(v - m);
+        }
+
+        return MathF.Exp(x[^1] - m) / s;
     }
 
     public void Dispose()

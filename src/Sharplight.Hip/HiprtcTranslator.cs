@@ -12,13 +12,14 @@ namespace Sharplight.Hip;
 /// Compiles the CUDA C++ Slang generates into an AMD GPU code object for one architecture (<c>gfx1100</c>, ...) with hiprtc, the code of
 /// the HIP provider. Slang's CUDA prelude is replaced by <see cref="HipPrelude"/> first; the block size header of the source
 /// (<see cref="SlangCompiler.CudaThreadsHeader"/>) is kept as the first line, followed by the code object (an ELF image). Kernels of
-/// more than 256 threads get <c>__launch_bounds__</c> of their block size. The kernels are compiled for wave32 (RDNA): they assume
-/// 32-lane subgroups, as on CUDA. Needs no GPU. Thread-safe.
+/// more than 256 threads get <c>__launch_bounds__</c> of their block size. The kernels assume 32-lane subgroups, as on CUDA: RDNA
+/// targets compile for wave32, CDNA targets (wave64 only) run them as two logical 32-lane warps per wavefront (hip_compat.h). Needs no
+/// GPU. Thread-safe.
 /// </summary>
 internal sealed partial class HiprtcTranslator : KernelTranslator
 {
     /// <summary>Version of the options and the source rewriting; part of every cache key.</summary>
-    private const string OptionsVersion = "1";
+    private const string OptionsVersion = "2";
 
     /// <summary>Headers Slang's prelude includes, all served by hiprtc's built-in runtime header or the HIP prelude.</summary>
     private static readonly (string Name, string Text)[] s_headers =
@@ -74,9 +75,10 @@ internal sealed partial class HiprtcTranslator : KernelTranslator
         }
     }
 
-    /// <summary>The hiprtc options of a kernel for <paramref name="architecture"/>.</summary>
+    /// <summary>The hiprtc options of a kernel for <paramref name="architecture"/>: wave32 on RDNA, the only wavefront size (64) on CDNA.</summary>
     internal static string[] Options(string architecture) =>
-        [$"--offload-arch={architecture}", "-O3", "-std=c++17", "-w", "-mno-wavefrontsize64", "-DSLANG_CUDA_ENABLE_HALF", "-DSLANG_CUDA_ENABLE_BF16", "-DSLANG_CUDA_ENABLE_FP8"];
+        [$"--offload-arch={architecture}", "-O3", "-std=c++17", "-w", HipDeviceProperties.IsCdna(architecture) ? "-mwavefrontsize64" : "-mno-wavefrontsize64",
+            "-DSLANG_CUDA_ENABLE_HALF", "-DSLANG_CUDA_ENABLE_BF16", "-DSLANG_CUDA_ENABLE_FP8"];
 
     /// <inheritdoc />
     /// <exception cref="KernelCompilationException">hiprtc rejected the source, or hiprtc is not installed.</exception>

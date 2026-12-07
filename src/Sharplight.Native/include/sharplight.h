@@ -94,9 +94,10 @@ typedef struct sharplight_engine_options {
        The environment (SHARPLIGHT_HOME, SHARPLIGHT_COMPILATION_CACHE) and the settings of other Sharplight installations do not
        change it. */
     const char *storage_root;
-    /* Names of the providers to register ("metal", "vulkan", "cuda", "cpu"; "cuda" only in the linux-x64 and win-x64 libraries, with
-       NVRTC next to the library); NULL with count 0 = all of them. Registered in that order: "auto" prefers Vulkan over CUDA on NVIDIA
-       GPUs, select "cuda:N" for CUDA. */
+    /* Names of the providers to register ("metal", "vulkan", "cuda", "webgpu", "cpu"; "cuda" only in the linux-x64 and win-x64
+       libraries, with NVRTC next to the library); NULL with count 0 = all of them except "webgpu", which is registered only when named
+       (it needs a webgpu.h library such as wgpu-native). Registered in that order: "auto" prefers Vulkan over CUDA and WebGPU on NVIDIA
+       GPUs, select "cuda:N" for CUDA, "webgpu:0" for WebGPU. */
     const char *const *providers;
     size_t provider_count;
     /* NULL = messages go to stderr. With a callback the engine writes nothing to stderr (drivers may). */

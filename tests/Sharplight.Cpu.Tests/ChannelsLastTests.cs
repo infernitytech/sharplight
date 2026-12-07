@@ -262,7 +262,8 @@ public class ChannelsLastTests
     /// <summary>
     /// #1922: convs of a static QDQ CNN with the importer's 9-op chain between them (Div, Round, Clip, Mul, Relu, Div, Round, Clip, Mul)
     /// run channels-last, and the fake-quantization passes (<see cref="FakeQuantOp"/>) keep that layout: no conv in NCHW, no layout copy.
-    /// Results equal the NCHW plan's within one quantization step (the conv sums run in another order).
+    /// Results equal the NCHW plan's within one quantization step (the conv sums run in another order). Under the scalar tier
+    /// (no channels-last kernels) only the fusion and the results are checked.
     /// </summary>
     [Theory]
     [InlineData(1)]
@@ -313,8 +314,13 @@ public class ChannelsLastTests
         var cl = Run(true);
         // Each chain runs as a FakeQuantOp or in a conv epilogue (#1923): three either way.
         Assert.Equal(3, cl.Ops.Sum(o => o.Name.Split("FakeQuant").Length - 1));
-        Assert.Empty(cl.Ops.OfType<ConvOp>());
-        Assert.Empty(cl.Ops.OfType<CopyOp>());
+        // The scalar tier has no channels-last kernels (CpuDevice leaves the feature out), so both plans are NCHW there (#2127).
+        if (Kit.Device.EnabledFeatures.Contains(Runtime.DeviceFeatures.ChannelsLast))
+        {
+            Assert.Empty(cl.Ops.OfType<ConvOp>());
+            Assert.Empty(cl.Ops.OfType<CopyOp>());
+        }
+
         Kit.AssertClose(nchw.Y, cl.Y, S2 * 1.001, 0, $"N={N}");
     }
 

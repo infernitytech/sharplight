@@ -440,16 +440,20 @@ The official sets (`feed-sets.json`, #2041), most capable first:
 
 | Set | Device | Embedding | Reranker | Document parser | Captioner | Speech | Answers (optional) |
 |---|---|---|---|---|---|---|---|
-| `rag-gpu-large` | GPU, 32 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | GLM-OCR | Ministral 3 3B Q8_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
+| `rag-gpu-large` | GPU, 32 GB+ | Qwen3 Embedding 4B | Qwen3 Reranker 4B | GLM-OCR | Gemma 4 E4B QAT Q4_0 | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B (the captioner) |
 | `rag-gpu-medium` | GPU, 12-16 GB | Granite Embedding 311M multilingual r2 | BGE reranker v2 M3 | GLM-OCR | Ministral 3 3B | Whisper large-v3 turbo Q8_0 | Gemma 4 E4B |
 | `rag-gpu-small` | GPU, 6-8 GB | Granite Embedding 311M multilingual r2 | mmBERT reranker small | GLM-OCR | Ministral 3 3B (optional) | Whisper small Q5_1 | Ministral 3 3B |
 | `rag-cpu` | CPU | multilingual E5 small | mmBERT reranker small | GLM-OCR (optional) | Ministral 3 3B (optional) | Whisper base Q5_1 | Qwen3 1.7B |
 | `rag-cpu-en` | CPU, English | BGE small en v1.5 | MiniLM-L6 ms-marco | GLM-OCR (optional) | - | Whisper base.en Q5_1 | Qwen3 1.7B |
 
 Captioners must be vision chat models whose package carries the vision tower (manifest capability `vision`, which Sharplight Server's
-captioner check reads). The Gemma 4 feed packages have none yet: the safetensors importer drops Gemma 4's vision tower, and the QAT
-Q4_0 variants pin Google's GGUF without its mmproj file. So the GPU sets caption with Ministral 3 3B (mmproj included) and keep
-Gemma 4 E4B for answers (#2069).
+captioner check reads). The manifest takes `vision` from the catalog entry's tag only when the built package has the tower (a
+`vision_encode` graph, `CatalogPackageInspection.HasVisionTower`, #2080), so a chat package built without one never claims it. Of the
+Gemma 4 packages, the QAT Q4_0 ones carry the tower (Google's mmproj file, a catalog companion since #2080); those built from safetensors
+do not (the Hugging Face importer drops Gemma 4's vision tower). `rag-gpu-large` therefore captions with Gemma 4 E4B QAT, which also
+answers (one package, downloaded once). `rag-gpu-medium` keeps Ministral 3 3B Q4_K_M as captioner: Gemma 4 E4B QAT with its tower
+(7.5 GB) as a required component would take the set's required memory from 14.1 to about 17.3 GB, past its 12-16 GB class; Gemma 4 E4B
+stays its optional answering model.
 
 The embedding, reranker and OCR models are published as the publishers' own weights (F32 / BF16, quality tier `reference`, the catalog's
 verification), no re-quantization.

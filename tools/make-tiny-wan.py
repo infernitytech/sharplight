@@ -108,6 +108,11 @@ def build_image_encoder():
     processor = CLIPImageProcessor(size={"height": CLIP_SIZE, "width": CLIP_SIZE}, crop_size={"height": CLIP_SIZE, "width": CLIP_SIZE},
                                    do_center_crop=False, resample=3, image_mean=[0.48145466, 0.4578275, 0.40821073],
                                    image_std=[0.26862954, 0.26130258, 0.27577711])
+    # The engine resizes like transformers 5.x's torchvision image processors (#1883); a Pillow processor ("CLIPImageProcessorPil",
+    # or transformers 4.x) resizes differently and its image_hidden / video_i2v references fail the tests (#2143).
+    import transformers
+    if int(transformers.__version__.split(".")[0]) < 5 or type(processor).__name__.endswith("Pil"):
+        raise SystemExit(f"{type(processor).__name__}: the references need transformers 5.x's torchvision CLIPImageProcessor")
     return encoder.eval(), processor
 
 

@@ -1,0 +1,12 @@
+== rows 8192 FP4_OUT_BF16=1
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+step ms (mean over sequences 2..9, by depth): 198.8; sum 198.8 ms
+== rows 8192 FP4_OUT_BF16=0
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+step ms (mean over sequences 2..9, by depth): 200.1; sum 200.1 ms
+== rows 8192 FP4_OUT_BF16=1
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+step ms (mean over sequences 2..9, by depth): 198.4; sum 198.4 ms
+== rows 8192 FP4_OUT_BF16=0
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+step ms (mean over sequences 2..9, by depth): 206.3; sum 206.3 ms

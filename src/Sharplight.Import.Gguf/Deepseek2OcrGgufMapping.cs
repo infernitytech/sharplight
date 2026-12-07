@@ -1,3 +1,6 @@
+using Sharplight.Models;
+using Sharplight.Templating;
+
 namespace Sharplight.Import.Gguf;
 
 /// <summary>
@@ -6,6 +9,7 @@ namespace Sharplight.Import.Gguf;
 /// converter's <c>qk_rope_head_dim</c> of 0, does not apply), leading dense SwiGLU layers (the weights tell them apart), then softmax-routed SwiGLU
 /// experts (llama.cpp's default when the file names no gating function), not renormalized unless <c>expert_weights_norm</c>, scaled by
 /// <c>expert_weights_scale</c>, with an optional selection bias, plus always-on shared experts. Unlimited-OCR's sliding window is metadata only.
+/// A file without a chat template gets the remote code's plain prompt (<see cref="PlainPromptTemplate"/>, #2137).
 /// </summary>
 internal sealed class Deepseek2OcrGgufMapping : GgufDecoderFamilyMapping
 {
@@ -23,5 +27,12 @@ internal sealed class Deepseek2OcrGgufMapping : GgufDecoderFamilyMapping
         {
             md[GgufDecoderHyperParameters.Prefix + "moe.router_activation"] = "softmax";
         }
+    }
+
+    /// <inheritdoc/>
+    protected override void RefineFamilyHyperParameters(Dictionary<string, object> md, GgufMetadataView g, IReadOnlyDictionary<string, WeightInfo> weights)
+    {
+        // Here the file's own keys are in place, so a template the file carries wins.
+        md.TryAdd(CanonicalKeys.ChatTemplate, PlainPromptTemplate.For("<image>"));
     }
 }

@@ -159,7 +159,7 @@ struct GatherParams
 void moe_gather_x16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform GatherParams p)
 {
     uint tile = gid.y, r = gid.x, tid = ltid.x;
-    if (tile >= p.scratch[0] || r >= p.scratch[3 + 3 * tile]) return;
+    if (tile >= SL_UNIFORM(p.scratch[0]) || r >= SL_UNIFORM(p.scratch[3 + 3 * tile])) return;   // before barriers (WGSL uniformity, #2146)
     uint o = p.scratch[2 + 3 * tile] + r;
     uint item = p.scratch[ROW_BASE + o];
     uint word = f16_range_row(p.x + uint64_t(PER_SLOT ? item : item / S) * X_STRIDE, uint64_t(p.xs) + uint64_t(o) * K * 2, tid);
@@ -319,7 +319,7 @@ void moe_gemm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Gem
     GRID_BIND(p);
     uint tid = ltid.x;
     uint tile = gid.y;
-    if (tile >= p.scratch[0]) return;
+    if (tile >= SL_UNIFORM(p.scratch[0])) return;   // tiles of the routing: before barriers (WGSL uniformity, #2146)
     uint e = p.scratch[1 + 3 * tile], rowOff = p.scratch[2 + 3 * tile], nrows = p.scratch[3 + 3 * tile];
     uint n0 = gid.x * BN;
     uint8_t* wb = rowStart(p.w, EXPERT_BYTES, e);
@@ -639,7 +639,7 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     uint tid = ltid.x;
     uint sg = tid / 32, lane = tid % 32;
     uint tile = gid.y;
-    if (tile >= p.scratch[0]) return;
+    if (tile >= SL_UNIFORM(p.scratch[0])) return;   // tiles of the routing: before barriers (WGSL uniformity, #2146)
     uint e = p.scratch[1 + 3 * tile], rowOff = p.scratch[2 + 3 * tile], nrows = p.scratch[3 + 3 * tile];
     uint n0 = gid.x * GBO;
     uint wm = (sg / WARPS_N) * (FRAG_M * 16);

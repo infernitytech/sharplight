@@ -20,6 +20,7 @@ public sealed partial class StorageWritersTests
         ["src/Sharplight.Audio/Native/NativeAudioLibrary.cs"] = "loads the native library shipped next to the app (read only)",
         ["src/Sharplight.Video/Ffmpeg/FfmpegLoader.cs"] = "loads the bundled FFmpeg libraries shipped next to the app (read only)",
         ["src/Sharplight.Vulkan/VulkanLibrary.cs"] = "loads the Vulkan loader shipped next to the app (read only)",
+        ["src/Sharplight.WebGpu/Interop/WebGpuLibrary.cs"] = "loads a WebGPU library (wgpu-native / Dawn) shipped next to the app (read only, #2093)",
         ["src/Sharplight.Cuda/Interop/CudaLibraries.cs"] = "loads the redistributable CUDA libraries shipped next to the app (read only)",
         ["src/Sharplight.Cpu/SmeInt8.cs"] = "loads the native SME int8 kernel library shipped next to the app (read only, #1803)",
         ["apps/Sharplight.Studio/Services/Documents/PdfCheckCommand.cs"] = "--pdf-check (#720): looks up PDFium next to the executable (read only) and renders a generated PDF in a temp folder it deletes again",

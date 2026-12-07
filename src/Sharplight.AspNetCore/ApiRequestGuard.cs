@@ -8,8 +8,12 @@ internal static class ApiRequestGuard
     /// <summary>Runs <paramref name="body"/>; an over-long input reports <c>context_length_exceeded</c>, other bad input a plain 400.</summary>
     /// <param name="http">The request.</param>
     /// <param name="body">The endpoint body.</param>
+    /// <param name="sequenceInput">
+    /// The biological sequence endpoints' rule: a <see cref="FormatException"/> (malformed variant) is bad input too, and every bad-input message
+    /// with "at most" (not only an <see cref="ArgumentException"/>'s) reports <c>context_length_exceeded</c>.
+    /// </param>
     /// <returns>A task completing when the body or the error response has finished.</returns>
-    public static async Task HandleWithContextLimit(HttpContext http, Func<Task> body)
+    public static async Task HandleWithContextLimit(HttpContext http, Func<Task> body, bool sequenceInput = false)
     {
         try
         {
@@ -19,9 +23,9 @@ internal static class ApiRequestGuard
         {
             await ApiErrors.WriteAsync(http, ex);
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException || (sequenceInput && ex is FormatException or NotSupportedException))
         {
-            string? code = ex.Message.Contains("at most") ? "context_length_exceeded" : null;
+            string? code = ex.Message.Contains("at most", StringComparison.Ordinal) ? "context_length_exceeded" : null;
             await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message, code);
         }
         catch (NotSupportedException ex)

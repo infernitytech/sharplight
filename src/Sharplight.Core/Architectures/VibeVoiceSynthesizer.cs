@@ -9,7 +9,6 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -320,7 +319,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
         }
 
-        var logits = Process(positive, rows, tokens.Length);
+        var logits = SpeechSessionRows.Process(positive, rows, tokens.Length);
         var hidden = positive.LastHidden[^h..].ToArray();
         float[]? inputRow = null;
         bool negativeStarted = false;
@@ -347,7 +346,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
             else if (token == _audioToken)
             {
-                Process(negative, inputRow ?? tables.TokenRow(_audioBos), 1);
+                SpeechSessionRows.Process(negative, inputRow ?? tables.TokenRow(_audioBos), 1);
                 negativeStarted = true;
                 negativeHidden = negative.LastHidden[^h..].ToArray();
                 latent = Diffuse(solver, hidden, negativeHidden, steps, guidance, forcing?.Noise is { } given && frame < given.Count ? given[frame] : noise.Next(_latent), cancellationToken);
@@ -369,7 +368,7 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 frame++;
             }
 
-            logits = Process(positive, next, 1);
+            logits = SpeechSessionRows.Process(positive, next, 1);
             hidden = positive.LastHidden[^h..].ToArray();
             inputRow = next;
         }
@@ -625,21 +624,6 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var session = _llm.CreateSession(WellKnown.DecodeMultimodalGraph);
         session.CaptureHidden = true;
         return session;
-    }
-
-    private static float[] Process(InferenceSession session, float[] rows, int count)
-    {
-        int first = session.RopePosition;
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(first, count)],
-            PositionAxes = 1,
-            NextPosition = first + count,
-        };
-        return session.Process(prompt, [rows]);
     }
 
     /// <inheritdoc/>

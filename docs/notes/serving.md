@@ -17,6 +17,12 @@ engine (#1947). The multi-node notes (segment protocol buffers, segment workers,
   `MultiSequenceCompilation.Compile`, `PagedKvLayout`, `IBatchDecoder`, `EngineSequence` / `EngineSlot` / `EngineMetrics`,
   `StopStringFilter`, `PromptLayout`, `ChatEngineBuilder`; docs/api-overview.md). A change to one of them is a change to the
   server's engine, so it goes through a migration entry like any public break.
+- Sequential engine without threads (#2140): on browser-wasm / WASI (`BackgroundCompute.YieldsToEventLoop`) `SequentialEngine` runs each
+  session as an async work item (`WorkAsync`) instead of a thread: `Start` admits the request, then one `Advance` (a prefill chunk or a
+  decode step) per `Task.Delay(1)` so the host's event loop runs between steps; idle workers await a `TaskCompletionSource` that `Signal()`
+  completes wherever the threads get `Monitor.PulseAll`. A hidden-state sink's hold is polled between timers there, never slept on. The
+  threaded path runs the same `Start` / `Advance` in a loop, so a change to a request's steps lands in both. `SequentialEngineEventLoopTests`
+  force the mode (`eventLoop: true`) on any host; the browser itself is covered by `samples/Sharplight.WebSample/test/run.sh`.
 - KV cache type from the checkpoint (#1023, docs/kv-cache.md 2.4): `general.kv_cache_quantization` (`fp8` from ModelOpt `kv_cache_quant_algo` /
   compressed-tensors `kv_cache_scheme`) makes `ArchitectureCatalog.WithCheckpointKvCache` build `f8e4m3_b32` caches when the load sets no type
   (`AdapterOptions.RequireKvCacheType` false). Front ends must pass null, not "f16", for "the model's default" (CLI `--kv-type` has no default value now).

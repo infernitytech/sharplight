@@ -186,6 +186,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   vLLM's FP8 GEMMs write bf16. `SHARPLIGHT_FP8_OUT_BF16=0` restores the Reduced-only rule; `*Fp8OutsideReduced*` cases of
   `AttentionInputBf16Tests` / `ConvInputBf16Tests`. Hybrid DeltaNet models move per-window NLL by ~1 % with any rounding change (KL
   ~2e-2 against f32 for this as for #1247's z gate), so judge such changes by paired PPL over many windows (bench/s1329/paired.py).
+  NVFP4 writers (#1963, docs/benchmarks/1963.md): `EmitNativeFp4Gemm` calls `GemmOutputBf16MinRows(..., fp4: true)` for members without an
+  epilogue; it plans only the attention-input branch (no conv input, no norm group), by #1914's rule (`Fp4OutputBf16Allowed`,
+  `SHARPLIGHT_FP4_OUT_BF16=0` off), from the GEMM's first row (`NativeFp4MinRows`, 1: every step, so rows stay batch-invariant).
+  `NativeFp4Bf16Variants` gives the member's launch `Y_BF16` there; the q / k / v `MULTI` launch takes `Y_BF16` (each member in rows of
+  its own width) only when every member has the same `Y16Min`, otherwise it is not emitted and the members' own launches serve.
   Attention inputs (#1373, docs/benchmarks/1373.md; CUDA; `MatrixPrecision.Reduced` (FP8 writers: see #1914 above) unless `SHARPLIGHT_QKV_OUT_BF16=1` / `=0`): an FP8
   matmul whose non-view readers are only `rope_qkv` launches (`_ropeQkv`: the absorbed q / k norm or rope, or the value cache write,
   reading a [T, heads, D] view as their x) and plain fused elementwise units (`_fusedUnitOf`, no norm / matmul / conv head; the gated

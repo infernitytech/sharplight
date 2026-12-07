@@ -1,7 +1,7 @@
 # Notes for Claude Code
 
 Sharplight is an inference engine for LLMs, ONNX models and other model kinds (speech, image/video generation, vision,
-audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet). Start with README.md and
+audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet; WebGPU in development: runs on wgpu-native, registered by the CLI (`--provider webgpu`) and the C API on request only). Start with README.md and
 docs/api-overview.md; docs/roadmap.md has the goals and open work, docs/model-support.md and docs/onnx-support.md the
 model coverage, docs/studio.md the Studio app, docs/releasing.md the release process (Nerdbank.GitVersioning,
 `release/vX.Y` branches).
@@ -195,8 +195,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
 - Control tokens in generated text (#677, docs/api-overview.md "Control tokens in the text"): serving and the MEAI chat clients hide them
-  (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers and stop-string tokens (`SpecialTokenSets`,
-  `ModelService.ChatProtocolTokens`). A new output marker the parser must see has to be in the template or in `ModelService.ProtocolTokens`.
+  (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers, stop-string tokens and
+  HTML table markup declared special (DeepSeek-OCR's `<td>` / `<tr>`, `SpecialTokenSets.Markup`, #2181) (`SpecialTokenSets`, `ModelService.ChatProtocolTokens`). A new output marker the parser must see has to be in the template or in `ModelService.ProtocolTokens`.
 - Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
   (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
   breaks). For an intended break run `tools/api-compat/suppress.sh` (rewrites `api/suppressions/*.xml`) and add old → new to the newest
@@ -255,7 +255,8 @@ Read the note of every area your change touches before you start:
 | [metal.md](docs/notes/metal.md) | macOS / Mac mini, Metal kernels, precompilation, largest buffer, native heap |
 | [native-aot.md](docs/notes/native-aot.md) | NativeAOT rules, C API and its packages, ICU-free text, Android |
 | [cuda.md](docs/notes/cuda.md) | CUDA C++ / NVRTC kernels, cuBLASLt, CUDA-only fusions, device loss |
-| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, testing with ROCm pip wheels |
+| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, wave64 (CDNA) as logical 32-lane warps, kernel census (tools/hip/census.sh), testing with ROCm pip wheels |
+| [webgpu.md](docs/notes/webgpu.md) | WebGPU provider: pointer emulation in WGSL (WgslSourceRewriter), wgpu-native quirks, testing on the fallback adapter, the browser build (emdawnwebgpu, JSPI, precompiled WGSL; tools/webgpu-browser) |
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |
 | [packages.md](docs/notes/packages.md) | `.slm` packages, compilation artifacts, precompilation, rebuilds |

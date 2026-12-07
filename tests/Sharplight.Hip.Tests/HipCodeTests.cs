@@ -16,6 +16,8 @@ public sealed class HipCodeTests
     [InlineData("rx-7900-xtx", "gfx1100")]
     [InlineData("rx-9070-xt", "gfx1201")]
     [InlineData("radeon-8060s", "gfx1151")]
+    [InlineData("mi300x", "gfx942")]
+    [InlineData("mi355x", "gfx950")]
     public async Task ProfileDeviceCompilesEveryKernelOfAWorkload(string model, string architecture)
     {
         HipTestEnvironment.RequireHiprtc();
@@ -33,11 +35,12 @@ public sealed class HipCodeTests
 
     /// <summary>
     /// A pre-norm MLP block over f16, Q4_K, Q6_K and Q8_0 weights with softmax and GELU, attention, expert-indexed Q4_K matmuls and a
-    /// convolution (the workload of the CUDA provider's code tests), compiled on <paramref name="device"/>.
+    /// convolution (the workload of the CUDA provider's code tests), and a wide LayerNorm (its workgroup form <c>layernorm_wg</c> reads
+    /// the lane id: PTX asm on CUDA, <c>__lane_id()</c> on HIP), compiled on <paramref name="device"/>.
     /// </summary>
     internal static void Workload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
     {
-        foreach (var (graph, reduced) in new[] { (BuildBlock(), false), (BuildAttention(), true), (BuildExperts(), false), (BuildConvolution(), true) })
+        foreach (var (graph, reduced) in new[] { (BuildBlock(), false), (BuildAttention(), true), (BuildExperts(), false), (BuildConvolution(), true), (BuildLayerNorm(), false) })
         {
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
@@ -46,6 +49,15 @@ public sealed class HipCodeTests
                 DeviceReserveBytes = 0,
             });
         }
+    }
+
+    private static ComputeGraph BuildLayerNorm()
+    {
+        const int Width = 768;
+        var tg = new TG("hip-layernorm");
+        var x = tg.InF("x", TG.T, Width);
+        tg.B.Output("y", tg.B.Emit1("LayerNorm", [x, tg.RandW("lw", DataType.F32, 1f, Width), tg.RandW("lb", DataType.F32, 0.1f, Width)], Attributes.From(("eps", 1e-6f))));
+        return tg.B.Build();
     }
 
     private static ComputeGraph BuildConvolution()

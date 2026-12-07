@@ -1,0 +1,1 @@
+6144 rows: KL mean 9.369E-002 median 3.997E-002 99% 8.881E-001 max 1.110E+001, top-1 agreement 5336/6144 (86.85 %), max |logit diff| 19.9863

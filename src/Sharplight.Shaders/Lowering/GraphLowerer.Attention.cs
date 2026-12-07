@@ -766,7 +766,7 @@ internal sealed partial class GraphLowerer
             ("QS0", q.Strides[0]), ("QS1", q.Strides[1]), ("SCALE", n.Attributes.Get("scale", 1f)), ("KV_F16", k.Type == DataType.F16), ("KV_FMT", KvFormat(k.Type)),
             ("FULL_ATTN", full), ("RT_N_PAST", full || seq is not null ? 0 : Slot(n)), ("WINDOW", window), ("CHUNK", n.Attributes.Get("chunk", 0)),
             ("HAS_SOFTCAP", softcap > 0), ("SOFTCAP", softcap > 0 ? softcap : 1f), ("HAS_SINKS", sinks is not null), ("SINK_ROWS", sinks is { Rank: 2 }),
-            ("SPANS", spans is not null), ("CAUSAL", causal), ("CROSS_ATTN", cross), ("SELECTED", selection?.Shape[^1] ?? 0), ("SEL_HEADS", selection is { Shape.Length: 3 } ? selection.Shape[1] : 1),
+            ("SPANS", spans is not null), ("SPAN_PREFIX", spans is not null && PrefixSpans.Has(n)), ("CAUSAL", causal), ("CROSS_ATTN", cross), ("SELECTED", selection?.Shape[^1] ?? 0), ("SEL_HEADS", selection is { Shape.Length: 3 } ? selection.Shape[1] : 1),
             ("SEQ_ROWS", sequenceRows), ("SEQ_KEYS", sequenceKeys), ("HAS_MASK", mask is not null), ("MASK_PER_ROW", mask is not null && n.Inputs[3].Rank == 2),
             ("MASK_SEQ", mask is not null && BatchedAttention.HasSequenceMask(n)), ("MASK_HEADS", mask is not null && BatchedAttention.HasHeadMask(n)),
             .. AlibiMacros(n), ("REL_BIAS", relativeExtent), ("DIS_BIAS", disentangled is null ? 0 : disentangled.Shape[2] / 2),
@@ -1527,7 +1527,7 @@ internal sealed partial class GraphLowerer
     private bool EncoderFlash(AttentionPlan plan)
     {
         var a = plan.Node.Attributes;
-        bool plain = plan.Full && (plan.Spans is null || (!plan.Cross && plan.SequenceRows == 0)) && plan.Sinks is null && plan.Runs is null && plan.Selection is null
+        bool plain = plan.Full && (plan.Spans is null || (!plan.Cross && plan.SequenceRows == 0 && !PrefixSpans.Has(plan.Node))) && plan.Sinks is null && plan.Runs is null && plan.Selection is null
                      && a.Get("window", 0) == 0 && !a.Get("causal", false) && a.Get("softcap", 0f) <= 0
                      && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
         return DiagnosticSwitches.AttentionEncoderFlash && plain && FlashTileFits(plan) && !SmallFragments;

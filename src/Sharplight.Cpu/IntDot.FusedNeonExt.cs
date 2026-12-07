@@ -143,7 +143,7 @@ internal static unsafe partial class IntDot
     private static Vector128<float> Block32Sdot<TOps, TBlock>(byte* p, Vector128<sbyte> qa, Vector128<sbyte> qb, Vector128<float> xs, Vector128<float> acc)
         where TOps : struct, IIntDotSdotOps
         where TBlock : struct, ISdotBlock32 =>
-        Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(TBlock.Lanes<TOps>(p, qa, qb)), xs * TBlock.Scale(p), acc);
+        Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(TBlock.Lanes<TOps>(p, qa, qb)), xs * TBlock.Scale(p), acc);
 
     /// <summary><paramref name="mins"/> plus block <paramref name="blk"/>'s min times its activation sum (the two group sums).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -251,13 +251,13 @@ internal static unsafe partial class IntDot
             var lanes1 = TOps.Dot(TOps.Dot(Vector128<int>.Zero, w10, Vector128.Load(q + 32)), w11, Vector128.Load(q + 48));
             int sc0 = (int)(scaleBytes & 0xFF);
             int sc1 = (int)((scaleBytes >> 8) & 0xFF);
-            acc0 = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes0 * sc0), Vector128.Load(laneScales), acc0);
-            acc1 = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes1 * sc1), Vector128.Load(laneScales + 8), acc1);
+            acc0 = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes0 * sc0), Vector128.Load(laneScales), acc0);
+            acc1 = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes1 * sc1), Vector128.Load(laneScales + 8), acc1);
             h0 = Vector128.ShiftRightLogical(h0, 2);
             h1 = Vector128.ShiftRightLogical(h1, 2);
         }
 
-        total = Vector128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
+        total = Vec128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
     }
 
     /// <summary>
@@ -320,10 +320,10 @@ internal static unsafe partial class IntDot
                 Lookup16(table, Vector128.ShiftRightLogical(b1, 4)), Vector128.Load(q + 48));
             int ls0 = (int)((sl & 0xF) | ((sh & 3) << 4)) - 32;
             int ls1 = (int)(((sl >> 4) & 0xF) | (((sh >> 2) & 3) << 4)) - 32;
-            acc0 = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes0 * ls0), Vector128.Load(laneScales), acc0);
-            acc1 = Vector128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes1 * ls1), Vector128.Load(laneScales + 8), acc1);
+            acc0 = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes0 * ls0), Vector128.Load(laneScales), acc0);
+            acc1 = Vec128.FusedMultiplyAdd(Vector128.ConvertToSingle(lanes1 * ls1), Vector128.Load(laneScales + 8), acc1);
         }
 
-        return Vector128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
+        return Vec128.FusedMultiplyAdd(acc0 + acc1, Vector128.Create(d), total);
     }
 }

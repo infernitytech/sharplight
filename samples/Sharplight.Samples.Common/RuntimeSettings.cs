@@ -46,6 +46,7 @@ namespace Sharplight.Samples;
 /// <param name="Bf16GatedActivations"><c>PerformanceOptions.Bf16GatedActivations</c>, or null for the engine's choice.</param>
 /// <param name="Bf16ProjectionOutputs"><c>PerformanceOptions.Bf16ProjectionOutputs</c>, or null for the engine's choice.</param>
 /// <param name="FusedAttentionGate"><c>PerformanceOptions.FusedAttentionGate</c>, or null for the engine's choice.</param>
+/// <param name="F16RerankerAttention"><c>PerformanceOptions.F16RerankerAttention</c>, or null for the engine's choice.</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -80,7 +81,8 @@ public sealed record RuntimeSettings(
     bool? Bf16Residual = null,
     bool? Bf16GatedActivations = null,
     bool? Bf16ProjectionOutputs = null,
-    bool? FusedAttentionGate = null)
+    bool? FusedAttentionGate = null,
+    bool? F16RerankerAttention = null)
 {
     /// <summary>
     /// The performance options of the command line merged over <paramref name="fallback"/> member by member: a member the command line left
@@ -95,6 +97,7 @@ public sealed record RuntimeSettings(
             Bf16GatedActivations = Bf16GatedActivations ?? fallback.Bf16GatedActivations,
             Bf16ProjectionOutputs = Bf16ProjectionOutputs ?? fallback.Bf16ProjectionOutputs,
             FusedAttentionGate = FusedAttentionGate ?? fallback.FusedAttentionGate,
+            F16RerankerAttention = F16RerankerAttention ?? fallback.F16RerankerAttention,
         };
     }
 }

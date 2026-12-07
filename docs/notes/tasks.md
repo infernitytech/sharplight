@@ -260,6 +260,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   with inference-free queries (`sparse_query.weight`, `SparseEmbeddingOptions.InputType` = `Query`) and Linkup SparseUp (per-token top-k pooled on the
   host). `make_retrieval_reference.py MODELS OUT name...` runs only the named models (no pylate needed for SPLADE); 68a2a82ba96a has the
   venv `~/venvs/retrieval` (sentence-transformers 6.3, no pylate) and all the test models in `~/models/hf`.
+- Reranker speed (#2059, docs/benchmarks/2059.md): `TextRerankerClient` packs every pair of a call into passes of up to 8,192 tokens. Its classify
+  graph gets `f16_products` on the Attention nodes (`TextRerankerClient.HalfAttentionProducts`, `PerformanceOptions.F16RerankerAttention`;
+  strict precision's split-f16 attention cost 40 % of a call), and it reads the vocabulary-wide output rows of decoder rerankers from one pooled block.
+  Measure with `RerankLatencyTests` (`SHARPLIGHT_EMBED_BENCH=1`, `SHARPLIGHT_RERANK_PROFILE=1`).
+- Shared reranker prefix (#2074, docs/benchmarks/2074.md): decoder rerankers (Qwen3-Reranker) compute the judging prompt, instruction and query
+  (up to `<Document>:`, ~70 tokens) once per pass. `TextRerankerClient.SharedPrefixSpans` widens the classify graph's `RowSpans` input to prefix
+  spans [T, 4] (`Graph.PrefixSpans`: prefix first row, count, own first row, count; an `Attention` input form, CPU general path, GPU `main` / `fa`
+  with `SPAN_PREFIX`, `fe` never takes them), `PackedBatchRunner` leads every pass with the prefix rows (`Run(..., prefix)`,
+  `PackedSequence.AfterPrefix`: positions continue after the prefix). A pair whose tokens do not start with the prefix tokens (a tokenizer merging
+  across the boundary) runs whole in the same pass. Cross-encoders read the query bidirectionally, so they keep [T, 2] spans.
+  `SHARPLIGHT_RERANK_SHARED_PREFIX=0` = every pair whole (A/B). Tests: `SharedPrefixRerankTests`, `PackedSequenceTests.AttentionWithPrefixSpans` (Cpu, Vulkan / CUDA).
 
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using Sharplight.Audio;
 using Sharplight.Llm;
@@ -345,7 +344,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 }
             }
 
-            AddTo(row, index < 0 ? Weight(p + "padding") : Project(Weight(p + "proj.weight"), Row(p + "embed.weight", index)));
+            DenseMath.AddInPlace(row, index < 0 ? Weight(p + "padding") : Project(Weight(p + "proj.weight"), Row(p + "embed.weight", index)));
         }
 
         return row;
@@ -601,36 +600,10 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var y = new float[weight.Length / width];
         for (int o = 0; o < y.Length; o++)
         {
-            y[o] = Dot(weight.AsSpan(o * width, width), x);
+            y[o] = DenseMath.Dot(weight.AsSpan(o * width, width), x);
         }
 
         return y;
-    }
-
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var sum = Vector<float>.Zero;
-        int i = 0;
-        for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-        {
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-        }
-
-        float result = Vector.Sum(sum);
-        for (; i < a.Length; i++)
-        {
-            result += a[i] * b[i];
-        }
-
-        return result;
-    }
-
-    private static void AddTo(Span<float> target, ReadOnlySpan<float> values)
-    {
-        for (int i = 0; i < target.Length; i++)
-        {
-            target[i] += values[i];
-        }
     }
 
     private CompiledModel Temporal() => _temporal ??= _model.CompileComponent(MoshiAdapter.TextModelRole, MoshiTtsGraph.StepGraph);
@@ -988,14 +961,6 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return token;
         }
 
-        private static void AddTo(Span<float> target, ReadOnlySpan<float> values)
-        {
-            for (int i = 0; i < target.Length; i++)
-            {
-                target[i] += values[i];
-            }
-        }
-
         // One temporal step of a branch (its own compiled graph and KV cache).
         private void Temporal(CompiledModel graph, int t, int[] input, float[] sum, float[]? voice, float[] hiddenOut, float[] logitsOut)
         {
@@ -1007,7 +972,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
             {
                 if (input[1 + q] != MoshiTtsMachine.Zero)
                 {
-                    AddTo(row, tables.AudioRow(q, input[1 + q]));
+                    DenseMath.AddInPlace(row, tables.AudioRow(q, input[1 + q]));
                 }
             }
 
@@ -1028,7 +993,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 }
                 else
                 {
-                    AddTo(row, tables.TextRow(text));
+                    DenseMath.AddInPlace(row, tables.TextRow(text));
                 }
             }
 

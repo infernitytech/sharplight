@@ -47,6 +47,8 @@ internal sealed partial class GraphLowerer
 
         var table = NeighborhoodTable(height, width, kernel, dilation);
         var sb = new StringBuilder();
+        // The row tile's union bounds the loop around the barriers: SL_UNIFORM (wgsl_ptr.slang on WGSL, #2146; the identity elsewhere).
+        sb.AppendLine("#ifndef SL_UNIFORM\n#define SL_UNIFORM(x) (x)\n#endif");
         sb.AppendLine("struct Params { float* in0; float* in1; float* in2; float* in3; uint* in4; float* out0; };");
         sb.AppendLine($$"""
             [shader("compute")] [numthreads({{Threads}}, 1, 1)]
@@ -180,6 +182,8 @@ internal sealed partial class GraphLowerer
             : "float4(p.in0[qb + 4u * d], p.in0[qb + 4u * d + 1u], p.in0[qb + 4u * d + 2u], p.in0[qb + 4u * d + 3u])";
         string store = y.ByteOffset % 16 == 0 ? "*(float4*)(p.out0 + yb + 4u * d) = o;"
             : "p.out0[yb + 4u * d] = o.x; p.out0[yb + 4u * d + 1u] = o.y; p.out0[yb + 4u * d + 2u] = o.z; p.out0[yb + 4u * d + 3u] = o.w;";
+        // Unaligned k / v stage whole float4s built from scalar loads: one thread per vector, never per component. Components of one threadgroup
+        // float4 stored by different threads lose writes on Metal (#2175: the offset-1 case gave 0 / garbage for every query on the Apple M6).
         string stage = vectorKv
             ? $$"""
                 for (uint e = t; e < colUnion * {{vectors}}u; e += {{Threads}}u) {
@@ -190,16 +194,20 @@ internal sealed partial class GraphLowerer
                 }
               """
             : $$"""
-                for (uint e = t; e < colUnion * {{dim}}u; e += {{Threads}}u) {
-                  uint c = e / {{dim}}u;
-                  uint d = e % {{dim}}u;
-                  ks[c * {{stride}}u + d / 4u][d % 4u] = p.in1[keyRow + c * {{dilation * kStride}}u + d];
-                  vs[c * {{stride}}u + d / 4u][d % 4u] = p.in2[valueRow + c * {{dilation * vStride}}u + d];
+                for (uint e = t; e < colUnion * {{vectors}}u; e += {{Threads}}u) {
+                  uint c = e / {{vectors}}u;
+                  uint d = e % {{vectors}}u;
+                  uint kx = keyRow + c * {{dilation * kStride}}u + 4u * d;
+                  uint vx = valueRow + c * {{dilation * vStride}}u + 4u * d;
+                  ks[c * {{stride}}u + d] = float4(p.in1[kx], p.in1[kx + 1u], p.in1[kx + 2u], p.in1[kx + 3u]);
+                  vs[c * {{stride}}u + d] = float4(p.in2[vx], p.in2[vx + 1u], p.in2[vx + 2u], p.in2[vx + 3u]);
                 }
               """;
         int rowTileBase = 2 * (h + w);
         int colTileBase = rowTileBase + (4 * rowTiles);
         var sb = new StringBuilder();
+        // The row tile's union bounds the loop around the barriers: SL_UNIFORM (wgsl_ptr.slang on WGSL, #2146; the identity elsewhere).
+        sb.AppendLine("#ifndef SL_UNIFORM\n#define SL_UNIFORM(x) (x)\n#endif");
         sb.AppendLine("struct Params { float* in0; float* in1; float* in2; float* in3; uint* in4; float* out0; };");
         sb.AppendLine($"groupshared float4 ks[{columnUnion * stride}];");
         sb.AppendLine($"groupshared float4 vs[{columnUnion * stride}];");
@@ -213,7 +221,7 @@ internal sealed partial class GraphLowerer
               uint rowFirst = p.in4[rt];
               uint rowCount = p.in4[rt + 1u];
               uint rowLo = p.in4[rt + 2u];
-              uint rowUnion = p.in4[rt + 3u];
+              uint rowUnion = SL_UNIFORM(p.in4[rt + 3u]);
               uint colFirst = p.in4[ct];
               uint colCount = p.in4[ct + 1u];
               uint colLo = p.in4[ct + 2u];

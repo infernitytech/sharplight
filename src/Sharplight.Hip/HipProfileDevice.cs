@@ -23,7 +23,7 @@ internal sealed class HipProfileDevice : IComputeDevice
     {
         if (!HipCodeGenerator.TryParseCodeTarget(profile.CodeTarget, out string architecture))
         {
-            throw new ArgumentException($"Code target '{profile.CodeTarget}' is not a HIP target (hsaco_gfxNNNN of an RDNA GPU).", nameof(profile));
+            throw new ArgumentException($"Code target '{profile.CodeTarget}' is not a HIP target (hsaco_gfxNNNN of an RDNA or CDNA GPU).", nameof(profile));
         }
 
         Profile = profile;

@@ -17,6 +17,8 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | ABI 2 (#1090) | 0.6: consistent names, no mid-struct `reserved`, flags instead of booleans, process-wide settings in the engine options ([migration.md](migration.md#c-api-abi-2)) | done |
 | Python (#2038) | the `sharplight` Python package over this API (`bindings/python`, [python.md](python.md)), wheels with the library per runtime | first part done |
 | Rust (#2089) | the `sharplight-sys` (bindgen, run-time loading) and safe `sharplight` crates over this API (`bindings/rust`, [rust.md](rust.md)) | first part done |
+| C++ (#2090, #2116) | header-only C++17 bindings over this API (`bindings/cpp`, CMake target `sharplight::cpp`, [cpp.md](cpp.md)) | complete |
+| Node.js, Bun, Deno (#2091, #2094, #2118) | the `sharplight` npm package over this API through koffi (`bindings/node`, [node.md](node.md)): promises, async-iterable streams and sessions, `AbortSignal`, output buffers | the whole API (packaging: #2119) |
 
 ## Build and files
 
@@ -75,12 +77,14 @@ stay the library alone.
 The Linux builds link against an older sysroot than the runner's (below, #697). Each build is shipped two ways, with the same files:
 
 - **Release assets** (GitHub release `v<version>`, release branches only): `sharplight-c-<version>-<rid>.tar.gz` (`.zip` on Windows)
-  with `include/sharplight.h`, `lib/` (the table above), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses/` and a `README.md`; the debug
+  with `include/sharplight.h`, the header-only C++ bindings in `include/sharplight/*.hpp` ([cpp.md](cpp.md), #2117), `lib/` (the table
+  above), a CMake package config in `lib/cmake/Sharplight/` (`find_package(Sharplight)` on the unpacked folder: targets `sharplight::native`
+  and `sharplight::cpp`, `sharplight_copy_runtime(target)`), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses/` and a `README.md`; the debug
   information (`.dbg`, `.dSYM`, `.pdb`) in `sharplight-c-<version>-<rid>-symbols.*`. Every pushed commit has them as workflow artifacts
   `c-api-<rid>`.
 - **NuGet package `Sharplight.Native`** (nuget.org from release branches; from `main` a daily nuget.org alpha `0.X.0-alpha.<height>` and every
   green push on the GitHub Packages prerelease feed, docs/releasing.md "Prerelease feed"):
-  `runtimes/<rid>/native/` holds the library and Slang (Android: the library alone), `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` and
+  `runtimes/<rid>/native/` holds the library and Slang (Android: the library alone), `build/native/include/sharplight.h` the header, `build/native/include/sharplight/*.hpp` the C++ bindings, `build/native/lib/win-x64/` and
   `build/native/lib/win-arm64/` the import libraries (`Sharplight.Native.lib`: the linker writes it next to the DLL, the project's
   `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the seven packages (`packaging/c-api/pack-nuget.sh <archives> <out> [version]`); the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing, or an Android folder holds more than `libSharplight.Native.so`, and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).
   .NET for Android apps (`android-arm64` / `android-x64`) need no folder of their own: NuGet's RID graph takes `android-<arch>` to
@@ -157,7 +161,7 @@ Requirements of the binaries:
   (Slang imports only system DLLs; the Universal CRT is part of Windows 10).
 
 Samples: `samples/c-api/c/chat.c` (one question) and `samples/c-api/rust` (hand-written bindings without crates, a JSON-schema answer, a
-streamed answer cancelled from its callback), built against a package as in `samples/c-api/README.md`. The Rust crates for applications are `bindings/rust` ([rust.md](rust.md)).
+streamed answer cancelled from its callback), built against a package as in `samples/c-api/README.md`. The Rust crates for applications are `bindings/rust` ([rust.md](rust.md)), the C++ bindings `bindings/cpp` ([cpp.md](cpp.md)), the Node.js package `bindings/node` ([node.md](node.md)).
 
 ## Versions
 
@@ -280,6 +284,9 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - A callback must return quickly, must not wait for another thread that uses the API, must not unwind into the library (in Rust:
   `catch_unwind`), and may only call `sharplight_free`, the three functions without an engine and `sharplight_cancellation_cancel`.
   Others fail with `INVALID_STATE`.
+- Do not call the API after `main` returned (static destructors, `atexit` handlers): the runtime detaches the main thread when its
+  thread-local objects are destroyed, before static destructors run, and a call afterwards aborts the process (`RhFailFast`, seen on
+  osx-arm64, #2090). Destroy engines before `main` returns, or leave them to the operating system at exit, as the C++ bindings do.
 - Progress callbacks come one at a time per call, on the engine's threads, and never after the function they were passed to returned.
   Text callbacks (`on_text` of a chat request) come on the thread that called `sharplight_model_chat`, one at a time.
 - The library cannot be unloaded: NativeAOT does not support `dlclose` / `FreeLibrary`. It installs handlers for hardware faults
@@ -294,8 +301,10 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - `storage_root` (required, absolute): the folder of everything the engine writes (compiled kernels in `cache/artifacts`, kernel sources
   in `cache/shaders`). `SHARPLIGHT_HOME`, `SHARPLIGHT_COMPILATION_CACHE`, a portable marker and the `storage.json` of an installed Studio
   have no influence. Several engines and processes may share a root.
-- `providers`: which of `metal`, `vulkan`, `cuda` and `cpu` to register, all by default (`cuda` only in the linux-x64 and win-x64
-  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). A provider without a driver is not an error: it lists no
+- `providers`: which of `metal`, `vulkan`, `cuda`, `webgpu` and `cpu` to register, all but `webgpu` by default (`cuda` only in the linux-x64 and win-x64
+  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). `webgpu` (#2132) is registered only when named: it needs a `webgpu.h`
+  library (wgpu-native or Dawn, `SHARPLIGHT_WEBGPU_LIBRARY` or next to the library; none ships) and lists the GPU Vulkan lists too, so select
+  `webgpu:0` for it ([notes/webgpu.md](notes/webgpu.md)). A provider without a driver is not an error: it lists no
   devices, and the reason is logged. The order is fixed (the one above), not the host's. On an NVIDIA GPU both Vulkan (`vulkan:N`) and
   CUDA (`cuda:N`, same `uuid`) list the device; `auto` and `gpu` choose Vulkan, as the CLI and Studio do ([cuda.md](cuda.md) "Provider
   selection"). Select `cuda:N` (or `cuda`) for CUDA, or register `cuda` without `vulkan`.

@@ -1,0 +1,20 @@
+K=4096 N=12288 dual=1 tiles=384 4 stages  plain: 74.1 / 73.9 /  split 340+x2: 68.0 / 67.9 / 
+K=4096 N=12288 dual=1 tiles=384 2 stages  plain: 81.3 / 80.8 /  split 340+x4: 68.4 / 67.8 / 
+K=2560 N=10240 dual=1 tiles=320 4 stages  plain: 36.7 / 36.5 / 
+K=2560 N=10240 dual=1 tiles=320 2 stages  plain: 35.4 / 35.2 / 
+K=2560 N=9728 dual=1 tiles=304 4 stages  plain: 35.1 / 34.8 / 
+K=2560 N=9728 dual=1 tiles=304 2 stages  plain: 33.8 / 33.7 / 
+K=2048 N=6144 dual=1 tiles=192 4 stages  plain: 24.7 / 24.5 /  split 170+x4: 21.0 / 20.9 / 
+K=2048 N=6144 dual=1 tiles=192 2 stages  plain: 18.5 / 18.4 / 
+K=4096 N=14336 dual=1 tiles=448 4 stages  plain: 77.4 / 77.2 / 
+K=4096 N=14336 dual=1 tiles=448 2 stages  plain: 85.4 / 84.8 /  split 340+x2: 79.5 / 78.6 / 
+K=5120 N=17408 dual=1 tiles=544 4 stages  plain: 128.0 / 127.3 /  split 510+x5: 120.0 / 119.3 / 
+K=5120 N=17408 dual=1 tiles=544 2 stages  plain: 120.7 / 120.0 / 
+K=5120 N=13824 dual=1 tiles=432 4 stages  plain: 96.9 / 96.5 / 
+K=5120 N=13824 dual=1 tiles=432 2 stages  plain: 108.7 / 107.9 /  split 340+x2: 99.4 / 98.2 / 
+K=3584 N=18944 dual=1 tiles=592 4 stages  plain: 92.8 / 91.7 /  split 510+x2: 92.3 / 91.2 / 
+K=3584 N=18944 dual=1 tiles=592 2 stages  plain: 91.2 / 90.3 / 
+K=4096 N=12288 dual=0 tiles=192 4 stages  plain: 44.9 / 44.6 / 
+K=4096 N=12288 dual=0 tiles=192 2 stages  plain: 34.6 / 34.5 / 
+K=2560 N=10240 dual=0 tiles=160 4 stages  plain: 19.4 / 19.1 / 
+K=2560 N=10240 dual=0 tiles=160 2 stages  plain: 19.3 / 19.2 / 

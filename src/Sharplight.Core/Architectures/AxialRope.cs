@@ -48,4 +48,22 @@ internal static class AxialRope
     public static Attributes Attributes(int headDim, IReadOnlyList<int> axesDim, float theta)
         => Graph.Attributes.From(("dims", headDim), ("base", theta), ("style", "gptj"),
             ("sections", new[] { axesDim[0] / 2, axesDim[1] / 2, axesDim[2] / 2, axesDim.Count > 3 ? axesDim[3] / 2 : 0 }));
+
+    /// <summary>
+    /// The DINOv2-style 2-D rotary embedding from precomputed tables: the first half of each head rotates by the row position, the second half by the
+    /// column position, each half with <c>rotate_half</c> (its quarters swapped). <c>x · cos + swapped · sinSigned</c>, where the sin table carries
+    /// <c>rotate_half</c>'s sign.
+    /// </summary>
+    /// <param name="b">The graph.</param>
+    /// <param name="x">The heads, the head width on axis 2.</param>
+    /// <param name="cos">The cos table.</param>
+    /// <param name="sinSigned">The sin table with the first quarter of each half negated.</param>
+    /// <param name="headDim">Width per head.</param>
+    public static Value RotateRowsColumns(GraphBuilder b, Value x, Value cos, Value sinSigned, int headDim)
+    {
+        int f = headDim / 2;
+        int q = f / 2;
+        var swapped = b.Concat(2, b.Slice(x, 2, q, q), b.Slice(x, 2, 0, q), b.Slice(x, 2, f + q, q), b.Slice(x, 2, f, q));
+        return b.Add(b.Mul(x, cos), b.Mul(swapped, sinSigned));
+    }
 }

@@ -18,7 +18,7 @@ use std::thread;
 
 use sharplight::{
     ChatRequest, ClassificationOptions, EmbeddingOptions, Engine, EngineOptions, FinishReason, LoadOptions, Message, Model, ModelOptions,
-    ModelState, Phase, RerankOptions, SpeechOptions, Status, Tool, TranscriptionOptions,
+    ModelState, Output, Phase, RerankOptions, SpeechOptions, Status, Tool, TranscriptionOptions,
 };
 
 fn chat_model_path() -> Option<PathBuf> {
@@ -320,6 +320,45 @@ fn embed() {
     let e: Vec<&[f32]> = result.iter().collect();
     assert!(cosine(e[0], e[1]) > cosine(e[0], e[2]));
     assert_eq!(model.chat(&ChatRequest::user("Hi")).unwrap_err().status(), Status::ModelUnsupported);
+
+    // Output buffers: the values go into the caller's Vec, slice or closure buffers (#2105).
+    let texts = ["The cat sat on the mat.", "A cat was sitting on a mat.", "Stock markets fell sharply."];
+    let mut values = vec![1.0f32; 3];
+    let mut out = Output::vec(&mut values);
+    let placed = model.embed_into(&texts, &EmbeddingOptions::default(), &mut out).unwrap();
+    assert_eq!(out.placed(), [result.values.len()]);
+    drop(out);
+    assert!(placed.values.is_empty() && placed.len() == 3 && placed.token_counts == result.token_counts);
+    assert_eq!(values, result.values);
+    let mut buffer = vec![0f32; result.values.len() + 7];
+    model.embed_into(&texts, &EmbeddingOptions::default(), &mut Output::slice(&mut buffer)).unwrap();
+    assert_eq!(&buffer[..result.values.len()], &result.values[..]);
+    assert!(buffer[result.values.len()..].iter().all(|&v| v == 0.0));
+    let mut small = vec![0f32; 4];
+    let error = model.embed_into(&texts, &EmbeddingOptions::default(), &mut Output::slice(&mut small)).unwrap_err();
+    assert_eq!(error.status(), Status::InvalidArgument, "{error}");
+    let mut sizes = Vec::new();
+    {
+        let mut out = Output::with(|n| {
+            sizes.push(n);
+            None
+        });
+        let error = model.embed_into(&texts, &EmbeddingOptions::default(), &mut out).unwrap_err();
+        assert_eq!(error.status(), Status::OutOfMemory, "{error}");
+    }
+    assert_eq!(sizes, [result.values.len()]);
+    let mut storage = [vec![0f32; result.values.len()]];
+    {
+        let mut pool = storage.iter_mut();
+        let mut out = Output::with(move |n| pool.next().map(|b| &mut b[..n]));
+        model.embed_into(&texts, &EmbeddingOptions::default(), &mut out).unwrap();
+    }
+    assert_eq!(storage[0], result.values);
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut out = Output::with(|_| panic!("from the allocator"));
+        let _ = model.embed_into(&texts, &EmbeddingOptions::default(), &mut out);
+    }));
+    assert_eq!(*panicked.unwrap_err().downcast::<&str>().unwrap(), "from the allocator");
 }
 
 #[test]
@@ -386,4 +425,12 @@ fn synthesize_speech() {
     assert!(streamed.load(Ordering::Relaxed));
     assert_eq!(frames, speech.audio.frames());
     assert!(speech.audio.sample_rate > 0 && speech.audio.frames() > 1000);
+
+    // Into the caller's buffer (#2105): the same samples, none in the result.
+    let mut samples = Vec::new();
+    let placed = model
+        .synthesize_speech_into("Hello there.", &SpeechOptions { seed: Some(1), ..Default::default() }, &mut Output::vec(&mut samples))
+        .unwrap();
+    assert!(placed.audio.samples.is_empty() && placed.audio.sample_rate == speech.audio.sample_rate);
+    assert_eq!(samples.len(), speech.audio.samples.len());
 }

@@ -53,3 +53,29 @@ pub fn engine() -> Option<Engine> {
         })
         .clone()
 }
+
+/// A task model of the Python tests (bindings/python/tests/task_models.py): `SHARPLIGHT_TEST_<name>`, else `SHARPLIGHT_SMOKE_<name>`,
+/// else `default`; `None` (the test skips) when the file is missing.
+pub fn task_model(name: &str, default: Option<PathBuf>) -> Option<PathBuf> {
+    for variable in [format!("SHARPLIGHT_TEST_{name}"), format!("SHARPLIGHT_SMOKE_{name}")] {
+        if let Some(value) = std::env::var_os(&variable).filter(|v| !v.is_empty()) {
+            return model_path(&variable, Some(PathBuf::from(value)));
+        }
+    }
+    match default {
+        Some(path) if path.exists() => Some(path),
+        Some(path) => {
+            eprintln!("skipped: SHARPLIGHT_TEST_{name} is not set and {} is missing", path.display());
+            None
+        }
+        None => {
+            eprintln!("skipped: SHARPLIGHT_TEST_{name} is not set");
+            None
+        }
+    }
+}
+
+/// The tiny task models of the artifact models/python-task-models-issue-2046.tar.gz (extract into ~/models).
+pub fn python_tests(file: &str) -> Option<PathBuf> {
+    Some(home().join("models/python-tests").join(file))
+}

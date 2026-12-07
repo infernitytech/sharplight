@@ -244,8 +244,8 @@ internal sealed partial class VggtAdapter : IModelAdapter
             return table;
         }
 
-        var wy = b.Constant($"pos_resample_y_{trained}_{gridH}", DataType.F32, new Shape(gridH, trained), Bytes(ImageResampling.AntialiasedBicubic(trained, gridH)));
-        var wx = b.Constant($"pos_resample_x_{trained}_{gridW}", DataType.F32, new Shape(gridW, trained), Bytes(ImageResampling.AntialiasedBicubic(trained, gridW)));
+        var wy = b.Constant($"pos_resample_y_{trained}_{gridH}", new Shape(gridH, trained), ImageResampling.AntialiasedBicubic(trained, gridH));
+        var wx = b.Constant($"pos_resample_x_{trained}_{gridW}", new Shape(gridW, trained), ImageResampling.AntialiasedBicubic(trained, gridW));
         var t = b.Reshape(b.Contiguous(b.Permute(b.Reshape(table, trained, trained, hidden), 2, 1, 0)), (long)hidden * trained, trained);   // [C·x, y]
         t = b.MatMul(t, wy);                                                                                                               // [C·x, gh]
         t = b.Reshape(b.Contiguous(b.Permute(b.Reshape(t, hidden, trained, gridH), 0, 2, 1)), (long)hidden * gridH, trained);             // [C·gh, x]
@@ -270,8 +270,8 @@ internal sealed partial class VggtAdapter : IModelAdapter
 
         if (cos is not null)
         {
-            q = Rotate(b, q, cos, sin!, headDim);
-            k = Rotate(b, k, cos, sin!, headDim);
+            q = AxialRope.RotateRowsColumns(b, q, cos, sin!, headDim);
+            k = AxialRope.RotateRowsColumns(b, k, cos, sin!, headDim);
         }
 
         var attributes = sequenceRows > 0 && sequenceRows < rows
@@ -318,15 +318,7 @@ internal sealed partial class VggtAdapter : IModelAdapter
         }
 
         var shape = new Shape(d.AllRows, 1, headDim);
-        return (b.Constant("rope_cos", DataType.F32, shape, Bytes(cos)), b.Constant("rope_sin", DataType.F32, shape, Bytes(sin)));
-    }
-
-    private static Value Rotate(GraphBuilder b, Value x, Value cos, Value sinSigned, int headDim)
-    {
-        int f = headDim / 2;
-        int q = f / 2;
-        var swapped = b.Concat(2, b.Slice(x, 2, q, q), b.Slice(x, 2, 0, q), b.Slice(x, 2, f + q, q), b.Slice(x, 2, f, q));
-        return b.Add(b.Mul(x, cos), b.Mul(swapped, sinSigned));
+        return (b.Constant("rope_cos", shape, cos), b.Constant("rope_sin", shape, sin));
     }
 
     // The camera head: the camera tokens of the last layer, normalized, refined over the iterations; each iteration embeds the previous encoding (the learned
@@ -345,7 +337,7 @@ internal sealed partial class VggtAdapter : IModelAdapter
         }
 
         var tokens = b.LayerNormModule(d.Views == 1 ? rows[0] : b.Concat(0, rows), p + "token_norm", 1e-5f);
-        var ones = b.Constant("adaln_ones", DataType.F32, new Shape(width), Bytes(Enumerable.Repeat(1f, width).ToArray()));
+        var ones = b.Constant("adaln_ones", new Shape(width), Enumerable.Repeat(1f, width).ToArray());
         var zeros = b.Constant("adaln_zeros", DataType.F32, new Shape(width), new byte[width * 4]);
         var normalized = b.Emit1("LayerNorm", [tokens, ones, zeros], Attributes.From(("eps", 1e-6f)));
         var empty = b.Weight(p + "empty_pose_tokens");
@@ -426,10 +418,10 @@ internal sealed partial class VggtAdapter : IModelAdapter
         Value fused;
         using (b.Group($"{p}.fusion"))
         {
-            var level = Fusion(b, $"{p}.scratch.refinenet4", maps[3], null, sizes[2]);
-            level = Fusion(b, $"{p}.scratch.refinenet3", level, maps[2], sizes[1]);
-            level = Fusion(b, $"{p}.scratch.refinenet2", level, maps[1], sizes[0]);
-            fused = Fusion(b, $"{p}.scratch.refinenet1", level, maps[0], (sizes[0].H * 2, sizes[0].W * 2));
+            var level = DptFusion.Fusion(b, $"{p}.scratch.refinenet4", maps[3], null, sizes[2], rectifiedSkip: true);
+            level = DptFusion.Fusion(b, $"{p}.scratch.refinenet3", level, maps[2], sizes[1], rectifiedSkip: true);
+            level = DptFusion.Fusion(b, $"{p}.scratch.refinenet2", level, maps[1], sizes[0], rectifiedSkip: true);
+            fused = DptFusion.Fusion(b, $"{p}.scratch.refinenet1", level, maps[0], (sizes[0].H * 2, sizes[0].W * 2), rectifiedSkip: true);
         }
 
         using (b.Group($"{p}.output"))
@@ -438,36 +430,14 @@ internal sealed partial class VggtAdapter : IModelAdapter
             var y = b.Conv2dModule(fused, $"{p}.scratch.output_conv1", 1, 1);
             if (featureOnly)
             {
-                return Resize(b, y, (height / 2, width / 2));
+                return DptFusion.Resize(b, y, (height / 2, width / 2));
             }
 
-            y = Resize(b, y, (height, width));
+            y = DptFusion.Resize(b, y, (height, width));
             y = AddPositionEmbedding(b, y, half, height, width, aspect);
             y = b.Unary("Relu", b.Conv2dModule(y, $"{p}.scratch.output_conv2.0", 1, 1));
             return b.Conv2dModule(y, $"{p}.scratch.output_conv2.2", 1, 0);
         }
-    }
-
-    // The DPT feature fusion block: lateral residual unit added to the top branch, a residual unit, bilinear resize (corners aligned) and a 1x1 convolution.
-    private static Value Fusion(GraphBuilder b, string p, Value top, Value? lateral, (int H, int W) size)
-    {
-        var y = top;
-        if (lateral is not null)
-        {
-            y = b.Add(y, ResidualUnit(b, lateral, p + ".resConfUnit1."));
-        }
-
-        y = ResidualUnit(b, y, p + ".resConfUnit2.");
-        return b.Conv2dModule(Resize(b, y, size), p + ".out_conv", 1, 0);
-    }
-
-    // VGGT's residual unit applies an in-place ReLU to its input first, so the skip connection adds the rectified input.
-    private static Value ResidualUnit(GraphBuilder b, Value x, string p)
-    {
-        var rectified = b.Unary("Relu", x);
-        var y = b.Conv2dModule(rectified, p + "conv1", 1, 1);
-        y = b.Conv2dModule(b.Unary("Relu", y), p + "conv2", 1, 1);
-        return b.Add(y, rectified);
     }
 
     // The UV grid embedding of the heads: channels [sin(x·w) | cos(x·w) | sin(y·w) | cos(y·w)] with w = 100^(-j / (C / 4)), scaled by 0.1, on a grid
@@ -512,20 +482,10 @@ internal sealed partial class VggtAdapter : IModelAdapter
             }
         }
 
-        var xs = b.Constant("pos_x", DataType.F32, new Shape(1, half, 1, width), Bytes(px));
-        var ys = b.Constant("pos_y", DataType.F32, new Shape(1, half, height, 1), Bytes(py));
+        var xs = b.Constant("pos_x", new Shape(1, half, 1, width), px);
+        var ys = b.Constant("pos_y", new Shape(1, half, height, 1), py);
         var first = b.Add(b.Contiguous(b.Slice(x, 1, 0, half)), xs);
         var second = b.Add(b.Contiguous(b.Slice(x, 1, half, half)), ys);
         return b.Concat(1, first, second);
-    }
-
-    private static Value Resize(GraphBuilder b, Value x, (int H, int W) size)
-        => b.Emit1("Resize", [x], Attributes.From(("size", new long[] { size.H, size.W }), ("mode", "linear"), ("coord", "align_corners")));
-
-    private static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * 4];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -49,9 +48,7 @@ internal sealed class PpLcNetHfMapping : IHfArchitectureMapping
     {
         string a = Architecture + ".";
         var (processor, height, width) = Processor(c.Directory);
-        var labels = c.Get("id2label")!.Value.EnumerateObject()
-            .Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? ""))
-            .OrderBy(p => p.Index).Select(p => p.Label).ToArray();
+        var labels = HfIdLabels.Read(c);
         return new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "backbone.layers"] = Layout(c),

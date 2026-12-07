@@ -116,6 +116,17 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `bindings/rust/sharplight-sys/tools/generate.sh` (bindgen-cli + libclang): rerun it and commit after every header change (its test fails on a
   stale file when bindgen is installed, and compares struct sizes with `cc`). The safe crate `sharplight` wraps a function when Rust exposes it.
   Locally: `SHARPLIGHT_LIBRARY=<publish dir> cargo test --manifest-path bindings/rust/Cargo.toml` (models default to `~/models`, missing ones skip).
+- C++ bindings (#2090, docs/cpp.md): header-only `bindings/cpp/include/sharplight/*.hpp`, linked against the library (not loaded). A new
+  result field is read with `detail::field` (older libraries), a new callback goes through `detail::CallbackGuard`. Locally:
+  `SHARPLIGHT_LIBRARY=<publish dir> bindings/cpp/tools/test.sh` (same `SHARPLIGHT_TEST_*` models as Rust). The headers ship in the C API
+  package / NuGet with a CMake config (`bindings/cpp/cmake/`, #2117); c-api.yml builds them with GCC, Clang, Apple clang and MSVC
+  `/W4 /WX` (`bindings/cpp/tools/ci-test.sh`), so no constructor parameter named like a member, `detail::flag` for flags, `detail::env`
+  instead of `std::getenv`. Never call the C API after `main`
+  returned: the runtime has detached the main thread and aborts (the bindings' destructors skip their release calls then).
+- Node.js bindings (#2091, docs/node.md): `bindings/node` is a koffi package over the C API. A C API change is mirrored in
+  `bindings/node/lib/native.js` (struct layouts, prototypes; since #2118 Node wraps every function, and a function missing from the library is an ABI mismatch at load); `bindings/node/test/layout.test.js` compiles a C program
+  against `sharplight.h` and fails on a size or offset drift. Locally: `cd bindings/node && npm install && SHARPLIGHT_LIBRARY=<publish dir>
+  npm test` (models default to `~/models`, missing ones skip). koffi runs native calls on its own stack (raised to 16 MiB in native.js).
 - Python bindings (#2038, docs/python.md): `bindings/python` is a pure-ctypes package over the C API. A C API change (new function, struct
   field, constant) is mirrored in `bindings/python/sharplight/_native.py` when Python exposes it; `bindings/python/tests/test_layout.py`
   compares every mirrored struct with the header (sizes and offsets) and fails on a drift. Wheels: `bindings/python/tools/build_wheel.py`
@@ -128,3 +139,29 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   images in `_images.py`); options with an `output` field get `_images.Output`, so large result arrays land in Python buffers without a
   copy. Their tests find models through `SHARPLIGHT_TEST_<NAME>` / `SHARPLIGHT_SMOKE_<NAME>` (`tests/task_models.py`); the C API loads
   `.slm` / GGUF only, so convert HF folders with `samples/Sharplight.Convert` first.
+
+- WebAssembly (#2092, docs/native-aot.md "WebAssembly"): Mono `browser-wasm` (`wasm-tools` workload; `dotnet workload install wasm-tools` works
+  without root on the agent machines' user-level SDKs), not NativeAOT. `tools/wasm-check` (not in the slnx) + `run.sh MODEL` (interpreter;
+  `WASM_AOT=1` AOT, ~5.5 min publish); Node comes from PATH or the workload's Emscripten Node pack. Pitfalls met: an SDK `Microsoft.NET.Sdk`
+  + `RuntimeIdentifier=browser-wasm` project fails (CoreCLR wasm runtime pack, `wasm-props.json` missing; with `UseMonoRuntime` the
+  native relink can't find CoreLib) — use `Microsoft.NET.Sdk.WebAssembly`; `dotnet build` only stages `dotnet.js` (assets via static web
+  assets), so run from `dotnet publish`'s `wwwroot`; `dotnet.run(args)` ignores its arguments under Node — pass them with
+  `withApplicationArguments`; resource strings are stripped unless `UseSystemResourceKeys=false`. The CPU tier there is `v128` without
+  FMA or packed int8 dots: a kernel whose only 128-bit path is NEON runs its scalar loop in WebAssembly (and on x86 below AVX2), so give
+  new kernels a generic `Vector128` branch (`Simd.V128.cs`). The emitted symbol map (`WasmEmitSymbolMap`) covers the runtime only; profile
+  with `-p:WasmNativeStrip=false` and `node --cpu-prof`.
+  Threads (#2125): `WASM_THREADS=N run.sh` (WasmEnableThreads) runs only in a browser — the threaded runtime refuses Node — so
+  `browser-run.mjs` serves `wwwroot` cross-origin isolated and drives headless Chrome over CDP (Node's WebSocket, no packages; page and
+  worker console lines; `WASM_CHECK_STACKS_AFTER_S=N` prints every worker's call stack for hangs, readable with `WasmNativeStrip=false`).
+  A thread only starts on a pre-started web worker (`pthreadPoolInitialSize`): too small a pool hangs in `Thread.Start` with no error, so
+  size it (2 × hardwareConcurrency + 8) and bound the thread pool. Every FS call (incl. the model's mmap) runs on the page's thread. Each
+  flavor (st / mt × interp / aot) has its own obj folder: an interpreter publish after an AOT one in the same obj failed to start.
+- Browser sample (#2126, docs/web.md): `samples/Sharplight.WebSample` + `test/run.sh MODEL` (publish + headless Chromium via Playwright;
+  on 9031898e6dc8 Playwright's Chromium needs `LD_LIBRARY_PATH=~/.cache/sl-web/chromelibs` for libnss3 / libnspr4, and
+  `CHROMIUM=~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`). Pitfalls met: an
+  `unsafe` class can't hold `async` methods (CS8652 "updated memory safety rules") — keep `unsafe` blocks local; the worker imports
+  `_framework/dotnet.js` by name, so `WasmFingerprintAssets=false` (import maps don't reach workers); on single-threaded wasm queued work
+  items run back to back without returning to JavaScript, so a stream needs a timer (`Task.Delay`) per item to reach the page or let a
+  Stop message in (`Task.Yield` / `Task.Run` don't); MEMFS maps a file in place only for a shared mapping whose contents are a view of
+  the *current* `HEAP8.buffer` (use a getter on `node.contents`; memory growth replaces the buffer). Mono AOT failed on a `[JSExport]`
+  converting `double` ↔ `nuint` (LLVM "Invalid cast" compiling the app's `.bc`); pass addresses as `[JSMarshalAs<JSType.Number>] long`.

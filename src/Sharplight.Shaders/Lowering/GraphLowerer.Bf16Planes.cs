@@ -155,7 +155,8 @@ internal sealed partial class GraphLowerer
     /// write and plain elementwise groups are its only readers (a gated attention layer's q / k / v projections), from
     /// <paramref name="storeMin"/> rows on (<see cref="AttentionInputBf16Readers"/>).
     /// The conv input and the attention inputs also outside Reduced (except under <see cref="MatrixPrecision.Full"/>) when the writer is the
-    /// hand-written FP8 GEMM (<paramref name="fp8"/>, #1914, <see cref="Fp8OutputBf16Allowed"/>).
+    /// hand-written FP8 GEMM (<paramref name="fp8"/>, #1914, <see cref="Fp8OutputBf16Allowed"/>). The FP4 GEMM (<paramref name="fp4"/>, #1963)
+    /// plans only the attention inputs, by the same precision rule (<see cref="Fp4OutputBf16Allowed"/>).
     /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables all three, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input, <c>SHARPLIGHT_QKV_OUT_BF16=0</c> the
     /// attention inputs.
     /// The hand-written f16 GEMM of bf16 models plans all three too (#1301: the z gate, whose norm group may then also feed f16 GEMMs under
@@ -163,7 +164,8 @@ internal sealed partial class GraphLowerer
     /// Reduced-only by their own rules), including its bias epilogue (<paramref name="bias"/>: the launch writes the Add's output
     /// <paramref name="biasOutput"/>, the q / k / v biases of Qwen2 / gpt-oss).
     /// </summary>
-    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin, MatMulEpilogue? bias = null, TensorRef? biasOutput = null, bool fp8 = false)
+    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin, MatMulEpilogue? bias = null, TensorRef? biasOutput = null, bool fp8 = false,
+        bool fp4 = false)
     {
         // #1558: with a bias epilogue the launch writes the Add's output (biasOutput, dense rows of the matmul's width).
         var y = bias?.Output ?? p.Node.Output;
@@ -180,7 +182,7 @@ internal sealed partial class GraphLowerer
         }
 
         // The conv input of a causal conv1d (#1305): from the rows the caller's kernels store bf16 on, read by every conv kernel.
-        if (ConvInputReader(y, fp8) is { } conv)
+        if (!fp4 && ConvInputReader(y, fp8) is { } conv)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
@@ -194,7 +196,7 @@ internal sealed partial class GraphLowerer
 
         // An attention layer's q / k / v (#1373): from the rows the caller's kernels store bf16 on, read by its rope_qkv launch and plain
         // elementwise groups (the output gate).
-        if (AttentionInputBf16Readers(y, fp8) is { } attentionReaders)
+        if (AttentionInputBf16Readers(y, fp8, fp4) is { } attentionReaders)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
@@ -205,7 +207,7 @@ internal sealed partial class GraphLowerer
             return storeMin;
         }
 
-        if (!DiagnosticSwitches.NormGroupedCopy)
+        if (fp4 || !DiagnosticSwitches.NormGroupedCopy)
         {
             return 0;
         }
@@ -271,12 +273,21 @@ internal sealed partial class GraphLowerer
         => fp8 && DiagnosticSwitches.Fp8OutputBf16 && _opt.Compile.MatrixPrecision != MatrixPrecision.Full;
 
     /// <summary>
-    /// Whether the outputs of a weight matmul (a hand-written FP8 GEMM when <paramref name="fp8"/>) that only an attention layer's q / k / v readers
-    /// or a causal conv1d read may be bf16 planes: as <see cref="PerformanceOptions.Bf16ProjectionOutputs"/> forces for the load (#1966), else under
-    /// <see cref="MatrixPrecision.Reduced"/> or where <see cref="Fp8OutputBf16Allowed"/>.
+    /// True when the outputs of the FP4 GEMM (<paramref name="fp4"/>) that only an attention layer's q / k / v readers read may be bf16 planes under
+    /// the compile's precision although it is not <see cref="MatrixPrecision.Reduced"/> (#1963, <see cref="DiagnosticSwitches.Fp4OutputBf16"/>): the
+    /// rule of <see cref="Fp8OutputBf16Allowed"/> — its products read E2M1 activations and weights, so the output's bf16 rounding is small against
+    /// their own error (vLLM's FP4 GEMMs write bf16). Not under <see cref="MatrixPrecision.Full"/>.
     /// </summary>
-    private bool ProjectionOutputsBf16(bool fp8)
-        => _opt.Compile.Performance.Bf16ProjectionOutputs ?? (_opt.Compile.AllowReducedPrecision || Fp8OutputBf16Allowed(fp8));
+    private bool Fp4OutputBf16Allowed(bool fp4)
+        => fp4 && DiagnosticSwitches.Fp4OutputBf16 && _opt.Compile.MatrixPrecision != MatrixPrecision.Full;
+
+    /// <summary>
+    /// Whether the outputs of a weight matmul (a hand-written FP8 GEMM when <paramref name="fp8"/>, the FP4 GEMM when <paramref name="fp4"/>) that only
+    /// an attention layer's q / k / v readers or a causal conv1d read may be bf16 planes: as <see cref="PerformanceOptions.Bf16ProjectionOutputs"/> forces
+    /// for the load (#1966), else under <see cref="MatrixPrecision.Reduced"/> or where <see cref="Fp8OutputBf16Allowed"/> / <see cref="Fp4OutputBf16Allowed"/>.
+    /// </summary>
+    private bool ProjectionOutputsBf16(bool fp8, bool fp4 = false)
+        => _opt.Compile.Performance.Bf16ProjectionOutputs ?? (_opt.Compile.AllowReducedPrecision || Fp8OutputBf16Allowed(fp8) || Fp4OutputBf16Allowed(fp4));
 
     /// <summary>
     /// <paramref name="variants"/> of a launch of <paramref name="nodes"/> writing <paramref name="writes"/>: where it writes a plane whose

@@ -55,6 +55,12 @@ uint row_window_lo(uint t, int* seq, int* runs)
 #ifndef SPANS
 #define SPANS 0
 #endif
+// SPAN_PREFIX (with SPANS; `main` and `fa`, without WINDOW, score biases or DIS_BIAS): spans [T, 4] (prefix first key row, count, own first
+// key row, count) — a row sees both spans (they do not overlap; with CAUSAL rows <= t only), so packed sequences share rows placed once
+// in the pass (a reranker's instruction and query, #2074).
+#ifndef SPAN_PREFIX
+#define SPAN_PREFIX 0
+#endif
 // LOOKAHEAD (`main`, `fa`, `fm` and `fe` with FE_CAUSAL; cached attention without CHUNK, SELECTED or COMP_ATTN): query row t also sees the
 // look[t] keys after its own position (rows of the same pass and sequence), e.g. the rest of its image (Gemma 3); a window counts back from
 // the own position (transformers' window AND (causal OR block), Gemma 3 / 4), with LOOK_BLOCK the row also sees the earlier rows of its block
@@ -571,6 +577,9 @@ void decode_range(uint t, uint* rt, int* seq, int* runs, out uint jLo, out uint 
 #if CHUNK && !FULL_ATTN
     jLo = max(jLo, (L - 1) / CHUNK * CHUNK);   // chunked attention: only the keys of the query's own chunk
 #endif
+    // The key range bounds the callers' loops and split returns before their barriers (WGSL uniformity, #2146).
+    jLo = SL_UNIFORM(jLo);
+    L = SL_UNIFORM(L);
 }
 #endif
 
@@ -713,7 +722,7 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 {
     uint h = gid.x, t = gid.y, tid = ltid.x;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;
     }
@@ -1133,8 +1142,13 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     kvRow = uint64_t(keyBase) * HKV;
     uint L = SEQ_KEYS;
 #elif FULL_ATTN && SPANS
+#if SPAN_PREFIX
+    uint spBeg = uint(p.spans[t * 4 + 2]);
+    uint L = spBeg + uint(p.spans[t * 4 + 3]);
+#else
     uint spBeg = uint(p.spans[t * 2]);
     uint L = spBeg + uint(p.spans[t * 2 + 1]);
+#endif
 #if CAUSAL
     L = min(L, t + 1);
 #endif
@@ -1180,6 +1194,19 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     jLo = min(jLo, qPos - look_back(p.look, t));   // and the earlier rows of its block, even beyond the window
 #endif
 #endif
+#if FULL_ATTN && SPAN_PREFIX
+    // Prefix spans: keys are counted over the row's prefix span, then its own span; MAIN_KEY maps a count to the key row.
+    uint pfBeg = uint(p.spans[t * 4]), pfEnd = pfBeg + uint(p.spans[t * 4 + 1]);
+#if CAUSAL
+    pfEnd = min(pfEnd, t + 1);
+#endif
+    uint pfLen = pfEnd > pfBeg ? pfEnd - pfBeg : 0, ownBeg = jLo;
+    L = pfLen + (L - jLo);
+    jLo = 0;
+#define MAIN_KEY(i) ((i) < pfLen ? pfBeg + (i) : ownBeg + (i) - pfLen)
+#else
+#define MAIN_KEY(i) (i)
+#endif
 #if SPLITS > 1
     uint split = gid.z;
     uint span = L - jLo;
@@ -1192,6 +1219,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     jBeg = 0;          // entries of the selection; L stays the visible key count
     jEnd = SELECTED;
 #endif
+    // The key loop holds barriers (WGSL uniformity, #2146).
+    jBeg = SL_UNIFORM(jBeg);
+    jEnd = SL_UNIFORM(jEnd);
 
     float* qr = p.q + uint64_t(t) * QS0 + uint64_t(h) * QS1;
     for (uint i = tid; i < D; i += WG) sQ[i] = qr[i] * SCALE;
@@ -1216,8 +1246,8 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         uint j = valid ? uint(selected) : 0u;
         sJ[tid] = j;
 #else
-        uint j = c0 + tid;
-        bool valid = j < jEnd;
+        uint j = MAIN_KEY(c0 + tid);
+        bool valid = c0 + tid < jEnd;
 #endif
         float s = -1e30;
         if (valid) s = dot_k(p.kc, K_ELEM(kv_key(kvRow, j), hk));
@@ -1254,7 +1284,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #if RAW_SELECTED
                     a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, sJ[jj]), hk) + d, true);
 #else
-                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, c0 + jj), hk) + d, true);
+                    a += sP[jj] * load_kv(p.vc, V_ELEM(kv_key(kvRow, MAIN_KEY(c0 + jj)), hk) + d, true);
 #endif
             acc[di] = a;
         }
@@ -1268,7 +1298,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint cSlot = 0;
 #endif
-    uint complete = (qPos + 1) / KV_COMP;
+    uint complete = SL_UNIFORM((qPos + 1) / KV_COMP);   // bounds the loop around the barriers (WGSL uniformity, #2146)
 #if SELECTED
     uint cEnd = SELECTED;
 #else
@@ -1779,11 +1809,24 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if FULL_ATTN && SPANS
     // Packed sequences: the block's key range is the union of its rows' spans; each row masks to its own span.
     uint rowBeg = 0, rowEnd = 0, jMin = 0xFFFFFFFFu, jMax = 0;
+#if SPAN_PREFIX
+    uint rowPBeg = 0, rowPEnd = 0, pMin = 0xFFFFFFFFu, pMax = 0;   // the same for the prefix spans
+#endif
     for (uint r = 0; r < FA_BR; r++)
     {
         uint t = t0 + r;
         if (t >= qT) break;
+#if SPAN_PREFIX
+        uint pb = uint(p.spans[t * 4]), pe = pb + uint(p.spans[t * 4 + 1]);
+#if CAUSAL
+        pe = min(pe, t + 1);
+#endif
+        if (r == row) { rowPBeg = pb; rowPEnd = pe; }
+        if (pe > pb) { pMin = min(pMin, pb); pMax = max(pMax, pe); }
+        uint b = uint(p.spans[t * 4 + 2]), e = b + uint(p.spans[t * 4 + 3]);
+#else
         uint b = uint(p.spans[t * 2]), e = b + uint(p.spans[t * 2 + 1]);
+#endif
 #if CAUSAL
         e = min(e, t + 1);
 #endif
@@ -1796,6 +1839,27 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     }
     if (jMin >= jMax) { jMin = 0; jMax = 0; }
     uint L = jMax, jFirst = jMin / FA_BC * FA_BC;
+#if SPAN_PREFIX
+    // The block's key tiles: those of the lower of the two unions, then those of the higher one; the tiles between them are skipped
+    // (an overlap of the unions leaves no gap, every tile is read once).
+    uint gapLo = 0xFFFFFFFFu, gapHi = 0;
+    if (pMin < pMax)
+    {
+        if (jMin >= jMax)
+        {
+            jFirst = pMin / FA_BC * FA_BC;
+            L = pMax;
+        }
+        else
+        {
+            uint loEnd = pMin < jMin ? pMax : jMax, hiBeg = pMin < jMin ? jMin : pMin;
+            jFirst = min(pMin, jMin) / FA_BC * FA_BC;
+            L = max(pMax, jMax);
+            gapLo = (loEnd + FA_BC - 1) / FA_BC * FA_BC;
+            gapHi = hiBeg / FA_BC * FA_BC;
+        }
+    }
+#endif
 #else
 #if FULL_ATTN && SEQ_ROWS
     uint L = SEQ_KEYS, rowEnd = SEQ_KEYS;
@@ -1851,6 +1915,10 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 
     for (uint j0 = jStart; j0 < jStop; j0 += FA_BC)
     {
+#if FULL_ATTN && SPANS && SPAN_PREFIX
+        if (j0 >= gapLo && j0 < gapHi) j0 = gapHi;   // block-uniform: past the tiles between the prefix and the own keys
+        if (j0 >= jStop) break;
+#endif
         fa_load_kv(p.kc, kvRow, j0, L, hk, D, D, FA_DP, tid, false);
         GroupMemoryBarrierWithGroupSync();
 
@@ -1932,7 +2000,11 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if HAS_SCORE_BIAS
             sc += SCORE_BIAS(h, j, faQueryPos);
 #endif
+#if FULL_ATTN && SPANS && SPAN_PREFIX
+            bool visible = rowValid && j < jStop && ((j < rowEnd && j >= rowBeg) || (j < rowPEnd && j >= rowPBeg));
+#else
             bool visible = rowValid && j < rowEnd && j >= rowBeg && j < jStop;
+#endif
 #if DIS_BIAS
             if (visible) sc += dis_bias(p.dreb, p.disi, h, qRow0 + tq, keyBase + j);
 #endif
@@ -4876,7 +4948,7 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint t = gid.y + p.row0;
     uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;   // rows of long runs: the flash kernel of the mixed step
     }
@@ -5138,7 +5210,7 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint tid = ltid.x;
     uint kl = tid % KLANES, rg = tid / KLANES;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;
     }

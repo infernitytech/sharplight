@@ -185,7 +185,7 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
             window[i] = (float)s.Window[i];
         }
 
-        frames = b.Mul(frames, b.Constant("log_mel.window", DataType.F32, new Shape(fft), Bytes(window)));
+        frames = b.Mul(frames, b.Constant("log_mel.window", new Shape(fft), window));
         var spectrum = b.Emit1("Dft", [b.Reshape(frames, FramesPerPass, fft, 1)], Attributes.From(("length", (long)fft), ("out_bins", (long)bins)));
         var filters = s.Filters.ToArray();
         Value mel;
@@ -195,7 +195,7 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
             var imaginary = b.Slice(spectrum, 2, 1, 1);
             var power = b.Reshape(b.Add(b.Mul(real, real), b.Mul(imaginary, imaginary)), FramesPerPass, bins);
             power = b.Unary("Sqrt", s.MagnitudeGuard != 0 ? b.Scale(power, 1f, (float)s.MagnitudeGuard) : power);
-            mel = b.MatMul(power, b.Constant("log_mel.filters", DataType.F32, new Shape(s.Channels, bins), Bytes(filters)));
+            mel = b.MatMul(power, b.Constant("log_mel.filters", new Shape(s.Channels, bins), filters));
         }
         else
         {
@@ -209,7 +209,7 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
             }
 
             var squares = b.Reshape(b.Mul(spectrum, spectrum), FramesPerPass, 2 * bins);
-            mel = b.MatMul(squares, b.Constant("log_mel.filters", DataType.F32, new Shape(s.Channels, 2 * bins), Bytes(paired)));
+            mel = b.MatMul(squares, b.Constant("log_mel.filters", new Shape(s.Channels, 2 * bins), paired));
         }
 
         var (linear, log10, floor, guard) = s.Logarithm;
@@ -228,12 +228,5 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
         // Channel-major, as the features are: the host copies rows instead of transposing (#1651).
         b.Output(MelOutput, b.Contiguous(b.Permute(mel, 1, 0)));
         return b.Build();
-    }
-
-    private static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * sizeof(float)];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 }

@@ -58,6 +58,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
   `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
   lm_head was slower; on Arm64 only the `IntDot.PrefersFusedDot2` formats, i.e. not `neon`-tier Q5_0 / Q5_1 nor Q5_1 on the table spread, slower in pairs on the N2, #344 §183.1; Q5_1 with the cmtst spread (`neondot` default) pairs again, N2 1.02-1.06x / M1 1.16-1.21x, #350 / #550 §184.4; decode tok/s gains nothing from pairs on the N2, unresolved on the noisy M1 VM, #349 §183.2; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512 (`PrefersFusedDot2` formats).
+  The generic `v128` tier without SSSE3 (WebAssembly; no .NET 11 x86 host, whose baseline is x86-64-v2 and which ignores
+  `DOTNET_EnableSSSE3=0`) runs the same sdot kernels on `IntDotSdotV128` (#2124: even / odd bytes sign-extended by shifts, `PackedSimd.Dot`
+  / SSE2 `pmaddwd`; `IntDotSdotTests` form `v128`), with `Vec128.FusedMultiplyAdd` instead of `Vector128.FusedMultiplyAdd` in those kernels
+  (f64x2 on WebAssembly, correctly rounded: `Vec128FmaTests`) and int-dot rows only up to 4 rows (`MatMulOp.IntDotMaxRows`,
+  `SHARPLIGHT_CPU_INT_DOT_MAX_ROWS`). On Mono WebAssembly AOT use `PackedSimd` for shifts and FMAs in hot loops (benchmarks/2124.md).
   `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
   Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`

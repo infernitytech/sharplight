@@ -48,20 +48,20 @@ public sealed unsafe class ReusableDriverMemoryTests
 
     /// <summary>
     /// A model compiled, run (one-row and prompt-sized passes) and disposed twice on one device without a device memory cap: the driver's
-    /// free memory drops by the kernel modules the device keeps loaded, and the device reports the same available memory before the first
-    /// compilation and after each one.
+    /// memory grows by the kernel modules the device keeps loaded, and the device counts exactly that as reusable (so it reports the same
+    /// available memory before the first compilation and after each one).
     /// </summary>
     [Fact]
     public void AvailableMemoryReturnsAfterTheFirstModelIsDisposed()
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
-        using var device = (CudaDevice)provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions { UseCompilationCache = false });
+        var info = provider.GetDevices()[0];
+        var uuid = Guid.ParseExact(info.Uuid!, "N");
+        using var device = (CudaDevice)provider.OpenDevice(info, new DeviceOptions { UseCompilationCache = false });
         var graph = BuildGraph(out var x);
-        long before = device.AvailableMemory;
-        long freeBefore = FreeMemory(device);
-        var after = new long[2];
-        var freeAfter = new long[2];
+        var before = Measure(device, uuid);
+        var after = new Snapshot[2];
         for (int round = 0; round < 2; round++)
         {
             using (var model = CompiledModel.Compile(graph, new PlacementOptions
@@ -83,30 +83,71 @@ public sealed unsafe class ReusableDriverMemoryTests
                 }
             }
 
-            after[round] = device.AvailableMemory;
-            freeAfter[round] = FreeMemory(device);
+            after[round] = Measure(device, uuid);
         }
 
+        // Quiet: the same other processes (a desktop compositor, an idle benchmark) at every measurement, holding the same memory.
+        bool quiet = new[] { after[0], after[1] }.All(m => m.Others == before.Others && Math.Abs(m.Foreign - before.Foreign) <= Tolerance);
         TestContext.Current.SendDiagnosticMessage(
-            $"available {before >> 20} MiB before, {after[0] >> 20} / {after[1] >> 20} MiB after; driver's free memory {freeBefore >> 20} MiB before, "
-            + $"{freeAfter[0] >> 20} / {freeAfter[1] >> 20} MiB after; reusable driver memory {device.ReusableDriverBytes >> 20} MiB");
-        // The driver keeps at least one 2 MiB page of modules; the device counts it as available again (before #1422 it reported that much less).
-        Assert.True(freeBefore - freeAfter[0] >= 2L << 20, "the driver kept no memory: nothing to count");
-        Assert.InRange(before - after[0], -Tolerance, Tolerance);
-        Assert.InRange(after[0] - after[1], -Tolerance, Tolerance);
+            $"{(before.PerProcess ? "this process's" : "the GPU's (NVML lists no figure for this process)")} driver memory {before.Held >> 20} MiB before, "
+            + $"{after[0].Held >> 20} / {after[1].Held >> 20} MiB after; reusable driver memory {before.Reusable >> 20} MiB before, "
+            + $"{after[0].Reusable >> 20} / {after[1].Reusable >> 20} MiB after; available {before.Available >> 20} MiB before, "
+            + $"{after[0].Available >> 20} / {after[1].Available >> 20} MiB after; "
+            + $"other processes {(quiet ? "unchanged" : "changed")}, their memory {before.Foreign >> 20} / {after[0].Foreign >> 20} / {after[1].Foreign >> 20} MiB");
+        // The driver keeps at least one 2 MiB page of modules; the device counts it as reusable (before #1422 it counted nothing and reported
+        // that much less available memory). Measured in this process's own memory where NVML reports it, so a benchmark sharing the GPU during
+        // the nightly run does not count (#2157: BatchBench freed memory between the measurements of the whole GPU's free memory).
+        Assert.True(after[0].Reusable - before.Reusable >= 2L << 20, "the device counted no reusable driver memory");
+        if (before.PerProcess || quiet)
+        {
+            Assert.True(after[0].Held - before.Held >= 2L << 20, "the driver kept no memory: nothing to count");
+        }
+
+        if (!quiet)
+        {
+            // The device measures what the driver kept as drops of the whole GPU's free memory (CudaDevice.ReusableDriverBytes), which another
+            // process's allocations during a module load move by a page or two: only the bounds above hold then.
+            return;
+        }
+
+        // Nothing else changed on the GPU: the reusable memory is exactly what the driver kept, so the device reports the same available memory before the
+        // first compilation and after each one.
+        Assert.InRange((after[0].Held - before.Held) - (after[0].Reusable - before.Reusable), -Tolerance, Tolerance);
+        Assert.InRange((after[1].Held - after[0].Held) - (after[1].Reusable - after[0].Reusable), -Tolerance, Tolerance);
+        Assert.InRange(before.Available - after[0].Available, -Tolerance, Tolerance);
+        Assert.InRange(after[0].Available - after[1].Available, -Tolerance, Tolerance);
     }
 
-    /// <summary>The driver's free memory (every process; the test runs alone).</summary>
-    private static long FreeMemory(CudaDevice device)
+    /// <summary>
+    /// The device memory the driver holds for this process (NVML's per-process figure: its context, modules and allocations), or where NVML does
+    /// not list this process (no per-process figures, another PID namespace) the whole GPU's used memory (cuMemGetInfo, every process), with the
+    /// device's reusable driver memory and available memory, the GPU's used memory beyond <see cref="Snapshot.Held"/> and the other compute
+    /// processes NVML lists on the GPU.
+    /// </summary>
+    private static Snapshot Measure(CudaDevice device, Guid uuid)
     {
         device.Enter();
         device.Synchronize();
+        long available = device.AvailableMemory;
+        long reusable = device.ReusableDriverBytes;
+        long? own = NvmlApi.ProcessMemoryOf(uuid, Environment.ProcessId);
+        uint self = (uint)Environment.ProcessId;
+        string others = string.Join(",", (NvmlApi.ComputeProcessIds(uuid) ?? []).Where(pid => pid != self).Order());
         nuint free;
         nuint total;
         CudaApi.Check(CudaApi.cuMemGetInfo(&free, &total), "cuMemGetInfo");
-        return (long)free;
+        long used = (long)total - (long)free;
+        if (own > 0)
+        {
+            return new Snapshot(own.Value, reusable, available, true, used - own.Value, others);
+        }
+
+        return new Snapshot(used, reusable, available, false, 0, others);
     }
 
     /// <summary>Less than one of the driver's 2 MiB pages.</summary>
     private const long Tolerance = 1L << 20;
+
+    /// <summary>One measurement of <see cref="Measure"/>.</summary>
+    private readonly record struct Snapshot(long Held, long Reusable, long Available, bool PerProcess, long Foreign, string Others);
 }

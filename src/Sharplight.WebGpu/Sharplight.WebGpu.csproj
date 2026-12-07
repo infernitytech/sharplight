@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>WebGPU execution provider for Sharplight (first part, #2093): the Slang kernel library compiled to WGSL (pointers emulated as storage buffer slots and byte offsets) and run through the standard webgpu.h C API (wgpu-native or Dawn on the desktop; emdawnwebgpu in browser WebAssembly follows).</Description>
+    <PackageTags>$(PackageTags);webgpu;wgsl;wasm</PackageTags>
+    <!-- Not published until the provider runs models (docs/notes/webgpu.md). -->
+    <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sharplight.Shaders/Sharplight.Shaders.csproj" />
+    <InternalsVisibleTo Include="Sharplight.WebGpu.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Browser WebAssembly build integration (#2130): imported by browser-wasm apps (project import, or buildTransitive from the package). -->
+    <None Include="browser/**" Pack="true" PackagePath="browser/" />
+    <None Include="buildTransitive/**" Pack="true" PackagePath="buildTransitive/" />
+  </ItemGroup>
+</Project>
