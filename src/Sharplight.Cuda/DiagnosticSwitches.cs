@@ -56,6 +56,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long? DependentSharedFloor { get; } = ReadLong("SHARPLIGHT_CUDA_PDL_SHARED_FLOOR");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_CUDA_PDL_WAVES=0</c>: a multi-wave kernel with an independent prologue is not launched as a programmatic dependent
+    /// either (#1973; see CudaSegment's dependent rule): only kernels that, like the previous one, fit in one wave are.
+    /// </summary>
+    public static bool MultiWaveDependents { get; } = ReadBool("SHARPLIGHT_CUDA_PDL_WAVES") is not false;
+
     public static long? MaxSharedMemory { get; } = ReadLong("SHARPLIGHT_CUDA_MAX_SHARED");
 
     /// <summary><c>SHARPLIGHT_CUDA_CONCURRENT</c> (default on).</summary>

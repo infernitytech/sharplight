@@ -247,7 +247,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   Judge such changes by KL / PPL against a rounding-level baseline (an f32 slot sum in another order moves this model's 4K-token KL as much
   as bf16 rows do), not by 8K-token PPL.
   The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
-  A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
+  A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are,
+  except a multi-wave kernel with an independent prologue (the FP8 GEMMs) after a one-wave kernel (#1973; `SHARPLIGHT_CUDA_PDL_WAVES=0` turns
+  that off). One-wave kernels after multi-wave ones and the decode attention after `rope_qkv` measured no gain early (docs/benchmarks/1973.md).
   #1953 (docs/benchmarks/1953.md): at prompt sizes the down projection's partial routing tiles cost by their tile count, not their padded rows —
   a tile's cost is mostly fixed (16 / 64 rows: 64 / 86 % of a full tile), and that fixed part was the epilogue's dependent loads (route words →
   activation scales, `NM_EPI1`'s router weight after each row's volatile store, weight global scales). `F4_EROWS`
