@@ -1,4 +1,3 @@
-using System.Numerics;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Tasks;
@@ -411,24 +410,6 @@ internal sealed class Qwen25OmniTalker : ITaskClient
 
     private static int[] Ints(string list) => [.. list.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)];
 
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var sum = Vector<float>.Zero;
-        int i = 0;
-        for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-        {
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-        }
-
-        float total = Vector.Sum(sum);
-        for (; i < a.Length; i++)
-        {
-            total += a[i] * b[i];
-        }
-
-        return total;
-    }
-
     /// <summary>The host-side tables: the projection (read once), the codec embedding (rows read on demand) and the text rows.</summary>
     private sealed class Tables
     {
@@ -483,7 +464,7 @@ internal sealed class Qwen25OmniTalker : ITaskClient
                 {
                     int r = k / _width;
                     int o = k % _width;
-                    y[k] = Dot(_weight.AsSpan(o * _inputs, _inputs), x.AsSpan(r * _inputs, _inputs)) + _bias[o];
+                    y[k] = DenseMath.Dot(_weight.AsSpan(o * _inputs, _inputs), x.AsSpan(r * _inputs, _inputs)) + _bias[o];
                 }
             });
             return y;

@@ -25,12 +25,6 @@ internal static class DetachedSignature
         return $"{encodedHeader}..{Base64Url.EncodeToString(signature)}";
     }
 
-    /// <summary>Reads the key id of a signature without verifying it.</summary>
-    /// <param name="signature">The compact detached JWS (UTF-8 bytes, surrounding whitespace allowed).</param>
-    /// <returns>The key id.</returns>
-    /// <exception cref="FeedVerificationException">The signature is malformed.</exception>
-    public static string ReadKeyId(ReadOnlySpan<byte> signature) => Split(signature).Header.Kid;
-
     /// <summary>Verifies a signature with one of <paramref name="keys"/>.</summary>
     /// <param name="document">Document bytes.</param>
     /// <param name="signature">The compact detached JWS (UTF-8 bytes).</param>

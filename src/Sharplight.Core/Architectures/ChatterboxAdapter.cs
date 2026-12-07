@@ -99,10 +99,10 @@ internal sealed class ChatterboxAdapter : IModelAdapter
         int nFft = src.Get<int>(a + "hift.fft_size");
         int hop = src.Get<int>(a + "hift.hop");
         int harmonics = src.Get<int>(a + "hift.harmonics") + 1;
-        int encoderLayers = CountLayers(src, "s3gen.flow.encoder.encoders.");
-        int upLayers = CountLayers(src, "s3gen.flow.encoder.up_encoders.");
-        int midBlocks = CountLayers(src, "s3gen.flow.decoder.estimator.mid_blocks.");
-        int transformers = CountLayers(src, "s3gen.flow.decoder.estimator.down_blocks.0.1.");
+        int encoderLayers = ModelSourceWeights.CountLayers(src, "s3gen.flow.encoder.encoders.");
+        int upLayers = ModelSourceWeights.CountLayers(src, "s3gen.flow.encoder.up_encoders.");
+        int midBlocks = ModelSourceWeights.CountLayers(src, "s3gen.flow.decoder.estimator.mid_blocks.");
+        int transformers = ModelSourceWeights.CountLayers(src, "s3gen.flow.decoder.estimator.down_blocks.0.1.");
         var weights = text.Weights;
         WeightInfo? Lookup(string name) => weights.GetValueOrDefault(name);
         var graphs = new Dictionary<string, ComputeGraph>(text.Graphs, StringComparer.Ordinal)
@@ -251,16 +251,5 @@ internal sealed class ChatterboxAdapter : IModelAdapter
                 Attachments = Filters(PromptFeaturesRole),
             },
         ];
-    }
-
-    private static int CountLayers(ModelSource src, string prefix)
-    {
-        int count = 0;
-        while (src.Weights.Keys.Any(k => k.StartsWith($"{prefix}{count}.", StringComparison.Ordinal)))
-        {
-            count++;
-        }
-
-        return count;
     }
 }

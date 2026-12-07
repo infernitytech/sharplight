@@ -1503,7 +1503,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 continue;
             }
 
-            long bytes = Math.Min(UsedBytes(r, bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
+            long bytes = Math.Min(r.UsedBytes(bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
             long capacity = 0;
             byte* staged = bytes > 0 ? _staging.Get(value, r.MaxBytes, out capacity) : null;
             if (staged != null && bytes <= capacity)
@@ -1766,7 +1766,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 continue;
             }
 
-            long size = Math.Min(UsedBytes(r, bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
+            long size = Math.Min(r.UsedBytes(bindings), _alloc[r.Buffer].Bytes - r.ByteOffset);
             ulong source = f.Source.Pointer + (ulong)(r.ByteOffset + f.SourceOffset);
             ulong target = _alloc[r.Buffer].Pointer + (ulong)r.ByteOffset;
             if (size > 0 && source != target)
@@ -1774,18 +1774,6 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 CudaApi.Check(CudaApi.cuMemcpyDtoDAsync(target, source, (nuint)size, _stream), "cuMemcpyDtoDAsync");
             }
         }
-    }
-
-    /// <summary>Bytes of a tensor actually used under the given symbol bindings.</summary>
-    private static long UsedBytes(TensorRef r, Bindings b)
-    {
-        long elems = r.MaxElements;
-        if (r.Symbol is not null && r.Shape.Length > 0 && r.Shape[0] > 0)
-        {
-            elems = elems / r.Shape[0] * Math.Min(r.Shape[0], b[r.Symbol]);
-        }
-
-        return r.Type.ByteSize(elems);
     }
 
     private void CheckWithinCompiledBounds(Bindings bindings)

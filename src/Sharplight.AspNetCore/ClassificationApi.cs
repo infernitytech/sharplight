@@ -55,46 +55,25 @@ internal static class ClassificationApi
             var models = routes.ServiceProvider.GetService<ClassificationApiOptions>() ?? new ClassificationApiOptions();
             if (host || models.TextClassifiers.Count > 0)
             {
-                routes.MapPost("/v1/classify", http => Handle(http, () => Classify(http, models)));
+                routes.MapPost("/v1/classify", http => ApiRequestGuard.HandleWithContextLimit(http, () => Classify(http, models)));
             }
 
             if (host || models.ZeroShotClassifiers.Count > 0)
             {
-                routes.MapPost("/v1/classify/zero-shot", http => Handle(http, () => ClassifyZeroShot(http, models)));
+                routes.MapPost("/v1/classify/zero-shot", http => ApiRequestGuard.HandleWithContextLimit(http, () => ClassifyZeroShot(http, models)));
             }
 
             if (host || models.TokenClassifiers.Count > 0)
             {
-                routes.MapPost("/v1/classify/tokens", http => Handle(http, () => ClassifyTokens(http, models)));
+                routes.MapPost("/v1/classify/tokens", http => ApiRequestGuard.HandleWithContextLimit(http, () => ClassifyTokens(http, models)));
             }
 
             if (host || models.EntityExtractors.Count > 0)
             {
-                routes.MapPost("/v1/classify/entities", http => Handle(http, () => ExtractEntities(http, models)));
+                routes.MapPost("/v1/classify/entities", http => ApiRequestGuard.HandleWithContextLimit(http, () => ExtractEntities(http, models)));
             }
 
             return routes;
-        }
-    }
-
-    internal static async Task Handle(HttpContext http, Func<Task> body)
-    {
-        try
-        {
-            await body();
-        }
-        catch (ApiException ex)
-        {
-            await ApiErrors.WriteAsync(http, ex);
-        }
-        catch (ArgumentException ex)
-        {
-            string? code = ex.Message.Contains("at most") ? "context_length_exceeded" : null;
-            await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message, code);
-        }
-        catch (NotSupportedException ex)
-        {
-            await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message);
         }
     }
 

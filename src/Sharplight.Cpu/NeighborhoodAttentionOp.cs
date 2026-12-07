@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using Sharplight.Graph;
 using Sharplight.Runtime;
@@ -97,7 +96,7 @@ internal sealed unsafe class NeighborhoodAttentionOp : CpuOp
                     int key = ((si + (ki * _dilation)) * _width) + sj + (kj * _dilation);
                     int t = (ki * kernel) + kj;
                     keys[t] = key;
-                    float score = (_scale * Dot(row, k + ((long)key * channels) + (h * dim), dim)) + bias[(ki * side) + kj];
+                    float score = (_scale * AttentionDot.Dot(row, k + ((long)key * channels) + (h * dim), dim)) + bias[(ki * side) + kj];
                     scores[t] = score;
                     max = MathF.Max(max, score);
                 }
@@ -129,25 +128,5 @@ internal sealed unsafe class NeighborhoodAttentionOp : CpuOp
                 output[d] = accumulator[d] * inverse;
             }
         }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float Dot(float* a, float* b, int length)
-    {
-        int width = Vector<float>.Count;
-        var sum = Vector<float>.Zero;
-        int d = 0;
-        for (; d + width <= length; d += width)
-        {
-            sum += Unsafe.ReadUnaligned<Vector<float>>(a + d) * Unsafe.ReadUnaligned<Vector<float>>(b + d);
-        }
-
-        float result = Vector.Sum(sum);
-        for (; d < length; d++)
-        {
-            result += a[d] * b[d];
-        }
-
-        return result;
     }
 }

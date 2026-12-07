@@ -127,7 +127,7 @@ internal sealed partial class MiniMaxHfMapping : IHfArchitectureMapping
             var m = LayerName().Match(name);
             bool mapped = m.Success
                 ? TryMapLayerTensor(c, int.Parse(m.Groups[1].Value), m.Groups[2].Value, w, collector, experts, slopes)
-                : TryMapGlobalTensor(c, name, w, collector);
+                : HfDecoderGlobalTensors.TryMap(c, name, w, collector);
             if (!mapped)
             {
                 collector.AddUnmapped(name);
@@ -155,28 +155,6 @@ internal sealed partial class MiniMaxHfMapping : IHfArchitectureMapping
         float baseRate = 1f / MathF.Pow(2f, 8f / heads);
         float factor = 1f - layer / (layers - 1 + 1e-5f) + 1e-5f;
         return [.. Enumerable.Range(1, heads).Select(e => -MathF.Pow(baseRate, e) * factor)];
-    }
-
-    private static bool TryMapGlobalTensor(HfConfig c, string name, WeightInfo w, HfWeightCollector collector)
-    {
-        switch (name)
-        {
-            case "model.embed_tokens.weight":
-                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
-                return true;
-            case "model.norm.weight":
-                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
-                return true;
-            case "lm_head.weight":
-                if (!(c.GetBool("tie_word_embeddings") ?? false))
-                {
-                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
-                }
-
-                return true;
-            default:
-                return false;
-        }
     }
 
     private static bool TryMapLayerTensor(HfConfig c, int layer, string suffix, WeightInfo w, HfWeightCollector collector, HfPartJoiner experts,

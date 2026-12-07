@@ -55,26 +55,10 @@ internal static class TimeSeriesApi
 
             if (models.Forecasters.Count > 0 || host)
             {
-                routes.MapPost("/v1/timeseries/forecast", http => Handle(http, () => Forecast(http, models)));
+                routes.MapPost("/v1/timeseries/forecast", http => ApiRequestGuard.HandleInvalidRequest(http, () => Forecast(http, models)));
             }
 
             return routes;
-        }
-    }
-
-    private static async Task Handle(HttpContext http, Func<Task> body)
-    {
-        try
-        {
-            await body();
-        }
-        catch (ApiException ex)
-        {
-            await ApiErrors.WriteAsync(http, ex);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
-        {
-            await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message);
         }
     }
 

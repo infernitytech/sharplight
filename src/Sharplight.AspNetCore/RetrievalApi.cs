@@ -54,39 +54,17 @@ internal static class RetrievalApi
             bool HostHas(HostedModelKind kind) => host?.List().Any(model => model.Kind == kind) ?? false;
             if (dynamic || models.Embedders.Count + models.SparseEmbedders.Count + models.MultiVectorEmbedders.Count > 0 || HostHas(HostedModelKind.Embedding))
             {
-                routes.MapPost("/v1/embeddings", http => Handle(http, () => Embeddings(http, models, multiVectorRoute: false)));
-                routes.MapPost("/v1/multi-vector", http => Handle(http, () => Embeddings(http, models, multiVectorRoute: true)));
+                routes.MapPost("/v1/embeddings", http => ApiRequestGuard.HandleWithContextLimit(http, () => Embeddings(http, models, multiVectorRoute: false)));
+                routes.MapPost("/v1/multi-vector", http => ApiRequestGuard.HandleWithContextLimit(http, () => Embeddings(http, models, multiVectorRoute: true)));
             }
             if (dynamic || models.Rerankers.Count > 0 || HostHas(HostedModelKind.Reranker))
             {
                 foreach (var path in new[] { "/v1/rerank", "/v2/rerank", "/rerank" })
                 {
-                    routes.MapPost(path, http => Handle(http, () => Rerank(http, models)));
+                    routes.MapPost(path, http => ApiRequestGuard.HandleWithContextLimit(http, () => Rerank(http, models)));
                 }
             }
             return routes;
-        }
-    }
-
-    /// <summary>Errors become API error bodies even when the host did not add <c>UseSharplight</c>.</summary>
-    private static async Task Handle(HttpContext http, Func<Task> body)
-    {
-        try
-        {
-            await body();
-        }
-        catch (ApiException ex)
-        {
-            await ApiErrors.WriteAsync(http, ex);
-        }
-        catch (ArgumentException ex)
-        {
-            string? code = ex.Message.Contains("at most") ? "context_length_exceeded" : null;
-            await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message, code);
-        }
-        catch (NotSupportedException ex)
-        {
-            await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message);
         }
     }
 

@@ -51,12 +51,6 @@ internal sealed class MetalToolchain
     /// <summary>The <c>metal</c> compiler's path (reports).</summary>
     public string Compiler => _metal;
 
-    /// <summary>
-    /// The Xcode developer directory the tools were found with (<c>DEVELOPER_DIR</c> of the child processes), or null when plain
-    /// <c>xcrun</c> found them (selected developer directory or the caller's own <c>DEVELOPER_DIR</c>).
-    /// </summary>
-    public string? DeveloperDirectory => _developerDirectory;
-
     private static MetalToolchain? Find()
     {
         if (!DiagnosticSwitches.Metallibs)

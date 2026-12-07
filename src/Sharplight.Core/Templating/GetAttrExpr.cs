@@ -3,8 +3,6 @@ namespace Sharplight.Templating;
 internal sealed class GetAttrExpr(Expr obj, string name) : Expr
 {
     public Expr Object => obj;
-    public string AttrName => name;
-
     protected override object? Core(Frame f) => Resolve(f, false);
 
     public object? Resolve(Frame f, bool forCall)

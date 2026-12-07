@@ -55,7 +55,7 @@ internal static class SpanScoringApi
             var models = routes.ServiceProvider.GetService<SpanScoringApiOptions>() ?? new SpanScoringApiOptions();
             if (host || models.SpanScorers.Count > 0)
             {
-                routes.MapPost("/v1/score/spans", http => ClassificationApi.Handle(http, () => Score(http, models)));
+                routes.MapPost("/v1/score/spans", http => ApiRequestGuard.HandleWithContextLimit(http, () => Score(http, models)));
             }
 
             return routes;

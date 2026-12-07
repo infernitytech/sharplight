@@ -75,16 +75,6 @@ internal sealed record MoiraiParameters
     /// <summary>The default sample count of Moirai 1.x.</summary>
     public required int SampleCount { get; init; }
 
-    /// <summary>Outputs per row of the parameter head of one step (Moirai 1.x): one logit per component, then every component's parameters.</summary>
-    public int DistributionColumns
-    {
-        get
-        {
-            var components = Components.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return components.Length + components.Sum(c => MixtureDistribution.ParameterCount(c));
-        }
-    }
-
     /// <summary>Reads the keys of <paramref name="source"/>.</summary>
     public static MoiraiParameters From(ModelSource source)
     {

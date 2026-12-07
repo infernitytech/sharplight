@@ -53,7 +53,7 @@ internal static class DecisionApi
             var models = routes.ServiceProvider.GetService<SpanScoringApiOptions>() ?? new SpanScoringApiOptions();
             if (host || models.SpanScorers.Count > 0)
             {
-                routes.MapPost("/v1/systemone", http => ClassificationApi.Handle(http, () => Decide(http, models)));
+                routes.MapPost("/v1/systemone", http => ApiRequestGuard.HandleWithContextLimit(http, () => Decide(http, models)));
             }
 
             return routes;

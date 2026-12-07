@@ -224,9 +224,6 @@ internal sealed class RowNormKernelSource
     /// <summary>True when subgroup arithmetic may be used for the reduction.</summary>
     public required bool UseSubgroupOps { get; init; }
 
-    /// <summary>Total number of outputs (pass 1 then pass 2).</summary>
-    public int OutputCount => Pass1Outputs.Count + Pass2Outputs.Count;
-
     /// <summary>Builds the kernel source.</summary>
     public string Build()
     {

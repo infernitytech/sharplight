@@ -47,9 +47,6 @@ internal sealed class OmniVoiceAdapter : ICompositeModelAdapter
     /// <summary>The most rows (the conditional and the unconditional sequence) one pass handles.</summary>
     public const int MaxRows = 4096;
 
-    /// <summary>The most audio frames one pass generates (30 s at 25 frames per second).</summary>
-    public const int MaxTargetFrames = 750;
-
     /// <inheritdoc/>
     public string Name => "OmniVoice";
 

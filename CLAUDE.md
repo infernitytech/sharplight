@@ -268,7 +268,8 @@ that mention BatchBench, SpecBench, `InferenceEngine` or speculators describe to
 Step 3 (#1948): distributed inference (`Sharplight.Distributed`: remote segment provider, segment workers, TCP / TLS / RDMA transports,
 hosting `workers`, the CLI's `segment-worker` / `--workers`) moved there too. Its Core hooks are public extension points (docs/api-overview.md
 "Extension points for remote segments": `SegmentCodec`, `SharedWeights`, `ExpertStore.Create`, `DeviceInfo.IsRemote`); Core never special-cases a
-provider name.
+provider name. A device-dependent default is a `DeviceInfo` property the provider sets (e.g. `PrefersGraphFrontEnds`, #2049), never a
+`Provider == "cuda"` check in Core.
 
 User-facing docs stay in `docs/` (cuda.md, macos.md, kv-cache.md, model-format.md, native-aot.md, c-api.md, hosting.md, ...);
 measurements go into docs/benchmarks/<issue>.md (see "Test policy"), model coverage into docs/model-support.md (new sections: docs/model-support/<issue>.md).

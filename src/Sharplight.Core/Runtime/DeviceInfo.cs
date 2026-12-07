@@ -109,6 +109,14 @@ public sealed record DeviceInfo
     public long PlacementReserveBytes { get; init; }
 
     /// <summary>
+    /// Work a model can run either on the host or as a small graph on its devices — speech recognizers' log-mel front end
+    /// (<see cref="Tasks.AudioFeatureExtraction.Auto"/>), the folding trunk of protein structure predictors — takes the graph when this is
+    /// the model's first device. Providers set it where such graphs are measured faster than the host's tuned code (#817 CUDA, #1170 Metal,
+    /// #1546 discrete Vulkan GPUs); integrated, virtual and CPU devices leave it false. Core decides by this flag, never by provider name.
+    /// </summary>
+    public bool PrefersGraphFrontEnds { get; init; }
+
+    /// <summary>
     /// The device runs in another process, usually on another machine, with hardware of its own (a provider whose devices are remote
     /// segment hosts, such as Sharplight Server's segment workers): the stages of a pipeline placed over it and other devices execute
     /// concurrently, and only boundary values travel between them. Schedulers use it to decide how many decode micro-batches overlap;

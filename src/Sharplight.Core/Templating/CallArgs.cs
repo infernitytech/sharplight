@@ -39,8 +39,4 @@ internal sealed class CallArgs
 
         return defaultValue;
     }
-
-    /// <summary>Keyword argument <paramref name="name"/>, or <paramref name="defaultValue"/> when absent.</summary>
-    public object? GetNamed(string name, object? defaultValue = null) =>
-        Named != null && Named.TryGetValue(name, out var v) ? v : defaultValue;
 }
