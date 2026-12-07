@@ -71,8 +71,10 @@ worker.onmessage = ({ data }) => {
         case 'done': {
             const s = data.stats;
             history.push({ role: 'assistant', content: answerText });
-            $('stats').textContent = `${s.promptTokens} prompt tokens, ${s.tokens} generated, first token after ${s.firstTokenMs} ms, ` +
+            $('stats').textContent = `${s.promptTokens} prompt tokens (${s.cachedTokens} from earlier turns), ${s.tokens} generated, ` +
+                `first token after ${s.firstTokenMs} ms, ` +
                 `${s.decodeTokensPerSecond} tokens/s${s.stopped ? ' (stopped)' : ''}`;
+            document.body.dataset.stats = JSON.stringify(s);
             answer = null;
             setBusy(false);
             document.body.dataset.state = 'answered';

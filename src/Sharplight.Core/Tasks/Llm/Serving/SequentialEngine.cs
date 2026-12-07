@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Sharplight.Graph;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tokenizers;
 
 namespace Sharplight.Llm.Serving;
@@ -16,6 +17,11 @@ namespace Sharplight.Llm.Serving;
 /// Inside a session a request keeps: the session's own prefix (a later prompt that extends the context, or on a decoder that truncates shares
 /// its start, skips the shared part: multi-turn KV reuse), output constraints, stop strings and tokens, minimum lengths, log-probabilities, image /
 /// audio rows, reasoning-effort steering, hidden-state sinks (a spoken answer in the model's own voice) and masked diffusion.
+/// </para>
+/// <para>
+/// On the single-threaded WebAssembly runtimes (browser, WASI; #2140) no thread can be started: there each session's loop is an async work
+/// item of the one thread instead, which runs one step (a prefill chunk or a decode step) and then waits for a timer, so the host's event loop
+/// (the page or worker's messages, a stop button) and the request's reader run between steps.
 /// </para>
 /// Thread safety: all members may be called from any thread. The engine owns the decoders and <see cref="Media"/>.
 /// </summary>
@@ -53,12 +59,21 @@ internal sealed class SequentialEngine : IGenerationEngine
     private volatile bool _cancelAll;
     private int _disposed;
     private volatile DeviceLostException? _deviceLost;
+    /// <summary>Wakes the event-loop workers when a request arrives or the engine stops (under <see cref="_gate"/>; null while none waits).</summary>
+    private TaskCompletionSource? _wake;
 
-    /// <summary>Starts one worker thread per decoder. The engine takes ownership of the decoders.</summary>
+    /// <summary>
+    /// Starts one worker thread per decoder (on the single-threaded WebAssembly runtimes one event-loop worker instead). The engine takes ownership
+    /// of the decoders.
+    /// </summary>
     /// <param name="decoders">One single-sequence decoder per session (slot 0 is used), of the same model.</param>
     /// <param name="tokenizer">Tokenizer of the model.</param>
     /// <param name="options">Queue length, timeouts and the finish callback.</param>
-    internal SequentialEngine(IReadOnlyList<IBatchDecoder> decoders, ITokenizer tokenizer, ChatModelOptions options)
+    /// <param name="eventLoop">
+    /// Run the sessions as async work items that yield between steps instead of on threads; null: where threads cannot be started
+    /// (<see cref="BackgroundCompute.YieldsToEventLoop"/>). Tests force it to check the browser's path on any host.
+    /// </param>
+    internal SequentialEngine(IReadOnlyList<IBatchDecoder> decoders, ITokenizer tokenizer, ChatModelOptions options, bool? eventLoop = null)
     {
         if (decoders.Count == 0)
         {
@@ -79,12 +94,22 @@ internal sealed class SequentialEngine : IGenerationEngine
 
         _contextLength = _sessions.Min(s => ContextOf(s.Decoder));
         VocabSize = decoders[0].VocabSize;
+        EventLoop = eventLoop ?? BackgroundCompute.YieldsToEventLoop;
         foreach (var session in _sessions)
         {
+            if (EventLoop)
+            {
+                session.Worker = WorkAsync(session);
+                continue;
+            }
+
             session.Thread = new Thread(() => Work(session)) { Name = $"sharplight-session-{session.Index}", IsBackground = true };
             session.Thread.Start();
         }
     }
+
+    /// <summary>Whether the sessions run as event-loop work items (single-threaded WebAssembly) instead of on threads.</summary>
+    internal bool EventLoop { get; }
 
     /// <summary>The live counters; callers outside the engine read <see cref="GetMetrics"/>.</summary>
     internal EngineMetrics Metrics { get; } = new();
@@ -223,7 +248,7 @@ internal sealed class SequentialEngine : IGenerationEngine
 
             _queue.AddLast(seq);
             Metrics.Submitted();
-            Monitor.PulseAll(_gate);
+            Signal();
         }
 
         if (cancellationToken.CanBeCanceled)
@@ -232,6 +257,17 @@ internal sealed class SequentialEngine : IGenerationEngine
         }
 
         return handle;
+    }
+
+    /// <summary>Wakes the waiting workers: threads and event-loop work items (under <see cref="_gate"/>).</summary>
+    private void Signal()
+    {
+        Monitor.PulseAll(_gate);
+        if (_wake is { } wake)
+        {
+            _wake = null;
+            wake.TrySetResult();
+        }
     }
 
     /// <summary>Sessions without a request (under <see cref="_gate"/>).</summary>
@@ -266,7 +302,7 @@ internal sealed class SequentialEngine : IGenerationEngine
                 return true;
             }
 
-            Monitor.PulseAll(_gate);
+            Signal();
         }
 
         bool done = await Task.WhenAny(_idle.Task, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false) == _idle.Task;
@@ -288,7 +324,7 @@ internal sealed class SequentialEngine : IGenerationEngine
             queued = [.. _queue];
             _queue.Clear();
             _cancelAll = true;
-            Monitor.PulseAll(_gate);
+            Signal();
         }
 
         foreach (var s in queued)
@@ -316,7 +352,7 @@ internal sealed class SequentialEngine : IGenerationEngine
         lock (_gate)
         {
             _stop = true;
-            Monitor.PulseAll(_gate);
+            Signal();
         }
 
         foreach (var session in _sessions)
@@ -324,6 +360,13 @@ internal sealed class SequentialEngine : IGenerationEngine
             if (session.Thread is { } thread && thread != Thread.CurrentThread)
             {
                 thread.Join();
+            }
+
+            if (session.Worker is { IsCompleted: false } worker && !BackgroundCompute.YieldsToEventLoop)
+            {
+                // Event-loop workers on a host with threads (tests): a step may be in flight on another thread. On the single-threaded
+                // runtimes none is (this call runs between steps), and the worker ends at its next turn without touching the decoder.
+                worker.Wait();
             }
         }
 
@@ -400,7 +443,101 @@ internal sealed class SequentialEngine : IGenerationEngine
                         _idle.TrySetResult();
                     }
 
-                    Monitor.PulseAll(_gate);
+                    Signal();
+                }
+            }
+        }
+
+        lock (_gate)
+        {
+            if (_running == 0)
+            {
+                _idle.TrySetResult();
+            }
+        }
+    }
+
+    /// <summary>
+    /// A session's worker on the single-threaded WebAssembly runtimes: <see cref="Work"/> as an async work item that waits for requests without
+    /// blocking and returns to the event loop (a timer, as <see cref="BackgroundCompute.StreamAsync{T}"/> does) before each step, so the request's
+    /// reader gets every token at once and the host's events (a cancellation) run between steps.
+    /// </summary>
+    private async Task WorkAsync(SequentialSession session)
+    {
+        await Task.Yield();
+        while (true)
+        {
+            EngineSequence? next = null;
+            List<EngineSequence>? expired = null;
+            Task? wake = null;
+            lock (_gate)
+            {
+                if (!_stop)
+                {
+                    next = TakeNext(ref expired);
+                    if (next is not null)
+                    {
+                        _running++;
+                        session.Active = next;
+                    }
+                    else
+                    {
+                        if (_draining && _running == 0 && _queue.Count == 0)
+                        {
+                            _idle.TrySetResult();
+                        }
+
+                        if (expired is null)
+                        {
+                            wake = (_wake ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+                        }
+                    }
+                }
+            }
+
+            FinishExpired(expired);
+            if (next is null)
+            {
+                if (Volatile.Read(ref _stop))
+                {
+                    break;
+                }
+
+                if (wake is not null)
+                {
+                    await wake.ConfigureAwait(false);
+                }
+
+                continue;
+            }
+
+            try
+            {
+                if (Start(session, next))
+                {
+                    do
+                    {
+                        await Task.Delay(1, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    while (Advance(session, next, wait: false));
+                }
+            }
+            catch (Exception ex)
+            {
+                Fail(session, next, ex);
+            }
+            finally
+            {
+                lock (_gate)
+                {
+                    session.Active = null;
+                    _running--;
+                    if (_draining && _running == 0 && _queue.Count == 0)
+                    {
+                        _idle.TrySetResult();
+                    }
+
+                    Signal();
                 }
             }
         }
@@ -485,6 +622,22 @@ internal sealed class SequentialEngine : IGenerationEngine
     /// <summary>Runs <paramref name="s"/> on <paramref name="session"/> from its prompt to its last token.</summary>
     private void Run(SequentialSession session, EngineSequence s)
     {
+        if (!Start(session, s))
+        {
+            return;
+        }
+
+        while (Advance(session, s, wait: true))
+        {
+        }
+    }
+
+    /// <summary>
+    /// Admits <paramref name="s"/> on <paramref name="session"/>: the reusable part of the session's context, the request's sampling state and its
+    /// media rows (a diffusion request runs to its end here). Returns false when the request ended.
+    /// </summary>
+    private bool Start(SequentialSession session, EngineSequence s)
+    {
         try
         {
             s.Matcher = s.Request.Constraint?.CreateMatcher();
@@ -492,7 +645,7 @@ internal sealed class SequentialEngine : IGenerationEngine
         catch (Exception ex)
         {
             Finalize(s, FinishReason.Error, "The output constraint could not be started: " + ex.Message, null);
-            return;
+            return false;
         }
 
         var decoder = session.Decoder;
@@ -541,16 +694,18 @@ internal sealed class SequentialEngine : IGenerationEngine
         if (decoder is DiffusionBatchDecoder diffusion)
         {
             RunDiffusion(session, diffusion, s);
-            return;
+            return false;
         }
 
-        if (!EncodeMedia(session, s, keep) || !Prefill(session, s))
-        {
-            return;
-        }
-
-        Decode(session, s);
+        return EncodeMedia(session, s, keep);
     }
+
+    /// <summary>
+    /// One step of a started request: the next prompt chunk, else the next token. With <paramref name="wait"/> false (event loop) a request whose
+    /// hidden-state sink holds the generation takes no step and comes back later. Returns false when the request ended.
+    /// </summary>
+    private bool Advance(SequentialSession session, EngineSequence s, bool wait)
+        => s.PromptPos < s.Prompt.Length ? PrefillChunk(session, s) : DecodeStep(session, s, wait);
 
     /// <summary>
     /// Prompt tokens of <paramref name="s"/> the session's context already holds (same cache namespace, steering and media content): on a
@@ -678,35 +833,30 @@ internal sealed class SequentialEngine : IGenerationEngine
     }
 
     /// <summary>
-    /// Feeds the rest of the prompt in chunks of the decoder's step rows and commits the first token sampled from the last chunk's logits.
-    /// Returns false when the request ended (cancelled, timed out, or its first token ended it).
+    /// Feeds the next chunk of the prompt (up to the decoder's step rows); the last chunk's logits give the first token. Returns false when the
+    /// request ended (cancelled, timed out, or its first token ended it).
     /// </summary>
-    private bool Prefill(SequentialSession session, EngineSequence s)
+    private bool PrefillChunk(SequentialSession session, EngineSequence s)
     {
+        if (Interrupted(session, s))
+        {
+            return false;
+        }
+
         var decoder = session.Decoder;
         int n = s.Prompt.Length;
-        int budget = Math.Max(1, decoder.MaxBatchTokens);
-        while (s.PromptPos < n)
+        int pos = s.PromptPos;
+        int chunk = ClipToWholeMedia(decoder, s, pos, Math.Min(Math.Max(1, decoder.MaxBatchTokens), n - pos));
+        bool last = pos + chunk == n;
+        var input = Input(s, new SequenceInput(0, s.Prompt.AsMemory(pos, chunk), last));
+        // The first token follows the whole prompt: its context is everything fed so far.
+        var (logits, sampled) = Step(session, s, input, last);
+        s.PromptPos = pos + chunk;
+        Ending? ending = last ? Sample(session, s, input, logits, sampled, s.Slot!.Tokens.Count - 1, out _) : null;
+        if (ending is { } e)
         {
-            if (Interrupted(session, s))
-            {
-                return false;
-            }
-
-            int pos = s.PromptPos;
-            int chunk = ClipToWholeMedia(decoder, s, pos, Math.Min(budget, n - pos));
-            bool last = pos + chunk == n;
-            var input = Input(s, new SequenceInput(0, s.Prompt.AsMemory(pos, chunk), last));
-            // The first token follows the whole prompt: its context is everything fed so far.
-            var (logits, sampled) = Step(session, s, input, last);
-            s.PromptPos = pos + chunk;
-            Ending? ending = last ? Sample(session, s, input, logits, sampled, s.Slot!.Tokens.Count - 1, out _) : null;
-            if (ending is { } e)
-            {
-                Complete(session, s, e.Reason, null, e.StopSequence, flush: e.Flush);
-                return false;
-            }
-
+            Complete(session, s, e.Reason, null, e.StopSequence, flush: e.Flush);
+            return false;
         }
 
         return true;
@@ -736,29 +886,41 @@ internal sealed class SequentialEngine : IGenerationEngine
         return chunk;
     }
 
-    /// <summary>Decodes token after token until the request ends.</summary>
-    private void Decode(SequentialSession session, EngineSequence s)
+    /// <summary>
+    /// Decodes the next token. While the request's hidden-state sink holds the generation, waits for it (<paramref name="wait"/>) or returns
+    /// without a step. Returns false when the request ended.
+    /// </summary>
+    private bool DecodeStep(SequentialSession session, EngineSequence s, bool wait)
     {
-        var context = s.Slot!;
-        while (true)
+        if (Interrupted(session, s))
         {
-            if (Interrupted(session, s) || Held(session, s))
+            return false;
+        }
+
+        if (Holds(s))
+        {
+            if (!wait)
             {
-                return;
+                return true;
             }
 
-            s.InputLength = 1;
-            var input = Input(s, new SequenceInput(0, s.Input.AsMemory(0, 1), true));
-            int baseLength = context.Tokens.Count;
-            var (logits, sampled) = Step(session, s, input, true);
-            var ending = Sample(session, s, input, logits, sampled, baseLength, out _);
-
-            if (ending is { } e)
+            if (Held(session, s))
             {
-                Complete(session, s, e.Reason, null, e.StopSequence, flush: e.Flush);
-                return;
+                return false;
             }
         }
+
+        s.InputLength = 1;
+        var input = Input(s, new SequenceInput(0, s.Input.AsMemory(0, 1), true));
+        int baseLength = s.Slot!.Tokens.Count;
+        var (logits, sampled) = Step(session, s, input, true);
+        if (Sample(session, s, input, logits, sampled, baseLength, out _) is { } e)
+        {
+            Complete(session, s, e.Reason, null, e.StopSequence, flush: e.Flush);
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>The request's steering factor and media layout applied to <paramref name="input"/> at the context's current end.</summary>
@@ -1018,34 +1180,34 @@ internal sealed class SequentialEngine : IGenerationEngine
     /// </summary>
     private bool Held(SequentialSession session, EngineSequence s)
     {
-        if (s.Request.HiddenStates is not { } sink)
+        while (Holds(s))
         {
-            return false;
-        }
-
-        while (true)
-        {
-            bool holds;
-            try
-            {
-                holds = sink.HoldsGeneration;
-            }
-            catch
-            {
-                holds = false;   // observers must not break the engine
-            }
-
-            if (!holds)
-            {
-                return false;
-            }
-
             if (Interrupted(session, s))
             {
                 return true;
             }
 
             Thread.Sleep(1);
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether the request's hidden-state sink holds the generation now (<see cref="IHiddenStateSink.HoldsGeneration"/>).</summary>
+    private static bool Holds(EngineSequence s)
+    {
+        if (s.Request.HiddenStates is not { } sink)
+        {
+            return false;
+        }
+
+        try
+        {
+            return sink.HoldsGeneration;
+        }
+        catch
+        {
+            return false;   // observers must not break the engine
         }
     }
 
