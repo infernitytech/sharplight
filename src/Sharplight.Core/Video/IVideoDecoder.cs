@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 
 namespace Sharplight.Video;
@@ -36,4 +37,24 @@ public interface IVideoDecoder
     /// <exception cref="PlatformNotSupportedException"><see cref="IsAvailable"/> is false.</exception>
     /// <exception cref="InvalidDataException">The file is not readable.</exception>
     public Task<AudioBuffer?> ReadAudioAsync(string path, int? sampleRate = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Decodes the first audio stream to interleaved float samples in consecutive chunks, so memory stays bounded however long the file is (an hour-long
+    /// recording is a few hundred MB as one float buffer). Each chunk belongs to the caller: dispose it. A file without an audio stream yields no chunk.
+    /// The default implementation yields <see cref="ReadAudioAsync"/>'s whole buffer as one chunk; decoders that can stream override it.
+    /// </summary>
+    /// <param name="path">The video (or audio) file.</param>
+    /// <param name="sampleRate">Resample to this rate in Hz; <see langword="null"/> keeps the source rate.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The chunks in order (all with the same rate and channel count).</returns>
+    /// <exception cref="PlatformNotSupportedException"><see cref="IsAvailable"/> is false.</exception>
+    /// <exception cref="InvalidDataException">The file is not readable.</exception>
+    public async IAsyncEnumerable<AudioBuffer> ReadAudioChunksAsync(string path, int? sampleRate = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        AudioBuffer? audio = await ReadAudioAsync(path, sampleRate, cancellationToken).ConfigureAwait(false);
+        if (audio is not null)
+        {
+            yield return audio;
+        }
+    }
 }

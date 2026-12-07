@@ -11,15 +11,19 @@ namespace Sharplight.Shaders.Lowering;
 /// device copy (#1886: Evo 2's reordered projections). Mapped weights need neither (both calls are no-ops for them).
 /// </summary>
 /// <remarks>
-/// A source the copy loop already released is never materialized again by the background threads: they skip sources marked uploaded and
-/// release once more a source that was marked while they produced it, so no derived copy survives the upload. A later read of a released
-/// source (another segment or compiled model filling its own buffer) produces the data again.
+/// A source the copy loop already released is never materialized again by the background threads: a background thread checks the mark and
+/// produces the source under the source's gate, and the copy loop marks and releases it under the same gate, so neither can come between
+/// the other's check and act (#2157: a thread that checked the mark, then lost the CPU while the copy loop read, uploaded and released the
+/// weight, produced it a second time). No derived copy survives the upload. A later read of a released source (another segment or
+/// compiled model filling its own buffer) produces the data again.
 /// </remarks>
 internal sealed class WeightMaterialization
 {
     private const int Parallelism = 4;
 
     private readonly Dictionary<IWeightSource, int> _remaining = new(ReferenceEqualityComparer.Instance);
+    /// <summary>One gate per source (filled by the constructor, read-only after it): orders a background production against the release.</summary>
+    private readonly Dictionary<IWeightSource, Lock> _gates = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<IWeightSource, byte> _uploaded = new(ReferenceEqualityComparer.Instance);
     private readonly Task _task;
 
@@ -28,6 +32,7 @@ internal sealed class WeightMaterialization
         foreach (var source in weights.Select(b => b.Weight?.Source).OfType<IWeightSource>())
         {
             _remaining[source] = _remaining.GetValueOrDefault(source) + 1;
+            _gates.TryAdd(source, new Lock());
         }
 
         var lazy = _remaining.Keys.Where(source => source.TryGetPointer() == 0).ToList();
@@ -55,8 +60,11 @@ internal sealed class WeightMaterialization
         }
 
         _remaining.Remove(source);
-        _uploaded[source] = 0;
-        source.Release();
+        lock (_gates[source])
+        {
+            _uploaded[source] = 0;
+            source.Release();
+        }
     }
 
     /// <summary>Waits for the background threads; a cancelled load's stopped reads are not an error.</summary>
@@ -74,25 +82,21 @@ internal sealed class WeightMaterialization
 
     private void Produce(IWeightSource source)
     {
-        if (_uploaded.ContainsKey(source))
+        lock (_gates[source])
         {
-            return;
-        }
+            if (_uploaded.ContainsKey(source))
+            {
+                return;
+            }
 
-        try
-        {
-            source.Materialize();
-        }
-        catch (Exception)
-        {
-            // The producer's exception is cached and rethrown by the copy loop's read of this weight.
-            return;
-        }
-
-        if (_uploaded.ContainsKey(source))
-        {
-            // The copy loop read and released the weight while this thread produced it.
-            source.Release();
+            try
+            {
+                source.Materialize();
+            }
+            catch (Exception)
+            {
+                // The producer's exception is cached and rethrown by the copy loop's read of this weight.
+            }
         }
     }
 }
