@@ -363,7 +363,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
     uint which = c0 >= Q_C0 && c0 < Q_C0 + HK * DK ? 1u : c0 >= K_C0 && c0 < K_C0 + HK * DK ? 2u : 0u;
 #if MULTI_SEQ
     // The run search below is a subgroup operation: only whole workgroups leave before it.
-    if (which == 0 && dtid.y * TOK >= p.T) return;
+    if (which == 0 && gid.y * TOK >= p.T) return;   // gid.y = dtid.y (one row of threads), uniform to WGSL's analysis (#2146)
 #else
     if (which == 0 && (c >= C || dtid.y * TOK >= p.T)) return;
 #endif
@@ -376,7 +376,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
     bool keepRow[TOK];
 #endif
 #if MULTI_SEQ
-    uint r0 = dtid.y * TOK;
+    uint r0 = gid.y * TOK;   // = dtid.y * TOK; gid keeps it workgroup-uniform for WGSL's uniformity analysis (#2146)
     if (r0 < p.T)
     {
         // The runs of the block's rows are u0 .. u0 + TOK - 1 at most (every run has a row). Their table entries, x and the state
@@ -568,7 +568,9 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
         // Runs straddling this block's first row (rr[0]) or the next block's: the second block around the boundary writes them.
         // Both conditions are uniform per workgroup (r0 < T too, and no thread of such a workgroup has left).
         uint bound = r0 / TOK;
-        if (rr[0].y < int(r0) && rr[0].y + (KS - 2) >= int(r0) && conv_arrive(p, bound * CONV_GROUPS + gid.x, ltid.x))
+        // SL_UNIFORM: the run table's rows are uniform per workgroup but loaded through pointers (WGSL uniformity, #2146).
+        bool startsBefore = SL_UNIFORM(rr[0].y < int(r0) && rr[0].y + (KS - 2) >= int(r0));
+        if (startsBefore && conv_arrive(p, bound * CONV_GROUPS + gid.x, ltid.x))
         {
             conv_write_run(p, rr[0], c, cc);
         }
@@ -581,6 +583,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
             right = at ? rr[j] : right;
             straddles = straddles || at;
         }
+        straddles = SL_UNIFORM(straddles);
         if (straddles && conv_arrive(p, (bound + 1) * CONV_GROUPS + gid.x, ltid.x))
         {
             conv_write_run(p, right, c, cc);

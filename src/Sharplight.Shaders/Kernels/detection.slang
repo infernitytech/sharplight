@@ -246,7 +246,7 @@ void nms_class(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Nm
     //    blocks and against the earlier candidates of its block (a bit mask); one thread then walks the block in order.
     for (uint start = 0u; start < n; start += WG)
     {
-        uint keptBefore = sKept;
+        uint keptBefore = SL_UNIFORM(sKept);   // guards a break before barriers: a workgroup read, non-uniform to WGSL (#2146)
         if (keptBefore >= MAXK)
         {
             break;

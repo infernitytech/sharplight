@@ -94,6 +94,7 @@ internal sealed partial class GraphLowerer
         sb.AppendLine($"groupshared float rowA[{BQ}];");
         sb.AppendLine($"groupshared uint rowFirst[{BQ}];");
         sb.AppendLine($"groupshared uint rowEnd[{BQ}];");
+        sb.AppendLine("#ifndef SL_UNIFORM\n#define SL_UNIFORM(x) (x)\n#endif");
         sb.AppendLine("groupshared uint keyRange[2];");
         sb.AppendLine($$"""
             [shader("compute")] [numthreads({{NT}}, 1, 1)]
@@ -124,8 +125,8 @@ internal sealed partial class GraphLowerer
                 keyRange[1] = hi;
               }
               GroupMemoryBarrierWithGroupSync();
-              uint jLo = keyRange[0];
-              uint jHi = keyRange[1];
+              uint jLo = SL_UNIFORM(keyRange[0]);   // bound the key loop around barriers: workgroup reads, non-uniform to WGSL (#2146)
+              uint jHi = SL_UNIFORM(keyRange[1]);
               // Scores: rows sr, sr + 1 and keys sc .. sc + 3 of the block.
               uint sr = (t / 8u) * 2u;
               uint sc = (t % 8u) * 4u;
