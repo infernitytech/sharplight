@@ -146,6 +146,9 @@ const T *data_or_null(const std::vector<T> &items) {
     return items.empty() ? nullptr : items.data();
 }
 
+/// A flag bit when `on`, else 0 (no enum / int mix in a conditional: GCC -Wextra).
+inline uint32_t flag(bool on, uint32_t bit) noexcept { return on ? bit : 0u; }
+
 /// Catches what a callback throws (callbacks must not unwind into the library), skips its later calls and rethrows it once the C call
 /// returned. Callbacks run one at a time and never after the call returned, so no lock is needed.
 class CallbackGuard {

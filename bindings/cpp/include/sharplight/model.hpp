@@ -7,6 +7,7 @@
 #include "audio_tasks.hpp"
 #include "vision.hpp"
 #include "generation.hpp"
+#include "sessions.hpp"
 
 #include <memory>
 #include <optional>
@@ -16,10 +17,6 @@
 namespace sharplight {
 
 class ChatStream;
-class LiveTranscription;
-class SpeechConversation;
-struct LiveTranscriptionOptions;
-struct SpeechConversationOptions;
 
 namespace detail {
 
@@ -198,25 +195,13 @@ public:
 
     /// Embeds texts on a text embedding model (task "text-embedding"), one embedding per text.
     Embeddings embed(const std::vector<std::string> &texts, const EmbeddingOptions &options = {}) const {
-        std::vector<const char *> items = detail::args(texts, "text");
-        sharplight_embedding_options raw = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
-        raw.flags = (options.query ? SHARPLIGHT_EMBED_QUERY : 0u) | (options.document ? SHARPLIGHT_EMBED_DOCUMENT : 0u) |
-                    (options.no_truncate ? SHARPLIGHT_EMBED_NO_TRUNCATE : 0u);
-        raw.prompt = detail::arg(options.prompt, "prompt");
-        raw.cancellation = detail::handle(options.cancellation);
-        raw.dimensions = options.dimensions;
-        sharplight_embedding_result *r = nullptr;
-        detail::check([&](char **e) {
-            return sharplight_model_embed(state_->handle, detail::data_or_null(items), items.size(), &raw, &r, e);
-        });
-        detail::Owned<sharplight_embedding_result> owned(r);
-        Embeddings out;
-        out.dimensions = r->dimensions;
-        out.values = detail::copy(r->embeddings, r->count * r->dimensions);
-        out.token_counts = detail::copy(r->token_counts, r->count);
-        out.total_tokens = r->total_tokens;
-        out.total_ms = r->total_ms;
-        return out;
+        return run_embed(texts, options, nullptr);
+    }
+
+    /// Embeds texts into `output` (Output::vector, Output::buffer, Output::with): the library writes the embedding values straight into
+    /// it (size() * dimensions floats); the result's `values` stays empty.
+    Embeddings embed_into(const std::vector<std::string> &texts, Output &output, const EmbeddingOptions &options = {}) const {
+        return run_embed(texts, options, &output);
     }
 
     /// Scores how relevant each document is to `query` on a reranking model (task "text-reranking").
@@ -277,6 +262,273 @@ public:
 
     /// Speaks `text` on a speech synthesis model (task "speech-synthesis"); `on_audio` (may be empty) receives the pieces as they come.
     Speech synthesize_speech(const std::string &text, const SpeechOptions &options = {}, const AudioCallback &on_audio = {}) const {
+        return run_speech(text, options, on_audio, nullptr);
+    }
+
+    /// Speaks `text` into `output` (Output::vector, Output::buffer, Output::with): the library writes the samples straight into it
+    /// (frames * channels floats); the result's audio.samples stays empty.
+    Speech synthesize_speech_into(const std::string &text, Output &output, const SpeechOptions &options = {},
+                                  const AudioCallback &on_audio = {}) const {
+        return run_speech(text, options, on_audio, &output);
+    }
+
+    // ---- text tasks (text_tasks.hpp) ----
+
+    /// Embeds texts as one vector per token on a late-interaction model (ColBERT; task "multi-vector-embedding"). Score a query against a
+    /// document with MultiVectorEmbeddings::max_sim.
+    MultiVectorEmbeddings embed_multi_vector(const std::vector<std::string> &texts, const MultiVectorOptions &options = {}) const {
+        return detail::embed_multi_vector(state_->handle, texts, options, nullptr);
+    }
+
+    /// Embeds texts as one vector per token into `output` (see Output); the result's `values` stays empty (`offsets` index rows of the output).
+    MultiVectorEmbeddings embed_multi_vector_into(const std::vector<std::string> &texts, Output &output,
+                                                  const MultiVectorOptions &options = {}) const {
+        return detail::embed_multi_vector(state_->handle, texts, options, &output);
+    }
+
+    /// Embeds texts as sparse vocabulary-weight vectors on a learned-sparse model (SPLADE; task "sparse-embedding"). Score with
+    /// SparseVector::dot.
+    SparseEmbeddings embed_sparse(const std::vector<std::string> &texts, const SparseEmbeddingOptions &options = {}) const {
+        return detail::embed_sparse(state_->handle, texts, options);
+    }
+
+    /// Classifies texts into candidate `labels` of your choosing on an NLI model (task "zero-shot-classification"); every label per text,
+    /// best first, LabelScore::index the label's position in `labels`.
+    Classifications classify_zero_shot(const std::vector<std::string> &texts, const std::vector<std::string> &labels,
+                                       const ZeroShotOptions &options = {}) const {
+        return detail::classify_zero_shot(state_->handle, texts, labels, options);
+    }
+
+    /// Tags the tokens of texts on a token classification model (NER, POS; task "token-classification"); one TextEntities per text.
+    std::vector<TextEntities> classify_tokens(const std::vector<std::string> &texts, const TokenClassificationOptions &options = {}) const {
+        return detail::classify_tokens(state_->handle, texts, options);
+    }
+
+    /// Finds entities of the types in `labels` (e.g. "person", "company") in texts on an open-type entity model (GLiNER; task
+    /// "entity-extraction"); one TextEntities per text.
+    std::vector<TextEntities> extract_entities(const std::vector<std::string> &texts, const std::vector<std::string> &labels,
+                                               const EntityOptions &options = {}) const {
+        return detail::extract_entities(state_->handle, texts, labels, options);
+    }
+
+    /// Scores the options of one prompt in one forward pass on a decision model (task "span-scoring").
+    SpanScores score_spans(const std::vector<Segment> &segments, const SpanScoringOptions &options = {}) const {
+        return detail::score_spans(state_->handle, segments, options);
+    }
+
+    /// Answers typed questions about `state` on a decision model (task "span-scoring"), as the server's /v1/systemone does.
+    Decisions decide(const std::string &state, const std::vector<Question> &questions, const DecisionOptions &options = {}) const {
+        return detail::decide(state_->handle, state, questions, options);
+    }
+    // ---- end text tasks ----
+
+    // ---- time series (time_series.hpp) ----
+
+    /// Forecasts series (oldest value first, NaN = missing) on a time series model (Chronos, Chronos-Bolt, Chronos-2, TimesFM, Moirai; task
+    /// "time-series"). The series are independent unless ForecastOptions::joint or covariates make them one multivariate forecast.
+    Forecasts forecast(const std::vector<std::vector<float>> &series, const ForecastOptions &options = {}) const {
+        return detail::forecast(state_->handle, series, options);
+    }
+    // ---- end time series ----
+
+    // ---- audio tasks (audio_tasks.hpp) ----
+
+    /// Finds the speech in a recording on a voice activity model (task "voice-activity": Silero VAD, ...).
+    VoiceActivity detect_voice(const Audio &audio, const VoiceActivityOptions &options = {}) const {
+        return detail::detect_voice(state_->handle, audio, options);
+    }
+
+    /// Embeds a recording on an audio embedding model (task "audio-embedding": CLAP): one embedding, no tokens.
+    Embeddings embed_audio(const Audio &audio, const AudioEmbeddingOptions &options = {}) const {
+        return detail::embed_audio(state_->handle, audio, options);
+    }
+
+    /// Like embed_audio, with the values written into `output` (see Output); the result's `values` stays empty.
+    Embeddings embed_audio_into(const Audio &audio, Output &output, const AudioEmbeddingOptions &options = {}) const {
+        return detail::embed_audio(state_->handle, audio, options, &output);
+    }
+
+    /// Embeds captions ("the sound of a dog barking") into the audio embedding space of an audio embedding model, so they compare with
+    /// embed_audio's vectors by dot product.
+    Embeddings embed_audio_text(const std::vector<std::string> &texts, const AudioEmbeddingOptions &options = {}) const {
+        return detail::embed_audio_text(state_->handle, texts, options);
+    }
+
+    /// Scores a recording against candidate labels ("a dog barking") on an audio embedding model (zero-shot audio tagging).
+    AudioClassification classify_audio(const Audio &audio, const std::vector<std::string> &labels,
+                                       const AudioClassificationOptions &options = {}) const {
+        return detail::classify_audio(state_->handle, audio, labels, options);
+    }
+
+    /// Separates a mixture into its stems on a separation model (task "audio-separation": Demucs), at the model's rate and channels.
+    /// `on_progress` (may be empty) runs on this thread after every segment.
+    Separation separate_audio(const Audio &audio, const SeparationOptions &options = {},
+                              const AudioProgressCallback &on_progress = {}) const {
+        return detail::separate_audio(state_->handle, audio, options, on_progress);
+    }
+
+    /// Encodes a recording to discrete codes on a neural audio codec (task "audio-codec": EnCodec, DAC, Mimi, SNAC, ...); the audio is
+    /// converted to the codec's rate and channels and padded to whole frames.
+    AudioCodes encode_audio(const Audio &audio, const AudioCodecOptions &options = {}) const {
+        return detail::encode_audio(state_->handle, audio, options);
+    }
+
+    /// Decodes codes back to audio at the codec's rate and channels (fewer codebooks than the codec has: lower quality).
+    GeneratedAudio decode_audio(const AudioCodes &codes, const AudioCodecOptions &options = {}) const {
+        return detail::decode_audio(state_->handle, codes, options);
+    }
+
+    /// Generates music for `prompt` (genre, instruments, mood) on a music model (task "music-generation": MusicGen); stereo models give
+    /// two interleaved channels. `on_progress` (step = generated code frames) and `on_audio` (preview pieces that differ slightly from
+    /// the result at the window borders) may be empty; both run on this thread.
+    GeneratedAudio generate_music(const std::string &prompt, const MusicOptions &options = {}, const AudioProgressCallback &on_progress = {},
+                                  const AudioCallback &on_audio = {}) const {
+        return detail::generate_music(state_->handle, prompt, options, on_progress, on_audio);
+    }
+
+    /// Generates music or sound for `prompt` on an audio generation model (task "audio-generation": Stable Audio, ACE-Step).
+    /// `on_progress` (may be empty) runs on this thread after every denoising step.
+    GeneratedAudio generate_audio(const std::string &prompt, const AudioGenerationOptions &options = {},
+                                  const AudioProgressCallback &on_progress = {}) const {
+        return detail::generate_audio(state_->handle, prompt, options, on_progress);
+    }
+
+    // ---- end audio tasks ----
+
+    // ---- vision (vision.hpp) ----
+    /// Classifies an image. Without candidates: over the labels of an image classification model (task "image-classification").
+    /// With candidate labels (e.g. "a photo of a cat"): zero-shot over them on an image embedding model with a text side (CLIP, SigLIP);
+    /// LabelScore::index is then the candidate's index. Of `options`: top_k, cancellation.
+    ImageClassification classify_image(const Image &image, const std::vector<std::string> &candidates = {},
+                                       const VisionOptions &options = {}) const {
+        return detail::classify_image(state_->handle, image, candidates, options);
+    }
+
+    /// Embeds images on an image embedding model (task "image-embedding"); embedding i belongs to images[i]. Unit length unless
+    /// VisionOptions::no_normalize.
+    Embeddings embed_images(const std::vector<Image> &images, const VisionOptions &options = {}) const {
+        return detail::embed_images(state_->handle, images, options);
+    }
+
+    /// Embeds texts with the text side of an image embedding model (CLIP, SigLIP), in the space of its image embeddings.
+    Embeddings embed_image_texts(const std::vector<std::string> &texts, const VisionOptions &options = {}) const {
+        return detail::embed_image_texts(state_->handle, texts, options);
+    }
+
+    /// Finds the objects in an image on an object detection model (task "object-detection"). Of `options`: score_threshold,
+    /// max_detections, nms_iou, no_masks, class_agnostic_nms.
+    Detection detect_objects(const Image &image, const VisionOptions &options = {}) const {
+        return detail::detect_objects(state_->handle, image, options);
+    }
+
+    /// Estimates the depth of every pixel on a depth estimation model (task "depth-estimation"). Of `options`: model_size.
+    Depth estimate_depth(const Image &image, const VisionOptions &options = {}) const {
+        return detail::estimate_depth(state_->handle, image, options);
+    }
+
+    /// Segments the object a prompt points at on a promptable segmentation model (task "image-segmentation": SAM 2). Encodes the image
+    /// on each call: to prompt one image several times use encode_image().
+    Segmentation segment_image(const Image &image, const SegmentPrompt &prompt, const VisionOptions &options = {}) const {
+        return detail::segment_image(state_->handle, image, prompt, options);
+    }
+
+    /// Encodes an image once for any number of prompts (EncodedImage::segment). The result keeps this model alive.
+    EncodedImage encode_image(const Image &image, const VisionOptions &options = {}) const {
+        return detail::encode_image(state_->handle, image, options, std::shared_ptr<void>(state_));
+    }
+
+    /// Labels every pixel with a class on a semantic segmentation model (task "image-segmentation-semantic"). Of `options`: model_size,
+    /// logits.
+    SemanticSegmentation segment_semantic(const Image &image, const VisionOptions &options = {}) const {
+        return detail::segment_semantic(state_->handle, image, options);
+    }
+
+    /// Reads the text in an image on an OCR model (task "ocr"). Of `options`: mode, input, max_tokens.
+    TextRecognition recognize_text(const Image &image, const VisionOptions &options = {}) const {
+        return detail::recognize_text(state_->handle, image, options);
+    }
+
+    /// Upscales an image on an image upscaling model (task "image-upscaling"). Of `options`: tile_size, tile_padding.
+    Upscaled upscale_image(const Image &image, const VisionOptions &options = {}) const {
+        return detail::upscale_image(state_->handle, image, options);
+    }
+    // ---- end vision ----
+
+    // ---- generation (generation.hpp) ----
+    /// The defaults and capabilities of an image generation model (task "image-generation"; sharplight_model_get_image_generation_info).
+    ImageGenerationInfo image_generation_info() const { return detail::image_generation_info(state_->handle); }
+
+    /// Generates images from `prompt` on an image generation model (Stable Diffusion, SDXL, SD3, FLUX, Z-Image, Qwen-Image, ...):
+    /// text-to-image, image-to-image, inpainting, editing with reference images, ControlNets. `on_progress` (optional) reports the steps
+    /// and previews on this thread (sharplight_model_generate_image).
+    GeneratedImages generate_image(const std::string &prompt, const ImageGenerationOptions &options = {},
+                                   const GenerationCallback &on_progress = {}) const {
+        return detail::generate_image(state_->handle, prompt, options, on_progress);
+    }
+
+    /// The defaults and capabilities of a video generation model (task "video-generation"; sharplight_model_get_video_generation_info).
+    VideoGenerationInfo video_generation_info() const { return detail::video_generation_info(state_->handle); }
+
+    /// Generates a video from `prompt` on a video generation model (CogVideoX, Wan, LTX-Video, Mochi, HunyuanVideo, ...);
+    /// `on_progress` (optional) reports conditioning, denoising, decoding and preview clips on this thread
+    /// (sharplight_model_generate_video).
+    Video generate_video(const std::string &prompt, const VideoGenerationOptions &options = {},
+                         const GenerationCallback &on_progress = {}) const {
+        return detail::generate_video(state_->handle, prompt, options, on_progress);
+    }
+
+    /// The defaults of a video enhancement model (task "video-enhancement"; sharplight_model_get_video_enhancement_info).
+    VideoEnhancementInfo video_enhancement_info() const { return detail::video_enhancement_info(state_->handle); }
+
+    /// Restores and upscales frames (a video, or one image; all of one size) on a video enhancement model (SeedVR2, ...);
+    /// `on_progress` (optional) reports encoding, restoring and decoding on this thread (sharplight_model_enhance_video).
+    Video enhance_video(const std::vector<Image> &frames, const VideoEnhancementOptions &options = {},
+                        const GenerationCallback &on_progress = {}) const {
+        return detail::enhance_video(state_->handle, frames, options, on_progress);
+    }
+
+    /// The defaults and capabilities of a 3D generation model (task "3d-generation"; sharplight_model_get_mesh_generation_info).
+    MeshGenerationInfo mesh_generation_info() const { return detail::mesh_generation_info(state_->handle); }
+
+    /// Generates a 3D object from views (photos; none for text-to-3D models) on a 3D generation model (TripoSR, Hunyuan3D, ...);
+    /// `on_progress` (optional) reports GenerationPhase::working with a fraction (sharplight_model_generate_mesh).
+    Mesh generate_mesh(const std::vector<MeshView> &views = {}, const MeshGenerationOptions &options = {},
+                       const GenerationCallback &on_progress = {}) const {
+        return detail::generate_mesh(state_->handle, views, options, on_progress);
+    }
+    // ---- end generation ----
+
+    // ---- sessions (sessions.hpp) ----
+    /// Starts a live transcription on a speech recognition model: push audio as it arrives, updates come back on an engine thread
+    /// (options.on_update) or from LiveTranscription::poll. One at a time per model (another start: Status::invalid_state). The session
+    /// keeps the model alive.
+    LiveTranscription transcribe_live(const LiveTranscriptionOptions &options = {}) const {
+        return LiveTranscription::start(state_->handle, options, state_);
+    }
+
+    /// Starts a spoken conversation on a speech-to-speech model (Moshi, full-duplex) or a chat model that hears and speaks (Qwen2.5-Omni,
+    /// MiniCPM-o with their speech models; turn-based). The model's text and audio come back on an engine thread (options.on_text /
+    /// on_audio) or from SpeechConversation::poll. The conversation keeps the model alive.
+    SpeechConversation converse(const ConversationOptions &options = {}) const {
+        return SpeechConversation::start(state_->handle, options, state_);
+    }
+    // ---- end sessions ----
+
+    /// The engine the model belongs to.
+    Engine engine() const {
+        Engine out(state_->engine);
+        return out;
+    }
+
+    /// The C handle, for calls of the C API. Valid while this model lives.
+    sharplight_model *handle() const noexcept { return state_->handle; }
+
+private:
+    friend class Engine;
+
+    explicit Model(std::shared_ptr<detail::ModelState> state) : state_(std::move(state)) {}
+
+    Speech run_speech(const std::string &text, const SpeechOptions &options, const AudioCallback &on_audio, Output *output) const {
         const char *t = detail::arg(text, "text");
         detail::StreamSink sink;
         sink.on_audio = &on_audio;
@@ -299,50 +551,76 @@ public:
         raw.voice_text = detail::arg(options.voice_text, "voice text");
         raw.seed = options.seed.value_or(0);
         raw.speed = options.speed;
+        sharplight_output_allocator allocator{};
+        if (output != nullptr) {
+            allocator = output->begin();
+            raw.output = &allocator;
+        }
         sharplight_speech_result *r = nullptr;
-        detail::check_guarded(sink.guard, [&](char **e) { return sharplight_model_synthesize_speech(state_->handle, t, &raw, &r, e); });
+        auto call = [&](char **e) { return sharplight_model_synthesize_speech(state_->handle, t, &raw, &r, e); };
+        if (output != nullptr) {
+            // A callback's exception wins, then the error that made the Output refuse an allocation, then the call's status.
+            try {
+                output->check(call);
+            } catch (const Error &) {
+                sink.guard.rethrow();
+                throw;
+            }
+            sink.guard.rethrow();
+        } else {
+            detail::check_guarded(sink.guard, call);
+        }
         detail::Owned<sharplight_speech_result> owned(r);
         Speech out;
         out.audio.channels = r->channels;
         out.audio.sample_rate = detail::field(r, &sharplight_speech_result::sample_rate);
-        out.audio.samples = detail::copy(r->samples, r->frames * r->channels);
+        if (output != nullptr) {
+            output->settle(r->samples, r->frames * r->channels);
+        } else {
+            out.audio.samples = detail::copy(r->samples, r->frames * r->channels);
+        }
         out.voice = detail::opt(r->voice);
         out.duration_ms = r->duration_ms;
         out.total_ms = r->total_ms;
         return out;
     }
 
-    // ---- text tasks (text_tasks.hpp) ----
-    // ---- end text tasks ----
-
-    // ---- time series (time_series.hpp) ----
-    // ---- end time series ----
-
-    // ---- audio tasks (audio_tasks.hpp) ----
-    // ---- end audio tasks ----
-
-    // ---- vision (vision.hpp) ----
-    // ---- end vision ----
-
-    // ---- generation (generation.hpp) ----
-    // ---- end generation ----
-
-    // ---- sessions (sessions.hpp) ----
-    // ---- end sessions ----
-
-    /// The engine the model belongs to.
-    Engine engine() const {
-        Engine out(state_->engine);
+    Embeddings run_embed(const std::vector<std::string> &texts, const EmbeddingOptions &options, Output *output) const {
+        std::vector<const char *> items = detail::args(texts, "text");
+        sharplight_embedding_options raw = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
+        raw.flags = (options.query ? SHARPLIGHT_EMBED_QUERY : 0u) | (options.document ? SHARPLIGHT_EMBED_DOCUMENT : 0u) |
+                    (options.no_truncate ? SHARPLIGHT_EMBED_NO_TRUNCATE : 0u);
+        raw.prompt = detail::arg(options.prompt, "prompt");
+        raw.cancellation = detail::handle(options.cancellation);
+        raw.dimensions = options.dimensions;
+        sharplight_output_allocator allocator{};
+        if (output != nullptr) {
+            allocator = output->begin();
+            raw.output = &allocator;
+        }
+        sharplight_embedding_result *r = nullptr;
+        auto call = [&](char **e) {
+            return sharplight_model_embed(state_->handle, detail::data_or_null(items), items.size(), &raw, &r, e);
+        };
+        if (output != nullptr) {
+            output->check(call);
+        } else {
+            detail::check(call);
+        }
+        detail::Owned<sharplight_embedding_result> owned(r);
+        Embeddings out;
+        out.count = r->count;
+        out.dimensions = r->dimensions;
+        if (output != nullptr) {
+            output->settle(r->embeddings, r->count * r->dimensions);
+        } else {
+            out.values = detail::copy(r->embeddings, r->count * r->dimensions);
+        }
+        out.token_counts = detail::copy(r->token_counts, r->count);
+        out.total_tokens = r->total_tokens;
+        out.total_ms = r->total_ms;
         return out;
     }
-
-    /// The C handle, for calls of the C API. Valid while this model lives.
-    sharplight_model *handle() const noexcept { return state_->handle; }
-
-private:
-    friend class Engine;
-
-    explicit Model(std::shared_ptr<detail::ModelState> state) : state_(std::move(state)) {}
 
     ChatResult run_chat(const ChatRequest &request, const TextCallback *on_text, const AudioCallback *on_audio, bool warm_up) const {
         detail::ChatCall call(request);

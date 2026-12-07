@@ -45,8 +45,8 @@ struct Image {
     std::vector<uint8_t> pixels;
 
     Image() = default;
-    Image(uint32_t width, uint32_t height, PixelFormat format, std::vector<uint8_t> pixels)
-        : width(width), height(height), format(format), pixels(std::move(pixels)) {}
+    Image(uint32_t width_, uint32_t height_, PixelFormat format_, std::vector<uint8_t> pixels_)
+        : width(width_), height(height_), format(format_), pixels(std::move(pixels_)) {}
 
     /// An RGB image.
     static Image rgb(uint32_t width, uint32_t height, std::vector<uint8_t> pixels) {

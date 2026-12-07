@@ -412,17 +412,19 @@ private:
                 frames_.push_back(image_arg(frame, "video frame"));
             }
             sharplight_chat_video video = SHARPLIGHT_CHAT_VIDEO_INIT;
-            video.flags = p.no_audio ? SHARPLIGHT_VIDEO_NO_AUDIO : 0u;
+            video.flags = detail::flag(p.no_audio, SHARPLIGHT_VIDEO_NO_AUDIO);
             video.frames = p.frames.empty() ? nullptr : frames_.data() + first;
             video.frame_count = p.frames.size();
             video.frames_per_second = p.frames_per_second;
             videos_.push_back(video);
             raw.data = &videos_.back();
             raw.data_size = 0;
-            raw.samples = data_or_null(p.audio_samples.samples);
-            raw.frames = p.audio_samples.frames();
-            raw.channels = p.audio_samples.channels;
-            raw.sample_rate = p.audio_samples.sample_rate;
+            if (!p.audio_samples.samples.empty()) { // fields a part does not use must be 0
+                raw.samples = p.audio_samples.samples.data();
+                raw.frames = p.audio_samples.frames();
+                raw.channels = p.audio_samples.channels;
+                raw.sample_rate = p.audio_samples.sample_rate;
+            }
             break;
         }
         }
