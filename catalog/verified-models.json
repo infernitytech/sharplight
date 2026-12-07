@@ -20677,11 +20677,12 @@
       ],
       "verification": {
         "reference": "diffusers",
-        "summary": "38.8 dB (CUDA) vs diffusers\u0027 FluxControlNetPipeline on the same files (f32, 768x768, 20 steps, guidance 3.5, ControlScale 0.6, a Canny map, same latents); ControlNet \u002B transformer 3.3e-4 relative RMS",
+        "summary": "38.8 dB (CUDA) / 37.6 dB (Vulkan) vs diffusers\u0027 FluxControlNetPipeline on the same files (f32, 768x768, 20 steps, guidance 3.5, ControlScale 0.6, a Canny map, same latents); ControlNet \u002B transformer 3.3e-4 (CUDA) / 6.2e-3 (Vulkan) relative RMS",
         "providers": [
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-07",
         "tests": [
           "FluxDevControlNetTests"
         ]

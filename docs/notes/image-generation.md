@@ -34,6 +34,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)
   writes the references on the GPU: f32 on the CPU is too slow (diffusers dequantizes GGUFs on every call) and the runner's cgroup caps RAM at 125 GB.
   The references (no weights) are artifact `models/imagegen-real-refs-issue-719.tar.gz` (into `~/models`).
+  fedora-blackwell has the same layout (#769, Vulkan and CUDA run there): the ungated SD3.5 mirror names its VAE folder `vae copy` (rename it
+  `vae`); `hf download --include` with several patterns left out the root `model_index.json` of all three folders (fetch it by name); ae.safetensors from FLUX.1-schnell, clip_l from comfyanonymous/flux_text_encoders,
+  the Z-Image GGUF from unsloth/Z-Image-Turbo-GGUF. Vulkan runs need `SHARPLIGHT_VK_DEVICES=0` (the NVIDIA GPU; RADV / llvmpipe are listed too).
 
 - CogVideoX (#19, docs/model-support.md 18): tiny pipelines from `tools/make-tiny-cogvideox.py --variant 2b|5b` (~/venvs/diffusers; the T5
   tokenizer folder is copied from `~/models/video/CogVideoX-2b/tokenizer`, spiece.model only, as released), real-model references from

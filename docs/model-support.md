@@ -4152,15 +4152,21 @@ drops modulation modules, so that file has none); it does not read kohya files i
 image (the same matrices, fused q/k/v and the (shift, scale) order written by the script).
 
 Real LoRAs (2026-12-02, #719; tools/make-transformer-lora-references.py: diffusers' pipelines in f32 on CUDA (no TF32, model CPU offload),
-`load_lora_weights` at strength 1, the same noise; `RealLoraTests` on CUDA, the image without the LoRA 9.6-15.2 dB away):
+`load_lora_weights` at strength 1, the same noise; `RealLoraTests` on CUDA and (2026-12-07, #769) on NVIDIA Vulkan (RTX PRO 6000), the image
+without the LoRA 9.6-15.2 dB away):
 
-| LoRA | Base | Names | Setting | PSNR |
+| LoRA | Base | Names | Setting | PSNR CUDA / Vulkan |
 |---|---|---|---|---|
-| bean980310/Tomboy_for_SD3.5_Medium_test (epoch 5, rank 16, α 32) | SD3.5 Medium diffusers folder (fp16) | kohya / sd-scripts MMDiT (`lora_unet_joint_blocks_*`, x / context blocks, MMDiT-X `attn2`) | 768², 20 steps, guidance 4.5 | **39.8 dB** |
-| AlekseyCalvin/Mayakovsky_Posters_SD3.5-M_rank16 (`MayakArtIV`) | SD3.5 Medium diffusers folder | ai-toolkit: diffusers transformer names plus CLIP-L / CLIP-G modules as `lora_te1.` / `lora_te2.` with dotted names | 768², 20 steps, guidance 4.5 | **41.6 dB** |
-| tarn59/pixel_art_style_lora_z_image_turbo (rank 32) | Z-Image-Turbo F16 GGUF + text encoder / VAE companions | ComfyUI / ai-toolkit (`diffusion_model.layers.{i}.attention.to_q`, q / k / v onto the GGUF's fused qkv, adaLN) | 768², 9 steps | **38.5 dB** |
-| Limbicnation/pixel-art-lora `pytorch_lora_weights.safetensors` (rank 64) | FLUX.2 Klein 4B diffusers folder | diffusers / PEFT (`transformer.` + modulation, `to_qkv_mlp_proj`, embedders) | 512², 4 steps | **46.6 dB** |
-| the same, `pytorch_lora_weights.comfyui.safetensors` | FLUX.2 Klein 4B diffusers folder | the same names without `transformer.` (diffusers cannot read it) | as above | **46.6 dB** |
+| bean980310/Tomboy_for_SD3.5_Medium_test (epoch 5, rank 16, α 32) | SD3.5 Medium diffusers folder (fp16) | kohya / sd-scripts MMDiT (`lora_unet_joint_blocks_*`, x / context blocks, MMDiT-X `attn2`) | 768², 20 steps, guidance 4.5 | **39.8 / 53.0 dB** |
+| AlekseyCalvin/Mayakovsky_Posters_SD3.5-M_rank16 (`MayakArtIV`) | SD3.5 Medium diffusers folder | ai-toolkit: diffusers transformer names plus CLIP-L / CLIP-G modules as `lora_te1.` / `lora_te2.` with dotted names | 768², 20 steps, guidance 4.5 | **41.6 / 41.9 dB** |
+| tarn59/pixel_art_style_lora_z_image_turbo (rank 32) | Z-Image-Turbo F16 GGUF + text encoder / VAE companions | ComfyUI / ai-toolkit (`diffusion_model.layers.{i}.attention.to_q`, q / k / v onto the GGUF's fused qkv, adaLN) | 768², 9 steps | **38.5 / 42.6 dB** |
+| Limbicnation/pixel-art-lora `pytorch_lora_weights.safetensors` (rank 64) | FLUX.2 Klein 4B diffusers folder | diffusers / PEFT (`transformer.` + modulation, `to_qkv_mlp_proj`, embedders) | 512², 4 steps | **46.6 / 45.4 dB** |
+| the same, `pytorch_lora_weights.comfyui.safetensors` | FLUX.2 Klein 4B diffusers folder | the same names without `transformer.` (diffusers cannot read it) | as above | **46.6 / 45.4 dB** |
+
+CUDA figures from #719 (RTX PRO 4500), Vulkan from #769 (RTX PRO 6000). CUDA on the RTX PRO 6000 (#769, same files) gives 42.2 / 37.4 / 35.1 /
+46.3 / 46.3 dB: after 4-20 steps the GPUs' rounding differences move these images by a few dB either way, so Vulkan's spread (41.9-53.0 dB)
+is no better or worse than CUDA's. The #769 runs loaded the SD3.5 folder's plain (non-`.fp16`) text encoder files, its `vae copy` folder renamed
+`vae` (the ungated mirror's spelling).
 
 Two differences from diffusers that the references work around (flags of the script): diffusers has no converter for SD3 kohya files
 (the Tomboy file loads nothing there; `--convert-sd3-kohya` writes the diffusers names: q / k / v split, α / r folded, the last context
@@ -4306,8 +4312,9 @@ Real checkpoint (2026-12-02, #719; catalog entry `flux.1-dev-controlnet-canny`):
 before it refused it), against diffusers' `FluxControlNetPipeline` on the very same files (tools/make-flux-controlnet-real-references.py: the GGUF
 transformer and T5 dequantized by diffusers, f32 without TF32, the VAE's mean as control latents; a Canny map (cv2 100 / 200) of a cathedral
 picture, `FluxDevControlNetTests`): one ControlNet + transformer evaluation at 512×512 (scale 0.6, the transformer alone 0.195 away) **3.3e-4**
-relative RMS on CUDA; the whole image at 768×768, 20 steps, guidance 3.5, scale 0.6 **38.8 dB** on CUDA (the same picture; the uncontrolled
-image is 10.2 dB away). Vulkan unchecked (no Vulkan on the machine with the weights). diffusers dequantizes a GGUF on every call: on the CPU a
+relative RMS on CUDA, **6.2e-3** on NVIDIA Vulkan (RTX PRO 6000, #769; CUDA on the same machine 3.3e-4 again; the same with
+`SHARPLIGHT_MATRIX_PRECISION=strict`); the whole image at 768×768, 20 steps, guidance 3.5, scale 0.6 **38.8 dB** on CUDA, **37.6 dB** on
+Vulkan (the same picture; the uncontrolled image is 10.2 dB away). diffusers dequantizes a GGUF on every call: on the CPU a
 768×768 step took 6.5 min, and with the weights dequantized up front (`--dequantize`) the f32 transformer needs ~48 GB of RAM; the reference
 images ran on CUDA (`--device cuda --offload`, ~3 s per step), the graph evaluation on the CPU.
 
