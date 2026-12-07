@@ -998,6 +998,12 @@ internal sealed partial class GraphLowerer
                     macros["F4_EPIROW"] = "0";
                 }
 
+                // The weight stages are released after their last fragment loads (F4_RLOADS, the kernel's default for these forms, #1965).
+                if (!DiagnosticSwitches.NativeFp4MoeEarlyRelease)
+                {
+                    macros["F4_RLOADS"] = "0";
+                }
+
                 // A lane's accumulators as consecutive columns of the bf16 rows, stored without the quad's transpose (F4_YT, #1954).
                 if (bf16Y && DiagnosticSwitches.NativeFp4Bf16Vector && DiagnosticSwitches.NativeFp4MoeLaneColumns > 0)
                 {

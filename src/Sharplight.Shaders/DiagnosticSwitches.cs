@@ -2422,6 +2422,13 @@ internal static class DiagnosticSwitches
     public static bool NativeFp4MoeRowOperands { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_EARLY_RELEASE=0</c> releases each weight stage of the grouped single FP4 GEMM's resident-row forms after the
+    /// warp's last products of it (<c>F4_RLOADS=0</c> of gemm_fp4_native.cu; default on, #1965: after its last fragment loads, so the copy warp
+    /// refills the stage while the last products issue; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4MoeEarlyRelease { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_EARLY_RELEASE");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0|1|2</c>: the bf16 store of the grouped single FP4 GEMM's resident-row forms (<c>F4_YT</c> of
     /// gemm_fp4_native.cu, #1954). The B fragments' weight rows are permuted so a lane's accumulators are consecutive output columns, stored
     /// without the quad's transpose: 2 (default) four columns per pair of fragments, two 8-byte stores per row; 1 eight columns, one 16-byte

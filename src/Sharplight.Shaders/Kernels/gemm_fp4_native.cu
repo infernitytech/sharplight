@@ -127,10 +127,13 @@
 // routing tile and computes all of a lane's rows (NM_EPI1's table loads) before the first store; the same bits.
 // #1954 (docs/benchmarks/1954.md): F4_YT permutes the B fragments' weight rows so a lane's accumulators are consecutive columns of the
 // bf16 rows (no quad transpose before the store), F4_EPIROW loads the epilogue's per-row operands (NM_EPI1R) once per routing tile.
+// #1965 (docs/benchmarks/1965.md): F4_RLOADS releases a weight stage after the warp's last fragment loads of it instead of after its last
+// products (the resident-row forms; partial routing tiles wait on the ring's turnaround); the same bits.
 //
 // Specialization macros: K, N, Y_STRIDE, F4_BM, F4_BN, F4_WM, F4_WN, F4_STAGES, F4_GS, F4_WP, DUAL, F4N_EPI2 (DUAL), F4_MINB, F4_MOE (with
 // EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16, F4_RES, F4_KADD,
-// F4_WHINT, F4_YV, F4_FSKIP, F4_ARES, F4_PP, F4_EROWS, F4_EPIROW (NM_EPI_ROWS, NM_EPI_ROW, NM_EPI1R), F4_YT. Grid: x = token tiles,
+// F4_WHINT, F4_YV, F4_FSKIP, F4_ARES, F4_PP, F4_EROWS, F4_EPIROW (NM_EPI_ROWS, NM_EPI_ROW, NM_EPI1R), F4_YT,
+// F4_RLOADS. Grid: x = token tiles,
 // y = weight tiles; F4_MOE: x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the
 // tiles); F4_TMA: (F4_WM x F4_WN x F4_PP + 1) warps.
 #define SL_FAMILY_ARCH 1
@@ -392,6 +395,16 @@ typedef unsigned long long f4n_u64;
 #else
 #define F4_BR(j, x) (brow[j] + (x))
 #define F4_JC(j) ((j) * 8 + c4 * 2)
+#endif
+// F4_RLOADS (#1965, F4_ARES with tensor copies): a stage is released after the warp's last fragment loads of it instead of after its
+// last products. The resident-row forms' partial routing tiles have few products per stage, so their steps wait on the ring's
+// turnaround (release, refill, landing); the release no longer waits for the stage's last MMAs.
+#ifndef F4_RLOADS
+#define F4_RLOADS F4_ARES
+#endif
+#if F4_RLOADS && !(F4_ARES && F4_TMA)
+#undef F4_RLOADS
+#define F4_RLOADS 0
 #endif
 #if F4_ARES
 #define F4_SX 0
@@ -1780,6 +1793,38 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 16 + kk * 4);
 #endif
             }
+#if F4_TMA
+            if (kk == F4_KS / 64 - 1 && F4_RLOADS)
+            {
+                // The warp has issued the products of its last fragments of the stage (F4_RLOADS: its last fragment loads). Its reads (generic proxy) are ordered before the
+                // copy thread's next tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four
+                // stages) read stale steps now and then (benchmarks.md section 348). The fence compiles to MEMBAR.ALL.CTA, which waits for
+                // the warp's outstanding memory operations, so it follows the stage's products instead of preceding them: 256 x 128 tile at
+                // 8,192 rows on the RTX 5090, dual [4096 -> 12288] x 2 1,188 -> 1,167 µs, [4096 -> 4096] -1.5 % sustained (#1553). Measured
+                // and not kept (#1564, docs/benchmarks/1564.md): releasing after the last fragment loads, CUTLASS's named barrier over the
+                // computing warps with one arrive (1-3 % slower), loading the next stage's fragments before the last products (2-3 % slower).
+                // F4_RLOADS (#1965): the resident-row forms release the stage after its last fragment loads (the MEMBAR then waits for those
+                // loads, whose values are in registers), so the copy warp refills it while the warp issues the stage's last products.
+#if F4_EWS
+                // F4_EWS: the tile's last step: this lane's weight rows' global scales from the stage, before its release.
+                if (ckb == nk - 1)
+                {
+#pragma unroll
+                    for (int j = 0; j < F4_FN; j++)
+                    {
+                        const f4n_u32 c = wn * F4_TN + F4_JC(j);
+                        asm volatile("ld.shared.v2.f32 {%0, %1}, [%2];\n" : "=f"(wsr[j][0]), "=f"(wsr[j][1]) : "r"(sb + F4_BN * F4_BROW + c * 4));
+                    }
+                }
+#endif
+                __syncwarp();
+                if (lane == 0)
+                {
+                    asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
+                    asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + st * 8) : "memory");
+                }
+            }
+#endif
 #pragma unroll
             for (int i = 0; i < F4_FM; i++)
             {
@@ -1794,15 +1839,17 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 }
             }
 #if F4_TMA
-            if (kk == F4_KS / 64 - 1)
+            if (kk == F4_KS / 64 - 1 && !F4_RLOADS)
             {
-                // The warp has issued the products of its last fragments of the stage. Its reads (generic proxy) are ordered before the
+                // The warp has issued the products of its last fragments of the stage (F4_RLOADS: its last fragment loads). Its reads (generic proxy) are ordered before the
                 // copy thread's next tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four
                 // stages) read stale steps now and then (benchmarks.md section 348). The fence compiles to MEMBAR.ALL.CTA, which waits for
                 // the warp's outstanding memory operations, so it follows the stage's products instead of preceding them: 256 x 128 tile at
                 // 8,192 rows on the RTX 5090, dual [4096 -> 12288] x 2 1,188 -> 1,167 µs, [4096 -> 4096] -1.5 % sustained (#1553). Measured
                 // and not kept (#1564, docs/benchmarks/1564.md): releasing after the last fragment loads, CUTLASS's named barrier over the
                 // computing warps with one arrive (1-3 % slower), loading the next stage's fragments before the last products (2-3 % slower).
+                // F4_RLOADS (#1965): the resident-row forms release the stage after its last fragment loads (the MEMBAR then waits for those
+                // loads, whose values are in registers), so the copy warp refills it while the warp issues the stage's last products.
 #if F4_EWS
                 // F4_EWS: the tile's last step: this lane's weight rows' global scales from the stage, before its release.
                 if (ckb == nk - 1)
