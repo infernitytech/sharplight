@@ -75,6 +75,16 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   only ~1 µs over its copies (67.3 of 68.1 µs at 64 rows). A copy warp with full / empty mbarriers and deeper rings measured no gain: what is left to
   the 62 µs read ceiling is the stream's ramp and tail, not the overlap. The harness's gains shrink in the step, where the previous launch's
   tail hides part of each block's ring fill (programmatic dependent launch).
+- FP8 rows 2-8 and row-contiguous weight streams (#2193, docs/benchmarks/2193.md, `bench/results/s2193`): the skinny GEMM's rows of block-scaled
+  E4M3 weights run `gemm_fp8_decode.cu` on one 8-token fragment over quantize_fp8's rows (`GraphLowerer.SkinnyFp8.cs`, inside `EmitSkinnyGemm`,
+  so the row routing is unchanged; single rows stay on the matvec over f32 x; `SHARPLIGHT_FP8_SKINNY_DECODE=0` off). Its one-fragment launches
+  stream the weights through a cp.async ring per warp (`F8D_SMEM`, 2 fragments x split 4 x 2-block stages x 2 stages, `Fp8DecodeStreamed`;
+  `SHARPLIGHT_FP8_DECODE_STREAM=0` keeps register loads): each copy instruction reads 256 contiguous bytes of two rows, and the lanes read
+  the same fragment words back from shared memory, so the bits do not change. **Read-pattern finding:** copy-only on the RTX PRO 6000, warp
+  loads of 64 bytes from each of 8 rows 5 KB apart (the MMA fragment pattern) read at 1.26-1.32 TB/s, 512-byte pieces of one row at
+  1.58-1.62 TB/s (`harness/pat.cu`, `pat2.cu`); the real register-loading kernel reached ~1.55 TB/s anyway with K split 8 ways, so the ring
+  gains 0-2 % on long rows and ~18 % on narrow ones ([5120 → 1024] 7.4 → 6.1 µs). Single rows: the FP8 matvec already reads ~1.55 TB/s
+  at 1 row, so nothing here helps single-stream decode by more than ~2 %.
 - Narrow f16 decode products (#1960, docs/benchmarks/1960.md): f16 products whose decode-form tiles fill less than half the SMs
   (`UseNativeF16Decode` refuses them; Gemma 4's per-layer-input gate [2560 → 256] and projection [256 → 2560]) run at 9-64 rows on the
   decode form's K-split (`H_DKS`, `GraphLowerer.NativeF16Slices.cs`): 32-column tiles in slices of at least 4 K steps that fit one wave,
