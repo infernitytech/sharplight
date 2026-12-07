@@ -22,6 +22,15 @@ public sealed class WebGpuProviderOptions
     public long MemoryBytes { get; set; }
 
     /// <summary>
+    /// True to compile every kernel with Chromium's <c>enable chromium_disable_uniformity_analysis;</c> extension (#2130). Tint (Dawn,
+    /// Chrome) rejects a <c>workgroupBarrier</c> after control flow that depends on a value loaded through an emulated pointer (a read-write
+    /// storage buffer), which kernels such as the decode attention use; the extension turns that analysis off. Chrome accepts it only with
+    /// unsafe WebGPU APIs (<c>--enable-unsafe-webgpu</c> / Dawn's <c>allow_unsafe_apis</c>), so it is for development and tests until the
+    /// kernels prove their uniformity (docs/notes/webgpu.md "Browser").
+    /// </summary>
+    public bool DisableUniformityAnalysis { get; set; }
+
+    /// <summary>
     /// The subgroup width the kernels are compiled for, or <see langword="null"/> (default) to follow the adapter: its subgroup size when
     /// every shader runs with the same one, else logical subgroups of its smallest size (built from the hardware's larger ones), and
     /// subgroups of one lane on an adapter without subgroup operations (#2131). A power of two up to the adapter's smallest subgroup

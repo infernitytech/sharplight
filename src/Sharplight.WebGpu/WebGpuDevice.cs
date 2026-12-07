@@ -22,8 +22,10 @@ internal sealed class WebGpuDevice : IComputeDevice
     /// <param name="summary">What the provider measured about the adapter.</param>
     /// <param name="info">The device info.</param>
     /// <param name="options">Device options.</param>
-    public WebGpuDevice(WebGpuContext context, WebGpuAdapterSummary summary, DeviceInfo info, DeviceOptions options)
+    /// <param name="disableUniformityAnalysis"><see cref="WebGpuProviderOptions.DisableUniformityAnalysis"/>.</param>
+    public WebGpuDevice(WebGpuContext context, WebGpuAdapterSummary summary, DeviceInfo info, DeviceOptions options, bool disableUniformityAnalysis = false)
     {
+        DisableUniformityAnalysis = disableUniformityAnalysis;
         Context = context;
         Summary = summary;
         Info = info;
@@ -34,6 +36,9 @@ internal sealed class WebGpuDevice : IComputeDevice
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [Code.CreateCodeTarget(info.Provider)];
     }
+
+    /// <summary>Whether kernels are compiled with Chromium's uniformity analysis turned off.</summary>
+    public bool DisableUniformityAnalysis { get; }
 
     /// <summary>The WebGPU objects.</summary>
     public WebGpuContext Context { get; }
@@ -97,7 +102,7 @@ internal sealed class WebGpuDevice : IComputeDevice
             }
 
             string wgsl = Encoding.UTF8.GetString(kernel.Code);
-            var source = WebGpuKernelSource.Parse(wgsl, Context.StandardSubgroups);
+            var source = WebGpuKernelSource.Parse(wgsl, Context.StandardSubgroups, DisableUniformityAnalysis);
             try
             {
                 var (pipeline, layout) = Context.CreateComputePipeline(source.Wgsl, source.EntryPoint, Code.BufferSlots);

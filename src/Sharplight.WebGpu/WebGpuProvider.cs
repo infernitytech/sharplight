@@ -118,7 +118,7 @@ public sealed class WebGpuProvider : IExecutionProvider
 
         try
         {
-            return new WebGpuDevice(context!, summary, summary.ToDeviceInfo(0, MemoryBytes), options ?? new DeviceOptions());
+            return new WebGpuDevice(context!, summary, summary.ToDeviceInfo(0, MemoryBytes), options ?? new DeviceOptions(), _options.DisableUniformityAnalysis);
         }
         catch
         {

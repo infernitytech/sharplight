@@ -1,0 +1,35 @@
+<Project>
+  <!--
+    Sharplight.WebGpu in browser WebAssembly (#2130, docs/notes/webgpu.md "Browser"). Import it from a Microsoft.NET.Sdk.WebAssembly app
+    (RuntimeIdentifier browser-wasm, wasm-tools workload) that references Sharplight.WebGpu:
+    - links emdawnwebgpu (Dawn's webgpu.h over the browser's WebGPU) into dotnet.native.wasm and resolves the "sharplight-webgpu" imports
+      to it statically (sharplight-webgpu.c names the native module);
+    - links with JSPI and exports Mono's thread-pool pump and timer tick through WebAssembly.promising (sharplight-webgpu-jspi.js), so
+      WebGPU work running on the .NET thread pool (Task.Run, Sharplight's async task APIs) suspends in WebGPU waits instead of blocking;
+    - points Emscripten at a writable copy of the workload's frozen cache (SharplightWebGpuEmscriptenCache): the emdawnwebgpu port is
+      downloaded (from Dawn's GitHub releases, pinned by Emscripten) and built into the cache on the first build.
+    Needs a browser with WebGPU and JSPI (Chrome / Edge 137+).
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <WasmBuildNative>true</WasmBuildNative>
+    <EmccExtraLDFlags>$(EmccExtraLDFlags) --use-port=emdawnwebgpu -sJSPI -sJSPI_EXPORTS=mono_background_exec,mono_wasm_execute_timer --pre-js &quot;$(MSBuildThisFileDirectory)sharplight-webgpu-jspi.js&quot;</EmccExtraLDFlags>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <NativeFileReference Include="$(MSBuildThisFileDirectory)sharplight-webgpu.c" />
+  </ItemGroup>
+
+  <Target Name="_SharplightWebGpuEmscriptenCache" BeforeTargets="_PrepareForBrowserWasmBuildNative"
+          Condition="'$(RuntimeIdentifier)' == 'browser-wasm' and '$(EmscriptenCacheSdkCacheDir)' != '' and '$(WasmCachePath)' == '$(EmscriptenCacheSdkCacheDir)'">
+    <PropertyGroup>
+      <SharplightWebGpuEmscriptenCache Condition="'$(SharplightWebGpuEmscriptenCache)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.LocalApplicationData))/sharplight/emscripten-cache-$(EmscriptenVersion)/</SharplightWebGpuEmscriptenCache>
+      <SharplightWebGpuEmscriptenCache>$([MSBuild]::EnsureTrailingSlash('$(SharplightWebGpuEmscriptenCache)'))</SharplightWebGpuEmscriptenCache>
+      <WasmCachePath>$(SharplightWebGpuEmscriptenCache)</WasmCachePath>
+    </PropertyGroup>
+    <!-- Without sanity.txt (it names the toolchain's build path), so Emscripten adopts the copy instead of clearing it. -->
+    <ItemGroup Condition="!Exists('$(SharplightWebGpuEmscriptenCache)sysroot_install.stamp')">
+      <_SharplightWebGpuCacheFile Include="$(EmscriptenCacheSdkCacheDir)**/*" Exclude="$(EmscriptenCacheSdkCacheDir)sanity.txt" />
+    </ItemGroup>
+    <Message Importance="high" Text="Sharplight.WebGpu: copying the Emscripten cache to $(SharplightWebGpuEmscriptenCache)" Condition="'@(_SharplightWebGpuCacheFile)' != ''" />
+    <Copy SourceFiles="@(_SharplightWebGpuCacheFile)" DestinationFiles="@(_SharplightWebGpuCacheFile->'$(SharplightWebGpuEmscriptenCache)%(RecursiveDir)%(Filename)%(Extension)')" Condition="'@(_SharplightWebGpuCacheFile)' != ''" />
+  </Target>
+</Project>
