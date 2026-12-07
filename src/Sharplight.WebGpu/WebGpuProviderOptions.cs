@@ -20,4 +20,13 @@ public sealed class WebGpuProviderOptions
     /// Device memory the placement may plan with, in bytes; 0 (default) for 8 GiB. WebGPU does not report the memory of a device.
     /// </summary>
     public long MemoryBytes { get; set; }
+
+    /// <summary>
+    /// The subgroup width the kernels are compiled for, or <see langword="null"/> (default) to follow the adapter: its subgroup size when
+    /// every shader runs with the same one, else logical subgroups of its smallest size (built from the hardware's larger ones), and
+    /// subgroups of one lane on an adapter without subgroup operations (#2131). A power of two up to the adapter's smallest subgroup
+    /// size picks logical subgroups of that many lanes; 1 compiles without subgroup operations. <c>SHARPLIGHT_WEBGPU_SUBGROUP_SIZE</c>
+    /// sets it where the options are not at hand (measurements, the shared kernel test suite).
+    /// </summary>
+    public int? SubgroupSize { get; set; }
 }

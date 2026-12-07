@@ -542,8 +542,138 @@ uint sl_atomic_min(SlPtr<uint> q, uint i, uint v) { return sl_wg_min(q.b, q.o + 
 uint sl_atomic_or(SlPtr<uint> q, uint i, uint v) { uint r = sl_wg_load(q.b, q.o + i * 4u); sl_wg_or(q.b, q.o + i * 4u, v); return r; }
 uint sl_atomic_and(SlPtr<uint> q, uint i, uint v) { uint r = sl_wg_load(q.b, q.o + i * 4u); sl_wg_and(q.b, q.o + i * 4u, v); return r; }
 
+// Subgroups (#2131). Three modes, picked by the provider per adapter (WebGpuAdapterSummary):
+//  * native (SG > 1, SL_WAVE_LOGICAL unset): the adapter runs every compute shader with subgroups of SG lanes; Wave* are WGSL's
+//    subgroup builtins.
+//  * logical (SL_WAVE_LOGICAL=1): the hardware subgroup size varies between shaders (browsers: 4 to 128; AMD 32 / 64, Intel 8 to 32)
+//    but is a power of two >= SG. The kernels see subgroups of SG lanes: each hardware subgroup holds WaveGetLaneCount() / SG
+//    aligned logical ones. Lane index / count are logical; reads of a lane add the group's base; reductions, prefix sums and votes run
+//    the hardware operation once per logical group with the other groups' lanes contributing the identity (or, for max / min, a value
+//    of the group's first active lane), so they stay right in divergent control flow (inactive lanes are never read). When the shader
+//    did get SG-lane subgroups, the hardware operation runs alone.
+//  * none (SG == 1): the adapter has no subgroups. Every invocation is a subgroup of its own: reductions return their argument,
+//    exclusive prefix sums zero, lane index 0. No subgroup builtin is called.
+#if SG == 1
+
+// (Kernel macros name many short identifiers, e.g. N, K, T: everything here is prefixed.)
+bool sl_wave_is_first_lane() { return true; }
+__generic<SlWT : __BuiltinArithmeticType> SlWT sl_wave_zero(SlWT sl_v) { return SlWT(0); }
+__generic<SlWT : __BuiltinArithmeticType, let SlWN : int> vector<SlWT, SlWN> sl_wave_zero(vector<SlWT, SlWN> sl_v) { return vector<SlWT, SlWN>(SlWT(0)); }
+#define WaveGetLaneIndex() 0u
+#define WaveGetLaneCount() 1u
+#define WaveReadLaneAt(v, l) (v)
+#define WaveReadLaneFirst(v) (v)
+#define WaveActiveSum(v) (v)
+#define WaveActiveMax(v) (v)
+#define WaveActiveMin(v) (v)
+#define WaveActiveProduct(v) (v)
+#define WaveActiveAllTrue(c) (c)
+#define WaveActiveAnyTrue(c) (c)
+#define WaveActiveCountBits(c) ((c) ? 1u : 0u)
+#define WavePrefixSum(v) sl_wave_zero(v)
+#define WavePrefixCountBits(c) 0u
+
+#elif SL_WAVE_LOGICAL
+
+// (Kernel macros name many short identifiers, e.g. N, K, T: everything here is prefixed.)
+// The hardware lane of logical lane 0 of the caller's group.
+uint sl_wave_base() { return WaveGetLaneIndex() & ~(uint(SG) - 1u); }
+// True when the shader runs with SG-lane hardware subgroups (subgroup-uniform).
+bool sl_wave_exact() { return WaveGetLaneCount() == uint(SG); }
+// Logical groups per hardware subgroup.
+uint sl_wave_groups() { return WaveGetLaneCount() / uint(SG); }
+
+// The first active hardware lane of the logical group starting at hardware lane `sl_base`, or 0xffffffff.
+uint sl_wave_first_active(uint4 sl_active, uint sl_base)
+{
+    if (SG < 32)
+    {
+        uint sl_bits = (sl_active[sl_base >> 5] >> (sl_base & 31u)) & ((1u << uint(SG & 31)) - 1u);
+        return sl_bits != 0u ? sl_base + firstbitlow(sl_bits) : 0xffffffffu;
+    }
+    for (uint sl_w = sl_base >> 5; sl_w < (sl_base >> 5) + uint(SG) / 32u; sl_w++)
+    {
+        if (sl_active[sl_w] != 0u) return sl_w * 32u + firstbitlow(sl_active[sl_w]);
+    }
+    return 0xffffffffu;
+}
+
+uint sl_wave_my_first() { return sl_wave_first_active(WaveActiveBallot(true), sl_wave_base()); }
+
+bool sl_wave_is_first_lane() { return WaveGetLaneIndex() == sl_wave_my_first(); }
+
+__generic<SlWT : __BuiltinType> SlWT sl_wave_read(SlWT sl_v, uint sl_l) { return WaveReadLaneAt(sl_v, int(sl_wave_base() + sl_l)); }
+__generic<SlWT : __BuiltinType, let SlWN : int> vector<SlWT, SlWN> sl_wave_read(vector<SlWT, SlWN> sl_v, uint sl_l) { return WaveReadLaneAt(sl_v, int(sl_wave_base() + sl_l)); }
+__generic<SlWT : __BuiltinType> SlWT sl_wave_first(SlWT sl_v) { return WaveReadLaneAt(sl_v, int(sl_wave_my_first())); }
+__generic<SlWT : __BuiltinType, let SlWN : int> vector<SlWT, SlWN> sl_wave_first(vector<SlWT, SlWN> sl_v) { return WaveReadLaneAt(sl_v, int(sl_wave_my_first())); }
+
+// Per logical group k: the hardware operation over the group's lanes, the other lanes contributing sl_other (the identity).
+#define SL_WAVE_GROUPS(OP) \
+    if (sl_wave_exact()) return OP(sl_v); \
+    uint sl_mine = WaveGetLaneIndex() / uint(SG); \
+    var sl_r = sl_v; \
+    for (uint sl_k = 0; sl_k < sl_wave_groups(); sl_k++) \
+    { \
+        var sl_x = OP(sl_mine == sl_k ? sl_v : sl_other); \
+        if (sl_mine == sl_k) sl_r = sl_x; \
+    } \
+    return sl_r;
+
+// Max / min: the other lanes contribute the value of group k's first active lane (no identity for every type); empty groups are skipped.
+#define SL_WAVE_GROUPS_FIRST(OP) \
+    if (sl_wave_exact()) return OP(sl_v); \
+    uint4 sl_active = WaveActiveBallot(true); \
+    uint sl_mine = WaveGetLaneIndex() / uint(SG); \
+    var sl_r = sl_v; \
+    for (uint sl_k = 0; sl_k < sl_wave_groups(); sl_k++) \
+    { \
+        uint sl_first = sl_wave_first_active(sl_active, sl_k * uint(SG)); \
+        if (sl_first == 0xffffffffu) continue; \
+        var sl_f = WaveReadLaneAt(sl_v, int(sl_first)); \
+        var sl_x = OP(sl_mine == sl_k ? sl_v : sl_f); \
+        if (sl_mine == sl_k) sl_r = sl_x; \
+    } \
+    return sl_r;
+
+#define SL_WAVE_SCALAR __generic<SlWT : __BuiltinArithmeticType> SlWT
+#define SL_WAVE_VECTOR __generic<SlWT : __BuiltinArithmeticType, let SlWN : int> vector<SlWT, SlWN>
+#define SL_WAVE_VT vector<SlWT, SlWN>
+
+SL_WAVE_SCALAR sl_wave_sum(SlWT sl_v) { SlWT sl_other = SlWT(0); SL_WAVE_GROUPS(WaveActiveSum) }
+SL_WAVE_VECTOR sl_wave_sum(SL_WAVE_VT sl_v) { SL_WAVE_VT sl_other = SL_WAVE_VT(SlWT(0)); SL_WAVE_GROUPS(WaveActiveSum) }
+SL_WAVE_SCALAR sl_wave_product(SlWT sl_v) { SlWT sl_other = SlWT(1); SL_WAVE_GROUPS(WaveActiveProduct) }
+SL_WAVE_VECTOR sl_wave_product(SL_WAVE_VT sl_v) { SL_WAVE_VT sl_other = SL_WAVE_VT(SlWT(1)); SL_WAVE_GROUPS(WaveActiveProduct) }
+SL_WAVE_SCALAR sl_wave_prefix_sum(SlWT sl_v) { SlWT sl_other = SlWT(0); SL_WAVE_GROUPS(WavePrefixSum) }
+SL_WAVE_VECTOR sl_wave_prefix_sum(SL_WAVE_VT sl_v) { SL_WAVE_VT sl_other = SL_WAVE_VT(SlWT(0)); SL_WAVE_GROUPS(WavePrefixSum) }
+SL_WAVE_SCALAR sl_wave_max(SlWT sl_v) { SL_WAVE_GROUPS_FIRST(WaveActiveMax) }
+SL_WAVE_VECTOR sl_wave_max(SL_WAVE_VT sl_v) { SL_WAVE_GROUPS_FIRST(WaveActiveMax) }
+SL_WAVE_SCALAR sl_wave_min(SlWT sl_v) { SL_WAVE_GROUPS_FIRST(WaveActiveMin) }
+SL_WAVE_VECTOR sl_wave_min(SL_WAVE_VT sl_v) { SL_WAVE_GROUPS_FIRST(WaveActiveMin) }
+uint sl_wave_count(bool sl_c) { uint sl_v = sl_c ? 1u : 0u; uint sl_other = 0u; SL_WAVE_GROUPS(WaveActiveSum) }
+uint sl_wave_prefix_count(bool sl_c) { uint sl_v = sl_c ? 1u : 0u; uint sl_other = 0u; SL_WAVE_GROUPS(WavePrefixSum) }
+bool sl_wave_all(bool sl_c) { return sl_wave_count(!sl_c) == 0u; }
+bool sl_wave_any(bool sl_c) { return sl_wave_count(sl_c) != 0u; }
+
+#define WaveGetLaneIndex() (WaveGetLaneIndex() & (uint(SG) - 1u))
+#define WaveGetLaneCount() uint(SG)
+#define WaveReadLaneAt(v, l) sl_wave_read(v, uint(l))
+#define WaveReadLaneFirst(v) sl_wave_first(v)
+#define WaveActiveSum(v) sl_wave_sum(v)
+#define WaveActiveMax(v) sl_wave_max(v)
+#define WaveActiveMin(v) sl_wave_min(v)
+#define WaveActiveProduct(v) sl_wave_product(v)
+#define WaveActiveAllTrue(c) sl_wave_all(c)
+#define WaveActiveAnyTrue(c) sl_wave_any(c)
+#define WaveActiveCountBits(c) sl_wave_count(c)
+#define WavePrefixSum(v) sl_wave_prefix_sum(v)
+#define WavePrefixCountBits(c) sl_wave_prefix_count(c)
+
+#else
+
 // WaveIsFirstLane (WgslSourceRewriter renames it): WGSL's subgroupElect is missing from wgpu's shader compiler.
 bool sl_wave_is_first_lane()
 {
     return WaveGetLaneIndex() == WaveReadLaneFirst(WaveGetLaneIndex());
 }
+
+#endif
