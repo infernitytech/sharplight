@@ -51,12 +51,15 @@ Follow-up: #2117 (CI on every runtime with GCC / Clang / MSVC, the headers in th
   returned (it wins over the call's own status). The log callback's exceptions are swallowed.
 - **Sessions** (`LiveTranscription`, `SpeechConversation`) are move-only RAII objects: their callbacks run on engine threads, so the state
   they share with the session (texts, the event queue for `poll()`, a callback's exception) is behind a mutex. A callback's exception
-  cancels the session (its later callbacks are skipped) and `finish()` rethrows it. Destroying an unfinished session cancels its own
-  cancellation (not one passed in the options) and finishes it; the callbacks' state is destroyed after the handle. Sessions keep the model
+  skips its later callbacks, cancels the session when it has its own cancellation (never one passed in the options: it may serve other
+  calls) and `finish()` rethrows it. Destroying an unfinished session cancels its own cancellation and finishes it, so with a caller's
+  cancellation the destructor waits like `finish()` (a full-duplex model listens for `listen_after_ms`); the callbacks' state is destroyed
+  after the handle, and left alive at process exit, when the handle is not finished. Sessions keep the model
   alive (`std::shared_ptr<void>` of the model state), as `EncodedImage` does.
 - **Output buffers.** Calls with large results pass a per-call `detail::Buffers` allocator: the library writes pixels, frames, samples,
   embeddings and maps into vectors the result then takes over (no copy; arrays of another element type than bytes / floats / doubles, e.g.
-  `int32` class maps or mesh indices, are copied once). `Output` hands one float array to the caller's memory (`*_into` overloads); its
+  `int32` class maps or mesh indices, are copied once). The allocator is passed on every such call, as in the Rust crate, so these calls need a library with the
+  `output` fields (#1518, before 0.6); an older one refuses them with `Status::invalid_argument`. `Output` hands one float array to the caller's memory (`*_into` overloads); its
   refusal (too small, a throwing callback) replaces the call's `Status::out_of_memory`.
 - **Area headers** hold their value types and the calls as `detail::` functions on a `sharplight_model *`; the `Model` members are
   forwarders in model.hpp (one block per area), so model.hpp stays the one place that lists the API.

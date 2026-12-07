@@ -399,7 +399,7 @@ private:
                 raw.data = p.data.data();
                 raw.data_size = p.data.size();
                 raw.format = arg(p.format, "part format");
-            } else {
+            } else if (p.type == PartType::audio) { // an image without data keeps the sample fields 0
                 raw.samples = data_or_null(p.audio_samples.samples);
                 raw.frames = p.audio_samples.frames();
                 raw.channels = p.audio_samples.channels;

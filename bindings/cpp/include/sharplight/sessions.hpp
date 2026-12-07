@@ -130,8 +130,11 @@ struct SessionShared {
     std::string partial_text;
     /// Set at the start: the options' cancellation or the session's own.
     std::optional<Cancellation> cancellation;
+    /// Whether `cancellation` is the session's own (a callback's exception cancels only that one: the caller's may serve other calls).
+    bool own_cancellation = false;
 
-    /// Runs a user callback: an exception stops the session (cancels it) and is rethrown by finish(); later callbacks are skipped.
+    /// Runs a user callback: an exception is rethrown by finish() and skips the later callbacks; it stops the session when the session
+    /// has its own cancellation.
     template <class F>
     void guard(F &&f) noexcept {
         {
@@ -147,7 +150,9 @@ struct SessionShared {
                 std::lock_guard<std::mutex> lock(mutex);
                 error = std::current_exception();
             }
-            cancellation->cancel();
+            if (own_cancellation) {
+                cancellation->cancel();
+            }
         }
     }
 };
@@ -360,6 +365,14 @@ class LiveTranscription {
 public:
     LiveTranscription(LiveTranscription &&) noexcept = default;
 
+    /// At process exit the handle is not finished (see detail::may_release), so the engine may still call the callbacks: their state is
+    /// left alive then.
+    ~LiveTranscription() {
+        if (session_ != nullptr && session_->handle_ != nullptr && !detail::may_release()) {
+            (void)sink_.release();
+        }
+    }
+
     /// Releases this session first (its callbacks may still run until then), then takes `other`'s.
     LiveTranscription &operator=(LiveTranscription &&other) noexcept {
         if (this != &other) {
@@ -384,7 +397,8 @@ public:
     void push(const Audio &audio) const { push(detail::data_or_null(audio.samples), audio.frames(), audio.sample_rate, audio.channels); }
 
     /// Ends the input, waits until the rest is transcribed and releases the session; returns the final transcript. Throws the
-    /// transcription's error (Status::cancelled when it was cancelled), or what the update callback threw (which also stopped it).
+    /// transcription's error (Status::cancelled when it was cancelled), or what the update callback threw (which also stopped it
+    /// unless the options gave a cancellation).
     std::string finish() {
         session_->finish();
         return final_text();
@@ -431,6 +445,7 @@ inline LiveTranscription LiveTranscription::start(sharplight_model *model, const
     detail::Session<TranscriptUpdate> &s = *out.session_;
     out.sink_->on_update = options.on_update;
     out.sink_->shared.cancellation = detail::session_cancellation(options.cancellation, s.own_cancellation_);
+    out.sink_->shared.own_cancellation = s.own_cancellation_;
     s.shared_ = &out.sink_->shared;
     s.cancel_ = &*out.sink_->shared.cancellation;
     s.has_callback_ = static_cast<bool>(options.on_update);
@@ -461,6 +476,14 @@ class SpeechConversation {
 public:
     SpeechConversation(SpeechConversation &&) noexcept = default;
 
+    /// At process exit the handle is not finished (see detail::may_release), so the engine may still call the callbacks: their state is
+    /// left alive then.
+    ~SpeechConversation() {
+        if (session_ != nullptr && session_->handle_ != nullptr && !detail::may_release()) {
+            (void)sink_.release();
+        }
+    }
+
     /// Releases this session first (its callbacks may still run until then), then takes `other`'s.
     SpeechConversation &operator=(SpeechConversation &&other) noexcept {
         if (this != &other) {
@@ -483,7 +506,8 @@ public:
     void push(const Audio &audio) const { push(detail::data_or_null(audio.samples), audio.frames(), audio.sample_rate, audio.channels); }
 
     /// Ends the input, waits until the model's reply is delivered and releases the conversation; returns the text the model spoke.
-    /// Throws its error (Status::cancelled when it was cancelled), or what a callback threw (which also stopped it).
+    /// Throws its error (Status::cancelled when it was cancelled), or what a callback threw (which also stopped it unless the
+    /// options gave a cancellation).
     std::string finish() {
         session_->finish();
         return text();
@@ -525,6 +549,7 @@ inline SpeechConversation SpeechConversation::start(sharplight_model *model, con
     out.sink_->on_text = options.on_text;
     out.sink_->on_audio = options.on_audio;
     out.sink_->shared.cancellation = detail::session_cancellation(options.cancellation, s.own_cancellation_);
+    out.sink_->shared.own_cancellation = s.own_cancellation_;
     s.shared_ = &out.sink_->shared;
     s.cancel_ = &*out.sink_->shared.cancellation;
     s.has_callback_ = options.on_text && options.on_audio;
