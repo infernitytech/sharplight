@@ -2,7 +2,8 @@
 """End-to-end test of the browser sample (docs/web.md, #2126) in headless Chromium (Playwright).
 
 Serves the published wwwroot and MODEL (as /model.gguf) on localhost, loads the model through the page (download into OPFS, copy into
-linear memory), asks a question and checks that tokens stream in while the page's thread keeps rendering frames, stops a second answer
+linear memory), asks a question and checks that tokens stream in while the page's thread keeps rendering frames, asks a follow-up and
+checks that it reuses the first turn's KV cache (#2140: its time to first token does not grow with the history), stops a third answer
 after its first tokens, then reloads the page and checks that the model now comes from the browser's storage.
 
 Usage: browser-test.py WWWROOT MODEL [--chromium PATH] [--headed]. Needs `pip install playwright` (or `uv run --with playwright`) and a
@@ -95,12 +96,31 @@ def main():
             failures.append('the answer arrived in one piece, not streamed')
         if frames < elapsed * 5:
             failures.append(f'the page rendered only {frames} frames in {elapsed:.1f} s while generating')
+        first = json.loads(page.get_attribute('body', 'data-stats'))
+
+        # A follow-up: the engine keeps the conversation's KV cache, so only the new turn is prefilled (#2140). Its prompt is longer than
+        # the first one, its time to first token is not.
+        page.fill('#input', 'And what is the capital of Italy?')
+        page.click('#send')
+        page.wait_for_function("document.querySelectorAll('.assistant')[1]?.textContent.length > 0", timeout=timeout)
+        page.wait_for_selector('body[data-state=answered], body[data-state=error]', timeout=timeout)
+        second = json.loads(page.get_attribute('body', 'data-stats') or '{}')
+        print(f'web-sample: follow-up: {page.inner_text(".assistant >> nth=1")!r}; {page.inner_text("#stats")}')
+        if second.get('promptTokens', 0) <= first['promptTokens']:
+            failures.append(f'the follow-up prompt ({second}) is not longer than the first ({first})')
+        elif second.get('cachedTokens', 0) < first['promptTokens'] - 1:
+            failures.append(f'the follow-up reused {second.get("cachedTokens")} tokens of the history, want at least {first["promptTokens"] - 1}')
+        new = second.get('promptTokens', 0) - second.get('cachedTokens', 0)
+        # The first turn's prefill is all its prompt; the follow-up's only its new tokens, which are fewer here (a margin for timer noise).
+        if new < first['promptTokens'] and second.get('firstTokenMs', 1e9) > first['firstTokenMs'] * 1.25 + 100:
+            failures.append(f'the follow-up waited {second.get("firstTokenMs")} ms for its first token, the first turn {first["firstTokenMs"]} ms: '
+                            'the history was prefilled again')
 
         # Stop after the first tokens of a long answer.
         page.fill('#maxTokens', '400')
         page.fill('#input', 'Write a long story about a dragon.')
         page.click('#send')
-        page.wait_for_function("document.querySelectorAll('.assistant')[1]?.textContent.length > 8", timeout=timeout)
+        page.wait_for_function("document.querySelectorAll('.assistant')[2]?.textContent.length > 8", timeout=timeout)
         page.click('#stop')
         page.wait_for_selector('body[data-state=answered], body[data-state=error]', timeout=timeout)
         stats = page.inner_text('#stats')
