@@ -106,6 +106,9 @@ internal static class ModelSpecParser
                 case "fused-attention-gate":
                     (model.Performance ??= new HostedPerformanceOptions()).FusedAttentionGate = ParseOnOff(value);
                     break;
+                case "f16-reranker-attention":
+                    (model.Performance ??= new HostedPerformanceOptions()).F16RerankerAttention = ParseOnOff(value);
+                    break;
                 case "package-graphs":
                     model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
                     break;

@@ -60,10 +60,12 @@ internal sealed class TextEmbedderClient : ITextEmbedder
     /// <param name="graph">The packed-sequence graph.</param>
     /// <param name="output">The output read back.</param>
     /// <param name="maxTokens">Rows per batch when positive and below the load options' (graphs with very wide outputs, such as SPLADE's vocabulary logits).</param>
-    internal static PackedBatchRunner Compile(TaskModel model, string graph, string output, int maxTokens = 0)
+    /// <param name="prepare">Edits the graph before it is compiled (<see cref="TextRerankerClient.HalfAttentionProducts"/>), or null.</param>
+    internal static PackedBatchRunner Compile(TaskModel model, string graph, string output, int maxTokens = 0, Func<Graph.ComputeGraph, Graph.ComputeGraph>? prepare = null)
     {
         maxTokens = maxTokens > 0 ? Math.Min(maxTokens, model.Options.MaxBatchTokens) : model.Options.MaxBatchTokens;
-        var compiled = model.Compile(model.Definition.Graph(graph), new Dictionary<string, long> { [WellKnown.SequenceSymbol] = MaxBatchSequences },
+        var source = model.Definition.Graph(graph);
+        var compiled = model.Compile(prepare is null ? source : prepare(source), new Dictionary<string, long> { [WellKnown.SequenceSymbol] = MaxBatchSequences },
             maxTokens, contextLength: 1);
         try
         {

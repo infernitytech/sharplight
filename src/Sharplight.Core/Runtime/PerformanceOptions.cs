@@ -51,4 +51,13 @@ public sealed record PerformanceOptions
     /// Null (default) or true: fused where the kernel can; false: a separate elementwise launch at every step.
     /// </summary>
     public bool? FusedAttentionGate { get; init; }
+
+    /// <summary>
+    /// Whether a reranker's attention (<see cref="Embeddings.ITextReranker"/>: decoder rerankers such as Qwen3-Reranker and cross-encoders) takes one
+    /// f16 product per multiply-add (tensor-core flash attention) instead of the split-f16 products <see cref="MatrixPrecision.Strict"/> forms
+    /// over f32 queries and keys (#2059): 3.4x faster attention, 30 % of a 50-candidate Qwen3-Reranker-0.6B call on an RTX 4090, with the
+    /// reference logits as close as before (max error 5.0e-3 vs 6.2e-3). The rest of the graph keeps the load's precision.
+    /// Null (default): on under every precision but <see cref="MatrixPrecision.Full"/>. True: on under every precision; false: the precision's rule.
+    /// </summary>
+    public bool? F16RerankerAttention { get; init; }
 }
