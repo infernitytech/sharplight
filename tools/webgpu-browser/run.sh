@@ -54,7 +54,7 @@ browse() {
     local name="$1" query="$2" lines
     lines=$(wc -l < "$out/serve.log")
     "$chrome" --headless=new --user-data-dir="$out/profile-$name" --no-first-run --disable-gpu-watchdog --enable-unsafe-webgpu \
-        "${adapter[@]}" "http://127.0.0.1:$port/index.html?$query" > "$out/chrome-$name.log" 2>&1 &
+        ${adapter[@]+"${adapter[@]}"} "http://127.0.0.1:$port/index.html?$query" > "$out/chrome-$name.log" 2>&1 &
     local browser=$! waited=0
     until tail -n +"$((lines + 1))" "$out/serve.log" | grep -c -E '^webgpu-browser: (done|error)' > /dev/null; do
         if (( waited >= ${TIMEOUT:-1800} )); then
