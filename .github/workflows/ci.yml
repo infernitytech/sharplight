@@ -141,6 +141,11 @@ jobs:
           dotnet workload install wasm-tools
           tools/wasm-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" 16
 
+      # The multithreaded WebAssembly build (WasmEnableThreads, #2125): the interpreter build in headless Chrome (preinstalled on the
+      # runner; the threaded runtime refuses Node) with 2 threads on web workers, same ids as the host.
+      - name: WebAssembly check (threads)
+        run: WASM_THREADS=2 tools/wasm-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" 16
+
       # The C API library is built, packaged and smoke-tested per runtime (with this model) in c-api.yml (docs/c-api.md "Distribution").
 
       # The Vulkan suite needs a GPU and the ONNX conformance runner needs downloaded models: neither runs on hosted runners.
