@@ -225,6 +225,9 @@ in the report; the message is a case's non-OOM failure if there is one, so a sha
 Token2Wav, Moshi 7B and Qwen2.5-Omni 3B Token2Wav hit placement / cuMemAlloc OOMs; the probe at head (the GPU free again, 2.6 GiB peak) passed
 all six. Until #2159 a passing probe always gave the "failed only in the full run" draft (pointing at leaks and test parallelism); now
 such placement OOMs on a shared GPU file as "on a shared GPU".
+#2160 (same night, same BatchBench at 27.7 / 31.8 GiB): Sharplight.Vision.Tests' MiniCPM-o audio chat (2 cases) and Pi0Fast GPU tests
+(3; "group 'input'" / "group 'layers.N'" has no room) passed in the probe at head (0.7 GiB foreign) — the shared-GPU case again, filed before
+#2159 merged; with #2159 such a night files them under "on a shared GPU".
 #1679 (Qwen3-TTS 1.7B VoiceDesign, "needs 0.24 GiB, group 'input' (0.00 GiB) has no room") passed CPU + Vulkan on an idle RTX 4090; on fedora-ws
 its checkpoint came from ModelScope (`uvx modelscope download --model Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local_dir
 ~/models/tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign`) because Hugging Face answered "not found" for that repo on 2026-12-05.
