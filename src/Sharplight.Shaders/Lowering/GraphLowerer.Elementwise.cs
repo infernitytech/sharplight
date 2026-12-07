@@ -170,7 +170,10 @@ internal sealed partial class GraphLowerer
             return IsIntLocal(o.Type) == isInt ? local : isInt ? $"float({local})" : $"int({local})";
         }
 
-        var outs = outputs.Select(o => (Produce(o), Stored(o))).ToList();
+        // #1837: the f16 operand rows of a tensor-operation RelativeAttention (qc / qp, a matmul's separate bias), stored instead of f32 rows.
+        var relativeRows = normTail is null && normHead is null && poolHead is null && int8Codes is null && storedBy is null && loads.Count == 0 && intLocals.Count == 0
+            ? PlaceRelativeAttentionOperands(outputs) : null;
+        var outs = outputs.Select(o => (relativeRows is not null && relativeRows.TryGetValue(o, out var rows) ? rows : Produce(o), Stored(o))).ToList();
         var label = string.Join(",", group.Select(g => g.Op.Name));
         if (normTail is not null)
         {

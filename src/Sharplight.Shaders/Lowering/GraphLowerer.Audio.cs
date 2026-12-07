@@ -287,6 +287,14 @@ internal sealed partial class GraphLowerer
     private void LowerRelativeAttention(Node n)
     {
         const int Threads = 64;
+        if (n.Inputs[0].Shape.Rank == 3 && n.Inputs[3].Shape.Rank == 3 && !n.Inputs[0].Shape[2].IsSymbolic && !n.Inputs[3].Shape[2].IsSymbolic
+            && RelativeAttentionTensorOps(n, n.Inputs[0].Shape[2].Fixed, n.Inputs[3].Shape[2].Fixed))
+        {
+            // The operands as f16 rows (#1837: written by their producers where they can), not the f32 copies below.
+            LowerTensorOpRelativeAttention(n, n.Inputs.Length > 5 ? DenseInput(n.Inputs[5], "relattn-spans") : null, Produce(n.Output));
+            return;
+        }
+
         var qc = AsDenseF32(Ref(n.Inputs[0]), "relattn-qc");
         var qp = AsDenseF32(Ref(n.Inputs[1]), "relattn-qp");
         var k = AsDenseF32(Ref(n.Inputs[2]), "relattn-k");
@@ -294,12 +302,6 @@ internal sealed partial class GraphLowerer
         var pos = AsDenseF32(Ref(n.Inputs[4]), "relattn-p");
         var spans = n.Inputs.Length > 5 ? DenseInput(n.Inputs[5], "relattn-spans") : null;
         var y = Produce(n.Output);
-        if (RelativeAttentionTensorOps(n, qc.Shape[2], v.Shape[2]))
-        {
-            LowerTensorOpRelativeAttention(n, qc, qp, k, v, pos, spans, y);
-            return;
-        }
-
         if (RelativeAttentionFragments(v.Shape[2]))
         {
             LowerFragmentRelativeAttention(n, qc, qp, k, v, pos, spans, y);

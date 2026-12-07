@@ -112,3 +112,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Arm64 needs no setting (#707): at ILC's default `Dp` / `Rdm` are run-time checks (optimistic sets) with the `sdot` code compiled, `Sve` is
   compiled out; check what ILC made of an `IsSupported` with `<IlcArg Include="--codegenopt:JitDisasm=Name" />` (+ `JitStdOutFile`), which works for
   cross targets without a linker (docs/native-aot.md "CPU instruction set").
+- Python bindings (#2038, docs/python.md): `bindings/python` is a pure-ctypes package over the C API. A C API change (new function, struct
+  field, constant) is mirrored in `bindings/python/sharplight/_native.py` when Python exposes it; `bindings/python/tests/test_layout.py`
+  compares every mirrored struct with the header (sizes and offsets) and fails on a drift. Wheels: `bindings/python/tools/build_wheel.py`
+  from a package.sh folder; c-api.yml's "Python wheel" step tests the installed wheel on every desktop runtime. Locally:
+  `SHARPLIGHT_LIBRARY=<publish dir> pytest bindings/python/tests` (models default to `~/models`, missing ones skip).
