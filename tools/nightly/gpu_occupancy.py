@@ -18,7 +18,10 @@ import time
 # Messages of a GPU placement / device allocation failure (not host OOM: OutOfMemoryException is the managed heap).
 PLACEMENT_OOM_MARKERS = ("InsufficientMemoryException", "has no room", "Model does not fit", "DeviceOutOfMemoryException",
                          "ErrorOutOfDeviceMemory", "ERROR_OUT_OF_DEVICE_MEMORY",
-                         "CUDA_ERROR_OUT_OF_MEMORY", "cudaErrorMemoryAllocation")
+                         "CUDA_ERROR_OUT_OF_MEMORY", "cudaErrorMemoryAllocation",
+                         # CudaApi.ErrorText of CUDA_ERROR_OUT_OF_MEMORY from any driver call, e.g. a context creation in a test's child
+                         # process ("CUDA cuDevicePrimaryCtxRetain failed: out of memory (2)", #2161).
+                         ": out of memory (2)")
 DEFAULT_FOREIGN_PERCENT = 10.0
 
 

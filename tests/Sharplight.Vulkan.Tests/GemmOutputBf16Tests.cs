@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Models;
@@ -329,26 +328,6 @@ public sealed class GemmOutputBf16Tests
 
     private static void RunChild(Dictionary<string, string> environment, string method, int cases)
     {
-        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
-        {
-            info.ArgumentList.Add(typeof(GemmOutputBf16Tests).Assembly.Location);
-        }
-
-        info.ArgumentList.Add("-method");
-        info.ArgumentList.Add($"{typeof(GemmOutputBf16Tests).FullName}.{method}");
-        foreach (var (name, value) in environment)
-        {
-            info.Environment[name] = value;
-        }
-
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains($"Total: {cases},", output);
-        Assert.Contains("Failed: 0,", output);
+        ChildTestRun.Run(typeof(GemmOutputBf16Tests), method, environment, cases);
     }
 }

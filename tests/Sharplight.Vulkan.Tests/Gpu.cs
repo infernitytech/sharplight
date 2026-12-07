@@ -165,6 +165,9 @@ internal static class Gpu
 
     public static IComputeDevice Cpu => s_cpu.Value;
 
+    /// <summary>The start of <see cref="Require"/>'s skip reason when the device under test cannot be opened (checked in child runs, #2161).</summary>
+    public const string UnavailablePrefix = "No usable ";
+
     /// <summary>The GPU under test, or null when unavailable.</summary>
     public static IComputeDevice? Device => Shared.Dev;
 
@@ -182,7 +185,7 @@ internal static class Gpu
     /// </summary>
     public static void Require()
     {
-        Assert.SkipUnless(Device is not null, $"No usable {TestSwitches.Provider} device: " + Shared.Reason);
+        Assert.SkipUnless(Device is not null, $"{UnavailablePrefix}{TestSwitches.Provider} device: " + Shared.Reason);
         if (Volatile.Read(ref s_deviceLost) == 1 && Device is { } dev && !Recovers(dev))
         {
             if (Interlocked.Exchange(ref s_lossReported, 1) == 0)

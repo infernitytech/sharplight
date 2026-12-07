@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Sharplight.Cuda;
 using Sharplight.Graph;
@@ -139,26 +138,6 @@ public sealed class MixedNormCopyTests
 
     private static void RunChild(Dictionary<string, string> environment)
     {
-        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
-        {
-            info.ArgumentList.Add(typeof(MixedNormCopyTests).Assembly.Location);
-        }
-
-        info.ArgumentList.Add("-method");
-        info.ArgumentList.Add($"{typeof(MixedNormCopyTests).FullName}.{nameof(NormIntoFp8AndHalfProjections)}");
-        foreach (var (name, value) in environment)
-        {
-            info.Environment[name] = value;
-        }
-
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains("Total: 3,", output);
-        Assert.Contains("Failed: 0,", output);
+        ChildTestRun.Run(typeof(MixedNormCopyTests), nameof(NormIntoFp8AndHalfProjections), environment, 3);
     }
 }

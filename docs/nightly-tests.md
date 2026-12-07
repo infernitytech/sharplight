@@ -228,6 +228,13 @@ such placement OOMs on a shared GPU file as "on a shared GPU".
 #2160 (same night, same BatchBench at 27.7 / 31.8 GiB): Sharplight.Vision.Tests' MiniCPM-o audio chat (2 cases) and Pi0Fast GPU tests
 (3; "group 'input'" / "group 'layers.N'" has no room) passed in the probe at head (0.7 GiB foreign) — the shared-GPU case again, filed before
 #2159 merged; with #2159 such a night files them under "on a shared GPU".
+#2161 (same night, BatchBench at 29.8 / 31.8 GiB, 94 %): 5 Vulkan.Tests parents (AttentionInputBf16Tests / DeltaOutputBf16Tests
+`*OnlyPrefillStepsChange`) failed with `FileNotFoundException` on their child runs' output files. The child test processes could not create a
+CUDA context ("No usable cuda device: CUDA cuDevicePrimaryCtxRetain failed: out of memory (2)"), so they skipped, still reported
+`Failed: 0`, and the parents read files nobody wrote (reproduced on an RTX 4090 filled to 250 MiB free after the parent opened its device).
+Since #2161 every Vulkan.Tests child run goes through `ChildTestRun.Run`, which fails the parent with the child's reason when the child
+could not open the device, and `: out of memory (2)` (any CUDA driver call's out-of-memory text) counts as a placement OOM, so such a night
+files under "on a shared GPU".
 #1679 (Qwen3-TTS 1.7B VoiceDesign, "needs 0.24 GiB, group 'input' (0.00 GiB) has no room") passed CPU + Vulkan on an idle RTX 4090; on fedora-ws
 its checkpoint came from ModelScope (`uvx modelscope download --model Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local_dir
 ~/models/tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign`) because Hugging Face answered "not found" for that repo on 2026-12-05.

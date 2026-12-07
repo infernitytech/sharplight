@@ -717,6 +717,9 @@ class GpuOccupancyTests(unittest.TestCase):
         self.assertTrue(run.gpu_occupancy.is_placement_oom("group 'input' (0.00 GiB) has no room"))
         self.assertTrue(run.gpu_occupancy.is_placement_oom(
             "Sharplight.Runtime.DeviceOutOfMemoryException : out of memory allocating 512 MiB (ErrorOutOfDeviceMemory)"))
+        self.assertTrue(run.gpu_occupancy.is_placement_oom(
+            "The child test run could not open the device under test, so it skipped its tests (#2161): "
+            "No usable cuda device: CUDA cuDevicePrimaryCtxRetain failed: out of memory (2)"))
         self.assertFalse(run.gpu_occupancy.is_placement_oom("Assert.Equal() Failure: expected 3, actual 4"))
 
     def test_wait_until_free_is_bounded(self):
