@@ -1,0 +1,9 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 8192 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | sampled |
+|---|---|---|---|---|
+| 40 | 24.6 | 402 / 0 | 11.72 / 11.81, 11.66; mean 11.84 ± 0.16 | 11.90 / 11.98, 11.84; mean 12.02 ± 0.18 |
+| 48 | 23.6 | 402 / 0 | 13.62 / 13.71, 13.58; mean 13.72 ± 0.09 | 13.84 / 13.94, 13.79; mean 13.96 ± 0.14 |
+| 64 | 19.2 | 402 / 0 | 16.49 / 16.60, 16.44; mean 16.66 ± 0.22 | 16.74 / 16.90, 16.68; mean 17.03 ± 0.52 |
+clock warm-ups: 1, 1.0 s
