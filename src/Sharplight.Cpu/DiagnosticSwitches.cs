@@ -28,6 +28,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_INT_GEMM_ACCELERATE_SHARE=n</c> / <c>_CALLS=n</c> / <c>_MIN_ROWS=n</c> / <c>_MEMORY_MB=n</c>: integer-GEMM products (Q8_0, Q4_0, ... from 64 rows) on Macs with Accelerate compute the first n % of their columns (default 40, 0 = off) as <c>cblas_sgemm</c> calls (default 1) on a decoded f32 copy beside the <c>sdot</c> tiles; the row threshold and the process-wide budget of those copies (default 1024 MB) (#1795, <c>MatMulOp.Hybrid.cs</c>).</item>
 /// <item><c>SHARPLIGHT_CPU_ACCELERATE_INT=1</c>: integer-GEMM formats take the Accelerate f32 path instead of the integer GEMM (#1795 measurement; off by default).</item>
 /// <item><c>SHARPLIGHT_CPU_GEMM_MIN_ROWS=n</c>: override the row thresholds from which matmul takes the GEMM path.</item>
+/// <item><c>SHARPLIGHT_CPU_INT_DOT_MAX_ROWS=n</c>: most rows a matmul runs on the integer-dot rows before the float rows / GEMM (default: 4 on the WebAssembly pair-dot form, else unlimited; #2124).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PAIR=1|true</c>: lower the gate and up expert projections of a layer separately instead of as one pair.</item>
 /// <item><c>SHARPLIGHT_CPU_PROFILE=1|true|min</c>: per-op timing report (<c>min</c>: minimum per op instance).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1</c>: channels-last pooling always runs the direct window loop (no separable row / column passes).</item>

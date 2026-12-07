@@ -32,6 +32,18 @@ internal sealed unsafe partial class MatMulOp : CpuOp
     public static readonly int IntDotGemmMinRows = s_gemmMinRowsOverride > 0 ? s_gemmMinRowsOverride : 32;
 
     /// <summary>
+    /// Most rows the integer dots take where the float paths beat them on more rows: on the widening pair-dot form of the generic 128-bit
+    /// tier (<see cref="IntDot.UsesPairDotForm"/>, WebAssembly) the weight rows are decoded once per activation row while the float rows
+    /// dequantize them once for all, so from 5 rows the float rows / GEMM take over as without integer dots (#2124, benchmarks/2124.md:
+    /// 20-token prefill 310 ms on the f32 GEMM vs 475 ms on the int-dot rows). <see cref="FusedRowsMax"/> there, so verification steps
+    /// of up to 4 rows stay on the dots a single row takes; unlimited elsewhere. <c>SHARPLIGHT_CPU_INT_DOT_MAX_ROWS</c> overrides (the
+    /// WebAssembly check's host run sets it to 4 to take the same paths).
+    /// </summary>
+    public static readonly int IntDotMaxRows =
+        FeatureToggles.ReadInt("SHARPLIGHT_CPU_INT_DOT_MAX_ROWS") is { } maxRows && maxRows > 0 ? maxRows
+        : IntDot.UsesPairDotForm ? FusedRowsMax : int.MaxValue;
+
+    /// <summary>
     /// Rows from which integer dots give way to the integer GEMM (<see cref="IntGemm"/>) when it is enabled: it wins from about 16
     /// rows on every x86 tier (#80, benchmarks §150) and from the smallest allowed count on the Arm64 <c>sdot</c> tile (#343 §186,
     /// #351 §188: Neoverse N2 prefill of 5 rows 108.3 tok/s on the tile vs 82.4 on the int-dot rows, 6 rows 127.1 vs 83.6; two
@@ -241,7 +253,8 @@ internal sealed unsafe partial class MatMulOp : CpuOp
             return;
         }
 
-        if ((!_intGemm || (_accelerate && AccelerateIntGemm)) && _m >= (_intDot ? IntDotGemmMinRows : GemmMinRows))
+        bool intDotRows = _intDot && _m <= IntDotMaxRows;
+        if ((!_intGemm || (_accelerate && AccelerateIntGemm)) && _m >= (intDotRows ? IntDotGemmMinRows : GemmMinRows))
         {
             if (_accelerate && _m >= AccelerateMinRowsFor(_fmt))
             {
@@ -253,7 +266,7 @@ internal sealed unsafe partial class MatMulOp : CpuOp
             return;
         }
 
-        if (_intDot)
+        if (intDotRows)
         {
             RunIntDot();
         }

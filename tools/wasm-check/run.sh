@@ -35,8 +35,11 @@ cp tools/wasm-check/Sharplight.WasmCheck/main.mjs "$out/wasm/wwwroot/"
 echo "wasm-check: $(du -sh "$out/wasm/wwwroot/_framework" | cut -f1) in _framework (AOT $aot), Node $("$node" --version)"
 (cd "$out/wasm/wwwroot" && "$node" main.mjs "$model" "$tokens") | tee "$out/wasm.txt"
 dotnet build tools/wasm-check/Sharplight.WasmCheck.Host -c Release -o "$out/host" > "$out/host.log" 2>&1 || { cat "$out/host.log"; exit 1; }
-# The 128-bit tier the WebAssembly build runs (SIMD128 is its only vector width; IntDot has no packed int8 dot product there).
-SHARPLIGHT_CPU_ISA=v128 DOTNET_EnableSSSE3=0 dotnet "$out/host/Sharplight.WasmCheck.Host.dll" "$model" "$tokens" | tee "$out/host.txt"
+# The kernels the WebAssembly build runs: the 128-bit tier (SIMD128 is its only vector width) with the fused integer dots of the sdot
+# forms (#2124; browser-wasm takes the i32x4.dot_i16x8_s form, the host the SSSE3 emulation, which gives the same bits). .NET 11 ignores
+# DOTNET_EnableSSSE3=0 (x86-64-v2 is its baseline), so the host can't run the WebAssembly form itself; INT_DOT_MAX_ROWS=4 is that form's
+# row limit of the int-dot rows (MatMulOp.IntDotMaxRows).
+SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1 SHARPLIGHT_CPU_INT_DOT_MAX_ROWS=4 dotnet "$out/host/Sharplight.WasmCheck.Host.dll" "$model" "$tokens" | tee "$out/host.txt"
 wasm_ids="$(grep '^wasm-check: ids:' "$out/wasm.txt")"
 host_ids="$(grep '^wasm-check: ids:' "$out/host.txt")"
 if [[ "$wasm_ids" != "$host_ids" ]]; then
