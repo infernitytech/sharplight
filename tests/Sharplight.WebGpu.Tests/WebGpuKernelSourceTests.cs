@@ -40,6 +40,8 @@ public sealed class WebGpuKernelSourceTests
         string[] lines = WebGpuKernelSource.Parse(Kernel, standardSubgroups: true).Wgsl.Split('\n');
         Assert.Equal(["enable f16;", "enable subgroups;", "diagnostic(off, subgroup_uniformity);"], lines[..3]);
         Assert.DoesNotContain("diagnostic(", WebGpuKernelSource.Parse(Kernel, standardSubgroups: false).Wgsl, StringComparison.Ordinal);
+        string withoutSubgroups = Kernel.Replace("enable subgroups;\n", "", StringComparison.Ordinal);
+        Assert.DoesNotContain("diagnostic(", WebGpuKernelSource.Parse(withoutSubgroups, standardSubgroups: true).Wgsl, StringComparison.Ordinal);
     }
 
     [Fact]

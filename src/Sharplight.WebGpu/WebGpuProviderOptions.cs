@@ -29,4 +29,13 @@ public sealed class WebGpuProviderOptions
     /// kernels prove their uniformity (docs/notes/webgpu.md "Browser").
     /// </summary>
     public bool DisableUniformityAnalysis { get; set; }
+
+    /// <summary>
+    /// The subgroup width the kernels are compiled for, or <see langword="null"/> (default) to follow the adapter: its subgroup size when
+    /// every shader runs with the same one, else logical subgroups of its smallest size (built from the hardware's larger ones), and
+    /// subgroups of one lane on an adapter without subgroup operations (#2131). A power of two up to the adapter's smallest subgroup
+    /// size picks logical subgroups of that many lanes; 1 compiles without subgroup operations. <c>SHARPLIGHT_WEBGPU_SUBGROUP_SIZE</c>
+    /// sets it where the options are not at hand (measurements, the shared kernel test suite).
+    /// </summary>
+    public int? SubgroupSize { get; set; }
 }

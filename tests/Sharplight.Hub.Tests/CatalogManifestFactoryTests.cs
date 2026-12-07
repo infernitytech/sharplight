@@ -69,6 +69,38 @@ public sealed class CatalogManifestFactoryTests
         Assert.Equal(feed.Group!.BitsPerWeight, manifest.Group.BitsPerWeight);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(null, true)]
+    public void VisionCapability_NeedsTheTowerInThePackage(bool? tower, bool vision)
+    {
+        // #2080: gemma-4-31b-it has the vision tag, but a package built from its safetensors carries no tower (the HF import drops it).
+        var catalog = Catalog();
+        var entry = catalog.Entries.Single(candidate => candidate.Id == "gemma-4-31b-it");
+        Assert.Contains(PackageCapabilities.Vision, entry.Tags);
+        var variant = entry.Variants.First();
+        var file = new PackageFile { Name = "x.slm", Role = PackageFileRoles.Package, Size = 1_000, Sha256 = new string('a', 64) };
+        var inspection = new CatalogPackageInspection("Gemma 4 31B", "text-generation", "gemma4", 131_072, 31_000_000_000, 18_000_000_000, 3, true) { HasVisionTower = tower };
+        var options = new CatalogManifestOptions { Id = "catalog.gemma-4-31b-it", Version = "1.0.0", Packager = new PackagePackager { Name = "Host" }, Tool = "host", Built = DateTimeOffset.UnixEpoch };
+        var feedPlan = new FeedDefinition
+        {
+            Models = [new FeedModelDefinition { Id = "gemma4-31b", Entry = entry.Id, Variants = [new FeedVariantDefinition { Id = "x", Source = variant.Id, Recommended = true }] }],
+        }.Plans(catalog)[0];
+
+        foreach (var manifest in new[]
+        {
+            CatalogManifestFactory.Create(CatalogInstallPlan.For(entry, variant), inspection, file, options),
+            ManifestFactory.Create(feedPlan, inspection, file, "1.0.0", null, "0.6.1", null, DateTimeOffset.UnixEpoch),
+        })
+        {
+            Assert.Equal(vision, manifest.Model!.Capabilities.Contains(PackageCapabilities.Vision));
+            Assert.Equal(vision, manifest.Model.Modalities!.Input.Contains("image"));
+            Assert.Equal(vision, manifest.Display!.Tags.Contains(PackageCapabilities.Vision));
+            Assert.Contains(PackageCapabilities.StructuredOutput, manifest.Model.Capabilities);
+        }
+    }
+
     [Fact]
     public void Create_GivesNoEngineRangeForAnUnknownEngine()
     {

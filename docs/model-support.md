@@ -5066,7 +5066,7 @@ Gemma 4 vision tower (mmproj projector type `gemma4v`, which the importer now al
 tables, split-halves 2-D rope, q/k/v norms, sandwich norms, average pooling with standardization, a fit-budget resize and the image framing
 tokens, on the shared tower graph. Verified for gemma-4-31B-it: tower and embedder vs transformers (float32, CPU) at 1.1e-4 relative error,
 and end to end against llama-mtmd-cli as described in 20.1.1. gemma-4-26B-A4B-it with its mmproj is identical to llama-mtmd-cli end to end since
-the bidirectional image rows (#104, section 7). Not verified: the E4B mmproj file (the same projector type; Google's official 12B QAT mmproj is `gemma4uv`, section 7) and the Hugging Face `gemma4_vision` import (the tower loads from the mmproj only).
+the bidirectional image rows (#104, section 7). The E4B mmproj files were verified later (unsloth's F16 in #1335, Google's QAT BF16 in #2080: docs/model-support/2080.md); Google's official 12B QAT mmproj is `gemma4uv` (section 7). Not verified: the Hugging Face `gemma4_vision` import (the tower loads from the mmproj only; #2136).
 
 The other findings above are open items.
 

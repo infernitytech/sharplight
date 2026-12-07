@@ -31,6 +31,11 @@ internal static unsafe partial class IntDot
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float DotVector128(byte* u, float* a, float* b, Q8Row x, int k)
     {
+        if (IntDotSdotV128.IsSupported)
+        {
+            return DotPairs128(u, a, b, x, k);
+        }
+
         float acc = 0f;
         for (int g = 0; g < k / GroupSize; g++)
         {
@@ -39,6 +44,29 @@ internal static unsafe partial class IntDot
             var (p0, p1) = Vector128.Widen(ulo.AsInt16() * qlo);
             var (p2, p3) = Vector128.Widen(uhi.AsInt16() * qhi);
             int s = Vector128.Sum((p0 + p1) + (p2 + p3));
+            acc += a[g] * x.LaneScales[g * 4] * s + b[g] * x.GroupSums[g];
+        }
+
+        return acc;
+    }
+
+    /// <summary>
+    /// <see cref="DotVector128"/> on WebAssembly SIMD128 / SSE2 (#2124): the codes' even and odd bytes zero-extended and the activations'
+    /// sign-extended in place, multiplied by the pairwise 16-bit dot (<see cref="IntDotSdotV128.PairDot"/>; a product is at most
+    /// 255 * 127). The same integer sum per group and the same float order as the widening form, so the same bits.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static float DotPairs128(byte* u, float* a, float* b, Q8Row x, int k)
+    {
+        float acc = 0f;
+        var low = Vector128.Create((short)0xFF);
+        for (int g = 0; g < k / GroupSize; g++)
+        {
+            var uv = Vector128.Load((short*)(u + g * GroupSize));
+            var qv = Vector128.Load((short*)(x.Q + g * GroupSize));
+            var lanes = IntDotSdotV128.PairDot(uv & low, IntDotSdotV128.EvenBytes(qv))
+                + IntDotSdotV128.PairDot(IntDotSdotV128.OddBytesUnsigned(uv), IntDotSdotV128.OddBytes(qv));
+            int s = Vector128.Sum(lanes);
             acc += a[g] * x.LaneScales[g * 4] * s + b[g] * x.GroupSums[g];
         }
 

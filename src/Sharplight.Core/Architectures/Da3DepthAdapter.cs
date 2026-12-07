@@ -165,10 +165,10 @@ internal sealed class Da3DepthAdapter : IModelAdapter
         Value fused;
         using (b.Group("head.fusion"))
         {
-            var level = Fusion(b, "head.scratch.refinenet4", maps[3], null, sizes[2]);
-            level = Fusion(b, "head.scratch.refinenet3", level, maps[2], sizes[1]);
-            level = Fusion(b, "head.scratch.refinenet2", level, maps[1], sizes[0]);
-            fused = Fusion(b, "head.scratch.refinenet1", level, maps[0], (sizes[0].H * 2, sizes[0].W * 2));
+            var level = DptFusion.Fusion(b, "head.scratch.refinenet4", maps[3], null, sizes[2], rectifiedSkip: false);
+            level = DptFusion.Fusion(b, "head.scratch.refinenet3", level, maps[2], sizes[1], rectifiedSkip: false);
+            level = DptFusion.Fusion(b, "head.scratch.refinenet2", level, maps[1], sizes[0], rectifiedSkip: false);
+            fused = DptFusion.Fusion(b, "head.scratch.refinenet1", level, maps[0], (sizes[0].H * 2, sizes[0].W * 2), rectifiedSkip: false);
         }
 
         using (b.Group("head.output"))
@@ -176,7 +176,7 @@ internal sealed class Da3DepthAdapter : IModelAdapter
             int side = grid * patch;
             int half = (int)b.Weight("head.scratch.output_conv1.weight").Shape[0].Fixed;
             var y = b.Conv2dModule(fused, "head.scratch.output_conv1", 1, 1);
-            y = Resize(b, y, (side, side));
+            y = DptFusion.Resize(b, y, (side, side));
             y = AddPositionEmbedding(b, y, half, side, side);
             y = b.Unary("Relu", b.Conv2dModule(y, "head.scratch.output_conv2.0", 1, 1));
             y = b.Conv2dModule(y, "head.scratch.output_conv2.2", 1, 0);
@@ -201,8 +201,8 @@ internal sealed class Da3DepthAdapter : IModelAdapter
 
         if (cos is not null)
         {
-            q = Rotate(b, q, cos, sinSigned!, headDim);
-            k = Rotate(b, k, cos, sinSigned!, headDim);
+            q = AxialRope.RotateRowsColumns(b, q, cos, sinSigned!, headDim);
+            k = AxialRope.RotateRowsColumns(b, k, cos, sinSigned!, headDim);
         }
 
         var attn = b.Emit1("Attention", [q, k, v], Attributes.From(("scale", scale), ("causal", false)), $"{p}attn");
@@ -246,34 +246,6 @@ internal sealed class Da3DepthAdapter : IModelAdapter
 
         var shape = new Shape(rows, 1, headDim);
         return (b.Constant("rope_cos", shape, cos), b.Constant("rope_sin", shape, sin));
-    }
-
-    private static Value Rotate(GraphBuilder b, Value x, Value cos, Value sinSigned, int headDim)
-    {
-        int f = headDim / 2;
-        int q = f / 2;
-        var swapped = b.Concat(2, b.Slice(x, 2, q, q), b.Slice(x, 2, 0, q), b.Slice(x, 2, f + q, q), b.Slice(x, 2, f, q));
-        return b.Add(b.Mul(x, cos), b.Mul(swapped, sinSigned));
-    }
-
-    // The DPT feature fusion block: lateral residual unit added to the top branch, a residual unit, bilinear resize (corners aligned) and a 1x1 convolution.
-    private static Value Fusion(GraphBuilder b, string p, Value top, Value? lateral, (int H, int W) size)
-    {
-        var y = top;
-        if (lateral is not null)
-        {
-            y = b.Add(y, ResidualUnit(b, lateral, p + ".resConfUnit1."));
-        }
-
-        y = ResidualUnit(b, y, p + ".resConfUnit2.");
-        return b.Conv2dModule(Resize(b, y, size), p + ".out_conv", 1, 0);
-    }
-
-    private static Value ResidualUnit(GraphBuilder b, Value x, string p)
-    {
-        var y = b.Conv2dModule(b.Unary("Relu", x), p + "conv1", 1, 1);
-        y = b.Conv2dModule(b.Unary("Relu", y), p + "conv2", 1, 1);
-        return b.Add(y, x);
     }
 
     // The UV grid embedding of the head: channels [sin(x·w) | cos(x·w) | sin(y·w) | cos(y·w)] with w = 100^(-j / (C / 4)), scaled by 0.1, on a grid whose
@@ -323,7 +295,4 @@ internal sealed class Da3DepthAdapter : IModelAdapter
         var second = b.Add(b.Contiguous(b.Slice(x, 1, half, half)), ys);
         return b.Concat(1, first, second);
     }
-
-    private static Value Resize(GraphBuilder b, Value x, (int H, int W) size)
-        => b.Emit1("Resize", [x], Attributes.From(("size", new long[] { size.H, size.W }), ("mode", "linear"), ("coord", "align_corners")));
 }

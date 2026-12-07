@@ -16,14 +16,14 @@ internal sealed class WebGpuProfileDevice : IComputeDevice
     private readonly WebGpuCodeGenerator _code;
     private readonly CompilationArtifacts _ownArtifacts = new();
 
-    /// <param name="profile">A profile of code target <c>wgsl_sg&lt;N&gt;_s&lt;slots&gt;</c>.</param>
+    /// <param name="profile">A profile of code target <c>wgsl_sg&lt;N&gt;[v]_s&lt;slots&gt;</c>.</param>
     /// <param name="options">Device options.</param>
     /// <exception cref="ArgumentException">The profile is not a WebGPU one.</exception>
     public WebGpuProfileDevice(DeviceProfile profile, DeviceOptions options)
     {
-        if (!WebGpuCodeGenerator.TryParseCodeTarget(profile.CodeTarget, out int subgroupSize, out int slots))
+        if (!WebGpuCodeGenerator.TryParseCodeTarget(profile.CodeTarget, out int subgroupSize, out bool logical, out int slots))
         {
-            throw new ArgumentException($"Code target '{profile.CodeTarget}' is not a WebGPU target (wgsl_sg<N>_s<slots>).", nameof(profile));
+            throw new ArgumentException($"Code target '{profile.CodeTarget}' is not a WebGPU target (wgsl_sg<N>[v]_s<slots>).", nameof(profile));
         }
 
         Profile = profile;
@@ -41,7 +41,7 @@ internal sealed class WebGpuProfileDevice : IComputeDevice
             Capabilities = profile.Properties,
         };
         EnabledFeatures = DeviceFeatures.Effective(Info.Features, options.DisabledFeatures);
-        _code = new WebGpuCodeGenerator(subgroupSize, slots, profile.MaxSharedMemory, WebGpuCodeGenerator.WorkgroupThreadsOf(profile.Properties), EnabledFeatures,
+        _code = new WebGpuCodeGenerator(subgroupSize, logical, slots, profile.MaxSharedMemory, WebGpuCodeGenerator.WorkgroupThreadsOf(profile.Properties), EnabledFeatures,
             options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs), options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), options.Storage);
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];

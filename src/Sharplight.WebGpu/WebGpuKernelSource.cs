@@ -28,8 +28,9 @@ internal sealed partial record WebGpuKernelSource(string Wgsl, string EntryPoint
             lines = lines.Where(l => l.Trim() != "enable subgroups;");
         }
 
-        if (standardSubgroups)
+        if (standardSubgroups && code.Contains("enable subgroups;", StringComparison.Ordinal))
         {
+            // Kernels compiled without subgroup operations (one-lane subgroups, #2131) have no enable line and need no diagnostic.
             lines = WithDirectiveAfterEnables(lines.ToList(), "diagnostic(off, subgroup_uniformity);");
         }
 

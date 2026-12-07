@@ -38,7 +38,7 @@ against each runtime's package.
 | `Cancellation` | `sharplight_cancellation_*` |
 | `read_wav`, `parse_wav`, `write_wav` | (Rust only) |
 
-Every function of the C API is wrapped (#2105). Open: CI tests of the crates and crates.io publishing (#2106).
+Every function of the C API is wrapped (#2105).
 
 ## Design
 
@@ -114,3 +114,25 @@ about 15 s with, besides those defaults, CLAP (`clap-htsat-unfused`), Demucs (`h
 (`pp-ocrv5-mobile.slm`), upscaling (`real-esrgan-x4plus.slm`) and video enhancement (`SHARPLIGHT_TEST_ENHANCE_MODEL`) skipped there for
 want of a converted model. `embed` / `synthesize_speech` in `tests/library.rs` and `embed_multi_vector` in `tests/text_tasks.rs` also
 check the `Output` forms.
+
+## CI and releases
+
+`.github/workflows/c-api.yml` (#2106):
+
+- Every runtime's build job (linux-x64, linux-arm64, osx-arm64, win-x64, win-arm64) runs the step "Rust crates" after the Rust sample:
+  `cargo test` of the workspace with `SHARPLIGHT_LIBRARY` at that runtime's package `lib/`, the smoke test's SmolLM2-135M Q8_0 as
+  `SHARPLIGHT_TEST_CHAT_MODEL` and whisper-tiny.en with jfk.wav as `SHARPLIGHT_TEST_SPEECH_*` (CPU). Speech synthesis and the task
+  models of the other test files skip there (no models); the struct size check needs `cc` (not on Windows).
+- Job `rust` (once, ubuntu-24.04, no library): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test -p
+  sharplight-sys` with bindgen-cli on PATH (pinned to 0.73.2, the version in `src/bindings.rs`'s first line; libclang-dev), so a header
+  change without `sharplight-sys/tools/generate.sh` fails CI (`bindings_are_up_to_date`), and `tools/publish.sh --dry-run <version>`
+  (`cargo package --workspace`: both crates packed and built from the packed sources). When you upgrade bindgen, regenerate with the new
+  version and bump `BINDGEN_VERSION` in the job.
+- Job `crates-publish` (`release/**` pushes, after build and rust): `tools/publish.sh <version>` publishes `sharplight-sys`, then
+  `sharplight`, skipping versions crates.io has; it needs the repository secret `CARGO_REGISTRY_TOKEN` and only prints a notice without
+  it (docs/releasing.md "crates.io").
+
+Versioning: the checked-in workspace version (`[workspace.package] version` in `bindings/rust/Cargo.toml`, `0.6.0-alpha`) is a
+placeholder that `sharplight`'s dependency `sharplight-sys = "=<version>"` must equal (publish.sh refuses otherwise). `tools/publish.sh`
+rewrites both (and `Cargo.lock`) to Nerdbank.GitVersioning's `NuGetPackageVersion` of the run, as the NuGet / npm packages and the
+Python wheel get theirs; build metadata (`+...`) is refused (crates.io ignores it).

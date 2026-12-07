@@ -62,11 +62,9 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
             [a + "backbone.bottleneck"] = (c.GetString("layer_type") ?? "bottleneck") == "bottleneck",
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (c.Get("id2label") is { ValueKind: JsonValueKind.Object } map)
+        if (HfIdLabels.ReadOrNull(c) is { } labels)
         {
-            md[CanonicalKeys.ClassifierLabels] = map.EnumerateObject()
-                .Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? ""))
-                .OrderBy(p => p.Index).Select(p => p.Label).ToArray();
+            md[CanonicalKeys.ClassifierLabels] = labels;
         }
 
         return md;

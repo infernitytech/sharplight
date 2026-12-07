@@ -23,8 +23,28 @@ public sealed class WgslSourceRewriterTests
     }
 
     [Fact]
+    public void AStarAndASpaceOpeningAMacroBodyIsAMultiplication()
+    {
+        // rows.slang's LNC_W: a factor spliced into the expression the macro is used in.
+        string s = WgslSourceRewriter.Rewrite("#define LNC_W(c) * ((c) < D ? w[c] : 0.0)\n", isPrelude: false);
+        Assert.Contains("#define LNC_W(c) * ((c) < D ? w[c] : 0.0)", s, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void NullptrBecomesTheNullPointer()
     {
         Assert.Contains("f(SlNull(), 3)", WgslSourceRewriter.Rewrite("f(nullptr, 3);\n", isPrelude: false), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AtomicSharedReadsInsideAStoredValueAreLoads()
+    {
+        // sample.slang's window prefix sum (#2131): the right-hand side of `+=` reads the same atomic groupshared array.
+        string s = WgslSourceRewriter.Rewrite(
+            "groupshared uint hist[64];\nvoid f(uint t) {\n    InterlockedAdd(hist[t], 1u);\n    hist[t] += hist[t + 1];\n    hist[0] = hist[1] + 2;\n}\n",
+            isPrelude: false);
+        Assert.Contains("groupshared Atomic<uint> hist[64];", s, StringComparison.Ordinal);
+        Assert.Contains("hist[t].add(hist[t + 1].load());", s, StringComparison.Ordinal);
+        Assert.Contains("hist[0].store(hist[1].load() + 2);", s, StringComparison.Ordinal);
     }
 }

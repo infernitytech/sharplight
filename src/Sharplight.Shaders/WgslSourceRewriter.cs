@@ -16,7 +16,7 @@ namespace Sharplight.Shaders;
 internal static partial class WgslSourceRewriter
 {
     /// <summary>Version of the rewrite, part of every WGSL cache key and of the rewritten library's folder.</summary>
-    public const string Version = "wgsl-rewrite-6";
+    public const string Version = "wgsl-rewrite-7";
 
     /// <summary>The library file every rewritten source includes first.</summary>
     public const string PreludeFile = "wgsl_ptr.slang";
@@ -204,8 +204,9 @@ internal static partial class WgslSourceRewriter
         char p = s[j];
         if (p == ')' && MacroHead().IsMatch(s.AsSpan(LineStart(s, j), j + 1 - LineStart(s, j))))
         {
-            // `#define STORE(ptr, value) *(ptr) = (value)`: the star opens the macro body.
-            return true;
+            // `#define STORE(ptr, value) *(ptr) = (value)`: the star opens the macro body. `#define W(c) * ((c) < D ? w[c] : 0.0)`, a
+            // factor spliced into an expression (a space after the star), is a multiplication.
+            return star + 1 < s.Length && s[star + 1] == '(';
         }
 
         if (p is '=' or '(' or ',' or ';' or '{' or '}' or '+' or '-' or '/' or '!' or '?' or ':' or '&' or '|' or '<' or '>' or '[' or '\n' or '*' or '%' or '^' or '~')
@@ -389,7 +390,8 @@ internal static partial class WgslSourceRewriter
         return s;
     }
 
-    // Plain accesses of an atomic groupshared variable: `x[i] = v` → `x[i].store(v)`, `x[i] += v` → `x[i].add(v)`, reads → `x[i].load()`.
+    // Plain accesses of an atomic groupshared variable: `x[i] = v` → `x[i].store(v)`, `x[i] += v` → `x[i].add(v)`, reads → `x[i].load()`
+    // (also inside the stored value: `x[i] += x[j]` → `x[i].add(x[j].load())`).
     private static string RewriteSharedAccesses(string s, string name)
     {
         var sb = new StringBuilder(s.Length + 256);
@@ -423,13 +425,13 @@ internal static partial class WgslSourceRewriter
             if (next < s.Length && s[next] == '=' && (next + 1 >= s.Length || s[next + 1] != '='))
             {
                 int stmtEnd = StatementEnd(s, next + 1);
-                sb.Append(access).Append(".store(").Append(s[(next + 1)..stmtEnd].Trim()).Append(')');
+                sb.Append(access).Append(".store(").Append(RewriteSharedAccesses(s[(next + 1)..stmtEnd].Trim(), name)).Append(')');
                 pos = stmtEnd;
             }
             else if (op is not null)
             {
                 int stmtEnd = StatementEnd(s, next + 2);
-                sb.Append(access).Append('.').Append(op).Append('(').Append(s[(next + 2)..stmtEnd].Trim()).Append(')');
+                sb.Append(access).Append('.').Append(op).Append('(').Append(RewriteSharedAccesses(s[(next + 2)..stmtEnd].Trim(), name)).Append(')');
                 pos = stmtEnd;
             }
             else

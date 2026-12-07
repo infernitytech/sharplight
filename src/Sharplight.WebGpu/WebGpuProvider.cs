@@ -10,7 +10,8 @@ namespace Sharplight.WebGpu;
 /// as storage buffer slots and byte offsets (<see cref="WgslSourceRewriter"/>), run through the standard webgpu.h C API. On the
 /// desktop that is wgpu-native or Dawn (<see cref="WebGpuProviderOptions.LibraryPath"/>); browser WebAssembly (emdawnwebgpu) follows.
 /// It lists the adapter the implementation offers (WebGPU has one per request: the high-performance one, or the fallback adapter with
-/// <see cref="WebGpuProviderOptions.ForceFallbackAdapter"/>), needs subgroup operations of one fixed size, and compiles models for a
+/// <see cref="WebGpuProviderOptions.ForceFallbackAdapter"/>), compiles its kernels for the adapter's subgroups (native ones of a fixed size, logical ones where the size varies, none without
+/// subgroup operations; #2131), and compiles models for a
 /// WebGPU profile without a device (<see cref="CompilePortableAsync"/>).
 /// </summary>
 public sealed class WebGpuProvider : IExecutionProvider
@@ -39,8 +40,18 @@ public sealed class WebGpuProvider : IExecutionProvider
     private long MemoryBytes => _options.MemoryBytes > 0 ? _options.MemoryBytes : DefaultMemoryBytes;
 
     /// <summary>The adapter of this process (opened once per fallback choice, then closed: only its description is kept).</summary>
-    private (WebGpuAdapterSummary? Summary, string? Error) Adapter => s_adapters.GetOrAdd(_options.ForceFallbackAdapter,
-        fallback => new Lazy<(WebGpuAdapterSummary?, string?)>(() => Describe(fallback))).Value;
+    private (WebGpuAdapterSummary? Summary, string? Error) Adapter
+    {
+        get
+        {
+            var (summary, error) = s_adapters.GetOrAdd(_options.ForceFallbackAdapter,
+                fallback => new Lazy<(WebGpuAdapterSummary?, string?)>(() => Describe(fallback))).Value;
+            return (summary is null ? null : summary with { RequestedSubgroupSize = RequestedSubgroupSize }, error);
+        }
+    }
+
+    // WebGpuProviderOptions.SubgroupSize, else SHARPLIGHT_WEBGPU_SUBGROUP_SIZE (a measurement override).
+    private int? RequestedSubgroupSize => _options.SubgroupSize ?? FeatureToggles.ReadInt("SHARPLIGHT_WEBGPU_SUBGROUP_SIZE");
 
     private static (WebGpuAdapterSummary? Summary, string? Error) Describe(bool fallback)
     {
@@ -78,7 +89,7 @@ public sealed class WebGpuProvider : IExecutionProvider
 
         return summary.Unsupported is { } why
             ? ProviderAvailability.Unavailable($"WebGPU adapter {summary.Name}: {why}.")
-            : ProviderAvailability.Available($"{summary.Name} ({summary.Info.BackendType}), subgroup size {summary.SubgroupMin}");
+            : ProviderAvailability.Available($"{summary.Name} ({summary.Info.BackendType}), {summary.SubgroupDescription}");
     }
 
     /// <inheritdoc />
@@ -124,7 +135,7 @@ public sealed class WebGpuProvider : IExecutionProvider
     public bool CanCompileFor(DeviceProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        return profile.Provider == Name && WebGpuCodeGenerator.TryParseCodeTarget(profile.CodeTarget, out _, out _);
+        return profile.Provider == Name && WebGpuCodeGenerator.TryParseCodeTarget(profile.CodeTarget, out _, out _, out _);
     }
 
     /// <inheritdoc />

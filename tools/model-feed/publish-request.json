@@ -7,6 +7,7 @@
     "gemma4-e4b:q6-k",
     "gemma4-e4b:q8-0",
     "gemma4-e4b:bf16",
+    "gemma4-e4b:qat-q4-0",
     "gemma4-12b",
     "gemma4-26b-a4b",
     "gemma4-31b",
@@ -34,6 +35,7 @@
     "gemma4-e2b.q6-k",
     "gemma4-e2b.q8-0",
     "gemma4-e4b.q4-k-m",
+    "gemma4-e4b.qat-q4-0",
     "bge-small-en-v1.5.f32",
     "multilingual-e5-small.f32",
     "granite-embedding-311m-multilingual-r2.bf16",
@@ -45,5 +47,5 @@
     "glm-ocr.bf16"
   ],
   "validityDays": 30,
-  "reason": "#2069: re-index both channels for the RAG sets, whose captioner in rag-gpu-large / rag-gpu-medium is now Ministral 3 3B (already in stable) instead of Gemma 4 E4B QAT Q4_0, whose package has no vision tower. Entries and promotions unchanged from #2041 (identical packages are not rebuilt). #2041: RAG model sets — embedding models (BGE small en, multilingual E5 small, Granite Embedding 311M multilingual r2, Qwen3 Embedding 4B), rerankers (MiniLM ms-marco, multilingual mmBERT small, BGE reranker v2 M3, Qwen3 Reranker 4B) and GLM-OCR as the publishers' own weights (no re-quantization), promoted to stable, plus the first catalog/sets.json (tools/model-feed/feed-sets.json) in both channels. Qwen3 Embedding / Reranker 4B (8 GB each) go to the large pass. Keeps #1393's entries and promotions (identical packages are not rebuilt), whose pending run this one replaces in the workflow's concurrency group."
+  "reason": "#2080: Gemma 4 QAT Q4_0 packages with Google's mmproj (vision tower) — gemma4-e4b.qat-q4-0 and gemma4-12b.qat-q4-0 are rebuilt with the companion and list the vision capability; packages built from safetensors (gemma4-31b) no longer list vision (no tower). rag-gpu-large captions with Gemma 4 E4B QAT again, so gemma4-e4b.qat-q4-0 is promoted to stable. Other entries and promotions unchanged (identical packages are not rebuilt). #2069: re-index both channels for the RAG sets, whose captioner in rag-gpu-large / rag-gpu-medium is now Ministral 3 3B (already in stable) instead of Gemma 4 E4B QAT Q4_0, whose package has no vision tower. Entries and promotions unchanged from #2041 (identical packages are not rebuilt). #2041: RAG model sets — embedding models (BGE small en, multilingual E5 small, Granite Embedding 311M multilingual r2, Qwen3 Embedding 4B), rerankers (MiniLM ms-marco, multilingual mmBERT small, BGE reranker v2 M3, Qwen3 Reranker 4B) and GLM-OCR as the publishers' own weights (no re-quantization), promoted to stable, plus the first catalog/sets.json (tools/model-feed/feed-sets.json) in both channels. Qwen3 Embedding / Reranker 4B (8 GB each) go to the large pass. Keeps #1393's entries and promotions (identical packages are not rebuilt), whose pending run this one replaces in the workflow's concurrency group."
 }

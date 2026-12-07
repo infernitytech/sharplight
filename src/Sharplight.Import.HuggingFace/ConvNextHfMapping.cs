@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
@@ -84,11 +83,9 @@ internal sealed partial class ConvNextHfMapping : IHfArchitectureMapping
             [a + "layer_norm_eps"] = IsTimm(c) ? 1e-6f : (float)(c.GetDouble("layer_norm_eps") ?? 1e-12),
             [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
         };
-        if (c.Get("id2label") is { ValueKind: JsonValueKind.Object } map)
+        if (HfIdLabels.ReadOrNull(c) is { } labels)
         {
-            md[CanonicalKeys.ClassifierLabels] = map.EnumerateObject()
-                .Select(p => (Index: int.Parse(p.Name, CultureInfo.InvariantCulture), Label: p.Value.GetString() ?? ""))
-                .OrderBy(p => p.Index).Select(p => p.Label).ToArray();
+            md[CanonicalKeys.ClassifierLabels] = labels;
         }
         else if (c.Get("label_names") is { ValueKind: JsonValueKind.Array } names)
         {

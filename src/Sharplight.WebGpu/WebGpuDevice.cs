@@ -30,7 +30,7 @@ internal sealed class WebGpuDevice : IComputeDevice
         Summary = summary;
         Info = info;
         EnabledFeatures = DeviceFeatures.Effective(info.Features, options.DisabledFeatures);
-        Code = new WebGpuCodeGenerator((int)summary.SubgroupMin, summary.BufferSlots, summary.Limits.MaxComputeWorkgroupStorageSize,
+        Code = new WebGpuCodeGenerator(summary.KernelSubgroupSize, summary.LogicalSubgroups, summary.BufferSlots, summary.Limits.MaxComputeWorkgroupStorageSize,
             (int)summary.Limits.MaxComputeInvocationsPerWorkgroup, EnabledFeatures, options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), options.Storage);
         ArtifactStore = ArtifactStore.For(options);
@@ -87,7 +87,7 @@ internal sealed class WebGpuDevice : IComputeDevice
     }
 
     /// <inheritdoc />
-    public DeviceProfile CreateProfile() => WebGpuCodeGenerator.CreateProfile(Info, Code.SubgroupSize, Code.BufferSlots, Code.MaxSharedMemory, EnabledFeatures,
+    public DeviceProfile CreateProfile() => WebGpuCodeGenerator.CreateProfile(Info, Code.SubgroupSize, Code.LogicalSubgroups, Code.BufferSlots, Code.MaxSharedMemory, EnabledFeatures,
         Code.SubmissionBudgetMs, Code.ConcurrentWorkgroups, Info.Capabilities);
 
     /// <summary>The pipeline of a kernel, created on first use (the WebGPU implementation compiles the WGSL then).</summary>

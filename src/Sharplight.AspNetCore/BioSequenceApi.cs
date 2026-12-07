@@ -49,31 +49,13 @@ internal static class BioSequenceApi
             }
 
             var limits = routes.ServiceProvider.GetService<BioSequenceApiOptions>() ?? new BioSequenceApiOptions();
-            routes.MapPost("/v1/bio/embeddings", http => Handle(http, () => Embeddings(http, limits)));
-            routes.MapPost("/v1/bio/predict", http => Handle(http, () => Predict(http, limits)));
-            routes.MapPost("/v1/bio/variants", http => Handle(http, () => Variants(http, limits)));
-            routes.MapPost("/v1/bio/contacts", http => Handle(http, () => Contacts(http, limits)));
-            routes.MapPost("/v1/bio/likelihood", http => Handle(http, () => Likelihood(http, limits)));
-            routes.MapPost("/v1/bio/structure", http => Handle(http, () => Structure(http, limits)));
+            routes.MapPost("/v1/bio/embeddings", http => ApiRequestGuard.HandleWithContextLimit(http, () => Embeddings(http, limits), sequenceInput: true));
+            routes.MapPost("/v1/bio/predict", http => ApiRequestGuard.HandleWithContextLimit(http, () => Predict(http, limits), sequenceInput: true));
+            routes.MapPost("/v1/bio/variants", http => ApiRequestGuard.HandleWithContextLimit(http, () => Variants(http, limits), sequenceInput: true));
+            routes.MapPost("/v1/bio/contacts", http => ApiRequestGuard.HandleWithContextLimit(http, () => Contacts(http, limits), sequenceInput: true));
+            routes.MapPost("/v1/bio/likelihood", http => ApiRequestGuard.HandleWithContextLimit(http, () => Likelihood(http, limits), sequenceInput: true));
+            routes.MapPost("/v1/bio/structure", http => ApiRequestGuard.HandleWithContextLimit(http, () => Structure(http, limits), sequenceInput: true));
             return routes;
-        }
-    }
-
-    private static async Task Handle(HttpContext http, Func<Task> body)
-    {
-        try
-        {
-            await body();
-        }
-        catch (ApiException ex)
-        {
-            await ApiErrors.WriteAsync(http, ex);
-        }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or NotSupportedException)
-        {
-            // Too long sequences, malformed variants, wild-type letters that differ from the sequence.
-            string? code = ex.Message.Contains("at most", StringComparison.Ordinal) ? "context_length_exceeded" : null;
-            await ApiErrors.WriteAsync(http, 400, "invalid_request_error", ex.Message, code);
         }
     }
 

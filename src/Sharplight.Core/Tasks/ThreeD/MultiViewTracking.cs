@@ -1,4 +1,5 @@
 using System.Numerics;
+using Sharplight.Tensors;
 
 namespace Sharplight.ThreeD;
 
@@ -228,7 +229,7 @@ internal sealed class MultiViewTracking
                     if (px >= 0 && px < level.Width && py >= 0 && py < level.Height)
                     {
                         var map = level.Maps.AsSpan((int)((b + ((long)py * level.Width) + px) * c), c);
-                        dot = Dot(target, map) * norm;
+                        dot = VectorMath.Dot(target, map) * norm;
                     }
 
                     dots[(i * grid) + j] = dot;
@@ -249,29 +250,6 @@ internal sealed class MultiViewTracking
                 }
             }
         }
-    }
-
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        float sum = 0;
-        int i = 0;
-        if (Vector.IsHardwareAccelerated)
-        {
-            var acc = Vector<float>.Zero;
-            for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-            {
-                acc += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-            }
-
-            sum = Vector.Sum(acc);
-        }
-
-        for (; i < a.Length; i++)
-        {
-            sum += a[i] * b[i];
-        }
-
-        return sum;
     }
 
     // get_2d_embedding(flow, C / 2, cat_coords=False) followed by flow / 518 twice: per axis C / 2 values, sin at even and cos at odd entries with the

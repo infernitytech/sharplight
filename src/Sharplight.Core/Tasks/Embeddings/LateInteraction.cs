@@ -1,4 +1,4 @@
-using System.Numerics;
+using Sharplight.Tensors;
 
 namespace Sharplight.Embeddings;
 
@@ -34,34 +34,10 @@ public static class LateInteraction
             float best = float.NegativeInfinity;
             for (int j = 0; j < document.Count; j++)
             {
-                best = MathF.Max(best, Dot(q, document.Vector(j)));
+                best = MathF.Max(best, VectorMath.Dot(q, document.Vector(j)));
             }
 
             sum += best;
-        }
-
-        return sum;
-    }
-
-    /// <summary>Dot product of two equally long spans.</summary>
-    internal static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        int i = 0;
-        float sum = 0;
-        if (Vector.IsHardwareAccelerated && a.Length >= Vector<float>.Count)
-        {
-            var acc = Vector<float>.Zero;
-            for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-            {
-                acc += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-            }
-
-            sum = Vector.Sum(acc);
-        }
-
-        for (; i < a.Length; i++)
-        {
-            sum += a[i] * b[i];
         }
 
         return sum;
