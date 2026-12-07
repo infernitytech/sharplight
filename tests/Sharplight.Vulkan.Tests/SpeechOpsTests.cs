@@ -233,6 +233,61 @@ public sealed class SpeechOpsTests
         }
     }
 
+    /// <summary>
+    /// A conformer's relative-position self-attention block under fast precision (#1837): the q / k / v projections with their biases, qc / qp
+    /// as q plus bias_u / bias_v and the position projection feed the tensor-operation RelativeAttention, whose producers then write its f16
+    /// operands (the elementwise qc / qp, the split-K reductions or separate bias launches of k, v and the positions) instead of its conversion
+    /// launches; matvec row counts (1) convert them. Rows 150 take the split GEMMs of 512-wide projections.
+    /// </summary>
+    [Theory]
+    [InlineData("q8_0")]
+    [InlineData("f16")]
+    public void RelativeAttentionBlock_FastPrecisionMatchesTheCpu(string weightType)
+    {
+        Gpu.Require();
+        const int Heads = 4;
+        const int Dim = 128;
+        const int Hidden = Heads * Dim;
+        var type = DataType.Get(weightType);
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, Hidden);
+        var positions = tg.InF("pe", (TG.T * 2) - 1, Hidden);
+        var b = tg.B;
+        Value Projection(string name, bool bias)
+        {
+            var product = b.Emit1("MatMul", [x, tg.RandW(name + ".w", type, 0.05f, Hidden, Hidden)]);
+            return b.Reshape(bias ? b.Add(product, tg.RandW(name + ".b", DataType.F32, 0.1f, Hidden)) : product, 0, Heads, Dim);
+        }
+
+        var q = Projection("q", bias: true);
+        var k = Projection("k", bias: true);
+        var v = Projection("v", bias: true);
+        var relative = b.Reshape(b.Emit1("MatMul", [positions, tg.RandW("pos.w", DataType.F16, 0.05f, Hidden, Hidden)]), 0, Heads, Dim);
+        var qc = b.Add(q, tg.RandW("bias_u", DataType.F32, 0.1f, Heads, Dim));
+        var qp = b.Add(q, tg.RandW("bias_v", DataType.F32, 0.1f, Heads, Dim));
+        b.Output("y", b.Emit1("RelativeAttention", [qc, qp, k, v, relative], Attributes.From(("scale", 1f / MathF.Sqrt(Dim)))));
+        var steps = new[] { 1, 37, 150 }.Select((t, i) => new Step(t, 0, (x, Rnd.F((long)t * Hidden, 80 + i)), (positions, Rnd.F(((2L * t) - 1) * Hidden, 90 + i)))).ToList();
+        IProfiledSegment? segment = null;
+        double err = Diff.Check("RelativeAttention", b.Build(), steps, 2e-3, 2e-3, maxTokens: 160, what: $"conformer block {weightType}", precision: MatrixPrecision.Fast,
+            inspect: m =>
+            {
+                segment = m.Segments[0] as IProfiledSegment;
+                if (segment is not null)
+                {
+                    segment.Profile = true;
+                }
+            });
+        if (segment is not null && Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixTensorOps) && Sharplight.Shaders.DiagnosticSwitches.RelativeAttentionTensorOps
+            && Sharplight.Shaders.DiagnosticSwitches.RelativeAttentionOperandStores)
+        {
+            // qc / qp come from their elementwise launch as f16 rows (no conversion); at 150 rows the k / v / position rows from their producers.
+            var names = segment.ProfileData.Keys.ToList();
+            Assert.DoesNotContain(names, n => n.StartsWith("relattn-tm f16", StringComparison.Ordinal) && (n.EndsWith(" in0", StringComparison.Ordinal) || n.EndsWith(" in1", StringComparison.Ordinal)));
+            Assert.Contains(names, n => n.StartsWith("relattn-tm ", StringComparison.Ordinal) && !n.StartsWith("relattn-tm f16", StringComparison.Ordinal));
+            Console.WriteLine($"conformer block {weightType} (max error {err:G3}): " + string.Join("; ", names.Where(n => n.Contains("relattn", StringComparison.Ordinal))));
+        }
+    }
+
     private static (ComputeGraph Graph, List<Step> Steps) RelativeAttentionCase(int heads, int dim, int valueDim, bool spans)
     {
         var tg = new TG();

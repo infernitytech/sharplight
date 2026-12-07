@@ -239,6 +239,17 @@ internal sealed partial class GraphLowerer
             return (half, halfPlan, EmitSmallMatrixEpilogueGemm(p, halfPlan, half, stored, tiles[0]));
         }
 
+        if (epilogue is null && SmallMatrixRelativeOperandStore(p) is { } identity)
+        {
+            // #1837: a tensor-operation RelativeAttention's f16 operand rows (a conformer's position projection) through the store epilogue
+            // form with the identity epilogue (Y_HALF 2; the store undoes the row-ranged copy's scales).
+            var relative = SplitReduceRelativeOperand(p, p.Node.Output, p.Y)!.Value;
+            _smallMatrixKvCopies[p.Node] = relative.Copy;
+            relative.Operand.Served.Add(EmitSmallMatrixEpilogueGemm(p, halfPlan, half, identity, tiles[0]));
+            _smallMatrixKvCopies.Remove(p.Node);
+            return (half, halfPlan, null);
+        }
+
         Emit(MatMulLabel(p), [p.Node],
             [.. tiles.Select(tile => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == 1 && SmallMatrixTileFor(p.RowCount(b)) == tile,
                 SmallMatrixKernel(halfPlan, 1, tile), b => SmallMatrixGrid(p, b, 1, tile)))],
@@ -256,6 +267,25 @@ internal sealed partial class GraphLowerer
         }
 
         return (half, halfPlan, null);
+    }
+
+    /// <summary>
+    /// The identity store epilogue for the unsplit <c>gemm_sg</c> of <paramref name="p"/> (no fused group) when its output is the operand of
+    /// a tensor-operation RelativeAttention (<see cref="SplitReduceRelativeOperand"/>, #1837), so that the store epilogue form writes the
+    /// operand's f16 rows (<c>Y_HALF</c>, which that form's store takes); null otherwise or where the form does not apply (as
+    /// <see cref="SmallMatrixEpilogue"/>).
+    /// </summary>
+    private MatMulEpilogueCode? SmallMatrixRelativeOperandStore(MatMulPlan p)
+    {
+        if (!DiagnosticSwitches.SmallMatrixEpilogue || !TensorOpsGemm || DiagnosticSwitches.TensorOpsGemmForm != 2
+            || p.Macros["Y_STRIDE"] != p.N.ToString(CultureInfo.InvariantCulture) || !DenseRowsOf(p.Y, p.N) || _multiGemmOf.ContainsKey(p.Node)
+            || SplitReduceRelativeOperand(p, p.Node.Output, p.Y) is null)
+        {
+            return null;
+        }
+
+        const string Source = "#include \"math_ext.slang\"\nfloat mm_epi(float m0, float a0, float a1, float a2) {\n  return m0;\n}\n#include \"matmul.slang\"\n";
+        return new MatMulEpilogueCode(Source, [], [], p.Y, [], "", p.Node.Output);
     }
 
     /// <summary>
@@ -422,6 +452,15 @@ internal sealed partial class GraphLowerer
         var y = stored?.Output ?? p.Y;
         // #1797: the reduction of the Q / K / V projection also writes attention's f16 K / V rows (Y_HALF 2: their f32 rows not).
         var kv = stored is null ? null : _smallMatrixKvCopies.GetValueOrDefault(p.Node);
+        // #1837: or a tensor-operation RelativeAttention's f16 operand rows (k, v, positions; Y_HALF 2: their f32 rows not).
+        var relative = kv is null ? SplitReduceRelativeOperand(p, stored?.OutputValue ?? p.Node.Output, y) : null;
+        if (relative is { } served)
+        {
+            kv = served.Copy;
+            var relativeCondition = _launchCondition;
+            served.Operand.Served.Add(b => (relativeCondition?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1);
+        }
+
         KernelArg[] kvArgs = kv is null ? [] : [Pointer(kv.Copy)];
         reduceArgs = [.. reduceArgs[..^2], Pointer(y), .. MatMulEpilogueArgs(stored), .. kvArgs, reduceArgs[^1]];
         CompiledKernel Reduce(int split, int kvMode)
@@ -435,8 +474,9 @@ internal sealed partial class GraphLowerer
             return stored is null ? Lib("matmul.slang", "splitk_reduce", macros) : MatMulEpilogueKernel(stored, "splitk_reduce", macros);
         }
 
-        (int Mode, Func<Bindings, bool> When)[] modes = kv is null ? [(0, _ => true)] : [(1, _ => !kv.HalfOnly), (2, _ => kv.HalfOnly)];
-        Emit($"matmul {p.Node.Output.Name} split-k reduce{stored?.Label}{(kv is null ? "" : " →f16 k/v")}", [p.Node, .. stored?.Group ?? []],
+        (int Mode, Func<Bindings, bool> When)[] modes = kv is null ? [(0, _ => true)] : relative is not null ? [(2, _ => true)]
+            : [(1, _ => !kv.HalfOnly), (2, _ => kv.HalfOnly)];
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{stored?.Label}{(relative is not null ? " →f16 relattn" : kv is null ? "" : " →f16 k/v")}", [p.Node, .. stored?.Group ?? []],
             [.. splits.Select(v => v.Split).Distinct().Order().SelectMany(split => modes.Select(m => new KernelVariant(
                 b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && m.When(b), Reduce(split, m.Mode), b => new Grid(Grid.Div(p.RowCount(b) * n, 256)))))],
             reduceArgs, ranged ? [partial, activations, .. stored?.Args ?? []] : [partial, .. stored?.Args ?? []], kv is null ? [y] : [y, kv.Copy]);

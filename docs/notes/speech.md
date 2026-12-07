@@ -201,6 +201,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   score products from device memory (content 32 x 32 and position 32 x 64 per half of 4 SIMD-groups), the softmax through threadgroup memory
   (P · 2^14 in f16) and P·V on carried accumulators. Canary 1B: 11.4 → 4.9 + 2.5 (copy) ms over 32 layers. Strict keeps the f32 kernel:
   `matmul2d` on f32 operands runs at the simdgroup f32 rate, and 3 split-f16 products per term would cost what the f32 products cost.
+  #1837 (docs/benchmarks/1837.md, `GraphLowerer.RelativeAttentionOperands.cs`, `SHARPLIGHT_RELATTN_OPERAND_STORES=0`): the copy launch is gone. Each
+  operand has its own f16 region (`RelativeAttentionOperand`, tied to the produced value's lifetime). Its producer writes it where it can:
+  the elementwise qc / qp group stores f16 there instead of f32; the split-K reductions (`splitk_reduce` of gemm_cm2, gemm_sg, gemm_mmq), the
+  unsplit gemm_sg (an identity `MM_EPI` store) and a matmul's separate bias launch write k / v / positions with `Y_HALF` 2 (no f32 rows).
+  Per-operand conversion launches cover the other steps (`!ServedAt`). The rows around an operand are not zeroed: they only enter masked
+  scores or dropped rows. The exception is v's rows after the last, which P·V multiplies by zero probabilities: the kernel zeroes them itself
+  (canary gives NaN logits without that).
 - Pointwise SequenceConv2d (#1420, docs/benchmarks/1420.md): 1×1 / stride 1 / one group runs as `seqconv2d-rows` transpose + the weight type's matmul +
   `seqconv2d-cols` transpose with the bias (`LowerPointwiseSequenceConv2d`; `SHARPLIGHT_SEQCONV2D_GEMM=0` for the direct kernel). The 3×3 stride-2 and
   depthwise subsampling convolutions still run the direct kernel (0.74 / 0.88 ms at 2940 frames on the M6). `SHARPLIGHT_SPEECH_TIMING=1` lists only the

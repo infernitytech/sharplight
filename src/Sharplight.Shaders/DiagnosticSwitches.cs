@@ -1285,6 +1285,13 @@ internal static class DiagnosticSwitches
     public static bool RelativeAttentionTensorOps { get; } = IsNotZero("SHARPLIGHT_RELATTN_TM");
 
     /// <summary>
+    /// True (default) when the producers of a tensor-operation RelativeAttention's operands write its f16 rows (#1837): fused elementwise
+    /// groups (qc / qp) store them instead of f32 rows, split-K reductions (k, v, positions) with their store. <c>SHARPLIGHT_RELATTN_OPERAND_STORES=0</c>
+    /// keeps the attention's conversion launches at every step.
+    /// </summary>
+    public static bool RelativeAttentionOperandStores { get; } = IsNotZero("SHARPLIGHT_RELATTN_OPERAND_STORES");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>
