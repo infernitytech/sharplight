@@ -59,8 +59,8 @@ public static class CanonicalKeys
 
     /// <summary>
     /// With <see cref="KvCacheQuantization"/> <c>fp8</c> and calibrated scales (f32[], #1975): the checkpoint's static per-tensor key cache
-    /// scale of each layer (index = layer, 1 where a layer has none), which an <c>f8e4m3</c> cache divides the keys by
-    /// (<see cref="StateDefinition.KvScale"/>). Absent when the scales are all 1 (<see cref="KvCacheUnitScales"/>) or not per-tensor.
+    /// scale of each layer (index = layer, 1 where a layer has none; per-head scales as their maximum, #1979), which an <c>f8e4m3</c> cache divides the keys by
+    /// (<see cref="StateDefinition.KvScale"/>). Absent when the scales are all 1 (<see cref="KvCacheUnitScales"/>) or unusable.
     /// </summary>
     public const string KvCacheKeyScales = "general.kv_cache_k_scales";
 

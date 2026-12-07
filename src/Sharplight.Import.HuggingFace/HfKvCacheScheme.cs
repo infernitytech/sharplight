@@ -12,7 +12,8 @@ namespace Sharplight.Import.HuggingFace;
 /// vLLM serves such checkpoints with an FP8 KV cache by default (<c>--kv-cache-dtype auto</c> follows the checkpoint), E4M3 codes of the
 /// values divided by the static per-tensor <c>k_scale</c> / <c>v_scale</c>. Where those are all 1 (or absent; <see cref="UnitScales"/>,
 /// recorded as <see cref="Models.CanonicalKeys.KvCacheUnitScales"/>) Sharplight builds the same cache, <c>f8e4m3</c> (#1956); where they are
-/// calibrated per-tensor scales (<see cref="PerLayerScales"/>) the same cache with them (#1975); otherwise (per-head scales) its
+/// calibrated scales (<see cref="PerLayerScales"/>) the same cache with one scale per layer (#1975; per-head scales, compressed-tensors'
+/// <c>strategy: attn_head</c>, as their maximum, #1979); otherwise (unusable scales, or two different ones for one layer) its
 /// <c>f8e4m3_b32</c> cache, which scales every 32 values of a row dynamically.
 /// </remarks>
 internal static class HfKvCacheScheme
@@ -57,12 +58,14 @@ internal static class HfKvCacheScheme
     }
 
     /// <summary>
-    /// The checkpoint's static per-tensor KV cache scales by layer (#1975): for tensors <c>…layers.{i}.….k_scale</c> / <c>….v_scale</c> of
-    /// one value each, arrays indexed by layer i (1 where a layer has none), for <see cref="Models.CanonicalKeys.KvCacheKeyScales"/> /
-    /// <see cref="Models.CanonicalKeys.KvCacheValueScales"/>. Null when there are no such tensors, when any is not a single positive
-    /// finite value (per-head or per-channel scales, which an <c>f8e4m3</c> cache has no form of), or when a layer has two different
-    /// scales of the same kind. Tensors outside <c>layers.{i}</c> (e.g. <c>mtp.layers.{i}</c>, vision towers) are not layers of the
-    /// decoder: their caches keep scale 1 and they are ignored here.
+    /// The checkpoint's static KV cache scales by layer (#1975): for tensors <c>…layers.{i}.….k_scale</c> / <c>….v_scale</c>, arrays indexed
+    /// by layer i (1 where a layer has none), for <see cref="Models.CanonicalKeys.KvCacheKeyScales"/> /
+    /// <see cref="Models.CanonicalKeys.KvCacheValueScales"/>. A tensor of several values (compressed-tensors' <c>strategy: attn_head</c>, one
+    /// scale per KV head, #1979) gives its maximum: an <c>f8e4m3</c> cache has one scale per layer, and the largest head scale is what a
+    /// per-tensor calibration of the same activations gives (the tensor's amax / 448 is the largest head's), so no head's codes saturate and
+    /// the other heads only lose range at the subnormal end. Null when there are no such tensors, when any value is not positive and finite,
+    /// or when a layer has two different scales of the same kind. Tensors outside <c>layers.{i}</c> (e.g. <c>mtp.layers.{i}</c>, vision
+    /// towers) are not layers of the decoder: their caches keep scale 1 and they are ignored here.
     /// </summary>
     /// <param name="tensors">The checkpoint's tensors by name.</param>
     public static (float[] Keys, float[] Values)? PerLayerScales(IReadOnlyDictionary<string, SafetensorsTensor> tensors)
@@ -78,10 +81,12 @@ internal static class HfKvCacheScheme
             }
 
             var scales = tensor.DecodeScales();
-            if (scales.Length != 1 || !Models.KvCacheScales.Usable(scales[0]))
+            if (scales.Length == 0 || !scales.All(Models.KvCacheScales.Usable))
             {
                 return null;
             }
+
+            float scale = scales.Max();
 
             if (DecoderLayer(name) is not { } layer)
             {
@@ -89,12 +94,12 @@ internal static class HfKvCacheScheme
             }
 
             var into = key ? keys : values;
-            if (into.TryGetValue(layer, out float seen) && seen != scales[0])
+            if (into.TryGetValue(layer, out float seen) && seen != scale)
             {
                 return null;
             }
 
-            into[layer] = scales[0];
+            into[layer] = scale;
         }
 
         if (keys.Count == 0 && values.Count == 0)
