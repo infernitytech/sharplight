@@ -17,8 +17,15 @@ try {
   const device = await adapter.requestDevice({ requiredFeatures });
   const files = await (await fetch('list.json')).json();
   let failed = 0;
+  let skipped = 0;
   for (const file of files) {
     const code = await (await fetch('wgsl/' + file)).text();
+    if (/^\s*enable f16;/m.test(code) && !requiredFeatures.includes('shader-f16')) {
+      // An f16 kernel (a profile with fp16) on an adapter without shader-f16 (SwiftShader): Tint stops at the enable. GPU=1 checks it.
+      skipped++;
+      log(`webgpu-tint: SKIP ${file} (enable f16 without shader-f16)`);
+      continue;
+    }
     device.pushErrorScope('validation');
     const module = device.createShaderModule({ code, label: file });
     const info = await module.getCompilationInfo();
@@ -38,7 +45,7 @@ try {
       log(`webgpu-tint: ok ${file}`);
     }
   }
-  log(`webgpu-tint: ${files.length - failed} of ${files.length} shaders pass (features: ${requiredFeatures.join(', ') || 'none'})`);
+  log(`webgpu-tint: ${files.length - failed - skipped} of ${files.length} shaders pass, ${skipped} skipped (features: ${requiredFeatures.join(', ') || 'none'})`);
   log('webgpu-browser: done');
 } catch (e) {
   log(`webgpu-browser: error ${e?.message ?? e}\n${e?.stack ?? ''}`);

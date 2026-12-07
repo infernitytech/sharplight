@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Tensors;
@@ -23,10 +24,10 @@ public sealed class WebGpuCodeTests
         Properties = new Dictionary<string, string> { ["max_workgroup_invocations"] = "1024" },
     };
 
-    public static TheoryData<string> Graphs => ["block", "attention", "experts", "conv"];
+    public static TheoryData<string> Graphs => ["block", "attention", "experts", "conv", "sample"];
 
     // Native subgroups of 32 lanes, logical ones of 8 / 16 lanes (varying hardware sizes) and none (#2131).
-    public static TheoryData<string, string> GraphsAndSubgroups => new MatrixTheoryData<string, string>(["block", "attention", "experts", "conv"], ["32", "8v", "16v", "1"]);
+    public static TheoryData<string, string> GraphsAndSubgroups => new MatrixTheoryData<string, string>(["block", "attention", "experts", "conv", "sample"], ["32", "8v", "16v", "1"]);
 
     [Theory]
     [MemberData(nameof(GraphsAndSubgroups))]
@@ -52,9 +53,9 @@ public sealed class WebGpuCodeTests
             Assert.All(portable.Entries.Values, code => Assert.DoesNotContain("subgroup", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
         }
 
-        if (graph is "attention" or "experts")
+        if (graph is "attention" or "experts" or "sample")
         {
-            // The attention's key range and the grouped GEMM's routed tile count guard barriers: they reach WGSL through
+            // The attention's key range, the grouped GEMM's routed tile count and the sampler's reductions guard barriers: they reach WGSL through
             // workgroupUniformLoad (SL_UNIFORM), or Tint's uniformity analysis rejects the barriers (#2146).
             Assert.Contains(portable.Entries.Values, code => System.Text.Encoding.UTF8.GetString(code.Span).Contains("workgroupUniformLoad(", StringComparison.Ordinal));
         }
@@ -85,8 +86,21 @@ public sealed class WebGpuCodeTests
         "attention" => (BuildAttention(), true),
         "experts" => (BuildExperts(), false),
         "conv" => (BuildConvolution(), true),
+        "sample" => (BuildSampling(), false),
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
+
+    private static ComputeGraph BuildSampling()
+    {
+        // The device sampler (sample.slang), compiled at run time by the browser's generator rather than into the package (#2146).
+        var tg = new TG("wgsl-sample");
+        var logits = tg.InF("logits", TG.T, 1000);
+        var parameters = tg.B.Input("params", InputRole.SamplingParameters, DataType.I32, new Shape(TG.T, Dim.Of(SamplingRow.Width)));
+        var outs = tg.B.Emit(StandardOps.Sample, [logits, parameters]);
+        tg.B.Output("tokens", outs[0]);
+        tg.B.Output("logprobs", outs[1]);
+        return tg.B.Build();
+    }
 
     private static ComputeGraph BuildConvolution()
     {

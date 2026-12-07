@@ -96,10 +96,15 @@ A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workloa
   `diagnostic(off, subgroup_uniformity);` (added by `WebGpuKernelSource` with the standard `subgroups` feature) and barriers in provably
   uniform control flow (#2146). Every value loaded through an emulated pointer is non-uniform to Tint (read-write storage, atomic loads), so
   a kernel that returns or bounds a loop on one before a barrier (the attention's key range from the row table, the grouped GEMM's routed
-  tile count) passes it through `SL_UNIFORM(x)` (common.slang: the identity; wgsl_ptr.slang: a workgroup atomic word read back with
-  `workgroupUniformLoad`, two barriers, so only in uniform control flow and for values the whole workgroup shares). Check WGSL with
+  tile count, the sampler's parameter row) passes it through `SL_UNIFORM(x)` (common.slang: the identity; wgsl_ptr.slang: a workgroup atomic word read back with
+  `workgroupUniformLoad`, two barriers, so only in uniform control flow and for values the whole workgroup shares). Workgroup memory
+  read back after a barrier is non-uniform to Tint too (plain loads as well as atomics): reductions whose result guards a branch or a
+  `break` before a barrier (sample.slang's arg-max / sum / min / scan totals, the radix select's digit) return `SL_UNIFORM(r)`. Check WGSL with
   `tools/webgpu-browser/check-wgsl.sh DIR` (Tint in headless Chrome, shader modules only; dump a model's kernels with
-  `SHARPLIGHT_DUMP_KERNELS=DIR` while precompiling, e.g. the browser host's `prepare`). 2026-12-07: SmolLM2-135M, Qwen3-0.6B and Gemma 4
+  `SHARPLIGHT_DUMP_KERNELS=DIR` while precompiling, e.g. the browser host's `prepare`). The kernel suite compiles for a profile without
+  a device: `SHARPLIGHT_TEST_PROVIDER=webgpu-profile SHARPLIGHT_TEST_WEBGPU_PROFILE=<profile.json> SHARPLIGHT_DUMP_KERNELS=DIR dotnet run
+  --project tests/Sharplight.Vulkan.Tests -c Release` dumps the WGSL of every kernel the suite compiles (its tests then fail where they
+  run the graphs; only the dump matters), the widest corpus for check-wgsl.sh. 2026-12-07: SmolLM2-135M, Qwen3-0.6B and Gemma 4
   E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass, except the prefill attention at `sg1` (no subgroups: Tint's
   parser depth on an unrolled 128-deep `max` chain, #2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
   (`enable chromium_disable_uniformity_analysis;`, Chrome accepts it only with `--enable-unsafe-webgpu`) is left as a diagnostic; run.sh
@@ -126,8 +131,9 @@ Status (2026-12-07, Chrome for Testing 158):
   stage: native mode, `wgsl_sg32_s9`. SmolLM2-135M Q8_0, 16 greedy tokens: the first 3 match the CPU; step 3 is a near tie
   (` and` 0.086 above `.` on the CPU, `.` 0.088 above ` and` on WebGPU) and the rest follows `.`. Teacher-forced logits are within
   0.88 of the CPU at every step (the Vulkan-vs-CPU distance on lavapipe is 0.89). Package load 0.33 s, prefill (23 tokens) 0.13 s
-  (1.3 s on a fresh profile), decode 21–32 tok/s (CPU on the host: ~250 tok/s). Uniformity analysis off (run.sh default) until #2146:
-  with `UNIFORMITY=on` Tint rejects the decode attention (`workgroupBarrier` after `if (split >= ns)` on `decode_range`'s outputs).
+  (1.3 s on a fresh profile), decode 21–32 tok/s (CPU on the host: ~250 tok/s). With Tint's uniformity analysis on (run.sh default since
+  #2146, as in end users' browsers), same result: first different token at the step-3 near tie, teacher-forced logits within 0.881,
+  decode 22 tok/s, compare pass.
 - **SwiftShader**: device, subgroup probe (dispatch + `mapAsync` readback), profile, package load and the first kernels run; generation
   stops at the decode attention's pipeline (#2147).
 

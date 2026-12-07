@@ -14,6 +14,13 @@ namespace Sharplight.Vulkan.Tests;
 /// </summary>
 internal static class Gpu
 {
+    /// <summary>
+    /// <c>SHARPLIGHT_TEST_PROVIDER=webgpu-profile</c>: a compile-only WebGPU device of the profile in <c>SHARPLIGHT_TEST_WEBGPU_PROFILE</c>
+    /// (a device profile JSON, e.g. the one tools/webgpu-browser/run.sh reads from Chrome). Tests compile their graphs to WGSL and fail where
+    /// they run them: with <c>SHARPLIGHT_DUMP_KERNELS</c> the suite dumps the WGSL of every kernel it compiles for tools/webgpu-browser/check-wgsl.sh.
+    /// </summary>
+    internal const string WebGpuProfileProvider = "webgpu-profile";
+
     private static readonly Lock s_gpuLock = new();
     private static (IComputeDevice? Dev, string Reason)? s_gpu;
     private static int s_deviceLost;
@@ -123,6 +130,14 @@ internal static class Gpu
     {
         try
         {
+            if (TestSwitches.Provider == WebGpuProfileProvider)
+            {
+                // Compile-only: every kernel a test compiles reaches WGSL (and SHARPLIGHT_DUMP_KERNELS) for the profile; running fails (#2146).
+                string path = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_WEBGPU_PROFILE")
+                    ?? throw new InvalidOperationException("SHARPLIGHT_TEST_PROVIDER=webgpu-profile needs SHARPLIGHT_TEST_WEBGPU_PROFILE=<profile.json>.");
+                return (new WebGpuProfileDevice(DeviceProfile.Load(path), options ?? new DeviceOptions()), "");
+            }
+
             IExecutionProvider p = TestSwitches.Provider switch
             {
                 MetalProvider.ProviderName => new MetalProvider(),

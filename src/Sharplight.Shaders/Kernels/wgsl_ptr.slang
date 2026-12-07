@@ -248,6 +248,7 @@ uint sl_uniform(uint v)
 
 int sl_uniform(int v) { return int(sl_uniform(uint(v))); }
 bool sl_uniform(bool v) { return sl_uniform(v ? 1u : 0u) != 0u; }
+float sl_uniform(float v) { return asfloat(sl_uniform(asuint(v))); }
 
 #define SL_UNIFORM(x) sl_uniform(x)
 

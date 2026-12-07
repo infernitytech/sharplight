@@ -102,6 +102,7 @@ void reduce_argmax(uint t, inout float v, inout uint i)
     }
     v = sf[0]; i = su[0];
     GroupMemoryBarrierWithGroupSync();
+    v = SL_UNIFORM(v); i = SL_UNIFORM(i);
 }
 
 float reduce_sum(uint t, float v)
@@ -115,7 +116,7 @@ float reduce_sum(uint t, float v)
     }
     float r = sf[0];
     GroupMemoryBarrierWithGroupSync();
-    return r;
+    return SL_UNIFORM(r);
 }
 
 uint reduce_min(uint t, uint v)
@@ -129,7 +130,7 @@ uint reduce_min(uint t, uint v)
     }
     uint r = su[0];
     GroupMemoryBarrierWithGroupSync();
-    return r;
+    return SL_UNIFORM(r);
 }
 
 // Exclusive prefix sum over threads (sum of v over threads 0..t-1); `total` receives the sum over all threads.
@@ -147,6 +148,7 @@ uint exclusive_scan(uint t, uint v, out uint total)
     uint r = su[t] - v;
     total = su[WG - 1];
     GroupMemoryBarrierWithGroupSync();
+    total = SL_UNIFORM(total);
     return r;
 }
 
@@ -198,7 +200,8 @@ uint choose_window(uint t, float* xr, float m, uint k, out uint mine, out uint t
     {
         if (hist[j] >= k) w = uint(j);
     }
-    total = w < NWIN ? hist[w] : V;
+    w = SL_UNIFORM(w);
+    total = SL_UNIFORM(w < NWIN ? hist[w] : V);
     mine = owned(t);   // every entry of this thread when no window is wide enough
     [ForceUnroll] for (uint j = 0; j < NWIN; j++) mine = j == w ? c[j] : mine;
     GroupMemoryBarrierWithGroupSync();
@@ -247,11 +250,11 @@ uint select_kth(uint t, float* xr, uint k, float lo)
             }
         }
         GroupMemoryBarrierWithGroupSync();
-        uint bin = bcast[0];
-        k -= bcast[1];
+        uint bin = SL_UNIFORM(bcast[0]);
+        k -= SL_UNIFORM(bcast[1]);
         prefix |= bin << shift;
         mask |= (nb - 1) << shift;
-        bool whole = k == hist[bin];   // the k-th largest is the smallest of this bin: every key >= prefix is in
+        bool whole = SL_UNIFORM(k == hist[bin]);   // the k-th largest is the smallest of this bin: every key >= prefix is in
         GroupMemoryBarrierWithGroupSync();
         if (whole) break;
     }
@@ -381,7 +384,7 @@ void sample(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Sampl
     uint t = ltid.x;
     if (row >= p.R) return;
     int* pr = p.prm + row * 8;
-    uint flags = uint(pr[0]);
+    uint flags = uint(SL_UNIFORM(pr[0]));
     if ((flags & FLAG_ACTIVE) == 0)
     {
         if (t == 0) { p.tok[row] = -1; p.lp[row] = 0.0; }
@@ -420,8 +423,8 @@ void sample(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Sampl
     {
         float temp = asfloat(pr[2]);
         float invT = 1.0 / temp;
-        uint topK = uint(pr[1]);
-        float topP = asfloat(pr[3]);
+        uint topK = uint(SL_UNIFORM(pr[1]));
+        float topP = asfloat(SL_UNIFORM(pr[3]));
         float minP = asfloat(pr[4]);
         uint stream = stream_of(uint(pr[5]), uint(pr[6]));
         bool nucleus = topP > 0.0 && topP < 1.0;
@@ -441,7 +444,7 @@ void sample(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Sampl
             {
                 uint count = compact(t, xr, okey(lo), mine);
                 sort_candidates(t, count);
-                kthKey = ckey[k - 1];
+                kthKey = SL_UNIFORM(ckey[k - 1]);
                 n = count_at_least(t, count, kthKey);
             }
             else

@@ -185,7 +185,7 @@ internal sealed partial class GraphLowerer
                   [ForceUnroll] for (uint c = 0u; c < 4u; c++) {
                     uint j = j0 + sc + c;
                     bool live = j >= rowFirst[r] && j < rowEnd[r];
-                    sp[r * {{BK + 1}}u + sc + c] = live ? s[q * 4u + c] * {{F(scale)}} : asfloat(0xff800000u);
+                    sp[r * {{BK + 1}}u + sc + c] = live ? s[q * 4u + c] * {{F(scale)}} : (-1.0 / 0.0);
                   }
                 }
                 for (uint e = t; e < {{BK * valueDim}}u; e += {{NT}}u) {

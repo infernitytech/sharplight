@@ -1274,7 +1274,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint cSlot = 0;
 #endif
-    uint complete = (qPos + 1) / KV_COMP;
+    uint complete = SL_UNIFORM((qPos + 1) / KV_COMP);   // bounds the loop around the barriers (WGSL uniformity, #2146)
 #if SELECTED
     uint cEnd = SELECTED;
 #else
