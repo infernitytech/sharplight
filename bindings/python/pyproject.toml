@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sharplight"
 version = "0.0.0.dev0"
-description = "Sharplight inference engine for Python: LLMs, speech, embeddings and more, on CUDA, Vulkan, Metal and the CPU"
+description = "Sharplight inference engine for Python: LLMs, speech, embeddings, vision, image / video / 3D generation, audio and more, on CUDA, Vulkan, Metal and the CPU"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
@@ -18,7 +18,8 @@ classifiers = [
 
 [project.optional-dependencies]
 numpy = ["numpy"]
-test = ["pytest>=8", "numpy"]
+pillow = ["pillow"]
+test = ["pytest>=8", "numpy", "pillow"]
 
 [project.urls]
 Source = "https://github.com/infernitytech/sharplight/tree/main/bindings/python"

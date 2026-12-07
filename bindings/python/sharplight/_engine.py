@@ -3,32 +3,48 @@
 from __future__ import annotations
 
 import ctypes
-import json
 import logging
 import os
 import queue
 import sys
 import threading
 import weakref
-from array import array
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from ctypes import byref, c_char_p, c_float, c_void_p, cast, sizeof
+from ctypes import byref, c_void_p, cast, sizeof
 from pathlib import Path
 from typing import Any, Union
 
 from . import _native as n
-from ._errors import CancelledError, check
+from ._audio_tasks import _AudioTasks
+from ._core import (
+    Cancellation,
+    _audio,
+    _call,
+    _cancellation_handle,
+    _copy_floats,
+    _float_buffer,
+    _free,
+    _Guard,
+    _has,
+    _image,
+    _json_text,
+    _output,
+    _result,
+)
+from ._generation import _GenerationTasks
+from ._streams import LiveTranscription, SpeechConversation
+from ._text_tasks import _classifications, _TextTasks
 from ._types import (
     Audio,
     ChatResult,
     Classifications,
+    ConversationText,
     Device,
     DeviceKind,
     Embeddings,
     FinishReason,
     Fit,
     FitVerdict,
-    LabelScore,
     LoadStatistics,
     LogLevel,
     ModelInfo,
@@ -40,11 +56,12 @@ from ._types import (
     RestartRequired,
     Speech,
     TaskInfo,
-    TextClassification,
     ToolCall,
     Transcription,
     TranscriptionSegment,
+    TranscriptUpdate,
 )
+from ._vision import _VisionTasks
 
 _logger = logging.getLogger("sharplight")
 
@@ -52,7 +69,8 @@ Message = Union[str, Mapping[str, Any]]
 Messages = Union[str, Sequence[Message]]
 PathLike = Union[str, "os.PathLike[str]"]
 
-_PART_TEXT, _PART_IMAGE, _PART_AUDIO = 1, 2, 3
+_PART_TEXT, _PART_IMAGE, _PART_AUDIO, _PART_VIDEO = 1, 2, 3, 4
+_VIDEO_NO_AUDIO = 1
 _MODEL_CPU_OFFLOAD = 1
 _PRECOMPILE_INTO_PACKAGE = 1
 _CHAT_SEED, _CHAT_JSON_OBJECT, _CHAT_NO_SCHEMA_HINT, _CHAT_THINKING = 1, 2, 4, 8
@@ -61,27 +79,6 @@ _TOOL_CHOICES = {"auto": 0, "none": 1, "required": 2}
 _TRANSCRIBE_TRANSLATE = 1
 _EMBED_QUERY, _EMBED_DOCUMENT, _EMBED_NO_TRUNCATE = 1, 2, 4
 _SPEECH_SEED = 1
-
-
-def _call(function: Any, *args: Any) -> None:
-    error = c_char_p()
-    status = function(*args, byref(error))
-    check(status, error)
-
-
-def _free(pointer: c_void_p | int | None) -> None:
-    if pointer:
-        n.lib().sharplight_free(pointer)
-
-
-def _result(pointer: c_void_p, struct: type[n._Struct]) -> Any:
-    return cast(pointer, ctypes.POINTER(struct)).contents
-
-
-def _has(result: n._Struct, name: str) -> bool:
-    """Whether a result struct of the library has the field ``name`` (read only fields below struct_size)."""
-    field = getattr(type(result), name)
-    return result.struct_size >= field.offset + field.size
 
 
 def _default_storage_root() -> Path:
@@ -109,78 +106,6 @@ def _level_of_logger() -> LogLevel:
     if level <= logging.WARNING:
         return LogLevel.WARNING
     return LogLevel.ERROR
-
-
-class _Guard:
-    """Runs user callbacks from the library's threads: the first exception is kept, cancels the call (a callback must not unwind into
-    the library) and is raised once the call has returned."""
-
-    def __init__(self, cancellation: Cancellation | None) -> None:
-        self.cancellation = cancellation
-        self.error: BaseException | None = None
-
-    def wrap(self, function: Callable[..., None]) -> Callable[..., None]:
-        def run(*args: Any) -> None:
-            if self.error is not None:
-                return
-            try:
-                function(*args)
-            except BaseException as e:  # noqa: BLE001 - re-raised after the call
-                self.error = e
-                if self.cancellation is not None:
-                    self.cancellation.cancel()
-
-        return run
-
-    def call(self, function: Any, *args: Any) -> None:
-        try:
-            _call(function, *args)
-        except CancelledError:
-            if self.error is None:
-                raise
-        if self.error is not None:
-            raise self.error
-
-
-class Cancellation:
-    """Cancels the loads, precompiles and requests it is passed to (any number of them), from any thread. Calls it was passed to raise
-    :class:`CancelledError`; calls after :meth:`cancel` fail at once."""
-
-    def __init__(self) -> None:
-        handle = c_void_p()
-        _call(n.lib().sharplight_cancellation_create, byref(handle))
-        self._handle = handle
-        self._finalizer = weakref.finalize(self, _destroy_cancellation, handle.value)
-        self._cancelled = False
-
-    @property
-    def handle(self) -> c_void_p:
-        return self._handle
-
-    @property
-    def cancelled(self) -> bool:
-        return self._cancelled
-
-    def cancel(self) -> None:
-        self._cancelled = True
-        _call(n.lib().sharplight_cancellation_cancel, self._handle)
-
-    def close(self) -> None:
-        self._finalizer()
-
-    def __enter__(self) -> Cancellation:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.close()
-
-
-def _destroy_cancellation(handle: int | None) -> None:
-    n.lib().sharplight_cancellation_destroy(handle, None)
-
-
-def _cancellation_handle(cancellation: Cancellation | None) -> c_void_p | None:
-    return cancellation.handle if cancellation is not None else None
 
 
 def _progress_callback(guard: _Guard, progress: Callable[[Progress], None] | None) -> Any:
@@ -468,8 +393,9 @@ class Engine:
         cpu_offload: bool = False,
     ) -> Model:
         """A model of this engine, not loaded yet (:meth:`Model.load`). ``task`` is ``"chat"`` (the default), ``"speech-recognition"``,
-        ``"text-embedding"``, ``"text-reranking"``, ``"text-classification"``, ``"speech-synthesis"`` or another task kind of the
-        engine (docs/c-api.md, "Tasks"). ``device`` is a device selection (``"auto"`` by default)."""
+        ``"text-embedding"``, ``"text-reranking"``, ``"text-classification"``, ``"speech-synthesis"``, ``"speech-to-speech"``,
+        ``"multi-vector-embedding"``, ``"sparse-embedding"``, ``"zero-shot-classification"``, ``"token-classification"``,
+        ``"entity-extraction"``, ``"span-scoring"``, ``"time-series"`` or another task kind of the engine (docs/c-api.md, "Tasks"). ``device`` is a device selection (``"auto"`` by default)."""
         options = _model_options(path, task, device, context_length, slots, kv_tokens, kv_type, batch_tokens, projector, cpu_offload)
         handle = c_void_p()
         _call(n.lib().sharplight_model_create, self._live(), byref(options), byref(handle))
@@ -536,28 +462,6 @@ def _device(d: n.Device) -> Device:
     )
 
 
-def _float_buffer(samples: Any) -> tuple[Any, int]:
-    """Float32 samples as a ctypes array (copied) and their count, from an array('f'), numpy array, memoryview or sequence of numbers."""
-    if hasattr(samples, "astype") and hasattr(samples, "ravel"):  # numpy without importing it
-        samples = samples.astype("float32", copy=False).ravel()
-    try:
-        view = memoryview(samples)
-    except TypeError:
-        view = None
-    if view is not None and view.format == "f" and view.c_contiguous:
-        count = view.nbytes // 4
-        return (c_float * count).from_buffer_copy(view), count
-    values = array("f", samples if view is None else view.tolist())
-    count = len(values)
-    return (c_float * count).from_buffer_copy(values) if count else (c_float * 0)(), count
-
-
-def _json_text(value: Any) -> bytes | None:
-    if value is None:
-        return None
-    return (value if isinstance(value, str) else json.dumps(value)).encode("utf-8")
-
-
 class _ChatBuilder:
     """Builds a sharplight_chat_request from Python messages; keeps every C buffer alive until the call returned."""
 
@@ -600,9 +504,39 @@ class _ChatBuilder:
                 p.sample_rate = rate
             else:
                 raise ValueError(f"a {kind} part needs 'data' (the encoded file's bytes) or 'path'" + (" or 'samples'" if kind == "audio" else ""))
+        elif kind == "video":
+            self.video(p, part)
         else:
-            raise ValueError(f"unknown chat part type {kind!r} (text, image, audio)")
+            raise ValueError(f"unknown chat part type {kind!r} (text, image, audio, video)")
         return p
+
+    def video(self, p: n.ChatPart, part: Mapping[str, Any]) -> None:
+        """A video part: ``frames`` (decoded images of one size in display order: numpy uint8 arrays, PIL images, dicts with width /
+        height / pixels / format), ``fps`` (their rate), optionally its audio track as ``audio`` (an :class:`Audio`) or ``samples`` +
+        ``sample_rate`` (+ ``channels``), and ``no_audio`` to keep the model from hearing it."""
+        frames = part.get("frames")
+        fps = part.get("fps", part.get("frames_per_second"))
+        if not frames or not fps:
+            raise ValueError("a video part needs 'frames' (decoded images) and 'fps'")
+        converted = [_image(frame) for frame in frames]
+        frame_array = (n.Image * len(converted))(*(c for c, _ in converted))
+        video = n.ChatVideo(sizeof(n.ChatVideo), _VIDEO_NO_AUDIO if part.get("no_audio") else 0, frame_array, len(converted), float(fps))
+        self.keep.extend([frame_array, video] + [k for _, k in converted])
+        p.type = _PART_VIDEO
+        p.data = cast(ctypes.pointer(video), c_void_p)
+        p.data_size = 0
+        audio = part.get("audio", part.get("samples"))
+        if audio is not None:
+            if isinstance(audio, Audio):
+                rate, channels, audio = audio.sample_rate, audio.channels, audio.samples
+            else:
+                rate, channels = int(part["sample_rate"]), int(part.get("channels", 1))
+            floats, count = _float_buffer(audio)
+            self.keep.append(floats)
+            p.samples = floats
+            p.channels = channels
+            p.frames = count // max(channels, 1)
+            p.sample_rate = rate
 
     def message(self, message: Message) -> n.ChatMessage:
         m = n.ChatMessage()
@@ -741,15 +675,6 @@ def _chat_result(pointer: c_void_p) -> ChatResult:
     )
 
 
-def _audio(chunk: Any) -> Audio:
-    c = chunk.contents
-    samples = array("f")
-    count = c.frames * c.channels
-    if count:
-        samples.frombytes(ctypes.string_at(c.samples, count * 4))
-    return Audio(samples, c.sample_rate, c.channels, c.start_ms)
-
-
 class ChatStream:
     """The pieces of a streamed chat answer (:meth:`Model.stream`), as they are generated. Iterate it for the text pieces; afterwards
     :attr:`result` holds the :class:`ChatResult`. Leaving the loop early (``break``, an exception, :meth:`close`) cancels the request."""
@@ -831,7 +756,7 @@ class ChatStream:
             pass
 
 
-class Model:
+class Model(_TextTasks, _VisionTasks, _GenerationTasks, _AudioTasks):
     """A model of an :class:`Engine` (``Engine.create_model`` / ``Engine.load_model``). Thread-safe: any number of threads may send
     requests at once (a chat model serves ``slots`` of them together)."""
 
@@ -1115,6 +1040,82 @@ class Model:
         finally:
             _free(pointer)
 
+    def transcribe_live(
+        self,
+        *,
+        language: str | None = None,
+        prompt: str | None = None,
+        translate: bool = False,
+        partials: bool = True,
+        update_interval_ms: int = 0,
+        max_pending_audio_ms: int = 0,
+        agreement_passes: int = 0,
+        on_update: Callable[[TranscriptUpdate], None] | None = None,
+        cancellation: Cancellation | None = None,
+    ) -> LiveTranscription:
+        """Starts a live transcription on a speech recognition model: push audio as it arrives (:meth:`LiveTranscription.push`), get
+        :class:`TranscriptUpdate` s while it runs (``on_update`` on an engine thread, else by iterating the session), :meth:`~LiveTranscription.finish`
+        it (or use it as a context manager). A model runs one transcription at a time. ``partials=False``: only final updates;
+        ``update_interval_ms`` (default 1000): how much new audio triggers an update; ``max_pending_audio_ms`` (default 24000): the longest
+        unconfirmed audio; ``agreement_passes`` (default 2): decodes that must agree on a word to confirm it."""
+        return LiveTranscription(
+            self,
+            language=language,
+            prompt=prompt,
+            translate=translate,
+            partials=partials,
+            update_interval_ms=update_interval_ms,
+            max_pending_audio_ms=max_pending_audio_ms,
+            agreement_passes=agreement_passes,
+            on_update=on_update,
+            cancellation=cancellation,
+        )
+
+    # ---- Speech conversations -----------------------------------------------------------------------------------------------------
+
+    def converse(
+        self,
+        *,
+        voice: str | None = None,
+        seed: int | None = None,
+        listen_after_ms: int = 0,
+        listen_after: bool = True,
+        chunk_frames: int = 0,
+        audio_temperature: float | None = None,
+        audio_top_k: int | None = None,
+        audio_top_p: float | None = None,
+        text_temperature: float | None = None,
+        text_top_k: int | None = None,
+        text_top_p: float | None = None,
+        on_text: Callable[[ConversationText], None] | None = None,
+        on_audio: Callable[[Audio], None] | None = None,
+        cancellation: Cancellation | None = None,
+    ) -> SpeechConversation:
+        """Starts a spoken conversation on a speech-to-speech model (task ``"speech-to-speech"``: Moshi, full-duplex) or a chat model with
+        its own voice (Qwen2.5-Omni, MiniCPM-o; turn-based: the pushed audio is one user turn, the reply follows :meth:`~SpeechConversation.finish`).
+        The reply's text goes to ``on_text``, its audio to ``on_audio`` (engine thread), or without either into the session for
+        iteration. ``voice``: one of the model's voices. ``listen_after_ms`` (default 5000): how long a full-duplex model keeps listening
+        after the input ended (``listen_after=False``: stop at once); ``chunk_frames``: Moshi codec frames per chunk (80 ms each, default
+        4). Sampling: setting any of ``audio_*`` / ``text_*`` replaces the model's own settings (unset ones take Moshi's: audio 0.8 / top-k
+        250, text 0.7 / top-k 25)."""
+        return SpeechConversation(
+            self,
+            voice=voice,
+            seed=seed,
+            listen_after_ms=listen_after_ms,
+            listen_after=listen_after,
+            chunk_frames=chunk_frames,
+            audio_temperature=audio_temperature,
+            audio_top_k=audio_top_k,
+            audio_top_p=audio_top_p,
+            text_temperature=text_temperature,
+            text_top_k=text_top_k,
+            text_top_p=text_top_p,
+            on_text=on_text,
+            on_audio=on_audio,
+            cancellation=cancellation,
+        )
+
     # ---- Text tasks ---------------------------------------------------------------------------------------------------------------
 
     def embed(
@@ -1126,11 +1127,17 @@ class Model:
         prompt: str | None = None,
         dimensions: int = 0,
         truncate: bool = True,
+        out: Any = None,
         cancellation: Cancellation | None = None,
     ) -> Embeddings:
         """Embeds texts on a text embedding model (task ``"text-embedding"``). ``query`` / ``document`` choose the model's query or
         document prompt (retrieval models), ``prompt`` one of its prompts by name (``task_info.prompts``); ``dimensions`` keeps the first
-        n dimensions (Matryoshka models). ``truncate=False`` makes a too-long text an error."""
+        n dimensions (Matryoshka models). ``truncate=False`` makes a too-long text an error.
+
+        ``out`` lets the engine write the embeddings straight into your memory instead of a copy (docs/c-api.md "Output buffers"): a
+        writable, C-contiguous buffer of at least ``count * dimensions`` float32 values (a numpy float32 array, ``array('f')``, ...), or a
+        callable that gets that number and returns one (``lambda n: numpy.empty(n, numpy.float32)``). ``Embeddings.data`` is then a
+        ``memoryview`` of it."""
         items = [texts] if isinstance(texts, str) else list(texts)
         strings = n.string_array(items)
         options = n.EmbeddingOptions()
@@ -1139,13 +1146,16 @@ class Model:
         options.prompt = n.encode(prompt)
         options.cancellation = _cancellation_handle(cancellation)
         options.dimensions = dimensions
+        guard = _Guard(None)
+        output = _output(out, guard)
+        if output is not None:
+            options.output = ctypes.addressof(output.struct)
         pointer = c_void_p()
-        _call(n.lib().sharplight_model_embed, self._live(), strings, len(items), byref(options), byref(pointer))
+        guard.call(n.lib().sharplight_model_embed, self._live(), strings, len(items), byref(options), byref(pointer))
         try:
             r = _result(pointer, n.EmbeddingResult)
-            data = array("f")
-            if r.count and r.dimensions:
-                data.frombytes(ctypes.string_at(r.embeddings, r.count * r.dimensions * 4))
+            count = r.count * r.dimensions
+            data = output.floats(r.embeddings, count) if output is not None else _copy_floats(r.embeddings, count)
             counts = tuple(r.token_counts[i] for i in range(r.count)) if r.token_counts else (0,) * r.count
             return Embeddings(data, r.dimensions, counts, r.total_tokens, r.total_ms)
         finally:
@@ -1211,16 +1221,7 @@ class Model:
         pointer = c_void_p()
         _call(n.lib().sharplight_model_classify_text, self._live(), strings, pair_strings, len(items), byref(options), byref(pointer))
         try:
-            r = _result(pointer, n.ClassificationResult)
-            texts_out = []
-            for i in range(r.text_count):
-                t = n.at(r.texts, r.text_size, i, n.TextClassification)
-                labels = []
-                for j in range(t.label_count):
-                    s = n.at(t.labels, t.label_size, j, n.LabelScore)
-                    labels.append(LabelScore(n.text(s.label) or "", s.score, s.logit, s.index))
-                texts_out.append(TextClassification(tuple(labels), t.token_count))
-            return Classifications(tuple(texts_out), r.total_ms)
+            return _classifications(pointer)
         finally:
             _free(pointer)
 
@@ -1238,11 +1239,17 @@ class Model:
         reference: Audio | None = None,
         reference_text: str | None = None,
         on_audio: Callable[[Audio], None] | None = None,
+        out: Any = None,
         cancellation: Cancellation | None = None,
     ) -> Speech:
         """Speaks ``text`` on a speech synthesis model (task ``"speech-synthesis"``). ``voice`` is one of ``task_info.voices``;
         ``reference`` is a recording whose voice to clone (models that clone voices; ``reference_text``: what is said in it). ``on_audio``
-        receives the audio piece by piece as it is generated (on this thread)."""
+        receives the audio piece by piece as it is generated (on this thread).
+
+        ``out`` lets the engine write the samples straight into your memory instead of a copy: a callable that gets the number of float32
+        values (frames x channels; known only once the speech is generated) and returns a writable buffer of at least that size
+        (``lambda n: numpy.empty(n, numpy.float32)``), or such a buffer that is big enough. ``Speech.audio.samples`` is then a
+        ``memoryview`` of it."""
         own = cancellation is None and on_audio is not None
         cancel = Cancellation() if own else cancellation
         try:
@@ -1269,6 +1276,9 @@ class Model:
                 sink = on_audio
                 callback = n.AUDIO_CALLBACK(guard.wrap(lambda _u, chunk: sink(_audio(chunk))))
                 options.on_audio = callback
+            output = _output(out, guard)
+            if output is not None:
+                options.output = ctypes.addressof(output.struct)
             pointer = c_void_p()
             guard.call(n.lib().sharplight_model_synthesize_speech, self._live(), n.encode(text), byref(options), byref(pointer))
             del keep
@@ -1277,9 +1287,8 @@ class Model:
                 cancel.close()
         try:
             r = _result(pointer, n.SpeechResult)
-            samples = array("f")
-            if r.samples and r.frames:
-                samples.frombytes(ctypes.string_at(r.samples, r.frames * r.channels * 4))
+            count = r.frames * r.channels if r.samples else 0
+            samples = output.floats(r.samples, count) if output is not None else _copy_floats(r.samples, count)
             return Speech(Audio(samples, r.sample_rate, r.channels), n.text(r.voice), r.duration_ms, r.total_ms)
         finally:
             _free(pointer)

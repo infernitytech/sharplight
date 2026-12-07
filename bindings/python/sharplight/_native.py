@@ -542,6 +542,672 @@ class ClassificationResult(_Struct):
     ]
 
 
+# ---- Images, generation, audio tasks, vision (#2046) -------------------------------------------------------------------------------
+
+ALLOCATE_CALLBACK = CFUNCTYPE(c_void_p, c_void_p, c_size_t, c_size_t)
+
+
+class OutputAllocator(_Struct):
+    _c_name_ = "sharplight_output_allocator"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("reserved", c_uint32),
+        ("allocate", ALLOCATE_CALLBACK),
+        ("user_data", c_void_p),
+    ]
+
+
+class Image(_Struct):
+    _c_name_ = "sharplight_image"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("width", c_int32),
+        ("height", c_int32),
+        ("stride", c_int32),
+        ("format", c_int32),
+        ("reserved", c_uint32),
+        ("pixels", c_void_p),
+    ]
+
+
+class GenerationProgress(_Struct):
+    _c_name_ = "sharplight_generation_progress"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("phase", c_int32),
+        ("step", c_int32),
+        ("total_steps", c_int32),
+        ("fraction", c_double),
+        ("preview_count", c_size_t),
+        ("preview_size", c_uint32),
+        ("reserved", c_uint32),
+        ("previews", c_void_p),
+    ]
+
+
+GENERATION_CALLBACK = CFUNCTYPE(None, c_void_p, POINTER(GenerationProgress))
+
+
+class ImageControl(_Struct):
+    _c_name_ = "sharplight_image_control"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("mode", c_int32),
+        ("scale", c_float),
+        ("start", c_float),
+        ("end", c_float),
+        ("encoding", c_uint32),
+        ("image", POINTER(Image)),
+    ]
+
+
+class ImageGenerationOptions(_Struct):
+    _c_name_ = "sharplight_image_generation_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("negative_prompt", c_char_p),
+        ("sampler", c_char_p),
+        ("image", POINTER(Image)),
+        ("mask", POINTER(Image)),
+        ("reference_images", POINTER(Image)),
+        ("reference_image_count", c_size_t),
+        ("controls", POINTER(ImageControl)),
+        ("control_count", c_size_t),
+        ("cancellation", c_void_p),
+        ("on_progress", GENERATION_CALLBACK),
+        ("user_data", c_void_p),
+        ("seed", c_uint64),
+        ("width", c_int32),
+        ("height", c_int32),
+        ("steps", c_int32),
+        ("count", c_int32),
+        ("preview_interval", c_int32),
+        ("guidance_scale", c_float),
+        ("image_guidance_scale", c_float),
+        ("strength", c_float),
+        ("aesthetic_score", c_float),
+        ("negative_aesthetic_score", c_float),
+        ("refiner_start", c_float),
+        ("reserved", c_uint32),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class ImageGenerationResult(_Struct):
+    _c_name_ = "sharplight_image_generation_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("image_size", c_uint32),
+        ("image_count", c_size_t),
+        ("seed", c_uint64),
+        ("total_ms", c_double),
+        ("images", c_void_p),
+    ]
+
+
+class ImageGenerationInfo(_Struct):
+    _c_name_ = "sharplight_image_generation_info"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("width", c_int32),
+        ("height", c_int32),
+        ("steps", c_int32),
+        ("guidance_scale", c_float),
+        ("image_guidance_scale", c_float),
+        ("aesthetic_score", c_float),
+        ("max_reference_images", c_int32),
+        ("control_nets", c_int32),
+        ("sampler", c_char_p),
+        ("control_mode_count", c_size_t),
+        ("control_modes", POINTER(c_int32)),
+    ]
+
+
+class VideoGenerationOptions(_Struct):
+    _c_name_ = "sharplight_video_generation_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("negative_prompt", c_char_p),
+        ("sampler", c_char_p),
+        ("image", POINTER(Image)),
+        ("last_image", POINTER(Image)),
+        ("cancellation", c_void_p),
+        ("on_progress", GENERATION_CALLBACK),
+        ("user_data", c_void_p),
+        ("seed", c_uint64),
+        ("frames_per_second", c_double),
+        ("width", c_int32),
+        ("height", c_int32),
+        ("frames", c_int32),
+        ("steps", c_int32),
+        ("preview_interval", c_int32),
+        ("guidance_scale", c_float),
+        ("guidance_scale_2", c_float),
+        ("reserved", c_uint32),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class VideoResult(_Struct):
+    _c_name_ = "sharplight_video_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("frame_size", c_uint32),
+        ("frame_count", c_size_t),
+        ("frames_per_second", c_double),
+        ("seed", c_uint64),
+        ("total_ms", c_double),
+        ("frames", c_void_p),
+        ("audio_samples", c_void_p),
+        ("audio_frames", c_size_t),
+        ("audio_sample_rate", c_uint32),
+        ("audio_channels", c_uint32),
+    ]
+
+
+class VideoGenerationInfo(_Struct):
+    _c_name_ = "sharplight_video_generation_info"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("width", c_int32),
+        ("height", c_int32),
+        ("frames", c_int32),
+        ("steps", c_int32),
+        ("frames_per_second", c_double),
+        ("guidance_scale", c_float),
+        ("size_multiple", c_int32),
+        ("frame_step", c_int32),
+        ("reserved", c_uint32),
+        ("sampler", c_char_p),
+        ("negative_prompt", c_char_p),
+    ]
+
+
+class VideoEnhancementOptions(_Struct):
+    _c_name_ = "sharplight_video_enhancement_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("on_progress", GENERATION_CALLBACK),
+        ("user_data", c_void_p),
+        ("seed", c_uint64),
+        ("frames_per_second", c_double),
+        ("width", c_int32),
+        ("height", c_int32),
+        ("scale", c_float),
+        ("frames_per_batch", c_int32),
+        ("color_correction", c_int32),
+        ("reserved", c_uint32),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class VideoEnhancementInfo(_Struct):
+    _c_name_ = "sharplight_video_enhancement_info"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("color_correction", c_int32),
+        ("scale", c_float),
+        ("frames_per_batch", c_int32),
+        ("size_multiple", c_int32),
+        ("frame_multiple", c_int32),
+    ]
+
+
+class MeshView(_Struct):
+    _c_name_ = "sharplight_mesh_view"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("side", c_int32),
+        ("image", POINTER(Image)),
+        ("foreground", POINTER(Image)),
+    ]
+
+
+class MeshGenerationOptions(_Struct):
+    _c_name_ = "sharplight_mesh_generation_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("prompt", c_char_p),
+        ("cancellation", c_void_p),
+        ("on_progress", GENERATION_CALLBACK),
+        ("user_data", c_void_p),
+        ("seed", c_uint64),
+        ("resolution", c_int32),
+        ("steps", c_int32),
+        ("guidance_scale", c_float),
+        ("foreground_ratio", c_float),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class MeshResult(_Struct):
+    _c_name_ = "sharplight_mesh_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("vertex_count", c_size_t),
+        ("triangle_count", c_size_t),
+        ("seed", c_uint64),
+        ("total_ms", c_double),
+        ("positions", c_void_p),
+        ("normals", c_void_p),
+        ("colors", c_void_p),
+        ("indices", c_void_p),
+        ("glb", c_void_p),
+        ("glb_size", c_size_t),
+    ]
+
+
+class MeshGenerationInfo(_Struct):
+    _c_name_ = "sharplight_mesh_generation_info"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("max_images", c_int32),
+        ("steps", c_int32),
+        ("guidance_scale", c_float),
+        ("resolution", c_int32),
+    ]
+
+
+class AudioProgress(_Struct):
+    _c_name_ = "sharplight_audio_progress"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("reserved", c_uint32),
+        ("step", c_uint64),
+        ("total_steps", c_uint64),
+        ("fraction", c_double),
+        ("elapsed_ms", c_double),
+    ]
+
+
+AUDIO_PROGRESS_CALLBACK = CFUNCTYPE(None, c_void_p, POINTER(AudioProgress))
+
+
+class AudioResult(_Struct):
+    _c_name_ = "sharplight_audio_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("channels", c_uint32),
+        ("frames", c_size_t),
+        ("duration_ms", c_double),
+        ("total_ms", c_double),
+        ("samples", c_void_p),
+        ("sample_rate", c_uint32),
+        ("reserved", c_uint32),
+        ("seed", c_uint64),
+    ]
+
+
+class VadOptions(_Struct):
+    _c_name_ = "sharplight_vad_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("threshold", c_float),
+        ("negative_threshold", c_float),
+        ("min_speech_ms", c_uint32),
+        ("max_speech_ms", c_uint32),
+        ("min_silence_ms", c_uint32),
+        ("speech_pad_ms", c_uint32),
+    ]
+
+
+class VoiceSegment(_Struct):
+    _c_name_ = "sharplight_voice_segment"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("probability", c_float),
+        ("start_ms", c_double),
+        ("end_ms", c_double),
+        ("start_frame", c_uint64),
+        ("end_frame", c_uint64),
+    ]
+
+
+class VadResult(_Struct):
+    _c_name_ = "sharplight_vad_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("segment_size", c_uint32),
+        ("segment_count", c_size_t),
+        ("segments", c_void_p),
+        ("probability_count", c_size_t),
+        ("probabilities", c_void_p),
+        ("frame_ms", c_double),
+        ("duration_ms", c_double),
+        ("total_ms", c_double),
+    ]
+
+
+class AudioEmbeddingOptions(_Struct):
+    _c_name_ = "sharplight_audio_embedding_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("long_audio", c_int32),
+        ("reserved", c_uint32),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class AudioClassificationOptions(_Struct):
+    _c_name_ = "sharplight_audio_classification_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("top_k", c_int32),
+        ("long_audio", c_int32),
+    ]
+
+
+class AudioClassificationResult(_Struct):
+    _c_name_ = "sharplight_audio_classification_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("label_size", c_uint32),
+        ("label_count", c_size_t),
+        ("labels", c_void_p),
+        ("total_ms", c_double),
+    ]
+
+
+class SeparationOptions(_Struct):
+    _c_name_ = "sharplight_separation_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("on_progress", AUDIO_PROGRESS_CALLBACK),
+        ("user_data", c_void_p),
+        ("overlap", c_float),
+        ("reserved", c_uint32),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class AudioStem(_Struct):
+    _c_name_ = "sharplight_audio_stem"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("channels", c_uint32),
+        ("frames", c_size_t),
+        ("name", c_char_p),
+        ("samples", c_void_p),
+        ("sample_rate", c_uint32),
+        ("reserved", c_uint32),
+    ]
+
+
+class SeparationResult(_Struct):
+    _c_name_ = "sharplight_separation_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("stem_size", c_uint32),
+        ("stem_count", c_size_t),
+        ("stems", c_void_p),
+        ("total_ms", c_double),
+    ]
+
+
+class AudioCodecOptions(_Struct):
+    _c_name_ = "sharplight_audio_codec_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("codebooks", c_int32),
+        ("reserved", c_uint32),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class AudioCodes(_Struct):
+    _c_name_ = "sharplight_audio_codes"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("codebooks", c_uint32),
+        ("frames", c_size_t),
+        ("codes", c_void_p),
+        ("scale_count", c_size_t),
+        ("scales", c_void_p),
+        ("frame_rate", c_double),
+        ("total_ms", c_double),
+        ("sample_rate", c_uint32),
+        ("channels", c_uint32),
+        ("codebook_count", c_uint32),
+        ("codebook_size", c_uint32),
+    ]
+
+
+class MusicOptions(_Struct):
+    _c_name_ = "sharplight_music_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("on_progress", AUDIO_PROGRESS_CALLBACK),
+        ("on_audio", AUDIO_CALLBACK),
+        ("user_data", c_void_p),
+        ("melody_samples", POINTER(c_float)),
+        ("melody_frames", c_size_t),
+        ("seed", c_uint64),
+        ("melody_sample_rate", c_uint32),
+        ("melody_channels", c_uint32),
+        ("duration_ms", c_uint32),
+        ("guidance_scale", c_float),
+        ("temperature", c_float),
+        ("top_k", c_int32),
+        ("top_p", c_float),
+        ("reserved", c_uint32),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class AudioGenerationOptions(_Struct):
+    _c_name_ = "sharplight_audio_generation_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("on_progress", AUDIO_PROGRESS_CALLBACK),
+        ("user_data", c_void_p),
+        ("negative_prompt", c_char_p),
+        ("lyrics", c_char_p),
+        ("language", c_char_p),
+        ("seed", c_uint64),
+        ("duration_ms", c_uint32),
+        ("steps", c_int32),
+        ("guidance_scale", c_float),
+        ("shift", c_float),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class VisionOptions(_Struct):
+    _c_name_ = "sharplight_vision_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("mode", c_char_p),
+        ("input", c_char_p),
+        ("top_k", c_int32),
+        ("max_detections", c_int32),
+        ("score_threshold", c_float),
+        ("nms_iou", c_float),
+        ("max_tokens", c_int32),
+        ("tile_size", c_int32),
+        ("tile_padding", c_int32),
+        ("reserved", c_uint32),
+        ("output", POINTER(OutputAllocator)),
+    ]
+
+
+class ImageClassificationResult(_Struct):
+    _c_name_ = "sharplight_image_classification_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("label_size", c_uint32),
+        ("label_count", c_size_t),
+        ("total_ms", c_double),
+        ("labels", c_void_p),
+    ]
+
+
+class DetectedObject(_Struct):
+    _c_name_ = "sharplight_detected_object"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("class_index", c_int32),
+        ("score", c_float),
+        ("x", c_float),
+        ("y", c_float),
+        ("width", c_float),
+        ("height", c_float),
+        ("reading_order", c_int32),
+        ("label", c_char_p),
+        ("mask", Image),
+    ]
+
+
+class DetectionResult(_Struct):
+    _c_name_ = "sharplight_detection_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("object_size", c_uint32),
+        ("object_count", c_size_t),
+        ("total_ms", c_double),
+        ("objects", c_void_p),
+    ]
+
+
+class DepthResult(_Struct):
+    _c_name_ = "sharplight_depth_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("width", c_int32),
+        ("height", c_int32),
+        ("min", c_float),
+        ("max", c_float),
+        ("reserved", c_uint32),
+        ("total_ms", c_double),
+        ("values", c_void_p),
+    ]
+
+
+class SegmentPoint(_Struct):
+    _c_name_ = "sharplight_segment_point"
+    _fields_ = [
+        ("x", c_float),
+        ("y", c_float),
+        ("positive", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class SegmentPrompt(_Struct):
+    _c_name_ = "sharplight_segment_prompt"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("points", POINTER(SegmentPoint)),
+        ("point_count", c_size_t),
+        ("box_x1", c_float),
+        ("box_y1", c_float),
+        ("box_x2", c_float),
+        ("box_y2", c_float),
+    ]
+
+
+class SegmentMask(_Struct):
+    _c_name_ = "sharplight_segment_mask"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("score", c_float),
+        ("area", c_uint64),
+        ("mask", Image),
+    ]
+
+
+class SegmentationResult(_Struct):
+    _c_name_ = "sharplight_segmentation_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("mask_size", c_uint32),
+        ("mask_count", c_size_t),
+        ("total_ms", c_double),
+        ("object_score", c_float),
+        ("reserved", c_uint32),
+        ("masks", c_void_p),
+    ]
+
+
+class SemanticResult(_Struct):
+    _c_name_ = "sharplight_semantic_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("width", c_int32),
+        ("height", c_int32),
+        ("class_count", c_int32),
+        ("total_ms", c_double),
+        ("classes", c_void_p),
+        ("class_names", c_char_pp),
+        ("logits", c_void_p),
+        ("logits_width", c_int32),
+        ("logits_height", c_int32),
+        ("alpha", c_void_p),
+    ]
+
+
+class TextRegion(_Struct):
+    _c_name_ = "sharplight_text_region"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("x", c_float),
+        ("y", c_float),
+        ("width", c_float),
+        ("height", c_float),
+        ("confidence", c_float),
+        ("reserved", c_uint32),
+        ("text", c_char_p),
+    ]
+
+
+class TextRecognitionResult(_Struct):
+    _c_name_ = "sharplight_text_recognition_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("region_size", c_uint32),
+        ("region_count", c_size_t),
+        ("total_ms", c_double),
+        ("text", c_char_p),
+        ("regions", c_void_p),
+    ]
+
+
+class UpscaleResult(_Struct):
+    _c_name_ = "sharplight_upscale_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("scale", c_int32),
+        ("total_ms", c_double),
+        ("image", Image),
+    ]
+
+
 # ---- Speech synthesis ---------------------------------------------------------------------------------------------------------------
 
 
@@ -580,6 +1246,375 @@ class SpeechResult(_Struct):
         ("samples", POINTER(c_float)),
         ("sample_rate", c_uint32),
         ("reserved", c_uint32),
+    ]
+
+
+# ---- Video chat frames (sharplight_image is defined with the image tasks above) ----------------------------------------------------
+
+
+class ChatVideo(_Struct):
+    _c_name_ = "sharplight_chat_video"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("frames", POINTER(Image)),
+        ("frame_count", c_size_t),
+        ("frames_per_second", c_double),
+    ]
+
+
+# ---- Live transcription -------------------------------------------------------------------------------------------------------------
+
+
+class TranscriptUpdate(_Struct):
+    _c_name_ = "sharplight_transcript_update"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("kind", c_int32),
+        ("start_ms", c_double),
+        ("end_ms", c_double),
+        ("received_ms", c_double),
+        ("text", c_char_p),
+        ("language", c_char_p),
+    ]
+
+
+TRANSCRIPT_CALLBACK = CFUNCTYPE(None, c_void_p, POINTER(TranscriptUpdate))
+
+
+class LiveTranscriptionOptions(_Struct):
+    _c_name_ = "sharplight_live_transcription_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("language", c_char_p),
+        ("prompt", c_char_p),
+        ("cancellation", c_void_p),
+        ("on_update", TRANSCRIPT_CALLBACK),
+        ("user_data", c_void_p),
+        ("update_interval_ms", c_uint32),
+        ("max_pending_audio_ms", c_uint32),
+        ("agreement_passes", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+# ---- Speech conversations -----------------------------------------------------------------------------------------------------------
+
+CONVERSATION_TEXT_CALLBACK = CFUNCTYPE(None, c_void_p, c_char_p, c_double)
+
+
+class SpeechConversationOptions(_Struct):
+    _c_name_ = "sharplight_speech_conversation_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("voice", c_char_p),
+        ("cancellation", c_void_p),
+        ("on_text", CONVERSATION_TEXT_CALLBACK),
+        ("on_audio", AUDIO_CALLBACK),
+        ("user_data", c_void_p),
+        ("seed", c_uint64),
+        ("listen_after_ms", c_uint32),
+        ("chunk_frames", c_uint32),
+        ("audio_temperature", c_float),
+        ("audio_top_k", c_int32),
+        ("audio_top_p", c_float),
+        ("text_temperature", c_float),
+        ("text_top_k", c_int32),
+        ("text_top_p", c_float),
+    ]
+
+
+# ---- Multi-vector and sparse embeddings ---------------------------------------------------------------------------------------------
+
+
+class MultiVectorOptions(_Struct):
+    _c_name_ = "sharplight_multi_vector_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("output", c_void_p),
+    ]
+
+
+class MultiVectorResult(_Struct):
+    _c_name_ = "sharplight_multi_vector_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("dimensions", c_uint32),
+        ("count", c_size_t),
+        ("total_tokens", c_uint64),
+        ("total_ms", c_double),
+        ("offsets", POINTER(c_size_t)),
+        ("vectors", POINTER(c_float)),
+        ("token_ids", POINTER(c_int32)),
+        ("token_counts", POINTER(c_int32)),
+    ]
+
+
+class SparseEmbeddingOptions(_Struct):
+    _c_name_ = "sharplight_sparse_embedding_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("max_entries", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class SparseEmbeddingResult(_Struct):
+    _c_name_ = "sharplight_sparse_embedding_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("vocabulary_size", c_uint32),
+        ("count", c_size_t),
+        ("total_tokens", c_uint64),
+        ("total_ms", c_double),
+        ("offsets", POINTER(c_size_t)),
+        ("indices", POINTER(c_int32)),
+        ("weights", POINTER(c_float)),
+        ("token_counts", POINTER(c_int32)),
+    ]
+
+
+# ---- Zero-shot classification, token classification, entities ---------------------------------------------------------------------
+
+
+class ZeroShotOptions(_Struct):
+    _c_name_ = "sharplight_zero_shot_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("hypothesis_template", c_char_p),
+        ("cancellation", c_void_p),
+    ]
+
+
+class Entity(_Struct):
+    _c_name_ = "sharplight_entity"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("token_index", c_int32),
+        ("start", c_size_t),
+        ("end", c_size_t),
+        ("score", c_float),
+        ("reserved", c_uint32),
+        ("label", c_char_p),
+        ("text", c_char_p),
+    ]
+
+
+class TextEntities(_Struct):
+    _c_name_ = "sharplight_text_entities"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("entity_size", c_uint32),
+        ("entity_count", c_size_t),
+        ("entities", c_void_p),
+        ("token_count", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class EntityResult(_Struct):
+    _c_name_ = "sharplight_entity_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("text_size", c_uint32),
+        ("text_count", c_size_t),
+        ("total_ms", c_double),
+        ("texts", c_void_p),
+    ]
+
+
+class TokenClassificationOptions(_Struct):
+    _c_name_ = "sharplight_token_classification_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("aggregation", c_uint32),
+        ("cancellation", c_void_p),
+        ("ignore_labels", c_char_pp),
+        ("ignore_label_count", c_size_t),
+    ]
+
+
+class EntityOptions(_Struct):
+    _c_name_ = "sharplight_entity_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("threshold", c_float),
+        ("reserved", c_uint32),
+    ]
+
+
+# ---- Span scoring and typed decisions -----------------------------------------------------------------------------------------------
+
+
+class PromptSegment(_Struct):
+    _c_name_ = "sharplight_prompt_segment"
+    _fields_ = [
+        ("text", c_char_p),
+        ("role", c_uint32),
+        ("kind", c_uint32),
+    ]
+
+
+class SpanScoringOptions(_Struct):
+    _c_name_ = "sharplight_span_scoring_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("images", POINTER(Image)),
+        ("image_count", c_size_t),
+    ]
+
+
+class SpanScoringResult(_Struct):
+    _c_name_ = "sharplight_span_scoring_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("question_count", c_uint32),
+        ("option_count", c_size_t),
+        ("total_ms", c_double),
+        ("scores", POINTER(c_float)),
+        ("probabilities", POINTER(c_float)),
+        ("option_questions", POINTER(c_int32)),
+        ("best_options", POINTER(c_int32)),
+        ("token_count", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class DecisionOption(_Struct):
+    _c_name_ = "sharplight_decision_option"
+    _fields_ = [
+        ("key", c_char_p),
+        ("description", c_char_p),
+    ]
+
+
+class DecisionQuestion(_Struct):
+    _c_name_ = "sharplight_decision_question"
+    _fields_ = [
+        ("id", c_char_p),
+        ("kind", c_uint32),
+        ("reserved", c_uint32),
+        ("instructions", c_char_p),
+        ("options", POINTER(DecisionOption)),
+        ("option_count", c_size_t),
+    ]
+
+
+class DecisionOptions(_Struct):
+    _c_name_ = "sharplight_decision_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("format", c_uint32),
+        ("reserved", c_uint32),
+        ("cancellation", c_void_p),
+        ("images", POINTER(Image)),
+        ("image_count", c_size_t),
+    ]
+
+
+class DecisionAnswer(_Struct):
+    _c_name_ = "sharplight_decision_answer"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("kind", c_uint32),
+        ("id", c_char_p),
+        ("choice", c_char_p),
+        ("score", c_double),
+        ("confidence", c_double),
+        ("probability_true", c_double),
+        ("option_count", c_size_t),
+        ("option_keys", c_char_pp),
+        ("probabilities", POINTER(c_double)),
+    ]
+
+
+class DecisionResult(_Struct):
+    _c_name_ = "sharplight_decision_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("answer_size", c_uint32),
+        ("answer_count", c_size_t),
+        ("total_ms", c_double),
+        ("answers", c_void_p),
+        ("input_tokens", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+# ---- Time series --------------------------------------------------------------------------------------------------------------------
+
+
+class Series(_Struct):
+    _c_name_ = "sharplight_series"
+    _fields_ = [
+        ("values", POINTER(c_float)),
+        ("length", c_size_t),
+    ]
+
+
+class Covariate(_Struct):
+    _c_name_ = "sharplight_covariate"
+    _fields_ = [
+        ("name", c_char_p),
+        ("history", POINTER(c_float)),
+        ("history_length", c_size_t),
+        ("future", POINTER(c_float)),
+        ("future_length", c_size_t),
+    ]
+
+
+class ForecastOptions(_Struct):
+    _c_name_ = "sharplight_forecast_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("quantile_levels", POINTER(c_float)),
+        ("quantile_level_count", c_size_t),
+        ("covariates", POINTER(Covariate)),
+        ("covariate_count", c_size_t),
+        ("seed", c_uint64),
+        ("horizon", c_int32),
+        ("samples", c_int32),
+        ("temperature", c_float),
+        ("top_k", c_int32),
+        ("patch_size", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class Forecast(_Struct):
+    _c_name_ = "sharplight_forecast"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("horizon", c_uint32),
+        ("quantile_count", c_size_t),
+        ("quantile_levels", POINTER(c_float)),
+        ("quantiles", POINTER(c_float)),
+        ("mean", POINTER(c_float)),
+    ]
+
+
+class ForecastResult(_Struct):
+    _c_name_ = "sharplight_forecast_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("forecast_size", c_uint32),
+        ("count", c_size_t),
+        ("total_ms", c_double),
+        ("forecasts", c_void_p),
     ]
 
 
@@ -627,7 +1662,80 @@ _FUNCTIONS: dict[str, tuple[object, list[object]]] = {
         [_P, c_char_pp, c_char_pp, c_size_t, POINTER(ClassificationOptions), POINTER(_P), _E],
     ),
     "sharplight_model_synthesize_speech": (c_status, [_P, c_char_p, POINTER(SpeechOptions), POINTER(_P), _E]),
+    "sharplight_live_transcription_start": (c_status, [_P, POINTER(LiveTranscriptionOptions), POINTER(_P), _E]),
+    "sharplight_live_transcription_push": (c_status, [_P, POINTER(c_float), c_size_t, c_uint32, c_uint32, _E]),
+    "sharplight_live_transcription_finish": (c_status, [_P, _E]),
+    "sharplight_speech_conversation_start": (c_status, [_P, POINTER(SpeechConversationOptions), POINTER(_P), _E]),
+    "sharplight_speech_conversation_push": (c_status, [_P, POINTER(c_float), c_size_t, c_uint32, c_uint32, _E]),
+    "sharplight_speech_conversation_finish": (c_status, [_P, _E]),
+    "sharplight_model_embed_multi_vector": (c_status, [_P, c_char_pp, c_size_t, POINTER(MultiVectorOptions), POINTER(_P), _E]),
+    "sharplight_model_embed_sparse": (c_status, [_P, c_char_pp, c_size_t, POINTER(SparseEmbeddingOptions), POINTER(_P), _E]),
+    "sharplight_model_classify_zero_shot": (
+        c_status,
+        [_P, c_char_pp, c_size_t, c_char_pp, c_size_t, POINTER(ZeroShotOptions), POINTER(_P), _E],
+    ),
+    "sharplight_model_classify_tokens": (c_status, [_P, c_char_pp, c_size_t, POINTER(TokenClassificationOptions), POINTER(_P), _E]),
+    "sharplight_model_extract_entities": (
+        c_status,
+        [_P, c_char_pp, c_size_t, c_char_pp, c_size_t, POINTER(EntityOptions), POINTER(_P), _E],
+    ),
+    "sharplight_model_score_spans": (c_status, [_P, POINTER(PromptSegment), c_size_t, POINTER(SpanScoringOptions), POINTER(_P), _E]),
+    "sharplight_model_decide": (
+        c_status,
+        [_P, c_char_p, POINTER(DecisionQuestion), c_size_t, POINTER(DecisionOptions), POINTER(_P), _E],
+    ),
+    "sharplight_model_forecast": (c_status, [_P, POINTER(Series), c_size_t, POINTER(ForecastOptions), POINTER(_P), _E]),
 }
+
+# Images, generation, audio tasks and vision (#2046).
+_I = POINTER(Image)
+_AUDIO_IN = [c_void_p, c_size_t, c_uint32, c_uint32]  # samples, frames, sample_rate, channels
+_FUNCTIONS.update(
+    {
+        "sharplight_model_get_image_generation_info": (c_status, [_P, POINTER(_P), _E]),
+        "sharplight_model_generate_image": (c_status, [_P, c_char_p, POINTER(ImageGenerationOptions), POINTER(_P), _E]),
+        "sharplight_model_get_video_generation_info": (c_status, [_P, POINTER(_P), _E]),
+        "sharplight_model_generate_video": (c_status, [_P, c_char_p, POINTER(VideoGenerationOptions), POINTER(_P), _E]),
+        "sharplight_model_get_video_enhancement_info": (c_status, [_P, POINTER(_P), _E]),
+        "sharplight_model_enhance_video": (c_status, [_P, _I, c_size_t, POINTER(VideoEnhancementOptions), POINTER(_P), _E]),
+        "sharplight_model_get_mesh_generation_info": (c_status, [_P, POINTER(_P), _E]),
+        "sharplight_model_generate_mesh": (
+            c_status,
+            [_P, POINTER(MeshView), c_size_t, POINTER(MeshGenerationOptions), POINTER(_P), _E],
+        ),
+        "sharplight_model_detect_voice": (c_status, [_P, *_AUDIO_IN, POINTER(VadOptions), POINTER(_P), _E]),
+        "sharplight_model_embed_audio": (c_status, [_P, *_AUDIO_IN, POINTER(AudioEmbeddingOptions), POINTER(_P), _E]),
+        "sharplight_model_embed_audio_text": (c_status, [_P, c_char_pp, c_size_t, POINTER(AudioEmbeddingOptions), POINTER(_P), _E]),
+        "sharplight_model_classify_audio": (
+            c_status,
+            [_P, *_AUDIO_IN, c_char_pp, c_size_t, POINTER(AudioClassificationOptions), POINTER(_P), _E],
+        ),
+        "sharplight_model_separate_audio": (c_status, [_P, *_AUDIO_IN, POINTER(SeparationOptions), POINTER(_P), _E]),
+        "sharplight_model_encode_audio": (c_status, [_P, *_AUDIO_IN, POINTER(AudioCodecOptions), POINTER(_P), _E]),
+        "sharplight_model_decode_audio": (c_status, [_P, POINTER(AudioCodes), POINTER(AudioCodecOptions), POINTER(_P), _E]),
+        "sharplight_model_generate_music": (c_status, [_P, c_char_p, POINTER(MusicOptions), POINTER(_P), _E]),
+        "sharplight_model_generate_audio": (c_status, [_P, c_char_p, POINTER(AudioGenerationOptions), POINTER(_P), _E]),
+        "sharplight_model_classify_image": (
+            c_status,
+            [_P, _I, c_char_pp, c_size_t, POINTER(VisionOptions), POINTER(_P), _E],
+        ),
+        "sharplight_model_embed_images": (c_status, [_P, POINTER(_I), c_size_t, POINTER(VisionOptions), POINTER(_P), _E]),
+        "sharplight_model_embed_image_texts": (c_status, [_P, c_char_pp, c_size_t, POINTER(VisionOptions), POINTER(_P), _E]),
+        "sharplight_model_detect_objects": (c_status, [_P, _I, POINTER(VisionOptions), POINTER(_P), _E]),
+        "sharplight_model_estimate_depth": (c_status, [_P, _I, POINTER(VisionOptions), POINTER(_P), _E]),
+        "sharplight_model_segment_image": (c_status, [_P, _I, POINTER(SegmentPrompt), POINTER(VisionOptions), POINTER(_P), _E]),
+        "sharplight_model_encode_image": (c_status, [_P, _I, POINTER(VisionOptions), POINTER(_P), _E]),
+        "sharplight_segmentation_image_segment": (
+            c_status,
+            [_P, POINTER(SegmentPrompt), POINTER(VisionOptions), POINTER(_P), _E],
+        ),
+        "sharplight_segmentation_image_size": (c_status, [_P, POINTER(c_int32), POINTER(c_int32), _E]),
+        "sharplight_segmentation_image_destroy": (c_status, [_P, _E]),
+        "sharplight_model_segment_semantic": (c_status, [_P, _I, POINTER(VisionOptions), POINTER(_P), _E]),
+        "sharplight_model_recognize_text": (c_status, [_P, _I, POINTER(VisionOptions), POINTER(_P), _E]),
+        "sharplight_model_upscale_image": (c_status, [_P, _I, POINTER(VisionOptions), POINTER(_P), _E]),
+    }
+)
 
 # ---- Library ------------------------------------------------------------------------------------------------------------------------
 

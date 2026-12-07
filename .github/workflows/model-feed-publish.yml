@@ -247,6 +247,9 @@ jobs:
             if [ -f "$WORK/feed/$channel/catalog/models.json" ]; then
               upload "$channel/catalog/models.json" "no-cache"
             fi
+            if [ -f "$WORK/feed/$channel/catalog/sets.json" ]; then
+              upload "$channel/catalog/sets.json" "no-cache"
+            fi
             upload "$channel/index.json" "no-cache"
             upload "$channel/index.sig" "no-cache"
             echo "Published: $FEED_URL/$channel/index.json"
