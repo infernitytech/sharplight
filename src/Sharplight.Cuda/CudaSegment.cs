@@ -128,6 +128,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// holds the SMs (RTX PRO 4500 decode steps at 1 / 16 / 64 sequences, mean of two runs, benchmarks.md §58.3: every kernel early:
     /// Qwen3-8B-FP8 -0.3 / +1.5 / +1.9 %, gpt-oss-20b -1.5 / -1.2 / -0.9 %; after one-wave kernels: -0.2 / -1.0 / +0.9 % and
     /// -1.1 / +0.1 / 0 %; both one wave: -0.2 / -0.4 / -0.2 % and -0.7 / +0.2 / +0.1 %).
+    /// The exception (#1973) is a multi-wave kernel with an independent prologue (<see cref="CudaKernel.HasIndependentPrologue"/>) after a
+    /// one-wave kernel: the FP8 gate / up GEMM (tail-split, 428 blocks at 64 rows) after the one-row norm starts its weight loads early,
+    /// Qwen3-8B-FP8 decode at 64 x 1,792 0.06 ms per step faster on the RTX 5090, the other cells unchanged (benchmarks/1973.md). Measured
+    /// there without gain and so not done: a one-wave kernel after a multi-wave one (the quantize after the decode attention, the split-KV
+    /// combine: -0.03 ms at 64 rows, +0.04 ms for Qwen3-8B-AWQ at 16 x 4,096) and the decode attention as a dependent of <c>rope_qkv</c>
+    /// (+0.1-0.2 ms, also with a shared-memory carveout for <c>rope_qkv</c>). <c>SHARPLIGHT_CUDA_PDL_WAVES=0</c> turns the exception off.
     /// </summary>
     private bool _previousOneWave;
 
@@ -2481,7 +2487,8 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             long blocks = (long)launch.GridX * launch.GridY * launch.GridZ;
             bool oneWave = kernel.ResidentBlocks > 0 && blocks <= kernel.ResidentBlocks;
             int sms = _dev.Properties.Multiprocessors;
-            bool dependent = kernel.WaitsForPrevious && _dev.DependentLaunches && _previousOneWave && oneWave
+            bool dependent = kernel.WaitsForPrevious && _dev.DependentLaunches && _previousOneWave
+                             && (oneWave || (kernel.HasIndependentPrologue && DiagnosticSwitches.MultiWaveDependents))
                              && (kernel.HasIndependentPrologue || _previousBlocks + blocks <= sms
                                  || kernel.SharedPerBlock * ((blocks + sms - 1) / sms) <= Math.Max(_previousShared, DependentSharedFloor));
             _previousOneWave = oneWave;
