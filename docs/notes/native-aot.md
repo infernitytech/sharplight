@@ -117,3 +117,6 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   compares every mirrored struct with the header (sizes and offsets) and fails on a drift. Wheels: `bindings/python/tools/build_wheel.py`
   from a package.sh folder; c-api.yml's "Python wheel" step tests the installed wheel on every desktop runtime. Locally:
   `SHARPLIGHT_LIBRARY=<publish dir> pytest bindings/python/tests` (models default to `~/models`, missing ones skip).
+  A new binding (#2045): structs after `SpeechResult` in `_native.py` (STRUCTS picks them up for the layout test), results copied into
+  frozen dataclasses, every callback through `_core._Guard` (never let an exception unwind into the library), helpers from `_core` (task
+  modules are mixins of `Model`; they must not import `_engine` at module level), tests that skip without their model, docs/python.md's table.
