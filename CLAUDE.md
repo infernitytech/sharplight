@@ -142,7 +142,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   Graph builders (`Core/Architectures`, #1534) use the builder members `b.LinearModule` / `b.LayerNormModule` /
   `b.Conv1dModule` / `b.Conv2dModule` / `b.Constant(name, shape, float[])` (`Graph/GraphBuilderModules.cs`), `SnakeActivation.Apply(b, x, alphaName)` /
   `ApplyBeta`, `VocoderBlocks` (snake ResBlock1, DAC residual unit, Hann window constant), `Window.Hann` / `Hamming` instead of private
-  wrappers.
+  wrappers. Diffusion transformers / VAEs (#2145): `b.Sinusoids` (`DiffusionTimesteps`), `b.PatchifyChannelsFirst` / `UnpatchifyChannelsFirst` /
+  `UnpatchifyChannelsLast` (`LatentPatches`), `AttentionPrecision.F16Safe`, `b.ConcatFrames` (`VideoFrames`); detectors `b.Mlp` (`ReluMlp`),
+  `ObjectDetectorDefinition.Create`. GPU segments share `KernelProgramBounds` / `ProfileTable` / `InputStatisticsReadback` (Shaders/Lowering).
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Bio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).
