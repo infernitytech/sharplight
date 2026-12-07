@@ -1,5 +1,6 @@
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
+using Sharplight.Templating;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -10,7 +11,9 @@ namespace Sharplight.Import.HuggingFace;
 /// transformers also writes) or transformers' own (<c>model.language_model.*</c>). The SAM + CLIP image tower of DeepSeek-OCR and Unlimited-OCR
 /// and DeepSeek-OCR-2's SAM + Qwen2 query encoder tower come from <see cref="DeepseekOcrVisionHfMapping"/>. DeepSeek-VL2 checkpoints (<c>deepseek_vl_v2</c> with latent
 /// attention) are rejected. Unlimited-OCR's "reference" sliding window (each token sees the prompt plus its last <c>sliding_window</c> tokens) is
-/// not modelled: attention is full, as in llama.cpp, which equals it until the generated text exceeds the window.
+/// not modelled: attention is full, as in llama.cpp, which equals it until the generated text exceeds the window. The checkpoints ship no chat
+/// template; the remote code's <c>infer</c> prompts in its "plain" format (<c>&lt;image&gt;\n</c> + instruction, no roles), which becomes the
+/// template (<see cref="PlainPromptTemplate"/>, #2137): the chat layer's <c>User: … Assistant:</c> fallback makes the model degenerate on whole pages.
 /// </summary>
 internal sealed class DeepseekOcrHfMapping : IHfArchitectureMapping
 {
@@ -40,6 +43,13 @@ internal sealed class DeepseekOcrHfMapping : IHfArchitectureMapping
         var withVision = new Dictionary<string, object>(md);
         DeepseekOcrVisionHfMapping.AddVisionHyperParameters(config, withVision, Architecture, config.Int("hidden_size"));
         return withVision;
+    }
+
+    /// <inheritdoc/>
+    public void AddMetadata(IDictionary<string, object> metadata, HfConfig config, string directory)
+    {
+        // After the tokenizer keys: a template the checkpoint carries wins.
+        metadata.TryAdd(CanonicalKeys.ChatTemplate, PlainPromptTemplate.For("<image>"));
     }
 
     /// <inheritdoc/>
