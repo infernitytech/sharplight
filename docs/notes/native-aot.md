@@ -116,6 +116,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `bindings/rust/sharplight-sys/tools/generate.sh` (bindgen-cli + libclang): rerun it and commit after every header change (its test fails on a
   stale file when bindgen is installed, and compares struct sizes with `cc`). The safe crate `sharplight` wraps a function when Rust exposes it.
   Locally: `SHARPLIGHT_LIBRARY=<publish dir> cargo test --manifest-path bindings/rust/Cargo.toml` (models default to `~/models`, missing ones skip).
+- C++ bindings (#2090, docs/cpp.md): header-only `bindings/cpp/include/sharplight/*.hpp`, linked against the library (not loaded). A new
+  result field is read with `detail::field` (older libraries), a new callback goes through `detail::CallbackGuard`. Locally:
+  `SHARPLIGHT_LIBRARY=<publish dir> bindings/cpp/tools/test.sh` (same `SHARPLIGHT_TEST_*` models as Rust). Never call the C API after `main`
+  returned: the runtime has detached the main thread and aborts (the bindings' destructors skip their release calls then).
 - Python bindings (#2038, docs/python.md): `bindings/python` is a pure-ctypes package over the C API. A C API change (new function, struct
   field, constant) is mirrored in `bindings/python/sharplight/_native.py` when Python exposes it; `bindings/python/tests/test_layout.py`
   compares every mirrored struct with the header (sizes and offsets) and fails on a drift. Wheels: `bindings/python/tools/build_wheel.py`
