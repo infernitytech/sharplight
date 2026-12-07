@@ -13,7 +13,7 @@ public sealed record FeedSetComponent
     /// <summary>Feed model id (the package group, <see cref="PackageGroup.Id"/>).</summary>
     public required string Model { get; init; }
 
-    /// <summary>Variant id within the model, or <see langword="null"/> for the model's recommended variant.</summary>
+    /// <summary>Variant id within the model, or <see langword="null"/> for the model's recommended variant (as defined; <see cref="Package"/> names the resolved one).</summary>
     public string? Variant { get; init; }
 
     /// <summary>Offered with the set but not needed: a host installs it when the user (or the hardware) allows. Required components must all exist for the set to be listed.</summary>

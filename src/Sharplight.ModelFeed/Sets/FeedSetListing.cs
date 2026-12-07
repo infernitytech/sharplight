@@ -75,7 +75,6 @@ public sealed record FeedSetListing
 
                 components.Add(component with
                 {
-                    Variant = package.Group?.Variant ?? component.Variant,
                     Package = package.Id,
                     Version = package.LatestVersion,
                     Name = package.Group?.Name ?? package.Display?.Name,

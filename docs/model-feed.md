@@ -424,7 +424,7 @@ package format); each set gets `requiredDownload`, `requiredMemory`, `download`,
 A set whose required component the channel does not list is left out of that channel; a missing optional component is dropped from its
 set; feedtool prints both as warnings. So a channel only lists sets it can install completely, and a set appears once its packages are
 promoted. Outside a repository (no `feed-sets.json`, no `--sets`) a channel keeps the sets of its previous listing, re-resolved against
-the new packages. `feedtool verify` checks the listing's digest and count, and that every component names a listed package at its latest
+the new packages (components left out then stay out; a component without variant keeps following the model's recommended variant). `feedtool verify` checks the listing's digest and count, and that every component names a listed package at its latest
 version.
 
 **Hosts.** `FeedClient.GetSetListingAsync(snapshot)` reads the listing, verified against the signed index (an empty listing for a feed

@@ -70,7 +70,7 @@ public sealed class ModelSetTests
 
         var gpu = listing.Sets[0];
         Assert.Equal(["embed.f32", "rerank.f32", "chat.q4", "chat.q4"], gpu.Components.Select(component => component.Package));
-        Assert.Equal("f32", gpu.Components[0].Variant);
+        Assert.Null(gpu.Components[0].Variant);
         Assert.Equal("1.0.0", gpu.Components[0].Version);
         Assert.Equal("Model embed", gpu.Components[0].Name);
         Assert.Equal(1000 + 100 + 10, gpu.Components[0].Memory);
