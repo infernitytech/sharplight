@@ -23,16 +23,21 @@ later, Bun or Deno 2 (see "Bun and Deno"), ES modules (`import`), 64-bit Linux, 
 
 ## The library
 
-The package does not bundle the library yet; it loads it at run time and looks for it in this order:
+`npm install sharplight` brings the library along: npm installs the one package of `@sharplight/native-linux-x64`, `-linux-arm64`
+(glibc 2.34 or later), `-darwin-arm64` (macOS 14 or later), `-win32-x64` and `-win32-arm64` that matches the machine (optional
+dependencies with `os` / `cpu` fields, as koffi does it). Each holds the C API package's `lib/` folder: the library, Slang and, on x86-64,
+NVRTC. The package looks for the library in this order:
 
 1. `loadLibrary(path)` (the file or its folder), called before anything else;
 2. `SHARPLIGHT_LIBRARY` (the file or its folder);
 3. the folder of the running executable (`node`, `bun`, `deno`, or an executable `deno compile` made), then the folder of the main
    script;
-4. the system's search path (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `PATH`).
+4. the platform package (`PLATFORM_PACKAGE`, resolved from the `sharplight` package's folder);
+5. the system's search path (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `PATH`).
 
-Get it from a C API package (the release asset `sharplight-c-<version>-<rid>`, its `lib/` folder), the `Sharplight.Native` NuGet package
-(`runtimes/<rid>/native/`), or build it:
+`libraryPath()` tells which one was loaded. Installs without optional dependencies (`npm install --omit=optional`, `--no-optional`) and
+other platforms (Alpine / musl, Android, 32-bit) get no platform package: there the library comes from a C API package (the release asset
+`sharplight-c-<version>-<rid>`, its `lib/` folder), the `Sharplight.Native` NuGet package (`runtimes/<rid>/native/`), or a build:
 
 ```sh
 dotnet publish src/Sharplight.Native -c Release -r linux-x64 -o out    # linux-arm64, osx-arm64, win-x64, win-arm64
@@ -319,4 +324,4 @@ server sets `UV_THREADPOOL_SIZE` (up to 1024) to the requests it runs at once pl
 A running call keeps the process alive until it returns, as any pending I/O does. `await engine.close()` cancels the engine's loads, waits
 for the calls running on it and releases its models (docs/c-api.md, `sharplight_engine_destroy`).
 
-The package covers the whole C API (`sharplight.h`); it does not bundle the library yet (see "The library").
+The package covers the whole C API (`sharplight.h`).

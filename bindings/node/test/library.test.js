@@ -7,13 +7,15 @@
 //   SHARPLIGHT_TEST_CLASSIFIER_MODEL  a text classification .slm (no default: skips without it)
 //   SHARPLIGHT_TEST_DEVICE            the device of every model (default cpu)
 //   SHARPLIGHT_TEST_STORAGE           the engine's storage root (default: a folder in the temp folder)
+//   SHARPLIGHT_TEST_PLATFORM_PACKAGE  1: the library must come from the installed @sharplight/native-* package (tools/ci-test.sh)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
-import { ABI_VERSION, Engine, SharplightError, abiVersion, libraryAvailable, readWav, version } from '../index.js';
+import { ABI_VERSION, Engine, SharplightError, abiVersion, libraryAvailable, libraryPath, readWav, version } from '../index.js';
+import { platformPackageLibrary } from '../lib/native.js';
 
 const available = libraryAvailable();
 const skipLibrary = !available && 'the Sharplight library was not found (SHARPLIGHT_LIBRARY)';
@@ -75,6 +77,13 @@ describe('engine', { skip: skipLibrary }, () => {
   test('versions', () => {
     assert.equal(abiVersion(), ABI_VERSION);
     assert.ok(version().length > 0);
+    assert.ok(libraryPath());
+  });
+
+  test('the library comes from the platform package', { skip: process.env.SHARPLIGHT_TEST_PLATFORM_PACKAGE !== '1' && 'SHARPLIGHT_TEST_PLATFORM_PACKAGE is not 1' }, () => {
+    const expected = platformPackageLibrary();
+    assert.ok(expected, 'the platform package is not installed');
+    assert.equal(libraryPath(), expected);
   });
 
   test('devices list the CPU', async () => {

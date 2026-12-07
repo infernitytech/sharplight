@@ -21,6 +21,7 @@ page); this page is the maintainer's view.
 | `lib/images.js`, `lib/audio.js` | image arguments / results (`sharplight_image`), audio arguments |
 | `lib/output.js` | `Output`: the `sharplight_output_allocator` of one call |
 | `lib/cancel.js` | `AbortSignal` → `sharplight_cancellation` for one call |
+| `tools/build-packages.js`, `ci-test.sh`, `publish.sh` | the npm packages: build, CI test, publish ("Packages" below) |
 | `lib/wav.js` | `readWav`, `parseWav`, `encodeWav`, `writeWav` (`node:fs`, which Bun and Deno provide) |
 | `index.d.ts` | the types (checked by `test/types`, strict `tsc` and `deno check`; `index.js` names it in `@ts-self-types` for Deno) |
 
@@ -53,14 +54,14 @@ page); this page is the maintainer's view.
 | `separateAudio`, `encodeAudio`, `decodeAudio`, `generateMusic`, `generateAudio` (`onProgress`) | `sharplight_model_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio`, `sharplight_audio_progress` |
 | `output` on embeddings, multi-vector embeddings, speech, vision, generation and audio tasks | `sharplight_output_allocator` |
 
-Every function of `sharplight.h` is wrapped (#2118); the package does not bundle the library yet, CI does not run its tests and it is not
-published (#2119).
+Every function of `sharplight.h` is wrapped (#2118).
 
 ## Design
 
 - **koffi, not a node-gyp addon.** koffi ships prebuilt binaries for every platform the C API has (linux / macOS / Windows, x64 / arm64), so
   the package is plain JavaScript and builds nowhere; Python (ctypes) and Rust (libloading) load the library the same way at run time. The
-  lookup order equals theirs (`loadLibrary`, `SHARPLIGHT_LIBRARY`, next to the executable / main script, the system's search path); the
+  lookup order equals theirs (`loadLibrary`, `SHARPLIGHT_LIBRARY`, next to the executable / main script, the platform package, the
+  system's search path); the
   library's ABI must equal `ABI_VERSION`, and every function of the header the package knows must be present.
 - **Asynchronous calls.** Every call that does work runs as koffi's asynchronous call on libuv's thread pool and returns a promise, so the
   event loop keeps running. Callbacks (text, audio, progress, log) come on those threads or the engine's; koffi relays each to the main
@@ -98,6 +99,47 @@ published (#2119).
   with `const char *` for their strings); `test/layout.test.js` checks them like the others.
 - **Lifetimes.** `Engine` tracks its models: `engine.close()` destroys them in the library and marks them closed. `close()` twice is a
   no-op; calls on a closed engine or model are `invalid_state`. Both implement `Symbol.asyncDispose`.
+
+## Packages (#2119)
+
+Like koffi's own split packages, the native library ships in one npm package per runtime of the C API, each listed in `sharplight`'s
+`optionalDependencies` at exactly its version; npm installs only the one whose `os` / `cpu` (Linux: `libc` glibc) match:
+
+| Runtime | npm package | Contents (the C API package's `lib/`) |
+| --- | --- | --- |
+| linux-x64 | `@sharplight/native-linux-x64` | library, Slang, NVRTC + CUDA headers (about 75 MB packed) |
+| linux-arm64 | `@sharplight/native-linux-arm64` | library, Slang |
+| osx-arm64 | `@sharplight/native-darwin-arm64` | library, Slang, `libsharplight_cpu.dylib` |
+| win-x64 | `@sharplight/native-win32-x64` | library, Slang, NVRTC + CUDA headers |
+| win-arm64 | `@sharplight/native-win32-arm64` | library, Slang |
+
+Each also holds the package's `LICENSE`, `THIRD-PARTY-NOTICES.md` and `licenses/` (license `MIT AND Apache-2.0 WITH LLVM-exception`,
+plus `LicenseRef-NVIDIA-CUDA` where NVRTC is in it); not the Windows import library or `lib/cmake`. The lookup (`lib/native.js`
+`platformPackageLibrary`) resolves `@sharplight/native-<process.platform>-<process.arch>/package.json` with `createRequire(import.meta.url)`,
+which works on Node.js, Bun and Deno, and takes its `lib/` folder; it comes after
+`SHARPLIGHT_LIBRARY` and the executable / script folders (explicit placements win) and before the system's search path, as the wheel's
+`sharplight/_lib` does in Python. The repository's `package.json` has no `optionalDependencies`, so `npm ci` in a checkout needs nothing
+unpublished; `tools/build-packages.js main` adds them when it packs the main package.
+
+- `node tools/build-packages.js platform <sharplight-c-VERSION-RID folder> --out DIR` → `sharplight-native-<os>-<cpu>-<version>.tgz`
+  (version and runtime from the package's `VERSION` file);
+- `node tools/build-packages.js main --version VERSION --out DIR` → `sharplight-<version>.tgz` (without `scripts` / `devDependencies`);
+- `tools/ci-test.sh <package folder> <out>`: CI step "Node.js packages" of each runtime in `.github/workflows/c-api.yml` (after the
+  Python wheel and C++ steps). `npm ci` (the committed `package-lock.json`, with every koffi platform package), `npm run typecheck`,
+  both packages installed into a new project as a user would (the library must come from the platform package; npm skips the other
+  platforms' unpublished optional dependencies), then the tests with the platform package installed into `bindings/node`, `SHARPLIGHT_LIBRARY`
+  unset and `SHARPLIGHT_TEST_PLATFORM_PACKAGE=1` (the test "the library comes from the platform package"), with the smoke test's
+  SmolLM2-135M-Instruct and whisper-tiny.en on the CPU; on linux-x64 also `bun test`, `deno test --allow-all test/` and `deno check`.
+  The platform package goes into the `c-api-<rid>` artifact;
+- `tools/publish.sh [--dry-run] VERSION DIR`: jobs `npm` (dry run, every run) and `npm-publish` (release branches) of `c-api.yml`;
+  docs/releasing.md "npm".
+
+Version: Nerdbank.GitVersioning's NuGet form (`0.6.0-alpha.639`, `0.6.2`), which is semver as it is; the `version` in the repository's
+`package.json` is a placeholder.
+
+Measured on 9031898e6dc8 (EPYC 7543, CPU device, 2026-12-07, Node.js 22.23, Bun 1.4.5, Deno 2.9.8, a local linux-x64 C API package,
+after #2118): `tools/ci-test.sh` passes. Node.js: 65 tests pass, 7 skip (no model on that machine). Bun: 63 pass, 7 skip. Deno: 15
+tests pass (60 steps), the model-less ones ignored. `deno check` passes.
 
 ## Runtimes (#2094)
 
