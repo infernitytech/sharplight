@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# WebAssembly check (docs/native-aot.md "WebAssembly", #2092): publishes tools/wasm-check/Sharplight.WasmCheck for browser-wasm (Mono
+# runtime, trimmed; WASM_AOT=1 compiles it ahead of time to WebAssembly, several minutes), fails on any trim warning, runs it under Node
+# with MODEL (a GGUF chat model, copied into the runtime's in-memory file system) on the CPU provider and compares its greedy token ids
+# with the same program on the host (Sharplight.WasmCheck.Host). Usage: run.sh MODEL [MAX_TOKENS]. Needs the wasm-tools workload
+# (`dotnet workload install wasm-tools`); Node from PATH, NODE=<path>, or the Node the workload's Emscripten pack ships.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+model="${1:?usage: run.sh MODEL [MAX_TOKENS]}"
+tokens="${2:-16}"
+model="$(cd "$(dirname "$model")" && pwd)/$(basename "$model")"
+if ! dotnet workload list | grep -c '^wasm-tools ' > /dev/null; then
+    echo "wasm-check: the wasm-tools workload is missing: dotnet workload install wasm-tools" >&2
+    exit 1
+fi
+node="${NODE:-$(command -v node || true)}"
+if [[ -z "$node" ]]; then
+    node="$(ls -d "$(dirname "$(readlink -f "$(command -v dotnet)")")"/packs/Microsoft.NET.Runtime.Emscripten.*.Node.*/*/tools/bin/node 2>/dev/null | tail -1 || true)"
+fi
+[[ -x "$node" ]] || { echo "wasm-check: no Node found (set NODE)" >&2; exit 1; }
+out="${WASM_CHECK_OUT:-$(mktemp -d)}"
+mkdir -p "$out"
+[[ -n "${WASM_CHECK_OUT:-}" ]] || trap 'rm -rf "$out"' EXIT
+aot=false
+if [[ "${WASM_AOT:-0}" == 1 ]]; then aot=true; fi
+log="$out/publish.log"
+dotnet publish tools/wasm-check/Sharplight.WasmCheck -c Release -p:RunAOTCompilation=$aot -o "$out/wasm" > "$log" 2>&1 || { cat "$log"; exit 1; }
+warnings="$(grep -E 'warning IL[0-9]+' "$log" | sed -E 's/ \[[^]]*\]$//' | sort -u || true)"
+if [[ -n "$warnings" ]]; then
+    echo "$warnings"
+    echo "wasm-check: $(echo "$warnings" | wc -l) trim warning(s)" >&2
+    exit 1
+fi
+cp tools/wasm-check/Sharplight.WasmCheck/main.mjs "$out/wasm/wwwroot/"
+echo "wasm-check: $(du -sh "$out/wasm/wwwroot/_framework" | cut -f1) in _framework (AOT $aot), Node $("$node" --version)"
+(cd "$out/wasm/wwwroot" && "$node" main.mjs "$model" "$tokens") | tee "$out/wasm.txt"
+dotnet build tools/wasm-check/Sharplight.WasmCheck.Host -c Release -o "$out/host" > "$out/host.log" 2>&1 || { cat "$out/host.log"; exit 1; }
+# The 128-bit tier the WebAssembly build runs (SIMD128 is its only vector width; IntDot has no packed int8 dot product there).
+SHARPLIGHT_CPU_ISA=v128 DOTNET_EnableSSSE3=0 dotnet "$out/host/Sharplight.WasmCheck.Host.dll" "$model" "$tokens" | tee "$out/host.txt"
+wasm_ids="$(grep '^wasm-check: ids:' "$out/wasm.txt")"
+host_ids="$(grep '^wasm-check: ids:' "$out/host.txt")"
+if [[ "$wasm_ids" != "$host_ids" ]]; then
+    echo "wasm-check: FAIL, browser-wasm and host token ids differ" >&2
+    exit 1
+fi
+echo "wasm-check: browser-wasm and host generate the same $tokens tokens"

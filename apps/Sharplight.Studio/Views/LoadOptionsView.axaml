@@ -299,6 +299,17 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
             </Grid>
+            <Grid ColumnDefinitions="*,120">
+              <TextBlock Grid.Column="0" Text="F16 reranker attention" VerticalAlignment="Center" ToolTip.Tip="Compute a reranker's attention in single f16 products (default: on except under Full precision)." />
+              <ComboBox x:Name="F16RerankerAttentionPicker" Grid.Column="1" ItemsSource="{Binding TriStateChoices}" SelectedItem="{Binding F16RerankerAttention}" HorizontalAlignment="Stretch"
+                        ToolTip.Tip="Compute a reranker's attention in single f16 products (default: on except under Full precision).">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="mvm:TriStateChoice">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
           </StackPanel>
         </Expander>
         <StackPanel Spacing="2">

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!--
+    WebAssembly check (docs/native-aot.md "WebAssembly", #2092): Core, the CPU provider and the GGUF importer as a browser-wasm app on the
+    Mono runtime (needs the wasm-tools workload, hence not in Sharplight.slnx). tools/wasm-check/run.sh publishes it and runs main.mjs under
+    Node; -p:RunAOTCompilation=true compiles it ahead of time to WebAssembly.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <ProjectReference Include="../../../src/Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
+    <ProjectReference Include="../../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
+  </ItemGroup>
+</Project>

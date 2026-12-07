@@ -1,4 +1,7 @@
+using Sharplight.Graph;
+using Sharplight.Graph.Optimization;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
 
@@ -55,7 +58,27 @@ internal sealed class TextRerankerClient : ITextReranker
 
         MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
         Metadata = new TaskClientMetadata(ModelKinds.TextReranking, def.Name, def.Architecture);
-        _runner = TextEmbedderClient.Compile(model, WellKnown.ClassifyGraph, WellKnown.LogitsOutput);
+        _runner = TextEmbedderClient.Compile(model, WellKnown.ClassifyGraph, WellKnown.LogitsOutput,
+            prepare: model.Options.Performance.F16RerankerAttention ?? model.Options.CompileMatrixPrecision() != MatrixPrecision.Full ? HalfAttentionProducts : null);
+    }
+
+    /// <summary>
+    /// The graph with f16 products in its attention (<see cref="StandardOps.F16ProductsAttribute"/> on every <see cref="StandardOps.Attention"/>
+    /// node): tensor-core flash attention with one f16 product per multiply-add instead of the split-f16 products strict precision takes over
+    /// f32 queries and keys (#2059; <see cref="PerformanceOptions.F16RerankerAttention"/>). Everything else keeps the load's precision.
+    /// </summary>
+    internal static ComputeGraph HalfAttentionProducts(ComputeGraph graph)
+    {
+        var rewriter = new GraphRewriter(graph);
+        foreach (var node in graph.Nodes)
+        {
+            if (node.Op == StandardOps.Attention && !node.Attributes.Get(StandardOps.F16ProductsAttribute, false))
+            {
+                rewriter.TryRewrite(node, node.Op, node.Attributes.With(StandardOps.F16ProductsAttribute, true), node.Inputs);
+            }
+        }
+
+        return rewriter.HasChanges ? rewriter.Build() : graph;
     }
 
     public TaskClientMetadata Metadata { get; }
@@ -112,25 +135,28 @@ internal sealed class TextRerankerClient : ITextReranker
     private TextRerankingResult Score(string query, IReadOnlyList<string> documents, TextRerankingOptions? options)
     {
         var seqs = documents.Select(d => Encode(query, d ?? throw new ArgumentNullException(nameof(documents)), options)).ToList();
-        var rows = _runner.Run(seqs);
-        var scores = new float[rows.Length];
-        var logits = new float[rows.Length];
-        for (int i = 0; i < rows.Length; i++)
+        // One pooled block for every pair's output row (a decoder reranker's row is its vocabulary: 151,669 floats for Qwen3-Reranker), read in place.
+        using var block = _runner.Run(seqs, _model.BufferPool);
+        int width = _runner.OutputWidth;
+        var scores = new float[seqs.Count];
+        var logits = new float[seqs.Count];
+        for (int i = 0; i < seqs.Count; i++)
         {
+            var row = block.Span.Slice(i * width, width);
             if (Kind == RerankerKind.YesNo)
             {
-                logits[i] = rows[i][_yes] - rows[i][_no];
+                logits[i] = row[_yes] - row[_no];
                 scores[i] = Sigmoid(logits[i]);
             }
             else
             {
-                logits[i] = rows[i][0];
+                logits[i] = row[0];
                 scores[i] = _activation switch
                 {
-                    "sigmoid" => Sigmoid(rows[i][0]),
+                    "sigmoid" => Sigmoid(row[0]),
                     // Multi-label heads: the last label's probability (binary relevant / not relevant classifiers).
-                    "softmax" when rows[i].Length > 1 => Softmax(rows[i])[^1],
-                    _ => rows[i][0],
+                    "softmax" when row.Length > 1 => LastSoftmax(row),
+                    _ => row[0],
                 };
             }
         }
@@ -139,12 +165,22 @@ internal sealed class TextRerankerClient : ITextReranker
 
     private static float Sigmoid(float x) => 1f / (1f + MathF.Exp(-x));
 
-    private static float[] Softmax(float[] x)
+    // The probability of the last label.
+    private static float LastSoftmax(ReadOnlySpan<float> x)
     {
-        float m = x.Max();
-        var e = x.Select(v => MathF.Exp(v - m)).ToArray();
-        float s = e.Sum();
-        return [.. e.Select(v => v / s)];
+        float m = float.NegativeInfinity;
+        foreach (float v in x)
+        {
+            m = MathF.Max(m, v);
+        }
+
+        float s = 0;
+        foreach (float v in x)
+        {
+            s += MathF.Exp(v - m);
+        }
+
+        return MathF.Exp(x[^1] - m) / s;
     }
 
     public void Dispose()

@@ -1,7 +1,7 @@
 {
   "name": "sharplight",
   "version": "0.6.0",
-  "description": "Node.js bindings of Sharplight, an inference engine for LLMs, speech, embeddings, reranking and more on CUDA, Vulkan, Metal and the CPU",
+  "description": "JavaScript bindings of Sharplight for Node.js, Bun and Deno: an inference engine for LLMs, speech, embeddings, reranking and more on CUDA, Vulkan, Metal and the CPU",
   "license": "MIT",
   "type": "module",
   "main": "./index.js",
@@ -32,7 +32,10 @@
   ],
   "scripts": {
     "test": "node --test",
-    "typecheck": "tsc -p test/types"
+    "test:bun": "bun test",
+    "test:deno": "deno test --allow-all test/",
+    "typecheck": "tsc -p test/types",
+    "typecheck:deno": "deno check test/types/usage.ts"
   },
   "dependencies": {
     "koffi": "^3.4.1"
@@ -51,7 +54,9 @@
     "tts",
     "cuda",
     "vulkan",
-    "metal"
+    "metal",
+    "bun",
+    "deno"
   ],
   "devDependencies": {
     "@types/node": "^22.20.7",

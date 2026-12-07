@@ -135,7 +135,7 @@ struct ChatMessage {
     std::optional<std::string> reasoning;
 
     ChatMessage() = default;
-    ChatMessage(std::string role, std::string content) : role(std::move(role)), content(std::move(content)) {}
+    ChatMessage(std::string role_, std::string content_) : role(std::move(role_)), content(std::move(content_)) {}
 
     static ChatMessage system(std::string content) { return ChatMessage("system", std::move(content)); }
     static ChatMessage user(std::string content) { return ChatMessage("user", std::move(content)); }
@@ -175,8 +175,8 @@ struct Tool {
     bool strict = false;
 
     Tool() = default;
-    Tool(std::string name, std::string description, std::string parameters)
-        : name(std::move(name)), description(std::move(description)), parameters(std::move(parameters)) {}
+    Tool(std::string name_, std::string description_, std::string parameters_)
+        : name(std::move(name_)), description(std::move(description_)), parameters(std::move(parameters_)) {}
 };
 
 /// Whether and which tool the model must call (sharplight_tool_choice).
@@ -238,7 +238,7 @@ struct ChatRequest {
     std::optional<Cancellation> cancellation;
 
     ChatRequest() = default;
-    explicit ChatRequest(std::vector<ChatMessage> messages) : messages(std::move(messages)) {}
+    explicit ChatRequest(std::vector<ChatMessage> messages_) : messages(std::move(messages_)) {}
 
     /// One user message.
     static ChatRequest user(std::string text) { return ChatRequest({ChatMessage::user(std::move(text))}); }
@@ -310,7 +310,7 @@ public:
             raw.name = arg(t.name, "tool name");
             raw.description = arg(t.description, "tool description");
             raw.parameters = arg(t.parameters, "tool parameters");
-            raw.flags = t.strict ? SHARPLIGHT_TOOL_STRICT : 0u;
+            raw.flags = detail::flag(t.strict, SHARPLIGHT_TOOL_STRICT);
             tools_.push_back(raw);
         }
         stop_ = args(request.stop, "stop string");
@@ -320,8 +320,8 @@ public:
         }
 
         raw_ = SHARPLIGHT_CHAT_REQUEST_INIT;
-        raw_.flags = (request.seed ? SHARPLIGHT_CHAT_SEED : 0u) | (request.json_object ? SHARPLIGHT_CHAT_JSON_OBJECT : 0u) |
-                     (request.no_schema_hint ? SHARPLIGHT_CHAT_NO_SCHEMA_HINT : 0u) | (request.thinking ? SHARPLIGHT_CHAT_THINKING : 0u);
+        raw_.flags = detail::flag(request.seed.has_value(), SHARPLIGHT_CHAT_SEED) | detail::flag(request.json_object, SHARPLIGHT_CHAT_JSON_OBJECT) |
+                     detail::flag(request.no_schema_hint, SHARPLIGHT_CHAT_NO_SCHEMA_HINT) | detail::flag(request.thinking, SHARPLIGHT_CHAT_THINKING);
         raw_.messages = data_or_null(messages_);
         raw_.message_count = messages_.size();
         raw_.json_schema = arg(request.json_schema, "JSON schema");
