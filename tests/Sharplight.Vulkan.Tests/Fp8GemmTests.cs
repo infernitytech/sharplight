@@ -265,6 +265,7 @@ public sealed class Fp8GemmTests
     [InlineData(40, 384, 1024)]
     [InlineData(48, 512, 4096)]   // CUDA: the K-split launch (8 column tiles, 8 slices; #1943)
     [InlineData(64, 2560, 10240)]   // CUDA: Gemma 4 E4B's down shape on the K-split launch (40 column tiles, 4 slices on 170 SMs)
+    [InlineData(64, 12288, 1024)]   // CUDA: 192 column tiles, two blocks per SM on 129-340 SMs (#2027)
     public void DecodeRowsGroupedWeights(int t, int n, int k)
         => Run("f8e4m3_b128", t, n, k, Rnd.ExactFp8((long)t * k, 7), atol: 1e-2, rtol: 1e-2);
 
@@ -274,6 +275,8 @@ public sealed class Fp8GemmTests
     /// <c>gemm_fp8_decode.cu</c> (N = 2048 with four weight fragments per warp; up to 32 rows on four token fragments with
     /// <c>SHARPLIGHT_FP8_DECODE_MAX_ROWS=32</c>). N = 12288 (384 tiles of 32 outputs) runs the tail split of #1958 where the tiles leave a short
     /// last wave (RTX 5090: 340 whole tiles, 44 in two K slices, for both the 32-row tiles at 24 rows and the 64-row tiles at 48 / 64).
+    /// N = 6144 / 10240 (192 / 320 tiles) at 33-64 rows: the 64-row tiles' two-stage ring, two blocks per SM, where their blocks fill one to
+    /// two waves (#2027; RTX 5090 and 4090: N = 6144, RTX 5090: N = 10240).
     /// </summary>
     [Theory]
     [InlineData(4, 384)]
@@ -287,6 +290,8 @@ public sealed class Fp8GemmTests
     [InlineData(24, 12288)]
     [InlineData(48, 12288)]
     [InlineData(64, 12288)]
+    [InlineData(48, 6144)]
+    [InlineData(64, 10240)]
     public void DualDecodeRowsGroupedWeights(int t, int n)
     {
         Gpu.Require();

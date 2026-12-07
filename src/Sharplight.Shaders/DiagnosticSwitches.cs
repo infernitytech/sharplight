@@ -2267,6 +2267,13 @@ internal static class DiagnosticSwitches
     public static bool? Fp8DualTailSplit { get; } = ReadBool("SHARPLIGHT_FP8_DUAL_TAIL_SPLIT");
 
     /// <summary>
+    /// <c>SHARPLIGHT_FP8_DECODE_TWO_BLOCKS=0</c> (#2027): the 64-row decode tiles of the FP8 GEMMs keep their four-stage ring (one block per SM)
+    /// where their blocks fill one to two waves, instead of two stages that put two blocks on each SM (GraphLowerer.NativeFp8TwoBlockDecode).
+    /// Null: on.
+    /// </summary>
+    public static bool? Fp8DecodeTwoBlocks { get; } = ReadBool("SHARPLIGHT_FP8_DECODE_TWO_BLOCKS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: where the device has <c>block_scaled_fp8</c>, run the 128-row tiles of the FP8 GEMM on the
     /// block-scaled MMA (<c>gemm_fp8_tma.cu</c> with <c>F8N_BLOCK_SCALED</c>) with power-of-two activation scales and E4M3 weights requantized to power-of-two scales at
     /// load (rows with one scale per row keep it, its mantissa applied in the epilogue, #1339) (1, the default since 2026-11-23 where a segment has such weights), or keep the f32 scales (0). Null: the default (on where it
