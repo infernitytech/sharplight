@@ -26,7 +26,16 @@
     "whisper-large-v3-turbo": {"ratings": {"quality": 78, "speed": 4}, "summary": "Whisper large-v3 turbo (4 decoder layers): near large-v3 accuracy, much faster speech recognition; long recordings are pre-segmented with the voice activity detector.", "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
     "whisper-large-v3": {"ratings": {"quality": 80, "speed": 2}, "summary": "OpenAI's most accurate multilingual Whisper speech recognition; long recordings are pre-segmented with the voice activity detector.", "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
     "distil-whisper-large-v3.5": {"ratings": {"quality": 74, "speed": 4}, "summary": "Distilled English Whisper large-v3.5: fast long-form transcription speech recognition; long recordings are pre-segmented with the voice activity detector.", "languages": ["en"], "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
-    "silero-vad-v5": {"ratings": {"quality": 85, "speed": 5}, "summary": "Voice activity detector (16 kHz) used to segment speech before recognition."}
+    "silero-vad-v5": {"ratings": {"quality": 85, "speed": 5}, "summary": "Voice activity detector (16 kHz) used to segment speech before recognition."},
+    "bge-small-en-v1.5": {"ratings": {"quality": 45, "speed": 5}, "summary": "Small English text embedding model (384 dimensions) for search and RAG; runs fast on any CPU.", "languages": ["en"]},
+    "multilingual-e5-small": {"ratings": {"quality": 48, "speed": 5}, "summary": "Small multilingual text embedding model (384 dimensions, about 100 languages) for search and RAG on any CPU; prefix queries with \"query: \" and passages with \"passage: \"."},
+    "granite-embedding-311m-multilingual-r2": {"ratings": {"quality": 62, "speed": 4}, "summary": "IBM's multilingual ModernBERT text embedding model (768 dimensions, 8,192-token context) for search and RAG."},
+    "qwen3-embedding-4b": {"ratings": {"quality": 82, "speed": 2}, "summary": "Qwen3 Embedding 4B: a top multilingual text embedding model (up to 2,560 dimensions, 32K context) for RAG on a GPU."},
+    "ms-marco-minilm-l6-v2": {"ratings": {"quality": 45, "speed": 5}, "summary": "Tiny English cross-encoder that reranks search hits; runs fast on any CPU.", "languages": ["en"]},
+    "multilingual-reranker-small": {"ratings": {"quality": 55, "speed": 5}, "summary": "Small multilingual (mmBERT) cross-encoder that reranks search hits on a CPU."},
+    "bge-reranker-v2-m3": {"ratings": {"quality": 68, "speed": 3}, "summary": "BAAI's multilingual cross-encoder reranker (XLM-RoBERTa, 568M)."},
+    "qwen3-reranker-4b": {"ratings": {"quality": 82, "speed": 2}, "summary": "Qwen3 Reranker 4B: a top multilingual reranker for RAG on a GPU."},
+    "glm-ocr": {"ratings": {"quality": 75, "speed": 4}, "summary": "Z.ai's small vision-language OCR model: text, tables and formulas of scanned pages and images, for document parsing."}
   },
   "packages": {}
 }

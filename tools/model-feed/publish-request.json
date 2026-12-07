@@ -12,7 +12,16 @@
     "gemma4-31b",
     "qwen3.8-27b",
     "qwen3.6-35b-a3b",
-    "qwen4-35b-a3b"
+    "qwen4-35b-a3b",
+    "bge-small-en-v1.5",
+    "multilingual-e5-small",
+    "granite-embedding-311m-multilingual-r2",
+    "qwen3-embedding-4b",
+    "ms-marco-minilm-l6-v2",
+    "multilingual-reranker-small",
+    "bge-reranker-v2-m3",
+    "qwen3-reranker-4b",
+    "glm-ocr"
   ],
   "channel": "stable",
   "unlist": [],
@@ -24,8 +33,17 @@
     "gemma4-e2b.q4-k-m",
     "gemma4-e2b.q6-k",
     "gemma4-e2b.q8-0",
-    "gemma4-e4b.q4-k-m"
+    "gemma4-e4b.q4-k-m",
+    "bge-small-en-v1.5.f32",
+    "multilingual-e5-small.f32",
+    "granite-embedding-311m-multilingual-r2.bf16",
+    "qwen3-embedding-4b.bf16",
+    "ms-marco-minilm-l6-v2.f32",
+    "multilingual-reranker-small.f32",
+    "bge-reranker-v2-m3.f32",
+    "qwen3-reranker-4b.bf16",
+    "glm-ocr.bf16"
   ],
   "validityDays": 30,
-  "reason": "#1393: Qwen4 35B-A3B (Q4_K_M recommended, Q6_K, Q8_0), quantized by Sharplight from Qwen's BF16 release (114 GB; its build needs ~228 GB of disk at the peak: the download plus the converted source), quality-checked against BF16 and llama.cpp b13023's files of the same mix (docs/benchmarks/1393.md). Large pass. Keeps #1459's entries and promotions (Qwen3 0.6B / 1.7B; small pass) and #1375's (Gemma 4 E2B / E4B / 12B / 26B-A4B / 31B, Qwen3.8 27B, Qwen3.6 35B-A3B; large pass), whose pending run this one replaces in the workflow's concurrency group."
+  "reason": "#2041: RAG model sets — embedding models (BGE small en, multilingual E5 small, Granite Embedding 311M multilingual r2, Qwen3 Embedding 4B), rerankers (MiniLM ms-marco, multilingual mmBERT small, BGE reranker v2 M3, Qwen3 Reranker 4B) and GLM-OCR as the publishers' own weights (no re-quantization), promoted to stable, plus the first catalog/sets.json (tools/model-feed/feed-sets.json) in both channels. Qwen3 Embedding / Reranker 4B (8 GB each) go to the large pass. Keeps #1393's entries and promotions (identical packages are not rebuilt), whose pending run this one replaces in the workflow's concurrency group."
 }

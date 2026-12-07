@@ -522,6 +522,132 @@
           "label": "F32"
         }
       ]
+    },
+    {
+      "id": "bge-small-en-v1.5",
+      "entry": "bge-small-en-v1.5",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "BAAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "multilingual-e5-small",
+      "entry": "multilingual-e5-small",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "Microsoft's original weights."
+        }
+      ]
+    },
+    {
+      "id": "granite-embedding-311m-multilingual-r2",
+      "entry": "granite-embedding-311m-multilingual-r2",
+      "reference": "BF16",
+      "variants": [
+        {
+          "id": "bf16",
+          "source": "bf16-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "IBM's original weights."
+        }
+      ]
+    },
+    {
+      "id": "qwen3-embedding-4b",
+      "entry": "qwen3-embedding-4b",
+      "reference": "BF16",
+      "variants": [
+        {
+          "id": "bf16",
+          "source": "bf16-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "Qwen's original weights."
+        }
+      ]
+    },
+    {
+      "id": "ms-marco-minilm-l6-v2",
+      "entry": "ms-marco-minilm-l6-v2",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "The original weights."
+        }
+      ]
+    },
+    {
+      "id": "multilingual-reranker-small",
+      "entry": "multilingual-reranker-small",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "Horizon Labs' original weights."
+        }
+      ]
+    },
+    {
+      "id": "bge-reranker-v2-m3",
+      "entry": "bge-reranker-v2-m3",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "BAAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "qwen3-reranker-4b",
+      "entry": "qwen3-reranker-4b",
+      "reference": "BF16",
+      "variants": [
+        {
+          "id": "bf16",
+          "source": "bf16-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "Qwen's original weights."
+        }
+      ]
+    },
+    {
+      "id": "glm-ocr",
+      "entry": "glm-ocr",
+      "reference": "BF16",
+      "variants": [
+        {
+          "id": "bf16",
+          "source": "bf16-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "Z.ai's original weights."
+        }
+      ]
     }
   ]
 }
