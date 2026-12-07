@@ -222,6 +222,13 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
   idle slots' bin/obj (~38 GB) and `~/scratch/<issue>` folders of done issues (~35 GB). The machine is shared with other projects
   (`~/r260`, `~/vr_*`, `~/*22*`, g3max / stockly / vidrestore workspaces, `~/.local/share/Steam`) — leave those alone; `~/scratch/nightly`
   belongs to the nightly timer.
+  Housekeeping (#2228, after the disk filled up again): `tools/infra/disk-guard.sh` runs hourly as the systemd user timer
+  `sharplight-disk-guard.timer` (install / update: `DISK_GUARD_MIN_FREE_GB=300 DISK_GUARD_WARN_GB=100 DISK_GUARD_DELETE_MODELS=0
+  DISK_GUARD_WORKSPACES=~/.multiclaude/workspaces/sharplight~multi:~/scratch/nightly tools/infra/disk-guard-install.sh`; log
+  `~/.local/state/sharplight-disk-guard/deleted.log`). It never deletes models here (the nightly cpu run reads most of `~/models`):
+  put new checkpoints in `~/models` only when a test needs them, delete one-off downloads / HF hub copies / scratch yourself, and
+  keep `~/scratch/<issue>` for one issue. `du` overstates on this btrfs (compression, reflinked build outputs): measure with
+  `btrfs filesystem du -s` or `df`. Podman test databases leave anonymous volumes; the guard prunes unused ones after a day.
 - fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`, b12948 in `~/llama-ref/b12948` (#1293); vLLM in `~/.venvs/vllm`
   (vLLM comparisons belong to the serving benchmarks of sharplight-server); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
   `~/sharplight-nightly` and `~/scratch/nightly` belong to the vulkan nightly timer (#1365, docs/nightly-tests.md) — leave them alone.
