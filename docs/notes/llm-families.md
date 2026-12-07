@@ -237,6 +237,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
   f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Chat templates that don't render image parts (string-only chatml, as in the InternVL3 / MiMo-VL GGUFs; probed by
   `ChatTemplate.TakesImageParts`) get the parts flattened into text with the tower's `ImageToken` by `ModelService` (#136).
+  Checkpoints without any chat template get `ModelService`'s `User: … Assistant:` transcript, which prompt-format-sensitive models do not read:
+  DeepSeek-OCR degenerated on whole pages (`1. 2. 3. …`) until its importers added the remote code's plain prompt (`Templating/PlainPromptTemplate`,
+  #2137; GOT-OCR 2.0 / PaliGemma carry their own `PromptTemplate`). When bringing up a model without a template, add its reference prompt in the
+  mapping's `AddMetadata` (`TryAdd`, so a checkpoint template wins) and check a real request through `ModelService`, not only `Generator` prompts.
   InternVL safetensors (`internvl` HF import, #137) give the same canonical tower; the -hf references (`internvl_reference.py` without
   `--gguf`) use the checkpoint's own weights, and images are always tiled (InternVLProcessor's defaults override `crop_to_patches` false).
   Releases (#138): `InternVlReleaseTests` in `~/models/gguf/internvl/<model>/`; InternVL 2.5 has no -hf repo, so `internvl_hf_config.py` writes the

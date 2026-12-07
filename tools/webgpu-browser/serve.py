@@ -2,7 +2,8 @@
 """Static file server for the WebGPU browser check (tools/webgpu-browser/run.sh, #2130).
 
 Serves DIR on 127.0.0.1:PORT (wasm with the right MIME type, no caching) and prints every line the page POSTs to /log
-on stdout, flushed, so run.sh can follow a headless Chrome run. GET /model/<name> serves files of MODEL_DIR.
+on stdout, flushed, so run.sh can follow a headless Chrome run. GET /model/<name> serves files of MODEL_DIR, POST /upload/<name>
+stores the body as MODEL_DIR/<name>.
 Usage: serve.py DIR PORT [MODEL_DIR]
 """
 import functools
@@ -26,6 +27,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_POST(self):
+        model_dir = os.environ.get('WEBGPU_BROWSER_MODEL_DIR')
+        if model_dir and self.path.startswith('/upload/'):
+            length = int(self.headers.get('Content-Length', 0))
+            with open(os.path.join(model_dir, os.path.basename(self.path)), 'wb') as f:
+                f.write(self.rfile.read(length))
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path != '/log':
             self.send_error(404)
             return

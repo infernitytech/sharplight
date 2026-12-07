@@ -3,6 +3,7 @@
 //   index.html?mode=profile                      prints the WebGPU device profile (JSON) the host precompiles for
 //   index.html?mode=generate&model=x.slm&tokens=16[&uniformity=off]  fetches /model/x.slm into the runtime's file system and generates
 //                                                greedily (uniformity=off: WebGpuProviderOptions.DisableUniformityAnalysis)
+//     [&forced=id+id+...]                          also teacher-forces those ids (the host CPU's) and POSTs their logits to /upload/browser-logits.bin
 // Every console line is also POSTed to /log (serve.py), in order, so a headless run can be followed from the shell.
 import { dotnet } from './_framework/dotnet.js';
 
@@ -38,7 +39,14 @@ try {
     }
     Module.FS.mkdirTree('/models');
     Module.FS.writeFile('/models/' + name, new Uint8Array(await response.arrayBuffer()));
-    await exports.GenerateAsync('/models/' + name, Number(query.get('tokens') ?? 16), query.get('uniformity') === 'off');
+    const forced = query.get('forced') ?? '';
+    await exports.GenerateAsync('/models/' + name, Number(query.get('tokens') ?? 16), query.get('uniformity') === 'off', forced, '/logits.bin');
+    if (forced) {
+      const upload = await fetch('/upload/browser-logits.bin', { method: 'POST', body: Module.FS.readFile('/logits.bin') });
+      if (!upload.ok) {
+        throw new Error(`logits upload: HTTP ${upload.status}`);
+      }
+    }
   } else {
     await exports.ProfileAsync();
   }
