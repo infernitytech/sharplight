@@ -21,8 +21,9 @@ the origin private file system and Cache Storage exist only in secure contexts.
 
 The project is not in `Sharplight.slnx` (the workload is not part of the normal build). CI (`ci.yml`, step "Browser sample") runs
 `samples/Sharplight.WebSample/test/run.sh MODEL`: it publishes the sample, fails on warnings and runs `test/browser-test.py` in
-headless Chromium (Playwright) — load, an answer that names Paris streamed while the page keeps rendering frames, Stop after the first
-tokens, and a reload that takes the model from storage without a second download.
+headless Chromium (Playwright) — load, an answer that names Paris streamed while the page keeps rendering frames, a follow-up that reuses
+the first turn's KV cache (its time to first token does not grow with the history), Stop after the first tokens, and a reload that takes
+the model from storage without a second download.
 
 ## How it is put together
 
@@ -40,20 +41,32 @@ api.setModuleImports('sharplight-web', { onToken: text => postMessage({ type: 't
 const { WebChat } = (await api.getAssemblyExports(api.getConfig().mainAssemblyName)).Sharplight.WebSample;
 const info = JSON.parse(await WebChat.LoadAsync('/models/model.gguf', 2048));   // name, device, chat template, load time
 const stats = JSON.parse(await WebChat.ChatAsync(JSON.stringify(messages), 256, 0.7));   // tokens arrive through onToken
+// stats: promptTokens, cachedTokens (reused from earlier turns), tokens, firstTokenMs, decodeTokensPerSecond, stopped
 ```
 
 `LoadAsync` builds the same container as any host, with only what exists in the browser:
 `AddSharplightTasks().AddGgufImporter().AddSharplightArchitectures().AddCpuProvider().AddTextGenerator(...)` — not `AddSharplight()`, whose
-Vulkan, Metal, audio and video registrations load native libraries. `ChatAsync` renders the conversation through the model's chat template
-(`Sharplight.Templating.ChatTemplate`) and streams it with `ITextGenerator.GenerateStreamingAsync`. The sequential engine and
-`ModelService` start a thread per session, which single-threaded WebAssembly cannot (#2125), so the sample uses the text generator: each
-turn starts from an empty context and prefills the whole conversation again.
+Vulkan, Metal, audio and video registrations load native libraries (the text generator is only how the container loads the `LlmModel`;
+it compiles nothing until its first request, and the sample never sends it one). The chat runs on the open engine like any multi-turn host:
+`model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 })` with a `ModelService` on top, which renders the conversation
+through the model's chat template, parses reasoning and tool calls, and submits it. `ChatAsync` streams the answer's text (and a reasoning
+model's reasoning) through `onToken`.
+
+**Multi-turn without re-prefill (#2140).** The engine's session keeps its KV cache between requests, and a prompt that extends what the
+session holds only feeds the new part: every turn prefills its own message and the template's markup, not the conversation again
+(`cachedTokens` in the stats; a stopped answer continues the same way). On threaded hosts each session of the sequential engine runs on its
+own thread; single-threaded WebAssembly cannot start one, so on browser-wasm and WASI (`BackgroundCompute.YieldsToEventLoop`) the engine
+runs each session's loop as an async work item instead, which takes one step (a prefill chunk or a decode step) and then waits for a timer.
+The test's conversation with SmolLM2-135M on the interpreter (headless Chromium on a Ryzen 9 7950X): the first question, 37 prompt tokens,
+waits 2.1 s for its first token; the follow-up, 63 tokens of which 44 come from the first turn, 1.4 s (prefilling all 63 again took
+~3.6 s at the same rate); the third turn, 89 tokens with 70 reused, 1.4 s.
 
 **The UI thread stays free.** The runtime runs in the worker, so a load or a decode step never blocks the page (the test counts the
 frames the page renders while the model answers: ~50 per second). Inside the worker everything shares one thread: on WebAssembly,
 `BackgroundCompute.StreamAsync` (the streaming of every task client) waits for a timer after each item, so the token reaches the page at
 once and the worker's own messages (Stop) run between steps — without it, queued work items run back to back and the whole answer
-arrived in one piece at the end. Stop cancels between tokens; the prompt prefill is one step and cannot be interrupted.
+arrived in one piece at the end. The sequential engine's event-loop sessions do the same between their steps. Stop cancels between tokens
+and between prefill chunks (of the decoder's step size, usually the whole prompt of a small turn).
 
 **The model download.** In the worker, `fetch` streams the GGUF into the origin private file system (OPFS, through a sync access handle;
 a `<name>.size` marker written after the last byte tells a complete file from an interrupted download). Without OPFS the worker falls back

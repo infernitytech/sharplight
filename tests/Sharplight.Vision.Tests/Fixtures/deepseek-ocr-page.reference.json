@@ -1,0 +1,13 @@
+{
+ "source": "deepseek-ai/DeepSeek-OCR remote code (transformers 4.46.3, CPU, float32, greedy); tools/deepseek-ocr-page-reference.py",
+ "image_first": {
+  "prompt": "<image>\nFree OCR.",
+  "prompt_tokens": 908,
+  "text": "Harbor Lighthouse Maintenance\n\nThe harbor lighthouse was built in 1887 on a granite ledge at the mouth of the bay. Its lantern room holds a rotating lens that is cleaned every Tuesday morning by the keeper on duty, who also records the weather, the visibility and the number of ships that passed during the night.\n\nInspection schedule\n\nThe keeper inspects the brass fittings, the glass panes and the clockwork motor once a month. Any crack in a pane must be reported to the coastal office within two days, and a spare pane is kept in the storeroom below the stairs.\n\nWinter storms\n\nDuring winter storms the keeper stays in the watch room and checks the light every hour. Salt spray dulls the glass quickly, so the outer panes are washed with fresh water after every storm. The fog horn is tested at noon on the first day of each month.\n\nVisitors\n\nThe tower is open to visitors on Saturdays from May to September. Children must be accompanied by an adult on the spiral staircase, which has one hundred and twelve steps. The small museum next to the tower shows old lenses, logbooks and a model of the original wooden keeper's house."
+ },
+ "text_first": {
+  "prompt": "Free OCR.<image>",
+  "prompt_tokens": 907,
+  "text": "}^t}"
+ }
+}

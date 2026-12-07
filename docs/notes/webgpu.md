@@ -113,10 +113,23 @@ A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workloa
 `tools/webgpu-browser/run.sh MODEL [TOKENS]` (projects not in the slnx): publishes `Sharplight.WebGpuBrowser`, reads the profile from
 headless Chrome (`CHROME=<binary>`, SwiftShader unless `GPU=1`), precompiles the converted model on the host (`Sharplight.WebGpuBrowser.Host
 prepare`), generates in Chrome through `ITextGenerator` and compares the ids with the host CPU (`... reference`; WebGpuLlmTests' prompt).
-`serve.py` serves the page and prints the lines it POSTs to `/log`. Chrome for Testing: `chrome-mac-arm64.zip` / `chrome-linux64.zip`
-from `googlechromelabs.github.io/chrome-for-testing`. Status (2026-12-07, Mac mini, Chrome 158, SwiftShader): device, subgroup probe
-(dispatch + `mapAsync` readback), profile, package load and the first kernels run; generation stops at the decode attention's pipeline
-(#2147); a run on a real GPU is #2148.
+Both sides also teacher-force the CPU's tokens through a one-slot `LlmModel.CreateBatchDecoder()` (`SequentialEngine` starts a thread,
+which single-threaded wasm can't) and the page uploads its logits (`POST /upload/browser-logits.bin`); `... compare` applies WebGpuLlmTests'
+checks (logits within 1.0 per step, a different token only at a near tie of 0.1) and prints every step's margins, so a near-tie difference
+passes. `serve.py` serves the page and prints the lines it POSTs to `/log`. Chrome for Testing: `chrome-mac-arm64.zip` / `chrome-linux64.zip`
+from `googlechromelabs.github.io/chrome-for-testing`. On macOS, headless Chrome needs full process access: from a sandboxed agent shell its
+helpers can't reach the `MachPortRendezvousServer`, the page never runs and run.sh only reports "Chrome timed out (profile)".
+
+Status (2026-12-07, Chrome for Testing 158):
+
+- **Apple M6 (Mac mini, Metal, `GPU=1`, #2148)**: works. The adapter reports subgroups at a fixed size of 32 and 10 storage buffers per
+  stage: native mode, `wgsl_sg32_s9`. SmolLM2-135M Q8_0, 16 greedy tokens: the first 3 match the CPU; step 3 is a near tie
+  (` and` 0.086 above `.` on the CPU, `.` 0.088 above ` and` on WebGPU) and the rest follows `.`. Teacher-forced logits are within
+  0.88 of the CPU at every step (the Vulkan-vs-CPU distance on lavapipe is 0.89). Package load 0.33 s, prefill (23 tokens) 0.13 s
+  (1.3 s on a fresh profile), decode 21–32 tok/s (CPU on the host: ~250 tok/s). Uniformity analysis off (run.sh default) until #2146:
+  with `UNIFORMITY=on` Tint rejects the decode attention (`workgroupBarrier` after `if (split >= ns)` on `decode_range`'s outputs).
+- **SwiftShader**: device, subgroup probe (dispatch + `mapAsync` readback), profile, package load and the first kernels run; generation
+  stops at the decode attention's pipeline (#2147).
 
 ## wgpu-native quirks (v29)
 

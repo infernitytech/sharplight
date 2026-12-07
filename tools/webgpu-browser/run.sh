@@ -2,7 +2,9 @@
 # WebGPU browser check (#2130, docs/notes/webgpu.md "Browser"): publishes tools/webgpu-browser/Sharplight.WebGpuBrowser for browser-wasm
 # (Mono, emdawnwebgpu + JSPI through src/Sharplight.WebGpu/browser), reads the WebGPU device profile of headless Chrome, converts MODEL (a GGUF)
 # to a package precompiled for that profile on the host (Slang does not run in WebAssembly), generates greedily in Chrome on the WebGPU
-# device and compares the token ids with the CPU provider on the host (same prompt and options as WebGpuLlmTests).
+# device and compares the token ids with the CPU provider on the host (same prompt and options as WebGpuLlmTests), and the logits of
+# the CPU's tokens teacher-forced on both sides (Host compare, WebGpuLlmTests' checks: logits within 1.0 per step, the CPU's token at
+# most 0.1 below WebGPU's top; different ids only at such a near tie).
 # Usage: run.sh MODEL [TOKENS]
 #   CHROME=<binary>   Chrome / Chrome for Testing 137+ (WebGPU and JSPI); default: google-chrome / chromium from PATH, or the macOS app
 #   GPU=1             use the real adapter instead of SwiftShader (Chrome's CPU WebGPU adapter, the default so no GPU is touched)
@@ -73,14 +75,22 @@ browse() {
 browse profile "mode=profile" || { echo "webgpu-browser: FAIL, no WebGPU device profile" >&2; exit 1; }
 sed -n 's/^webgpu-browser: profile //p' "$out/profile.txt" > "$out/profile.json"
 dotnet "$out/host/Sharplight.WebGpuBrowser.Host.dll" prepare "$model" "$out/profile.json" "$out/model.slm"
+dotnet "$out/host/Sharplight.WebGpuBrowser.Host.dll" reference "$model" "$tokens" "$out/host-logits.bin" | tee "$out/host.txt"
+host_ids="$(grep '^webgpu-browser: ids:' "$out/host.txt")"
+forced="$(echo "${host_ids#webgpu-browser: ids: }" | tr ' ' '+')"
 uniformity=""
 if [[ "${UNIFORMITY:-on}" == off ]]; then uniformity="&uniformity=off"; fi
-browse generate "mode=generate&model=model.slm&tokens=$tokens$uniformity" || { echo "webgpu-browser: FAIL, generation in Chrome failed" >&2; exit 1; }
-dotnet "$out/host/Sharplight.WebGpuBrowser.Host.dll" reference "$model" "$tokens" | tee "$out/host.txt"
+browse generate "mode=generate&model=model.slm&tokens=$tokens$uniformity&forced=$forced" || { echo "webgpu-browser: FAIL, generation in Chrome failed" >&2; exit 1; }
 browser_ids="$(grep '^webgpu-browser: ids:' "$out/generate.txt")"
-host_ids="$(grep '^webgpu-browser: ids:' "$out/host.txt")"
-if [[ "$browser_ids" != "$host_ids" ]]; then
-    echo "webgpu-browser: FAIL, WebGPU in Chrome and the host CPU generate different tokens" >&2
+compare=0
+dotnet "$out/host/Sharplight.WebGpuBrowser.Host.dll" compare "$out/host.txt" "$out/host-logits.bin" "$out/generate.txt" "$out/browser-logits.bin" \
+    | tee "$out/compare.txt" || compare=1
+if (( compare != 0 )); then
+    echo "webgpu-browser: FAIL, WebGPU in Chrome and the host CPU disagree beyond a near tie or the tolerance (see the steps above)" >&2
     exit 1
 fi
-echo "webgpu-browser: WebGPU in Chrome and the host CPU generate the same $tokens tokens"
+if [[ "$browser_ids" != "$host_ids" ]]; then
+    echo "webgpu-browser: WebGPU in Chrome and the host CPU differ at a near tie (logits within tolerance)"
+else
+    echo "webgpu-browser: WebGPU in Chrome and the host CPU generate the same $tokens tokens"
+fi
