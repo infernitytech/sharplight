@@ -544,19 +544,36 @@ internal sealed partial class GraphLowerer
         var reduceStore = DiagnosticSwitches.MmqReduceEpilogue ? store : null;
         // With f16 K / V copies of column members (#1940) a half-only form beside it once every reader took the copies.
         bool[] halfOnlyForms = reduceStore is { HalfCopies.Length: > 0 } ? [false, true] : [false];
+        // #1837: the f16 operand rows of a tensor-operation RelativeAttention (k / v of a conformer; Y_HALF 2: their f32 rows not).
+        var relativeValue = reduceStore is null ? p.Node.Output
+            : reduceStore is { Members: null, HalfCopies.Length: 0 } ? reduceStore.Group.Select(g => g.Output).FirstOrDefault(v => _refs.TryGetValue(v, out var r) && r == reduceStore.Output)
+            : null;
+        var relative = relativeValue is null ? null : SplitReduceRelativeOperand(p, relativeValue, reduceStore?.Output ?? p.Y);
+        if (relative is { } served)
+        {
+            var relativeCondition = _launchCondition;
+            served.Operand.Served.Add(b => (relativeCondition?.Invoke(b) ?? true) && InRange(b) && Split(b) > 1 && notMulti(b));
+        }
+
         var reduceVariants = tiledSplits.Select(ts => ts.Split).Distinct().SelectMany(split => halfOnlyForms.Select(halfOnly =>
         {
             var macros = new Dictionary<string, string>(p.Macros) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+            if (relative is { } rel)
+            {
+                macros = rel.Copy.With(macros, 2);
+            }
+
             return new KernelVariant(
                 b => InRange(b) && Split(b) == split && notMulti(b) && (halfOnlyForms.Length == 1 || reduceStore!.HalfOnly == halfOnly),
                 reduceStore is null ? Lib("matmul.slang", "splitk_reduce", macros) : MmqReduceEpilogueKernel(reduceStore, macros, halfOnly),
                 b => new Grid(Grid.Div(p.RowCount(b) * n, 256)));
         }));
         TensorRef[] reducedY = reduceStore?.Writes ?? [p.Y];
-        Emit($"matmul {p.Node.Output.Name} {name} split-k reduce{reduceStore?.Label}", [p.Node, .. reduceStore?.Group ?? []], [.. reduceVariants],
+        KernelArg[] relativeArgs = relative is { } relArg ? [Pointer(relArg.Copy.Copy)] : [];
+        Emit($"matmul {p.Node.Output.Name} {name} split-k reduce{reduceStore?.Label}{(relative is null ? "" : " →f16 relattn")}", [p.Node, .. reduceStore?.Group ?? []], [.. reduceVariants],
             [new PointerArg(scratch, 0), Pointer(p.W), .. reducedY.Select(y => (KernelArg)Pointer(y)), .. reduceStore?.Args.Select(a => (KernelArg)Pointer(a)) ?? [],
-                TokenArg(p.X, p.RowsPerLead), .. reduceStore?.Scalars ?? []],
-            [partial, .. reduceStore?.Args ?? []], reducedY);
+                .. relativeArgs, TokenArg(p.X, p.RowsPerLead), .. reduceStore?.Scalars ?? []],
+            [partial, .. reduceStore?.Args ?? []], relative is { } relWrite ? [.. reducedY, relWrite.Copy.Copy] : reducedY);
         if (reduceStore is not null)
         {
             var outer = _launchCondition;
