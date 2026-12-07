@@ -30,8 +30,11 @@ internal sealed class ImageGalleryStore
     /// <summary>The folder of an entry's PNG (what "open containing folder" shows).</summary>
     public string DirectoryOf(GalleryEntry entry) => Path.GetDirectoryName(PathOf(entry)) ?? _folder;
 
-    /// <summary>A new unique id.</summary>
-    public static string NewId() => DateTime.Now.ToString("yyyyMMdd-HHmmssfff-", CultureInfo.InvariantCulture) + Guid.NewGuid().ToString("N")[..6];
+    /// <summary>
+    /// A new unique id. The random part has 48 bits: with 24, ids made in the same millisecond on several threads collided about
+    /// once in 60 batches of 2,000 (#2142), and a collision overwrites the earlier image.
+    /// </summary>
+    public static string NewId() => DateTime.Now.ToString("yyyyMMdd-HHmmssfff-", CultureInfo.InvariantCulture) + Guid.NewGuid().ToString("N")[..12];
 
     /// <summary>Writes the PNG and its sidecar (the PNG first, so an interrupted write leaves no sidecar without an image).</summary>
     /// <param name="entry">The metadata; its <see cref="GalleryEntry.Id"/> and <see cref="GalleryEntry.Created"/> name the files.</param>
