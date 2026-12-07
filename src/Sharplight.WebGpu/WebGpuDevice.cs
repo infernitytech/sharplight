@@ -14,7 +14,10 @@ namespace Sharplight.WebGpu;
 /// </summary>
 internal sealed class WebGpuDevice : IComputeDevice
 {
-    private readonly Dictionary<string, WebGpuPipeline> _pipelines = new(StringComparer.Ordinal);
+    // SHARPLIGHT_WEBGPU_PLAIN_ACCESS=0 keeps the relaxed atomic word accesses of kernels that need no atomics (#2132; an A/B switch).
+    private static readonly bool s_plainAccess = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_PLAIN_ACCESS") ?? true;
+
+    private readonly Dictionary<(string Kernel, uint ReadOnlySlots, string PointerSlots), WebGpuPipeline> _pipelines = [];
     private readonly CompilationArtifacts _ownArtifacts = new();
     private bool _disposed;
 
@@ -90,23 +93,53 @@ internal sealed class WebGpuDevice : IComputeDevice
     public DeviceProfile CreateProfile() => WebGpuCodeGenerator.CreateProfile(Info, Code.SubgroupSize, Code.LogicalSubgroups, Code.BufferSlots, Code.MaxSharedMemory, EnabledFeatures,
         Code.SubmissionBudgetMs, Code.ConcurrentWorkgroups, Info.Capabilities);
 
-    /// <summary>The pipeline of a kernel, created on first use (the WebGPU implementation compiles the WGSL then).</summary>
+    /// <summary>
+    /// The pipeline of a kernel for one launch shape, created on first use (the WebGPU implementation compiles the WGSL then): the slots of
+    /// <paramref name="readOnlySlots"/> bound read-only where the kernel's WGSL allows it (<see cref="WebGpuPipeline.ReadOnlySlots"/> says
+    /// which) and the pointer arguments' slots compiled in (<see cref="WgslSlotSpecialization"/>).
+    /// </summary>
+    /// <param name="kernel">The kernel.</param>
+    /// <param name="readOnlySlots">The slots the launch only reads (bit k = slot k); 0 for none.</param>
+    /// <param name="pointerSlots">The slot of each pointer argument, or empty to read them from the parameters.</param>
+    /// <param name="foldedGrid">True for the variant that runs grids above the device's workgroups per dimension (<see cref="WgslGridFold"/>).</param>
     /// <exception cref="WebGpuException">The WGSL does not compile on this device.</exception>
-    public WebGpuPipeline Pipeline(CompiledKernel kernel)
+    /// <exception cref="NotSupportedException"><paramref name="foldedGrid"/> and the kernel's entry point cannot be folded.</exception>
+    public WebGpuPipeline Pipeline(CompiledKernel kernel, uint readOnlySlots = 0, int[]? pointerSlots = null, bool foldedGrid = false)
     {
+        pointerSlots ??= [];
+        string slots = string.Join(',', pointerSlots) + (foldedGrid ? "|fold" : "");
         lock (Gate)
         {
-            if (_pipelines.TryGetValue(kernel.CacheKey, out var known))
+            if (_pipelines.TryGetValue((kernel.CacheKey, readOnlySlots, slots), out var known))
             {
                 return known;
             }
 
             string wgsl = Encoding.UTF8.GetString(kernel.Code);
             var source = WebGpuKernelSource.Parse(wgsl, Context.StandardSubgroups, DisableUniformityAnalysis);
+            string code = WgslSlotSpecialization.Apply(source.Wgsl, readOnlySlots, out uint applied);
+            if (applied != readOnlySlots && _pipelines.TryGetValue((kernel.CacheKey, applied, slots), out known))
+            {
+                return _pipelines[(kernel.CacheKey, readOnlySlots, slots)] = known;
+            }
+
+            if (s_plainAccess)
+            {
+                code = WgslSlotSpecialization.PlainAccess(code, out _);
+            }
+
+            code = WgslSlotSpecialization.ConstantSlots(code, pointerSlots);
+            if (foldedGrid && !WgslGridFold.TryApply(code, out code))
+            {
+                throw new NotSupportedException($"{kernel.Name}:{kernel.EntryPoint}: the entry point cannot run a grid above WebGPU's workgroups per dimension.");
+            }
+
             try
             {
-                var (pipeline, layout) = Context.CreateComputePipeline(source.Wgsl, source.EntryPoint, Code.BufferSlots);
-                return _pipelines[kernel.CacheKey] = new WebGpuPipeline(pipeline, layout);
+                var (pipeline, layout) = Context.CreateComputePipeline(code, source.EntryPoint, Code.BufferSlots, applied);
+                var created = new WebGpuPipeline(pipeline, layout, applied);
+                _pipelines[(kernel.CacheKey, applied, slots)] = created;
+                return _pipelines[(kernel.CacheKey, readOnlySlots, slots)] = created;
             }
             catch (WebGpuException e)
             {
@@ -126,7 +159,7 @@ internal sealed class WebGpuDevice : IComputeDevice
             }
 
             _disposed = true;
-            foreach (var p in _pipelines.Values)
+            foreach (var p in _pipelines.Values.Distinct())
             {
                 Context.ReleasePipeline(p.Pipeline);
                 Context.ReleaseBindGroupLayout(p.Layout);
