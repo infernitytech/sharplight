@@ -174,6 +174,11 @@ impl Panics {
 pub(crate) struct SyncPanics(std::sync::Mutex<Option<Box<dyn Any + Send>>>);
 
 impl SyncPanics {
+    /// Whether a callback panicked.
+    pub(crate) fn held(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
     pub(crate) fn guard(&self, f: impl FnOnce()) {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_some() {
