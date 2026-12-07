@@ -2,7 +2,8 @@
 
 `src/Sharplight.WebGpu` runs the Slang SIMT kernels (the Vulkan provider's kernels) through the standard `webgpu.h` C API.
 Its target is the browser (WebAssembly, #2092: emdawnwebgpu links `webgpu.h` into `dotnet.native.wasm`); on the desktop it runs over
-wgpu-native or Dawn's `webgpu_dawn`. Provider name `webgpu`; not registered by `SharplightDefaults` or the hosts yet.
+wgpu-native or Dawn's `webgpu_dawn`. Provider name `webgpu`; not registered by `SharplightDefaults` or the hosts yet. Browser build:
+see "Browser" below (#2130).
 
 ## Kernels: pointers emulated in WGSL
 
@@ -32,6 +33,52 @@ lowest used offset (aligned to `minStorageBufferOffsetAlignment`, at most `maxSt
 Params are 256-byte blocks in one buffer; unused slots get a dummy buffer; launches of a run share one compute pass.
 The device needs subgroups of one fixed size (`WebGpuContext.ProbeSubgroupSize` measures min / max): otherwise the adapter is
 reported unsupported. Not supported yet: weight streaming, sparse experts, input statistics, grids above 65,535 workgroups per axis.
+
+## Browser (#2130)
+
+A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workload, as in #2092) imports
+`src/Sharplight.WebGpu/browser/Sharplight.WebGpu.Browser.targets` (NuGet consumers get it through `buildTransitive` once the package ships):
+
+- **Linking**: `--use-port=emdawnwebgpu` (Dawn's `webgpu.h` over the browser's WebGPU, pinned by Emscripten 6.0.3; downloaded from Dawn's
+  GitHub releases on the first build). `browser/sharplight-webgpu.c` is a `NativeFileReference`: its file name makes `sharplight-webgpu`
+  a native module of the build, so `WgpuApi`'s `[LibraryImport("sharplight-webgpu")]` resolve statically (the generated pinvoke table);
+  `WebGpuLibrary` registers no resolver and probes no export in the browser. The C file stubs `wgpuDevicePoll` (wgpu-native only).
+- **Emscripten cache**: the workload's cache is frozen (`FROZEN_CACHE`), and a port needs a writable one. The targets copy it once to
+  `<LocalApplicationData>/sharplight/emscripten-cache-<version>/` (`SharplightWebGpuEmscriptenCache`; on macOS `~/Library/Application Support`)
+  without its `sanity.txt` (that names the toolchain's CI build path, and a mismatch makes Emscripten clear the whole cache).
+- **Waiting = JSPI** (decision): Core's compute path is synchronous (`ICompiledSegment.Execute` / `GetOutput`) and the main thread
+  cannot block, so instead of a Task-returning device API the build links with `-sJSPI` and lists Mono's thread-pool pump and timer tick
+  (`mono_background_exec`, `mono_wasm_execute_timer`) in `JSPI_EXPORTS`. Managed code running in a thread-pool work item or timer may
+  suspend in emdawnwebgpu's `wgpuInstanceWaitAny` (an async import; `WebGpuContext` uses the timed-wait path because the library has no
+  `wgpuDevicePoll`) while the page keeps running. `browser/sharplight-webgpu-jspi.js` (`--pre-js`) serializes the two exports: only one
+  stack may be suspended at a time (Mono's interpreter stack and the C shadow stack are LIFO). Rules for apps: **run WebGPU work on the
+  thread pool** — `await Task.Run(...)` around model loads (pipeline creation pops error scopes) and device opening; Sharplight's async
+  task APIs (`ITextGenerator.GenerateAsync`, `BackgroundCompute`) already run their compute there. Code entered from JavaScript directly
+  (a `[JSExport]` method's synchronous part, a JS promise continuation) runs nested and must not wait for WebGPU. Needs Chrome / Edge 137+
+  (JSPI shipped there); Firefox / Safari lack JSPI. Asyncify was rejected: it would instrument the whole Mono runtime.
+- **Callbacks**: Mono's generated native-to-managed thunks pass a by-value struct argument (`WGPUStringView` in every request callback)
+  as the address of the pointer the wasm32 C ABI passes; `WgpuCallbacks` registers variants taking `WgpuStringView*` in the browser.
+- **Kernels**: Slang does not run in WebAssembly. The host precompiles the package for the browser's device profile
+  (`IComputeDevice.CreateProfile()` → `DeviceProfile.ToJson()` in the browser, `PackageTools.PrecompileAsync(..., PrecompileTarget.Profile(webGpuProvider, profile))`
+  on the host, code target `wgsl_sg<N>_s<slots>`); the load then finds every kernel in the package. The subgroup size and slot count must
+  match the browser's adapter, so a package carries one set per target it should run on. Tint (Dawn) needs two things naga does not:
+  `diagnostic(off, subgroup_uniformity);` (added by `WebGpuKernelSource` with the standard `subgroups` feature) and barriers in provably
+  uniform control flow — kernels that leave early on a value loaded through an emulated pointer (read-write storage, e.g. the decode
+  attention's row table) fail. `WebGpuProviderOptions.DisableUniformityAnalysis` adds `enable chromium_disable_uniformity_analysis;`,
+  which Chrome accepts only with `--enable-unsafe-webgpu` (#2146 makes the kernels uniform-provable).
+- **SwiftShader** (Chrome's CPU adapter, `--use-webgpu-adapter=swiftshader --enable-unsafe-swiftshader`: subgroups, size 4, profile
+  `wgsl_sg4_s9`) is the test adapter (no GPU touched), but its shader compiler is slow on the emulated-pointer kernels: every pointer
+  access is a switch over the slots. With two switches per narrow store (`sl_wg_store_narrow`), `rope_row` compiled for ~45 s and the
+  GPU process died (`exit_code=5`; the request fails with "Instance dropped"). One switch per store fixes that. The decode attention's
+  pipeline still crashes the GPU process, within seconds (#2147).
+
+`tools/webgpu-browser/run.sh MODEL [TOKENS]` (projects not in the slnx): publishes `Sharplight.WebGpuBrowser`, reads the profile from
+headless Chrome (`CHROME=<binary>`, SwiftShader unless `GPU=1`), precompiles the converted model on the host (`Sharplight.WebGpuBrowser.Host
+prepare`), generates in Chrome through `ITextGenerator` and compares the ids with the host CPU (`... reference`; WebGpuLlmTests' prompt).
+`serve.py` serves the page and prints the lines it POSTs to `/log`. Chrome for Testing: `chrome-mac-arm64.zip` / `chrome-linux64.zip`
+from `googlechromelabs.github.io/chrome-for-testing`. Status (2026-12-07, Mac mini, Chrome 158, SwiftShader): device, subgroup probe
+(dispatch + `mapAsync` readback), profile, package load and the first kernels run; generation stops at the decode attention's pipeline
+(#2147); a run on a real GPU is #2148.
 
 ## wgpu-native quirks (v29)
 

@@ -1,0 +1,4 @@
+<Project>
+  <!-- NuGet consumers of Sharplight.WebGpu: browser-wasm apps get the emdawnwebgpu / JSPI build integration (#2130, docs/notes/webgpu.md "Browser"). -->
+  <Import Project="$(MSBuildThisFileDirectory)../browser/Sharplight.WebGpu.Browser.targets" Condition="'$(RuntimeIdentifier)' == 'browser-wasm'" />
+</Project>

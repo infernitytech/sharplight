@@ -20,4 +20,13 @@ public sealed class WebGpuProviderOptions
     /// Device memory the placement may plan with, in bytes; 0 (default) for 8 GiB. WebGPU does not report the memory of a device.
     /// </summary>
     public long MemoryBytes { get; set; }
+
+    /// <summary>
+    /// True to compile every kernel with Chromium's <c>enable chromium_disable_uniformity_analysis;</c> extension (#2130). Tint (Dawn,
+    /// Chrome) rejects a <c>workgroupBarrier</c> after control flow that depends on a value loaded through an emulated pointer (a read-write
+    /// storage buffer), which kernels such as the decode attention use; the extension turns that analysis off. Chrome accepts it only with
+    /// unsafe WebGPU APIs (<c>--enable-unsafe-webgpu</c> / Dawn's <c>allow_unsafe_apis</c>), so it is for development and tests until the
+    /// kernels prove their uniformity (docs/notes/webgpu.md "Browser").
+    /// </summary>
+    public bool DisableUniformityAnalysis { get; set; }
 }

@@ -76,6 +76,7 @@
 #define SL_WG_STORE(buf) buf[w].store(v)
 #define SL_WG_AND(buf) buf[w].and(v)
 #define SL_WG_OR(buf) buf[w].or(v)
+#define SL_WG_AND_OR(buf) buf[w].and(a); buf[w].or(v)
 #define SL_WG_ADD(buf) r = buf[w].add(v)
 #define SL_WG_MAX(buf) r = buf[w].max(v)
 #define SL_WG_MIN(buf) r = buf[w].min(v)
@@ -221,9 +222,12 @@ void sl_wg_store_narrow(uint b, uint o, uint bytes, uint v)
 {
     uint shift = (o & 3u) * 8u;
     uint mask = (bytes == 1u ? 0xffu : 0xffffu) << shift;
-    uint word = o & ~3u;
-    sl_wg_and(b, word, ~mask);
-    sl_wg_or(b, word, (v << shift) & mask);
+    // One slot switch for both halves (#2130): two switches per narrow store made SwiftShader's compile time explode (a kernel with four
+    // f16 stores in a loop, rope_row, ran into Chrome's GPU process limit).
+    uint w = o >> 2;
+    uint a = ~mask;
+    v = (v << shift) & mask;
+    SL_WG_SWITCH(SL_WG_AND_OR)
 }
 
 /// An element type of an emulated pointer: its size in bytes and how a value of type V is loaded and stored.
