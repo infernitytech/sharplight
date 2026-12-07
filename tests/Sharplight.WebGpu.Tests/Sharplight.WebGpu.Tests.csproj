@@ -12,6 +12,9 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Sharplight.WebGpu/Sharplight.WebGpu.csproj" />
+    <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Cpu/Sharplight.Cpu.csproj" />
+    <ProjectReference Include="../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
     <!-- The graph builder and weight helpers of the GPU kernel suite. -->
     <Compile Include="../Sharplight.Vulkan.Tests/TG.cs" Link="Shared/TG.cs" />
     <Compile Include="../Shared/MemSource.cs" Link="Shared/MemSource.cs" />

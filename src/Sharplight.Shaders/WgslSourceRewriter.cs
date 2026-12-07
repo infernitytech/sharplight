@@ -16,7 +16,7 @@ namespace Sharplight.Shaders;
 internal static partial class WgslSourceRewriter
 {
     /// <summary>Version of the rewrite, part of every WGSL cache key and of the rewritten library's folder.</summary>
-    public const string Version = "wgsl-rewrite-3";
+    public const string Version = "wgsl-rewrite-5";
 
     /// <summary>The library file every rewritten source includes first.</summary>
     public const string PreludeFile = "wgsl_ptr.slang";
@@ -180,6 +180,14 @@ internal static partial class WgslSourceRewriter
         return sb.ToString();
     }
 
+    private static int LineStart(string s, int index)
+    {
+        return s.LastIndexOf('\n', index) + 1;
+    }
+
+    [GeneratedRegex(@"^\s*#\s*define\s+\w+\([^()]*\)$")]
+    private static partial Regex MacroHead();
+
     private static bool IsUnaryPosition(string s, int star)
     {
         int j = star - 1;
@@ -194,6 +202,12 @@ internal static partial class WgslSourceRewriter
         }
 
         char p = s[j];
+        if (p == ')' && MacroHead().IsMatch(s.AsSpan(LineStart(s, j), j + 1 - LineStart(s, j))))
+        {
+            // `#define STORE(ptr, value) *(ptr) = (value)`: the star opens the macro body.
+            return true;
+        }
+
         if (p is '=' or '(' or ',' or ';' or '{' or '}' or '+' or '-' or '/' or '!' or '?' or ':' or '&' or '|' or '<' or '>' or '[' or '\n' or '*' or '%' or '^' or '~')
         {
             // `a++ * b`, `x-- * y` are binary; so is `>` closing a template argument list, which kernels do not multiply after.

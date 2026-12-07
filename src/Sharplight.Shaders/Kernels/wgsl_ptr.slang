@@ -397,6 +397,19 @@ struct SlF16x4 : ISlElem
 }
 
 /// An emulated pointer: storage buffer slot `b` (binding 1 + b) and byte offset `o`. Eight bytes, the size of a Vulkan device address.
+/// `nullptr` (rewritten to `SlNull()`): converts implicitly to every `SlPtr<E>` as slot 0, offset 0.
+struct SlNullPtr
+{
+    uint unused;
+};
+
+SlNullPtr SlNull()
+{
+    SlNullPtr n;
+    n.unused = 0;
+    return n;
+}
+
 struct SlPtr<SlE : ISlElem>
 {
     uint b;
@@ -413,6 +426,14 @@ struct SlPtr<SlE : ISlElem>
     {
         b = address >> SL_WG_OFFSET_BITS;
         o = address & SL_WG_OFFSET_MASK;
+    }
+
+    /// `nullptr`; callees never read through it.
+    __implicit_conversion(150)
+    __init(SlNullPtr n)
+    {
+        b = 0;
+        o = 0;
     }
 
     /// A reinterpreting cast `(T*)q`.
