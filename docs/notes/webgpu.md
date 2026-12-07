@@ -47,6 +47,7 @@ identifiers (`N`, `K`, `T`, ...), so everything in the prelude is `sl_` / `Sl`-p
 
 RTX 4090, wgpu-native v29, driver 610.57 (#2131): the device has subgroups (wgpu's native feature) of 32 lanes, so it runs natively.
 Only the adapter info's `subgroupMinSize` / `MaxSize` are 0. #2093 noted "no subgroups" on NVIDIA, which would now give the none mode.
+Kernel suite results and decode speed per mode: [benchmarks/2131.md](../benchmarks/2131.md). One-lane subgroups decode about 2.2x slower.
 
 `WebGpuKernelSource` post-processes the WGSL per device: drops `enable subgroups;` when subgroups come from wgpu-native's native
 feature (naga rejects the directive) and wraps `subgroupShuffle*` lanes in `u32(...)` (naga rejects Slang's `i32`).
