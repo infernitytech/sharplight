@@ -38,9 +38,9 @@ public sealed record PerformanceOptions
     public bool? Bf16GatedActivations { get; init; }
 
     /// <summary>
-    /// Whether FP8 and f16 / bf16 weight GEMMs store the outputs that only an attention layer's fused q / k norm + RoPE + cache write and plain
-    /// elementwise groups read (the q / k / v projections, a gated attention's output gate) as bf16 at prompt sizes (#1373, #1558, #1914).
-    /// Null (default): FP8 GEMMs under every precision but <see cref="MatrixPrecision.Full"/>, f16 / bf16 GEMMs only under
+    /// Whether FP8, NVFP4 and f16 / bf16 weight GEMMs store the outputs that only an attention layer's fused q / k norm + RoPE + cache write and plain
+    /// elementwise groups read (the q / k / v projections, a gated attention's output gate) as bf16 at prompt sizes (#1373, #1558, #1914; NVFP4,
+    /// #1963: at every step). Null (default): FP8 and NVFP4 GEMMs under every precision but <see cref="MatrixPrecision.Full"/>, f16 / bf16 GEMMs only under
     /// <see cref="MatrixPrecision.Reduced"/>. True: every precision; false: f32 outputs.
     /// </summary>
     public bool? Bf16ProjectionOutputs { get; init; }
