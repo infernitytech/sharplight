@@ -40,6 +40,14 @@
 // partials [F8N_KS][T][N] at y (Y_STRIDE == N), then counts itself in arrivals[tile] (the tile's slot, zero before the launch); the last
 // block of a tile resets it and adds the tile's partials in slice order, ((0 + p0) + p1) + ... (as matmul.slang's splitk_reduce), into
 // yout (dense rows of N).
+// DUAL with F8N_KS (#1958): the partials of slice z are rows of 2 F8N_PN floats (w's sums of outputs F8N_PN0 + c in column c, w2's in
+// F8N_PN + c); the fix-up adds both matrices' slices in slice order and stores F8N_EPI2 of the totals into yout (rows of Y_STRIDE).
+// F8N_KSW (#1958; DUAL with F8N_KS, one token tile, a 1-D grid of F8N_KSW + (tiles - F8N_KSW) F8N_KS blocks): the tail split. Blocks
+// [0, F8N_KSW) take weight tile blockIdx.x whole (all K blocks, F8N_EPI2 stored into yout as without a split); the tiles after them are
+// split into F8N_KS slices, block F8N_KSW + q taking slice q % F8N_KS of tile F8N_KSW + q / F8N_KS, with the split's partials (F8N_PN0 =
+// F8N_KSW (F8N_BN / 2)) and fix-up. The hardware hands blocks out in index order, so the whole tiles fill the full waves and the slices
+// the last, short one (one block per SM: its blocks would otherwise leave most SMs idle, while each SM streams its tile at the pace of
+// one block). The split tiles' outputs round differently from the whole tiles' (f32 slices added at the end), the same run to run.
 // F8N_SLICES (#1508; same restrictions except F8N_RES (#1648: the store adds the residual to the total), not with F8N_KS): the same slices in one block: the K blocks of each slice are summed into
 // fresh accumulators, which are then added to a running total in slice order, ((0 + s0) + s1) + ..., and the total is stored: the
 // split launch and its reduction's result bit for bit, without the partials (batch-invariant serving: one split for every row count).
@@ -103,8 +111,8 @@
 #ifndef F8N_SLICES
 #define F8N_SLICES 1
 #endif
-#if (F8N_KS > 1 || F8N_SLICES > 1) && (MULTI || DUAL || Y16_MIN || (F8N_KS > 1 && (F8N_RES || F8N_SLICES > 1)))
-#error "gemm_fp8_native: F8N_KS / F8N_SLICES only in the single-matrix f32 form, one of them (F8N_RES with F8N_SLICES only)"
+#if (F8N_KS > 1 || F8N_SLICES > 1) && (MULTI || Y16_MIN || (F8N_SLICES > 1 && DUAL) || (F8N_KS > 1 && (F8N_RES || F8N_SLICES > 1)))
+#error "gemm_fp8_native: F8N_KS / F8N_SLICES only in the f32 forms without MULTI (F8N_SLICES not with DUAL), one of them (F8N_RES with F8N_SLICES only)"
 #endif
 #if (K / 128) % F8N_KS != 0 || (K / 128) % F8N_SLICES != 0
 #error "gemm_fp8_native: F8N_KS / F8N_SLICES must divide the K blocks"
@@ -115,6 +123,16 @@
 #ifndef F8N_KADD
 #define F8N_KADD 0
 #endif
+#ifdef F8N_KSW
+#if F8N_KS < 2 || !DUAL || F8N_BLOCK_SCALED
+#error "gemm_fp8_native: F8N_KSW needs F8N_KS and DUAL, not F8N_BLOCK_SCALED"
+#endif
+// The K split's partials cover the outputs from F8N_PN0 on, F8N_PN of each matrix (F8N_KSW: the tiles after the whole ones).
+#define F8N_PN0 (F8N_KSW * (F8N_BN / 2))
+#else
+#define F8N_PN0 0
+#endif
+#define F8N_PN (N - F8N_PN0)
 // Weight rows per block: 128, or 64 for decode batches (twice the blocks for the same weights, so the last wave is shorter).
 #ifndef F8N_BN
 #define F8N_BN 128
@@ -339,8 +357,21 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     // Blocks in groups of 16 token tiles that walk all weight tiles: the group's activations stay in L2 while the weights stream.
     const f8n_u32 id = blockIdx.y * gridDim.x + blockIdx.x, groupBlocks = 16 * gridDim.y;
     const f8n_u32 first = id / groupBlocks * 16, groupRows = min(gridDim.x - first, 16u);
+#ifdef F8N_KSW
+    // Tail split (one token tile): blocks [0, F8N_KSW) take weight tile blockIdx.x whole; the others the K slices of the tiles after them,
+    // F8N_KS blocks per tile (slice z = (blockIdx.x - F8N_KSW) % F8N_KS).
+    const bool skWhole = blockIdx.x < F8N_KSW;
+    const f8n_u32 skTile = skWhole ? blockIdx.x : F8N_KSW + (blockIdx.x - F8N_KSW) / F8N_KS;
+    const f8n_u32 skZ = skWhole ? 0 : (blockIdx.x - F8N_KSW) % F8N_KS;
+    const f8n_u32 t0 = 0;
+    f8n_u32 n0 = skTile * F8N_BOUT;
+    (void)id;
+    (void)first;
+    (void)groupRows;
+#else
     const f8n_u32 t0 = (first + id % groupBlocks % groupRows) * F8N_BM;
     f8n_u32 n0 = id % groupBlocks / groupRows * F8N_BOUT;
+#endif
     // The block's matrix, output, outputs and output row stride (MULTI: the member its weight tile lies in).
     const f8n_u8* wb = p.w;
     float* yb = p.y;
@@ -368,11 +399,30 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     ys = nb;
 #endif
     // The block's K blocks: kbase .. kbase + nk - 1 (F8N_KS: slice blockIdx.z, whose partials start at y + z T N).
+#ifdef F8N_KSW
+    const f8n_u32 nk = skWhole ? K / 128 : K / 128 / F8N_KS;
+    const f8n_u32 kbase = skZ * (K / 128 / F8N_KS);
+    if (skWhole)
+    {
+        yb = p.yout;
+    }
+    else
+    {
+        ys = 2 * F8N_PN;
+        yb += (f8n_u64)skZ * p.T * 2 * F8N_PN;
+    }
+#elif F8N_KS > 1
     const f8n_u32 nk = K / 128 / F8N_KS;
-#if F8N_KS > 1
     const f8n_u32 kbase = blockIdx.z * nk;
-    yb += (f8n_u64)blockIdx.z * p.T * N;
+#if DUAL
+    // DUAL: slice z's partials of both matrices, rows of 2 N (w's sums in columns [0, N), w2's in [N, 2 N)).
+    ys = 2 * F8N_PN;
+    yb += (f8n_u64)blockIdx.z * p.T * 2 * F8N_PN;
 #else
+    yb += (f8n_u64)blockIdx.z * p.T * N;
+#endif
+#else
+    const f8n_u32 nk = K / 128;
     const f8n_u32 kbase = 0;
 #endif
     const f8n_u8* sx = p.x + (f8n_u64)XCAP * F8N_RS;
@@ -761,6 +811,17 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             for (int j = 0; j < F8N_FN; j += 2)
             {
                 f8n_u32 n = n0 + (wn * F8N_TN) / 2 + (j / 2) * 8 + c4 * 2;
+#if F8N_KS > 1
+                // The slice's partial sums of both matrices; the fix-up applies F8N_EPI2 to the totals (N is a multiple of 128: no odd tail).
+#ifdef F8N_KSW
+                if (!skWhole)
+#endif
+                {
+                    f8n_st2(yr + (n - F8N_PN0), acc[i][j][h * 2], acc[i][j][h * 2 + 1], live);
+                    f8n_st2(yr + F8N_PN + (n - F8N_PN0), acc[i][j + 1][h * 2], acc[i][j + 1][h * 2 + 1], live);
+                    continue;
+                }
+#endif
                 float v0 = F8N_EPI2(acc[i][j][h * 2], acc[i][j + 1][h * 2]);
                 float v1 = F8N_EPI2(acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2 + 1]);
 #else
@@ -791,11 +852,21 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #if F8N_KS > 1
     // The split's fix-up: the last block of the output tile to arrive sums its slices (the stores above made visible first).
     __shared__ f8n_u32 f8nLast;
+#ifdef F8N_KSW
+    if (skWhole)
+    {
+        return;
+    }
+#endif
     __threadfence();
     __syncthreads();
     if (tid == 0)
     {
+#ifdef F8N_KSW
+        const f8n_u32 tile = skTile;
+#else
         const f8n_u32 tile = blockIdx.y * gridDim.x + blockIdx.x;
+#endif
         const bool last = atomicAdd(p.arrivals + tile, 1u) + 1 == F8N_KS;
         if (last)
         {
@@ -810,6 +881,44 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
     }
 
     __threadfence();
+#if DUAL
+    // Both matrices' slices summed in slice order, then F8N_EPI2 into yout (rows of Y_STRIDE).
+    const f8n_u64 sliceElems = (f8n_u64)p.T * 2 * F8N_PN;
+    for (f8n_u32 i = tid; i < F8N_BM * F8N_BOUT / 4; i += F8N_THREADS)
+    {
+        const f8n_u32 t = t0 + i / (F8N_BOUT / 4), n = n0 + (i % (F8N_BOUT / 4)) * 4;
+        if (t < p.T && n < N)
+        {
+            const f8n_u64 o = (f8n_u64)t * 2 * F8N_PN + (n - F8N_PN0);
+            float4 a = make_float4(0.0f, 0.0f, 0.0f, 0.0f), b = a;
+#pragma unroll
+            for (int z = 0; z < F8N_KS; z++)
+            {
+                const float4 qa = __ldcg((const float4*)(p.y + z * sliceElems + o));
+                const float4 qb = __ldcg((const float4*)(p.y + z * sliceElems + o + F8N_PN));
+                a.x = __fadd_rn(a.x, qa.x);
+                a.y = __fadd_rn(a.y, qa.y);
+                a.z = __fadd_rn(a.z, qa.z);
+                a.w = __fadd_rn(a.w, qa.w);
+                b.x = __fadd_rn(b.x, qb.x);
+                b.y = __fadd_rn(b.y, qb.y);
+                b.z = __fadd_rn(b.z, qb.z);
+                b.w = __fadd_rn(b.w, qb.w);
+            }
+#if F8N_BLOCK_SCALED
+            a.x *= f8n_wres(p.w, n);
+            a.y *= f8n_wres(p.w, n + 1);
+            a.z *= f8n_wres(p.w, n + 2);
+            a.w *= f8n_wres(p.w, n + 3);
+            b.x *= f8n_wres(p.w2, n);
+            b.y *= f8n_wres(p.w2, n + 1);
+            b.z *= f8n_wres(p.w2, n + 2);
+            b.w *= f8n_wres(p.w2, n + 3);
+#endif
+            *(float4*)(p.yout + (f8n_u64)t * Y_STRIDE + n) = make_float4(F8N_EPI2(a.x, b.x), F8N_EPI2(a.y, b.y), F8N_EPI2(a.z, b.z), F8N_EPI2(a.w, b.w));
+        }
+    }
+#else
     const f8n_u64 sliceElems = (f8n_u64)p.T * N;
     for (f8n_u32 i = tid; i < F8N_BM * F8N_BN / 4; i += F8N_THREADS)
     {
@@ -836,5 +945,6 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             *(float4*)(p.yout + o) = v;
         }
     }
+#endif
 #endif
 }

@@ -2236,6 +2236,13 @@ internal static class DiagnosticSwitches
     public static int? Fp8DecodeSplitRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_FP8_DECODE_SPLIT_ROWS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_FP8_DUAL_TAIL_SPLIT=0</c> (#1958): decode batches of the dual FP8 gate / up GEMM keep the decode form's tiles where the
+    /// last wave of blocks is short, instead of the tail split (whole tiles in the full waves, K slices of the rest;
+    /// GraphLowerer.NativeFp8DualTailSplit). Null: on.
+    /// </summary>
+    public static bool? Fp8DualTailSplit { get; } = ReadBool("SHARPLIGHT_FP8_DUAL_TAIL_SPLIT");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: where the device has <c>block_scaled_fp8</c>, run the 128-row tiles of the FP8 GEMM on the
     /// block-scaled MMA (<c>gemm_fp8_tma.cu</c> with <c>F8N_BLOCK_SCALED</c>) with power-of-two activation scales and E4M3 weights requantized to power-of-two scales at
     /// load (rows with one scale per row keep it, its mantissa applied in the epilogue, #1339) (1, the default since 2026-11-23 where a segment has such weights), or keep the f32 scales (0). Null: the default (on where it

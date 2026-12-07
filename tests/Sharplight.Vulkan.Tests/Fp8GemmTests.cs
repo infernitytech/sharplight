@@ -290,7 +290,8 @@ public sealed class Fp8GemmTests
     /// The gate / up pair (SiLU · mul) at decode sizes on grouped E4M3 weights: from 9 rows the dual decode form of the hand-written
     /// FP8 GEMM with the epilogue in its store (the skinny GEMM serves 1-8 rows), against the CPU. On CUDA 9-16 rows run the dual form of
     /// <c>gemm_fp8_decode.cu</c> (N = 2048 with four weight fragments per warp; up to 32 rows on four token fragments with
-    /// <c>SHARPLIGHT_FP8_DECODE_MAX_ROWS=32</c>).
+    /// <c>SHARPLIGHT_FP8_DECODE_MAX_ROWS=32</c>). N = 12288 (384 tiles of 32 outputs) runs the tail split of #1958 where the tiles leave a short
+    /// last wave (RTX 5090: 340 whole tiles, 44 in two K slices, for both the 32-row tiles at 24 rows and the 64-row tiles at 48 / 64).
     /// </summary>
     [Theory]
     [InlineData(4, 384)]
@@ -301,6 +302,9 @@ public sealed class Fp8GemmTests
     [InlineData(16, 2048)]
     [InlineData(32, 2048)]
     [InlineData(40, 384)]
+    [InlineData(24, 12288)]
+    [InlineData(48, 12288)]
+    [InlineData(64, 12288)]
     public void DualDecodeRowsGroupedWeights(int t, int n)
     {
         Gpu.Require();

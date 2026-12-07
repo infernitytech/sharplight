@@ -1,0 +1,26 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 24, vocab 151936, device sampling: True, KV paged 3072 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps (+ 1000 ms on Vulkan / CUDA after a pause); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 24 | 24.1 | 367 / 0 | 10.13 / 10.15, 10.08; mean 10.23 ± 0.33 |
+--- profile batch 24 (greedy)
+GPU time 198.64 ms
+    82.399 ms  41.5%    720x  min    111.8 us  attention attn_decode_native T=24,U=24,R=24,empty_runs=0|2,3
+    47.631 ms  24.0%    720x  min     65.1 us  matmul2 [4096→12288]x2 f8e4m3_b128g fused[Silu,Mul] fp8 native tail-split gemm_fp8_native T=24,U=24,R=24,empty_runs=0|2,3
+    29.070 ms  14.6%    720x  min     38.5 us  matmul [12288→4096] f8e4m3_b128g fp8 native gemm_fp8_native T=24,U=24,R=24,empty_runs=0|2,3
+    12.849 ms   6.5%    720x  min     17.3 us  matmul [4096→4096+1024+1024] f8e4m3_b128g native gemm_fp8_native T=24,U=24,R=24,empty_runs=0|2,3
+     9.312 ms   4.7%    720x  min     12.4 us  matmul [4096→4096] f8e4m3_b128g fp8 native gemm_fp8_native T=24,U=24,R=24,empty_runs=0|2,3
+     8.709 ms   4.4%     20x  min    434.3 us  matmul [4096→151936] q8_0r gemm_cm2 T=24,U=24,R=24,empty_runs=0|2,3
+     3.999 ms   2.0%   1440x  min      2.3 us  fused[Add]+RmsNorm main T=24,U=24,R=24,empty_runs=0|2,3
+     1.920 ms   1.0%    720x  min      2.4 us  rope+qkv+cache_write rope_qkv T=24,U=24,R=24,empty_runs=0|2,3
+     1.094 ms   0.6%    720x  min      1.4 us  matmul [12288→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=24,U=24,R=24,empty_runs=0|2,3
+     0.913 ms   0.5%    720x  min      1.2 us  matmul [4096→4096] f8e4m3_b128g x→fp8 quantize_fp8 T=24,U=24,R=24,empty_runs=0|2,3
+     0.537 ms   0.3%     20x  min     26.6 us  sample sample T=24,U=24,R=24,empty_runs=0|2,3
+     0.067 ms   0.0%     40x  min      1.5 us  gather gather T=24,U=24,R=24,empty_runs=0|2,3
+     0.062 ms   0.0%     20x  min      3.0 us  matmul [4096→151936] q8_0r f16 range f16_range_unscale T=24,U=24,R=24,empty_runs=0|2,3
+     0.048 ms   0.0%     20x  min      2.4 us  RmsNorm main T=24,U=24,R=24,empty_runs=0|2,3
+     0.032 ms   0.0%     20x  min      1.6 us  matmul [4096→151936] q8_0r x→ranged f16 to_f16_ranged T=24,U=24,R=24,empty_runs=0|2,3
+
+profile scale: profiled 9.93 ms GPU per step (mean of 20; min 9.92); unprofiled before 10.08 min / 10.10 median (30 steps), after 10.17 min / 10.17 median (5 steps): profile / unprofiled 0.983 (median of the unprofiled steps). The step's own GPU time varies between runs with the device's clocks (power cap): compare per-kernel sums with the unprofiled step of the same run, not of another.
+clock warm-ups: 1, 1.0 s

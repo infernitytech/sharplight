@@ -62,6 +62,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   takes stay on it). Bit for bit the 128-row tile's results; `SHARPLIGHT_NATIVE_FP8_WIDE=0` off. **Ablation pitfall:** ptxas deletes
   `asm volatile` loads and MMAs whose results are dead, so a "no MMA" or "no store" ablation must keep the results live (an XOR of the
   fragments, a store under a condition the compiler cannot fold), or it measures an empty loop (`abl/mkabl.py`).
+- FP8 decode tiles and short last waves (#1958, docs/benchmarks/1958.md, `bench/results/s1958/harness`): a block of `gemm_fp8_native.cu`'s
+  decode form streams its weight tile at about the same pace whether or not the other SMs are busy, so a last wave of 44 of 170 blocks costs
+  65 % of a full one. The dual gate / up pair takes a tail split (`F8N_KSW`, `NativeFp8DualTailSplit`): whole tiles in the full waves, K
+  slices of the rest (fix-up by the last slice), in a 1-D grid in that order. Static stream-K over persistent blocks lost (the SMs' shares
+  of memory bandwidth differ by up to 15 %, a static split ends on the slowest), and so did persistent blocks with a work counter. Time
+  decode GEMMs with "rotating cold" launches (back to back over several weight copies, in a CUDA graph): a single launch after an L2 flush by
+  memset runs against dirty-line write-backs and reads 10 µs slower than in the step.
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation

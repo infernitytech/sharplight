@@ -471,7 +471,7 @@ internal sealed partial class GraphLowerer
         }
         else
         {
-            stages = tileRows == 64 ? 4 : 3;
+            stages = NativeFp8DecodeStages(tileRows);
         }
 
         var kernel = _compiler.CompileCuda("gemm_fp8_native.cu", dualEpilogue ?? "", "gemm_fp8_native", NativeFp8Threads, stages * (tileRows + columns) * 132,
@@ -483,6 +483,9 @@ internal sealed partial class GraphLowerer
 
         return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), tileRows), Grid.Div(n, dual ? columns / 2 : columns), (uint)kSplit));
     }
+
+    /// <summary>Default stages of the cp.async ring of <c>gemm_fp8_native.cu</c>'s tiles of <paramref name="tileRows"/> tokens (its F8N_STAGES default).</summary>
+    private static int NativeFp8DecodeStages(int tileRows) => tileRows == 64 ? 4 : 3;
 
     /// <summary>
     /// K blocks of its weight rows each block of the decode form asks L2 for before it waits for the launch that writes x (when it runs

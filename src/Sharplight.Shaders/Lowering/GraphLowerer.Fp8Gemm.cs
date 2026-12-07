@@ -298,6 +298,97 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// The tail split of the hand-written dual FP8 GEMM (#1958, <c>gemm_fp8_native.cu</c> with <c>F8N_KSW</c>) for the decode batches of
+    /// <paramref name="minRows"/> to <paramref name="maxRows"/> rows its 32- and 64-row token tiles serve (above the deep ring's and the
+    /// streaming GEMM's rows): where the tiles fill whole waves and leave a short last one (<see cref="NativeFp8DualTailSplit"/>), the
+    /// full waves' tiles run whole and the rest as K slices whose last block adds them and stores the epilogue. Returns the row counts
+    /// the emitted launch serves.
+    /// </summary>
+    private Func<long, bool> EmitNativeFp8DualTailSplit(string label, Node[] nodes, TensorRef quantized, TensorRef weightA, TensorRef weightB,
+        TensorRef y, long n, long k, string cudaEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows, TensorRef x, long rowsPerLead)
+    {
+        int columns = NativeFp8DecodeColumns;
+        if (!(DiagnosticSwitches.Fp8DualTailSplit ?? true) || columns == NativeFp8Tile || BatchInvariantFp8(weightA.Type, n, k) || NativeFp8BlockScaledTiles
+            || _opt.ComputeUnits <= 0)
+        {
+            return _ => false;
+        }
+
+        long streamedMax = UseFp8DecodeKernel(n, k) ? Fp8DecodeKernelMaxRows : 0;
+        long tiles = n / (columns / 2);
+        var bands = new List<(int TileRows, long Min, long Max, long Whole, int Split)>();
+        foreach (var (tileRows, lo, hi) in new[] { (32, NativeFp8DeepMaxRows + 1, NativeFp8ShortTileMaxRows), (64, NativeFp8ShortTileMaxRows + 1, NativeFp8DecodeFormMaxRows) })
+        {
+            long bandMin = Math.Max(Math.Max(lo, minRows), streamedMax + 1), bandMax = Math.Min(hi, maxRows);
+            long stageBytes = NativeFp8DecodeStages(tileRows) * (tileRows + columns) * 132L;
+            long blocksPerSm = Math.Max(1, (_opt.MaxSharedMemory + 1024) / (stageBytes + 1024));
+            var (whole, split) = NativeFp8DualTailSplit(tiles, k / 128, _opt.ComputeUnits * blocksPerSm);
+            if (bandMin <= bandMax && split > 1)
+            {
+                bands.Add((tileRows, bandMin, bandMax, whole, split));
+            }
+        }
+
+        if (bands.Count == 0)
+        {
+            return _ => false;
+        }
+
+        bool Serves(long r) => bands.Any(band => r >= band.Min && r <= band.Max);
+        var variants = bands.Select(band =>
+        {
+            var extra = new Dictionary<string, string>
+            {
+                ["F8N_KS"] = band.Split.ToString(CultureInfo.InvariantCulture),
+                ["F8N_KSW"] = band.Whole.ToString(CultureInfo.InvariantCulture),
+            };
+            var v = NativeFp8Variant(n, k, cudaEpilogue, xcap, band.TileRows, columns, b => rows(b) >= band.Min && rows(b) <= band.Max, rows, extra);
+            var grid = new Grid((uint)(band.Whole + (tiles - band.Whole) * band.Split), 1, 1);
+            return v with { Grid = _ => grid };
+        }).ToArray();
+        // The slices' partials: per slice and row both matrices' outputs of the split tiles.
+        long scratchBytes = bands.Max(band => band.Split * (n - band.Whole * (columns / 2)) * 2) * maxRows * 4;
+        var scratch = SplitScratch(scratchBytes);
+        var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        var arrivals = SplitArrivals(tiles);
+        Emit(label, nodes, variants,
+            [Pointer(quantized), Pointer(weightA), Pointer(weightB), new PointerArg(scratch, 0), Pointer(y), Pointer(arrivals), TokenArg(x, rowsPerLead)],
+            [quantized, weightA, weightB], [partial, y, arrivals]);
+        return Serves;
+    }
+
+    /// <summary>
+    /// The tail split of a dual FP8 decode launch of <paramref name="tiles"/> weight tiles of <paramref name="blocksK"/> K blocks on
+    /// <paramref name="wave"/> blocks at once (#1958): when the tiles fill at least one whole wave and leave a short last one, the whole
+    /// waves' tiles run whole (<c>Whole</c>) and the rest in the most equal K slices (<c>Split</c>: a divisor of the K blocks, at least
+    /// <see cref="BatchInvariantFp8MinSliceBlocks"/> each) whose blocks still fit one wave; split 1: none (also when the estimate, in K blocks per
+    /// SM, gains less than <see cref="StreamKMinGain"/>). One block streams its tile at about the same pace whether or not the other SMs
+    /// are busy, so a short last wave costs nearly a full one: RTX 5090, Qwen3-8B gate / up [4096 → 2 x 12288] (384 tiles of 32 outputs)
+    /// at 64 rows on 170 SMs (2.26 waves) 74.3 → 68.4 µs with 340 whole tiles and 44 split in 2; at 32 rows (two blocks per SM, 1.13
+    /// waves) 72.6 → 65.2 µs with 340 whole and 44 split in 4 (benchmarks/1958.md).
+    /// </summary>
+    private static (long Whole, int Split) NativeFp8DualTailSplit(long tiles, long blocksK, long wave)
+    {
+        long full = tiles / wave, rest = tiles % wave;
+        if (full == 0 || rest == 0)
+        {
+            return (0, 1);
+        }
+
+        int best = 1;
+        for (int split = 2; split <= 8 && blocksK / split >= BatchInvariantFp8MinSliceBlocks; split++)
+        {
+            if (blocksK % split == 0 && rest * split <= wave)
+            {
+                best = split;
+            }
+        }
+
+        double before = (full + 1) * blocksK, after = full * blocksK + (double)blocksK / best;
+        return best > 1 && after < before * (1 - StreamKMinGain) ? (full * wave, best) : (0, 1);
+    }
+
+    /// <summary>
     /// Largest batch for which the dual fp8 GEMM serves every row count (one 64-row tile). Larger batches use it only where the
     /// separate GEMMs would not split K (see <see cref="DualFp8Serves"/>).
     /// </summary>
@@ -414,8 +505,11 @@ internal sealed partial class GraphLowerer
 
         if (rowsMax >= nativeMin)
         {
+            // #1958: decode batches whose last wave of tiles is short run the tail split instead.
+            var tailSplit = EmitNativeFp8DualTailSplit($"{label} fp8 native tail-split", nodes, quantized, weightA, weightB, y, n, k, cudaEpilogue!, xcap,
+                nativeMin, rowsMax, rows, x, rowsPerLead);
             variants.AddRange(NativeFp8Variants(n, k, cudaEpilogue, xcap, nativeMin, rowsMax, rows, uniformScales)
-                .Select(v => v with { When = b => v.When(b) && !Stores(rows(b)) }));
+                .Select(v => v with { When = b => v.When(b) && !Stores(rows(b)) && !tailSplit(rows(b)) }));
         }
 
         // One token tile row (decode): optionally K split with the reduction in the last workgroups (DualFp8Split).
