@@ -211,6 +211,17 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   along K inside a block (4x fewer shared-memory A reads), 128-row weight tiles (one stage only fits at 64 token rows; with 128-value
   half steps three fit, but 272 blocks on 188 SMs: 145 vs 133 µs), more stages, split K. Ada keeps the int8 GEMM's 65 rows (Q4Z_G32 on the K-quant GEMM
   at 5-64 rows, not measured).
+- Int8 MMA GEMM at decode sizes (#1959, docs/benchmarks/1959.md): one block per SM (136+ registers, 59-80 KiB) streams a tile at a
+  latency-bound pace, so a second round of blocks costs about a block's time however few tiles it holds (Qwen3-8B-AWQ dual gate / up at
+  64 rows, back to back: 170 tiles 46 µs, 180-330 tiles 73-91 µs). `MQN_SK` (`NativeMmqStreamK`: Q4Z, one token tile, no K split,
+  SMs < column tiles <= 1.4 SMs) shares all tiles' K steps between one block per SM, head partial continued by the next block
+  (bit-identical, F4_SK's handshake; partials in the split scratch, flags in the arrival counters); `MQN_SK=0` in
+  `SHARPLIGHT_NATIVE_MMQ_MACROS` keeps whole tiles. Q4Z 64-row tiles take `MQN_RXN` 3 / `MQN_RWN` 4 (`NativeMmqRawStages`: every step
+  commits a group, the top of a step waits `MQN_RPEND` groups). q / k / v groups whose own splits overflow one round take one common
+  split (`NativeMmqGroupSplit`). Time these shapes with `bench/s216_mmq/bench_mmq.cu -DLAYERS=n` (sustained, the model's pace), not
+  the L2-flushed launch alone. The 16-row K-quant decode GEMM (`gemm_kq_native`, Q4Z_G128) is insensitive to stages, splits, L2 prefetch,
+  weight-ring depth and 2 blocks per SM (all ~41 µs for Qwen3-8B gate / up, 1.31 TB/s), while a copy-only model of its weight stream
+  reaches 1.53 TB/s (1.60 with 272-byte steps): the gap is its compute / copy overlap.
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

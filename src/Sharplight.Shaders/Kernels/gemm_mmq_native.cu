@@ -203,18 +203,49 @@ template <int V> struct mq_nf { static constexpr int v = V; };
 #endif
 // Activation stages of the raw ring (MQN_RXN 2 or 3; the weights always take 3). 2: Q4_K 1-5 % fewer cycles than 3 (#357), and
 // Q5_K's 3 x 34 KiB stages would not fit 99 KiB.
+// MQN_SK (#1959, docs/benchmarks/1959.md; the dense single and dual forms of one token tile on the raw ring, without K split): an even
+// split of all column tiles' K steps between the grid's blocks (grid y = G, at most one block per SM, all resident; G < tiles < 2 G), so
+// no SM idles in a second round (Qwen3-8B-AWQ gate / up at 64 rows: 192 tiles on 170 SMs). Block b takes the steps
+// [b U / G, (b + 1) U / G) of the U = tiles x MQN_STEPS steps; a range is at least one tile's steps, so a tile is split between at most two
+// adjacent blocks. The block holding a tile's first steps (its head) computes them first, stores the raw f32 accumulators into its
+// slot of part (MQN_THREADS x MQN_FM x MQN_FN float4, in the fragment order) and raises one flag per warp (arrivals[8 b + warp]); the block
+// holding the tile's last steps (its tail) computes them last, starting its accumulators from the partial (each warp waits for its flag
+// and resets it, so every launch leaves the flags zero; the partial's L2 lines are discarded without a write-back) and stores the
+// tile. The MMA chain over K is a whole tile's with the f32 partial as the accumulator in between: the same results bit for bit, as
+// gemm_fp4_native.cu's F4_SK (#1961). Heads never wait, so every tail's head completes.
+#ifndef MQN_SK
+#define MQN_SK 0
+#endif
+#if MQN_SK && (MQN_SPLIT > 1 || MQN_MULTI || MQN_MOE || MQN_YSPLIT || !MQN_RAW || MQN_FMT == 6)
+#error "gemm_mmq_native: MQN_SK is a dense single / dual raw-ring form without K split"
+#endif
 #ifndef MQN_RXN
 #define MQN_RXN 2
 #endif
 #if MQN_RXN != 2 && MQN_RXN != 3
 #error "gemm_mmq_native: MQN_RXN 2 or 3"
 #endif
+// Weight stages of the raw ring (MQN_RWN 3 or 4; #1959). 4 (Q4Z only: Q5_K's high-bit slots follow the 3-stage schedule) with
+// MQN_RXN 3 issues the weights three steps and the activations two steps ahead, so the top of a step waits for the copies of two
+// steps before (cp.async.wait_group 1) instead of all of them: a decode-sized block (64 token rows, ~5k cycles per step) otherwise
+// waits on each step's DRAM weight copies issued only one step earlier.
+#ifndef MQN_RWN
+#define MQN_RWN 3
+#endif
+#if MQN_RWN != 3 && !(MQN_RWN == 4 && (MQN_FMT == 61 || MQN_FMT == 62))
+#error "gemm_mmq_native: MQN_RWN 3, or 4 for Q4Z_G32 / Q4Z_G128"
+#endif
+// Copy groups a step may leave pending at its top: step s needs x(s) (committed MQN_RXN - 1 steps before) and, for the scale table
+// decoded one step ahead, w(s + 1) (committed MQN_RWN - 2 steps before).
+#ifndef MQN_RPEND
+#define MQN_RPEND ((MQN_RXN - 2) < (MQN_RWN - 3) ? (MQN_RXN - 2) : (MQN_RWN - 3))
+#endif
 #define MQN_RXS (MQN_BM * 128)
 #define MQN_RXST (MQN_RXS + MQN_XD)
 #define MQN_RWS (MQN_BN * 64)
 #define MQN_RWST (MQN_RWS + MQN_BN * 16)
 #define MQN_RW0 (MQN_RXN * MQN_RXST)
-#define MQN_RQ0 (MQN_RW0 + 3 * MQN_RWST)
+#define MQN_RQ0 (MQN_RW0 + MQN_RWN * MQN_RWST)
 #if MQN_FMT == 5
 #define MQN_RQS (MQN_BN * 32)
 #else
@@ -906,6 +937,25 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     const mq_u32 base = (mq_u32)__cvta_generic_to_shared(smem);
     // The block's column tile (bc: of the concatenated rows, as in part's columns and the arrival counters), K split (bz of split),
     // its member's weights, output and output width.
+#if MQN_SK
+    // The block's K steps [skLo, skHi) of all tiles' steps (MQN_SK): its pieces, the tile it shares with the next block (its head) first,
+    // then its whole tiles, then the tile it shares with the block before (its tail).
+    constexpr mq_u32 skUnits = (mq_u32)((MQN_PN + MQN_BN - 1) / MQN_BN) * MQN_STEPS;
+    const mq_u32 skLo = (mq_u32)((mq_u64)blockIdx.y * skUnits / gridDim.y), skHi = (mq_u32)((mq_u64)(blockIdx.y + 1) * skUnits / gridDim.y);
+    const mq_u32 skFirst = skLo / MQN_STEPS, skLast = (skHi - 1) / MQN_STEPS, skN = skLast - skFirst + 1;
+    const bool skHeadFirst = skHi % MQN_STEPS != 0 && skN > 1;
+    for (mq_u32 skP = 0; skP < skN; skP++)
+    {
+    const mq_u32 skTile = skHeadFirst ? (skP == 0 ? skLast : skP == skN - 1 ? skFirst : skFirst + skP) : (skP == skN - 1 ? skFirst : skFirst + 1 + skP);
+    if (skP > 0)
+    {
+        // The previous piece's copies and shared-memory reads are done before this one's ring starts.
+        mq_wait_all();
+        __syncthreads();
+    }
+#else
+    {
+#endif
 #if MQN_MULTI
     mq_u32 bc, bz, split, ny;
     MqnW mw;
@@ -971,6 +1021,8 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     const mq_u32 ny = (member == 1 ? N : YSPLIT_O1) - ycol;
     float* const yp = member == 1 ? p.y_1 : p.y;
 #endif
+#elif MQN_SK
+    const mq_u32 bc = skTile, bz = 0, split = 1, ny = N, ycol = 0;
 #else
     const mq_u32 bc = blockIdx.y, bz = blockIdx.z, split = MQN_SPLIT, ny = N, ycol = 0;
 #endif
@@ -998,7 +1050,9 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
 #endif
     (void)ny;
     (void)ycol;
-#if MQN_SPLIT > 1
+#if MQN_SK
+    const mq_u32 s0 = max(skLo, bc * MQN_STEPS) - bc * MQN_STEPS, s1 = min(skHi, (bc + 1) * MQN_STEPS) - bc * MQN_STEPS;
+#elif MQN_SPLIT > 1
     const mq_u32 s0 = bz * MQN_STEPS / split, s1 = (bz + 1) * MQN_STEPS / split;
 #else
     const mq_u32 s0 = 0, s1 = MQN_STEPS;
@@ -1052,6 +1106,53 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
             }
         }
     }
+#if MQN_SK
+    // Slot b of part: block b's head partial. Plain loads would read it through L1, which is not coherent with the other SM's stores:
+    // L2 (.cg) loads and stores.
+    constexpr mq_u32 skSlot = MQN_THREADS * MQN_FM * MQN_FN * 4;
+    if (s0 > 0)
+    {
+        // A tail: the accumulators continue from the head's partial (block b - 1's slot), after this warp's flag (reset for the next launch).
+        mq_u32* flag = p.arrivals + (blockIdx.y - 1) * (MQN_THREADS / 32) + warp;
+        mq_u32 ready;
+        asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(ready) : "l"(flag) : "memory");
+        while (ready == 0)
+        {
+            __nanosleep(64);
+            asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(ready) : "l"(flag) : "memory");
+        }
+        __syncwarp();
+        if (lane == 0)
+        {
+            asm volatile("st.relaxed.gpu.global.u32 [%0], %1;\n" :: "l"(flag), "r"(0u) : "memory");
+        }
+        const float4* src = (const float4*)(p.part + (mq_u64)(blockIdx.y - 1) * skSlot) + tid;
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                const float4 v = __ldcg(src + (i * MQN_FN + j) * MQN_THREADS);
+                acc[i][j][0] = v.x;
+                acc[i][j][1] = v.y;
+                acc[i][j][2] = v.z;
+                acc[i][j][3] = v.w;
+            }
+        }
+        // The partial is dead now: its L2 lines go without a write-back (lanes 0-3 of each warp, one 128-byte line each of the warp's
+        // 512 bytes per float4 index, after the warp barrier that orders the warp's loads before them).
+        __syncwarp();
+        if (lane < 4)
+        {
+#pragma unroll
+            for (int q = 0; q < MQN_FM * MQN_FN; q++)
+            {
+                asm volatile("discard.global.L2 [%0], 128;\n" :: "l"(src - lane + q * MQN_THREADS + lane * 8) : "memory");
+            }
+        }
+    }
+#endif
 
 #if MQN_RAW && MQN_FMT == 6
     // Q6_K raw ring (MQN_RAW, FMT 6). Q6_K blocks (210 bytes: ql[128], qh[64], scales[16], d) are only 2-byte aligned, so the copies
@@ -1463,11 +1564,16 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
 #endif
     };
 
-    rcopy(true, 0, s0, true, 0, s0);
-    mq_commit();
-    rcopy(MQN_RXN == 3 && s0 + 1 < s1, 1, s0 + 1, s0 + 1 < s1, 1, s0 + 1);
-    mq_commit();
-    asm volatile("cp.async.wait_group 1;\n" ::: "memory");
+    // The groups the loop would have committed at steps s0 - MQN_RWN + 1 .. s0 - 1: weights of s0 .. s0 + MQN_RWN - 2, activations of
+    // s0 .. s0 + MQN_RXN - 2 (the later groups' share). Then wait for the first (w(s0)) and decode its scales.
+#pragma unroll
+    for (int j = MQN_RWN - 1; j >= 1; j--)
+    {
+        const int xsj = MQN_RXN - 1 - j, wsj = MQN_RWN - 1 - j;
+        rcopy(xsj >= 0 && s0 + xsj < s1, xsj < 0 ? 0 : xsj, s0 + (xsj < 0 ? 0 : xsj), s0 + wsj < s1, wsj, s0 + wsj);
+        mq_commit();
+    }
+    asm volatile("cp.async.wait_group %0;\n" :: "n"(MQN_RWN - 2) : "memory");
     __syncthreads();
     rscales(0, s0, tbl);
 
@@ -1475,20 +1581,17 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
         constexpr int NF = decltype(nf)::v;
     for (mq_u32 s = s0; s < s1; s++)
     {
-        const mq_u32 i3 = (s - s0) % 3, ix = (s - s0) % MQN_RXN, tb = (s - s0) & 1;
-        mq_wait_all();
+        const mq_u32 i3 = (s - s0) % MQN_RWN, ix = (s - s0) % MQN_RXN, tb = (s - s0) & 1;
+        asm volatile("cp.async.wait_group %0;\n" :: "n"(MQN_RPEND) : "memory");
         __syncthreads();
 #if !MQN_DEBUG_NOX
-        if (s + MQN_RXN - 1 < s1)
-        {
-            // (s + 2 < s1 implies s + MQN_RXN - 1 < s1.)
-            rcopy(true, (ix + MQN_RXN - 1) % MQN_RXN, s + MQN_RXN - 1, s + 2 < s1, (i3 + 2) % 3, s + 2);
-            mq_commit();
-        }
+        // Every step commits a group (empty at the end), so the counts of MQN_RPEND hold.
+        rcopy(s + MQN_RXN - 1 < s1, (ix + MQN_RXN - 1) % MQN_RXN, s + MQN_RXN - 1, s + MQN_RWN - 1 < s1, (i3 + MQN_RWN - 1) % MQN_RWN, s + MQN_RWN - 1);
+        mq_commit();
 #endif
         if (s + 1 < s1)
         {
-            rscales((i3 + 1) % 3, s + 1, tbl + (tb ^ 1) * MQN_RTBL);
+            rscales((i3 + 1) % MQN_RWN, s + 1, tbl + (tb ^ 1) * MQN_RTBL);
         }
 
         const mq_u32 xs = base + ix * MQN_RXST, ws = base + MQN_RW0 + i3 * MQN_RWST;
@@ -1805,6 +1908,30 @@ MQN_UNROLL(MQN_KB_UNROLL)
 
 #endif
 
+#if MQN_SK
+    if (s1 < MQN_STEPS)
+    {
+        // A head: the raw accumulators into this block's slot, then this warp's flag (release: the stores before it are visible to the
+        // tail's acquire).
+        float4* dst = (float4*)(p.part + (mq_u64)blockIdx.y * skSlot) + tid;
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                __stcg(dst + (i * MQN_FN + j) * MQN_THREADS, make_float4(acc[i][j][0], acc[i][j][1], acc[i][j][2], acc[i][j][3]));
+            }
+        }
+        __threadfence();
+        __syncwarp();
+        if (lane == 0)
+        {
+            asm volatile("st.release.gpu.global.u32 [%0], %1;\n" :: "l"(p.arrivals + blockIdx.y * (MQN_THREADS / 32) + warp), "r"(1u) : "memory");
+        }
+        continue;
+    }
+#endif
 #if MQN_SPLIT > 1
     if (split > 1)
     {
@@ -2109,6 +2236,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
     }
 #endif
 #endif
+    }
 #ifdef MQN_PROBE_END
     MQN_PROBE_END
 #endif
