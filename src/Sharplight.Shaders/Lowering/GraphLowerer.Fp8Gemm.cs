@@ -346,8 +346,8 @@ internal sealed partial class GraphLowerer
             var grid = new Grid((uint)(band.Whole + (tiles - band.Whole) * band.Split), 1, 1);
             return v with { Grid = _ => grid };
         }).ToArray();
-        // The slices' partials: per slice and row both matrices' outputs of the split tiles.
-        long scratchBytes = bands.Max(band => band.Split * (n - band.Whole * (columns / 2)) * 2) * maxRows * 4;
+        // The slices' partials: per slice and row (at most the band's rows, not the session's) both matrices' outputs of the split tiles.
+        long scratchBytes = bands.Max(band => band.Split * (n - band.Whole * (columns / 2)) * 2 * band.Max) * 4;
         var scratch = SplitScratch(scratchBytes);
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
         var arrivals = SplitArrivals(tiles);
