@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
+// Before koffi: under Bun this embeds koffi's native module in `bun build --compile` executables (lib/koffi-addon-bun.js, #2123).
+import '#koffi-addon';
 import koffi from 'koffi';
 
 import { SharplightError } from './errors.js';

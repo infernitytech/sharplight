@@ -29,4 +29,7 @@ internal sealed class SequentialSession(int index, IBatchDecoder decoder)
 
     /// <summary>The worker thread.</summary>
     public Thread? Thread { get; set; }
+
+    /// <summary>The event-loop worker (single-threaded WebAssembly, <see cref="SequentialEngine.EventLoop"/>), instead of <see cref="Thread"/>.</summary>
+    public Task? Worker { get; set; }
 }

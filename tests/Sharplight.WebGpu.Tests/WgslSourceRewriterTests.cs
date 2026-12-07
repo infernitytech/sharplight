@@ -47,4 +47,33 @@ public sealed class WgslSourceRewriterTests
         Assert.Contains("hist[t].add(hist[t + 1].load());", s, StringComparison.Ordinal);
         Assert.Contains("hist[0].store(hist[1].load() + 2);", s, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void PointersOfAMacroNamedTypeAreEmulated()
+    {
+        // nonzero.slang (#2141): RAW is a kernel macro (uint8_t, uint16_t, uint); wgsl_ptr.slang maps the expanded name to the element.
+        string s = WgslSourceRewriter.Rewrite(
+            "struct NonZeroParams { RAW* x; int* y; uint total; };\nvoid f(const RAW* a, uint n) {\n    STATE_T* st = p.state + n;\n    uint z = WG * n;\n}\n",
+            isPrelude: false);
+        Assert.Contains("struct NonZeroParams { SlPtr<SL_PTR_ELEM(RAW)> x; SlPtr<int> y; uint total; };", s, StringComparison.Ordinal);
+        Assert.Contains("void f(const SlPtr<SL_PTR_ELEM(RAW)> a, uint n)", s, StringComparison.Ordinal);
+        Assert.Contains("    SlPtr<SL_PTR_ELEM(STATE_T)> st = p.state + n;", s, StringComparison.Ordinal);
+        Assert.Contains("uint z = WG * n;", s, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TemplateParametersAndMultiplicationsAreNotMacroPointers()
+    {
+        string s = WgslSourceRewriter.Rewrite("T load<T>(T* ptr) { return ptr[0]; }\nuint a = f(WG * n, K*m);\n", isPrelude: false);
+        Assert.Contains("T load<T>(T* ptr)", s, StringComparison.Ordinal);
+        Assert.Contains("uint a = f(WG * n, K*m);", s, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATypeAliasOfAnElementTypeNamesItsPointerElement()
+    {
+        // state16.slang's STATE_T: not a macro, so SL_PTR_ELEM(STATE_T) resolves through the added alias.
+        string s = WgslSourceRewriter.Rewrite("typealias STATE_T = uint16_t;\n", isPrelude: false);
+        Assert.Contains("typealias STATE_T = uint; typealias SL_PE_STATE_T = SlU16;", s, StringComparison.Ordinal);
+    }
 }

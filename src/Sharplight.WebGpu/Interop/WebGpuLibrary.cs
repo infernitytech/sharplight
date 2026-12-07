@@ -8,7 +8,8 @@ namespace Sharplight.WebGpu.Interop;
 /// <see cref="WgpuApi"/>. Searched in order: the path given to <see cref="Configure"/>, the environment variable
 /// <c>SHARPLIGHT_WEBGPU_LIBRARY</c> (a file, or a directory holding one of the default names), then the default names
 /// (<c>libwgpu_native</c> / <c>libwebgpu_dawn</c> with the platform's extension) beside the application and through the loader's
-/// default search. Configured once per process: the library stays loaded.
+/// default search. Configured once per process: the library stays loaded. In browser WebAssembly (#2130) the imports are linked statically
+/// into <c>dotnet.native.wasm</c> (emdawnwebgpu, src/Sharplight.WebGpu/browser): nothing is loaded there and no export is probed.
 /// </summary>
 internal static class WebGpuLibrary
 {
@@ -50,7 +51,7 @@ internal static class WebGpuLibrary
     {
         lock (s_gate)
         {
-            if (s_registered)
+            if (s_registered || OperatingSystem.IsBrowser())
             {
                 return;
             }
@@ -82,6 +83,11 @@ internal static class WebGpuLibrary
     /// <param name="function">The exported name, e.g. the wgpu-native extension <c>wgpuDevicePoll</c>.</param>
     public static bool HasExport(string function)
     {
+        if (OperatingSystem.IsBrowser())
+        {
+            return false;
+        }
+
         nint handle = Load();
         return handle != 0 && NativeLibrary.TryGetExport(handle, function, out _);
     }

@@ -76,6 +76,7 @@
 #define SL_WG_STORE(buf) buf[w].store(v)
 #define SL_WG_AND(buf) buf[w].and(v)
 #define SL_WG_OR(buf) buf[w].or(v)
+#define SL_WG_AND_OR(buf) buf[w].and(a); buf[w].or(v)
 #define SL_WG_ADD(buf) r = buf[w].add(v)
 #define SL_WG_MAX(buf) r = buf[w].max(v)
 #define SL_WG_MIN(buf) r = buf[w].min(v)
@@ -221,9 +222,12 @@ void sl_wg_store_narrow(uint b, uint o, uint bytes, uint v)
 {
     uint shift = (o & 3u) * 8u;
     uint mask = (bytes == 1u ? 0xffu : 0xffffu) << shift;
-    uint word = o & ~3u;
-    sl_wg_and(b, word, ~mask);
-    sl_wg_or(b, word, (v << shift) & mask);
+    // One slot switch for both halves (#2130): two switches per narrow store made SwiftShader's compile time explode (a kernel with four
+    // f16 stores in a loop, rope_row, ran into Chrome's GPU process limit).
+    uint w = o >> 2;
+    uint a = ~mask;
+    v = (v << shift) & mask;
+    SL_WG_SWITCH(SL_WG_AND_OR)
 }
 
 /// An element type of an emulated pointer: its size in bytes and how a value of type V is loaded and stored.
@@ -395,6 +399,32 @@ struct SlF16x4 : ISlElem
     static half4 slLoad(uint b, uint o) { return half4(SlF16x2.slLoad(b, o), SlF16x2.slLoad(b, o + 4)); }
     static void slStore(uint b, uint o, half4 v) { SlF16x2.slStore(b, o, v.xy); SlF16x2.slStore(b, o + 4, v.zw); }
 }
+
+// Pointer types spelled with a type-valued kernel macro (`RAW* x` with RAW=uint8_t, #2141) become `SlPtr<SL_PTR_ELEM(RAW)>`: the
+// macro expands first, then SL_PE_<type> names the element (a `typealias X = T;` of the library gets its own `SL_PE_X` alias).
+#define SL_PTR_ELEM(t) SL_PTR_ELEM_(t)
+#define SL_PTR_ELEM_(t) SL_PE_##t
+#define SL_PE_float float
+#define SL_PE_float2 float2
+#define SL_PE_float3 float3
+#define SL_PE_float4 float4
+#define SL_PE_uint uint
+#define SL_PE_unsigned uint
+#define SL_PE_uint2 uint2
+#define SL_PE_uint3 uint3
+#define SL_PE_uint4 uint4
+#define SL_PE_int int
+#define SL_PE_int2 int2
+#define SL_PE_int4 int4
+#define SL_PE_uint8_t SlU8
+#define SL_PE_char SlI8
+#define SL_PE_int8_t SlI8
+#define SL_PE_uint16_t SlU16
+#define SL_PE_int16_t SlI16
+#define SL_PE_half SlF16
+#define SL_PE_float16_t SlF16
+#define SL_PE_half2 SlF16x2
+#define SL_PE_half4 SlF16x4
 
 /// An emulated pointer: storage buffer slot `b` (binding 1 + b) and byte offset `o`. Eight bytes, the size of a Vulkan device address.
 /// `nullptr` (rewritten to `SlNull()`): converts implicitly to every `SlPtr<E>` as slot 0, offset 0.

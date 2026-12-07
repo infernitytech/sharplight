@@ -8,8 +8,18 @@ namespace Sharplight.WebGpu.Interop;
 /// The native-to-managed callbacks of the webgpu.h requests. Request callbacks find their <see cref="WgpuCallbackResult"/> through a
 /// <see cref="GCHandle"/> in <c>userdata1</c>; the device-level callbacks find a <see cref="WebGpuErrorSink"/> the same way. They never throw.
 /// </summary>
+/// <remarks>
+/// Browser WebAssembly (#2130): the wasm32 C ABI passes a <c>WGPUStringView</c> argument (two fields) as a pointer to a caller-owned copy,
+/// but the native-to-managed thunks Mono generates for <see cref="UnmanagedCallersOnlyAttribute"/> methods hand a by-value struct parameter the
+/// address of that pointer instead (the managed side then reads the pointer and the next argument as the view). There the callbacks
+/// therefore declare the parameter as <c>WgpuStringView*</c>, which is the ABI's real shape; the callback info fields keep their
+/// by-value type, so the browser variants are stored through a cast.
+/// </remarks>
 internal static unsafe class WgpuCallbacks
 {
+    /// <summary>True where struct arguments of callbacks arrive as pointers (browser WebAssembly).</summary>
+    private static readonly bool s_indirectStructs = OperatingSystem.IsBrowser();
+
     /// <summary>Callback info for <c>wgpuInstanceRequestAdapter</c>.</summary>
     /// <param name="state">The result slot; the caller keeps its handle alive until the future completed.</param>
     public static WgpuRequestAdapterCallbackInfo RequestAdapter(GCHandle state)
@@ -17,7 +27,7 @@ internal static unsafe class WgpuCallbacks
         return new WgpuRequestAdapterCallbackInfo
         {
             Mode = WgpuCallbackMode.AllowProcessEvents,
-            Callback = &OnRequestAdapter,
+            Callback = s_indirectStructs ? (delegate* unmanaged[Cdecl]<WgpuRequestAdapterStatus, nint, WgpuStringView, nint, nint, void>)(void*)(delegate* unmanaged[Cdecl]<WgpuRequestAdapterStatus, nint, WgpuStringView*, nint, nint, void>)&OnRequestAdapterIndirect : &OnRequestAdapter,
             Userdata1 = GCHandle.ToIntPtr(state),
         };
     }
@@ -29,7 +39,7 @@ internal static unsafe class WgpuCallbacks
         return new WgpuRequestDeviceCallbackInfo
         {
             Mode = WgpuCallbackMode.AllowProcessEvents,
-            Callback = &OnRequestDevice,
+            Callback = s_indirectStructs ? (delegate* unmanaged[Cdecl]<WgpuRequestDeviceStatus, nint, WgpuStringView, nint, nint, void>)(void*)(delegate* unmanaged[Cdecl]<WgpuRequestDeviceStatus, nint, WgpuStringView*, nint, nint, void>)&OnRequestDeviceIndirect : &OnRequestDevice,
             Userdata1 = GCHandle.ToIntPtr(state),
         };
     }
@@ -41,7 +51,7 @@ internal static unsafe class WgpuCallbacks
         return new WgpuBufferMapCallbackInfo
         {
             Mode = WgpuCallbackMode.AllowProcessEvents,
-            Callback = &OnBufferMap,
+            Callback = s_indirectStructs ? (delegate* unmanaged[Cdecl]<WgpuMapAsyncStatus, WgpuStringView, nint, nint, void>)(void*)(delegate* unmanaged[Cdecl]<WgpuMapAsyncStatus, WgpuStringView*, nint, nint, void>)&OnBufferMapIndirect : &OnBufferMap,
             Userdata1 = GCHandle.ToIntPtr(state),
         };
     }
@@ -53,7 +63,7 @@ internal static unsafe class WgpuCallbacks
         return new WgpuQueueWorkDoneCallbackInfo
         {
             Mode = WgpuCallbackMode.AllowProcessEvents,
-            Callback = &OnQueueWorkDone,
+            Callback = s_indirectStructs ? (delegate* unmanaged[Cdecl]<WgpuQueueWorkDoneStatus, WgpuStringView, nint, nint, void>)(void*)(delegate* unmanaged[Cdecl]<WgpuQueueWorkDoneStatus, WgpuStringView*, nint, nint, void>)&OnQueueWorkDoneIndirect : &OnQueueWorkDone,
             Userdata1 = GCHandle.ToIntPtr(state),
         };
     }
@@ -65,7 +75,7 @@ internal static unsafe class WgpuCallbacks
         return new WgpuPopErrorScopeCallbackInfo
         {
             Mode = WgpuCallbackMode.AllowProcessEvents,
-            Callback = &OnPopErrorScope,
+            Callback = s_indirectStructs ? (delegate* unmanaged[Cdecl]<WgpuPopErrorScopeStatus, WgpuErrorType, WgpuStringView, nint, nint, void>)(void*)(delegate* unmanaged[Cdecl]<WgpuPopErrorScopeStatus, WgpuErrorType, WgpuStringView*, nint, nint, void>)&OnPopErrorScopeIndirect : &OnPopErrorScope,
             Userdata1 = GCHandle.ToIntPtr(state),
         };
     }
@@ -89,7 +99,7 @@ internal static unsafe class WgpuCallbacks
         return new WgpuDeviceLostCallbackInfo
         {
             Mode = WgpuCallbackMode.AllowSpontaneous,
-            Callback = &OnDeviceLost,
+            Callback = s_indirectStructs ? (delegate* unmanaged[Cdecl]<nint*, WgpuDeviceLostReason, WgpuStringView, nint, nint, void>)(void*)(delegate* unmanaged[Cdecl]<nint*, WgpuDeviceLostReason, WgpuStringView*, nint, nint, void>)&OnDeviceLostIndirect : &OnDeviceLost,
             Userdata1 = GCHandle.ToIntPtr(sink),
         };
     }
@@ -100,7 +110,7 @@ internal static unsafe class WgpuCallbacks
     {
         return new WgpuUncapturedErrorCallbackInfo
         {
-            Callback = &OnUncapturedError,
+            Callback = s_indirectStructs ? (delegate* unmanaged[Cdecl]<nint*, WgpuErrorType, WgpuStringView, nint, nint, void>)(void*)(delegate* unmanaged[Cdecl]<nint*, WgpuErrorType, WgpuStringView*, nint, nint, void>)&OnUncapturedErrorIndirect : &OnUncapturedError,
             Userdata1 = GCHandle.ToIntPtr(sink),
         };
     }
@@ -168,18 +178,65 @@ internal static unsafe class WgpuCallbacks
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnDeviceLost(nint* device, WgpuDeviceLostReason reason, WgpuStringView message, nint userdata1, nint userdata2)
     {
-        if (reason == WgpuDeviceLostReason.Destroyed || reason == WgpuDeviceLostReason.CallbackCancelled)
-        {
-            return;
-        }
-
-        Sink(userdata1)?.ReportLost($"WebGPU device lost ({reason}): {Text(message)}");
+        ReportDeviceLost(reason, message, userdata1);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnUncapturedError(nint* device, WgpuErrorType type, WgpuStringView message, nint userdata1, nint userdata2)
     {
         Sink(userdata1)?.Report($"WebGPU {type} error: {Text(message)}");
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnRequestAdapterIndirect(WgpuRequestAdapterStatus status, nint adapter, WgpuStringView* message, nint userdata1, nint userdata2)
+    {
+        Result(userdata1)?.Complete((int)status, adapter, WgpuErrorType.NoError, Text(*message));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnRequestDeviceIndirect(WgpuRequestDeviceStatus status, nint device, WgpuStringView* message, nint userdata1, nint userdata2)
+    {
+        Result(userdata1)?.Complete((int)status, device, WgpuErrorType.NoError, Text(*message));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnBufferMapIndirect(WgpuMapAsyncStatus status, WgpuStringView* message, nint userdata1, nint userdata2)
+    {
+        Result(userdata1)?.Complete((int)status, 0, WgpuErrorType.NoError, Text(*message));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnQueueWorkDoneIndirect(WgpuQueueWorkDoneStatus status, WgpuStringView* message, nint userdata1, nint userdata2)
+    {
+        Result(userdata1)?.Complete((int)status, 0, WgpuErrorType.NoError, Text(*message));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnPopErrorScopeIndirect(WgpuPopErrorScopeStatus status, WgpuErrorType type, WgpuStringView* message, nint userdata1, nint userdata2)
+    {
+        Result(userdata1)?.Complete((int)status, 0, type, Text(*message));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnDeviceLostIndirect(nint* device, WgpuDeviceLostReason reason, WgpuStringView* message, nint userdata1, nint userdata2)
+    {
+        ReportDeviceLost(reason, *message, userdata1);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnUncapturedErrorIndirect(nint* device, WgpuErrorType type, WgpuStringView* message, nint userdata1, nint userdata2)
+    {
+        Sink(userdata1)?.Report($"WebGPU {type} error: {Text(*message)}");
+    }
+
+    private static void ReportDeviceLost(WgpuDeviceLostReason reason, WgpuStringView message, nint userdata1)
+    {
+        if (reason == WgpuDeviceLostReason.Destroyed || reason == WgpuDeviceLostReason.CallbackCancelled)
+        {
+            return;
+        }
+
+        Sink(userdata1)?.ReportLost($"WebGPU device lost ({reason}): {Text(message)}");
     }
 
     private static WgpuCallbackResult? Result(nint userdata)

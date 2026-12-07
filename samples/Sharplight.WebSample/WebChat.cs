@@ -6,9 +6,11 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm;
+using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Chat;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
-using Sharplight.Templating;
 
 namespace Sharplight.WebSample;
 
@@ -16,7 +18,9 @@ namespace Sharplight.WebSample;
 /// The JavaScript API of the browser sample (docs/web.md): the worker (wwwroot/worker.js) allocates the model's bytes in linear memory
 /// (<see cref="AllocateModel"/>), copies the cached file there and exposes it as a file of the runtime's file system, then calls
 /// <see cref="LoadAsync"/>, <see cref="ChatAsync"/> and <see cref="Stop"/>. Tokens go back through the <c>sharplight-web</c> module the
-/// worker registers (<see cref="OnToken"/>). One model, one request at a time; the browser runtime is single-threaded.
+/// worker registers (<see cref="OnToken"/>). One model, one request at a time; the browser runtime is single-threaded. The chat runs on the
+/// open engine (<see cref="LlmModel.CreateEngine"/>) with a <see cref="ModelService"/> on top: the engine keeps the conversation's KV cache
+/// between turns, so a turn only prefills what is new since the last one (#2140).
 /// </summary>
 [SupportedOSPlatform("browser")]
 internal static partial class WebChat
@@ -24,7 +28,8 @@ internal static partial class WebChat
     private static ServiceProvider? s_container;
     private static ITextGenerator? s_generator;
     private static LlmModel? s_model;
-    private static ChatTemplate? s_template;
+    private static IGenerationEngine? s_engine;
+    private static ModelService? s_service;
     private static CancellationTokenSource? s_stop;
     private static readonly List<nint> s_buffers = [];
 
@@ -85,19 +90,18 @@ internal static partial class WebChat
             });
         s_container = services.BuildServiceProvider();
         s_generator = s_container.GetRequiredService<ITextGenerator>();
+        // The text generator is only the way the DI container loads the model (it compiles nothing until its first request); the chat runs on
+        // the engine: one session that keeps its context, its loop a work item of the one thread that yields between steps.
         s_model = (LlmModel)s_generator.GetService(typeof(LlmModel))!;
-        var tokenizer = s_model.Tokenizer;
-        s_template = s_model.ChatTemplate is { } source
-            ? new ChatTemplate(source, tokenizer.BosId is int bos ? tokenizer.TokenString(bos) : null,
-                tokenizer.EosId is int eos ? tokenizer.TokenString(eos) : null)
-            : null;
+        s_engine = s_model.CreateEngine(new ChatModelOptions { MaxConcurrentRequests = 1 });
+        s_service = new ModelService(s_engine, new ModelServiceOptions { ModelName = s_model.Definition.Name });
         using var stream = new MemoryStream();
         using (var json = new Utf8JsonWriter(stream))
         {
             json.WriteStartObject();
             json.WriteString("name", s_model.Definition.Name);
             json.WriteString("device", deviceText);
-            json.WriteBoolean("chatTemplate", s_template is not null);
+            json.WriteBoolean("chatTemplate", s_service.HasChatTemplate);
             json.WriteNumber("loadMs", watch.ElapsedMilliseconds);
             json.WriteEndObject();
         }
@@ -106,73 +110,92 @@ internal static partial class WebChat
     }
 
     /// <summary>
-    /// Answers a conversation, streaming the answer's text through <see cref="OnToken"/>. Each call renders the whole conversation through the
-    /// model's chat template and starts from an empty context (the text generator keeps no state between requests).
+    /// Answers a conversation, streaming the answer's text (and a reasoning model's reasoning) through <see cref="OnToken"/>. The model's chat
+    /// template renders the whole conversation, and the engine skips the part its session already holds from the previous turns.
     /// </summary>
     /// <param name="messagesJson">The conversation, a JSON array of <c>{"role": ..., "content": ...}</c>, ending with the user's turn.</param>
     /// <param name="maxTokens">The longest answer in tokens.</param>
     /// <param name="temperature">Sampling temperature; 0 is greedy.</param>
-    /// <returns>A JSON object: prompt tokens, generated tokens, time to first token, decode tokens per second, whether it was stopped.</returns>
+    /// <returns>
+    /// A JSON object: prompt tokens, of them reused from the previous turns (cached), generated tokens, time to first token, decode tokens per
+    /// second, whether it was stopped.
+    /// </returns>
     [JSExport]
     internal static async Task<string> ChatAsync(string messagesJson, int maxTokens, double temperature)
     {
-        var generator = s_generator ?? throw new InvalidOperationException("No model is loaded.");
-        var messages = new List<ChatMessage>();
+        var service = s_service ?? throw new InvalidOperationException("No model is loaded.");
+        var messages = new List<ChatTurn>();
         using (var document = JsonDocument.Parse(messagesJson))
         {
             foreach (var message in document.RootElement.EnumerateArray())
             {
-                messages.Add(new ChatMessage(message.GetProperty("role").GetString()!, message.GetProperty("content").GetString()));
+                messages.Add(new ChatTurn(message.GetProperty("role").GetString()!, message.GetProperty("content").GetString()));
             }
         }
 
-        string prompt = s_template is { } template
-            ? template.Render(messages, addGenerationPrompt: true)
-            : string.Join("\n", messages.Select(m => m.Content)) + "\n";
-        int promptTokens = s_model!.Tokenizer.Encode(prompt).Length;
         using var stop = new CancellationTokenSource();
         s_stop = stop;
-        var options = new TextGenerationOptions
+        var request = new ChatRequest
         {
+            Messages = messages,
             MaxTokens = maxTokens,
             Sampling = temperature <= 0 ? SamplingOptions.Greedy : new SamplingOptions { Temperature = (float)temperature },
         };
         var watch = Stopwatch.StartNew();
         double firstTokenMs = 0;
-        int generated = 0;
-        bool stopped = false;
+        bool first = true;
+        GenerationUsage usage = default;
+        FinishReason? finish = null;
+        Exception? failure = null;
         try
         {
-            // The generator runs each step as its own work item, so the worker's event loop (and a Stop message) gets a turn between tokens.
-            await foreach (var token in generator.GenerateStreamingAsync(prompt, options, stop.Token))
+            // The engine runs each step as its own work item and waits for a timer between steps, so the worker's event loop (and a Stop
+            // message) gets a turn between tokens.
+            var run = service.Submit(request, stop.Token);
+            await foreach (var e in run.ReadAllAsync(CancellationToken.None))
             {
-                if (generated++ == 0)
+                string? text = e.Text ?? e.Reasoning;
+                if (!string.IsNullOrEmpty(text))
                 {
-                    firstTokenMs = watch.Elapsed.TotalMilliseconds;
+                    if (first)
+                    {
+                        firstTokenMs = watch.Elapsed.TotalMilliseconds;
+                        first = false;
+                    }
+
+                    OnToken(text);
                 }
 
-                OnToken(token.Text);
+                if (e.Finish is { } reason)
+                {
+                    finish = reason;
+                    usage = e.Usage ?? default;
+                    failure = e.Failure;
+                }
             }
-        }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
-        {
-            stopped = true;
         }
         finally
         {
             s_stop = null;
         }
 
+        if (finish == FinishReason.Error)
+        {
+            throw failure ?? new InvalidOperationException("The answer failed.");
+        }
+
+        int generated = usage.CompletionTokens;
         double decodeSeconds = (watch.Elapsed.TotalMilliseconds - firstTokenMs) / 1000;
         using var stream = new MemoryStream();
         using (var json = new Utf8JsonWriter(stream))
         {
             json.WriteStartObject();
-            json.WriteNumber("promptTokens", promptTokens);
+            json.WriteNumber("promptTokens", usage.PromptTokens);
+            json.WriteNumber("cachedTokens", usage.CachedTokens);
             json.WriteNumber("tokens", generated);
             json.WriteNumber("firstTokenMs", Math.Round(firstTokenMs));
             json.WriteNumber("decodeTokensPerSecond", generated > 1 && decodeSeconds > 0 ? Math.Round((generated - 1) / decodeSeconds, 2) : 0);
-            json.WriteBoolean("stopped", stopped);
+            json.WriteBoolean("stopped", finish == FinishReason.Cancelled);
             json.WriteEndObject();
         }
 
@@ -206,9 +229,12 @@ internal static partial class WebChat
 
     private static void DisposeModel()
     {
+        // The engine does not own the model: it goes first.
+        s_service = null;
+        s_engine?.Dispose();
+        s_engine = null;
         s_generator = null;
         s_model = null;
-        s_template = null;
         s_container?.Dispose();
         s_container = null;
     }
