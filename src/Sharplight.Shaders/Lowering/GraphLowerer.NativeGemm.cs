@@ -590,9 +590,23 @@ internal sealed partial class GraphLowerer
     {
         bool dual = dualEpilogue is not null;
         var (fragments, split, rowTilesPerBlock) = Fp8DecodeConfig(n, k, dual, tokenFragments);
+        // One-fragment launches (the skinny GEMM's rows, #2193) stream their weights through cp.async rings where K allows.
+        var streamed = tokenFragments == 1 ? Fp8DecodeStreamed(k) : null;
+        int sharedBytes = 0;
+        if (streamed is { } s)
+        {
+            (fragments, split, rowTilesPerBlock, sharedBytes) = (s.Fragments, s.Split, 1, s.SharedBytes);
+        }
+
         long rowTiles = n / (dual ? 8 * fragments : 16 * fragments);
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("F8D_NT", tokenFragments), ("F8D_RF", fragments),
             ("F8D_KS", split), ("F8D_RT", rowTilesPerBlock));
+        if (streamed is { } ring)
+        {
+            macros["F8D_SMEM"] = "1";
+            macros["F8D_SB"] = ring.StageBlocks.ToString(CultureInfo.InvariantCulture);
+            macros["F8D_STAGES"] = ring.Stages.ToString(CultureInfo.InvariantCulture);
+        }
         foreach (var (name, value) in extra ?? new Dictionary<string, string>())
         {
             macros[name] = value;
@@ -604,7 +618,7 @@ internal sealed partial class GraphLowerer
         }
 
         var kernel = _compiler.CompileCuda("gemm_fp8_decode.cu", dualEpilogue?.Replace("F8N_EPI2", "F8D_EPI2", StringComparison.Ordinal) ?? "", "gemm_fp8_decode",
-            32 * split * rowTilesPerBlock, 0, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+            32 * split * rowTilesPerBlock, sharedBytes, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
         uint tiles = (uint)(rowTiles / rowTilesPerBlock);
         return new KernelVariant(serves, kernel, _ => new Grid(tiles));
     }

@@ -169,11 +169,13 @@ internal sealed partial class GraphLowerer
     /// <paramref name="compile"/> builds the kernel from a source with the <c>epi2</c> epilogue), conditioned on the row count
     /// being in the skinny range from <paramref name="minRows"/> (2, or above the int-dot matvec range): one reading f32 x
     /// below <see cref="SkinnyHalfMinRows"/>, one reading <paramref name="half"/>
-    /// (an f16 copy of x covering its rows) or, when that is null, the shared f16 copy of <paramref name="source"/>'s rows.
+    /// (an f16 copy of x covering its rows) or, when that is null, the shared f16 copy of <paramref name="source"/>'s rows. Block-scaled
+    /// E4M3 weights of the hand-written FP8 GEMM (<see cref="SkinnyFp8Decode"/>; a pair with <paramref name="cudaEpilogue"/>, the CUDA C++ form of
+    /// its epilogue) run those rows on the FP8 decode GEMM over E4M3 rows of x instead.
     /// </summary>
     private void EmitSkinnyGemm(long minRows, string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef[] weights,
         TensorRef y, long n, long k, Dictionary<string, string> baseMacros, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef? half = null,
-        MatMulEpilogueCode? epilogue = null)
+        MatMulEpilogueCode? epilogue = null, string? cudaEpilogue = null)
     {
         if (epilogue is not null)
         {
@@ -186,6 +188,16 @@ internal sealed partial class GraphLowerer
 
         long rowsMax = x.Shape[0] * rowsPerLead;
         long maxRows = Math.Min(SkinnyMaxRowsFor(n, weights[0]), rowsMax);
+        if (epilogue is null && SkinnyFp8Decode(weights, n, k, cudaEpilogue, maxRows) && minRows <= maxRows)
+        {
+            var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, minRows, maxRows, ActivationCode.Fp8);
+            if (DenseScaleCapacityOf(quantized) > 0)
+            {
+                EmitSkinnyFp8Decode(label, nodes, quantized, x, rowsPerLead, weights, y, n, k, baseMacros, cudaEpilogue, minRows, maxRows);
+                return;
+            }
+        }
+
         long halfMin = Math.Max(minRows, SkinnyHalfMinRows);
         if (minRows < halfMin && minRows <= maxRows)
         {

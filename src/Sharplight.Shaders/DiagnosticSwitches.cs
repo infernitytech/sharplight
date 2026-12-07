@@ -2251,6 +2251,19 @@ internal static class DiagnosticSwitches
     public static int? Fp8DecodeMaxRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_FP8_DECODE_MAX_ROWS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_FP8_SKINNY_DECODE=0</c> (#2193): the 2-8-row batches of block-scaled E4M3 weights that the skinny GEMM serves keep
+    /// <c>gemm_sk</c> (f16 copy of x) instead of <c>gemm_fp8_decode.cu</c> on one 8-token fragment (E4M3 rows of x). Null: on where the CUDA
+    /// C++ FP8 decode GEMM applies (GraphLowerer.SkinnyFp8Decode).
+    /// </summary>
+    public static bool? Fp8SkinnyDecode { get; } = ReadBool("SHARPLIGHT_FP8_SKINNY_DECODE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_DECODE_STREAM=0</c> (#2193): the one-fragment launches of <c>gemm_fp8_decode.cu</c> load their weights straight into
+    /// registers instead of through the warps' cp.async rings (<c>F8D_SMEM</c>, GraphLowerer.Fp8DecodeStreamed). Null: on.
+    /// </summary>
+    public static bool? Fp8DecodeStream { get; } = ReadBool("SHARPLIGHT_FP8_DECODE_STREAM");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_DECODE_SPLIT=0</c> (#1943): decode batches of a single FP8 product above the streaming GEMM's rows keep the decode form's
     /// tiles even where its column tiles leave SMs idle, instead of the K-split launch (GraphLowerer.NativeFp8DecodeSplit). Null: on.
     /// </summary>
