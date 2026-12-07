@@ -13,7 +13,9 @@ name: C API
 #                                          Windows x64 and arm64: CPU),
 #                                          then whole-recording and live transcriptions of jfk.wav with whisper-tiny.en (GGUF) on the CPU
 #                                          (run.sh with SHARPLIGHT_SMOKE_SPEECH_*, #982), and the Rust sample (samples/c-api/rust) answers
-#                                          and transcribes with the package;
+#                                          and transcribes with the package; the Python wheel and the C++ bindings (bindings/cpp/tools/ci-test.sh:
+#                                          GCC + Clang / Apple clang / MSVC, CMake + ctest, then find_package(Sharplight) on the package, #2117)
+#                                          are tested against it;
 #                                          win-x64 also publishes the sharplight CLI with its AVX-512 companion (tools/aot-check/cli.sh, #750)
 #   android (linux-bionic-arm64,           .github/workflows/android.yml with packages-only (#799): the NativeAOT publish with the runner's
 #            linux-bionic-x64)             Android NDK, the package (the library alone, no Slang) and its C smoke test and CPU check in Android's
@@ -263,6 +265,19 @@ jobs:
           export SHARPLIGHT_TEST_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_TEST_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
           export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_STORAGE="$RUNNER_TEMP/python-storage"
           tools/aot-check/ci-step.sh "$RID python" bindings/python/tools/ci-test.sh "$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID" "$RUNNER_TEMP/dist"
+
+      # C++ bindings (#2117, bindings/cpp, docs/cpp.md) against this runtime's package: CMake + ctest with the warnings as errors, per compiler
+      # (Linux GCC and Clang, macOS Apple clang, Windows MSVC /W4 /WX /permissive- through the Visual Studio generator, DLLs copied next to the
+      # tests), this checkout's headers over the package's library, then find_package(Sharplight) on the package itself (its headers and
+      # lib/cmake/Sharplight config). The smoke test's chat model and whisper-tiny.en on the CPU; the speech synthesis test skips (no model).
+      - name: C++ bindings
+        timeout-minutes: 30
+        run: |
+          command -v cmake > /dev/null || python -m pip install cmake
+          export SHARPLIGHT_TEST_CHAT_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          export SHARPLIGHT_TEST_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_TEST_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
+          export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_STORAGE="$RUNNER_TEMP/cpp-storage"
+          tools/aot-check/ci-step.sh "$RID cpp" bindings/cpp/tools/ci-test.sh "$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID" "$RUNNER_TEMP/cpp-build"
 
       - uses: actions/upload-artifact@v4
         with:

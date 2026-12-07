@@ -1,4 +1,4 @@
-// A chat on the command line: chat <model.gguf> [device] — streams the answer to each line typed.
+// A chat on the command line: chat <model.gguf> [device]: streams the answer to each line typed.
 #include <sharplight/sharplight.hpp>
 
 #include <iostream>
