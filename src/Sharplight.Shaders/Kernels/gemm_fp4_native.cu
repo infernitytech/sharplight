@@ -89,6 +89,9 @@
 // the item, yrow's output row): the down projection's per-item rows of an MoE layer, which the fused residual Add + RmsNorm sums over the
 // slots, at half the bytes; the gate / up pair's SiLU·mul product (per token, or per item with F4_MOE) under MatrixPrecision.Reduced,
 // which quantize_fp4 (Q4N_BF16) codes into the down projection's FP4 rows.
+// With MULTI (#1963) every member's output is stored so, each in rows of the member's own width (element e of row t as the 16-bit word
+// t * width + e of that member's y): the q / k / v planes rope_qkv (Q16_MIN / K16_MIN / V16_MIN) and the output gate's elementwise
+// group load as bf16, as the FP8 GEMMs' Y16_MIN stores them.
 //
 // F4_RES (#1554; a dense single product with an f32 store: not DUAL, F4_QOUT, MULTI, Y_BF16 or F4_MOE): the store adds res[t, n] (rows of
 // Y_STRIDE, the residual stream a following row norm reads; the argument after y): y = res + product, one round-to-nearest f32 add (no
@@ -173,8 +176,8 @@ typedef unsigned long long f4n_u64;
 #ifndef Y_BF16
 #define Y_BF16 0
 #endif
-#if Y_BF16 && (F4_QOUT || MULTI)
-#error "gemm_fp4_native: Y_BF16 needs a single product or the dual form, without F4_QOUT"
+#if Y_BF16 && F4_QOUT
+#error "gemm_fp4_native: Y_BF16 without F4_QOUT"
 #endif
 #ifndef F4_RES
 #define F4_RES 0
