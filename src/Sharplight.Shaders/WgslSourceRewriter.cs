@@ -59,6 +59,7 @@ internal static partial class WgslSourceRewriter
         string s = StripComments(source);
         s = RewriteCasts(s);
         s = PointerType().Replace(s, m => $"SlPtr<{s_elementTypes[m.Groups["t"].Value]}>{(m.Groups["sp"].Length > 0 ? " " : "")}");
+        s = RewriteNamedPointerTypes(s);
         s = RewriteDereferences(s);
         s = Nullptr().Replace(s, "SlNull()");
         s = RewriteAtomics(s);
@@ -70,6 +71,17 @@ internal static partial class WgslSourceRewriter
         sb.Append("#include \"").Append(PreludeFile).Append("\"\n");
         sb.Append(s);
         return sb.ToString();
+    }
+
+    // Pointer types spelled with a type-valued kernel macro or a type alias (#2141): `RAW* x;` (nonzero.slang, RAW=uint8_t) becomes
+    // `SlPtr<SL_PTR_ELEM(RAW)> x;`, whose element type wgsl_ptr.slang's SL_PE_<type> macros pick after the preprocessor expanded RAW.
+    // Only declarations in the library's spelling: an upper-case name of two or more characters (not a template parameter `T*`) with
+    // the star attached, a declared name after it, at the start of a member, parameter or statement (`A * b` and `(K*n)` stay
+    // multiplications). A `typealias X = <type>;` of a known element type also gets `typealias SL_PE_X = <element>;`, so a name that is not a macro (state16.slang's STATE_T) resolves through it.
+    private static string RewriteNamedPointerTypes(string s)
+    {
+        s = NamedPointerType().Replace(s, m => $"{m.Groups["pre"].Value}SlPtr<SL_PTR_ELEM({m.Groups["t"].Value})>{m.Groups["sp"].Value}");
+        return ElementTypeAlias().Replace(s, m => m.Value + $" typealias SL_PE_{m.Groups["name"].Value} = {s_elementTypes[m.Groups["t"].Value]};");
     }
 
     /// <summary>64-bit integer literals (<c>144ull</c>, <c>-1ll</c>) as 32-bit ones; also applied to the values of a kernel's macros.</summary>
@@ -571,6 +583,12 @@ internal static partial class WgslSourceRewriter
 
     [GeneratedRegex(@"\b(?<t>float[234]?|uint[234]?|int[24]?|unsigned|uint8_t|int8_t|uint16_t|int16_t|char|half[24]?|float16_t)(?<sp>\s*)\*(?=\s*[A-Za-z_>,)])")]
     private static partial Regex PointerType();
+
+    [GeneratedRegex(@"(?<pre>(?:^|[{;(,])[ \t]*(?:const[ \t]+)?)\b(?<t>[A-Z][A-Z0-9_]+)\*(?<sp>[ \t]+)(?=[A-Za-z_][A-Za-z_0-9]*\s*[;,)=])", RegexOptions.Multiline)]
+    private static partial Regex NamedPointerType();
+
+    [GeneratedRegex(@"\btypealias\s+(?<name>[A-Za-z_][A-Za-z_0-9]*)\s*=\s*(?<t>float[234]?|uint[234]?|int[24]?|unsigned|uint8_t|int8_t|uint16_t|int16_t|char|half[24]?|float16_t)\s*;")]
+    private static partial Regex ElementTypeAlias();
 
     [GeneratedRegex(@"\b(?<n>(?:0[xX][0-9A-Fa-f]+)|[0-9]+)(?<u>[uU])?(?:ll|LL)\b")]
     private static partial Regex WideLiteral();

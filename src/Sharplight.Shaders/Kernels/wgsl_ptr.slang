@@ -421,6 +421,32 @@ struct SlF16x4 : ISlElem
     static void slStore(uint b, uint o, half4 v) { SlF16x2.slStore(b, o, v.xy); SlF16x2.slStore(b, o + 4, v.zw); }
 }
 
+// Pointer types spelled with a type-valued kernel macro (`RAW* x` with RAW=uint8_t, #2141) become `SlPtr<SL_PTR_ELEM(RAW)>`: the
+// macro expands first, then SL_PE_<type> names the element (a `typealias X = T;` of the library gets its own `SL_PE_X` alias).
+#define SL_PTR_ELEM(t) SL_PTR_ELEM_(t)
+#define SL_PTR_ELEM_(t) SL_PE_##t
+#define SL_PE_float float
+#define SL_PE_float2 float2
+#define SL_PE_float3 float3
+#define SL_PE_float4 float4
+#define SL_PE_uint uint
+#define SL_PE_unsigned uint
+#define SL_PE_uint2 uint2
+#define SL_PE_uint3 uint3
+#define SL_PE_uint4 uint4
+#define SL_PE_int int
+#define SL_PE_int2 int2
+#define SL_PE_int4 int4
+#define SL_PE_uint8_t SlU8
+#define SL_PE_char SlI8
+#define SL_PE_int8_t SlI8
+#define SL_PE_uint16_t SlU16
+#define SL_PE_int16_t SlI16
+#define SL_PE_half SlF16
+#define SL_PE_float16_t SlF16
+#define SL_PE_half2 SlF16x2
+#define SL_PE_half4 SlF16x4
+
 /// An emulated pointer: storage buffer slot `b` (binding 1 + b) and byte offset `o`. Eight bytes, the size of a Vulkan device address.
 /// `nullptr` (rewritten to `SlNull()`): converts implicitly to every `SlPtr<E>` as slot 0, offset 0.
 struct SlNullPtr
