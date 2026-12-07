@@ -1416,7 +1416,9 @@ markup and code blocks are not spoken (`SpeakableText`).
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;
 false renders them). A chat keeps the ones its chat template writes and the output parser's markers (turn, channel, reasoning and
-tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names. Token ids and logprobs report
+tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names and those that are HTML table
+markup (`SpecialTokenSets.Markup`, #2181: DeepSeek-OCR declares `<td>`, `</td>`, `<tr>`, `</tr>` special, and hiding them glued every table's
+cells together; its remote code decodes with special tokens). Token ids and logprobs report
 all tokens. Example: Gemma 4 12B QAT greedily emits the image-end token `<image|>` inside German answers ("auf<image|>die"); the
 text is now "aufdie", as in llama-server. The Microsoft.Extensions.AI clients (`SharplightChatClient`, `ServingChatClient`) and Studio
 do the same, and so do `Generator` and the raw engine since #1082 (`TextGenerationOptions` / `GenerationRequest.SkipSpecialTokens` default

@@ -1,11 +1,44 @@
+using System.Text.RegularExpressions;
+
 namespace Sharplight.Tokenizers;
 
 /// <summary>
 /// Sets of special (control / unknown) tokens for <see cref="StreamingDecoder"/>'s <c>keepSpecial</c>: decoders that hide special tokens from
 /// the user still have to render the ones an output parser reads, such as reasoning, tool-call or channel markers (#677).
 /// </summary>
-public static class SpecialTokenSets
+public static partial class SpecialTokenSets
 {
+    /// <summary>
+    /// The special tokens that are document content rather than control: HTML table markup (<c>&lt;table&gt;</c>, <c>&lt;tr&gt;</c>, <c>&lt;td&gt;</c>,
+    /// <c>&lt;th&gt;</c>, their closing tags, <c>&lt;thead&gt;</c> / <c>&lt;tbody&gt;</c> / <c>&lt;tfoot&gt;</c>, <c>&lt;caption&gt;</c>, <c>&lt;br&gt;</c>).
+    /// DeepSeek-OCR's tokenizer declares <c>&lt;td&gt;</c> / <c>&lt;tr&gt;</c> and their closing tags special; a decode that hides them glues the cells of every
+    /// table together (its remote code decodes with special tokens), so chat outputs keep them (#2181). Other tag-like specials (<c>&lt;s&gt;</c>,
+    /// <c>&lt;image&gt;</c>, <c>&lt;tr-TR&gt;</c>) are not markup.
+    /// </summary>
+    /// <param name="tokenizer">The model's tokenizer.</param>
+    /// <returns>The token ids (empty for most vocabularies).</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="tokenizer"/> is null.</exception>
+    public static IReadOnlySet<int> Markup(ITokenizer tokenizer)
+    {
+        ArgumentNullException.ThrowIfNull(tokenizer);
+        return WithMarkup(Of(tokenizer), null) ?? new HashSet<int>();
+    }
+
+    /// <summary><paramref name="baseSet"/> plus the markup tokens of <paramref name="specials"/> (<see cref="Markup(ITokenizer)"/>); <paramref name="baseSet"/> itself when there are none.</summary>
+    internal static IReadOnlySet<int>? WithMarkup((int Id, string Text)[] specials, IReadOnlySet<int>? baseSet)
+    {
+        HashSet<int>? set = null;
+        foreach (var (id, text) in specials)
+        {
+            if (baseSet?.Contains(id) != true && MarkupTag().IsMatch(text))
+            {
+                (set ??= baseSet is null ? [] : [.. baseSet]).Add(id);
+            }
+        }
+
+        return set ?? baseSet;
+    }
+
     /// <summary>
     /// The special tokens whose text occurs in any of <paramref name="texts"/>, typically the chat template source (the protocol tokens it
     /// writes: turn, channel and tool-call markers) and the output parser's markers. A token the template never writes, such as an
@@ -69,4 +102,7 @@ public static class SpecialTokenSets
 
         return set ?? baseSet;
     }
+
+    [GeneratedRegex(@"\A</?(?:table|thead|tbody|tfoot|tr|td|th|caption|br)(?:\s[^<>]*)?/?>\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MarkupTag();
 }

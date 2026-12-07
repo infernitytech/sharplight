@@ -195,8 +195,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
 - Control tokens in generated text (#677, docs/api-overview.md "Control tokens in the text"): serving and the MEAI chat clients hide them
-  (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers and stop-string tokens (`SpecialTokenSets`,
-  `ModelService.ChatProtocolTokens`). A new output marker the parser must see has to be in the template or in `ModelService.ProtocolTokens`.
+  (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers, stop-string tokens and
+  HTML table markup declared special (DeepSeek-OCR's `<td>` / `<tr>`, `SpecialTokenSets.Markup`, #2181) (`SpecialTokenSets`, `ModelService.ChatProtocolTokens`). A new output marker the parser must see has to be in the template or in `ModelService.ProtocolTokens`.
 - Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
   (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
   breaks). For an intended break run `tools/api-compat/suppress.sh` (rewrites `api/suppressions/*.xml`) and add old → new to the newest
