@@ -227,6 +227,90 @@ public sealed class FfmpegDecoderTests
         }
     }
 
+    [Fact]
+    public async Task AudioChunksJoinToTheWholeTrack()
+    {
+        if (!BundledFfmpeg.IsAvailable)
+        {
+            return;
+        }
+
+        // 10 s of a stereo 48 kHz tone in Opus, read at 16 kHz: chunks of 65,536 frames (#2163), the last one shorter, joined equal ReadAudioAsync.
+        int rate = 48_000;
+        float[] tone = new float[10 * rate * 2];
+        for (int i = 0; i < tone.Length / 2; i++)
+        {
+            tone[2 * i] = tone[(2 * i) + 1] = (float)(0.5 * Math.Sin(2 * Math.PI * 440 * i / rate));
+        }
+
+        VideoClip clip = TestClips.MovingGradient(32, 32, 20, fps: 2) with { Audio = new Audio.AudioBuffer(tone, rate, 2) };
+        string path = TestClips.TempPath(".webm");
+        try
+        {
+            await new VideoEncoderCatalog([new FfmpegVideoEncoder(VideoFormats.WebM)]).SaveAsync(clip, path, new VideoEncodeOptions { AudioCodec = VideoCodecs.Opus }, TestContext.Current.CancellationToken);
+            var decoder = new FfmpegVideoDecoder();
+
+            var joined = new List<float>();
+            var frames = new List<int>();
+            await foreach (Audio.AudioBuffer chunk in decoder.ReadAudioChunksAsync(path, 16_000, TestContext.Current.CancellationToken))
+            {
+                using (chunk)
+                {
+                    Assert.Equal((16_000, 2), (chunk.SampleRate, chunk.Channels));
+                    Assert.True(chunk.IsPooled);
+                    frames.Add(chunk.FrameCount);
+                    joined.AddRange(chunk.Samples.Span);
+                }
+            }
+
+            using Audio.AudioBuffer whole = (await decoder.ReadAudioAsync(path, 16_000, TestContext.Current.CancellationToken))!;
+
+            Assert.Equal(3, frames.Count);
+            Assert.All(frames[..^1], count => Assert.Equal(65_536, count));
+            Assert.InRange(frames[^1], 1, 65_536);
+            Assert.InRange(whole.Duration.TotalSeconds, 9.95, 10.1);
+            Assert.Equal(whole.Samples.ToArray(), joined);
+
+            // Leaving early stops the decoder; the chunks it had queued go back to the pool.
+            await foreach (Audio.AudioBuffer chunk in decoder.ReadAudioChunksAsync(path, 16_000, TestContext.Current.CancellationToken))
+            {
+                chunk.Dispose();
+                break;
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task AFileWithoutAudioYieldsNoChunks()
+    {
+        if (!BundledFfmpeg.IsAvailable)
+        {
+            return;
+        }
+
+        string path = await EncodeAsync(TestClips.MovingGradient(32, 32, 4), ".mkv", VideoCodecs.Ffv1);
+        try
+        {
+            int count = 0;
+            await foreach (Audio.AudioBuffer chunk in new FfmpegVideoDecoder().ReadAudioChunksAsync(path, 16_000, TestContext.Current.CancellationToken))
+            {
+                chunk.Dispose();
+                count++;
+            }
+
+            Assert.Equal(0, count);
+            Assert.Null(await new FfmpegVideoDecoder().ReadAudioAsync(path, 16_000, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static async Task<string> EncodeAsync(VideoClip clip, string extension, string codec)
     {
         string path = TestClips.TempPath(extension);
