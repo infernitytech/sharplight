@@ -18,6 +18,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | Python (#2038) | the `sharplight` Python package over this API (`bindings/python`, [python.md](python.md)), wheels with the library per runtime | first part done |
 | Rust (#2089) | the `sharplight-sys` (bindgen, run-time loading) and safe `sharplight` crates over this API (`bindings/rust`, [rust.md](rust.md)) | first part done |
 | C++ (#2090) | header-only C++17 bindings over this API (`bindings/cpp`, CMake target `sharplight::cpp`, [cpp.md](cpp.md)) | first part done |
+| Node.js (#2091) | the `sharplight` npm package over this API through koffi (`bindings/node`, [node.md](node.md)): promises, async-iterable streams, `AbortSignal` | first part done |
 
 ## Build and files
 
@@ -158,7 +159,7 @@ Requirements of the binaries:
   (Slang imports only system DLLs; the Universal CRT is part of Windows 10).
 
 Samples: `samples/c-api/c/chat.c` (one question) and `samples/c-api/rust` (hand-written bindings without crates, a JSON-schema answer, a
-streamed answer cancelled from its callback), built against a package as in `samples/c-api/README.md`. The Rust crates for applications are `bindings/rust` ([rust.md](rust.md)), the C++ bindings `bindings/cpp` ([cpp.md](cpp.md)).
+streamed answer cancelled from its callback), built against a package as in `samples/c-api/README.md`. The Rust crates for applications are `bindings/rust` ([rust.md](rust.md)), the C++ bindings `bindings/cpp` ([cpp.md](cpp.md)), the Node.js package `bindings/node` ([node.md](node.md)).
 
 ## Versions
 

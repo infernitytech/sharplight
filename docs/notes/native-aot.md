@@ -120,6 +120,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   result field is read with `detail::field` (older libraries), a new callback goes through `detail::CallbackGuard`. Locally:
   `SHARPLIGHT_LIBRARY=<publish dir> bindings/cpp/tools/test.sh` (same `SHARPLIGHT_TEST_*` models as Rust). Never call the C API after `main`
   returned: the runtime has detached the main thread and aborts (the bindings' destructors skip their release calls then).
+- Node.js bindings (#2091, docs/node.md): `bindings/node` is a koffi package over the C API. A C API change is mirrored in
+  `bindings/node/lib/native.js` (struct layouts, prototypes) when Node exposes it; `bindings/node/test/layout.test.js` compiles a C program
+  against `sharplight.h` and fails on a size or offset drift. Locally: `cd bindings/node && npm install && SHARPLIGHT_LIBRARY=<publish dir>
+  npm test` (models default to `~/models`, missing ones skip). koffi runs native calls on its own stack (raised to 16 MiB in native.js).
 - Python bindings (#2038, docs/python.md): `bindings/python` is a pure-ctypes package over the C API. A C API change (new function, struct
   field, constant) is mirrored in `bindings/python/sharplight/_native.py` when Python exposes it; `bindings/python/tests/test_layout.py`
   compares every mirrored struct with the header (sizes and offsets) and fails on a drift. Wheels: `bindings/python/tools/build_wheel.py`

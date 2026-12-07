@@ -1,0 +1,60 @@
+{
+  "name": "sharplight",
+  "version": "0.6.0",
+  "description": "Node.js bindings of Sharplight, an inference engine for LLMs, speech, embeddings, reranking and more on CUDA, Vulkan, Metal and the CPU",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "lib/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "linux",
+    "darwin",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p test/types"
+  },
+  "dependencies": {
+    "koffi": "^3.4.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/infernitytech/sharplight.git",
+    "directory": "bindings/node"
+  },
+  "keywords": [
+    "llm",
+    "inference",
+    "gguf",
+    "whisper",
+    "embeddings",
+    "tts",
+    "cuda",
+    "vulkan",
+    "metal"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3"
+  }
+}
