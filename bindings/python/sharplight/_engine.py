@@ -18,6 +18,8 @@ from typing import Any, Union
 
 from . import _native as n
 from ._errors import CancelledError, check
+from ._audio_tasks import _AudioTasks
+from ._generation import _GenerationTasks
 from ._types import (
     Audio,
     ChatResult,
@@ -45,6 +47,7 @@ from ._types import (
     Transcription,
     TranscriptionSegment,
 )
+from ._vision import _VisionTasks
 
 _logger = logging.getLogger("sharplight")
 
@@ -831,7 +834,7 @@ class ChatStream:
             pass
 
 
-class Model:
+class Model(_VisionTasks, _GenerationTasks, _AudioTasks):
     """A model of an :class:`Engine` (``Engine.create_model`` / ``Engine.load_model``). Thread-safe: any number of threads may send
     requests at once (a chat model serves ``slots`` of them together)."""
 

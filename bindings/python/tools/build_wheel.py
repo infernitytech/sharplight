@@ -82,7 +82,8 @@ def metadata(version: str, license_files: list[str]) -> str:
         "Metadata-Version: 2.4",
         "Name: sharplight",
         f"Version: {version}",
-        "Summary: Sharplight inference engine for Python: LLMs, speech, embeddings and more, on CUDA, Vulkan, Metal and the CPU",
+        "Summary: Sharplight inference engine for Python: LLMs, speech, embeddings, vision, image / video / 3D generation, audio and more,"
+        " on CUDA, Vulkan, Metal and the CPU",
         "Home-page: https://github.com/infernitytech/sharplight",
         "Project-URL: Source, https://github.com/infernitytech/sharplight/tree/main/bindings/python",
         "Project-URL: Documentation, https://github.com/infernitytech/sharplight/blob/main/docs/python.md",
@@ -96,6 +97,8 @@ def metadata(version: str, license_files: list[str]) -> str:
         "Requires-Python: >=3.9",
         "Provides-Extra: numpy",
         "Requires-Dist: numpy; extra == 'numpy'",
+        "Provides-Extra: pillow",
+        "Requires-Dist: pillow; extra == 'pillow'",
         "Classifier: Programming Language :: Python :: 3",
         "Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence",
         "Description-Content-Type: text/markdown",

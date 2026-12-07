@@ -117,3 +117,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   compares every mirrored struct with the header (sizes and offsets) and fails on a drift. Wheels: `bindings/python/tools/build_wheel.py`
   from a package.sh folder; c-api.yml's "Python wheel" step tests the installed wheel on every desktop runtime. Locally:
   `SHARPLIGHT_LIBRARY=<publish dir> pytest bindings/python/tests` (models default to `~/models`, missing ones skip).
+  Vision / generation / audio tasks (#2046): one module per group (`_vision.py`, `_generation.py`, `_audio_tasks.py`, mixins of `Model`;
+  images in `_images.py`); options with an `output` field get `_images.Output`, so large result arrays land in Python buffers without a
+  copy. Their tests find models through `SHARPLIGHT_TEST_<NAME>` / `SHARPLIGHT_SMOKE_<NAME>` (`tests/task_models.py`); the C API loads
+  `.slm` / GGUF only, so convert HF folders with `samples/Sharplight.Convert` first.
