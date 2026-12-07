@@ -2158,7 +2158,7 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_DECODE_SLICES=n</c>: K slices of the hand-written f16 GEMM's K-split decode form (<c>H_DKS</c>, #1960) for
     /// decode batches of f16 products whose weight tiles fill few SMs (Gemma 4's per-layer-input products), or null for the default (the
-    /// most slices of at least two K steps whose blocks fit one wave); 0 turns the form off (gemm_cm2's launches as before), 1 keeps one slice.
+    /// most slices of at least four K steps whose blocks fit one wave); 0 turns the form off (gemm_cm2's launches as before), 1 keeps one slice.
     /// </summary>
     public static int? NativeF16DecodeSlices { get; } = ReadInt("SHARPLIGHT_NATIVE_F16_DECODE_SLICES");
 
