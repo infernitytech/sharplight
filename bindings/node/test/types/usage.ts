@@ -1,7 +1,9 @@
 // Compile-only check of index.d.ts (`npx -p typescript tsc -p test/types`): the README's calls must type-check.
-import { Engine, SharplightError, readWav, type ChatResult } from '../../index.js';
+import { Engine, PLATFORM_PACKAGE, SharplightError, libraryPath, readWav, type ChatResult } from '../../index.js';
 
 export async function usage(): Promise<void> {
+  PLATFORM_PACKAGE satisfies string;
+  libraryPath() satisfies string | null;
   const engine = await Engine.create({ logLevel: 'warning', onLog: (level, category, message) => console.log(level, category, message) });
   const devices = await engine.devices();
   devices[0]?.kind satisfies string;

@@ -5,4 +5,4 @@ export { Model } from './lib/model.js';
 export { ChatStream } from './lib/chat.js';
 export { SharplightError } from './lib/errors.js';
 export { readWav, parseWav, writeWav, encodeWav } from './lib/wav.js';
-export { ABI_VERSION, abiVersion, libraryAvailable, loadLibrary, version } from './lib/native.js';
+export { ABI_VERSION, PLATFORM_PACKAGE, abiVersion, libraryAvailable, libraryPath, loadLibrary, version } from './lib/native.js';

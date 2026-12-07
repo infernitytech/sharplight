@@ -1,6 +1,7 @@
 // The C API (sharplight.h) through koffi: the library lookup, the ABI check, the struct layouts and the functions. Everything above this
 // file works with plain JS values; this file is the only one that knows the header.
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import process from 'node:process';
 import koffi from 'koffi';
@@ -16,6 +17,12 @@ koffi.config({ ...koffi.config(), sync_stack_size: 16 << 20, async_stack_size: 1
 
 const LIBRARY_NAMES = { win32: 'Sharplight.Native.dll', darwin: 'libSharplight.Native.dylib' };
 const LIBRARY_NAME = LIBRARY_NAMES[process.platform] ?? 'libSharplight.Native.so';
+
+/**
+ * The npm package with this platform's library (#2119, tools/build-packages.js): an optional dependency of `sharplight` that npm installs
+ * only where its `os` / `cpu` (and on Linux `libc`: glibc) match. Its `lib/` folder is the C API package's.
+ */
+export const PLATFORM_PACKAGE = `@sharplight/native-${process.platform}-${process.arch}`;
 
 // ---- Types ----------------------------------------------------------------------------------------------------------------------
 
@@ -592,8 +599,29 @@ function candidates() {
   if (nextToScript && fs.existsSync(nextToScript)) {
     list.push(nextToScript);
   }
+  const fromPackage = platformPackageLibrary();
+  if (fromPackage !== null) {
+    list.push(fromPackage);
+  }
   list.push(LIBRARY_NAME); // the system's search path
   return list;
+}
+
+/** The library of PLATFORM_PACKAGE when it is installed, else null (createRequire resolves it on Node.js, Bun and Deno alike). */
+export function platformPackageLibrary() {
+  let manifest;
+  try {
+    manifest = createRequire(import.meta.url).resolve(`${PLATFORM_PACKAGE}/package.json`);
+  } catch {
+    return null;
+  }
+  const library = path.join(path.dirname(manifest), 'lib', LIBRARY_NAME);
+  return fs.existsSync(library) ? library : null;
+}
+
+/** The path the library was loaded from, or null before the first call that needed it. */
+export function libraryPath() {
+  return loaded === null ? null : loaded.path;
 }
 
 /** The loaded library: `{ path, fn }` with every function of PROTOTYPES in `fn`. Loads it on first use. */
@@ -634,7 +662,8 @@ export function api() {
   }
   throw new SharplightError(
     'file',
-    `the Sharplight library (${LIBRARY_NAME}) was not found; set SHARPLIGHT_LIBRARY to it or its folder, or call loadLibrary() ` +
+    `the Sharplight library (${LIBRARY_NAME}) was not found; install ${PLATFORM_PACKAGE} (an optional dependency of sharplight), ` +
+      `set SHARPLIGHT_LIBRARY to it or its folder, or call loadLibrary() ` +
       `(docs: bindings/node/README.md, "The library"). Tried: ${errors.join('; ')}`,
   );
 }

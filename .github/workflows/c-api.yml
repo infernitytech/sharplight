@@ -15,7 +15,8 @@ name: C API
 #                                          (run.sh with SHARPLIGHT_SMOKE_SPEECH_*, #982), and the Rust sample (samples/c-api/rust) answers
 #                                          and transcribes with the package; the Python wheel and the C++ bindings (bindings/cpp/tools/ci-test.sh:
 #                                          GCC + Clang / Apple clang / MSVC, CMake + ctest, then find_package(Sharplight) on the package, #2117)
-#                                          are tested against it;
+#                                          are tested against it; the npm platform package of the runtime (bindings/node/tools/ci-test.sh:
+#                                          installed with the main package, the Node.js tests against it; linux-x64 also Bun and Deno, #2119);
 #                                          win-x64 also publishes the sharplight CLI with its AVX-512 companion (tools/aot-check/cli.sh, #750)
 #   android (linux-bionic-arm64,           .github/workflows/android.yml with packages-only (#799): the NativeAOT publish with the runner's
 #            linux-bionic-x64)             Android NDK, the package (the library alone, no Slang) and its C smoke test and CPU check in Android's
@@ -28,6 +29,8 @@ name: C API
 #                                          from the two Slang archives (packaging/c-api/pack-nuget.sh)
 #   publish (release/* pushes)             the archives (with the Slang ones) as assets of the GitHub release v<version>; the NuGet packages
 #                                          are handed to prerelease.yml for nuget.org (artifact nuget-org-push, see below)
+#   npm, npm-publish                       the npm packages sharplight and @sharplight/native-<os>-<cpu> (bindings/node/tools/publish.sh):
+#                                          a dry run on every run, published to npm on release/* pushes (npm-publish, #2119)
 #   prerelease (main pushes)               the NuGet packages to the GitHub Packages feed of the owner (docs/releasing.md)
 #   nightly-pack                           the daily nuget.org alpha of Sharplight.Native (#1074, #1265), event-driven like prerelease.yml's:
 #     (main pushes; schedule fallback;     a green main push run (build, android, nuget, floor) whose tools/prerelease-target.sh says it is
@@ -279,6 +282,31 @@ jobs:
           export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_STORAGE="$RUNNER_TEMP/cpp-storage"
           tools/aot-check/ci-step.sh "$RID cpp" bindings/cpp/tools/ci-test.sh "$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID" "$RUNNER_TEMP/cpp-build"
 
+      # Node.js bindings (#2119, bindings/node, docs/node.md "Packages"): the npm platform package of this runtime's package
+      # (sharplight-native-<os>-<cpu>-<version>.tgz, next to the archives, so it goes into the artifact for the npm job), installed with the
+      # main package into a new project (the library must come from the platform package), then npm ci, typecheck and the test suite
+      # against it with the smoke test's chat model and whisper-tiny.en on the CPU (speech synthesis skips: no model; the layout test needs
+      # cc: skips on Windows). linux-x64 also runs the suite under Bun and Deno (#2094).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.rid == 'linux-x64'
+
+      - uses: denoland/setup-deno@v2
+        if: matrix.rid == 'linux-x64'
+        with:
+          deno-version: v2.x
+
+      - name: Node.js packages
+        timeout-minutes: 20
+        run: |
+          export SHARPLIGHT_TEST_CHAT_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          export SHARPLIGHT_TEST_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_TEST_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
+          export SHARPLIGHT_TEST_TTS_MODEL="$RUNNER_TEMP/no-tts-model" SHARPLIGHT_TEST_STORAGE="$RUNNER_TEMP/node-storage"
+          tools/aot-check/ci-step.sh "$RID node" bindings/node/tools/ci-test.sh "$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID" "$RUNNER_TEMP/dist"
+
       - uses: actions/upload-artifact@v4
         with:
           name: c-api-${{ matrix.rid }}
@@ -286,6 +314,7 @@ jobs:
             ${{ runner.temp }}/dist/*.tar.gz
             ${{ runner.temp }}/dist/*.zip
             ${{ runner.temp }}/dist/*.whl
+            ${{ runner.temp }}/dist/*.tgz
           if-no-files-found: error
 
       # The sharplight CLI's AVX-512 companion on Windows (#750), the only Windows run of its hand-over (a child process on the same
@@ -434,6 +463,59 @@ jobs:
           name: nuget-org-push
           path: nuget-org-push
           if-no-files-found: error
+
+  # npm (#2119, docs/releasing.md "npm"): the five platform packages of the build job and the main package sharplight, built with them as
+  # optionalDependencies (bindings/node/tools/publish.sh). npm checks and packs them on every run (npm publish --dry-run); npm-publish
+  # publishes them on release branch pushes (dist-tag latest; a prerelease version would get next), skipping versions npm has already.
+  # Authentication: the secret NPM_TOKEN when set, else npm's trusted publishing (OIDC: a trusted publisher for c-api.yml and environment
+  # npm on each package).
+  npm:
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c-api-*
+          merge-multiple: true
+          path: dist
+
+      - name: npm publish --dry-run
+        run: bindings/node/tools/publish.sh --dry-run "${{ needs.build.outputs.version }}" dist
+
+  npm-publish:
+    needs: [build, npm]
+    # Release branches only: never main, tags, pull requests or forks.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node.js 24 brings npm 11 (trusted publishing needs 11.5.1 or later).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c-api-*
+          merge-multiple: true
+          path: dist
+
+      - name: npm publish
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bindings/node/tools/publish.sh "$VERSION" dist
 
   prerelease:
     needs: [build, android, nuget]
