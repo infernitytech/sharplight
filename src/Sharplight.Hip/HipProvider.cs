@@ -8,8 +8,8 @@ namespace Sharplight.Hip;
 /// <summary>
 /// HIP execution provider for AMD GPUs (first part, #2065): the provider-neutral kernel library (Slang) compiled to CUDA C++ and from
 /// there, behind a HIP prelude, to AMD GPU code objects with the runtime compiler hiprtc. It lists the GPUs the HIP runtime sees and
-/// compiles models for RDNA architectures (wave32: gfx10, gfx11, gfx12) without a GPU (<see cref="CompilePortableAsync"/>, known models
-/// in <see cref="KnownDevices"/>); running models on a device follows, so until then it reports itself unavailable and
+/// compiles models for RDNA architectures (wave32: gfx10, gfx11, gfx12) and CDNA ones (AMD Instinct, wave64: gfx908, gfx90a, gfx942,
+/// gfx950) without a GPU (<see cref="CompilePortableAsync"/>, known models in <see cref="KnownDevices"/>); running models on a device follows, so until then it reports itself unavailable and
 /// <see cref="OpenDevice"/> throws. AMD GPUs run models on the Vulkan provider meanwhile.
 /// </summary>
 /// <remarks>The GPU list is process-wide (the runtime is initialized once); provider objects are cheap and stateless.</remarks>
@@ -93,7 +93,7 @@ public sealed class HipProvider : IExecutionProvider, IKnownDeviceCatalog
     }
 
     /// <inheritdoc />
-    /// <remarks>The RDNA GPUs the HIP runtime sees (<see cref="DeviceInfo.Index"/> is the HIP device ordinal); empty without the runtime.</remarks>
+    /// <remarks>The RDNA and CDNA GPUs the HIP runtime sees (<see cref="DeviceInfo.Index"/> is the HIP device ordinal); empty without the runtime.</remarks>
     public IReadOnlyList<DeviceInfo> GetDevices() => [.. Usable().Select(x => x.Device.ToDeviceInfo(x.Index))];
 
     /// <inheritdoc />
@@ -135,7 +135,7 @@ public sealed class HipProvider : IExecutionProvider, IKnownDeviceCatalog
 
         if (!CanCompileFor(profile))
         {
-            throw new NotSupportedException($"The HIP provider generates code objects for an RDNA architecture (code target hsaco_gfxNNNN); cannot compile for {profile}.");
+            throw new NotSupportedException($"The HIP provider generates code objects for an RDNA or CDNA architecture (code target hsaco_gfxNNNN); cannot compile for {profile}.");
         }
 
         return Task.Factory.StartNew(() =>
@@ -161,13 +161,13 @@ public sealed class HipProvider : IExecutionProvider, IKnownDeviceCatalog
     public void TrimCompilers() => SlangWorkerPool.Shared.Trim();
 
     /// <inheritdoc />
-    /// <remarks>The RDNA 3 / RDNA 4 GPU models of <c>HipKnownGpus</c>; needs no runtime.</remarks>
+    /// <remarks>The RDNA 3 / RDNA 4 and AMD Instinct (CDNA) GPU models of <c>HipKnownGpus</c>; needs no runtime.</remarks>
     public IReadOnlyList<KnownDevice> KnownDevices => s_knownDevices;
 
     /// <inheritdoc />
     /// <remarks>
     /// Builds the profile from the model's architecture, compute units and memory: the code target <c>hsaco_&lt;gfx&gt;</c>, 64 KiB of LDS
-    /// per workgroup, wave32 and the provider's features, so its code objects are what the device's loads will ask for.
+    /// per workgroup, 32-lane subgroups and the provider's features, so its code objects are what the device's loads will ask for.
     /// <see cref="KnownDeviceOptions.Driver"/> is not used (code objects do not depend on the runtime version).
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="id"/> is not a known model, or an optional feature was requested.</exception>

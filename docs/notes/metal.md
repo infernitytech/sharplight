@@ -74,6 +74,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   tiles; benchmarks/1436.md). A/B: `SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1|0`. A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
   form; `coherent(device)` stores fenced only by `threadgroup_barrier` failed massively, so never mix the two. A/B: `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory`.
 
+- Threadgroup vectors (#2175): never let different threads store different components of one `groupshared float4` / `uint4`
+  (`buf[i / 4][i % 4] = x` with consecutive `i` across threads). Valid MSL, but on the Apple M6 such component stores race like
+  read-modify-writes of the whole vector and lose writes (natten_tiled's unaligned staging gave wrong outputs for every query). Stage one
+  whole vector per thread (`float4(p[x], p[x + 1], p[x + 2], p[x + 3])`); one thread storing several components of its own vector is fine.
+
 - Profiles vs steps (#908, benchmarks §344): a Metal segment encodes its launches in a concurrent compute encoder with barriers only where
   the hazard tracker needs them, but `--profile` times each launch alone. Merging independent launches (q / k / v into one `matvec_mma`)
   looked 8-15 % shorter in the profile and changed the steps by 0 ± 1 %, because the separate launches already overlapped. Decide on rotated wall-time A/Bs.

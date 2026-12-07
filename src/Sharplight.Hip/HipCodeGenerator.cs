@@ -19,7 +19,7 @@ internal sealed class HipCodeGenerator
     /// <summary>Portable code format and artifact kind of the code tier (a code object per kernel).</summary>
     public const string CodeFormat = "hsaco";
 
-    /// <summary>Lanes per wavefront the kernels are compiled for (RDNA's wave32).</summary>
+    /// <summary>Lanes per subgroup the kernels are lowered for: RDNA's wave32, a logical half wavefront on CDNA's wave64 (hip_compat.h).</summary>
     public const int WarpSize = 32;
 
     private const string CodeTargetPrefix = "hsaco_";
@@ -47,12 +47,12 @@ internal sealed class HipCodeGenerator
     /// <summary>The code target of an architecture (<c>hsaco_gfx1100</c>).</summary>
     public static string CodeTargetOf(string architecture) => CodeTargetPrefix + architecture;
 
-    /// <summary>Parses a code target written by <see cref="CodeTargetOf"/> into its architecture (an RDNA one, see <see cref="HipDeviceProperties.IsRdna"/>).</summary>
+    /// <summary>Parses a code target written by <see cref="CodeTargetOf"/> into its architecture (an RDNA or CDNA one, see <see cref="HipDeviceProperties.IsSupported"/>).</summary>
     public static bool TryParseCodeTarget(string? codeTarget, out string architecture)
     {
         architecture = "";
         if (codeTarget is null || !codeTarget.StartsWith(CodeTargetPrefix, StringComparison.Ordinal)
-            || !HipDeviceProperties.IsRdna(codeTarget[CodeTargetPrefix.Length..]))
+            || !HipDeviceProperties.IsSupported(codeTarget[CodeTargetPrefix.Length..]))
         {
             return false;
         }

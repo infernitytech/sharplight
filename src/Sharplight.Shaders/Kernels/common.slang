@@ -79,7 +79,11 @@ __device__ __forceinline__ float sl_wave_max_f(float v)
 __device__ __forceinline__ bool sl_wave_first()
 {
     unsigned l;
+#ifdef SL_HIP
+    l = __lane_id() & 31u; // the lane of the logical 32-lane warp (two per wavefront on wave64; HIP prelude)
+#else
     asm("mov.u32 %0, %%laneid;" : "=r"(l));
+#endif
     return (int)l == __ffs(__activemask()) - 1;
 }
 #endif
