@@ -17,6 +17,8 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | ABI 2 (#1090) | 0.6: consistent names, no mid-struct `reserved`, flags instead of booleans, process-wide settings in the engine options ([migration.md](migration.md#c-api-abi-2)) | done |
 | Python (#2038) | the `sharplight` Python package over this API (`bindings/python`, [python.md](python.md)), wheels with the library per runtime | first part done |
 | Rust (#2089) | the `sharplight-sys` (bindgen, run-time loading) and safe `sharplight` crates over this API (`bindings/rust`, [rust.md](rust.md)) | first part done |
+| C++ (#2090) | header-only C++17 bindings over this API (`bindings/cpp`, CMake target `sharplight::cpp`, [cpp.md](cpp.md)) | first part done |
+| Node.js (#2091) | the `sharplight` npm package over this API through koffi (`bindings/node`, [node.md](node.md)): promises, async-iterable streams, `AbortSignal` | first part done |
 
 ## Build and files
 
@@ -157,7 +159,7 @@ Requirements of the binaries:
   (Slang imports only system DLLs; the Universal CRT is part of Windows 10).
 
 Samples: `samples/c-api/c/chat.c` (one question) and `samples/c-api/rust` (hand-written bindings without crates, a JSON-schema answer, a
-streamed answer cancelled from its callback), built against a package as in `samples/c-api/README.md`. The Rust crates for applications are `bindings/rust` ([rust.md](rust.md)).
+streamed answer cancelled from its callback), built against a package as in `samples/c-api/README.md`. The Rust crates for applications are `bindings/rust` ([rust.md](rust.md)), the C++ bindings `bindings/cpp` ([cpp.md](cpp.md)), the Node.js package `bindings/node` ([node.md](node.md)).
 
 ## Versions
 
@@ -280,6 +282,9 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - A callback must return quickly, must not wait for another thread that uses the API, must not unwind into the library (in Rust:
   `catch_unwind`), and may only call `sharplight_free`, the three functions without an engine and `sharplight_cancellation_cancel`.
   Others fail with `INVALID_STATE`.
+- Do not call the API after `main` returned (static destructors, `atexit` handlers): the runtime detaches the main thread when its
+  thread-local objects are destroyed, before static destructors run, and a call afterwards aborts the process (`RhFailFast`, seen on
+  osx-arm64, #2090). Destroy engines before `main` returns, or leave them to the operating system at exit, as the C++ bindings do.
 - Progress callbacks come one at a time per call, on the engine's threads, and never after the function they were passed to returned.
   Text callbacks (`on_text` of a chat request) come on the thread that called `sharplight_model_chat`, one at a time.
 - The library cannot be unloaded: NativeAOT does not support `dlclose` / `FreeLibrary`. It installs handlers for hardware faults

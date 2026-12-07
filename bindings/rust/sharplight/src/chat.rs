@@ -1,4 +1,4 @@
-//! Chat requests: messages with text, image and audio parts, tools, JSON schemas, sampling, streaming (docs/c-api.md, "Chat requests").
+//! Chat requests: messages with text, image, audio and video parts, tools, JSON schemas, sampling, streaming (docs/c-api.md, "Chat requests").
 use std::ffi::{c_char, c_void};
 use std::path::Path;
 use std::ptr;
@@ -8,7 +8,8 @@ use std::thread;
 use sharplight_sys as sys;
 
 use crate::error::{check, Error, Result, Status};
-use crate::tasks::AudioChunk;
+use crate::image::{raw_images, Image};
+use crate::tasks::{Audio, AudioChunk};
 use crate::util::{self, field, Arena, Owned, Panics};
 use crate::{Cancellation, Model};
 
@@ -43,6 +44,14 @@ pub enum Part {
         sample_rate: u32,
         channels: u32,
     },
+    /// A video for models that take one (Qwen2.5-VL, Qwen2.5-Omni, ...): its decoded frames, of one size, in display order, sampled the
+    /// way the model expects them (Qwen2.5-VL / Omni: 2 per second) at `fps` frames per second (> 0; their timestamps for the model),
+    /// optionally with its audio track (heard by models that take audio in video). The library decodes no video files.
+    Video {
+        frames: Vec<Image>,
+        fps: f64,
+        audio: Option<Audio>,
+    },
 }
 
 impl Part {
@@ -59,6 +68,11 @@ impl Part {
     /// An audio part from a WAV file.
     pub fn audio_file(path: impl AsRef<Path>) -> std::io::Result<Part> {
         Ok(Part::Audio { data: std::fs::read(path)?, format: Some("wav".into()) })
+    }
+
+    /// A video part of decoded frames at `fps` frames per second, without an audio track.
+    pub fn video(frames: impl IntoIterator<Item = Image>, fps: f64) -> Part {
+        Part::Video { frames: frames.into_iter().collect(), fps, audio: None }
     }
 }
 
@@ -455,6 +469,10 @@ struct Marshalled {
     _arena: Arena,
     _messages: Vec<sys::sharplight_chat_message>,
     _parts: Vec<Vec<sys::sharplight_chat_part>>,
+    // Boxed: the parts point to them while the list grows.
+    #[allow(clippy::vec_box)]
+    _videos: Vec<Box<sys::sharplight_chat_video>>,
+    _frames: Vec<Vec<sys::sharplight_image>>,
     _calls: Vec<Vec<sys::sharplight_tool_call>>,
     _tools: Vec<sys::sharplight_tool>,
     _bias: Vec<sys::sharplight_logit_bias>,
@@ -464,6 +482,8 @@ fn marshal(request: &ChatRequest) -> Result<Marshalled> {
     let mut arena = Arena::default();
     let mut parts_store = Vec::new();
     let mut calls_store = Vec::new();
+    let mut videos = Vec::new();
+    let mut frames_store = Vec::new();
     let mut messages = Vec::with_capacity(request.messages.len());
     for m in &request.messages {
         let mut parts = Vec::with_capacity(m.parts.len());
@@ -506,6 +526,36 @@ fn marshal(request: &ChatRequest) -> Result<Marshalled> {
                     raw.frames = samples.len() / *channels as usize;
                     raw.channels = *channels;
                     raw.sample_rate = *sample_rate;
+                }
+                Part::Video { frames, fps, audio } => {
+                    if frames.is_empty() {
+                        return Err(Error::new(Status::InvalidArgument, "a video part needs frames"));
+                    }
+                    if !(*fps > 0.0 && fps.is_finite()) {
+                        return Err(Error::new(Status::InvalidArgument, format!("a video part needs fps > 0, got {fps}")));
+                    }
+                    let images = raw_images(frames)?;
+                    // Boxed: the part points to it, and the box stays put while the lists grow.
+                    let video = Box::new(sys::sharplight_chat_video {
+                        struct_size: std::mem::size_of::<sys::sharplight_chat_video>() as u32,
+                        flags: 0,
+                        frames: images.as_ptr(),
+                        frame_count: images.len(),
+                        frames_per_second: *fps,
+                    });
+                    raw.type_ = sys::SHARPLIGHT_PART_VIDEO;
+                    raw.data = (&*video as *const sys::sharplight_chat_video).cast();
+                    if let Some(a) = audio {
+                        if a.channels == 0 {
+                            return Err(Error::new(Status::InvalidArgument, "a video's audio track needs at least one channel"));
+                        }
+                        raw.samples = a.samples.as_ptr();
+                        raw.frames = a.samples.len() / a.channels as usize;
+                        raw.channels = a.channels;
+                        raw.sample_rate = a.sample_rate;
+                    }
+                    videos.push(video);
+                    frames_store.push(images);
                 }
             }
             parts.push(raw);
@@ -589,7 +639,17 @@ fn marshal(request: &ChatRequest) -> Result<Marshalled> {
         on_audio: None,
         voice: arena.opt(request.voice.as_deref())?,
     };
-    Ok(Marshalled { raw, _arena: arena, _messages: messages, _parts: parts_store, _calls: calls_store, _tools: tools, _bias: bias })
+    Ok(Marshalled {
+        raw,
+        _arena: arena,
+        _messages: messages,
+        _parts: parts_store,
+        _videos: videos,
+        _frames: frames_store,
+        _calls: calls_store,
+        _tools: tools,
+        _bias: bias,
+    })
 }
 
 struct ChatSink<'a> {
