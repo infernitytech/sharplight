@@ -42,6 +42,12 @@ public sealed class RerankDocumentCapTests
             int closing = cut.Length - common;
             Assert.InRange(closing, 1, 16);
             Assert.Equal(whole[^closing..], cut[^closing..]);
+            // A cut pair still starts with the call's shared prefix (#2074), so it keeps reusing the prefix rows.
+            if (client.SharedPrefix(Query, capped) is { } prefix)
+            {
+                Assert.True(cut.AsSpan().StartsWith(prefix));
+                Assert.True(client.Encode(Query, Table, capped, prefix, out _).AfterPrefix);
+            }
 
             const string Short = "The Akashi Kaikyo Bridge has a main span of 1,991 m.";
             Assert.Equal(client.Encode(Query, Short).Tokens, client.Encode(Query, Short, capped).Tokens);

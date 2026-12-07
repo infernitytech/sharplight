@@ -69,6 +69,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   of memory bandwidth differ by up to 15 %, a static split ends on the slowest), and so did persistent blocks with a work counter. Time
   decode GEMMs with "rotating cold" launches (back to back over several weight copies, in a CUDA graph): a single launch after an L2 flush by
   memset runs against dirty-line write-backs and reads 10 µs slower than in the step.
+  #2027 (docs/benchmarks/2027.md, `bench/results/s2027`): where the 64-row decode tiles fill one to two waves (SMs < tiles <= 2 SMs) they
+  run a two-stage ring, two blocks per SM (`NativeFp8TwoBlockDecode`, `SHARPLIGHT_FP8_DECODE_TWO_BLOCKS=0` off): every block is resident from
+  the start. Above two waves the four stages (plus the tail split) stay faster. Copies-only runs show that the MMAs cost Qwen3-8B's gate / up
+  only ~1 µs over its copies (67.3 of 68.1 µs at 64 rows). A copy warp with full / empty mbarriers and deeper rings measured no gain: what is left to
+  the 62 µs read ceiling is the stream's ramp and tail, not the overlap. The harness's gains shrink in the step, where the previous launch's
+  tail hides part of each block's ring fill (programmatic dependent launch).
 - Narrow f16 decode products (#1960, docs/benchmarks/1960.md): f16 products whose decode-form tiles fill less than half the SMs
   (`UseNativeF16Decode` refuses them; Gemma 4's per-layer-input gate [2560 → 256] and projection [256 → 2560]) run at 9-64 rows on the
   decode form's K-split (`H_DKS`, `GraphLowerer.NativeF16Slices.cs`): 32-column tiles in slices of at least 4 K steps that fit one wave,
