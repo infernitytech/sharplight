@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Runtime;
@@ -530,33 +529,8 @@ public sealed class Fp8BlockScaledTests
     /// <summary>Runs <paramref name="methods"/> of this class in a child process with <c>SHARPLIGHT_FP8_BLOCK_SCALED=1</c> and <paramref name="environment"/>.</summary>
     private static void RunChild(string[] methods, Dictionary<string, string> environment, int total)
     {
-        string host = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var info = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
-        if (Path.GetFileNameWithoutExtension(host) == "dotnet")
-        {
-            info.ArgumentList.Add(typeof(Fp8BlockScaledTests).Assembly.Location);
-        }
-
-        foreach (var method in methods)
-        {
-            info.ArgumentList.Add("-method");
-            info.ArgumentList.Add($"{typeof(Fp8BlockScaledTests).FullName}.{method}");
-        }
-
-        info.Environment[Switch] = "1";
         // The child runs are told apart from the outer one by these variables (and may set the switch to 0).
-        foreach (var (name, value) in environment)
-        {
-            info.Environment[name] = value;
-        }
-
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("child test run did not start");
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains($"Total: {total},", output);
-        Assert.Contains("Failed: 0,", output);
+        ChildTestRun.Run(typeof(Fp8BlockScaledTests), methods, new Dictionary<string, string>(environment) { [Switch] = environment.GetValueOrDefault(Switch, "1") }, total);
     }
 
     /// <summary>Runs the GPU tests of this class in a child process with <c>SHARPLIGHT_FP8_BLOCK_SCALED=1</c>.</summary>

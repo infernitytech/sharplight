@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -43,7 +44,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly TRef? _rows;        // multi-sequence: [T, 4] (slot, pos, ...) per query row
     private readonly TRef? _runs;        // multi-sequence with _rowWindow: [U, 4] (slot, first row, row count, first position) per run
     private readonly bool _rowWindow;    // bidirectional: the window counts back from each row's own position, later rows of its run stay visible
-    private readonly TRef? _spans;       // packed sequences: [T, 2] (first key row, count) per query row
+    private readonly TRef? _spans;       // packed sequences: [T, 2] (first key row, count) per query row, or [T, 4] (shared prefix first row, count, own first row, count)
+    private readonly bool _prefixSpans;  // spans [T, 4]: each row also sees its prefix span (#2074)
     private readonly long _slotCtx;      // multi-sequence: rows per slot in the cache
     private readonly KvPages? _pages;    // paged multi-sequence cache
     private readonly TRef? _selection;   // sparse attention: [T, K] or [T, Hs, K] key positions per query row (and selection head; < 0: none)
@@ -130,6 +132,12 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         _chunk = chunk;
         _pages = pages;
         _spans = spans;
+        _prefixSpans = spans is { Rank: 2 } && spans.Dims[1] == PrefixSpans.Columns;
+        if (_prefixSpans && (window > 0 || alibiSlopes is not null || positionBias is not null || disentangled is not null || lookahead is not null))
+        {
+            throw new ArgumentException("Attention: prefix spans [T, 4] take no window, ALiBi, position bias, disentangled bias or lookahead.");
+        }
+
         _rows = rows;
         _slotCtx = k.Dims[0] / Math.Max(1, slots);
         _window = window;
@@ -252,11 +260,21 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         else if (_spans is not null)
         {
             int* sp = (int*)_spans.P;
+            int width = _prefixSpans ? 4 : 2;
             for (long t = 0; t < _t; t++)
             {
-                if (sp[t * 2] < 0 || sp[t * 2 + 1] < 0 || sp[t * 2] + (long)sp[t * 2 + 1] > _s)
+                int* r = sp + t * width;
+                for (int c = 0; c < width; c += 2)
                 {
-                    throw new InvalidOperationException($"Attention span of row {t} ({sp[t * 2]}, {sp[t * 2 + 1]}) exceeds the {_s} key rows.");
+                    if (r[c] < 0 || r[c + 1] < 0 || r[c] + (long)r[c + 1] > _s)
+                    {
+                        throw new InvalidOperationException($"Attention span of row {t} ({r[c]}, {r[c + 1]}) exceeds the {_s} key rows.");
+                    }
+                }
+
+                if (_prefixSpans && r[1] > 0 && r[3] > 0 && r[0] < r[2] + (long)r[3] && r[2] < r[0] + (long)r[1])
+                {
+                    throw new InvalidOperationException($"Attention prefix span of row {t} ({r[0]}, {r[1]}) overlaps its own span ({r[2]}, {r[3]}).");
                 }
             }
         }
@@ -359,6 +377,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 int h = (int)(task - t * _hq);
                 int hk = h / group;
                 long n;
+                long* positions = null;   // listed keys: a selection's positions or the keys of prefix spans
                 long kvBase = 0;
                 int slot = -1;   // paged: the query's slot
                 long j0 = 0;
@@ -368,6 +387,12 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                     j0 = t / _sequenceRows * _sequenceKeys;
                     n = j0 + _sequenceKeys;
                     queryPosition = j0 + t % _sequenceRows;   // distances within the sequence: key row j is at j - j0, the query at t mod R
+                }
+                else if (_spans is not null && _prefixSpans)
+                {
+                    // Prefix spans: the keys are listed (prefix span, then the own span), see SpanKeys.
+                    positions = SpanKeys(t, out n);
+                    queryPosition = t;
                 }
                 else if (_spans is not null)
                 {
@@ -426,7 +451,6 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 float* q = _q.F(task);
                 float* o = (float*)_y.P + task * _dv;
                 new Span<float>(o, _dv).Clear();
-                long* positions = null;
                 if (_selection is not null && _compressed is null)
                 {
                     // Sparse attention: the scores are kept per selected entry, entries index the visible selected positions.
@@ -676,6 +700,38 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         {
             long j = row[i * entryStride];
             if (j >= 0 && j < visible)
+            {
+                buffer[count++] = j;
+            }
+        }
+
+        return (long*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref buffer[0]);
+    }
+
+    /// <summary>
+    /// The visible keys of query row <paramref name="t"/> under prefix spans [T, 4]: its prefix span, then its own span (causal: rows up to
+    /// <paramref name="t"/> only), in the per-thread buffer of <see cref="SelectedPositions"/> (prefix spans take no selection).
+    /// </summary>
+    private long* SpanKeys(long t, out long count)
+    {
+        int* sp = (int*)_spans!.P + t * 4;
+        var buffer = s_positions;
+        long need = (long)sp[1] + sp[3];
+        if (buffer is null || buffer.Length < need)
+        {
+            s_positions = buffer = GC.AllocateUninitializedArray<long>((int)Math.Max(need, 1024), pinned: true);   // pinned: its address is handed out
+        }
+
+        count = 0;
+        for (int c = 0; c < 4; c += 2)
+        {
+            long end = sp[c] + (long)sp[c + 1];
+            if (_causal)
+            {
+                end = Math.Min(end, t + 1);
+            }
+
+            for (long j = sp[c]; j < end; j++)
             {
                 buffer[count++] = j;
             }
