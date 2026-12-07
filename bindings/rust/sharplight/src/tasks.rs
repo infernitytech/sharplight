@@ -224,6 +224,13 @@ pub struct TextClassification {
     pub token_count: i32,
 }
 
+impl TextClassification {
+    /// The best label.
+    pub fn label(&self) -> Option<&str> {
+        self.labels.first().map(|l| l.label.as_str())
+    }
+}
+
 /// Options of [`Model::synthesize_speech`].
 #[derive(Debug, Clone, Default)]
 pub struct SpeechOptions {
@@ -268,7 +275,7 @@ impl AudioSink for SpeechSink<'_> {
     }
 }
 
-fn cancel_ptr(c: &Option<Cancellation>) -> *mut sys::sharplight_cancellation {
+pub(crate) fn cancel_ptr(c: &Option<Cancellation>) -> *mut sys::sharplight_cancellation {
     c.as_ref().map_or(ptr::null_mut(), |c| c.ptr)
 }
 
@@ -427,42 +434,7 @@ impl Model {
         };
         let mut result = ptr::null_mut();
         check(lib, |e| unsafe { lib.sharplight_model_classify_text(self.ptr(), list, pair_list, texts.len(), &raw, &mut result, e) })?;
-        let r = Owned::new(lib, result)?;
-        let p = r.ptr as *const sys::sharplight_classification_result;
-        type T = sys::sharplight_classification_result;
-        type C = sys::sharplight_text_classification;
-        type L = sys::sharplight_label_score;
-        let stride = field!(p, T, text_size);
-        let count = field!(p, T, text_count);
-        let items = field!(p, T, texts, ptr::null());
-        if items.is_null() {
-            return Ok(Vec::new());
-        }
-        // SAFETY: the strided arrays of the result.
-        unsafe {
-            Ok((0..count)
-                .map(|i| {
-                    let c = sys::at(items, stride, i);
-                    let label_stride = field!(c, C, label_size);
-                    let labels = field!(c, C, labels, ptr::null());
-                    let label_count = if labels.is_null() { 0 } else { field!(c, C, label_count) };
-                    TextClassification {
-                        labels: (0..label_count)
-                            .map(|j| {
-                                let l = sys::at(labels, label_stride, j);
-                                LabelScore {
-                                    label: util::string(field!(l, L, label, ptr::null())),
-                                    index: field!(l, L, index),
-                                    score: field!(l, L, score),
-                                    logit: field!(l, L, logit),
-                                }
-                            })
-                            .collect(),
-                        token_count: field!(c, C, token_count),
-                    }
-                })
-                .collect())
-        }
+        read_classifications(Owned::new(lib, result)?)
     }
 
     /// Speaks `text` on a speech synthesis model (task "speech-synthesis"); blocks until the audio is complete.
@@ -530,5 +502,44 @@ impl Model {
                 total_ms: field!(p, T, total_ms),
             })
         }
+    }
+}
+
+/// Copies a classification result (text classification, zero-shot).
+pub(crate) fn read_classifications(r: Owned<sys::sharplight_classification_result>) -> Result<Vec<TextClassification>> {
+    let p = r.ptr as *const sys::sharplight_classification_result;
+    type T = sys::sharplight_classification_result;
+    type C = sys::sharplight_text_classification;
+    type L = sys::sharplight_label_score;
+    let stride = field!(p, T, text_size);
+    let count = field!(p, T, text_count);
+    let items = field!(p, T, texts, ptr::null());
+    if items.is_null() {
+        return Ok(Vec::new());
+    }
+    // SAFETY: the strided arrays of the result.
+    unsafe {
+        Ok((0..count)
+            .map(|i| {
+                let c = sys::at(items, stride, i);
+                let label_stride = field!(c, C, label_size);
+                let labels = field!(c, C, labels, ptr::null());
+                let label_count = if labels.is_null() { 0 } else { field!(c, C, label_count) };
+                TextClassification {
+                    labels: (0..label_count)
+                        .map(|j| {
+                            let l = sys::at(labels, label_stride, j);
+                            LabelScore {
+                                label: util::string(field!(l, L, label, ptr::null())),
+                                index: field!(l, L, index),
+                                score: field!(l, L, score),
+                                logit: field!(l, L, logit),
+                            }
+                        })
+                        .collect(),
+                    token_count: field!(c, C, token_count),
+                }
+            })
+            .collect())
     }
 }

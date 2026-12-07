@@ -1,5 +1,5 @@
 //! Rust bindings of [Sharplight](https://github.com/infernitytech/sharplight), an inference engine for LLMs, speech recognition and
-//! synthesis, embeddings, reranking, classification and more, on CUDA, Vulkan, Metal and the CPU.
+//! synthesis, embeddings, reranking, classification, entities, decisions, forecasting and more, on CUDA, Vulkan, Metal and the CPU.
 //!
 //! The crate calls Sharplight's C API, the NativeAOT library `Sharplight.Native` (no .NET runtime needed), which it loads at run time
 //! (`sharplight-sys`): from [`load_library`], `SHARPLIGHT_LIBRARY` (the file or its folder), the folder of the executable or the
@@ -28,8 +28,11 @@ mod cancel;
 mod chat;
 mod engine;
 mod error;
+mod image;
 mod model;
+mod sessions;
 mod tasks;
+mod text_tasks;
 mod util;
 mod wav;
 
@@ -40,10 +43,21 @@ pub use engine::{
     RestartRequired,
 };
 pub use error::{Error, Result, Status};
+pub use image::{Image, PixelFormat};
 pub use model::{LoadOptions, LoadStatistics, Model, ModelInfo, ModelOptions, ModelState, Phase, Progress, TaskInfo};
+pub use sessions::{
+    ConversationEvent, ConversationOptions, ConversationSampling, Events, LiveTranscription, LiveTranscriptionOptions, SpeechConversation,
+    TranscriptKind, TranscriptUpdate,
+};
 pub use tasks::{
     Audio, AudioChunk, ClassificationOptions, EmbeddingOptions, Embeddings, LabelScore, Rerank, RerankOptions, Speech, SpeechOptions,
     TextClassification, Transcription, TranscriptionOptions, TranscriptionSegment,
+};
+pub use text_tasks::{
+    max_sim, Aggregation, Covariate, DecisionAnswer, DecisionFormat, DecisionOption, DecisionOptions, Decisions, Entity, EntityOptions,
+    Forecast, ForecastOptions, Forecasts, MultiVectorEmbeddings, MultiVectorOptions, Question, QuestionKind, Segment, SegmentRole,
+    SpanScores, SpanScoringOptions, SparseEmbeddingOptions, SparseEmbeddings, SparseVector, TextEntities, TokenClassificationOptions,
+    ZeroShotOptions,
 };
 pub use wav::{parse_wav, read_wav, write_wav};
 

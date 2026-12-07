@@ -9,6 +9,9 @@
 //!   SHARPLIGHT_TEST_CLASSIFIER_MODEL  a text classification .slm (no default: skips without it)
 //!   SHARPLIGHT_TEST_DEVICE            the device of every model (default cpu)
 use std::path::PathBuf;
+
+mod common;
+use common::{device, engine, home, model_path, storage};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -17,44 +20,6 @@ use sharplight::{
     ChatRequest, ClassificationOptions, EmbeddingOptions, Engine, EngineOptions, FinishReason, LoadOptions, Message, Model, ModelOptions,
     ModelState, Phase, RerankOptions, SpeechOptions, Status, Tool, TranscriptionOptions,
 };
-
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default())
-}
-
-fn model_path(variable: &str, default: Option<PathBuf>) -> Option<PathBuf> {
-    let path = std::env::var_os(variable).map(PathBuf::from).or(default)?;
-    if path.exists() {
-        Some(path)
-    } else {
-        eprintln!("skipped: {variable}: {} is missing", path.display());
-        None
-    }
-}
-
-fn device() -> String {
-    std::env::var("SHARPLIGHT_TEST_DEVICE").unwrap_or_else(|_| "cpu".into())
-}
-
-fn storage() -> PathBuf {
-    std::env::var_os("SHARPLIGHT_TEST_STORAGE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("sharplight-rust-tests-{}", std::process::id())))
-}
-
-/// The shared engine, `None` without a library.
-fn engine() -> Option<Engine> {
-    static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
-    ENGINE
-        .get_or_init(|| match sharplight::version() {
-            Ok(_) => Some(Engine::with_options(EngineOptions::new().storage_root(storage())).expect("engine")),
-            Err(e) => {
-                eprintln!("skipped: no Sharplight library (set SHARPLIGHT_LIBRARY): {e}");
-                None
-            }
-        })
-        .clone()
-}
 
 fn chat_model_path() -> Option<PathBuf> {
     model_path("SHARPLIGHT_TEST_CHAT_MODEL", Some(home().join("models/gguf/SmolLM2-135M/SmolLM2-135M.Q8_0.gguf")))
@@ -74,15 +39,6 @@ fn chat_model() -> Option<Model> {
             Some(engine.load_model(&chat_options(path)).expect("load the chat model"))
         })
         .clone()
-}
-
-macro_rules! need {
-    ($e:expr) => {
-        match $e {
-            Some(v) => v,
-            None => return,
-        }
-    };
 }
 
 #[test]

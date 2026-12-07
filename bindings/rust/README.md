@@ -90,6 +90,7 @@ let result = model.chat(&request)?;
 model.chat(&ChatRequest::user("Name a city.").json_schema(r#"{"type":"object","properties":{"city":{"type":"string"}}}"#))?;
 model.chat(&ChatRequest::user("Weather in Paris?").tool(Tool::new("weather", "The weather", r#"{"type":"object"}"#)))?.tool_calls;
 model.chat(&ChatRequest::new([Message::with_parts("user", [Part::text("What is in this picture?"), Part::image_file("cat.jpg")?])]))?;
+model.chat(&ChatRequest::new([Message::with_parts("user", [Part::video(frames, 2.0), Part::text("What happens?")])]))?; // Vec<Image>
 model.chat(&ChatRequest::user("Think first: 17 * 23?").thinking(true))?.reasoning;
 model.warm_up(&ChatRequest::new([Message::system(long_system_prompt)]))?;   // prefill a shared prefix
 ```
@@ -115,6 +116,59 @@ let speech = tts.synthesize_speech("Hello there.", &SpeechOptions { voice: tts.t
 sharplight::write_wav("hello.wav", &speech.audio, false)?;
 ```
 
+The other text tasks and time series (each on a model loaded with its task, e.g. `ModelOptions::new(path).task("time-series")`):
+
+```rust
+use sharplight::{DecisionOptions, EntityOptions, ForecastOptions, MultiVectorOptions, Question, Segment, QuestionKind};
+
+let q = colbert.embed_multi_vector(&["where do cats sit?"], &MultiVectorOptions { query: true, ..Default::default() })?;
+let d = colbert.embed_multi_vector(&["The cat sat on the mat."], &MultiVectorOptions { document: true, ..Default::default() })?;
+q.max_sim(0, &d, 0);                                    // late interaction (MaxSim)
+let s = splade.embed_sparse(&["cats", "a cat on a mat"], &Default::default())?;
+s.vectors[0].dot(&s.vectors[1]);
+nli.classify_zero_shot(&["The striker scored twice."], &["sports", "politics"], &Default::default())?[0].label();
+let text = "Angela Merkel visited Paris.";
+for e in &ner.classify_tokens(&[text], &Default::default())?[0].entities {
+    println!("{} {}", e.label, &text[e.range()]);      // byte offsets: slice the &str; e.char_range(text) for characters
+}
+gliner.extract_entities(&[text], &["person", "city"], &EntityOptions { threshold: 0.3, ..Default::default() })?;
+decider.score_spans(&[Segment::text("Which team?"), Segment::option("mobile"), Segment::option("billing"),
+    Segment::question("Decision:", QuestionKind::Choice)], &Default::default())?.best_options;
+let answers = decider.decide("Ticket: the app crashes on start.", &[
+    Question::choice("team", "Which team owns it?", [("mobile", "The apps"), ("billing", "Invoices")]),
+    Question::score("urgency", "How urgent is it?", ["not urgent", "soon", "now"]),
+    Question::binary("bug", "Is it a bug report?")], &DecisionOptions::default())?;
+answers.get("team").unwrap().choice.clone();
+chronos.forecast(&[&history], &ForecastOptions { horizon: 24, quantile_levels: vec![0.1, 0.5, 0.9], ..Default::default() })?
+    .forecasts[0].mean.clone();
+```
+
+## Live transcription and speech conversations
+
+Sessions take audio as it arrives and deliver results on an engine thread: as an iterator (`updates()` / `events()`, typically read on
+another thread; `poll()` without waiting), or to a `Send + 'static` callback given at the start (`transcribe_live_with` / `converse_with`).
+`finish()` ends the input, waits for the rest and returns the text; dropping an unfinished session stops it at once (it cancels the
+session's own cancellation, never one you passed in) and releases it. A panic in the callback cancels the session and continues in
+`finish()`.
+
+```rust
+use sharplight::{ConversationEvent, ConversationOptions, LiveTranscriptionOptions};
+
+let mut live = recognizer.transcribe_live(&LiveTranscriptionOptions { language: Some("en".into()), ..Default::default() })?;
+let updates = live.updates()?;
+let printer = std::thread::spawn(move || for u in updates { println!("{:?} {}", u.kind, u.text) });
+for chunk in microphone_chunks { live.push(&chunk, 16_000, 1)?; }   // any rate / channels
+let text = live.finish()?;
+printer.join().unwrap();
+
+let mut conversation = omni.converse_with(&ConversationOptions::default(), |event| match event {
+    ConversationEvent::Text { text, .. } => print!("{text}"),
+    ConversationEvent::Audio { audio, .. } => play(&audio),
+})?;
+conversation.push_audio(&question)?;
+conversation.finish()?;
+```
+
 ## Errors and callbacks
 
 Every call returns `sharplight::Result<T>`; `Error::status()` is the C API's status (`InvalidArgument`, `InvalidState`, `File`,
@@ -126,6 +180,5 @@ returned the panic continues on the caller's thread. Log callbacks run on any th
 
 ## Not wrapped yet
 
-Live transcription, speech conversations, the other text tasks (multi-vector / sparse embeddings, zero-shot, token classification,
-entities, span scoring, decisions), time series, audio tasks, vision, image / video / 3D generation, video chat parts and output
-allocators are in `sharplight::sys` only for now (docs/rust.md "Coverage").
+Audio tasks, vision, image / video / 3D generation and output allocators are in `sharplight::sys` only for now (docs/rust.md
+"Coverage").
