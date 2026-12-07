@@ -82,21 +82,55 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Dynamic shared memory of <c>gemm_mmq_native.cu</c> for <paramref name="tileRows"/> tokens of <paramref name="type"/> weights
     /// (<c>MQN_SMEM_BYTES</c>): two stages of the staged form (Q8_0R: plus two slots of its raw block scales, 8 bytes per row), or with
-    /// <paramref name="raw"/> (<c>MQN_RAW</c>) the raw ring. Q4_K / Q5_K: two activation stages (<see cref="NativeMmqRawActivationStages"/>;
+    /// <paramref name="raw"/> (<c>MQN_RAW</c>) the raw ring. Q4_K / Q5_K: two activation stages (<see cref="NativeMmqRawStages"/>;
     /// swizzled 128-byte rows and their block scales), three weight stages (64 code bytes and the 16-byte head per row; Q4Z_G32: the 80 raw
     /// bytes of four blocks, Q4Z_G128: the five chunks around its block), for Q5_K two
     /// superblock slots of the 32 high-bit bytes per row, and two (d_w, m_w) tables of 4 x 128 float2. Q6_K: two stages of the activations
     /// and the 80 bytes of ql chunks per weight row, two superblock slots of 112 bytes per row (qh, scales, d) and two (d_lo, d_hi) tables.
     /// </summary>
     private static int NativeMmqSharedBytes(int tileRows, bool raw, DataType type)
-        => raw && type == DataType.Q6_K ? 2 * (tileRows * 128 + tileRows * 32 + NativeMmqColumns * 80) + 2 * NativeMmqColumns * 112 + 2 * NativeMmqColumns * 4 * 8
-           : raw ? NativeMmqRawActivationStages * (tileRows * 128 + tileRows * 32) + 3 * NativeMmqColumns * (64 + 16) + (type == DataType.Q5_K ? 2 * NativeMmqColumns * 32 : 0)
-                   + 2 * NativeMmqColumns * 4 * 8
-           : 2 * NativeMmqStageBytes(tileRows) + (type == ShaderTypes.Q8_0R ? 2 * NativeMmqColumns * 8 : 0);
+    {
+        var (activationStages, weightStages) = NativeMmqRawStages(tileRows, raw, type);
+        return raw && type == DataType.Q6_K ? 2 * (tileRows * 128 + tileRows * 32 + NativeMmqColumns * 80) + 2 * NativeMmqColumns * 112 + 2 * NativeMmqColumns * 4 * 8
+               : raw ? activationStages * (tileRows * 128 + tileRows * 32) + weightStages * NativeMmqColumns * (64 + 16) + (type == DataType.Q5_K ? 2 * NativeMmqColumns * 32 : 0)
+                       + 2 * NativeMmqColumns * 4 * 8
+               : 2 * NativeMmqStageBytes(tileRows) + (type == ShaderTypes.Q8_0R ? 2 * NativeMmqColumns * 8 : 0);
+    }
 
-    /// <summary>Activation stages of the raw ring (<c>MQN_RXN</c>: 2, or 3 by <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=3</c> for A/B runs).</summary>
-    private static int NativeMmqRawActivationStages
-        => DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RXN", out var rxn) && rxn == "3" ? 3 : 2;
+    /// <summary>
+    /// Activation and weight stages of the raw ring (<c>MQN_RXN</c>, <c>MQN_RWN</c>): 2 and 3, but 3 and 4 for Q4Z_G32 / Q4Z_G128 on
+    /// 64-row tiles (#1959, docs/benchmarks/1959.md; 78 KiB of shared memory, so not on 128-row tiles). With 3 and 4 the weights of a
+    /// step are copied three steps ahead and the top of a step waits for the copies of two steps before instead of all of them: the
+    /// decode-sized blocks otherwise waited on each step's DRAM weight copies, issued one step earlier. Qwen3-8B-AWQ at 64 rows (RTX 5090,
+    /// harness cycles per block): gate / up 165k → 142k, down 35.2k → 30.4k; Qwen3.8-27B-AWQ-INT4 (Q4Z_G32) gate / up 198k → 173k.
+    /// Bit-identical (only the copy schedule changes). <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RXN=2,MQN_RWN=3</c> (or 3) forces the stages.
+    /// </summary>
+    private static (int Activation, int Weight) NativeMmqRawStages(int tileRows, bool raw, DataType type)
+    {
+        bool deep = raw && tileRows == 64 && (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128);
+        var extra = DiagnosticSwitches.NativeMmqExtraMacros;
+        int activation = extra.TryGetValue("MQN_RXN", out var rxn) ? (rxn == "3" ? 3 : 2) : deep ? 3 : 2;
+        int weight = extra.TryGetValue("MQN_RWN", out var rwn) ? (rwn == "4" && deep ? 4 : 3) : deep ? 4 : 3;
+        return (activation, weight);
+    }
+
+    /// <summary>
+    /// Adds the raw ring's stage macros (<see cref="NativeMmqRawStages"/>) of a launch variant to <paramref name="macros"/> where they
+    /// differ from the kernel's defaults.
+    /// </summary>
+    private static void AddNativeMmqRawStages(Dictionary<string, string> macros, int tileRows, bool raw, DataType type)
+    {
+        var (activationStages, weightStages) = NativeMmqRawStages(tileRows, raw, type);
+        if (activationStages != 2)
+        {
+            macros["MQN_RXN"] = activationStages.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (weightStages != 3)
+        {
+            macros["MQN_RWN"] = weightStages.ToString(CultureInfo.InvariantCulture);
+        }
+    }
 
     /// <summary>
     /// True when the int8 MMA GEMM takes <paramref name="weights"/> (one launch's matrices) as signed codes q - z (<c>MQN_ZINT</c>, #1387):
@@ -600,23 +634,33 @@ internal sealed partial class GraphLowerer
         long tileRowsTotal = dual ? 2 * n : n;
         long columns = Grid.Div(tileRowsTotal, NativeMmqColumns);
         int Split(long rows) => splitOf(rows);
-        var configs = new SortedSet<(int TileRows, int Split, bool Full)>();
+        var configs = new SortedSet<(int TileRows, int Split, bool Full, bool StreamK)>();
         long scratchBytes = 16;
+        long sms = Math.Max(1, _opt.ComputeUnits);
+        bool StreamK(long rows) => NativeMmqStreamK(type, columns, rows, tileRowsOf(rows), Split(rows));
         // Only the row counts a batch can have (#1742): a ViT's multiples of 197 take a few of the tile / split configurations of 33-197.
         foreach (long rows in rowCounts.DefaultIfEmpty(rowsMax))
         {
             int split = Split(rows);
             int tileRows = tileRowsOf(rows);
-            configs.Add((tileRows, split, rows % tileRows == 0));
+            bool streamK = StreamK(rows);
+            configs.Add((tileRows, split, rows % tileRows == 0, streamK));
             if (split > 1)
             {
                 scratchBytes = Math.Max(scratchBytes, split * rows * tileRowsTotal * 4);
+            }
+
+            if (streamK)
+            {
+                // MQN_SK: one slot of raw accumulators per block (256 threads x tileRows / 32 x 4 float4).
+                scratchBytes = Math.Max(scratchBytes, sms * NativeMmqStreamKSlotBytes(tileRows));
             }
         }
 
         var buffer = SplitScratch(scratchBytes);
         var scratch = new TensorRef(buffer, 0, DataType.F32, [scratchBytes / 4], [1], null);
-        var arrivals = SplitArrivals(columns * Grid.Div(rowsMax, configs.Min(c => c.TileRows)));
+        // (MQN_SK: one flag per warp and block in the arrival counters.)
+        var arrivals = SplitArrivals(Math.Max(columns * Grid.Div(rowsMax, configs.Min(c => c.TileRows)), configs.Any(c => c.StreamK) ? sms * 8 : 0));
         // The matmul's other launches (the f16 GEMM below minRows, emitted next) take the same slot: they never run in the same step,
         // and keeping the rotation as without this GEMM keeps sibling matmuls (gate / up) on different slots, so they still run side
         // by side below minRows (Mistral-7B Q4_K_M, 96-token prefill on the RTX PRO 6000: 14.2 → 13.3 ms).
@@ -627,6 +671,11 @@ internal sealed partial class GraphLowerer
         {
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", type.ByteSize(k) + "ull"), ("MQN_FMT", NativeMmqFormat(type)),
                 ("MQN_BM", c.TileRows), ("MQN_SPLIT", c.Split), ("MQN_DUAL", dual ? 1 : 0), ("MQN_Y8", y8), ("MQN_SKIP", NativeMmqSkip(c.Full)));
+            if (c.StreamK)
+            {
+                macros["MQN_SK"] = "1";
+            }
+
             if (y8 == 0 && q8Only is not null)
             {
                 macros["MQN_Y8_ARG"] = "1";
@@ -643,15 +692,43 @@ internal sealed partial class GraphLowerer
             }
 
             macros["MQN_RAW"] = raw ? "1" : "0";
+            AddNativeMmqRawStages(macros, c.TileRows, raw, type);
             var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", prefix, "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
                 _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             Func<Bindings, bool> pick = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax && tileRowsOf(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split
-                                             && rowsOf(b) % c.TileRows == 0 == c.Full
+                                             && rowsOf(b) % c.TileRows == 0 == c.Full && StreamK(rowsOf(b)) == c.StreamK
                                              && (q8Only is null || (y8 == 0 ? rowsOf(b) < y8From : rowsOf(b) >= y8From && q8Only() == (y8 == 2)));
-            return new KernelVariant(pick, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
+            return new KernelVariant(pick, kernel, c.StreamK ? _ => new Grid(1, (uint)sms, 1) : b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
         })).ToArray();
         return (variants, scratch, arrivals);
     }
+
+    /// <summary>
+    /// True when a launch of the hand-written int8 MMA GEMM over <paramref name="columns"/> column tiles of <paramref name="type"/> weights
+    /// at <paramref name="rows"/> rows (token tiles of <paramref name="tileRows"/>, K split <paramref name="split"/>) shares all tiles' K steps
+    /// evenly between one block per SM (<c>MQN_SK</c>, #1959, docs/benchmarks/1959.md): Q4Z_G32 / Q4Z_G128 on the raw ring, one token tile,
+    /// no K split, and more tiles than SMs but at most <see cref="NativeMmqStreamKMaxTiles"/> times as many. One block per SM streams
+    /// its tile at a latency-bound pace, so a second round costs about a block's time however few tiles it holds: Qwen3-8B-AWQ gate / up
+    /// at 64 rows (192 tiles on the RTX 5090's 170 SMs) 74.8 → 56.4 µs per launch back to back. From ~1.5 rounds of tiles the even split
+    /// no longer gains (260 tiles: 78.6 both ways; 300: 81.2 vs 88.2). The same results bit for bit.
+    /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_SK=0</c> keeps whole tiles.
+    /// </summary>
+    private bool NativeMmqStreamK(DataType type, long columns, long rows, int tileRows, int split)
+    {
+        long sms = Math.Max(1, _opt.ComputeUnits);
+        return (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128) && NativeMmqRaw(type) && rows <= tileRows && split == 1
+               && columns > sms && columns <= sms * NativeMmqStreamKMaxTiles
+               && !(DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_SK", out var sk) && sk == "0");
+    }
+
+    /// <summary>Most column tiles per SM of a stream-K launch (<see cref="NativeMmqStreamK"/>).</summary>
+    private const double NativeMmqStreamKMaxTiles = 1.4;
+
+    /// <summary>
+    /// Bytes of a block's stream-K partial (<c>MQN_SK</c>) on <paramref name="tileRows"/>-row tiles: 256 threads x the raw accumulators
+    /// of their tileRows / 32 x 4 fragments.
+    /// </summary>
+    private static long NativeMmqStreamKSlotBytes(int tileRows) => 256L * (tileRows / 32) * 4 * 4 * 4;
 
     /// <summary>
     /// The widths of the q / k / v group of <paramref name="matmul"/> when its members can take the int8 MMA GEMM's multi-output form
@@ -695,18 +772,44 @@ internal sealed partial class GraphLowerer
 
         int index = _multiGemmOf[matmul].Members.IndexOf(matmul);
         int widest = Array.IndexOf(widths, widths.Max());
+        long widestColumns = Grid.Div(widths[widest], NativeMmqColumns);
         long otherColumns = widths.Where((_, i) => i != widest).Sum(w => Grid.Div(w, NativeMmqColumns));
+        int OtherSplit(long tokenTiles) => (int)Math.Max(1, Math.Min(Math.Clamp(sms / (otherColumns * tokenTiles), 1, 4), steps / 4));
         return rows =>
         {
             long tokenTiles = Grid.Div(rows, tileRowsOf(rows));
-            if (index == widest || DiagnosticSwitches.NativeMmqSplit is not null)
+            if (DiagnosticSwitches.NativeMmqSplit is not null)
             {
                 return NativeMmqSplit(ownColumns * tokenTiles, steps);
             }
 
-            int split = (int)Math.Clamp(sms / (otherColumns * tokenTiles), 1, 4);
-            return (int)Math.Max(1, Math.Min(split, steps / 4));
+            int widestSplit = NativeMmqSplit(widestColumns * tokenTiles, steps), otherSplit = OtherSplit(tokenTiles);
+            if (NativeMmqGroupSplit(widestColumns * tokenTiles * widestSplit + otherColumns * tokenTiles * otherSplit, (widestColumns + otherColumns) * tokenTiles, steps)
+                is int common)
+            {
+                return common;
+            }
+
+            return index == widest ? widestSplit : otherSplit;
         };
+    }
+
+    /// <summary>
+    /// The one K split of every member of a q / k / v group (<see cref="NativeMmqSplitOf"/>) whose members' own splits would take
+    /// <paramref name="blocks"/> blocks, more than the SMs, while <paramref name="tiles"/> (the group's column x token tiles) split at least 2
+    /// ways fit one round: the largest split (at most 4) that does (#1959). Decode steps otherwise run a second round of short blocks:
+    /// Qwen3-8B-AWQ q / k / v at 64 rows split 4 / 4 / 4 = 192 blocks on the RTX 5090's 170 SMs, 26.0 µs per launch back to back; 3 / 3 / 3
+    /// = 144 blocks, 18.4 µs (4 / 2 / 2: 160 blocks but k / v's blocks twice as long, 24.6 µs). Null where the members keep their own splits.
+    /// </summary>
+    private int? NativeMmqGroupSplit(long blocks, long tiles, long steps)
+    {
+        long sms = Math.Max(1, _opt.ComputeUnits);
+        if (blocks <= sms || tiles * 2 > sms)
+        {
+            return null;
+        }
+
+        return (int)Math.Max(1, Math.Min(Math.Min(4, sms / tiles), steps / 4));
     }
 
     /// <summary>
@@ -783,6 +886,7 @@ internal sealed partial class GraphLowerer
             }
 
             macros["MQN_RAW"] = raw ? "1" : "0";
+            AddNativeMmqRawStages(macros, c.TileRows, raw, type);
             var kernel = _compiler.CompileCuda("gemm_mmq_native.cu", "", "gemm_mmq_native", NativeMmqThreads, NativeMmqSharedBytes(c.TileRows, raw, type),
                 _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             long units = memberColumns[0] * c.S0 + memberColumns[1] * c.S1 + (parts.Count > 2 ? memberColumns[2] * c.S2 : 0);
