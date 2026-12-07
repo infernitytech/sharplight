@@ -190,10 +190,20 @@ public sealed class ResidualGemmTests
                 }
             }
 
-            string[] expected = Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8)
-                ? ["bf16.1024", "bf16.4096", "f16.1024", "f8e4m3_b128.1024", "f8e4m3_b128.4096", "nvfp4.4096", "nvfp4_gs.4096"]
-                : ["bf16.1024", "bf16.4096", "f16.1024"];
-            Assert.Equal(expected, rounded.Order(StringComparer.Ordinal));
+            // The child skips the FP8 cases without fp8 matrices and the NVFP4 cases without block-scaled FP4 (Ada has FP8 only, #2178).
+            var features = Gpu.Device!.EnabledFeatures;
+            var expected = new List<string> { "bf16.1024", "bf16.4096", "f16.1024" };
+            if (features.Contains(DeviceFeatures.MatrixFp8))
+            {
+                expected.AddRange(["f8e4m3_b128.1024", "f8e4m3_b128.4096"]);
+            }
+
+            if (features.Contains(DeviceFeatures.BlockScaledFp4))
+            {
+                expected.AddRange(["nvfp4.4096", "nvfp4_gs.4096"]);
+            }
+
+            Assert.Equal(expected.Order(StringComparer.Ordinal), rounded.Order(StringComparer.Ordinal));
         }
         finally
         {
