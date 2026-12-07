@@ -588,8 +588,8 @@ private:
     Embeddings run_embed(const std::vector<std::string> &texts, const EmbeddingOptions &options, Output *output) const {
         std::vector<const char *> items = detail::args(texts, "text");
         sharplight_embedding_options raw = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
-        raw.flags = (options.query ? SHARPLIGHT_EMBED_QUERY : 0u) | (options.document ? SHARPLIGHT_EMBED_DOCUMENT : 0u) |
-                    (options.no_truncate ? SHARPLIGHT_EMBED_NO_TRUNCATE : 0u);
+        raw.flags = detail::flag(options.query, SHARPLIGHT_EMBED_QUERY) | detail::flag(options.document, SHARPLIGHT_EMBED_DOCUMENT) |
+                    detail::flag(options.no_truncate, SHARPLIGHT_EMBED_NO_TRUNCATE);
         raw.prompt = detail::arg(options.prompt, "prompt");
         raw.cancellation = detail::handle(options.cancellation);
         raw.dimensions = options.dimensions;

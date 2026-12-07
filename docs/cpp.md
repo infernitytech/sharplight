@@ -110,6 +110,8 @@ embeddings, separation, music generation, OCR, upscaling, video enhancement, 3D 
 `-std=c++17`, `c++20` and `c++23` with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion`, and on their own.
 On linux-x64 (#2117, 2026-12-07, library built from 0560bc05 and packaged with `package.sh`): GCC 13.3 and clang 22.1 at `c++17` / `c++20` /
 `c++23` without warnings; `ci-test.sh` with each compiler (checkout and package modes) 33 passed, 2 skipped (classifier, speech synthesis)
-with SmolLM2-135M Q8_0 and whisper-tiny.en (first part only). The headers' Windows branches compile with clang for x86_64-windows-gnu; MSVC
+with SmolLM2-135M Q8_0 and whisper-tiny.en (first part only). Part 2 on linux-x64 (fedora-ws, GCC 16.1, 2026-12-07, library
+published from the #2116 branch after merging #2117): `test.sh` 67 passed, 7 skipped (the same seven), with the default `~/models` paths
+and nli-deberta-v3-xsmall as classifier; the tests, examples and each header compile without warnings at `c++17` / `c++20` / `c++23`. The headers' Windows branches compile with clang for x86_64-windows-gnu; MSVC
 itself first runs in CI.
 
