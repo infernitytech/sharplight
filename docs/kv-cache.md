@@ -80,9 +80,12 @@ Checkpoints that declare an FP8 KV cache (#1023, benchmarks.md §334): NVIDIA Mo
 of `num_bits` 8 / `type` float. The Hugging Face importer records the declaration as `general.kv_cache_quantization` (`fp8`; other
 declarations, e.g. ModelOpt `NVFP4` or an int8 scheme, keep their own token and are only logged), and `ArchitectureCatalog` builds such
 a checkpoint's caches as `f8e4m3` when its static `k_scale` / `v_scale` tensors are all 1 or absent (`general.kv_cache_unit_scales`, #1956:
-then vLLM's FP8 cache holds the values' own E4M3 codes, and so does `f8e4m3`) or one value each (#1975: the importer records them per layer
-as `general.kv_cache_k_scales` / `general.kv_cache_v_scales`, and the caches hold E4M3 codes of x / scale, as vLLM's), else (per-head
-scales, or a package converted before #1975 that did not record them) as `f8e4m3_b32`, when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
+then vLLM's FP8 cache holds the values' own E4M3 codes, and so does `f8e4m3`) or calibrated (#1975: the importer records them per layer
+as `general.kv_cache_k_scales` / `general.kv_cache_v_scales`, and the caches hold E4M3 codes of x / scale, as vLLM's; per-head scales,
+compressed-tensors' `strategy: attn_head`, as each layer's largest head scale, #1979 — what a per-tensor calibration of the same
+activations gives, so no head saturates and the smaller heads only lose range at the subnormal end; vLLM applies per-head scales only in
+its Flash Attention backend), else (non-positive or non-finite scales, two different scales for one layer, or a package converted before
+#1975 that did not record them) as `f8e4m3_b32`, when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
 unset, no `--kv-type`, Studio's *Auto (model's default)* KV cache choice, the default of its settings since #1056), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. Every load
 sets the recorded scales on the `f8e4m3` caches named `layers.{i}.k_cache` / `v_cache` (`StateDefinition.KvScale`, `KvCacheScales.Apply`,
 packages included: the scales come from the stored metadata, not the stored graphs); other caches (drafters, MTP layers) and other cache

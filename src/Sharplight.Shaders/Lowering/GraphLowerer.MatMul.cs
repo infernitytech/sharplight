@@ -2263,6 +2263,16 @@ internal sealed partial class GraphLowerer
 
         CompiledKernel Reduce(Dictionary<string, string> macros)
             => epilogue is null ? Lib("matmul.slang", "splitk_reduce", macros) : MatMulEpilogueKernel(epilogue, "splitk_reduce", macros);
+        // #1837: the f16 operand rows of a tensor-operation RelativeAttention (k, v, positions), without f32 rows where the reduction runs.
+        var relative = blockStore is null && kvStore is null && reduceHalf is null && !slices
+            ? SplitReduceRelativeOperand(p, epilogue?.OutputValue ?? p.Node.Output, epilogue?.Output ?? p.Y) : null;
+        if (relative is { } served)
+        {
+            kvStore = served.Copy;
+            var relativeCondition = _launchCondition;
+            served.Operand.Served.Add(b => (relativeCondition?.Invoke(b) ?? true) && p.RowCount(b) >= p.GemmMinRows && p.Split(b) > 1 && notMulti(b));
+        }
+
         var reduceVariants = blockStore is { } store
             ? splits.SelectMany(split => new[]
             {
@@ -2272,6 +2282,9 @@ internal sealed partial class GraphLowerer
                 new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b) && store.SplitOnly(),
                     Reduce(store.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
             })
+            : relative is { } rel
+            ? splits.Select(split => new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == split && notMulti(b),
+                Reduce(rel.Copy.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))))
             : kvStore is { } kv
             ? splits.SelectMany(split => (KernelVariant[])
             [
@@ -2313,7 +2326,7 @@ internal sealed partial class GraphLowerer
 
         TensorRef[] reduceWrites = blockStore is { } copyWrite ? [y, copyWrite.Copy] : kvStore is { } kvWrite ? [y, kvWrite.Copy]
             : reduceHalf is { } halfWrite ? [y, .. halfWrite.Writes] : [y];
-        Emit($"matmul {p.Node.Output.Name} split-k reduce{epilogue?.Label}{(blockStore is null ? "" : " →block-split")}{(kvStore is null ? "" : " →f16 k/v")}{(reduceHalf is null ? "" : " f16 copy")}",
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{epilogue?.Label}{(blockStore is null ? "" : " →block-split")}{(relative is not null ? " →f16 relattn" : kvStore is null ? "" : " →f16 k/v")}{(reduceHalf is null ? "" : " f16 copy")}",
             [p.Node, .. epilogue?.Group ?? []],
             [.. reduceVariants], reduceArgs,
             ranged ? [partial, activations, .. epilogue?.Args ?? []] : [partial, .. epilogue?.Args ?? []], reduceWrites);

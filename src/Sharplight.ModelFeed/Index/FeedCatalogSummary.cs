@@ -17,4 +17,10 @@ public sealed record FeedCatalogSummary
 
     /// <summary>Digest of the model listing (<c>sha256:&lt;hex&gt;</c>), or <see langword="null"/> for a feed published without one.</summary>
     public string? ModelsDigest { get; init; }
+
+    /// <summary>Number of model sets in the set listing (<see cref="FeedResources.Sets"/>).</summary>
+    public int Sets { get; init; }
+
+    /// <summary>Digest of the model set listing (<c>sha256:&lt;hex&gt;</c>), or <see langword="null"/> for a feed published without one.</summary>
+    public string? SetsDigest { get; init; }
 }

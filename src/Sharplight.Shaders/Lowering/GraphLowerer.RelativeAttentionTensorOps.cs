@@ -1,7 +1,6 @@
 using System.Text;
 using Sharplight.Graph;
 using Sharplight.Runtime;
-using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -14,10 +13,10 @@ internal sealed partial class GraphLowerer
     /// <summary>Key rows per step of a tensor-op RelativeAttention workgroup.</summary>
     private const int RelativeTmKeys = 32;
 
-    /// <summary>Zero rows before the position rows of the f16 copy (window rows start up to 63 rows before position row 0).</summary>
+    /// <summary>Rows before the position rows of their f16 operand region (window rows start up to 63 rows before position row 0).</summary>
     private const int RelativeTmPosLead = 64;
 
-    /// <summary>Zero rows after the query / key / value rows and after the position rows of the f16 copy.</summary>
+    /// <summary>Rows after the query / key / value rows and after the position rows of their f16 operand regions (blocks and key steps run past the last row).</summary>
     private const int RelativeTmPad = 64;
 
     /// <summary>
@@ -37,9 +36,12 @@ internal sealed partial class GraphLowerer
             && dim % 16 == 0 && valueDim % 16 == 0 && valueDim <= RelativeTileMaxValueDim;
 
     /// <summary>
-    /// RelativeAttention on Metal 4 tensor operations (<c>matmul2d</c>) with single f16 products (#1481, docs/benchmarks/1481.md). A first
-    /// launch writes f16 copies of qc, qp, k, v and the positions with zero rows around them (so the products' device-memory operands never
-    /// need bounds). One workgroup of 8 SIMD-groups per head and block of <see cref="RelativeTmRows"/> query rows then walks the keys in
+    /// RelativeAttention on Metal 4 tensor operations (<c>matmul2d</c>) with single f16 products (#1481, docs/benchmarks/1481.md). It reads qc,
+    /// qp, k, v and the positions as f16 rows, each in a region with rows to spare around it (<see cref="RelativeAttentionOperand"/>), so the
+    /// products' device-memory operands never need bounds. Their producers write those rows where they can (#1837: fused elementwise groups,
+    /// split-K reductions); conversion launches before the attention fill them at the other steps (<see cref="RelativeAttentionOperandRows"/>).
+    /// The rows around an operand's hold whatever the bytes held: they only enter scores of masked keys or of rows the store drops, except
+    /// the value rows after the last, which P · V multiplies with zero probabilities, so the kernel zeroes those first. One workgroup of 8 SIMD-groups per head and block of <see cref="RelativeTmRows"/> query rows then walks the keys in
     /// steps of <see cref="RelativeTmKeys"/>: each half of 4 SIMD-groups multiplies its 32 qc rows with the 32 key rows (the content term)
     /// and its 32 qp rows with the 64 position rows their distances use (the position term T, T[r, u] = qp[r]·p[base + u]), both operands
     /// read from the f16 copies in device memory, into threadgroup memory as f32. The softmax reads score (r, c) as content + T[r, 31 − r + c]
@@ -48,14 +50,9 @@ internal sealed partial class GraphLowerer
     /// in registers between steps and rescaled per row before each product (as <c>fa</c>'s FA_TM).
     /// </summary>
     /// <param name="n">The RelativeAttention node.</param>
-    /// <param name="qc">The content queries.</param>
-    /// <param name="qp">The position queries.</param>
-    /// <param name="k">The keys.</param>
-    /// <param name="v">The values.</param>
-    /// <param name="pos">The projected relative positions.</param>
     /// <param name="spans">The per-row key ranges, or null.</param>
     /// <param name="y">The output.</param>
-    private void LowerTensorOpRelativeAttention(Node n, TensorRef qc, TensorRef qp, TensorRef k, TensorRef v, TensorRef pos, TensorRef? spans, TensorRef y)
+    private void LowerTensorOpRelativeAttention(Node n, TensorRef? spans, TensorRef y)
     {
         const int BQ = RelativeTmRows;
         const int BK = RelativeTmKeys;
@@ -64,61 +61,25 @@ internal sealed partial class GraphLowerer
         const int TP = (2 * BK) + 4;     // position product row pitch (floats)
         const int PP = BK + 8;           // probability row pitch (halves)
         const float PH = 16384f;         // P · 2^14 in f16
-        long heads = qc.Shape[1];
-        long dim = qc.Shape[2];
-        long valueDim = v.Shape[2];
+        var operands = new RelativeAttentionOperand[5];
+        for (int i = 0; i < 5; i++)
+        {
+            bool written = _relativeOperandInputs.TryGetValue((n, i), out var planned) && planned.Always;
+            operands[i] = RelativeAttentionOperandRows(n, i, written ? null : AsF32(Ref(n.Inputs[i]), "relattn-tm"));
+        }
+
+        long[] qShape = BoundShape(n.Inputs[0].Shape);
+        long heads = qShape[1];
+        long dim = qShape[2];
+        long valueDim = n.Inputs[3].Shape[2].Fixed;
         long hd = heads * dim;
         long hdv = heads * valueDim;
-        long maxRows = qc.Shape[0];
-        long rowsRegion = (maxRows + RelativeTmPad) * hd;
-        long offQp = rowsRegion;
-        long offK = 2 * rowsRegion;
-        long offV = 3 * rowsRegion;
-        long offPos = offV + ((maxRows + RelativeTmPad) * hdv);
-        long total = offPos + ((RelativeTmPosLead + (2 * maxRows) - 1 + RelativeTmPad) * hd);
         // Elements per thread of the 64 x valueDim destination on 8 SIMD-groups (as fm's FMT_CAP; bench/results/s315/capacity.swift).
         long cap = BQ * ((valueDim + 63) / 64 * 64) / NT;
         float scale = n.Attributes.Get("scale", 1f);
-        var half = Temp(DataType.F16, [total], null);
-        KernelArg rows = qc.Symbol is null ? new UIntArg((uint)qc.Shape[0]) : new SymbolArg(qc.Symbol, 1);
-        string? symbol = qc.Symbol;
-        long fixedRows = qc.Shape[0];
-
-        string copy = $$"""
-            struct Params { float* in0; float* in1; float* in2; float* in3; float* in4; half* out0; uint rows; };
-            void put(half* o, float4 x)
-            {
-                o[0] = half(x.x);
-                o[1] = half(x.y);
-                o[2] = half(x.z);
-                o[3] = half(x.w);
-            }
-            [shader("compute")] [numthreads({{NT}}, 1, 1)]
-            void main(uint3 gid : SV_GroupID, uint3 lt : SV_GroupThreadID, uniform Params p) {
-              uint rows = p.rows;
-              uint r = gid.x;
-              int pr = int(r) - {{RelativeTmPosLead}};
-              for (uint e = lt.x * 4u; e < {{hd}}u; e += {{NT * 4}}u) {
-                float4 x = pr >= 0 && uint(pr) < 2u * rows - 1u ? *(float4*)(p.in4 + uint(pr) * {{hd}}u + e) : float4(0.0);
-                put(p.out0 + {{offPos}}u + r * {{hd}}u + e, x);
-                if (r < rows + {{RelativeTmPad}}u) {
-                  bool live = r < rows;
-                  put(p.out0 + r * {{hd}}u + e, live ? *(float4*)(p.in0 + r * {{hd}}u + e) : float4(0.0));
-                  put(p.out0 + {{offQp}}u + r * {{hd}}u + e, live ? *(float4*)(p.in1 + r * {{hd}}u + e) : float4(0.0));
-                  put(p.out0 + {{offK}}u + r * {{hd}}u + e, live ? *(float4*)(p.in2 + r * {{hd}}u + e) : float4(0.0));
-                }
-              }
-              if (r < rows + {{RelativeTmPad}}u) {
-                for (uint e = lt.x * 4u; e < {{hdv}}u; e += {{NT * 4}}u) {
-                  put(p.out0 + {{offV}}u + r * {{hdv}}u + e, r < rows ? *(float4*)(p.in3 + r * {{hdv}}u + e) : float4(0.0));
-                }
-              }
-            }
-            """;
-        var copyKernel = _compiler.Compile("relattn_tm_f16.slang", copy, "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
-        Emit($"relattn-tm f16 {n.Output.Name}", [n],
-            [Always(copyKernel, b => new Grid((uint)((2 * (symbol is null ? fixedRows : b[symbol])) - 1 + RelativeTmPosLead + RelativeTmPad)))],
-            [Pointer(qc), Pointer(qp), Pointer(k), Pointer(v), Pointer(pos), Pointer(half), rows], [qc, qp, k, v, pos], [half]);
+        string? symbol = n.Inputs[0].Shape.Symbol;
+        KernelArg rows = symbol is null ? new UIntArg((uint)qShape[0]) : new SymbolArg(symbol, 1);
+        long fixedRows = qShape[0];
 
         string prelude = $$"""
             #include <metal_tensor>
@@ -187,14 +148,14 @@ internal sealed partial class GraphLowerer
             """;
         string range = spans is null
             ? "first = 0u; end = rows;"
-            : "first = uint(p.in1[i * 2u]); end = min(rows, first + uint(p.in1[i * 2u + 1u]));";
+            : "first = uint(p.in5[i * 2u]); end = min(rows, first + uint(p.in5[i * 2u + 1u]));";
         var sb = new StringBuilder();
         sb.AppendLine("#define RAT_PRELUDE R\"(");
         sb.AppendLine(prelude);
         sb.AppendLine(")\"");
         sb.AppendLine(spans is null
-            ? "struct Params { half* in0; float* out0; uint rows; };"
-            : "struct Params { half* in0; int* in1; float* out0; uint rows; };");
+            ? "struct Params { half* in0; half* in1; half* in2; half* in3; half* in4; float* out0; uint rows; };"
+            : "struct Params { half* in0; half* in1; half* in2; half* in3; half* in4; int* in5; float* out0; uint rows; };");
         sb.AppendLine($"groupshared float sS[{BQ * SP}];");
         sb.AppendLine($"groupshared float sT[{BQ * TP}];");
         sb.AppendLine($"groupshared half sP[{BQ * PP}];");
@@ -230,6 +191,12 @@ internal sealed partial class GraphLowerer
                 rowFirst[t] = first;
                 rowEnd[t] = end;
               }
+              // The value rows after the last one that the last key step reads are zero (P is zero there, but P · v must not meet a NaN or
+              // infinity of whatever the bytes held): this head's columns, written alike by every block of the head (#1837), visible to the
+              // workgroup's P·V from the device-memory barrier before the last step's product.
+              for (uint e = t; e < {{(BK - 1) * valueDim}}u; e += {{NT}}u) {
+                p.in3[(rows + e / {{valueDim}}u) * {{hdv}}u + h * {{valueDim}}u + e % {{valueDim}}u] = half(0.0);
+              }
               GroupMemoryBarrierWithGroupSync();
               if (t == 0u) {
                 uint lo = 0xffffffffu;
@@ -253,7 +220,7 @@ internal sealed partial class GraphLowerer
               uint myFirst = rowFirst[r];
               uint myEnd = rowEnd[r];
               half* qcRows = p.in0 + (i0 + sub * 32u) * {{hd}}u + h * {{dim}}u;
-              half* qpRows = p.in0 + {{offQp}}u + (i0 + sub * 32u) * {{hd}}u + h * {{dim}}u;
+              half* qpRows = p.in1 + (i0 + sub * 32u) * {{hd}}u + h * {{dim}}u;
               float m = -3.0e38;
               float lsum = 0.0;
               float acc[{{cap}}];
@@ -261,7 +228,7 @@ internal sealed partial class GraphLowerer
               for (uint j0 = jLo; j0 < jHi; j0 += {{BK}}u) {
                 // Window rows of half `sub`: position rows pw + 32 (1 - sub) .. + 63, pw = rows - i0 - BQ + j0 (stored RelativeTmPosLead rows on).
                 uint w0 = uint(int(rows) - int(i0) - {{BQ}} + int(j0) + int((1u - sub) * 32u) + {{RelativeTmPosLead}});
-                rat_scores(qcRows, qpRows, p.in0 + {{offK}}u + j0 * {{hd}}u + h * {{dim}}u, p.in0 + {{offPos}}u + w0 * {{hd}}u + h * {{dim}}u, sS, sT, sub);
+                rat_scores(qcRows, qpRows, p.in2 + j0 * {{hd}}u + h * {{dim}}u, p.in4 + w0 * {{hd}}u + h * {{dim}}u, sS, sT, sub);
                 GroupMemoryBarrierWithGroupSync();
                 float s[8];
                 float mx = m;
@@ -286,8 +253,12 @@ internal sealed partial class GraphLowerer
                 lsum = lsum * a + rs;
                 m = mx;
                 if (q == 0u) { sR[r] = a; }
-                GroupMemoryBarrierWithGroupSync();
-                rat_pv(sP, p.in0 + {{offV}}u + j0 * {{hdv}}u + h * {{valueDim}}u, sR, acc);
+                if (j0 + {{BK}}u >= jHi) {
+                  AllMemoryBarrierWithGroupSync();
+                } else {
+                  GroupMemoryBarrierWithGroupSync();
+                }
+                rat_pv(sP, p.in3 + j0 * {{hdv}}u + h * {{valueDim}}u, sR, acc);
               }
               GroupMemoryBarrierWithGroupSync();
               if (q == 0u) { sR[r] = lsum > 0.0 ? 1.0 / (lsum * {{F(PH)}}) : 0.0; }
@@ -297,10 +268,11 @@ internal sealed partial class GraphLowerer
               }
             }
             """);
+        TensorRef[] regions = [.. operands.Select(o => o.Region)];
         var kernel = _compiler.Compile("relattn_tm.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
         Emit($"relattn-tm {n.Output.Name}", [n],
             [Always(kernel, b => new Grid(Grid.Div(symbol is null ? fixedRows : b[symbol], BQ) * (uint)heads))],
-            [Pointer(half), .. spans is null ? [] : (KernelArg[])[Pointer(spans)], Pointer(y), rows],
-            spans is null ? [half] : [half, spans], [y]);
+            [.. regions.Select(r => (KernelArg)Pointer(r)), .. spans is null ? [] : (KernelArg[])[Pointer(spans)], Pointer(y), rows],
+            spans is null ? regions : [.. regions, spans], [y, operands[3].Region]);
     }
 }

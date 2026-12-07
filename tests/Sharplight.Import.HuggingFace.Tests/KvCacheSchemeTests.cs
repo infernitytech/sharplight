@@ -101,7 +101,8 @@ public sealed class KvCacheSchemeTests
 
     /// <summary>
     /// The importer's record of the scales (#1975): one per layer and kind from <c>…layers.{i}.self_attn.k_scale</c> / <c>v_scale</c> (1 where a
-    /// layer has none); none for unit scales' checkpoints (they are <see cref="CanonicalKeys.KvCacheUnitScales"/>) or per-head scales.
+    /// layer has none); per-head scales (compressed-tensors' <c>strategy: attn_head</c>, #1979) as their maximum; none for unit scales'
+    /// checkpoints (they are <see cref="CanonicalKeys.KvCacheUnitScales"/>) or unusable scales.
     /// </summary>
     [Fact]
     public void ImporterRecordsPerLayerScales()
@@ -131,8 +132,19 @@ public sealed class KvCacheSchemeTests
                 Assert.False(HfKvCacheScheme.UnitScales(file.Tensors));
             }
 
-            var perHead = Write("b.safetensors", w => w.AddF32("model.layers.0.self_attn.k_scale", [2], [0.5f, 0.75f]));
+            var perHead = Write("b.safetensors", w => w
+                .AddF32("model.layers.0.self_attn.k_scale", [2], [0.5f, 0.75f])
+                .AddF32("model.layers.0.self_attn.v_scale", [2, 1], [0.125f, 0.0625f])
+                .AddF32("model.layers.1.self_attn.k_scale", [1], [3f]));
             using (var file = Import.Safetensors.SafetensorsFile.Open(perHead))
+            {
+                var (keys, values) = HfKvCacheScheme.PerLayerScales(file.Tensors)!.Value;
+                Assert.Equal([0.75f, 3f], keys);
+                Assert.Equal([0.125f, 1f], values);
+            }
+
+            var unusableHead = Write("d.safetensors", w => w.AddF32("model.layers.0.self_attn.k_scale", [2], [0.5f, 0f]));
+            using (var file = Import.Safetensors.SafetensorsFile.Open(unusableHead))
             {
                 Assert.Null(HfKvCacheScheme.PerLayerScales(file.Tensors));
             }
