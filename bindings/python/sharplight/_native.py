@@ -1249,6 +1249,375 @@ class SpeechResult(_Struct):
     ]
 
 
+# ---- Video chat frames (sharplight_image is defined with the image tasks above) ----------------------------------------------------
+
+
+class ChatVideo(_Struct):
+    _c_name_ = "sharplight_chat_video"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("frames", POINTER(Image)),
+        ("frame_count", c_size_t),
+        ("frames_per_second", c_double),
+    ]
+
+
+# ---- Live transcription -------------------------------------------------------------------------------------------------------------
+
+
+class TranscriptUpdate(_Struct):
+    _c_name_ = "sharplight_transcript_update"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("kind", c_int32),
+        ("start_ms", c_double),
+        ("end_ms", c_double),
+        ("received_ms", c_double),
+        ("text", c_char_p),
+        ("language", c_char_p),
+    ]
+
+
+TRANSCRIPT_CALLBACK = CFUNCTYPE(None, c_void_p, POINTER(TranscriptUpdate))
+
+
+class LiveTranscriptionOptions(_Struct):
+    _c_name_ = "sharplight_live_transcription_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("language", c_char_p),
+        ("prompt", c_char_p),
+        ("cancellation", c_void_p),
+        ("on_update", TRANSCRIPT_CALLBACK),
+        ("user_data", c_void_p),
+        ("update_interval_ms", c_uint32),
+        ("max_pending_audio_ms", c_uint32),
+        ("agreement_passes", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+# ---- Speech conversations -----------------------------------------------------------------------------------------------------------
+
+CONVERSATION_TEXT_CALLBACK = CFUNCTYPE(None, c_void_p, c_char_p, c_double)
+
+
+class SpeechConversationOptions(_Struct):
+    _c_name_ = "sharplight_speech_conversation_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("voice", c_char_p),
+        ("cancellation", c_void_p),
+        ("on_text", CONVERSATION_TEXT_CALLBACK),
+        ("on_audio", AUDIO_CALLBACK),
+        ("user_data", c_void_p),
+        ("seed", c_uint64),
+        ("listen_after_ms", c_uint32),
+        ("chunk_frames", c_uint32),
+        ("audio_temperature", c_float),
+        ("audio_top_k", c_int32),
+        ("audio_top_p", c_float),
+        ("text_temperature", c_float),
+        ("text_top_k", c_int32),
+        ("text_top_p", c_float),
+    ]
+
+
+# ---- Multi-vector and sparse embeddings ---------------------------------------------------------------------------------------------
+
+
+class MultiVectorOptions(_Struct):
+    _c_name_ = "sharplight_multi_vector_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("output", c_void_p),
+    ]
+
+
+class MultiVectorResult(_Struct):
+    _c_name_ = "sharplight_multi_vector_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("dimensions", c_uint32),
+        ("count", c_size_t),
+        ("total_tokens", c_uint64),
+        ("total_ms", c_double),
+        ("offsets", POINTER(c_size_t)),
+        ("vectors", POINTER(c_float)),
+        ("token_ids", POINTER(c_int32)),
+        ("token_counts", POINTER(c_int32)),
+    ]
+
+
+class SparseEmbeddingOptions(_Struct):
+    _c_name_ = "sharplight_sparse_embedding_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("max_entries", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class SparseEmbeddingResult(_Struct):
+    _c_name_ = "sharplight_sparse_embedding_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("vocabulary_size", c_uint32),
+        ("count", c_size_t),
+        ("total_tokens", c_uint64),
+        ("total_ms", c_double),
+        ("offsets", POINTER(c_size_t)),
+        ("indices", POINTER(c_int32)),
+        ("weights", POINTER(c_float)),
+        ("token_counts", POINTER(c_int32)),
+    ]
+
+
+# ---- Zero-shot classification, token classification, entities ---------------------------------------------------------------------
+
+
+class ZeroShotOptions(_Struct):
+    _c_name_ = "sharplight_zero_shot_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("hypothesis_template", c_char_p),
+        ("cancellation", c_void_p),
+    ]
+
+
+class Entity(_Struct):
+    _c_name_ = "sharplight_entity"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("token_index", c_int32),
+        ("start", c_size_t),
+        ("end", c_size_t),
+        ("score", c_float),
+        ("reserved", c_uint32),
+        ("label", c_char_p),
+        ("text", c_char_p),
+    ]
+
+
+class TextEntities(_Struct):
+    _c_name_ = "sharplight_text_entities"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("entity_size", c_uint32),
+        ("entity_count", c_size_t),
+        ("entities", c_void_p),
+        ("token_count", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class EntityResult(_Struct):
+    _c_name_ = "sharplight_entity_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("text_size", c_uint32),
+        ("text_count", c_size_t),
+        ("total_ms", c_double),
+        ("texts", c_void_p),
+    ]
+
+
+class TokenClassificationOptions(_Struct):
+    _c_name_ = "sharplight_token_classification_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("aggregation", c_uint32),
+        ("cancellation", c_void_p),
+        ("ignore_labels", c_char_pp),
+        ("ignore_label_count", c_size_t),
+    ]
+
+
+class EntityOptions(_Struct):
+    _c_name_ = "sharplight_entity_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("threshold", c_float),
+        ("reserved", c_uint32),
+    ]
+
+
+# ---- Span scoring and typed decisions -----------------------------------------------------------------------------------------------
+
+
+class PromptSegment(_Struct):
+    _c_name_ = "sharplight_prompt_segment"
+    _fields_ = [
+        ("text", c_char_p),
+        ("role", c_uint32),
+        ("kind", c_uint32),
+    ]
+
+
+class SpanScoringOptions(_Struct):
+    _c_name_ = "sharplight_span_scoring_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("images", POINTER(Image)),
+        ("image_count", c_size_t),
+    ]
+
+
+class SpanScoringResult(_Struct):
+    _c_name_ = "sharplight_span_scoring_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("question_count", c_uint32),
+        ("option_count", c_size_t),
+        ("total_ms", c_double),
+        ("scores", POINTER(c_float)),
+        ("probabilities", POINTER(c_float)),
+        ("option_questions", POINTER(c_int32)),
+        ("best_options", POINTER(c_int32)),
+        ("token_count", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class DecisionOption(_Struct):
+    _c_name_ = "sharplight_decision_option"
+    _fields_ = [
+        ("key", c_char_p),
+        ("description", c_char_p),
+    ]
+
+
+class DecisionQuestion(_Struct):
+    _c_name_ = "sharplight_decision_question"
+    _fields_ = [
+        ("id", c_char_p),
+        ("kind", c_uint32),
+        ("reserved", c_uint32),
+        ("instructions", c_char_p),
+        ("options", POINTER(DecisionOption)),
+        ("option_count", c_size_t),
+    ]
+
+
+class DecisionOptions(_Struct):
+    _c_name_ = "sharplight_decision_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("format", c_uint32),
+        ("reserved", c_uint32),
+        ("cancellation", c_void_p),
+        ("images", POINTER(Image)),
+        ("image_count", c_size_t),
+    ]
+
+
+class DecisionAnswer(_Struct):
+    _c_name_ = "sharplight_decision_answer"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("kind", c_uint32),
+        ("id", c_char_p),
+        ("choice", c_char_p),
+        ("score", c_double),
+        ("confidence", c_double),
+        ("probability_true", c_double),
+        ("option_count", c_size_t),
+        ("option_keys", c_char_pp),
+        ("probabilities", POINTER(c_double)),
+    ]
+
+
+class DecisionResult(_Struct):
+    _c_name_ = "sharplight_decision_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("answer_size", c_uint32),
+        ("answer_count", c_size_t),
+        ("total_ms", c_double),
+        ("answers", c_void_p),
+        ("input_tokens", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+# ---- Time series --------------------------------------------------------------------------------------------------------------------
+
+
+class Series(_Struct):
+    _c_name_ = "sharplight_series"
+    _fields_ = [
+        ("values", POINTER(c_float)),
+        ("length", c_size_t),
+    ]
+
+
+class Covariate(_Struct):
+    _c_name_ = "sharplight_covariate"
+    _fields_ = [
+        ("name", c_char_p),
+        ("history", POINTER(c_float)),
+        ("history_length", c_size_t),
+        ("future", POINTER(c_float)),
+        ("future_length", c_size_t),
+    ]
+
+
+class ForecastOptions(_Struct):
+    _c_name_ = "sharplight_forecast_options"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("flags", c_uint32),
+        ("cancellation", c_void_p),
+        ("quantile_levels", POINTER(c_float)),
+        ("quantile_level_count", c_size_t),
+        ("covariates", POINTER(Covariate)),
+        ("covariate_count", c_size_t),
+        ("seed", c_uint64),
+        ("horizon", c_int32),
+        ("samples", c_int32),
+        ("temperature", c_float),
+        ("top_k", c_int32),
+        ("patch_size", c_int32),
+        ("reserved", c_uint32),
+    ]
+
+
+class Forecast(_Struct):
+    _c_name_ = "sharplight_forecast"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("horizon", c_uint32),
+        ("quantile_count", c_size_t),
+        ("quantile_levels", POINTER(c_float)),
+        ("quantiles", POINTER(c_float)),
+        ("mean", POINTER(c_float)),
+    ]
+
+
+class ForecastResult(_Struct):
+    _c_name_ = "sharplight_forecast_result"
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("forecast_size", c_uint32),
+        ("count", c_size_t),
+        ("total_ms", c_double),
+        ("forecasts", c_void_p),
+    ]
+
+
 STRUCTS: tuple[type[_Struct], ...] = tuple(
     cls for cls in list(globals().values()) if isinstance(cls, type) and issubclass(cls, _Struct) and cls is not _Struct
 )
@@ -1293,6 +1662,29 @@ _FUNCTIONS: dict[str, tuple[object, list[object]]] = {
         [_P, c_char_pp, c_char_pp, c_size_t, POINTER(ClassificationOptions), POINTER(_P), _E],
     ),
     "sharplight_model_synthesize_speech": (c_status, [_P, c_char_p, POINTER(SpeechOptions), POINTER(_P), _E]),
+    "sharplight_live_transcription_start": (c_status, [_P, POINTER(LiveTranscriptionOptions), POINTER(_P), _E]),
+    "sharplight_live_transcription_push": (c_status, [_P, POINTER(c_float), c_size_t, c_uint32, c_uint32, _E]),
+    "sharplight_live_transcription_finish": (c_status, [_P, _E]),
+    "sharplight_speech_conversation_start": (c_status, [_P, POINTER(SpeechConversationOptions), POINTER(_P), _E]),
+    "sharplight_speech_conversation_push": (c_status, [_P, POINTER(c_float), c_size_t, c_uint32, c_uint32, _E]),
+    "sharplight_speech_conversation_finish": (c_status, [_P, _E]),
+    "sharplight_model_embed_multi_vector": (c_status, [_P, c_char_pp, c_size_t, POINTER(MultiVectorOptions), POINTER(_P), _E]),
+    "sharplight_model_embed_sparse": (c_status, [_P, c_char_pp, c_size_t, POINTER(SparseEmbeddingOptions), POINTER(_P), _E]),
+    "sharplight_model_classify_zero_shot": (
+        c_status,
+        [_P, c_char_pp, c_size_t, c_char_pp, c_size_t, POINTER(ZeroShotOptions), POINTER(_P), _E],
+    ),
+    "sharplight_model_classify_tokens": (c_status, [_P, c_char_pp, c_size_t, POINTER(TokenClassificationOptions), POINTER(_P), _E]),
+    "sharplight_model_extract_entities": (
+        c_status,
+        [_P, c_char_pp, c_size_t, c_char_pp, c_size_t, POINTER(EntityOptions), POINTER(_P), _E],
+    ),
+    "sharplight_model_score_spans": (c_status, [_P, POINTER(PromptSegment), c_size_t, POINTER(SpanScoringOptions), POINTER(_P), _E]),
+    "sharplight_model_decide": (
+        c_status,
+        [_P, c_char_p, POINTER(DecisionQuestion), c_size_t, POINTER(DecisionOptions), POINTER(_P), _E],
+    ),
+    "sharplight_model_forecast": (c_status, [_P, POINTER(Series), c_size_t, POINTER(ForecastOptions), POINTER(_P), _E]),
 }
 
 # Images, generation, audio tasks and vision (#2046).

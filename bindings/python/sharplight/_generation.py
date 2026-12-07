@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Union
 
-from . import _engine as _e
+from . import _core as _e
 from . import _native as n
 from ._images import Image, ImageInput, Output, copied_image, image_struct
 from ._types import Audio

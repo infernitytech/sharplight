@@ -102,6 +102,51 @@ classifier = engine.load_model("sentiment.slm", task="text-classification")
 classifier.classify_text(["I love it", "I hate it"])[0].label
 ```
 
+Embeddings and speech can be written straight into your own memory instead of a copy:
+`embedder.embed(texts, out=numpy.empty((len(texts), dims), numpy.float32))`, or for sizes known only afterwards
+`tts.synthesize_speech(text, out=lambda n: numpy.empty(n, numpy.float32))` (`speech.audio.samples` is then a view of that buffer).
+
+## Live transcription and spoken conversations
+
+```python
+with asr.transcribe_live(language="en", on_update=lambda u: print(u.kind.name, u.text)) as live:
+    for chunk in microphone_chunks():                   # float samples as they arrive, any rate / channel count
+        live.push(chunk, 16000)
+print(live.text)                                        # every final text + the latest partial text
+
+omni = engine.load_model("Qwen2.5-Omni-3B.slm")          # a chat model with its own voice, or a "speech-to-speech" model (Moshi)
+with omni.converse(voice="Chelsie", on_audio=play, on_text=lambda t: print(t.text, end="")) as conversation:
+    conversation.push(sharplight.read_wav("question.wav"))
+```
+
+Without callbacks the updates / reply pieces are collected in the session: iterate it on another thread (it ends once `finish()`
+returned) or call `poll()`.
+
+## Video in chat
+
+```python
+frames = [...]                                          # decoded frames: numpy (h, w, 3) uint8 arrays or PIL images, ~2 per second
+model.chat([{"role": "user", "content": [{"type": "video", "frames": frames, "fps": 2}, {"type": "text", "text": "What happens?"}]}])
+```
+
+## Retrieval, entities, decisions, time series
+
+```python
+colbert.embed_multi_vector(["a query"], query=True).max_sim(0, colbert.embed_multi_vector(docs, document=True), 0)
+splade.embed_sparse(["cats"])[0].as_dict()               # {vocabulary id: weight}
+nli.classify_zero_shot("The phone has a great camera.", ["technology", "sports"])[0].label
+ner.classify_tokens("Angela Merkel visited Paris.")[0]   # Entity(label="PER", text="Angela Merkel", start=0, end=13, ...)
+gliner.extract_entities("Tim Cook runs Apple.", ["person", "company"])[0]
+decision.decide("Ticket: the app crashes on start.", [
+    {"id": "team", "kind": "choice", "instructions": "Which team?", "options": {"mobile": "The apps", "billing": "Invoices"}},
+    {"id": "urgency", "kind": "score", "instructions": "How urgent?", "options": ["not urgent", "soon", "now"]},
+])["team"].choice
+forecast = chronos.forecast(history, horizon=24, quantile_levels=[0.1, 0.5, 0.9])[0]
+forecast.mean, forecast.quantile(0.9)
+```
+
+Entity offsets are character offsets into your Python string (`text[e.start:e.end] == e.text`).
+
 ## Images and vision
 
 Image arguments take a `sharplight.Image`, a file path (PPM / PGM without any package, other formats through Pillow), a uint8 numpy
@@ -191,7 +236,7 @@ Python buffers: the result's `memoryview` / `array` fields and `to_numpy()` view
 Failures raise `sharplight.SharplightError` subclasses: `InvalidArgumentError`, `InvalidStateError` (e.g. the model is not loaded),
 `FileError`, `ModelUnsupportedError`, `OutOfMemoryError`, `DeviceLostError` (see `engine.restart_required()`), `CancelledError`.
 A `sharplight.Cancellation` passed as `cancellation=` cancels loads and requests from any thread. An exception raised in a callback
-(`progress`, `on_text`, `on_audio`, `on_progress`) cancels the call and is raised by it.
+(`progress`, `on_text`, `on_audio`, `on_update`, `on_progress`) cancels the call and is raised by it (by `finish()` for live sessions).
 
 The full contract (threads, memory, devices) is the C API's: [docs/c-api.md](https://github.com/infernitytech/sharplight/blob/main/docs/c-api.md).
 Sharplight is MIT licensed; the wheels contain Slang (Apache-2.0 with LLVM exception) and, on Linux x64 / Windows x64, NVIDIA's NVRTC

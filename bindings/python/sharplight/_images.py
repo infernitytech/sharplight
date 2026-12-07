@@ -61,7 +61,10 @@ class Image:
         object.__setattr__(self, "stride", stride)
         size = memoryview(self.pixels).nbytes
         if size < stride * (self.height - 1) + row:
-            raise ValueError(f"{size} bytes of pixels for a {self.width}x{self.height} {self.format.name} image with stride {stride}")
+            needed = stride * (self.height - 1) + row
+            raise ValueError(
+                f"a {self.width}x{self.height} {self.format.name} image with stride {stride} needs {needed} bytes of pixels, got {size}"
+            )
 
     @property
     def channels(self) -> int:
@@ -217,14 +220,27 @@ def to_image(value: ImageInput) -> Image:
     if isinstance(value, (str, os.PathLike)):
         return Image.open(value)
     if isinstance(value, Mapping):
-        return Image(
-            int(value["width"]), int(value["height"]), value["pixels"], PixelFormat(value.get("format", 0)), int(value.get("stride", 0))
-        )
+        return _from_fields(value.get, value)
     if hasattr(value, "__array_interface__") and hasattr(value, "dtype"):
         return Image.from_numpy(value)
     if hasattr(value, "mode") and hasattr(value, "tobytes") and hasattr(value, "width"):
         return Image.from_pil(value)
+    if hasattr(value, "width") and hasattr(value, "height") and hasattr(value, "pixels"):
+        return _from_fields(lambda key, default=None: getattr(value, key, default), value)
     raise TypeError(f"not an image: {type(value).__name__} (pass a sharplight.Image, a path, a numpy array or a Pillow image)")
+
+
+_FORMAT_NAMES = {"rgb": 0, "rgb8": 0, "rgba": 1, "rgba8": 1, "bgra": 2, "bgra8": 2, "gray": 3, "gray8": 3, "l": 3}
+
+
+def _from_fields(get: Any, value: Any) -> Image:
+    """An image from a mapping / object with ``width``, ``height``, ``pixels`` and optionally ``format`` (a :class:`PixelFormat`, its
+    number or name: ``"rgb"``, ``"rgba"``, ``"bgra"``, ``"gray"``) and ``stride``."""
+    if get("pixels") is None:
+        raise ValueError("an image needs pixels")
+    given = get("format", 0)
+    format = PixelFormat(_FORMAT_NAMES[given.lower()] if isinstance(given, str) else int(given or 0))
+    return Image(int(get("width")), int(get("height")), get("pixels"), format, int(get("stride", 0) or 0))
 
 
 def image_struct(value: ImageInput) -> tuple[n.Image, Any]:

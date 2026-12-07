@@ -10,7 +10,7 @@ from ctypes import byref, c_float, c_int32, c_void_p, sizeof
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Union
 
-from . import _engine as _e
+from . import _core as _e
 from . import _native as n
 from ._generation import _cancellation_for
 from ._images import Output

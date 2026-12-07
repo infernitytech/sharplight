@@ -10,7 +10,7 @@ from ctypes import byref, c_int32, c_void_p, sizeof
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import _engine as _e
+from . import _core as _e
 from . import _native as n
 from ._images import Image, ImageInput, Output, PixelFormat, image_struct
 from ._types import Embeddings, LabelScore
