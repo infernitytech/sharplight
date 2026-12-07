@@ -125,6 +125,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         Bf16GatedActivations = TriStateChoice.For(defaults.Performance?.Bf16GatedActivations);
         Bf16ProjectionOutputs = TriStateChoice.For(defaults.Performance?.Bf16ProjectionOutputs);
         FusedAttentionGate = TriStateChoice.For(defaults.Performance?.FusedAttentionGate);
+        F16RerankerAttention = TriStateChoice.For(defaults.Performance?.F16RerankerAttention);
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
         WarmUp = defaults.WarmUp;
@@ -296,6 +297,10 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>Apply the attention output gate in the prompt attention epilogue (<c>PerformanceOptions.FusedAttentionGate</c>).</summary>
     [ObservableProperty]
     public partial TriStateChoice FusedAttentionGate { get; set; }
+
+    /// <summary>Compute a reranker's attention in single f16 products (<c>PerformanceOptions.F16RerankerAttention</c>).</summary>
+    [ObservableProperty]
+    public partial TriStateChoice F16RerankerAttention { get; set; }
 
     /// <summary>The model is an <c>.slm</c> package, so the choice of its stored or rebuilt graphs applies.</summary>
     public bool IsPackage => Entry.Entry.Path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase);
@@ -473,6 +478,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
                 Bf16GatedActivations = Bf16GatedActivations.Value,
                 Bf16ProjectionOutputs = Bf16ProjectionOutputs.Value,
                 FusedAttentionGate = FusedAttentionGate.Value,
+                F16RerankerAttention = F16RerankerAttention.Value,
             },
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,

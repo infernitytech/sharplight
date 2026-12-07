@@ -58,7 +58,7 @@ public sealed class TypedLoadOptionTests
 
         var options = ModelHostingJson.Parse("""
             {
-              "defaults": { "performance": { "bf16ResidualStream": false, "fusedAttentionGate": false } },
+              "defaults": { "performance": { "bf16ResidualStream": false, "fusedAttentionGate": false, "f16RerankerAttention": false } },
               "models": [
                 { "name": "a", "path": "/a.slm" },
                 { "name": "b", "path": "/b.slm", "performance": { "bf16ResidualStream": true, "bf16ProjectionOutputs": false } },
@@ -67,8 +67,8 @@ public sealed class TypedLoadOptionTests
             """);
         var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults).Performance;
         var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults).Performance;
-        Assert.Equal(new PerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = false }, a);
-        Assert.Equal(new PerformanceOptions { Bf16ResidualStream = true, Bf16ProjectionOutputs = false, FusedAttentionGate = false }, b);
+        Assert.Equal(new PerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = false, F16RerankerAttention = false }, a);
+        Assert.Equal(new PerformanceOptions { Bf16ResidualStream = true, Bf16ProjectionOutputs = false, FusedAttentionGate = false, F16RerankerAttention = false }, b);
 
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
         Assert.False(again.Defaults.Performance!.Bf16ResidualStream);
@@ -164,17 +164,19 @@ public sealed class TypedLoadOptionTests
     [Fact]
     public void PerformanceOptions_ReadFromTheCommandLine()
     {
-        var (set, setResult) = Parse("--bf16-residual", "off", "--fused-attention-gate", "on");
+        var (set, setResult) = Parse("--bf16-residual", "off", "--fused-attention-gate", "on", "--f16-reranker-attention", "off");
         Assert.Empty(setResult.Errors);
         var runtime = set.Read(setResult);
         Assert.False(runtime.Bf16Residual);
         Assert.True(runtime.FusedAttentionGate);
+        Assert.False(runtime.F16RerankerAttention);
         Assert.Null(runtime.Bf16GatedActivations);
         Assert.Null(runtime.Bf16ProjectionOutputs);
 
         var merged = runtime.Performance(new PerformanceOptions { Bf16ResidualStream = true, Bf16GatedActivations = true });
         Assert.False(merged.Bf16ResidualStream);
         Assert.True(merged.FusedAttentionGate);
+        Assert.False(merged.F16RerankerAttention);
         Assert.True(merged.Bf16GatedActivations);
         Assert.Null(merged.Bf16ProjectionOutputs);
 
@@ -190,6 +192,7 @@ public sealed class TypedLoadOptionTests
         Assert.Null(none.Bf16GatedActivations);
         Assert.Null(none.Bf16ProjectionOutputs);
         Assert.Null(none.FusedAttentionGate);
+        Assert.Null(none.F16RerankerAttention);
         Assert.Equal(PerformanceOptions.Default, none.Performance());
     }
 
