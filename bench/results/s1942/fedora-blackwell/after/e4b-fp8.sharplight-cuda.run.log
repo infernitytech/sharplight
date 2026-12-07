@@ -1,0 +1,20 @@
+ready=1 after 10 s
+== closed c1
+{"concurrency": 1, "requests": 24, "errors": 0, "wall_s": 28.84283818899712, "agg_tok_s": 213.01648470724336, "out_tokens": 6144, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 216.80124749305165, "ttft_p50_ms": 23.957928504387382, "ttft_p95_ms": 29
+== closed c4
+{"concurrency": 4, "requests": 64, "errors": 0, "wall_s": 25.49642206300632, "agg_tok_s": 642.5999679293095, "out_tokens": 16384, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 162.9195361540062, "ttft_p50_ms": 59.24954899819568, "ttft_p95_ms": 90.9
+== closed c16
+{"concurrency": 16, "requests": 192, "errors": 0, "wall_s": 22.22225292600342, "agg_tok_s": 2211.836943970909, "out_tokens": 49152, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 153.56218598810008, "ttft_p50_ms": 194.54754000616958, "ttft_p95_ms": 
+== closed c64
+{"concurrency": 64, "requests": 768, "errors": 0, "wall_s": 43.94096123200143, "agg_tok_s": 4474.367298474433, "out_tokens": 196608, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 83.51007279606918, "ttft_p50_ms": 613.380455004517, "ttft_p95_ms": 11
+== poisson c1 rate 0.5825/s
+{"concurrency": 1, "requests": 25, "errors": 0, "wall_s": 31.312864168008673, "agg_tok_s": 204.38884049893687, "out_tokens": 6400, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 206.4770288327728, "ttft_p50_ms": 3022.159490152262, "ttft_p95_ms": 590
+== poisson c4 rate 1.7571/s
+{"concurrency": 4, "requests": 68, "errors": 0, "wall_s": 33.78416490300151, "agg_tok_s": 515.2709871616039, "out_tokens": 17408, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 168.62960709790926, "ttft_p50_ms": 59.97372704587178, "ttft_p95_ms": 206
+== poisson c16 rate 6.0480/s
+{"concurrency": 16, "requests": 208, "errors": 0, "wall_s": 32.519488203994115, "agg_tok_s": 1637.4181434214565, "out_tokens": 53248, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 152.32349491237733, "ttft_p50_ms": 29.843714415619615, "ttft_p95_ms"
+== poisson c64 rate 12.2346/s
+{"concurrency": 64, "requests": 832, "errors": 0, "wall_s": 69.35299609199865, "agg_tok_s": 3071.1290355424626, "out_tokens": 212992, "avg_out_tokens": 256.0, "avg_prompt_tokens": 1001, "shared_prefix_words": 0, "per_stream_tok_s": 79.80726523891023, "ttft_p50_ms": 45.66161105321953, "ttft_p95_ms": 
+== textcheck
+done e4b-fp8.sharplight-cuda
+rc=0
