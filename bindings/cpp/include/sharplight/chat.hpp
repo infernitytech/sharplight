@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine.hpp"
+#include "image.hpp"
 
 #include <cstdint>
 #include <fstream>
@@ -58,9 +59,11 @@ enum class PartType : uint32_t {
     text = SHARPLIGHT_PART_TEXT,
     image = SHARPLIGHT_PART_IMAGE,
     audio = SHARPLIGHT_PART_AUDIO,
+    video = SHARPLIGHT_PART_VIDEO,
 };
 
-/// One part of a message's content: text, an encoded image, or audio (an encoded recording or samples) (sharplight_chat_part).
+/// One part of a message's content: text, an encoded image, audio (an encoded recording or samples) or a video (decoded frames, optionally
+/// with its audio track) (sharplight_chat_part).
 struct ChatPart {
     PartType type = PartType::text;
     std::string text;
@@ -68,8 +71,15 @@ struct ChatPart {
     std::vector<uint8_t> data;
     /// Of `data`: a MIME type ("image/png", "audio/wav") or "wav"; nullopt = detected.
     std::optional<std::string> format;
-    /// Audio as samples instead of `data`.
+    /// Audio as samples instead of `data`; a video part's audio track (empty = none).
     Audio audio_samples;
+    /// Video: the decoded frames, all of one size, in display order, sampled the way the model expects (e.g. 2 per second for Qwen2.5-VL /
+    /// Omni; video files are not decoded by the library).
+    std::vector<Image> frames;
+    /// Video: the rate of `frames` (> 0), their timestamps for the model.
+    double frames_per_second = 0;
+    /// Video: do not let the model hear `audio_samples`.
+    bool no_audio = false;
 
     static ChatPart from_text(std::string text) {
         ChatPart part;
@@ -107,6 +117,17 @@ struct ChatPart {
         ChatPart part;
         part.type = PartType::audio;
         part.audio_samples = std::move(samples);
+        return part;
+    }
+
+    /// A video of decoded frames at `frames_per_second`, optionally with its audio track (heard by models that take audio in video);
+    /// needs a model that takes video (Qwen2.5-VL, Qwen2.5-Omni, ...).
+    static ChatPart video(std::vector<Image> frames, double frames_per_second, Audio track = {}) {
+        ChatPart part;
+        part.type = PartType::video;
+        part.frames = std::move(frames);
+        part.frames_per_second = frames_per_second;
+        part.audio_samples = std::move(track);
         return part;
     }
 };
@@ -276,11 +297,21 @@ public:
         // Reserve first: the messages point into these vectors.
         size_t part_total = 0;
         size_t call_total = 0;
+        size_t video_total = 0;
+        size_t frame_total = 0;
         for (const ChatMessage &message : request.messages) {
             part_total += message.parts.size();
             call_total += message.tool_calls.size();
+            for (const ChatPart &p : message.parts) {
+                if (p.type == PartType::video) {
+                    ++video_total;
+                    frame_total += p.frames.size();
+                }
+            }
         }
         parts_.reserve(part_total);
+        videos_.reserve(video_total);
+        frames_.reserve(frame_total);
         calls_.reserve(call_total);
         messages_.reserve(request.messages.size());
         for (const ChatMessage &m : request.messages) {
@@ -355,7 +386,7 @@ public:
     sharplight_chat_request &raw() noexcept { return raw_; }
 
 private:
-    static sharplight_chat_part part(const ChatPart &p) {
+    sharplight_chat_part part(const ChatPart &p) {
         sharplight_chat_part raw{};
         raw.type = static_cast<sharplight_chat_part_type>(p.type);
         switch (p.type) {
@@ -368,19 +399,42 @@ private:
                 raw.data = p.data.data();
                 raw.data_size = p.data.size();
                 raw.format = arg(p.format, "part format");
-            } else {
+            } else if (p.type == PartType::audio) { // an image without data keeps the sample fields 0
                 raw.samples = data_or_null(p.audio_samples.samples);
                 raw.frames = p.audio_samples.frames();
                 raw.channels = p.audio_samples.channels;
                 raw.sample_rate = p.audio_samples.sample_rate;
             }
             break;
+        case PartType::video: {
+            size_t first = frames_.size();
+            for (const Image &frame : p.frames) {
+                frames_.push_back(image_arg(frame, "video frame"));
+            }
+            sharplight_chat_video video = SHARPLIGHT_CHAT_VIDEO_INIT;
+            video.flags = detail::flag(p.no_audio, SHARPLIGHT_VIDEO_NO_AUDIO);
+            video.frames = p.frames.empty() ? nullptr : frames_.data() + first;
+            video.frame_count = p.frames.size();
+            video.frames_per_second = p.frames_per_second;
+            videos_.push_back(video);
+            raw.data = &videos_.back();
+            raw.data_size = 0;
+            if (!p.audio_samples.samples.empty()) { // fields a part does not use must be 0
+                raw.samples = p.audio_samples.samples.data();
+                raw.frames = p.audio_samples.frames();
+                raw.channels = p.audio_samples.channels;
+                raw.sample_rate = p.audio_samples.sample_rate;
+            }
+            break;
+        }
         }
         return raw;
     }
 
     std::vector<sharplight_chat_message> messages_;
     std::vector<sharplight_chat_part> parts_;
+    std::vector<sharplight_chat_video> videos_;
+    std::vector<sharplight_image> frames_;
     std::vector<sharplight_tool_call> calls_;
     std::vector<sharplight_tool> tools_;
     std::vector<const char *> stop_;

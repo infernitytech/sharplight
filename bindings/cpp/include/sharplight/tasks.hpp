@@ -62,16 +62,18 @@ struct EmbeddingOptions {
 
 /// Embeddings, one per text (sharplight_embedding_result).
 struct Embeddings {
+    /// Embeddings (texts); also set when `values` went to an Output.
+    size_t count = 0;
     /// Floats per embedding.
     uint32_t dimensions = 0;
-    /// size() * dimensions floats; embedding i starts at i * dimensions.
+    /// count * dimensions floats; embedding i starts at i * dimensions (empty when they went to an Output).
     std::vector<float> values;
     /// Tokens of each text (after truncation).
     std::vector<int32_t> token_counts;
     uint64_t total_tokens = 0;
     double total_ms = 0;
 
-    size_t size() const noexcept { return dimensions == 0 ? 0 : values.size() / dimensions; }
+    size_t size() const noexcept { return count; }
     bool empty() const noexcept { return size() == 0; }
 
     /// Embedding `index`, borrowed from `values`.
@@ -79,7 +81,7 @@ struct Embeddings {
 
     /// Embedding `index` as a copy.
     std::vector<float> get(size_t index) const {
-        if (index >= size()) {
+        if (index >= size() || values.size() < (index + 1) * dimensions) {
             throw Error(Status::invalid_argument, "embedding index out of range");
         }
         return std::vector<float>(data(index), data(index) + dimensions);

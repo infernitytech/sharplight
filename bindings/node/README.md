@@ -98,7 +98,9 @@ await model.warmUp([{ role: 'system', content: longSystemPrompt }]); // prefill 
 ```
 
 A plain string is one user message, and so is a string in the message list. Message content is a string or a list of parts: text,
-`{ type: 'image', data | path, format? }` and `{ type: 'audio', data | path | samples, sampleRate, channels }` (vision and omni models).
+`{ type: 'image', data | path, format? }`, `{ type: 'audio', data | path | samples, sampleRate, channels }` (vision and omni models) and
+`{ type: 'video', frames, fps, audio?, noAudio? }`: decoded frames (images, see "Images and vision") sampled the way the model expects them
+(Qwen2.5-VL / Omni: 2 per second), optionally with the audio track; the package does not decode video files.
 Replay tool calls with `{ role: 'assistant', toolCalls: [{ id, name, arguments }] }` and `{ role: 'tool', toolCallId, content }`. Other
 options: `topK`, `minP`, `repetitionPenalty`, `presencePenalty`, `frequencyPenalty`, `logitBias` (`{ tokenId: bias }`), `timeoutMs`,
 `jsonObject`, `schemaHint: false`, `toolChoice` (`'auto'`, `'none'`, `'required'`, `{ name }`), `onAudio` / `voice` (a spoken answer from
@@ -123,6 +125,163 @@ const audio = await readWav('jfk.wav');      // PCM 8 / 16 / 24 / 32-bit or floa
 const speech = await tts.synthesizeSpeech('Hello there.', { voice: (await tts.taskInfo()).voices[0], onAudio: (chunk) => {} });
 await writeWav('hello.wav', speech);
 ```
+
+### Live transcription and speech conversations
+
+```js
+const live = await recognizer.transcribeLive({ language: 'en', onUpdate: (u) => console.log(u.kind, u.text) });
+for await (const chunk of microphone()) {
+  live.push({ samples: chunk, sampleRate: 48000, channels: 2 }); // any rate / channels; pushes run in order
+}
+console.log(await live.finish()); // the rest is transcribed, then the session is released
+
+// Without onUpdate the updates go into the session: iterate them in another async function than the one that pushes.
+const conversation = await omni.converse({ voice: 'Chelsie' }); // speech-to-speech (Moshi) or a chat model with its own voice
+const reply = (async () => {
+  for await (const event of conversation) {
+    if (event.type === 'audio') speaker.write(event.samples); else process.stdout.write(event.text);
+  }
+})();
+await conversation.push(await readWav('question.wav'));
+await conversation.finish(); // a turn-based model answers now; the iteration ends when finish returned
+await reply;
+```
+
+A model runs one live transcription / conversation at a time (a second start is `invalid_state`). Updates are `{ kind: 'partial' |
+'final', text, startMs, endMs, receivedMs, language }`: the transcript is every final text followed by the latest partial text (`live.text`;
+`live.finalText` is the confirmed part). Options: `prompt`, `translate`, `partials: false`, `updateIntervalMs`, `maxPendingAudioMs`,
+`agreementPasses`; conversations take `seed`, `listenAfterMs` / `listenAfter: false`, `chunkFrames` and the sampling settings
+(`audioTemperature`, `audioTopK`, `textTemperature`, ...). `cancel()` or the `signal` stops a session (`finish()` then rejects with
+`"cancelled"`); an exception in `onUpdate` / `onText` / `onAudio` stops it too and is what `finish()` rejects with. Closing the model
+cancels and finishes its session first.
+
+### More text tasks and time series
+
+```js
+// Late interaction (ColBERT): one vector per token. Score with MaxSim: per query row the best dot product with any document row, summed.
+const colbert = await engine.loadModel({ path: 'colbert.slm', task: 'multi-vector-embedding' });
+const q = await colbert.embedMultiVector('where do cats sit?', { query: true });
+const d = await colbert.embedMultiVector(['The cat sat on the mat.', 'Stock markets fell.'], { document: true });
+d.texts[0].vectors; // Float32Array, rows * dimensions; d.offsets / d.vectors hold all texts
+// { output: float32Array } or { output: (bytes, alignment) => typedArray } places the vectors in your memory (no copy).
+
+// Learned sparse (SPLADE): ascending vocabulary indices and their weights.
+const splade = await engine.loadModel({ path: 'splade.slm', task: 'sparse-embedding' });
+(await splade.embedSparse('cats sit on mats', { maxEntries: 64 })).vectors[0]; // { indices, weights, tokenCount }
+
+// Zero-shot classification: your own labels, best first (index = position in your list).
+const nli = await engine.loadModel({ path: 'nli.slm', task: 'zero-shot-classification' });
+(await nli.classifyZeroShot('The striker scored twice.', ['technology', 'sports'], { multiLabel: false })).texts[0].labels[0].label;
+
+// Token classification (NER) and open-type entity extraction (GLiNER): start / end index the JavaScript string.
+const ner = await engine.loadModel({ path: 'bert-base-NER.slm', task: 'token-classification' });
+(await ner.classifyTokens('Angela Merkel visited Paris.')).texts[0].entities; // [{ label: 'PER', text, start, end, score, tokenIndex }, ...]
+const gliner = await engine.loadModel({ path: 'gliner.slm', task: 'entity-extraction' });
+await gliner.extractEntities('Apple is in Cupertino.', ['company', 'city'], { threshold: 0.4 });
+
+// Decision models (task "span-scoring"): typed questions about a state, calibrated.
+const decider = await engine.loadModel({ path: 'decision.gguf', task: 'span-scoring' });
+const { answers } = await decider.decide('Ticket: the app crashes on start.', [
+  { id: 'team', kind: 'choice', instructions: 'Which team owns it?', options: { mobile: 'The apps', billing: 'Invoices' } },
+  { id: 'urgency', kind: 'score', instructions: 'How urgent is it?', options: ['not urgent', 'soon', 'now'] },
+  { id: 'bug', kind: 'binary', instructions: 'Is it a bug report?' },
+]);
+answers[0].choice; answers[1].score; answers[2].probabilityTrue;
+// scoreSpans(segments) is the raw form: prompt pieces as strings, [text, 'option'] or { text, role, kind }.
+
+// Time series: one series or several, NaN = missing; quantiles per level.
+const chronos = await engine.loadModel({ path: 'chronos-bolt-tiny.slm', task: 'time-series' });
+const { forecasts } = await chronos.forecast(history, { horizon: 12, quantileLevels: [0.1, 0.5, 0.9] });
+forecasts[0].mean; forecasts[0].quantiles[0]; // Float32Array(12) each
+```
+
+### Images and vision
+
+Image arguments are `{ width, height, pixels, format = 'rgb', stride }` (`format`: `'rgb'`, `'rgba'`, `'bgra'`, `'gray'`; canvas
+`ImageData` is `{ width, height, data }` in `'rgba'`; decode files with a library such as `sharp`). Image results have the same shape with
+`pixels` a `Uint8Array`; depth maps, class maps and embeddings are typed arrays.
+
+```js
+const classifier = await engine.loadModel({ path: 'resnet-18.slm', task: 'image-classification' });
+console.log((await classifier.classifyImage(image, { topK: 3 })).labels);
+
+const detector = await engine.loadModel({ path: 'rtdetr-r18vd.slm', task: 'object-detection' });
+const { objects } = await detector.detectObjects(image, { scoreThreshold: 0.3 });  // { label, score, box: [l, t, r, b], mask }
+
+// Segment one image with several clicks: encode it once.
+const sam = await engine.loadModel({ path: 'sam2.1-hiera-tiny.slm', task: 'image-segmentation' });
+const encoded = await sam.encodeImage(image);
+const { masks } = await encoded.segment({ points: [[160, 120], [10, 10, false]] }, { singleMask: true });
+await encoded.close();
+
+// Zero-shot classification and text-to-image search with SigLIP / CLIP.
+const siglip = await engine.loadModel({ path: 'siglip-base-patch16-224.slm', task: 'image-embedding' });
+await siglip.classifyImage(image, { candidates: ['a photo of a cat', 'a photo of a dog'] });
+
+// Large results (depth maps, masks, embeddings) can land in your own memory: `output` is a typed array or a function (bytes, alignment).
+const depth = await depthModel.estimateDepth(image, { output: new Float32Array(image.width * image.height) });
+```
+
+### Image, video and 3D generation
+
+```js
+const painter = await engine.loadModel({ path: 'flux.slm', task: 'image-generation' });
+const { images, seed } = await painter.generateImage('a cat in a hat', {
+  width: 512,
+  height: 512,
+  steps: 4,
+  seed: 7,
+  previewInterval: 1,
+  onProgress: ({ phase, step, totalSteps, previews }) => console.log(phase, step, totalSteps, previews.length),
+  signal: AbortSignal.timeout(120_000),
+});
+images[0]; // { width, height, format: 'rgb', stride, pixels: Uint8Array }
+
+const video = await (await engine.loadModel({ path: 'cogvideo.slm', task: 'video-generation' })).generateVideo('a cat', { frames: 9 });
+video.frames.length; video.audio; // audio: { samples, sampleRate, channels } or null
+
+const mesh = await meshModel.generateMesh(photo, { glb: true });
+fs.writeFileSync('object.glb', mesh.glb);
+```
+
+`enhanceVideo(frames)` (SeedVR2) restores and upscales frames or a generated video; `*GenerationInfo()` / `videoEnhancementInfo()` give a
+model's defaults. Previews in `onProgress` are copies.
+
+### Audio tasks
+
+Audio arguments are `{ samples, sampleRate, channels? }` (`readWav` gives one); audio results have `samples` (a `Float32Array`),
+`sampleRate`, `channels`, `frames`.
+
+```js
+const vad = await engine.loadModel({ path: 'silero.slm', task: 'voice-activity' });
+const speech = await vad.detectVoice(await readWav('talk.wav'), { speechPadMs: 0 });
+for (const { startMs, endMs, probability } of speech.segments) console.log(startMs, endMs, probability);
+
+const codec = await engine.loadModel({ path: 'encodec.slm', task: 'audio-codec' });
+const codes = await codec.encodeAudio(await readWav('talk.wav'), { codebooks: 4 }); // { codes: Int32Array, codebooks, frames, scales, ... }
+const target = new Float32Array(48000 * 30);
+const decoded = await codec.decodeAudio(codes, { output: target }); // decoded.samples is a view of `target`
+
+const generator = await engine.loadModel({ path: 'stable-audio.slm', task: 'audio-generation' });
+const music = await generator.generateAudio('rain on a roof', {
+  durationMs: 5000,
+  seed: 5,
+  onProgress: ({ fraction }) => console.log(`${Math.round(fraction * 100)}%`),
+  signal: AbortSignal.timeout(120_000),
+});
+await writeWav('rain.wav', music);
+```
+
+`embedAudio` / `embedAudioText` (CLAP) and `classifyAudio(audio, labels)` (zero-shot tagging), `separateAudio` (Demucs stems) and
+`generateMusic` (MusicGen, with `melody` and preview `onAudio`) work the same way.
+
+### Output buffers
+
+Calls with large results (embeddings, multi-vector embeddings, speech, audio, images, video, meshes, depth and segmentation maps) take
+`output`: a typed array / `Buffer` / `ArrayBuffer` for one array (large enough and aligned), or a function `(bytes, alignment) =>
+memory` called once per array. The engine writes the array straight there and the result's typed array is a view of it, e.g.
+`embed(texts, { output: new Float32Array(texts.length * dimensions) })` or `synthesizeSpeech(text, { output: (bytes) => new
+Float32Array(bytes / 4) })`. Without `output` the arrays land in fresh JavaScript memory without a copy either way.
 
 ## Bun and Deno
 
@@ -154,8 +313,8 @@ Every failure is a `SharplightError` with the C API's `status` (`invalid_argumen
 
 The calls run on a worker pool (koffi's asynchronous calls: libuv's thread pool on Node); callbacks (`onText`, `onAudio`, `onProgress`, `onLog`) come on the
 main thread, while the native thread that produced them waits. So keep callbacks short and never block the main thread (no
-`Atomics.wait`, no synchronous loop waiting for a request) while requests run. An exception thrown in a callback is swallowed; cancel
-through the `signal` instead. Cancelling itself is synchronous and immediate.
+`Atomics.wait`, no synchronous loop waiting for a request) while requests run. An exception thrown in a request's callback is swallowed;
+cancel through the `signal` instead (a live transcription's or conversation's callback exception stops the session instead, see above). Cancelling itself is synchronous and immediate.
 
 **Thread pool (Node).** Each running call holds one pool thread until it returns, and the pool also serves Node's own `fs`, `dns`, `crypto` and
 `zlib` work. Its default size is 4: four streaming answers would hold all of it, and further requests (and file reads) would wait. A
@@ -165,6 +324,4 @@ server sets `UV_THREADPOOL_SIZE` (up to 1024) to the requests it runs at once pl
 A running call keeps the process alive until it returns, as any pending I/O does. `await engine.close()` cancels the engine's loads, waits
 for the calls running on it and releases its models (docs/c-api.md, `sharplight_engine_destroy`).
 
-Not wrapped yet: live transcription and speech conversations, video chat parts, output allocators, the other text tasks (multi-vector /
-sparse embeddings, zero-shot, token classification, entities, span scoring, decisions), time series, audio tasks, vision, image / video /
-3D generation.
+The package covers the whole C API (`sharplight.h`).

@@ -10,8 +10,16 @@ page); this page is the maintainer's view.
 | `lib/native.js` | the library lookup and ABI check, the struct layouts (koffi structs named as in `sharplight.h`, `STRUCTS`), the function prototypes, `callSync` / `callAsync`, `read` (fields below `struct_size`), `Arena` (argument memory) |
 | `lib/engine.js` | `Engine`: create (storage root, providers, log level, `onLog`, the process-wide settings), devices, select, restart-required, plan-fit, precompile, create / load models, close |
 | `lib/model.js` | `Model`: load (progress, `AbortSignal`), unload, info, load statistics, task info, chat / warm-up / stream, the tasks, close |
-| `lib/chat.js` | chat requests (messages with text / image / audio parts, replayed tool calls, tools, tool choice, JSON schema / object, thinking, sampling, penalties, logit bias, stop strings, timeout, spoken answers), results, `ChatStream` |
+| `lib/chat.js` | chat requests (messages with text / image / audio / video parts, replayed tool calls, tools, tool choice, JSON schema / object, thinking, sampling, penalties, logit bias, stop strings, timeout, spoken answers), results, `ChatStream` |
 | `lib/tasks.js` | transcription, embeddings, reranking, text classification, speech synthesis |
+| `lib/call.js` | what the task modules share: `run` (one C call with its `Arena`, cancellation and `Output`), argument checks, enum names, embedding / label / classification results |
+| `lib/sessions.js` | `LiveTranscription`, `SpeechConversation` (#2118) |
+| `lib/text-tasks.js` | multi-vector and sparse embeddings, zero-shot and token classification, entities, span scoring, decisions, time series (#2118) |
+| `lib/vision.js` | image classification / embeddings, detection, depth, segmentation (`EncodedImage`), semantic segmentation, OCR, upscaling (#2118) |
+| `lib/generation.js` | image / video / 3D generation and video enhancement with their info calls, generation progress and previews (#2118) |
+| `lib/audio-tasks.js` | voice activity, audio embeddings / tagging, separation, codecs, music and audio generation (#2118) |
+| `lib/images.js`, `lib/audio.js` | image arguments / results (`sharplight_image`), audio arguments |
+| `lib/output.js` | `Output`: the `sharplight_output_allocator` of one call |
 | `lib/cancel.js` | `AbortSignal` → `sharplight_cancellation` for one call |
 | `tools/build-packages.js`, `ci-test.sh`, `publish.sh` | the npm packages: build, CI test, publish ("Packages" below) |
 | `lib/wav.js` | `readWav`, `parseWav`, `encodeWav`, `writeWav` (`node:fs`, which Bun and Deno provide) |
@@ -27,11 +35,26 @@ page); this page is the maintainer's view.
 | `createModel` / `loadModel`, `Model.load`, `unload`, `info`, `loadStatistics`, `taskInfo`, `close` | `sharplight_model_*` |
 | `Model.chat` (`onText`, `onAudio`), `stream`, `warmUp` | `sharplight_model_chat`, `_warm_up` |
 | `transcribe`, `embed`, `rerank`, `classifyText`, `synthesizeSpeech` | `sharplight_model_transcribe`, `_embed`, `_rerank`, `_classify_text`, `_synthesize_speech` |
-| `signal` (an `AbortSignal`) on loads, precompile, chat and tasks | `sharplight_cancellation_*` |
+| `signal` (an `AbortSignal`) on loads, precompile, chat, tasks and sessions | `sharplight_cancellation_*` |
+| `transcribeLive` → `LiveTranscription` (`push`, `finish`, `cancel`, `onUpdate` / async iteration) | `sharplight_live_transcription_start` / `_push` / `_finish` |
+| `converse` → `SpeechConversation` (`onText`, `onAudio` / async iteration) | `sharplight_speech_conversation_start` / `_push` / `_finish` |
+| video parts `{ type: 'video', frames, fps, audio, noAudio }` | `SHARPLIGHT_PART_VIDEO`, `sharplight_chat_video`, `sharplight_image` |
+| `embedMultiVector`, `embedSparse` | `sharplight_model_embed_multi_vector`, `_embed_sparse` |
+| `classifyZeroShot`, `classifyTokens`, `extractEntities` | `sharplight_model_classify_zero_shot`, `_classify_tokens`, `_extract_entities` |
+| `scoreSpans`, `decide` | `sharplight_model_score_spans`, `_decide` |
+| `forecast` | `sharplight_model_forecast` |
+| `classifyImage`, `embedImages`, `embedImageTexts` | `sharplight_model_classify_image`, `_embed_images`, `_embed_image_texts` |
+| `detectObjects`, `estimateDepth`, `segmentSemantic` | `sharplight_model_detect_objects`, `_estimate_depth`, `_segment_semantic` |
+| `segmentImage`, `encodeImage` → `EncodedImage` (`segment`, `size`, `close`) | `sharplight_model_segment_image`, `_encode_image`, `sharplight_segmentation_image_segment` / `_size` / `_destroy` |
+| `recognizeText`, `upscaleImage` | `sharplight_model_recognize_text`, `_upscale_image` |
+| `imageGenerationInfo`, `generateImage` (img2img, mask, references, controls, previews) | `sharplight_model_get_image_generation_info`, `_generate_image`, `sharplight_image_control`, `sharplight_generation_progress` |
+| `videoGenerationInfo`, `generateVideo`, `videoEnhancementInfo`, `enhanceVideo` | `sharplight_model_get_video_generation_info`, `_generate_video`, `_get_video_enhancement_info`, `_enhance_video` |
+| `meshGenerationInfo`, `generateMesh` (views, GLB) | `sharplight_model_get_mesh_generation_info`, `_generate_mesh`, `sharplight_mesh_view` |
+| `detectVoice`, `embedAudio`, `embedAudioText`, `classifyAudio` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio` |
+| `separateAudio`, `encodeAudio`, `decodeAudio`, `generateMusic`, `generateAudio` (`onProgress`) | `sharplight_model_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio`, `sharplight_audio_progress` |
+| `output` on embeddings, multi-vector embeddings, speech, vision, generation and audio tasks | `sharplight_output_allocator` |
 
-Not wrapped yet: live transcription and speech conversations, video chat parts, output allocators, the other text tasks (multi-vector /
-sparse embeddings, zero-shot, token classification, entities, span scoring, decisions), time series, audio tasks, vision, image / video /
-3D generation (#2118).
+Every function of `sharplight.h` is wrapped (#2118).
 
 ## Design
 
@@ -57,6 +80,23 @@ sparse embeddings, zero-shot, token classification, entities, span scoring, deci
   Enum values become strings (`'discrete_gpu'`, `'tool_calls'`, ...); 64-bit counts become numbers.
 - **Errors.** A failed status becomes a `SharplightError` (`status`, the library's message; `name` `"AbortError"` for `cancelled`). A
   string with a NUL is `invalid_argument` before the call. A callback that throws is swallowed (it must not unwind into the library).
+- **Sessions (#2118).** A live transcription / conversation keeps its `Arena` (options, the `on_update` / `on_text` / `on_audio`
+  callbacks) and an own cancellation from start until `finish` returned: the engine calls the callbacks on its threads until then. Pushes
+  and finish go through one promise chain, so pushes made without awaiting each reach the library in order. Without callbacks the events
+  queue up for `for await` (they end when finish returned). A callback exception cancels the session and is finish's error (as in
+  Python), unlike a request's callback, whose exception is swallowed. `model.close()` cancels and finishes the model's session first;
+  `engine.close()` marks them released (the destroy releases them) and frees their memory after the destroy returned.
+- **Output buffers (#2118).** `Output` (`lib/output.js`) is a `sharplight_output_allocator` per call. Every options struct with an `output`
+  field gets one: without the `output` option each array goes into a new `ArrayBuffer` (the address koffi gives for it; aligned by
+  over-allocating) and the result's typed array is a view of it, so no copy and no `sharplight_free` is involved; with the option the
+  caller's memory is used (one typed array / `ArrayBuffer`, or a function per array). The allocate callback is relayed to the main
+  thread like any other. An allocation error (too small, misaligned, a throwing function) returns NULL and the call rejects with that
+  error instead of `out_of_memory`.
+- **Images.** Arguments are `{ width, height, pixels, format, stride }` copied into the arena (`lib/images.js`); results copy or view
+  their pixels. Entity offsets of token classification / entity extraction are converted from the library's UTF-8 bytes to UTF-16 code
+  units, so `text.slice(start, end)` is the entity.
+- **Struct layouts.** The structs of #2118 were generated from the header (argument structs with `void *` for every pointer, results
+  with `const char *` for their strings); `test/layout.test.js` checks them like the others.
 - **Lifetimes.** `Engine` tracks its models: `engine.close()` destroys them in the library and marks them closed. `close()` twice is a
   no-op; calls on a closed engine or model are `invalid_state`. Both implement `Symbol.asyncDispose`.
 
@@ -141,6 +181,14 @@ node examples/chat.js ~/models/gguf/SmolLM2-135M/SmolLM2-135M.Q8_0.gguf cpu
 
 `test/layout.test.js` compiles a C program against `sharplight.h` with `cc` and compares the size and every field offset of each struct
 in `STRUCTS` with koffi's layout; after a header change that touches a mirrored struct, update `lib/native.js` until it passes.
+
+The task / session test files (`test/sessions.test.js`, `text-tasks`, `vision`, `generation`, `audio-tasks`; helpers in `test/helpers.js`)
+use the Python and Rust tests' models and variables (`SHARPLIGHT_TEST_<NAME>`, also `SHARPLIGHT_SMOKE_<NAME>`): the artifacts
+`models/text-task-session-slm-issue-2104.tar.gz`, `models/python-task-models-issue-2046.tar.gz` and `models/vision-slm-issue-2105.tar.gz`
+extracted into `~/models`; AUDIO_EMBED / SEPARATION / MUSIC / MESH / OCR / UPSCALE / ENHANCE_MODEL only through the variables (`.slm`:
+`sharplight-convert convert <folder> <out.slm>`). Measured on fedora-ws (CPU device, 2026-12-07, Node.js 22.23): 87 of 89 tests pass in
+28 s with CLAP, HTDemucs, MusicGen-small, TripoSR and PP-OCRv5 mobile converted from `~/models` (the classifier, upscaling and SeedVR2
+tests skip without models).
 
 Measured on fedora-ws (Ryzen 9 7950X, CPU device, 2026-12-07, Node.js 22.23, koffi 3.4.1): 34 of the 35 tests pass in 10 s on a quiet
 host (SmolLM2-135M Q8_0 chat / embedding / reranking, whisper-tiny Q8_0 transcribing jfk.wav, pocket-tts speaking); the text

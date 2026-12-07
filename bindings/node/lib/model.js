@@ -4,6 +4,11 @@ import { withCancellation } from './cancel.js';
 import { SharplightError } from './errors.js';
 import { ChatStream, chatRequest, readChatResult } from './chat.js';
 import * as tasks from './tasks.js';
+import { LiveTranscription, SpeechConversation } from './sessions.js';
+import * as generation from './generation.js';
+import * as audioTasks from './audio-tasks.js';
+import * as vision from './vision.js';
+import * as textTasks from './text-tasks.js';
 
 const PHASES = ['', 'reading', 'building', 'placing', 'kernels', 'device_stage', 'weights', 'ready'];
 const STATES = ['unloaded', 'loading', 'loaded', 'unloading', 'failed'];
@@ -58,6 +63,7 @@ export class Model {
   #engine;
   #handle;
   #task;
+  #sessions = new Set();
 
   /** @hideconstructor */
   constructor(engine, handle, task) {
@@ -88,6 +94,26 @@ export class Model {
   /** @internal The engine destroys the model. */
   detach() {
     this.#handle = null;
+    for (const session of this.#sessions) {
+      session.detach();
+    }
+  }
+
+  /** @internal The engine's destroy returned: the sessions it destroyed with the model can release their memory. */
+  releaseDetached() {
+    for (const session of [...this.#sessions]) {
+      session.releaseDetached();
+    }
+  }
+
+  /** @internal A running live transcription / conversation of the model (finished before the model is destroyed). */
+  track(session) {
+    this.#sessions.add(session);
+  }
+
+  /** @internal */
+  untrack(session) {
+    this.#sessions.delete(session);
   }
 
   /**
@@ -272,6 +298,199 @@ export class Model {
     return tasks.synthesizeSpeech(this.handle, text, options);
   }
 
+  /**
+   * Starts a live transcription (task "speech-recognition"): push audio as it arrives, text comes back while it runs. One at a time
+   * per model.
+   * @param {import('../index.js').LiveTranscriptionOptions} [options]
+   */
+  async transcribeLive(options = {}) {
+    return LiveTranscription.start(this, options);
+  }
+
+  /**
+   * Starts a spoken conversation (a speech-to-speech model, or a chat model with its own voice): push the user's audio, the reply's
+   * text and audio come back. One at a time per model.
+   * @param {import('../index.js').ConversationOptions} [options]
+   */
+  async converse(options = {}) {
+    return SpeechConversation.start(this, options);
+  }
+
+  /** Embeds texts as one vector per token (task "multi-vector-embedding", ColBERT). */
+  async embedMultiVector(texts, options = {}) {
+    return textTasks.embedMultiVector(this.handle, texts, options);
+  }
+
+  /** Embeds texts as sparse vocabulary-weight vectors (task "sparse-embedding", SPLADE). */
+  async embedSparse(texts, options = {}) {
+    return textTasks.embedSparse(this.handle, texts, options);
+  }
+
+  /** Classifies texts into candidate labels of your choosing (task "zero-shot-classification"). */
+  async classifyZeroShot(texts, labels, options = {}) {
+    return textTasks.classifyZeroShot(this.handle, texts, labels, options);
+  }
+
+  /** Tags the tokens of texts: NER, POS (task "token-classification"). */
+  async classifyTokens(texts, options = {}) {
+    return textTasks.classifyTokens(this.handle, texts, options);
+  }
+
+  /** Finds entities of the types you name (task "entity-extraction", GLiNER). */
+  async extractEntities(texts, labels, options = {}) {
+    return textTasks.extractEntities(this.handle, texts, labels, options);
+  }
+
+  /** Scores the options of one prompt in one forward pass (task "span-scoring"). */
+  async scoreSpans(segments, options = {}) {
+    return textTasks.scoreSpans(this.handle, segments, options);
+  }
+
+  /** Answers typed questions about a state (task "span-scoring"). */
+  async decide(state, questions, options = {}) {
+    return textTasks.decide(this.handle, state, questions, options);
+  }
+
+  /** Forecasts time series (task "time-series"). */
+  async forecast(series, options = {}) {
+    return textTasks.forecast(this.handle, series, options);
+  }
+
+  /** Finds the speech in a recording (task "voice-activity"). */
+  async detectVoice(audio, options = {}) {
+    return audioTasks.detectVoice(this.handle, audio, options);
+  }
+
+  /** Embeds a recording (task "audio-embedding"). */
+  async embedAudio(audio, options = {}) {
+    return audioTasks.embedAudio(this.handle, audio, options);
+  }
+
+  /** Embeds captions into the audio embedding space (task "audio-embedding"). */
+  async embedAudioText(texts, options = {}) {
+    return audioTasks.embedAudioText(this.handle, texts, options);
+  }
+
+  /** Scores a recording against candidate labels (task "audio-embedding"). */
+  async classifyAudio(audio, labels, options = {}) {
+    return audioTasks.classifyAudio(this.handle, audio, labels, options);
+  }
+
+  /** Separates a mixture into stems (task "audio-separation"). */
+  async separateAudio(audio, options = {}) {
+    return audioTasks.separateAudio(this.handle, audio, options);
+  }
+
+  /** Encodes a recording to discrete codes (task "audio-codec"). */
+  async encodeAudio(audio, options = {}) {
+    return audioTasks.encodeAudio(this.handle, audio, options);
+  }
+
+  /** Decodes codes back to audio (task "audio-codec"). */
+  async decodeAudio(codes, options = {}) {
+    return audioTasks.decodeAudio(this.handle, codes, options);
+  }
+
+  /** Generates music for a prompt (task "music-generation"). */
+  async generateMusic(prompt, options = {}) {
+    return audioTasks.generateMusic(this.handle, prompt, options);
+  }
+
+  /** Generates music or sound for a prompt (task "audio-generation"). */
+  async generateAudio(prompt, options = {}) {
+    return audioTasks.generateAudio(this.handle, prompt, options);
+  }
+
+  /** Classifies an image (task "image-classification"; zero-shot over `candidates` on an "image-embedding" model). */
+  async classifyImage(image, options = {}) {
+    return vision.classifyImage(this.handle, image, options);
+  }
+
+  /** Embeds one image or a list of them (task "image-embedding"). */
+  async embedImages(images, options = {}) {
+    return vision.embedImages(this.handle, images, options);
+  }
+
+  /** Embeds texts into the space of the image embeddings (task "image-embedding" with a text side). */
+  async embedImageTexts(texts, options = {}) {
+    return vision.embedImageTexts(this.handle, texts, options);
+  }
+
+  /** Finds the objects of an image (task "object-detection"). */
+  async detectObjects(image, options = {}) {
+    return vision.detectObjects(this.handle, image, options);
+  }
+
+  /** Estimates the depth of every pixel (task "depth-estimation"). */
+  async estimateDepth(image, options = {}) {
+    return vision.estimateDepth(this.handle, image, options);
+  }
+
+  /** Segments the object a prompt (`options.points`, `options.box`) points at (task "image-segmentation": SAM 2). */
+  async segmentImage(image, options = {}) {
+    return vision.segmentImage(this.handle, image, options);
+  }
+
+  /** Encodes an image once for many prompts (task "image-segmentation"); close the result. */
+  async encodeImage(image, options = {}) {
+    return new vision.EncodedImage(this, await vision.encodeImage(this.handle, image, options));
+  }
+
+  /** Labels every pixel with a class (task "image-segmentation-semantic"). */
+  async segmentSemantic(image, options = {}) {
+    return vision.segmentSemantic(this.handle, image, options);
+  }
+
+  /** Reads the text of an image (task "ocr"). */
+  async recognizeText(image, options = {}) {
+    return vision.recognizeText(this.handle, image, options);
+  }
+
+  /** Upscales an image (task "image-upscaling"). */
+  async upscaleImage(image, options = {}) {
+    return vision.upscaleImage(this.handle, image, options);
+  }
+
+  /** The defaults and capabilities of an image generation model (task "image-generation"). */
+  async imageGenerationInfo() {
+    return generation.imageGenerationInfo(this.handle);
+  }
+
+  /** Generates images (task "image-generation"): `{ images, seed, totalMs }`. */
+  async generateImage(prompt, options = {}) {
+    return generation.generateImage(this.handle, prompt, options);
+  }
+
+  /** The defaults and capabilities of a video generation model (task "video-generation"). */
+  async videoGenerationInfo() {
+    return generation.videoGenerationInfo(this.handle);
+  }
+
+  /** Generates a video (task "video-generation"): `{ frames, framesPerSecond, seed, totalMs, audio }`. */
+  async generateVideo(prompt, options = {}) {
+    return generation.generateVideo(this.handle, prompt, options);
+  }
+
+  /** The defaults and capabilities of a video enhancement model (task "video-enhancement"). */
+  async videoEnhancementInfo() {
+    return generation.videoEnhancementInfo(this.handle);
+  }
+
+  /** Restores and upscales a video or an image (task "video-enhancement"): a video like generateVideo's. */
+  async enhanceVideo(frames, options = {}) {
+    return generation.enhanceVideo(this.handle, frames, options);
+  }
+
+  /** The defaults and capabilities of a 3D generation model (task "3d-generation"). */
+  async meshGenerationInfo() {
+    return generation.meshGenerationInfo(this.handle);
+  }
+
+  /** Generates a 3D object from views (task "3d-generation"): `{ vertexCount, triangleCount, positions, indices, glb, ... }`. */
+  async generateMesh(views, options = {}) {
+    return generation.generateMesh(this.handle, views, options);
+  }
+
   /** Unloads (cutting requests off) and releases the model. Later calls fail; closing again is a no-op. */
   async close() {
     const handle = this.#handle;
@@ -280,6 +499,11 @@ export class Model {
     }
     this.#handle = null;
     this.#engine.forget(this);
+    // Sessions first: cancelled and finished (their handles must not outlive the model's).
+    for (const session of [...this.#sessions]) {
+      session.cancel();
+      await session.finish().catch(() => {});
+    }
     await native.callAsync('sharplight_model_destroy', [handle]);
   }
 
