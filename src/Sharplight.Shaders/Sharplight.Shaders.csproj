@@ -11,6 +11,8 @@
     <InternalsVisibleTo Include="Sharplight.Cuda" />
     <InternalsVisibleTo Include="Sharplight.Hip" />
     <InternalsVisibleTo Include="Sharplight.Hip.Tests" />
+    <InternalsVisibleTo Include="Sharplight.WebGpu" />
+    <InternalsVisibleTo Include="Sharplight.WebGpu.Tests" />
     <!-- The E8M0 requantization reference of the block-scaled FP8 tests (Fp8BlockScaledTests). -->
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
     <!-- MatvecTuning, the per-family matvec choices of the Metal provider (MetalCodeTests, #1051). -->

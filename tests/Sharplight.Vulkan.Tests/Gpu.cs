@@ -1,6 +1,7 @@
 using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Metal;
+using Sharplight.WebGpu;
 using System.Runtime.ExceptionServices;
 using Sharplight.Runtime;
 using Vortice.Vulkan;
@@ -126,6 +127,11 @@ internal static class Gpu
             {
                 MetalProvider.ProviderName => new MetalProvider(),
                 CudaProvider.ProviderName => new CudaProvider(),
+                // The fallback (software) adapter unless SHARPLIGHT_WEBGPU_TEST_GPU=1: wgpu sees every GPU of the machine through Vulkan.
+                WebGpuProvider.ProviderName => new WebGpuProvider(new WebGpuProviderOptions
+                {
+                    ForceFallbackAdapter = FeatureToggles.ReadBool("SHARPLIGHT_WEBGPU_TEST_GPU") != true,
+                }),
                 _ => new VulkanProvider(),
             };
             var av = p.CheckAvailability();
