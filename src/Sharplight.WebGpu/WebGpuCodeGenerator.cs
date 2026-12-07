@@ -20,7 +20,8 @@ internal sealed class WebGpuCodeGenerator
 
     private const string CodeTargetPrefix = "wgsl_";
 
-    /// <param name="subgroupSize">The subgroup size kernels are specialized for (the adapter's, which must be fixed).</param>
+    /// <param name="subgroupSize">The subgroup size kernels are specialized for: the adapter's, a logical one, or 1 without subgroups.</param>
+    /// <param name="logicalSubgroups">True for logical subgroups of <paramref name="subgroupSize"/> lanes inside larger or varying hardware ones.</param>
     /// <param name="bufferSlots">Storage buffer slots per kernel (bindings 1 to this many; binding 0 holds the parameters).</param>
     /// <param name="maxSharedMemory">Workgroup memory per workgroup.</param>
     /// <param name="maxWorkgroupThreads">Invocations per workgroup.</param>
@@ -28,17 +29,18 @@ internal sealed class WebGpuCodeGenerator
     /// <param name="submissionBudgetMs">The submission budget in ms.</param>
     /// <param name="concurrentWorkgroups">Workgroups resident at once (0 when unknown).</param>
     /// <param name="storage">The storage layout of the kernel library, or null for the one of this process.</param>
-    public WebGpuCodeGenerator(int subgroupSize, int bufferSlots, long maxSharedMemory, int maxWorkgroupThreads, IReadOnlySet<string> enabledFeatures,
+    public WebGpuCodeGenerator(int subgroupSize, bool logicalSubgroups, int bufferSlots, long maxSharedMemory, int maxWorkgroupThreads, IReadOnlySet<string> enabledFeatures,
         double submissionBudgetMs, int concurrentWorkgroups, StorageLayout? storage = null)
     {
         SubgroupSize = subgroupSize;
+        LogicalSubgroups = logicalSubgroups && subgroupSize > 1;
         BufferSlots = bufferSlots;
         MaxSharedMemory = maxSharedMemory;
         MaxWorkgroupThreads = maxWorkgroupThreads;
         EnabledFeatures = enabledFeatures;
         SubmissionBudgetMs = submissionBudgetMs;
         ConcurrentWorkgroups = concurrentWorkgroups;
-        Compiler = new SlangCompiler(null, storage) { WgslBufferSlots = bufferSlots, MissingCompilerHint = MissingCompilerHint };
+        Compiler = new SlangCompiler(null, storage) { WgslBufferSlots = bufferSlots, WgslLogicalSubgroups = LogicalSubgroups, MissingCompilerHint = MissingCompilerHint };
     }
 
     /// <summary>What a process without Slang must do to run a model on WebGPU (browser WebAssembly has no Slang).</summary>
@@ -48,31 +50,51 @@ internal sealed class WebGpuCodeGenerator
     /// <summary>Most storage buffer slots a kernel uses (<c>wgsl_ptr.slang</c> declares 16).</summary>
     public const int MaxBufferSlots = 16;
 
-    /// <summary>The code target of a subgroup size and slot count (<c>wgsl_sg32_s15</c>).</summary>
-    public static string CodeTargetOf(int subgroupSize, int bufferSlots)
-        => string.Create(CultureInfo.InvariantCulture, $"{CodeTargetPrefix}sg{subgroupSize}_s{bufferSlots}");
+    /// <summary>
+    /// The code target of a subgroup size and slot count: <c>wgsl_sg32_s15</c> (native subgroups of 32 lanes), <c>wgsl_sg8v_s15</c>
+    /// (logical subgroups of 8 lanes over hardware ones of a varying size), <c>wgsl_sg1_s15</c> (no subgroup operations).
+    /// </summary>
+    public static string CodeTargetOf(int subgroupSize, bool logicalSubgroups, int bufferSlots)
+        => string.Create(CultureInfo.InvariantCulture, $"{CodeTargetPrefix}sg{subgroupSize}{(logicalSubgroups && subgroupSize > 1 ? "v" : "")}_s{bufferSlots}");
 
     /// <summary>Parses a code target written by <see cref="CodeTargetOf"/>.</summary>
-    public static bool TryParseCodeTarget(string? codeTarget, out int subgroupSize, out int bufferSlots)
+    public static bool TryParseCodeTarget(string? codeTarget, out int subgroupSize, out bool logicalSubgroups, out int bufferSlots)
     {
         subgroupSize = 0;
         bufferSlots = 0;
+        logicalSubgroups = false;
         if (codeTarget is null || !codeTarget.StartsWith(CodeTargetPrefix + "sg", StringComparison.Ordinal))
         {
             return false;
         }
 
         var parts = codeTarget[(CodeTargetPrefix.Length + 2)..].Split("_s");
-        return parts.Length == 2
-            && int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out subgroupSize) && subgroupSize is >= 4 and <= 128
+        if (parts.Length != 2)
+        {
+            return false;
+        }
+
+        string size = parts[0];
+        if (size.EndsWith('v'))
+        {
+            logicalSubgroups = true;
+            size = size[..^1];
+        }
+
+        return int.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out subgroupSize) && subgroupSize is >= 1 and <= 128
+            && System.Numerics.BitOperations.IsPow2(subgroupSize) && !(logicalSubgroups && subgroupSize == 1)
             && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out bufferSlots) && bufferSlots is >= 1 and <= MaxBufferSlots;
     }
 
+    /// <summary>The subgroup width the kernels are compiled for (1: no subgroup operations).</summary>
     public int SubgroupSize { get; }
+
+    /// <summary>True when the kernels' subgroups are logical ones inside larger or varying hardware subgroups (<c>wgsl_ptr.slang</c>).</summary>
+    public bool LogicalSubgroups { get; }
 
     public int BufferSlots { get; }
 
-    public string CodeTarget => CodeTargetOf(SubgroupSize, BufferSlots);
+    public string CodeTarget => CodeTargetOf(SubgroupSize, LogicalSubgroups, BufferSlots);
 
     public long MaxSharedMemory { get; }
 
@@ -140,7 +162,7 @@ internal sealed class WebGpuCodeGenerator
     /// The profile of a device whose generator would be built with these settings, without building one: the profile of a live device
     /// and of a known device both come from here.
     /// </summary>
-    public static DeviceProfile CreateProfile(DeviceInfo info, int subgroupSize, int bufferSlots, long maxSharedMemory, IReadOnlySet<string> enabledFeatures,
+    public static DeviceProfile CreateProfile(DeviceInfo info, int subgroupSize, bool logicalSubgroups, int bufferSlots, long maxSharedMemory, IReadOnlySet<string> enabledFeatures,
         double submissionBudgetMs, int concurrentWorkgroups, IReadOnlyDictionary<string, string> properties) => new()
     {
         Provider = info.Provider,
@@ -148,7 +170,7 @@ internal sealed class WebGpuCodeGenerator
         Vendor = info.Vendor,
         Kind = info.Kind,
         TotalMemory = info.TotalMemory,
-        CodeTarget = CodeTargetOf(subgroupSize, bufferSlots),
+        CodeTarget = CodeTargetOf(subgroupSize, logicalSubgroups, bufferSlots),
         SubgroupSize = subgroupSize,
         MaxSharedMemory = maxSharedMemory,
         Features = [.. enabledFeatures.Order(StringComparer.Ordinal)],
