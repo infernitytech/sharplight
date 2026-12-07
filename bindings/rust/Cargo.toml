@@ -1,0 +1,12 @@
+# Rust bindings of Sharplight's C API (#2089, docs/rust.md).
+[workspace]
+members = ["sharplight-sys", "sharplight"]
+resolver = "2"
+
+[workspace.package]
+version = "0.6.0-alpha"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+repository = "https://github.com/infernitytech/sharplight"
+homepage = "https://github.com/infernitytech/sharplight"

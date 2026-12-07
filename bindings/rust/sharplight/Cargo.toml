@@ -1,0 +1,15 @@
+[package]
+name = "sharplight"
+description = "Safe Rust bindings of Sharplight, an inference engine for LLMs, speech, embeddings and more (CUDA, Vulkan, Metal, CPU)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../README.md"
+keywords = ["inference", "llm", "ai", "speech", "embeddings"]
+categories = ["api-bindings", "science"]
+
+[dependencies]
+sharplight-sys = { path = "../sharplight-sys", version = "=0.6.0-alpha" }

@@ -1,0 +1,15 @@
+[package]
+name = "sharplight-sys"
+description = "Raw bindings of Sharplight's C API (the NativeAOT library Sharplight.Native), loaded at run time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["inference", "llm", "ffi", "sharplight"]
+categories = ["external-ffi-bindings"]
+
+[dependencies]
+libloading = "0.8"
