@@ -18,7 +18,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | Python (#2038) | the `sharplight` Python package over this API (`bindings/python`, [python.md](python.md)), wheels with the library per runtime | first part done |
 | Rust (#2089) | the `sharplight-sys` (bindgen, run-time loading) and safe `sharplight` crates over this API (`bindings/rust`, [rust.md](rust.md)) | first part done |
 | C++ (#2090) | header-only C++17 bindings over this API (`bindings/cpp`, CMake target `sharplight::cpp`, [cpp.md](cpp.md)) | first part done |
-| Node.js, Bun, Deno (#2091, #2094) | the `sharplight` npm package over this API through koffi (`bindings/node`, [node.md](node.md)): promises, async-iterable streams, `AbortSignal` | first part done |
+| Node.js, Bun, Deno (#2091, #2094, #2118) | the `sharplight` npm package over this API through koffi (`bindings/node`, [node.md](node.md)): promises, async-iterable streams and sessions, `AbortSignal`, output buffers | the whole API (packaging: #2119) |
 
 ## Build and files
 
