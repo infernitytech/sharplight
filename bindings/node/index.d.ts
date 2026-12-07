@@ -29,6 +29,10 @@ export function version(): string;
 export function loadLibrary(path: string): string;
 /** Whether the library can be found and loaded. */
 export function libraryAvailable(): boolean;
+/** The path the library was loaded from; null before the first call that loaded it. */
+export function libraryPath(): string | null;
+/** The npm package with this platform's library, e.g. "@sharplight/native-linux-x64" (an optional dependency of sharplight). */
+export const PLATFORM_PACKAGE: string;
 /** `sharplight/node` in the user's cache folder, or SHARPLIGHT_NODE_STORAGE. */
 export function defaultStorageRoot(): string;
 
