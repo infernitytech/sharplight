@@ -110,6 +110,22 @@ public sealed class FeedToolTests
     }
 
     [Fact]
+    public void QuantizedVariant_KeepsTheMultimodalTowers()
+    {
+        // #2136: the towers stay at the source type (llama.cpp's separate BF16 / F16 mmproj), the language model follows the mix.
+        var plan = new FeedDefinition
+        {
+            Models = [new FeedModelDefinition { Id = "gemma4-e2b", Entry = "gemma-4-e2b-it", Source = "bf16-safetensors", Variants = [new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Recommended = true }] }],
+        }.Plans(Catalog()).Single();
+        var overrides = plan.QuantizeOptions().Overrides;
+        DataType? Kept(string name) => overrides.First(o => o.Pattern.IsMatch(name)).Type;
+        Assert.Null(Kept("vision.layers.0.attention.q.weight"));
+        Assert.Null(Kept("vision.merger.out.weight"));
+        Assert.Null(Kept("audio.layers.0.mlp.up.weight"));
+        Assert.DoesNotContain(overrides, o => o.Pattern.IsMatch("layers.0.attention.q.weight") || o.Pattern.IsMatch("token_embedding.weight"));
+    }
+
+    [Fact]
     public void CalibratedVariant_RecordsTheImportanceMatrix_InProvenanceAndSummary()
     {
         var catalog = Catalog();
