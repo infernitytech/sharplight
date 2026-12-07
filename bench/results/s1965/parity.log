@@ -1,0 +1,11 @@
+== before
+sequence 0: 2047 tokens, mean NLL 1.88496, PPL 6.5861
+sequence 1: 2047 tokens, mean NLL 2.24225, PPL 9.4145
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.06360, PPL 7.8743
+== early
+sequence 0: 2047 tokens, mean NLL 1.88496, PPL 6.5861
+sequence 1: 2047 tokens, mean NLL 2.24225, PPL 9.4145
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.06360, PPL 7.8743
+== early vs before
+4094 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 4094/4094 (100.00 %), max |logit diff| 0.0000
+identical bytes

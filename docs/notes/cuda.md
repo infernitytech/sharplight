@@ -271,6 +271,13 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   epilogues with per-slot tables also emit `NM_EPI1R` / `NM_EPI_ROW` (`MoeEpilogueWriter.SingleRows`), loaded once per routing tile
   (`F4_EPIROW`). Shared memory (96.4 of 99 KB) leaves no room for a staged TMA store, and three groups or 64 × 64 warp tiles spill.
   Harness: `bench/results/s1954/harness` (`EPIR=1` for the per-row form).
+  #1965 (docs/benchmarks/1965.md): what the harness-vs-balanced gap is. The copy pipeline alone is ~81 µs under both routings (DRAM-bound
+  weights); partial routing tiles cost by count because each weight tile's 6 K steps cycle through a 4-stage ring per group, so a tile with
+  few products waits on the ring's turnaround (release fence, refill, landing). Anything that shortens that loop helps (`F4_RLOADS`: release
+  after the last fragment loads, −2 µs of 113); skipping partial tiles' work (fragments, warps, epilogue rows), row-balanced warp splits, per-step
+  resident-row release, cost-weighted ranges and pairing releases did not. The consumer-side `fence.proxy.async` must stay (§348); a
+  producer-side one is not a substitute. Harness: `bench/results/s1965/harness` (`ROUTE=shuffled`, `WARM`, `NOREADER`; experiment code in
+  `experiments.patch`).
 
 - Slang kernels in their CUDA C++ form (#1711, docs/benchmarks/1711.md): read the SASS, not only the PTX (`SHARPLIGHT_CUDA_DUMP_SOURCE` with
   `SHARPLIGHT_COMPILATION_CACHE=off`, then `ptxas -arch=sm_89` / `cuobjdump -sass`; a pip `nvidia-cuda-nvcc` / triton wheel has them). Things the

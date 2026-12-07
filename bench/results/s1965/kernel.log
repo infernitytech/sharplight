@@ -1,0 +1,35 @@
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 168 registers, used 1 barriers, 1024 bytes smem
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 168 registers, used 1 barriers, 1024 bytes smem
+== round 1
+before harness routing | 8 bytes stack frame, 4 bytes spill stores routing tiles 184 gemm median 113.2 us checksum 092a13423a054037 
+before balanced | routing tiles 128 gemm median 104.2 us checksum 87caca3710090c91 
+before shuffled | routing tiles 128 gemm median 106.1 us checksum 29db55c29c69e409 
+before DISTINCT | routing tiles 184 gemm median 138.8 us checksum 6d450388cd10f0d0 
+early harness routing | 8 bytes stack frame, 4 bytes spill stores routing tiles 184 gemm median 111.2 us checksum 092a13423a054037 
+early balanced | routing tiles 128 gemm median 104.2 us checksum 87caca3710090c91 
+early shuffled | routing tiles 128 gemm median 105.9 us checksum 29db55c29c69e409 
+early DISTINCT | routing tiles 184 gemm median 138.6 us checksum 6d450388cd10f0d0 
+== round 2
+before harness routing | routing tiles 184 gemm median 113.2 us checksum 092a13423a054037 
+before balanced | routing tiles 128 gemm median 104.5 us checksum 87caca3710090c91 
+before shuffled | routing tiles 128 gemm median 106.0 us checksum 29db55c29c69e409 
+before DISTINCT | routing tiles 184 gemm median 138.6 us checksum 6d450388cd10f0d0 
+early harness routing | routing tiles 184 gemm median 111.2 us checksum 092a13423a054037 
+early balanced | routing tiles 128 gemm median 104.2 us checksum 87caca3710090c91 
+early shuffled | routing tiles 128 gemm median 105.9 us checksum 29db55c29c69e409 
+early DISTINCT | routing tiles 184 gemm median 138.8 us checksum 6d450388cd10f0d0 
+== round 3
+before harness routing | routing tiles 184 gemm median 113.2 us checksum 092a13423a054037 
+before balanced | routing tiles 128 gemm median 104.3 us checksum 87caca3710090c91 
+before shuffled | routing tiles 128 gemm median 106.2 us checksum 29db55c29c69e409 
+before DISTINCT | routing tiles 184 gemm median 138.4 us checksum 6d450388cd10f0d0 
+early harness routing | routing tiles 184 gemm median 111.7 us checksum 092a13423a054037 
+early balanced | routing tiles 128 gemm median 104.2 us checksum 87caca3710090c91 
+early shuffled | routing tiles 128 gemm median 105.5 us checksum 29db55c29c69e409 
+early DISTINCT | routing tiles 184 gemm median 138.6 us checksum 6d450388cd10f0d0 
