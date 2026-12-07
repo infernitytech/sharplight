@@ -137,9 +137,9 @@ unpublished; `tools/build-packages.js main` adds them when it packs the main pac
 Version: Nerdbank.GitVersioning's NuGet form (`0.6.0-alpha.639`, `0.6.2`), which is semver as it is; the `version` in the repository's
 `package.json` is a placeholder.
 
-Measured on 9031898e6dc8 (EPYC 7543, CPU device, 2026-12-07, Node.js 22.23, Bun 1.4.5, Deno 2.9.8, a local linux-x64 C API package):
-`tools/ci-test.sh` passes, with 35 of 38 Node.js tests passing (classifier, transcription and speech synthesis skip: no model there). Bun
-passed 34 with 3 skipped, Deno 10 tests (28 steps) with 3 steps ignored, and `deno check` passed.
+Measured on 9031898e6dc8 (EPYC 7543, CPU device, 2026-12-07, Node.js 22.23, Bun 1.4.5, Deno 2.9.8, a local linux-x64 C API package,
+after #2118): `tools/ci-test.sh` passes. Node.js: 65 tests pass, 7 skip (no model on that machine). Bun: 63 pass, 7 skip. Deno: 15
+tests pass (60 steps), the model-less ones ignored. `deno check` passes.
 
 ## Runtimes (#2094)
 
