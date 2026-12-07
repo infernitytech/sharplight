@@ -153,18 +153,16 @@ public sealed class GraphLogMelSpectrogramTests
     }
 
     /// <summary>
-    /// <see cref="AudioFeatureExtraction.Auto"/>'s rule per provider and device kind (#1546): Vulkan takes the graph only on discrete GPUs.
+    /// <see cref="AudioFeatureExtraction.Auto"/> follows the device's <see cref="DeviceInfo.PrefersGraphFrontEnds"/>, whatever the provider's name (#2049;
+    /// the providers' own rule: Vulkan takes the graph only on discrete GPUs, #1546).
     /// </summary>
     [Theory]
     [InlineData("cuda", DeviceKind.DiscreteGpu, true)]
-    [InlineData("metal", DeviceKind.IntegratedGpu, true)]
-    [InlineData("vulkan", DeviceKind.DiscreteGpu, true)]
     [InlineData("vulkan", DeviceKind.IntegratedGpu, false)]
-    [InlineData("vulkan", DeviceKind.VirtualGpu, false)]
-    [InlineData("vulkan", DeviceKind.Cpu, false)]
+    [InlineData("any", DeviceKind.Other, true)]
     [InlineData("cpu", DeviceKind.Cpu, false)]
-    public void AutoRulePerDeviceKind(string provider, DeviceKind kind, bool graph)
-        => Assert.Equal(graph, TaskLoadOptions.TakesGraphByDefault(new DeviceInfo { Provider = provider, Index = 0, Name = "test", Kind = kind }));
+    public void AutoRuleFollowsTheDevice(string provider, DeviceKind kind, bool graph)
+        => Assert.Equal(graph, TaskLoadOptions.TakesGraphByDefault(new DeviceInfo { Provider = provider, Index = 0, Name = "test", Kind = kind, PrefersGraphFrontEnds = graph }));
 
     /// <summary>
     /// Host against graph feature time for a 30 s and a 10 min recording (docs/benchmarks.md, #752); best of 5 after a warm-up run.

@@ -5,6 +5,8 @@
   // <channel>/catalog/sets.json: a set whose required model a channel does not list is left out of that channel, a missing optional
   // model is dropped from the set. Order = preference: hosts take the first set of a purpose that fits their hardware
   // (FeedSetSelector), so the most capable sets come first and CPU sets last.
+  // A captioner must be a vision chat model whose package carries the vision tower (manifest capability "vision"; Sharplight Server's
+  // role check). The Gemma 4 feed packages have none yet (built from safetensors, or Google's QAT GGUF without its mmproj; #2069).
   "schemaVersion": 1,
   "sets": [
     {
@@ -12,12 +14,12 @@
       "name": "RAG, large (GPU, 32 GB and more)",
       "purpose": "rag",
       "device": "gpu",
-      "summary": "The most accurate multilingual retrieval: Qwen3 Embedding 4B and Qwen3 Reranker 4B, GLM-OCR for scanned pages, Gemma 4 E4B (Google's QAT Q4_0) for pictures and answers, Whisper large-v3 turbo for audio and video. For a 32 GB GPU or several GPUs and nodes.",
+      "summary": "The most accurate multilingual retrieval: Qwen3 Embedding 4B and Qwen3 Reranker 4B, GLM-OCR for scanned pages, Ministral 3 3B (Q8_0) for pictures, Whisper large-v3 turbo for audio and video, Gemma 4 E4B (Google's QAT Q4_0) for answers. For a 32 GB GPU or several GPUs and nodes.",
       "components": [
         { "role": "embedding", "model": "qwen3-embedding-4b", "note": "Multilingual dense embeddings, 32K context." },
         { "role": "reranker", "model": "qwen3-reranker-4b", "note": "Re-scores the search hits." },
         { "role": "document-parser", "model": "glm-ocr", "note": "Reads scanned pages, tables and formulas." },
-        { "role": "captioner", "model": "gemma4-e4b", "variant": "qat-q4-0", "note": "Describes pictures and video frames." },
+        { "role": "captioner", "model": "ministral3-3b", "variant": "q8-0", "note": "Describes pictures and video frames." },
         { "role": "speech-recognition", "model": "whisper-large-v3-turbo", "variant": "q8-0", "note": "Transcribes audio and the sound of videos." },
         { "role": "generation", "model": "gemma4-e4b", "variant": "qat-q4-0", "optional": true, "note": "Answers from the retrieved passages." }
       ]
@@ -27,12 +29,12 @@
       "name": "RAG, medium (GPU, 12-16 GB)",
       "purpose": "rag",
       "device": "gpu",
-      "summary": "Multilingual retrieval on one mid-range GPU: Granite Embedding 311M, the BGE M3 reranker, GLM-OCR for scanned pages, Gemma 4 E4B (Google's QAT Q4_0) for pictures and answers, Whisper large-v3 turbo for audio and video.",
+      "summary": "Multilingual retrieval on one mid-range GPU: Granite Embedding 311M, the BGE M3 reranker, GLM-OCR for scanned pages, Ministral 3 3B for pictures, Whisper large-v3 turbo for audio and video, Gemma 4 E4B (Google's QAT Q4_0) for answers.",
       "components": [
         { "role": "embedding", "model": "granite-embedding-311m-multilingual-r2", "note": "Multilingual dense embeddings, 8K context." },
         { "role": "reranker", "model": "bge-reranker-v2-m3", "note": "Re-scores the search hits." },
         { "role": "document-parser", "model": "glm-ocr", "note": "Reads scanned pages, tables and formulas." },
-        { "role": "captioner", "model": "gemma4-e4b", "variant": "qat-q4-0", "note": "Describes pictures and video frames." },
+        { "role": "captioner", "model": "ministral3-3b", "variant": "q4-k-m", "note": "Describes pictures and video frames." },
         { "role": "speech-recognition", "model": "whisper-large-v3-turbo", "variant": "q8-0", "note": "Transcribes audio and the sound of videos." },
         { "role": "generation", "model": "gemma4-e4b", "variant": "qat-q4-0", "optional": true, "note": "Answers from the retrieved passages." }
       ]

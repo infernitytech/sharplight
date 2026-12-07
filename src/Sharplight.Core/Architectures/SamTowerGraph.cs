@@ -190,7 +190,7 @@ internal static class SamTowerGraph
         if (windowed)
         {
             // Partition: window-major rows of the padded grid; rows outside the grid gather the appended zero row.
-            var (into, outOf) = WindowIndices(g, side);
+            var (into, outOf) = WindowLayout.WindowIndices(g, side);
             back = outOf;
             var zero = b.Scale(b.Slice(h, 0, 0, 1), 0f);
             h = b.Gather(b.Concat(0, h, zero), k.I32($"sam_win_{side}_{g}", () => into));
@@ -264,40 +264,6 @@ internal static class SamTowerGraph
         });
         var table = Rows(b, k, weight, source, weight + ".rows");
         return b.Reshape(b.Emit1("BatchMatMul", [a, table]), side, side, d);
-    }
-
-    /// <summary>
-    /// For a g × g grid in windows of side s (padded): the source row of each window-major slot (g² = the zero row past the grid) and, per grid
-    /// row, its slot.
-    /// </summary>
-    private static (int[] Into, int[] Back) WindowIndices(int g, int s)
-    {
-        int perAxis = (g + s - 1) / s;
-        var into = new int[perAxis * perAxis * s * s];
-        var back = new int[g * g];
-        int slot = 0;
-        for (int wy = 0; wy < perAxis; wy++)
-        {
-            for (int wx = 0; wx < perAxis; wx++)
-            {
-                for (int y = 0; y < s; y++)
-                {
-                    for (int x = 0; x < s; x++, slot++)
-                    {
-                        int row = wy * s + y;
-                        int col = wx * s + x;
-                        bool inside = row < g && col < g;
-                        into[slot] = inside ? row * g + col : g * g;
-                        if (inside)
-                        {
-                            back[row * g + col] = slot;
-                        }
-                    }
-                }
-            }
-        }
-
-        return (into, back);
     }
 
     /// <summary>A learned grid [from², width] resampled (antialiased bicubic, separable) to [to², width]; the grid itself when the sides match.</summary>

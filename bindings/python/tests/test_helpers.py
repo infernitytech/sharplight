@@ -8,15 +8,15 @@ from sharplight import QuestionKind, SegmentRole, _core, _text_tasks
 
 
 def test_image_from_dict_and_numpy() -> None:
-    image, keep = _core._image({"width": 2, "height": 1, "pixels": bytes(8), "format": "rgba"})
-    assert (image.width, image.height, image.format, image.stride) == (2, 1, 1, 0) and len(keep.raw) == 8
+    image, _ = _core._image({"width": 2, "height": 1, "pixels": bytes(8), "format": "rgba"})
+    assert (image.width, image.height, image.format, image.stride) == (2, 1, 1, 8)
     with pytest.raises(ValueError, match="needs"):
         _core._image({"width": 4, "height": 4, "pixels": bytes(10)})
     numpy = pytest.importorskip("numpy")
     gray, _ = _core._image(numpy.zeros((3, 5), numpy.uint8))
     rgb, _ = _core._image(numpy.zeros((3, 5, 3), numpy.uint8))
     assert (gray.width, gray.height, gray.format) == (5, 3, 3) and rgb.format == 0
-    with pytest.raises(ValueError, match="uint8"):
+    with pytest.raises(TypeError, match="uint8"):
         _core._image(numpy.zeros((3, 5, 3), numpy.float32))
 
 

@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 using Sharplight.Graph;
@@ -7,7 +6,6 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -583,7 +581,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         var predictor = _predictor ??= CreateSession(Qwen3TtsAdapter.CodePredictorGraph);
         talker.Reset();
         int promptRows = prompt.Rows.Length / h;
-        var logits = Process(talker, prompt.Rows, promptRows);
+        var logits = SpeechSessionRows.Process(talker, prompt.Rows, promptRows);
         var hidden = talker.LastHidden[^h..].ToArray();
         var pad = tables.TextRow(_textPad);
         int trailing = prompt.Trailing.Length / h;
@@ -615,7 +613,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             var rows = new float[2 * tables.PredictorHidden];
             tables.Project(hidden).CopyTo(rows, 0);
             tables.Project(tables.Codec(first)).CopyTo(rows, tables.PredictorHidden);
-            Process(predictor, rows, 2);
+            SpeechSessionRows.Process(predictor, rows, 2);
             for (int g = 1; g < _groups; g++)
             {
                 var head = tables.Head(g - 1, predictor.LastHidden[^tables.PredictorHidden..]);
@@ -623,7 +621,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 frame[g] = forced is not null ? forced[step][g] : predictorSampler.Sample(head);
                 if (g < _groups - 1)
                 {
-                    Process(predictor, tables.Project(tables.PredictorEmbedding(g - 1, frame[g])), 1);
+                    SpeechSessionRows.Process(predictor, tables.Project(tables.PredictorEmbedding(g - 1, frame[g])), 1);
                 }
             }
 
@@ -632,7 +630,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             var next = FrameSum(frame);
             Add(next, step < trailing ? prompt.Trailing.AsSpan(step * h, h) : pad);
 
-            logits = Process(talker, next, 1);
+            logits = SpeechSessionRows.Process(talker, next, 1);
             hidden = talker.LastHidden[^h..].ToArray();
         }
     }
@@ -752,44 +750,12 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         return session;
     }
 
-    private static float[] Process(InferenceSession session, float[] rows, int count)
-    {
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(session.RopePosition, count)],
-            PositionAxes = 1,
-            NextPosition = session.RopePosition + count,
-        };
-        return session.Process(prompt, [rows]);
-    }
-
     private static void Add(Span<float> target, ReadOnlySpan<float> values)
     {
         for (int i = 0; i < target.Length; i++)
         {
             target[i] += values[i];
         }
-    }
-
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
-    {
-        var sum = Vector<float>.Zero;
-        int i = 0;
-        for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
-        {
-            sum += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
-        }
-
-        float total = Vector.Sum(sum);
-        for (; i < a.Length; i++)
-        {
-            total += a[i] * b[i];
-        }
-
-        return total;
     }
 
     /// <inheritdoc/>
@@ -877,30 +843,18 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
 
             var embedding = WeightValues.ReadFloats(_text, (long)token * _textWidth, _textWidth);
-            var inner = Linear(_fc1, _fc1Bias, embedding, _textWidth);
+            var inner = DenseMath.Linear(_fc1, _fc1Bias, embedding, _textWidth);
             for (int i = 0; i < inner.Length; i++)
             {
                 inner[i] /= 1f + MathF.Exp(-inner[i]);
             }
 
-            return Linear(_fc2, _fc2Bias, inner, _textWidth);
+            return DenseMath.Linear(_fc2, _fc2Bias, inner, _textWidth);
         }
 
         public float[] Project(ReadOnlySpan<float> row)
-            => _projection is null ? row.ToArray() : Linear(_projection, _projectionBias!, row, Hidden);
+            => _projection is null ? row.ToArray() : DenseMath.Linear(_projection, _projectionBias!, row, Hidden);
 
-        public float[] Head(int group, ReadOnlySpan<float> hidden) => Linear(_heads[group], null, hidden, PredictorHidden);
-
-        private static float[] Linear(float[] weight, float[]? bias, ReadOnlySpan<float> x, int inputs)
-        {
-            int outputs = weight.Length / inputs;
-            var y = new float[outputs];
-            for (int o = 0; o < outputs; o++)
-            {
-                y[o] = Dot(weight.AsSpan(o * inputs, inputs), x) + (bias is null ? 0f : bias[o]);
-            }
-
-            return y;
-        }
+        public float[] Head(int group, ReadOnlySpan<float> hidden) => DenseMath.Linear(_heads[group], null, hidden, PredictorHidden);
     }
 }

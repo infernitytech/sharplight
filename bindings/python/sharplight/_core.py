@@ -12,6 +12,7 @@ from typing import Any
 
 from . import _native as n
 from ._errors import SharplightError, check
+from ._images import image_struct
 from ._types import Audio
 
 
@@ -200,42 +201,11 @@ def _output(out: Any, guard: _Guard) -> _Output | None:
     return _Output(out, guard) if out is not None else None
 
 
-_PIXEL_FORMATS = {"rgb": 0, "rgb8": 0, "rgba": 1, "rgba8": 1, "bgra": 2, "bgra8": 2, "gray": 3, "gray8": 3, "l": 3}
-_CHANNELS_OF_FORMAT = {0: 3, 1: 4, 2: 4, 3: 1}
-
-
 def _image(value: Any) -> tuple[n.Image, Any]:
-    """A ``sharplight_image`` and the buffer it points to (keep it alive during the call) from a numpy ``(height, width[, channels])``
-    uint8 array (1 = gray, 3 = RGB, 4 = RGBA), a PIL image, a mapping / object with ``width``, ``height``, ``pixels`` and optionally
-    ``format`` (``"rgb"``, ``"rgba"``, ``"bgra"``, ``"gray"`` or the SHARPLIGHT_PIXEL_* number) and ``stride``."""
-    if hasattr(value, "mode") and hasattr(value, "tobytes") and hasattr(value, "size"):  # PIL without importing it
-        if value.mode not in ("RGB", "RGBA", "L"):
-            value = value.convert("RGB")
-        width, height = value.size
-        pixels, fmt, stride = value.tobytes(), {"RGB": 0, "RGBA": 1, "L": 3}[value.mode], 0
-    elif hasattr(value, "shape") and hasattr(value, "dtype"):  # numpy without importing it
-        shape = tuple(value.shape)
-        if str(value.dtype) != "uint8" or len(shape) not in (2, 3) or (len(shape) == 3 and shape[2] not in (1, 3, 4)):
-            raise ValueError(f"an image array must be uint8 (height, width[, 1 / 3 / 4]), got {value.dtype} {shape}")
-        height, width = shape[0], shape[1]
-        channels = shape[2] if len(shape) == 3 else 1
-        fmt, stride = {1: 3, 3: 0, 4: 1}[channels], 0
-        pixels = value.tobytes()  # C order
-    else:
-        get: Callable[..., Any] = value.get if isinstance(value, dict) else lambda k, d=None: getattr(value, k, d)
-        width, height, pixels = int(get("width")), int(get("height")), get("pixels")
-        given = get("format", 0)
-        fmt = _PIXEL_FORMATS[given.lower()] if isinstance(given, str) else int(given or 0)
-        stride = int(get("stride", 0) or 0)
-        if pixels is None:
-            raise ValueError("an image needs pixels")
-        pixels = bytes(pixels)
-    needed = (stride or width * _CHANNELS_OF_FORMAT[fmt]) * (height - 1) + width * _CHANNELS_OF_FORMAT[fmt]
-    if len(pixels) < needed:
-        raise ValueError(f"the image's pixels are {len(pixels)} bytes, {width} x {height} needs {needed}")
-    buffer = ctypes.create_string_buffer(pixels, len(pixels))
-    image = n.Image(sizeof(n.Image), width, height, stride, fmt, 0, cast(buffer, c_void_p))
-    return image, buffer
+    """A ``sharplight_image`` and what keeps its pixels alive during the call, from any image argument :func:`image_struct` takes (a
+    :class:`Image`, a path, a numpy ``(height, width[, channels])`` uint8 array, a PIL image, a mapping / object with ``width``,
+    ``height``, ``pixels`` and optionally ``format`` and ``stride``)."""
+    return image_struct(value)
 
 
 def _images(values: Any) -> tuple[Any, int, list[Any]]:

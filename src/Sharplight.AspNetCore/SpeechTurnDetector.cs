@@ -24,9 +24,6 @@ internal sealed class SpeechTurnDetector(RealtimeTurnDetection settings, int sam
     /// <summary>The stream's sample rate.</summary>
     public int SampleRate => sampleRate;
 
-    /// <summary>True when frames are classified by a voice activity detector rather than by level.</summary>
-    public bool UsesDetector => classifier is not null;
-
     /// <summary>Whether a turn is open.</summary>
     public bool InTurn { get; private set; }
 

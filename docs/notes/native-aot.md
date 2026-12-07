@@ -112,6 +112,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Arm64 needs no setting (#707): at ILC's default `Dp` / `Rdm` are run-time checks (optimistic sets) with the `sdot` code compiled, `Sve` is
   compiled out; check what ILC made of an `IsSupported` with `<IlcArg Include="--codegenopt:JitDisasm=Name" />` (+ `JitStdOutFile`), which works for
   cross targets without a linker (docs/native-aot.md "CPU instruction set").
+- Rust bindings (#2089, docs/rust.md): `bindings/rust/sharplight-sys/src/bindings.rs` is generated from `sharplight.h` by
+  `bindings/rust/sharplight-sys/tools/generate.sh` (bindgen-cli + libclang): rerun it and commit after every header change (its test fails on a
+  stale file when bindgen is installed, and compares struct sizes with `cc`). The safe crate `sharplight` wraps a function when Rust exposes it.
+  Locally: `SHARPLIGHT_LIBRARY=<publish dir> cargo test --manifest-path bindings/rust/Cargo.toml` (models default to `~/models`, missing ones skip).
+- C++ bindings (#2090, docs/cpp.md): header-only `bindings/cpp/include/sharplight/*.hpp`, linked against the library (not loaded). A new
+  result field is read with `detail::field` (older libraries), a new callback goes through `detail::CallbackGuard`. Locally:
+  `SHARPLIGHT_LIBRARY=<publish dir> bindings/cpp/tools/test.sh` (same `SHARPLIGHT_TEST_*` models as Rust). Never call the C API after `main`
+  returned: the runtime has detached the main thread and aborts (the bindings' destructors skip their release calls then).
+- Node.js bindings (#2091, docs/node.md): `bindings/node` is a koffi package over the C API. A C API change is mirrored in
+  `bindings/node/lib/native.js` (struct layouts, prototypes) when Node exposes it; `bindings/node/test/layout.test.js` compiles a C program
+  against `sharplight.h` and fails on a size or offset drift. Locally: `cd bindings/node && npm install && SHARPLIGHT_LIBRARY=<publish dir>
+  npm test` (models default to `~/models`, missing ones skip). koffi runs native calls on its own stack (raised to 16 MiB in native.js).
 - Python bindings (#2038, docs/python.md): `bindings/python` is a pure-ctypes package over the C API. A C API change (new function, struct
   field, constant) is mirrored in `bindings/python/sharplight/_native.py` when Python exposes it; `bindings/python/tests/test_layout.py`
   compares every mirrored struct with the header (sizes and offsets) and fails on a drift. Wheels: `bindings/python/tools/build_wheel.py`
@@ -120,3 +132,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   A new binding (#2045): structs after `SpeechResult` in `_native.py` (STRUCTS picks them up for the layout test), results copied into
   frozen dataclasses, every callback through `_core._Guard` (never let an exception unwind into the library), helpers from `_core` (task
   modules are mixins of `Model`; they must not import `_engine` at module level), tests that skip without their model, docs/python.md's table.
+  Vision / generation / audio tasks (#2046): one module per group (`_vision.py`, `_generation.py`, `_audio_tasks.py`, mixins of `Model`, helpers from `_core`;
+  images in `_images.py`); options with an `output` field get `_images.Output`, so large result arrays land in Python buffers without a
+  copy. Their tests find models through `SHARPLIGHT_TEST_<NAME>` / `SHARPLIGHT_SMOKE_<NAME>` (`tests/task_models.py`); the C API loads
+  `.slm` / GGUF only, so convert HF folders with `samples/Sharplight.Convert` first.

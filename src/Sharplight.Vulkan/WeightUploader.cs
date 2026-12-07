@@ -59,9 +59,6 @@ internal sealed unsafe class WeightUploader : IDisposable
     /// <summary>Bytes per staging buffer (0 until a staged copy allocated them).</summary>
     internal ulong StagingSize => _stagingSize;
 
-    /// <summary>Number of staging buffers (0 until a staged copy allocated them).</summary>
-    internal int StagingBuffers => _created;
-
     /// <summary>Copies a whole weight or constant buffer to <paramref name="destination"/>, in chunks that fit the staging buffer.</summary>
     internal void Upload(BufferDecl buffer, Allocation destination)
     {

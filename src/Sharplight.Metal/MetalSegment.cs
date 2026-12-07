@@ -825,7 +825,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
 
             // The producer runs before this segment; when it belongs to another graph its work is not in this graph's pending work.
             f.Owner._pending.Wait();
-            long size = UsedBytes(r, bindings);
+            long size = r.UsedBytes(bindings);
             var destination = _alloc[r.Buffer];
             if (f.Source.Contents + r.ByteOffset + f.SourceOffset == destination.Contents + r.ByteOffset)
             {
@@ -835,18 +835,6 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
 
             Buffer.MemoryCopy(f.Source.Contents + r.ByteOffset + f.SourceOffset, destination.Contents + r.ByteOffset, destination.Bytes - r.ByteOffset, size);
         }
-    }
-
-    /// <summary>Bytes of a tensor actually used under the given symbol bindings.</summary>
-    private static long UsedBytes(TensorRef r, Bindings b)
-    {
-        long elems = r.MaxElements;
-        if (r.Symbol is not null && r.Shape.Length > 0 && r.Shape[0] > 0)
-        {
-            elems = elems / r.Shape[0] * Math.Min(r.Shape[0], b[r.Symbol]);
-        }
-
-        return r.Type.ByteSize(elems);
     }
 
     private void CheckWithinCompiledBounds(Bindings bindings)

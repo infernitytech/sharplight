@@ -551,27 +551,12 @@ internal static class VisionTowerGraph
     private static Value Linear(GraphBuilder b, Value x, string weight, string? biasWeight = null, string? name = null)
     {
         string stem = weight.EndsWith(".weight", StringComparison.Ordinal) ? weight[..^".weight".Length] : weight;
-        x = Clamp(b, x, b.TryWeight(stem + ".input_min"), b.TryWeight(stem + ".input_max"), null);
+        x = GraphClamp.Clamp(b, x, b.TryWeight(stem + ".input_min"), b.TryWeight(stem + ".input_max"), null);
         var lo = b.TryWeight(stem + ".output_min");
         var hi = b.TryWeight(stem + ".output_max");
         bool clampOutput = lo is not null || hi is not null;
         var y = b.Linear(x, weight, biasWeight, clampOutput ? null : name);
-        return clampOutput ? Clamp(b, y, lo, hi, name) : y;
-    }
-
-    private static Value Clamp(GraphBuilder b, Value x, Value? lo, Value? hi, string? name)
-    {
-        if (lo is not null)
-        {
-            x = b.Binary("Max", x, lo, hi is null ? name : null);
-        }
-
-        if (hi is not null)
-        {
-            x = b.Binary("Min", x, hi, name);
-        }
-
-        return x;
+        return clampOutput ? GraphClamp.Clamp(b, y, lo, hi, name) : y;
     }
 
     // A residual branch times its per-channel layer scale (InternViT's ls1 / ls2), when the tower has one.

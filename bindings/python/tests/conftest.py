@@ -18,6 +18,9 @@ but the layout and WAV tests skips. Models (skipped when missing):
     SHARPLIGHT_TEST_VIDEO_CHAT_MODEL  a chat model that takes video (default ~/models/slm/tiny-random-qwen2_5-omni.slm)
     SHARPLIGHT_TEST_SPEAKING_MODEL a chat model with its own voice (default ~/models/slm/tiny-random-qwen2_5-omni-speech.slm)
     SHARPLIGHT_TEST_DEVICE         the device of every model (default cpu)
+
+The ~/models/slm defaults above are the artifact models/text-task-session-slm-issue-2104.tar.gz (extract into ~/models); the Rust tests
+(bindings/rust/sharplight/tests) use the same variables and defaults.
 """
 
 from __future__ import annotations

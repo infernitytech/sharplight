@@ -65,11 +65,6 @@ internal sealed record DemucsParameters(string[] Sources, int SampleRate, int Au
         source.Arch<int>("transformer.hidden_size"), source.Arch("transformer.max_period", 10000.0), source.Arch("transformer.position_weight", 1f), source.Arch<int>("segment_samples"),
         source.Arch<string?>(BagWeightsKey, null) is { Length: > 0 } bag ? ParseBag(bag) : null);
 
-    /// <summary>Writes bag weights in the form of <see cref="BagWeightsKey"/>.</summary>
-    /// <param name="weights">Per model the weight of each stem.</param>
-    public static string FormatBag(IEnumerable<IEnumerable<float>> weights)
-        => string.Join(';', weights.Select(row => string.Join(',', row.Select(w => w.ToString("R", System.Globalization.CultureInfo.InvariantCulture)))));
-
     private static float[][] ParseBag(string text)
         => [.. text.Split(';').Select(row => row.Split(',').Select(w => float.Parse(w, System.Globalization.CultureInfo.InvariantCulture)).ToArray())];
 }

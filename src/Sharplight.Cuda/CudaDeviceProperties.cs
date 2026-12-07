@@ -255,6 +255,8 @@ internal sealed class CudaDeviceProperties
         Uuid = Uuid.ToString("N").ToUpperInvariant(),
         Features = Features(),
         SubmissionBudgetMs = Integrated ? 250 : 0,
+        // #817 (benchmarks §301.4): graph front ends are 1.3-9x faster than the host within the parity bounds.
+        PrefersGraphFrontEnds = true,
         ConcurrentWorkgroups = DeviceInfo.ConcurrentWorkgroupsOf(Multiprocessors, MaxThreadsPerMultiprocessor),
         Capabilities = new Dictionary<string, string>
         {

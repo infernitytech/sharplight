@@ -41,7 +41,7 @@ internal sealed class ProteinStructurePredictorClient : IProteinStructurePredict
             throw new InvalidDataException($"Model '{def.Name}': '{WellKnown.FoldingSequenceStateOutput}' has {_runner.OutputWidth} columns; the folding trunk takes {_fold.SequenceChannels}.");
         }
 
-        // The trunk takes the devices where the audio front end does (CUDA, Metal, discrete Vulkan GPUs); on the CPU the host blocks stay (tuned f32
+        // The trunk takes the devices where the audio front end does (DeviceInfo.PrefersGraphFrontEnds); on the CPU the host blocks stay (tuned f32
         // code, no compilation per length).
         // SHARPLIGHT_FOLDING_DEVICE_TRUNK=0|1 overrides the choice (A/B measurements, DiagnosticSwitches).
         var first = model.Options.Devices.Count > 0 ? model.Options.Devices[0].Device : null;

@@ -308,7 +308,7 @@ internal sealed class Pi0FastActionPredictor : IRobotActionPredictor
         for (int step = 0; step < _maxSteps; step++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int next = ArgMax(logits);
+            int next = FiniteArgMax.Of(logits);
             generated.Add(next);
             if (next == _end || step + 1 == _maxSteps)
             {
@@ -386,22 +386,6 @@ internal sealed class Pi0FastActionPredictor : IRobotActionPredictor
 
     // Python's str.strip() whitespace (ASCII).
     private static readonly char[] PythonWhitespace = [' ', '\t', '\n', '\r', '\v', '\f'];
-
-    private static int ArgMax(ReadOnlySpan<float> logits)
-    {
-        int best = -1;
-        float max = float.NegativeInfinity;
-        for (int i = 0; i < logits.Length; i++)
-        {
-            if (float.IsFinite(logits[i]) && (best < 0 || logits[i] > max))
-            {
-                best = i;
-                max = logits[i];
-            }
-        }
-
-        return best >= 0 ? best : throw new InvalidLogitsException();
-    }
 
     private (string Dataset, (Pi0Normalizer State, Pi0Normalizer Action) Normalizers) Statistics(string? dataset)
     {

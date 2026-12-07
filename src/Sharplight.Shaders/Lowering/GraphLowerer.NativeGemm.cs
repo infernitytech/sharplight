@@ -1464,10 +1464,12 @@ internal sealed partial class GraphLowerer
     /// The launch variant of the decode form of <c>gemm_f16_native.cu</c> (64 token rows per tile, <paramref name="columns"/> weight rows:
     /// <see cref="NativeF16DecodeColumns"/> for decode batches, <see cref="NativeF16NarrowColumns"/> for the narrow form; no K split) for
     /// [<paramref name="n"/>, <paramref name="k"/>] weights, with the bias store (<paramref name="bias"/>), the row scales of a row-ranged
-    /// copy of x at byte <paramref name="rangeScales"/>, and the <paramref name="extra"/> macros (the multi-output form's).
+    /// copy of x at byte <paramref name="rangeScales"/>, and the <paramref name="extra"/> macros (the multi-output form's). <paramref name="source"/>:
+    /// generated source before the kernel (<c>H_EPI1</c>); <paramref name="slices"/> above 1: the K-split form (<c>H_DKS</c>, #1960), a grid
+    /// z of that many slices.
     /// </summary>
     private KernelVariant NativeF16DecodeVariant(long n, long k, Func<Bindings, bool> serves, Func<Bindings, long> rows, bool bias, long? rangeScales,
-        IReadOnlyDictionary<string, string>? extra = null, int? columns = null, long kChunk = 0)
+        IReadOnlyDictionary<string, string>? extra = null, int? columns = null, long kChunk = 0, string source = "", int slices = 1)
     {
         int tileColumns = columns ?? NativeF16DecodeColumns(n);
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("H_CFG", 2), ("H_DBN", tileColumns));
@@ -1491,11 +1493,16 @@ internal sealed partial class GraphLowerer
             macros[name] = value;
         }
 
+        if (slices > 1)
+        {
+            macros["H_DKS"] = slices.ToString(CultureInfo.InvariantCulture);
+        }
+
         const int stages = 4;
         int threads = 2 * (tileColumns / 16) * 32;
-        var kernel = _compiler.CompileCuda("gemm_f16_native.cu", "", "gemm_f16_native", threads, stages * (NativeF16DecodeTileRows + tileColumns) * 128,
+        var kernel = _compiler.CompileCuda("gemm_f16_native.cu", source, "gemm_f16_native", threads, stages * (NativeF16DecodeTileRows + tileColumns) * 128,
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
-        return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), NativeF16DecodeTileRows), Grid.Div(n, tileColumns)));
+        return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), NativeF16DecodeTileRows), Grid.Div(n, tileColumns), (uint)Math.Max(1, slices)));
     }
 
     /// <summary>Token rows of the routing tiles of <c>gemm_moe_native.cu</c> (one warp row of 8 row fragments).</summary>

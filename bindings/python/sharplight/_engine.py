@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Union
 
 from . import _native as n
+from ._audio_tasks import _AudioTasks
 from ._core import (
     Cancellation,
     _audio,
@@ -30,6 +31,7 @@ from ._core import (
     _output,
     _result,
 )
+from ._generation import _GenerationTasks
 from ._streams import LiveTranscription, SpeechConversation
 from ._text_tasks import _classifications, _TextTasks
 from ._types import (
@@ -59,6 +61,7 @@ from ._types import (
     TranscriptionSegment,
     TranscriptUpdate,
 )
+from ._vision import _VisionTasks
 
 _logger = logging.getLogger("sharplight")
 
@@ -753,7 +756,7 @@ class ChatStream:
             pass
 
 
-class Model(_TextTasks):
+class Model(_TextTasks, _VisionTasks, _GenerationTasks, _AudioTasks):
     """A model of an :class:`Engine` (``Engine.create_model`` / ``Engine.load_model``). Thread-safe: any number of threads may send
     requests at once (a chat model serves ``slots`` of them together)."""
 

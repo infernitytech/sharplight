@@ -515,6 +515,9 @@ internal sealed unsafe class PhysicalDeviceInfo
         return Type is VkPhysicalDeviceType.IntegratedGpu or VkPhysicalDeviceType.Cpu ? SmallDeviceWorkgroups : 0;
     }
 
+    /// <summary><see cref="DeviceInfo.PrefersGraphFrontEnds"/> of a device of type <paramref name="type"/>: discrete GPUs only.</summary>
+    internal static bool PrefersGraphFrontEndsOf(VkPhysicalDeviceType type) => type == VkPhysicalDeviceType.DiscreteGpu;
+
     public DeviceInfo ToDeviceInfo(int index) => new()
     {
         Provider = VulkanProvider.ProviderName,
@@ -535,6 +538,9 @@ internal sealed unsafe class PhysicalDeviceInfo
         Features = Features,
         // Display-driving / host-memory-sharing GPUs get a watchdog-friendly submission size; discrete GPUs run flat out.
         SubmissionBudgetMs = Type == VkPhysicalDeviceType.IntegratedGpu ? 250 : 0,
+        // #1546 (benchmarks/1546.md): graph front ends are 1.4-3.4x faster than the host on a discrete GPU (RTX 4090, FFT Dft); integrated and
+        // virtual GPUs stay on the host (a 2-CU Radeon iGPU was at the host's speed, llvmpipe is the CPU; §301.5).
+        PrefersGraphFrontEnds = PrefersGraphFrontEndsOf(Type),
         ConcurrentWorkgroups = ConcurrentWorkgroups(),
         Capabilities = Describe(),
     };

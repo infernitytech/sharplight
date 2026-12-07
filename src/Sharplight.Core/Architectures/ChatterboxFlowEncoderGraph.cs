@@ -56,7 +56,7 @@ internal static class ChatterboxFlowEncoderGraph
 
         var x = b.Gather(b.Weight(P + "input_embedding.weight"), tokens, "s3gen.token_embedding");
         x = Embed(b, x, P + "encoder.embed.out");
-        var positions = PositionEmbeddings(b, distances, "s3gen.positions");
+        var positions = MiniCpmoToken2WavGraphs.PositionEmbeddings(b, distances, "s3gen.positions");
         x = PreLookahead(b, x, P + "encoder.pre_lookahead_layer.");
         for (int i = 0; i < layers; i++)
         {
@@ -66,7 +66,7 @@ internal static class ChatterboxFlowEncoderGraph
         x = b.Emit1("Interpolate1d", [x], Attributes.From(("mode", "nearest"), ("up", 2L), ("down", 1L)));
         x = b.Conv1dModule(x, P + "encoder.up_layer.conv", 4, 0);
         x = Embed(b, x, P + "encoder.up_embed.out");
-        var upPositions = PositionEmbeddings(b, upDistances, "s3gen.up_positions");
+        var upPositions = MiniCpmoToken2WavGraphs.PositionEmbeddings(b, upDistances, "s3gen.up_positions");
         for (int i = 0; i < upLayers; i++)
         {
             x = Layer(b, x, upPositions, $"{P}encoder.up_encoders.{i}.");
@@ -117,22 +117,5 @@ internal static class ChatterboxFlowEncoderGraph
         h = b.Emit1("LeakyRelu", [h], Attributes.From(("alpha", 0.01f)));
         h = b.Conv1dModule(h, p + "conv2", 2, 0);
         return b.Add(h, x);
-    }
-
-    // ESPnet's relative positional encoding: sin and cos of distance · 10000^(−2i/d), interleaved: [P, d].
-    private static Value PositionEmbeddings(GraphBuilder b, Value distances, string name)
-    {
-        int half = Hidden / 2;
-        var frequencies = new float[half];
-        for (int i = 0; i < half; i++)
-        {
-            frequencies[i] = MathF.Exp(2 * i * -(MathF.Log(10000f) / Hidden));
-        }
-
-        var table = b.Constant(name + ".frequencies", new Shape(1, half), frequencies);
-        var angles = b.Mul(b.Emit1("Cast", [distances], Attributes.From(("type", "f32"))), table);
-        var sine = b.Reshape(b.Unary("Sin", angles), 0, half, 1);
-        var cosine = b.Reshape(b.Unary("Cos", angles), 0, half, 1);
-        return b.Reshape(b.Concat(2, sine, cosine), 0, Hidden);
     }
 }

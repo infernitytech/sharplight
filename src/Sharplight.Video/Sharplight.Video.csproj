@@ -36,6 +36,8 @@
     <None Include="$(SharplightFfmpegLicenses)*" Link="licenses/ffmpeg/%(Filename)%(Extension)" Pack="true" PackagePath="licenses/ffmpeg/"
           Visible="false" CopyToOutputDirectory="PreserveNewest" />
     <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" CopyToOutputDirectory="PreserveNewest" Link="licenses/ffmpeg/THIRD-PARTY-NOTICES.md" />
+    <!-- Copies licenses/ffmpeg/ and the notices into a NuGet consumer's output too (runtime assets carry only the libraries; #2082). -->
+    <None Include="buildTransitive/Sharplight.Video.targets" Pack="true" PackagePath="buildTransitive/" />
   </ItemGroup>
 
   <!-- The libraries every platform must have (the names the loader opens, BundledFfmpeg.LibraryFileNames). -->

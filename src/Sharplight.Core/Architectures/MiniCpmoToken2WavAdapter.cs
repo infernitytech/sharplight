@@ -73,9 +73,9 @@ internal sealed class MiniCpmoToken2WavAdapter : IModelAdapter
         string a = Architecture + ".";
         var weights = src.Weights;
         WeightInfo? Lookup(string name) => weights.GetValueOrDefault(name);
-        int layers = CountLayers(src, "flow.encoder.encoders.");
-        int upLayers = CountLayers(src, "flow.encoder.up_encoders.");
-        int blocks = CountLayers(src, "flow.decoder.estimator.blocks.");
+        int layers = ModelSourceWeights.CountLayers(src, "flow.encoder.encoders.");
+        int upLayers = ModelSourceWeights.CountLayers(src, "flow.encoder.up_encoders.");
+        int blocks = ModelSourceWeights.CountLayers(src, "flow.decoder.estimator.blocks.");
         long[] rates = [8, 5, 3];
         long[] kernels = [16, 11, 7];
         const int nFft = 16;
@@ -95,7 +95,7 @@ internal sealed class MiniCpmoToken2WavAdapter : IModelAdapter
             && src.Attachments.ContainsKey(S3SpeechEncoders.SpeechTokenFeaturesRole + "/mel-filters") && src.Attachments.ContainsKey(S3SpeechEncoders.PromptFeaturesRole + "/mel-filters");
         if (cloning)
         {
-            int tokenizerLayers = CountLayers(src, "speech_tokenizer.encoder.blocks.");
+            int tokenizerLayers = ModelSourceWeights.CountLayers(src, "speech_tokenizer.encoder.blocks.");
             int width = (int)weights["speech_tokenizer.encoder.conv1.weight"].Shape[0].Fixed;
             graphs[S3TokenizerGraph.GraphName] = S3TokenizerGraph.Build(Lookup, "speech_tokenizer.", 128, tokenizerLayers, 20, width);
             graphs[CamPlusGraph.GraphName] = CamPlusGraph.Build(Lookup, "campplus.", 80);
@@ -205,16 +205,5 @@ internal sealed class MiniCpmoToken2WavAdapter : IModelAdapter
                 Attachments = Filters(S3SpeechEncoders.PromptFeaturesRole),
             },
         ];
-    }
-
-    private static int CountLayers(ModelSource src, string prefix)
-    {
-        int count = 0;
-        while (src.Weights.Keys.Any(k => k.StartsWith($"{prefix}{count}.", StringComparison.Ordinal)))
-        {
-            count++;
-        }
-
-        return count;
     }
 }
