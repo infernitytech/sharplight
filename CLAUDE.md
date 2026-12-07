@@ -1,7 +1,7 @@
 # Notes for Claude Code
 
 Sharplight is an inference engine for LLMs, ONNX models and other model kinds (speech, image/video generation, vision,
-audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers. Start with README.md and
+audio, ...) in C# for .NET 11, with Vulkan, CUDA, Metal and CPU execution providers (HIP for AMD GPUs in development: compiles, does not run yet). Start with README.md and
 docs/api-overview.md; docs/roadmap.md has the goals and open work, docs/model-support.md and docs/onnx-support.md the
 model coverage, docs/studio.md the Studio app, docs/releasing.md the release process (Nerdbank.GitVersioning,
 `release/vX.Y` branches).
@@ -255,6 +255,7 @@ Read the note of every area your change touches before you start:
 | [metal.md](docs/notes/metal.md) | macOS / Mac mini, Metal kernels, precompilation, largest buffer, native heap |
 | [native-aot.md](docs/notes/native-aot.md) | NativeAOT rules, C API and its packages, ICU-free text, Android |
 | [cuda.md](docs/notes/cuda.md) | CUDA C++ / NVRTC kernels, cuBLASLt, CUDA-only fusions, device loss |
+| [hip.md](docs/notes/hip.md) | HIP provider (AMD GPUs): generated HIP prelude, hiprtc, testing with ROCm pip wheels |
 | [vulkan.md](docs/notes/vulkan.md) | Vulkan driver pitfalls, Vulkan GEMM / attention variants |
 | [gpu-common.md](docs/notes/gpu-common.md) | lowering shared by GPU providers: row invariance, split-K / f16, precision, convs, TopK, Slang |
 | [packages.md](docs/notes/packages.md) | `.slm` packages, compilation artifacts, precompilation, rebuilds |

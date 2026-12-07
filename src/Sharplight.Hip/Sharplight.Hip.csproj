@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>HIP execution provider for Sharplight (AMD GPUs, first part, #2065): the Slang kernel library compiled to CUDA C++ and then to AMD GPU code objects with hiprtc, devices listed through the HIP runtime. Compiles models for RDNA GPUs without a GPU; running them follows.</Description>
+    <PackageTags>$(PackageTags);hip;rocm;amd</PackageTags>
+    <!-- Not published until the provider runs models (docs/notes/hip.md). -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sharplight.Shaders/Sharplight.Shaders.csproj" />
+    <InternalsVisibleTo Include="Sharplight.Hip.Tests" />
+    <!-- The CUDA prelude HiprtcTranslator puts in place of Slang's (tools/hip/make-hip-prelude.py). -->
+    <EmbeddedResource Include="Prelude/hip_prelude.h" LogicalName="Sharplight.Hip.hip_prelude.h" />
+  </ItemGroup>
+</Project>

@@ -11,4 +11,6 @@ internal enum ShaderTarget
     Ptx,
     /// <summary>Metal Shading Language source.</summary>
     Metal,
+    /// <summary>AMD GPU code object (the HIP provider: CUDA C++ compiled with hiprtc for one gfx architecture).</summary>
+    HipCode,
 }
