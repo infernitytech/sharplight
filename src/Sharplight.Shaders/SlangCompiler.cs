@@ -21,6 +21,7 @@ internal sealed class SlangCompiler : IDisposable
     private static int s_compiled;
 
     private readonly string _libraryDir;
+    private readonly Lazy<string> _wgslLibraryDir;
     private readonly ConcurrentDictionary<string, CompiledKernel> _memCache = new();
     private readonly KernelTranslator? _translator;
     private readonly SlangWorkerPool _pool;
@@ -43,6 +44,7 @@ internal sealed class SlangCompiler : IDisposable
     internal SlangCompiler(KernelTranslator? translator, StorageLayout? storage, SlangWorkerPool pool)
     {
         _libraryDir = KernelLibrary.Extract(storage);
+        _wgslLibraryDir = new(() => KernelLibrary.ExtractWgsl(storage));
         _translator = translator;
         _pool = pool;
     }
@@ -52,6 +54,13 @@ internal sealed class SlangCompiler : IDisposable
     /// <c>f16tof32</c> / <c>f32tof16</c> do not declare the <c>Float16</c> capability. Part of every SPIR-V cache key.
     /// </summary>
     internal bool SpirvWithoutFloat16 { get; init; }
+
+    /// <summary>
+    /// Storage buffer slots of a <see cref="ShaderTarget.Wgsl"/> kernel (<c>SL_WG_SLOTS</c> of <c>wgsl_ptr.slang</c>, 1 to 16): bindings
+    /// 1 to this many hold the buffers its pointers address. The WebGPU provider sets the device's storage buffer limit less the parameter
+    /// buffer. Part of every WGSL cache key.
+    /// </summary>
+    internal int WgslBufferSlots { get; init; } = 7;
 
     /// <summary>
     /// What to do when a kernel is missing and there is no kernel compiler (<see cref="KernelCompiler"/>), appended to the
@@ -281,7 +290,7 @@ internal sealed class SlangCompiler : IDisposable
     {
         var translator = _translator is { } t && t.Target == target ? t : null;
         macros = WithAlignedLoads(macros, target);
-        var key = CacheKey(sourceDigest, entryPoint, target, macros, translator?.Id, HalfConversions(target));
+        var key = CacheKey(sourceDigest, entryPoint, target, macros, translator?.Id, HalfConversions(target), target == ShaderTarget.Wgsl ? WgslBufferSlots : 0);
         string ckey = KernelKeyPrefix + key;
         if (DiagnosticSwitches.DumpKernelsDirectory is { } dumpDirectory)
         {
@@ -295,7 +304,7 @@ internal sealed class SlangCompiler : IDisposable
 
         if (DiagnosticSwitches.DumpKernelsDirectory is { } codeDirectory)
         {
-            string codePath = Path.Combine(codeDirectory, $"{Path.GetFileNameWithoutExtension(name)}_{entryPoint}_{key[..12]}.{(target == ShaderTarget.SpirV ? "spv" : target == ShaderTarget.Metal ? "metal" : "cu.txt")}");
+            string codePath = Path.Combine(codeDirectory, $"{Path.GetFileNameWithoutExtension(name)}_{entryPoint}_{key[..12]}.{(target switch { ShaderTarget.SpirV => "spv", ShaderTarget.Metal => "metal", ShaderTarget.Wgsl => "wgsl", _ => "cu.txt" })}");
             kernel.WhenReady(code => File.WriteAllBytes(codePath, code));
         }
 
@@ -430,12 +439,25 @@ internal sealed class SlangCompiler : IDisposable
     {
         try
         {
-            using var session = new SlangKernelSession(gs, Format(target), Profile(target), _libraryDir, [.. macros, .. TargetMacros(target)],
+            // WGSL: the kernel and the library files it includes rewritten for emulated pointers (WgslSourceRewriter).
+            string libraryDir = target == ShaderTarget.Wgsl ? _wgslLibraryDir.Value : _libraryDir;
+            if (target == ShaderTarget.Wgsl)
+            {
+                source = WgslSourceRewriter.Rewrite(source);
+            }
+
+            IEnumerable<KeyValuePair<string, string>> targetMacros = target == ShaderTarget.Wgsl
+                ? [.. TargetMacros(target), new KeyValuePair<string, string>("SL_WG_SLOTS", WgslBufferSlots.ToString(CultureInfo.InvariantCulture))]
+                : TargetMacros(target);
+            IEnumerable<KeyValuePair<string, string>> kernelMacros = target == ShaderTarget.Wgsl
+                ? macros.Select(kv => new KeyValuePair<string, string>(kv.Key, WgslSourceRewriter.RewriteLiterals(kv.Value)))
+                : macros;
+            using var session = new SlangKernelSession(gs, Format(target), Profile(target), libraryDir, [.. kernelMacros, .. targetMacros],
                 target == ShaderTarget.SpirV && macros.ContainsKey(VulkanMemoryModelMacro) ? "vk_mem_model" : null,
                 keepLocals: target == ShaderTarget.Metal && DiagnosticSwitches.MetalKeepsLocals);
-            session.Link(Path.GetFileNameWithoutExtension(name) + "_" + entryPoint, Path.Combine(_libraryDir, name), source, entryPoint);
+            session.Link(Path.GetFileNameWithoutExtension(name) + "_" + entryPoint, Path.Combine(libraryDir, name), source, entryPoint);
             var code = session.GenerateCode();
-            if (target is not ShaderTarget.Metal and not ShaderTarget.CudaSource)
+            if (target is not ShaderTarget.Metal and not ShaderTarget.CudaSource and not ShaderTarget.Wgsl)
             {
                 return code;
             }
@@ -461,6 +483,7 @@ internal sealed class SlangCompiler : IDisposable
     {
         ShaderTarget.CudaSource => [new KeyValuePair<string, string>("SL_TARGET_CUDA", "1")],
         ShaderTarget.Metal => [new KeyValuePair<string, string>("SL_TARGET_METAL", "1")],
+        ShaderTarget.Wgsl => [new KeyValuePair<string, string>("SL_TARGET_WGSL", "1")],
         _ => [],
     };
 
@@ -472,6 +495,7 @@ internal sealed class SlangCompiler : IDisposable
         ShaderTarget.CudaSource => SlangCompileTarget.CudaSource,
         ShaderTarget.Ptx => SlangCompileTarget.PTX,
         ShaderTarget.Metal => SlangCompileTarget.Metal,
+        ShaderTarget.Wgsl => SlangCompileTarget.Wgsl,
         _ => throw new ArgumentOutOfRangeException(nameof(t)),
     };
 
@@ -486,7 +510,7 @@ internal sealed class SlangCompiler : IDisposable
     private bool HalfConversions(ShaderTarget target) => SpirvWithoutFloat16 && target == ShaderTarget.SpirV;
 
     private static string CacheKey(string sourceDigest, string entry, ShaderTarget target, IReadOnlyDictionary<string, string> macros, string? translatorId,
-        bool halfConversions = false)
+        bool halfConversions = false, int wgslSlots = 0)
     {
         var sb = new StringBuilder();
         sb.Append(Version).Append('\n').Append(sourceDigest).Append('\n').Append(target).Append('\n').Append(entry).Append('\n');
@@ -503,6 +527,11 @@ internal sealed class SlangCompiler : IDisposable
         if (target == ShaderTarget.Metal && DiagnosticSwitches.MetalKeepsLocals)
         {
             sb.Append("metal-keep-locals-1\n");
+        }
+
+        if (target == ShaderTarget.Wgsl)
+        {
+            sb.Append(WgslSourceRewriter.Version).Append(" slots=").Append(wgslSlots).Append('\n');
         }
 
         foreach (var kv in macros.OrderBy(k => k.Key, StringComparer.Ordinal))
