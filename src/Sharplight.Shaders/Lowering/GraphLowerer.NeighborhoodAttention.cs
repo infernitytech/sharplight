@@ -47,6 +47,8 @@ internal sealed partial class GraphLowerer
 
         var table = NeighborhoodTable(height, width, kernel, dilation);
         var sb = new StringBuilder();
+        // The row tile's union bounds the loop around the barriers: SL_UNIFORM (wgsl_ptr.slang on WGSL, #2146; the identity elsewhere).
+        sb.AppendLine("#ifndef SL_UNIFORM\n#define SL_UNIFORM(x) (x)\n#endif");
         sb.AppendLine("struct Params { float* in0; float* in1; float* in2; float* in3; uint* in4; float* out0; };");
         sb.AppendLine($$"""
             [shader("compute")] [numthreads({{Threads}}, 1, 1)]
@@ -204,6 +206,8 @@ internal sealed partial class GraphLowerer
         int rowTileBase = 2 * (h + w);
         int colTileBase = rowTileBase + (4 * rowTiles);
         var sb = new StringBuilder();
+        // The row tile's union bounds the loop around the barriers: SL_UNIFORM (wgsl_ptr.slang on WGSL, #2146; the identity elsewhere).
+        sb.AppendLine("#ifndef SL_UNIFORM\n#define SL_UNIFORM(x) (x)\n#endif");
         sb.AppendLine("struct Params { float* in0; float* in1; float* in2; float* in3; uint* in4; float* out0; };");
         sb.AppendLine($"groupshared float4 ks[{columnUnion * stride}];");
         sb.AppendLine($"groupshared float4 vs[{columnUnion * stride}];");
@@ -217,7 +221,7 @@ internal sealed partial class GraphLowerer
               uint rowFirst = p.in4[rt];
               uint rowCount = p.in4[rt + 1u];
               uint rowLo = p.in4[rt + 2u];
-              uint rowUnion = p.in4[rt + 3u];
+              uint rowUnion = SL_UNIFORM(p.in4[rt + 3u]);
               uint colFirst = p.in4[ct];
               uint colCount = p.in4[ct + 1u];
               uint colLo = p.in4[ct + 2u];

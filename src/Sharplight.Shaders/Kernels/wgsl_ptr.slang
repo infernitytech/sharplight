@@ -230,6 +230,28 @@ void sl_wg_store_narrow(uint b, uint o, uint bytes, uint v)
     SL_WG_SWITCH(SL_WG_AND_OR)
 }
 
+// Workgroup-uniform values (#2146). Tint (Dawn's WGSL compiler: Chrome, Edge) runs WGSL's uniformity analysis, which treats every
+// value loaded from read-write storage (all emulated pointer loads are atomic word loads) as non-uniform; a barrier after control flow
+// that depends on one (a loop bounded by the row table's n_past, a return of splits past a row's key range) is rejected. SL_UNIFORM(x)
+// (common.slang; the identity on other targets) hands x through a workgroup word and workgroupUniformLoad, whose result the analysis
+// knows to be uniform. Only for values every invocation of the workgroup computes alike, and only in uniform control flow (it holds two
+// barriers). The trailing barrier keeps a fast invocation's next store from overwriting the word before a slow one has read it.
+groupshared Atomic<uint> sl_uniform_word;
+
+uint sl_uniform(uint v)
+{
+    sl_uniform_word.store(v);
+    uint r = workgroupUniformLoad(sl_uniform_word);
+    GroupMemoryBarrierWithGroupSync();
+    return r;
+}
+
+int sl_uniform(int v) { return int(sl_uniform(uint(v))); }
+bool sl_uniform(bool v) { return sl_uniform(v ? 1u : 0u) != 0u; }
+float sl_uniform(float v) { return asfloat(sl_uniform(asuint(v))); }
+
+#define SL_UNIFORM(x) sl_uniform(x)
+
 /// An element type of an emulated pointer: its size in bytes and how a value of type V is loaded and stored.
 interface ISlElem
 {

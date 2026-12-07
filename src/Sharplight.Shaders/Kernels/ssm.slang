@@ -82,10 +82,11 @@ void ssm_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Ssm
 #endif
 
 #if MULTI_SEQ
-    int4 run = int4(p.runs[gid.z * 4], p.runs[gid.z * 4 + 1], p.runs[gid.z * 4 + 2], p.runs[gid.z * 4 + 3]);
+    // The run table bounds the row loop and guards returns before barriers: SL_UNIFORM for WGSL's uniformity analysis (#2146).
+    int4 run = int4(SL_UNIFORM(p.runs[gid.z * 4]), SL_UNIFORM(p.runs[gid.z * 4 + 1]), SL_UNIFORM(p.runs[gid.z * 4 + 2]), SL_UNIFORM(p.runs[gid.z * 4 + 3]));
 #if SEQ_MAX_ROWS && ROLLBACK
     bool handoff = run.z > SEQ_MAX_ROWS;   // never tentative: the lowering keeps SEQ_MAX_ROWS at or above the record rows
-    if (handoff && (run.w == 0 || p.commits[gid.z * 4] == 0)) return;
+    if (handoff && (run.w == 0 || SL_UNIFORM(p.commits[gid.z * 4]) == 0)) return;
 #elif SEQ_MAX_ROWS
     if (run.z > SEQ_MAX_ROWS) return;
 #endif
@@ -104,7 +105,7 @@ void ssm_scan(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Ssm
     [ForceUnroll] for (int e = 0; e < EPL; e++) M[e] = fresh ? 0.0 : state_load(st[e * LPR]);
 #if ROLLBACK
     // Rows r < replay come from the read bank (replayed, no outputs); row r >= replay is token tBeg + r - replay.
-    int4 cm = int4(p.commits[gid.z * 4], p.commits[gid.z * 4 + 1], p.commits[gid.z * 4 + 2], p.commits[gid.z * 4 + 3]);
+    int4 cm = int4(SL_UNIFORM(p.commits[gid.z * 4]), SL_UNIFORM(p.commits[gid.z * 4 + 1]), SL_UNIFORM(p.commits[gid.z * 4 + 2]), SL_UNIFORM(p.commits[gid.z * 4 + 3]));
     uint replay = fresh ? 0u : uint(cm.x);
     bool tentative = cm.z != 0;
     float* recIn = p.records + (uint64_t(run.x) * 2 + uint(cm.y)) * KR * RW;

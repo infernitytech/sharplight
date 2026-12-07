@@ -94,9 +94,24 @@ A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workloa
   on the host, code target `wgsl_sg<N>_s<slots>`); the load then finds every kernel in the package. The subgroup size and slot count must
   match the browser's adapter, so a package carries one set per target it should run on. Tint (Dawn) needs two things naga does not:
   `diagnostic(off, subgroup_uniformity);` (added by `WebGpuKernelSource` with the standard `subgroups` feature) and barriers in provably
-  uniform control flow — kernels that leave early on a value loaded through an emulated pointer (read-write storage, e.g. the decode
-  attention's row table) fail. `WebGpuProviderOptions.DisableUniformityAnalysis` adds `enable chromium_disable_uniformity_analysis;`,
-  which Chrome accepts only with `--enable-unsafe-webgpu` (#2146 makes the kernels uniform-provable).
+  uniform control flow (#2146). Every value loaded through an emulated pointer is non-uniform to Tint (read-write storage, atomic loads), so
+  a kernel that returns or bounds a loop on one before a barrier (the attention's key range from the row table, the grouped GEMM's routed
+  tile count, the sampler's parameter row) passes it through `SL_UNIFORM(x)` (common.slang: the identity; wgsl_ptr.slang: a workgroup atomic word read back with
+  `workgroupUniformLoad`, two barriers, so only in uniform control flow and for values the whole workgroup shares). Workgroup memory
+  read back after a barrier is non-uniform to Tint too (plain loads as well as atomics): reductions whose result guards a branch or a
+  `break` before a barrier (sample.slang's arg-max / sum / min / scan totals, the radix select's digit) return `SL_UNIFORM(r)`. Check WGSL with
+  `tools/webgpu-browser/check-wgsl.sh DIR` (Tint in headless Chrome, shader modules only; dump a model's kernels with
+  `SHARPLIGHT_DUMP_KERNELS=DIR` while precompiling, e.g. the browser host's `prepare`). The kernel suite compiles for a profile without
+  a device: `SHARPLIGHT_TEST_PROVIDER=webgpu-profile SHARPLIGHT_TEST_WEBGPU_PROFILE=<profile.json> SHARPLIGHT_DUMP_KERNELS=DIR dotnet run
+  --project tests/Sharplight.Vulkan.Tests -c Release` dumps the WGSL of every kernel the suite compiles (its tests then fail where they
+  run the graphs; only the dump matters), the widest corpus for check-wgsl.sh. 2026-12-07: SmolLM2-135M, Qwen3-0.6B and Gemma 4
+  E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass, except the prefill attention at `sg1` (no subgroups: Tint's
+  parser depth on an unrolled 128-deep `max` chain, #2166). The whole kernel suite (~12,350 kernels per profile at `wgsl_sg4_s9`,
+  `sg8v_s9`, `sg32_s9`, checked with `GPU=1` so f16 kernels are covered) has no uniformity error left; 12 per profile fail otherwise:
+  `int64_t*` parameters (#2179), NaN constants (#2176; write infinities as `1.0 / 0.0`, not `asfloat(0x7F800000u)`, which Tint rejects
+  as a folded constant) and 128-tap `fma` chains in `recurrent_conv1d` (#2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
+  (`enable chromium_disable_uniformity_analysis;`, Chrome accepts it only with `--enable-unsafe-webgpu`) is left as a diagnostic; run.sh
+  keeps the analysis on unless `UNIFORMITY=off`.
 - **SwiftShader** (Chrome's CPU adapter, `--use-webgpu-adapter=swiftshader --enable-unsafe-swiftshader`: subgroups, size 4, profile
   `wgsl_sg4_s9`) is the test adapter (no GPU touched), but its shader compiler is slow on the emulated-pointer kernels: every pointer
   access is a switch over the slots. With two switches per narrow store (`sl_wg_store_narrow`), `rope_row` compiled for ~45 s and the
@@ -119,8 +134,9 @@ Status (2026-12-07, Chrome for Testing 158):
   stage: native mode, `wgsl_sg32_s9`. SmolLM2-135M Q8_0, 16 greedy tokens: the first 3 match the CPU; step 3 is a near tie
   (` and` 0.086 above `.` on the CPU, `.` 0.088 above ` and` on WebGPU) and the rest follows `.`. Teacher-forced logits are within
   0.88 of the CPU at every step (the Vulkan-vs-CPU distance on lavapipe is 0.89). Package load 0.33 s, prefill (23 tokens) 0.13 s
-  (1.3 s on a fresh profile), decode 21–32 tok/s (CPU on the host: ~250 tok/s). Uniformity analysis off (run.sh default) until #2146:
-  with `UNIFORMITY=on` Tint rejects the decode attention (`workgroupBarrier` after `if (split >= ns)` on `decode_range`'s outputs).
+  (1.3 s on a fresh profile), decode 21–32 tok/s (CPU on the host: ~250 tok/s). With Tint's uniformity analysis on (run.sh default since
+  #2146, as in end users' browsers), same result: first different token at the step-3 near tie, teacher-forced logits within 0.881,
+  decode 22 tok/s, compare pass.
 - **SwiftShader**: device, subgroup probe (dispatch + `mapAsync` readback), profile, package load and the first kernels run; generation
   stops at the decode attention's pipeline (#2147).
 

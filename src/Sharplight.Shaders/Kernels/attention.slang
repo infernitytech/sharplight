@@ -577,6 +577,9 @@ void decode_range(uint t, uint* rt, int* seq, int* runs, out uint jLo, out uint 
 #if CHUNK && !FULL_ATTN
     jLo = max(jLo, (L - 1) / CHUNK * CHUNK);   // chunked attention: only the keys of the query's own chunk
 #endif
+    // The key range bounds the callers' loops and split returns before their barriers (WGSL uniformity, #2146).
+    jLo = SL_UNIFORM(jLo);
+    L = SL_UNIFORM(L);
 }
 #endif
 
@@ -719,7 +722,7 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 {
     uint h = gid.x, t = gid.y, tid = ltid.x;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;
     }
@@ -1216,6 +1219,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
     jBeg = 0;          // entries of the selection; L stays the visible key count
     jEnd = SELECTED;
 #endif
+    // The key loop holds barriers (WGSL uniformity, #2146).
+    jBeg = SL_UNIFORM(jBeg);
+    jEnd = SL_UNIFORM(jEnd);
 
     float* qr = p.q + uint64_t(t) * QS0 + uint64_t(h) * QS1;
     for (uint i = tid; i < D; i += WG) sQ[i] = qr[i] * SCALE;
@@ -1292,7 +1298,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint cSlot = 0;
 #endif
-    uint complete = (qPos + 1) / KV_COMP;
+    uint complete = SL_UNIFORM((qPos + 1) / KV_COMP);   // bounds the loop around the barriers (WGSL uniformity, #2146)
 #if SELECTED
     uint cEnd = SELECTED;
 #else
@@ -4942,7 +4948,7 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint t = gid.y + p.row0;
     uint tid = ltid.x, sg = tid / 32, lane = tid % 32;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;   // rows of long runs: the flash kernel of the mixed step
     }
@@ -5204,7 +5210,7 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint tid = ltid.x;
     uint kl = tid % KLANES, rg = tid / KLANES;
 #if MULTI_SEQ && MIX_RUN > 0
-    if (p.seq[t * 4 + 2] >= MIX_RUN)
+    if (SL_UNIFORM(p.seq[t * 4 + 2]) >= MIX_RUN)
     {
         return;
     }

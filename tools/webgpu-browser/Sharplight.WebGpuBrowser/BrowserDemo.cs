@@ -35,8 +35,8 @@ public static partial class BrowserDemo
     /// <param name="modelPath">The package in the runtime's file system (main.js copies it there).</param>
     /// <param name="tokens">Tokens to generate.</param>
     /// <param name="disableUniformityAnalysis">
-    /// <see cref="WebGpuProviderOptions.DisableUniformityAnalysis"/>: needed until the kernels prove their uniformity to Tint; Chrome accepts
-    /// it only with unsafe WebGPU APIs.
+    /// <see cref="WebGpuProviderOptions.DisableUniformityAnalysis"/>: a diagnostic (the kernels prove their uniformity to Tint, #2146); Chrome
+    /// accepts it only with unsafe WebGPU APIs.
     /// </param>
     /// <param name="forced">Space-separated token ids to teacher-force, or empty.</param>
     /// <param name="logitsPath">Where the teacher-forced logits go in the runtime's file system.</param>
