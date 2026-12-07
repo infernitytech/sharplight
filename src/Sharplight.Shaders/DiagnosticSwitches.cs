@@ -2325,6 +2325,12 @@ internal static class DiagnosticSwitches
     public static bool NativeFp4StreamK { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_SK");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_SK_COST=r</c>: the rounds a stream-K split adds to the FP4 GEMM's 256-row tile when the lowering weighs it against
+    /// the 128-row tile (default 0.5, #1986; GraphLowerer.Fp4StreamKSplitRounds). For measurements.
+    /// </summary>
+    public static double? NativeFp4StreamKCost { get; } = ReadDouble("SHARPLIGHT_NATIVE_FP4_SK_COST");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps NVFP4 / NVFP4_GS matrices in their stored blocks where the FP4 GEMM serves them (default: the
     /// planar 128-row groups of <c>WeightRepack.Nvfp4Planar</c>, #1188: K-contiguous codes and a scale plane, read like the FP4 activation
     /// rows; the same results bit for bit; expert stacks with N % 128 == 0 per expert since #1267).

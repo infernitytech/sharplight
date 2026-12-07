@@ -1,0 +1,6 @@
+# build outputs of mk.sh / build.sh
+*
+!.gitignore
+!*.cu
+!*.h
+!*.sh

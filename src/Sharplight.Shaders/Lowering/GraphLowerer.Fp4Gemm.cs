@@ -549,16 +549,32 @@ internal sealed partial class GraphLowerer
             {
                 int wideOutputs = dual ? wide.Bn / 2 : wide.Bn;
                 bool wideSplits = streamK && Fp4StreamKTile(wide.Bm, dual);
-                variants.Add(Variant(wide, true, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs, wideSplits)));
+                Tile(wide, true, wideSplits, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs, wideSplits));
             }
 
-            variants.Add(Variant(tile, tma, b => rows(b) >= from && rows(b) <= to));
+            Tile(tile, tma, streamK && tma && Fp4StreamKTile(tile.Bm, dual), b => rows(b) >= from && rows(b) <= to);
             low = high + 1;
         }
 
         return [.. variants];
 
-        KernelVariant Variant((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, Func<Bindings, bool> when)
+        // #1986: a tile with the stream-K tail runs it only at the row counts where the schedule splits (Fp4StreamKSplits); at the others the
+        // same tile without the tail (F4_SK compiled in cost 2-6 % there: RTX PRO 6000 Max-Q, dual [4096 -> 12288] x 2 at 3,584 rows 881 ->
+        // 903 µs, the 128-row [12288 -> 4096] at 2,048 rows 235 -> 250 µs; docs/benchmarks/1986.md).
+        void Tile((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, bool tail, Func<Bindings, bool> when)
+        {
+            if (!tail)
+            {
+                variants.Add(Variant(tile, tma, false, when));
+                return;
+            }
+
+            long weightTiles = Grid.Div(n, dual ? tile.Bn / 2 : tile.Bn), blocks = Math.Max(1L, _opt.ComputeUnits) * tile.MinBlocks;
+            variants.Add(Variant(tile, tma, true, b => when(b) && Fp4StreamKSplits(Grid.Div(rows(b), tile.Bm) * weightTiles, blocks)));
+            variants.Add(Variant(tile, tma, false, when));
+        }
+
+        KernelVariant Variant((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, bool tail, Func<Bindings, bool> when)
         {
             int outputs = dual ? tile.Bn / 2 : tile.Bn;
             // A producer warpgroup instead of one copy warp (F4_WG) on every dense tensor-copy tile (#1340).
@@ -579,7 +595,7 @@ internal sealed partial class GraphLowerer
             if (streamK)
             {
                 macros["F4_SKARGS"] = "1";
-                if (tma && Fp4StreamKTile(tile.Bm, dual))
+                if (tail)
                 {
                     macros["F4_SK"] = "1";
                 }
