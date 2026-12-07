@@ -13,6 +13,11 @@ rewrite or prelude change):
 - `T*` → `SlPtr<E>` (`Kernels/wgsl_ptr.slang`): `{slot, byte offset}`, 8 bytes like a Vulkan device address, so `Params` layouts
   are unchanged. Slot k is binding `1+k`, a `RWStructuredBuffer<Atomic<uint>>`; every access is a relaxed atomic word access (narrow
   stores are atomic and / or), dispatched over the slot with a `switch` (`SL_WG_SWITCH`).
+- Pointer types named by a kernel macro or a type alias (`RAW* x;` in nonzero.slang, `STATE_T*`; #2141) → `SlPtr<SL_PTR_ELEM(RAW)>`:
+  the prelude's `SL_PE_<type>` macros name the element after the preprocessor expanded the macro (`RAW=uint8_t` → `SlU8`), and
+  `typealias X = T;` of an element type gets a `typealias SL_PE_X = E;` beside it. Only the library's declaration spelling is matched
+  (upper-case name of 2+ characters, star attached, a declared name after it, at the start of a member / parameter / statement), so
+  `T*` template parameters and `A * b` stay; a 64-bit macro type (`RAW=uint64_t`) has no element and fails in Slang.
 - Integer addresses (`uint64_t(p)`, `(T*)addr`) are `slot << SL_WG_OFFSET_BITS | offset` in 32 bits (29 offset bits, 28 above 8 slots).
 - `*x` → `(x)[0]` (also `*(ptr)` opening a `#define` body), casts, `nullptr` → `SlNull()` (implicit to every `SlPtr`),
   `Interlocked*` on groupshared → `Atomic<uint>`, on pointers → `sl_atomic_*`, 64-bit / 8-bit / 16-bit ints → 32-bit or marker
