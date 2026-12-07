@@ -175,7 +175,7 @@ public sealed partial class TripoSrImporter : IModelImporter
                 }
             }
 
-            return Bytes(result);
+            return WeightValues.ToBytes(result);
         }));
 
         int blocks = 0;
@@ -226,7 +226,7 @@ public sealed partial class TripoSrImporter : IModelImporter
                     Array.Copy(values, (r * 3 * planeChannels) + (offset * planeChannels), result, r * planeChannels, planeChannels);
                 }
 
-                return Bytes(result);
+                return WeightValues.ToBytes(result);
             }));
         }
 
@@ -276,7 +276,7 @@ public sealed partial class TripoSrImporter : IModelImporter
             var all = new float[width + patches.Length];
             values.AsSpan(0, width).CopyTo(all);
             patches.CopyTo(all.AsSpan(width));
-            return Bytes(all);
+            return WeightValues.ToBytes(all);
         });
     }
 
@@ -286,13 +286,6 @@ public sealed partial class TripoSrImporter : IModelImporter
         var values = new float[pooled.Length / 4];
         pooled.Span.CopyTo(MemoryMarshal.AsBytes(values.AsSpan()));
         return values;
-    }
-
-    private static byte[] Bytes(float[] values)
-    {
-        var bytes = new byte[values.Length * 4];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 
     private static int Int(IReadOnlyDictionary<string, string> config, string key, int fallback)

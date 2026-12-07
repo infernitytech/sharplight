@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Sharplight.Hub.Catalog;
 using Sharplight.Package;
 using Sharplight.Tensors;
@@ -9,7 +10,7 @@ namespace Sharplight.FeedTool;
 /// <c>&lt;model&gt;.&lt;variant&gt;</c>; the source is converted as the catalog installs it and, with <see cref="Quantize"/>, re-quantized
 /// by the engine's requantizer (llama-quantize's mix rules).
 /// </summary>
-internal sealed record FeedBuildPlan
+internal sealed partial record FeedBuildPlan
 {
     /// <summary>Model id (the package group).</summary>
     public required string ModelId { get; init; }
@@ -85,7 +86,10 @@ internal sealed record FeedBuildPlan
         };
     }
 
-    /// <summary>The quantization options for <see cref="Quantize"/>.</summary>
+    /// <summary>
+    /// The quantization options for <see cref="Quantize"/>. Multimodal towers (<c>vision.*</c>, <c>audio.*</c>) keep the source type (#2136): llama.cpp
+    /// ships them as a separate BF16 / F16 mmproj that llama-quantize never touches, and the towers are verified at that precision.
+    /// </summary>
     /// <param name="importance">The importance matrix by canonical weight name (with <see cref="Calibrate"/>), or <see langword="null"/>.</param>
     /// <returns>The options (the CPU requantizer).</returns>
     /// <exception cref="InvalidOperationException">The plan has no mix, or it calibrates and <paramref name="importance"/> is missing.</exception>
@@ -97,6 +101,11 @@ internal sealed record FeedBuildPlan
             throw new InvalidOperationException($"{PackageId} is quantized with an importance matrix; calibrate first.");
         }
 
-        return new PackageQuantizeOptions { Type = mix.Type, Mix = mix, Importance = importance, Requantizer = Sharplight.Cpu.CpuWeightRequantizer.Instance };
+        var options = new PackageQuantizeOptions { Type = mix.Type, Mix = mix, Importance = importance, Requantizer = Sharplight.Cpu.CpuWeightRequantizer.Instance };
+        options.Overrides.Add((TowerWeights(), null));
+        return options;
     }
+
+    [GeneratedRegex(@"^(vision|audio)\.")]
+    private static partial Regex TowerWeights();
 }

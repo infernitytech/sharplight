@@ -26,6 +26,20 @@ internal static partial class KernelLibrary
         return s_extracted.GetOrAdd(Path.Combine(root, s_embedded.Value.Hash), directory => new(() => ExtractTo(directory))).Value;
     }
 
+    /// <summary>
+    /// The kernel library rewritten for <see cref="ShaderTarget.Wgsl"/> (<see cref="WgslSourceRewriter"/>), extracted beside the plain one
+    /// (<c>&lt;hash&gt;-&lt;rewrite version&gt;</c>), so the files kernels include are rewritten too.
+    /// </summary>
+    /// <param name="storage">The storage layout, or null for the one of this process.</param>
+    public static string ExtractWgsl(StorageLayout? storage)
+    {
+        var root = (storage ?? StorageLayout.Resolve(StorageEnvironment.Process)).ShaderSourcesDirectory;
+        string dir = Path.Combine(root, s_embedded.Value.Hash + "-" + WgslSourceRewriter.Version);
+        return s_extracted.GetOrAdd(dir, directory => new(() => ExtractTo(directory, (name, bytes) => name.EndsWith(".slang", StringComparison.Ordinal)
+            ? Encoding.UTF8.GetBytes(WgslSourceRewriter.Rewrite(Encoding.UTF8.GetString(bytes), name == WgslSourceRewriter.PreludeFile))
+            : bytes))).Value;
+    }
+
     /// <summary>Text of a library file (read once: the files are embedded and never change during a process).</summary>
     public static string ReadSource(string file)
         => s_embedded.Value.Sources.TryGetValue(file, out var text) ? text : throw new FileNotFoundException($"The kernel library has no file '{file}'.", file);
@@ -99,7 +113,9 @@ internal static partial class KernelLibrary
         return new EmbeddedSources(hash, files, sources);
     }
 
-    private static string ExtractTo(string dir)
+    private static string ExtractTo(string dir) => ExtractTo(dir, (_, bytes) => bytes);
+
+    private static string ExtractTo(string dir, Func<string, byte[], byte[]> transform)
     {
         if (!Directory.Exists(dir))
         {
@@ -108,7 +124,7 @@ internal static partial class KernelLibrary
             Directory.CreateDirectory(tmp);
             foreach (var (k, v) in s_embedded.Value.Files)
             {
-                File.WriteAllBytes(Path.Combine(tmp, k), v);
+                File.WriteAllBytes(Path.Combine(tmp, k), transform(k, v));
             }
 
             try

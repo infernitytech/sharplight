@@ -1,5 +1,4 @@
-using System.Numerics;
-using System.Runtime.InteropServices;
+using Sharplight.Tensors;
 
 namespace Sharplight.Bio;
 
@@ -75,7 +74,7 @@ internal static class BioContactHead
             float max = float.NegativeInfinity;
             for (int j = 0; j < tokens; j++)
             {
-                scores[j] = Dot(q, rows.Slice(j * width + offset + dim, dim));
+                scores[j] = VectorMath.Dot(q, rows.Slice(j * width + offset + dim, dim));
                 max = Math.Max(max, scores[j]);
             }
 
@@ -125,32 +124,6 @@ internal static class BioContactHead
                 scratch.Sum[r * count + s] += weight * (a[r * count + s] - scaled * sums[s]);
             }
         }
-    }
-
-    private static float Dot(ReadOnlySpan<float> x, ReadOnlySpan<float> y)
-    {
-        int i = 0;
-        float total = 0;
-        if (Vector.IsHardwareAccelerated && x.Length >= Vector<float>.Count)
-        {
-            var acc = Vector<float>.Zero;
-            var xv = MemoryMarshal.Cast<float, Vector<float>>(x);
-            var yv = MemoryMarshal.Cast<float, Vector<float>>(y);
-            for (int v = 0; v < xv.Length; v++)
-            {
-                acc += xv[v] * yv[v];
-            }
-
-            total = Vector.Sum(acc);
-            i = xv.Length * Vector<float>.Count;
-        }
-
-        for (; i < x.Length; i++)
-        {
-            total += x[i] * y[i];
-        }
-
-        return total;
     }
 
     private sealed class Scratch(int count, int tokens)

@@ -1,6 +1,8 @@
+using System.Numerics;
+
 namespace Sharplight.Tensors;
 
-/// <summary>Small host-side vector helpers shared by the task clients (embedding normalization, classification scores).</summary>
+/// <summary>Small host-side vector helpers shared by the task clients (embedding normalization, classification scores, dot products).</summary>
 internal static class VectorMath
 {
     /// <summary>Scales <paramref name="vector"/> to unit Euclidean length in place; a zero vector stays zero.</summary>
@@ -45,5 +47,30 @@ internal static class VectorMath
         }
 
         return scores;
+    }
+    /// <summary>The dot product of two equally long spans: <see cref="Vector{T}"/> lanes when they are hardware accelerated, the rest scalar.</summary>
+    /// <param name="a">The first vector.</param>
+    /// <param name="b">The second vector.</param>
+    public static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+    {
+        int i = 0;
+        float sum = 0;
+        if (Vector.IsHardwareAccelerated && a.Length >= Vector<float>.Count)
+        {
+            var acc = Vector<float>.Zero;
+            for (; i <= a.Length - Vector<float>.Count; i += Vector<float>.Count)
+            {
+                acc += new Vector<float>(a[i..]) * new Vector<float>(b[i..]);
+            }
+
+            sum = Vector.Sum(acc);
+        }
+
+        for (; i < a.Length; i++)
+        {
+            sum += a[i] * b[i];
+        }
+
+        return sum;
     }
 }

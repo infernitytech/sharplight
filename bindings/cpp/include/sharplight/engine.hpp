@@ -111,8 +111,8 @@ struct EngineOptions {
 /// The default storage root: `sharplight/cpp` in the user's cache folder, or SHARPLIGHT_CPP_STORAGE when set.
 inline std::string default_storage_root() {
     auto env = [](const char *name) -> std::optional<std::filesystem::path> {
-        const char *value = std::getenv(name);
-        if (value == nullptr || *value == '\0') {
+        std::string value = detail::env(name);
+        if (value.empty()) {
             return std::nullopt;
         }
         return std::filesystem::path(value);
@@ -259,10 +259,10 @@ struct ModelOptions {
     ModelOptions() = default;
 
     /// A model file as a chat model on device "auto".
-    explicit ModelOptions(std::string path) : path(std::move(path)) {}
+    explicit ModelOptions(std::string path_) : path(std::move(path_)) {}
 
     /// A model file with a task.
-    ModelOptions(std::string path, std::string task) : path(std::move(path)), task(std::move(task)) {}
+    ModelOptions(std::string path_, std::string task_) : path(std::move(path_)), task(std::move(task_)) {}
 };
 
 /// Options of Engine::precompile (sharplight_precompile_options).
@@ -414,7 +414,7 @@ inline void SHARPLIGHT_CALL progress_trampoline(void *user_data, const sharpligh
 /// The C form of ModelOptions; points into `options`, which must outlive it.
 inline sharplight_model_options model_options(const ModelOptions &options) {
     sharplight_model_options raw = SHARPLIGHT_MODEL_OPTIONS_INIT;
-    raw.flags = options.cpu_offload ? SHARPLIGHT_MODEL_CPU_OFFLOAD : 0u;
+    raw.flags = detail::flag(options.cpu_offload, SHARPLIGHT_MODEL_CPU_OFFLOAD);
     raw.path = arg(options.path, "model path");
     raw.task = arg(options.task, "task");
     raw.device = arg(options.device, "device");
@@ -545,7 +545,7 @@ public:
         detail::ProgressSink sink;
         sink.callback = &options.on_progress;
         sharplight_precompile_options raw = SHARPLIGHT_PRECOMPILE_OPTIONS_INIT;
-        raw.flags = options.into_package ? SHARPLIGHT_PRECOMPILE_INTO_PACKAGE : 0u;
+        raw.flags = detail::flag(options.into_package, SHARPLIGHT_PRECOMPILE_INTO_PACKAGE);
         if (options.on_progress) {
             raw.progress = detail::progress_trampoline;
             raw.progress_user_data = &sink;

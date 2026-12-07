@@ -1,0 +1,130 @@
+using Sharplight.Graph;
+using Sharplight.Runtime;
+using Sharplight.Shaders;
+using Sharplight.Tensors;
+using Sharplight.Vulkan.Tests;
+
+namespace Sharplight.WebGpu.Tests;
+
+/// <summary>
+/// Models compile to WGSL without a GPU (<see cref="WebGpuProfileDevice"/>): the shared lowering with the WGSL target, the pointer
+/// rewrite of <see cref="WgslSourceRewriter"/> and Slang's WGSL back end give WGSL source per kernel.
+/// </summary>
+public sealed class WebGpuCodeTests
+{
+    internal static DeviceProfile Profile(int subgroupSize = 32, int slots = 15, bool f16 = false, bool logical = false) => new()
+    {
+        Provider = "webgpu",
+        Name = "WebGPU test profile",
+        CodeTarget = WebGpuCodeGenerator.CodeTargetOf(subgroupSize, logical, slots),
+        SubgroupSize = subgroupSize,
+        MaxSharedMemory = 32768,
+        Features = [.. subgroupSize > 1 ? new[] { DeviceFeatures.SubgroupOps } : [], .. f16 ? new[] { DeviceFeatures.Float16 } : []],
+        Properties = new Dictionary<string, string> { ["max_workgroup_invocations"] = "1024" },
+    };
+
+    public static TheoryData<string> Graphs => ["block", "attention", "experts", "conv"];
+
+    // Native subgroups of 32 lanes, logical ones of 8 / 16 lanes (varying hardware sizes) and none (#2131).
+    public static TheoryData<string, string> GraphsAndSubgroups => new MatrixTheoryData<string, string>(["block", "attention", "experts", "conv"], ["32", "8v", "16v", "1"]);
+
+    [Theory]
+    [MemberData(nameof(GraphsAndSubgroups))]
+    public void ProfileDeviceCompilesEveryKernelOfAGraph(string graph, string subgroups)
+    {
+        bool logical = subgroups.EndsWith('v');
+        int size = int.Parse(subgroups.TrimEnd('v'), System.Globalization.CultureInfo.InvariantCulture);
+        using var device = new WebGpuProfileDevice(Profile(size, logical: logical), new DeviceOptions());
+        var artifacts = new CompilationArtifacts();
+        var (g, reduced) = Build(graph);
+        using var model = CompiledModel.Compile(g, new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = reduced ? MatrixPrecision.Reduced : MatrixPrecision.Strict },
+            DeviceReserveBytes = 0,
+        });
+        var portable = artifacts.PortableCodeFor(device);
+        Assert.NotEmpty(portable.Entries);
+        Assert.All(portable.Entries.Values, code => Assert.Contains("@compute", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
+        if (size == 1)
+        {
+            // Without subgroups no kernel may call a subgroup builtin.
+            Assert.All(portable.Entries.Values, code => Assert.DoesNotContain("subgroup", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(32, false, 15, "wgsl_sg32_s15")]
+    [InlineData(8, true, 7, "wgsl_sg8v_s7")]
+    [InlineData(1, false, 15, "wgsl_sg1_s15")]
+    public void CodeTargetsRoundTrip(int size, bool logical, int slots, string expected)
+    {
+        Assert.Equal(expected, WebGpuCodeGenerator.CodeTargetOf(size, logical, slots));
+        Assert.True(WebGpuCodeGenerator.TryParseCodeTarget(expected, out int s, out bool l, out int n));
+        Assert.Equal((size, logical, slots), (s, l, n));
+    }
+
+    [Theory]
+    [InlineData("wgsl_sg1v_s15")]
+    [InlineData("wgsl_sg12_s15")]
+    [InlineData("wgsl_sg256_s15")]
+    [InlineData("wgsl_sg32_s0")]
+    public void MalformedCodeTargetsAreRejected(string target)
+        => Assert.False(WebGpuCodeGenerator.TryParseCodeTarget(target, out _, out _, out _));
+
+    internal static (ComputeGraph Graph, bool Reduced) Build(string name) => name switch
+    {
+        "block" => (BuildBlock(), false),
+        "attention" => (BuildAttention(), true),
+        "experts" => (BuildExperts(), false),
+        "conv" => (BuildConvolution(), true),
+        _ => throw new ArgumentOutOfRangeException(nameof(name)),
+    };
+
+    private static ComputeGraph BuildConvolution()
+    {
+        var tg = new TG("wgsl-conv");
+        var x = tg.InF("x", Dim.Of(1), 64, 32, 32);
+        var attributes = Attributes.From(("strides", new long[] { 1, 1 }), ("pads", new long[] { 1, 1, 1, 1 }), ("dilations", new long[] { 1, 1 }), ("groups", 1L));
+        tg.B.Output("y", tg.B.Emit1("Conv", [x, tg.RandW("w", DataType.F16, 0.1f, 128, 64, 3, 3)], attributes));
+        return tg.B.Build();
+    }
+
+    private static ComputeGraph BuildExperts()
+    {
+        var tg = new TG("wgsl-experts");
+        var x = tg.InF("x", TG.T, 256);
+        var ids = tg.In("ids", DataType.I32, TG.T, 2);
+        tg.B.Output("y", tg.B.Emit1("MatMulId", [x, tg.RandW("experts", DataType.Q4_K, 0.3f, 8, 128, 256), ids]));
+        return tg.B.Build();
+    }
+
+    private static ComputeGraph BuildAttention()
+    {
+        const int Heads = 4;
+        const int HeadSize = 64;
+        var tg = new TG("wgsl-attention");
+        var q = tg.InF("q", TG.T, Heads, HeadSize);
+        var k = tg.InF("k", Dim.Of(64), Heads, HeadSize);
+        var v = tg.InF("v", Dim.Of(64), Heads, HeadSize);
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v], Attributes.From(("scale", 0.125f))));
+        return tg.B.Build();
+    }
+
+    private static ComputeGraph BuildBlock()
+    {
+        const int Hidden = 256;
+        const int Ffn = 512;
+        var tg = new TG("wgsl-block");
+        var x = tg.InF("x", TG.T, Hidden);
+        var norm = tg.B.Emit1("RmsNorm", [x, tg.RandW("norm", DataType.F32, 1f, Hidden)], Attributes.From(("eps", 1e-6f)));
+        var gate = tg.B.MatMul(norm, tg.RandW("gate", DataType.Q4_K, 0.3f, Ffn, Hidden));
+        var up = tg.B.MatMul(norm, tg.RandW("up", DataType.F16, 0.3f, Ffn, Hidden));
+        var hidden = tg.B.Mul(tg.B.Silu(gate), up);
+        var down = tg.B.MatMul(hidden, tg.RandW("down", DataType.Q6_K, 0.3f, Hidden, Ffn));
+        var mixed = tg.B.MatMul(tg.B.Add(down, x), tg.RandW("out", DataType.Q8_0, 0.3f, Hidden, Hidden));
+        tg.B.Output("y", tg.B.Emit1("Softmax", [mixed], Attributes.From(("scale", 1f))));
+        tg.B.Output("g", tg.B.Unary("Gelu", mixed));
+        return tg.B.Build();
+    }
+}

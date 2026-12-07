@@ -59,6 +59,40 @@ internal static unsafe class NvmlApi
     /// a separate PID namespace).</param>
     public static long? ProcessMemoryOf(Guid uuid, int processId)
     {
+        if (ComputeProcesses(uuid) is not { } infos)
+        {
+            return null;
+        }
+
+        long used = 0;
+        foreach (var info in infos)
+        {
+            if (info.Pid != (uint)processId)
+            {
+                continue;
+            }
+
+            if (info.UsedGpuMemory == NvmlValueNotAvailable)
+            {
+                return null;
+            }
+
+            used += (long)info.UsedGpuMemory;
+        }
+
+        return used;
+    }
+
+    /// <summary>
+    /// The ids of the processes with a compute context on the GPU (<c>nvmlDeviceGetComputeRunningProcesses_v3</c>, host ids), or null when
+    /// NVML or the GPU is not available. Tests use it to tell whether another process shares the GPU (#2157).
+    /// </summary>
+    /// <param name="uuid">The GPU's UUID as <see cref="Guid.ToString()"/> prints it (the bytes in nvidia-smi's order).</param>
+    public static uint[]? ComputeProcessIds(Guid uuid) => ComputeProcesses(uuid)?.Select(info => info.Pid).ToArray();
+
+    /// <summary>The GPU's compute processes, or null when NVML, the GPU or the process list is not available.</summary>
+    private static NvmlProcessInfo[]? ComputeProcesses(Guid uuid)
+    {
         if (!EnsureLoaded() || s_computeProcesses == null)
         {
             return null;
@@ -89,28 +123,7 @@ internal static unsafe class NvmlApi
                 continue;
             }
 
-            if (result != 0)
-            {
-                return null;
-            }
-
-            long used = 0;
-            for (int i = 0; i < count; i++)
-            {
-                if (infos[i].Pid != (uint)processId)
-                {
-                    continue;
-                }
-
-                if (infos[i].UsedGpuMemory == NvmlValueNotAvailable)
-                {
-                    return null;
-                }
-
-                used += (long)infos[i].UsedGpuMemory;
-            }
-
-            return used;
+            return result == 0 ? infos[..(int)count] : null;
         }
 
         return null;

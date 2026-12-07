@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sharplight in the browser</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Sharplight in the browser</h1>
+    <p class="note">A chat model running on the CPU in this page (.NET WebAssembly, one thread, in a web worker). Nothing leaves the browser
+      after the model download; the model is kept in the browser's storage for the next visit.</p>
+    <section id="model">
+      <label>Model (GGUF URL) <input id="url" type="url"
+        value="https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf"></label>
+      <div class="row">
+        <button id="load" disabled>Download and load</button>
+        <label class="file">or a file from this computer <input id="file" type="file" accept=".gguf" disabled></label>
+        <button id="forget" class="secondary" disabled>Remove from storage</button>
+      </div>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <p id="status">Starting the runtime…</p>
+    </section>
+    <section id="chat" hidden>
+      <div id="messages" aria-live="polite"></div>
+      <form id="prompt">
+        <textarea id="input" rows="2" placeholder="Ask something" required></textarea>
+        <div class="row">
+          <button id="send" type="submit">Send</button>
+          <button id="stop" type="button" class="secondary" disabled>Stop</button>
+          <button id="clear" type="button" class="secondary">New chat</button>
+          <label>Max tokens <input id="maxTokens" type="number" min="1" max="2048" value="256"></label>
+          <label>Temperature <input id="temperature" type="number" min="0" max="2" step="0.1" value="0.7"></label>
+        </div>
+      </form>
+      <p id="stats"></p>
+    </section>
+  </main>
+</body>
+</html>

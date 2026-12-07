@@ -185,6 +185,11 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   `references/gemma-4-E4B-it-audio-issue-1337.tar.gz`; the text GGUF may be Q4_K_M or Q8_0).
   `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
   reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a, fedora-blackwell and the Mac mini; Metal: #881).
+  Gemma 4 towers from safetensors (#2136): `Gemma4VisionHfMapping` maps `model.vision_tower.*` (gemma4v form) / `model.vision_embedder.*` (12B,
+  `gemma4_unified`: gemma4uv form) + `model.embed_vision.embedding_projection` onto exactly the mmproj's canonical keys and weights (HF patch pixels are
+  (row, column, channel), the mmproj's (channel, row, column): `TransposeRowBlocks`; `image_attention` from `use_bidirectional_attention` "vision");
+  the audio towers are still dropped. `Gemma4HfVisionTests` compares E4B / 12B with transformers (`tools/gemma4_hf_vision_reference.py`, needs
+  torchvision for the 12B processor) and with the mmproj on the same weights; the feed keeps `vision.*` / `audio.*` at source type when it re-quantizes.
   Its audio half `gemma4ua` (#882) is chat audio input from the same mmproj (no encoder: 640-sample frames, RMS norm, projection; tower `waveform-frames`):
   `DecoderAdapter` takes a chat audio tower from the `mmproj` source too; `AudioPromptLayout` (keys `audio.chat.*`) gives its `<|audio>` rows `<audio|>` layout,
   template-rendered `<|audio|>` markers and causal audio rows (explicit `PromptLookahead`); `Gemma4UnifiedAudioTests`, refs artifact `refs/gemma4ua-audio-reference-issue-882.tar.gz`.
@@ -232,6 +237,10 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
   f16 rounding, which InternViT amplifies to ~10 % in the embeddings. Chat templates that don't render image parts (string-only chatml, as in the InternVL3 / MiMo-VL GGUFs; probed by
   `ChatTemplate.TakesImageParts`) get the parts flattened into text with the tower's `ImageToken` by `ModelService` (#136).
+  Checkpoints without any chat template get `ModelService`'s `User: … Assistant:` transcript, which prompt-format-sensitive models do not read:
+  DeepSeek-OCR degenerated on whole pages (`1. 2. 3. …`) until its importers added the remote code's plain prompt (`Templating/PlainPromptTemplate`,
+  #2137; GOT-OCR 2.0 / PaliGemma carry their own `PromptTemplate`). When bringing up a model without a template, add its reference prompt in the
+  mapping's `AddMetadata` (`TryAdd`, so a checkpoint template wins) and check a real request through `ModelService`, not only `Generator` prompts.
   InternVL safetensors (`internvl` HF import, #137) give the same canonical tower; the -hf references (`internvl_reference.py` without
   `--gguf`) use the checkpoint's own weights, and images are always tiled (InternVLProcessor's defaults override `crop_to_patches` false).
   Releases (#138): `InternVlReleaseTests` in `~/models/gguf/internvl/<model>/`; InternVL 2.5 has no -hf repo, so `internvl_hf_config.py` writes the

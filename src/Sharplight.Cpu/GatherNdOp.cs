@@ -33,7 +33,7 @@ internal sealed unsafe class GatherNdOp : CpuOp
     {
         var id = OpHelpers.Dims(_idx, p);
         _xd = OpHelpers.Dims(_x, p);
-        _xs = OpHelpers.Strides(_xd);
+        _xs = TRef.RowMajor(_xd);
         _q = id[^1];
         _tuples = OpHelpers.Prod(id, 0, id.Length - 1);
         _tuplesPerBatch = OpHelpers.Prod(id, _b, id.Length - 1);

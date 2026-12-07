@@ -60,13 +60,13 @@ public static class CatalogManifestFactory
         ArgumentNullException.ThrowIfNull(options);
         var entry = plan.Entry;
         var variant = plan.Variant;
-        var (tasks, capabilities, modalities) = Describe(entry);
+        var (tasks, capabilities, modalities) = Describe(entry, inspection);
         var license = CatalogLicenseTable.Describe(entry.License, entry.Gated);
         return new PackageManifest
         {
             Id = options.Id,
             Version = options.Version,
-            Display = new PackageDisplay { Name = entry.Name, Variant = variant.Label, Family = entry.Family.Length == 0 ? null : entry.Family, Tags = entry.Tags },
+            Display = new PackageDisplay { Name = entry.Name, Variant = variant.Label, Family = entry.Family.Length == 0 ? null : entry.Family, Tags = Tags(entry, inspection) },
             Group = new PackageGroup
             {
                 Id = entry.Id,
@@ -197,6 +197,42 @@ public static class CatalogManifestFactory
         };
         return [For("gpu"), For("cpu")];
     }
+
+    /// <summary>
+    /// Tasks, capabilities and modalities of a package built from a catalog entry: <see cref="Describe(CatalogEntry)"/>, without the <c>vision</c>
+    /// capability (and the image input) for a chat package the inspection found no vision tower in (<see cref="CatalogPackageInspection.HasVisionTower"/>,
+    /// #2080).
+    /// </summary>
+    /// <param name="entry">Catalog entry.</param>
+    /// <param name="inspection">The built package.</param>
+    /// <returns>The model description parts.</returns>
+    public static (IReadOnlyList<string> Tasks, IReadOnlyList<string> Capabilities, PackageModalities Modalities) Describe(CatalogEntry entry, CatalogPackageInspection inspection)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(inspection);
+        var (tasks, capabilities, modalities) = Describe(entry);
+        if (!LacksVisionTower(entry, inspection))
+        {
+            return (tasks, capabilities, modalities);
+        }
+
+        return (tasks, [.. capabilities.Where(capability => capability != PackageCapabilities.Vision)], modalities with { Input = [.. modalities.Input.Where(input => input != "image")] });
+    }
+
+    /// <summary>The display tags of a package built from a catalog entry: the entry's tags, without <c>vision</c> when <see cref="Describe(CatalogEntry, CatalogPackageInspection)"/> drops the capability.</summary>
+    /// <param name="entry">Catalog entry.</param>
+    /// <param name="inspection">The built package.</param>
+    /// <returns>The tags.</returns>
+    public static IReadOnlyList<string> Tags(CatalogEntry entry, CatalogPackageInspection inspection)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(inspection);
+        return LacksVisionTower(entry, inspection) ? [.. entry.Tags.Where(tag => tag != PackageCapabilities.Vision)] : entry.Tags;
+    }
+
+    // A chat model's images go through its vision tower; other kinds with the tag (visual embedding models) take images in their main graphs.
+    private static bool LacksVisionTower(CatalogEntry entry, CatalogPackageInspection inspection) =>
+        entry.Kind == "text-generation" && inspection.HasVisionTower == false;
 
     /// <summary>Tasks, capabilities and modalities of a catalog entry.</summary>
     /// <param name="entry">Catalog entry.</param>

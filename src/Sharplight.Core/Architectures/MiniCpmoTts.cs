@@ -3,7 +3,6 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -196,7 +195,7 @@ internal sealed class MiniCpmoTts : ITaskClient
             session.Reset();
             int steps = Math.Min(maxTokens ?? _maxTokens, session.ContextLength - rows + 1);
             var sampler = new MiniCpmoTtsSampler(sampling, EndToken + 1);
-            var logits = Process(session, condition, rows);
+            var logits = SpeechSessionRows.Process(session, condition, rows);
             var tokens = new List<int>();
             for (int step = 0; step < steps; step++)
             {
@@ -228,7 +227,7 @@ internal sealed class MiniCpmoTts : ITaskClient
 
                 if (step + 1 < steps)
                 {
-                    logits = Process(session, tables.CodeEmbedding(token).ToArray(), 1);
+                    logits = SpeechSessionRows.Process(session, tables.CodeEmbedding(token).ToArray(), 1);
                 }
             }
 
@@ -286,7 +285,7 @@ internal sealed class MiniCpmoTts : ITaskClient
                 }
 
                 int maxPerChunk = chunkMaxTokens ?? StreamingChunkLimit(text.Length);
-                var logits = Process(session, condition, rows, position);
+                var logits = SpeechSessionRows.Process(session, condition, rows, position);
                 var chunkForced = forced is not null && index < forced.Count ? forced[index] : null;
                 int generated = 0;
                 for (int t = 0; t < maxPerChunk; t++)
@@ -299,7 +298,7 @@ internal sealed class MiniCpmoTts : ITaskClient
                             break;
                         }
 
-                        logits = Process(session, tables.CodeEmbedding(tokens[^1]).ToArray(), 1, position + rows + t - 1);
+                        logits = SpeechSessionRows.Process(session, tables.CodeEmbedding(tokens[^1]).ToArray(), 1, position + rows + t - 1);
                     }
 
                     observe?.Invoke((float[])logits.Clone());
@@ -390,22 +389,6 @@ internal sealed class MiniCpmoTts : ITaskClient
         {
             produced?.Invoke(tokens[^1]);
         }
-    }
-
-    private static float[] Process(InferenceSession session, float[] rows, int count) => Process(session, rows, count, session.RopePosition);
-
-    private static float[] Process(InferenceSession session, float[] rows, int count, int start)
-    {
-        var prompt = new MultimodalPrompt
-        {
-            Tokens = new int[count],
-            ImageIndex = new int[count],
-            ImageRow = [.. Enumerable.Range(0, count)],
-            Positions = [.. Enumerable.Range(start, count)],
-            PositionAxes = 1,
-            NextPosition = start + count,
-        };
-        return session.Process(prompt, [rows]);
     }
 
     /// <summary>The host-side tables: the code embedding (read once), the text embedding (rows read on demand) and the projector.</summary>

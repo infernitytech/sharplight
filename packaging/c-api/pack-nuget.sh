@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packs the NuGet package Sharplight.Native from the seven c-api-<rid> archives of a c-api.yml run (docs/c-api.md "Distribution") and
-# checks its files: every runtime's native/ folder, the Windows import libraries, the header, Android folders holding only the library.
+# checks its files: every runtime's native/ folder, the Windows import libraries, the header and the C++ bindings' headers, Android folders holding only the library.
 # Then the opt-in Sharplight.Native.KernelCompiler.Android (#1114) from the two sharplight-c-*-linux-bionic-<arch>-slang archives
 # (packaging/c-api/package-slang-android.sh): exactly runtimes/linux-bionic-{arm64,x64}/native/libslang-compiler.so.
 #
@@ -59,6 +59,7 @@ if [[ $require_all == true ]]; then
     grep -qx "build/native/lib/$rid/Sharplight.Native.lib" <<< "$files" || { echo "package: missing build/native/lib/$rid/Sharplight.Native.lib"; missing=1; }
   done
   grep -qx "build/native/include/sharplight.h" <<< "$files" || { echo "package: missing build/native/include/sharplight.h"; missing=1; }
+  grep -qx "build/native/include/sharplight/sharplight.hpp" <<< "$files" || { echo "package: missing build/native/include/sharplight/sharplight.hpp (C++ bindings)"; missing=1; }
   grep -E "^(runtimes|build/native)/.*[^/]$" <<< "$files" | sed "s/^/package:   /"
 fi
 
