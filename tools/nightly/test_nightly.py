@@ -856,6 +856,52 @@ class SharedGpuNightTests(unittest.TestCase):
         self.assertIn("86.4 / 96.0 GiB, 86.4 GiB (90 %)", report)
         self.assertFalse(any(e["status"] == "fail" for e in state["tests"].values()))
 
+    def night_with_probe(self, culprit):
+        """The OOM night of #2159: the full run fails one test with a placement OOM on a busy GPU; bisect returns culprit for it."""
+        night = RunMainTests()
+        gpu = fake_gpu(lambda n: occupancy(87))
+        saved = run.NightGpu
+        run.NightGpu = lambda *a, **k: gpu
+        gpu.available = lambda: True
+        saved_results = run.results
+
+        def results(xml):
+            failed, total = saved_results(xml)
+            return ({k: (name, OOM) for k, (name, _) in failed.items()} if failed else failed), total
+
+        def bisect(worktree, suite, env, tests, *rest):
+            return {t: culprit for t in tests}
+        try:
+            run.results = results
+            with tempfile.TemporaryDirectory() as folder:
+                work = Path(folder)
+                night.night(work, {"Sharplight.TextToSpeech.Tests": ["Pass", "Pass"]})
+                for d in (work / "runs").iterdir():
+                    for f in d.iterdir():
+                        f.unlink()
+                    d.rmdir()
+                gpu.log.clear()
+                _, _, report, drafts = night.night(work, {"Sharplight.TextToSpeech.Tests": ["Fail", "Pass"]}, bisect=bisect)
+        finally:
+            run.NightGpu, run.results = saved, saved_results
+        return report, drafts
+
+    def test_a_shared_oom_that_passes_alone_is_the_shared_gpu_case(self):
+        # #2159: BatchBench held 87 % of the GPU during the suite; the probe at head passed once it had gone.
+        report, drafts = self.night_with_probe(None)
+        self.assertEqual(len(drafts), 1)
+        self.assertIn("1 tests of Sharplight.TextToSpeech.Tests failed with GPU placement OOMs on a shared GPU", drafts[0]["title"])
+        self.assertIn("other processes held 87 % of VRAM", drafts[0]["title"])
+        self.assertEqual(file_pending.search_query(drafts[0]), "Sharplight.TextToSpeech.Tests on a shared GPU")
+        self.assertIn("GPU placement OOMs on a shared GPU (not bisected, #1686): 1 tests", report)
+        self.assertNotIn("Failed only in the full run", report)
+
+    def test_a_reproduced_failure_keeps_its_bisect_result(self):
+        report, drafts = self.night_with_probe(("0123456789abcdef", "fedcba9876543210", True))
+        self.assertEqual(len(drafts), 1)
+        self.assertIn("fails on main", drafts[0]["title"])
+        self.assertNotIn("on a shared GPU", drafts[0]["title"])
+
 
 if __name__ == "__main__":
     unittest.main()

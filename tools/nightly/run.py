@@ -623,10 +623,13 @@ def main():
             good = state["suites"][suite]["last_commit"]
             culprits.update(bisect(worktree, suite, env, tests, good, head, run_dir, log, options.max_probes, options.suite_timeout,
                                    cap, gpu))
-    elif new and gpu:
-        # Nothing probed (#1686): a GPU placement OOM of the full run on a shared GPU is not blamed on the merges either.
+    if new and gpu:
+        # Nothing probed (#1686), or the probe at head passed (#2159: 6 TextToSpeech tests failed with placement OOMs while an agent's
+        # BatchBench held 87 % of the GPU, and passed alone once it had gone): a GPU placement OOM of the full run on a shared GPU is
+        # the shared-GPU case, not a leak or an interaction between tests. A test the probe reproduced keeps its bisect result.
         for test, (_, message, suite) in new.items():
-            if gpu.shared_oom(message, suite_results[suite].get("gpu")):
+            if (options.no_bisect or culprits.get(test, "probed") is None) and \
+                    gpu.shared_oom(message, suite_results[suite].get("gpu")):
                 culprits[test] = "shared"
 
     # Tests that passed when probed alone at head (#1637) or failed with a GPU placement OOM on a shared GPU (#1686): one draft per
