@@ -136,3 +136,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   images in `_images.py`); options with an `output` field get `_images.Output`, so large result arrays land in Python buffers without a
   copy. Their tests find models through `SHARPLIGHT_TEST_<NAME>` / `SHARPLIGHT_SMOKE_<NAME>` (`tests/task_models.py`); the C API loads
   `.slm` / GGUF only, so convert HF folders with `samples/Sharplight.Convert` first.
+
+- WebAssembly (#2092, docs/native-aot.md "WebAssembly"): Mono `browser-wasm` (`wasm-tools` workload; `dotnet workload install wasm-tools` works
+  without root on the agent machines' user-level SDKs), not NativeAOT. `tools/wasm-check` (not in the slnx) + `run.sh MODEL` (interpreter;
+  `WASM_AOT=1` AOT, ~5.5 min publish); Node comes from PATH or the workload's Emscripten Node pack. Pitfalls met: an SDK `Microsoft.NET.Sdk`
+  + `RuntimeIdentifier=browser-wasm` project fails (CoreCLR wasm runtime pack, `wasm-props.json` missing; with `UseMonoRuntime` the
+  native relink can't find CoreLib) — use `Microsoft.NET.Sdk.WebAssembly`; `dotnet build` only stages `dotnet.js` (assets via static web
+  assets), so run from `dotnet publish`'s `wwwroot`; `dotnet.run(args)` ignores its arguments under Node — pass them with
+  `withApplicationArguments`; resource strings are stripped unless `UseSystemResourceKeys=false`. The CPU tier there is `v128` without
+  FMA or packed int8 dots: a kernel whose only 128-bit path is NEON runs its scalar loop in WebAssembly (and on x86 below AVX2), so give
+  new kernels a generic `Vector128` branch (`Simd.V128.cs`). The emitted symbol map (`WasmEmitSymbolMap`) covers the runtime only; profile
+  with `-p:WasmNativeStrip=false` and `node --cpu-prof`.

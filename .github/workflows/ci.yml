@@ -133,6 +133,14 @@ jobs:
       - name: NativeAOT CLI
         run: tools/aot-check/ci-step.sh cli tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --cpu
 
+      # Core + the CPU provider + the GGUF importer run in WebAssembly (browser-wasm, Mono interpreter, under Node): tools/wasm-check
+      # publishes without trim warnings, generates 16 greedy tokens and compares them with the host's v128 tier (docs/native-aot.md
+      # "WebAssembly", #2092). Its projects are not in Sharplight.slnx: they need the wasm-tools workload.
+      - name: WebAssembly check
+        run: |
+          dotnet workload install wasm-tools
+          tools/wasm-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" 16
+
       # The C API library is built, packaged and smoke-tested per runtime (with this model) in c-api.yml (docs/c-api.md "Distribution").
 
       # The Vulkan suite needs a GPU and the ONNX conformance runner needs downloaded models: neither runs on hosted runners.
