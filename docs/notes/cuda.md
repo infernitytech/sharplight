@@ -139,7 +139,9 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   invariant loads or under a launch condition. The sigmoid is Slang's on CUDA bit for bit (`exp` → `ex2.approx` of x · −log2 e, `rcp.rn`):
   outputs are identical with `SHARPLIGHT_ATTN_GATE=0`. The gate loads come from L2 but sit at the end of every block (on the critical path of
   a < 1-wave causal grid): one-at-a-time loads cost ~9 µs per Qwen3.5-0.8B layer, batches of 8 fragments loaded ahead (`FN_GB`) ~4 µs; an L2
-  prefetch at block start gains nothing (the rows are already in L2).
+  prefetch at block start gains nothing (the rows are already in L2). Qwen3.8-27B-FP8 on the RTX PRO 6000 (#1862, 2.04-wave grid):
+  launch means 313 vs 280 + 40 µs per layer, step -0.4 to -0.9 ms, bit-exact; compare this kernel's means or the step, not its minima
+  (the plain launch has a rare fast mode that makes the fused one look slower by minima). No size rule: the fold wins at 0.75 and 2.04 waves.
 - Attention-written FP4 rows (#1276, docs/benchmarks/1276.md): from 65 rows the prompt attention (`attn_prefill_native.cu`'s `FN_F4OUT`,
   then `fp4_rescale.cu`) writes the o projection's FP4 rows when every reader of the attention output is the FP4 GEMM (found through the
   `[T, HQ · DV]` reshape: `PrefillCopyCode(..., throughReshapes: true)`). It is a launch of its own (`attention <name> fp4`, the native
