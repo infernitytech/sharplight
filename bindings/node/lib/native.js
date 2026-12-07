@@ -23,10 +23,19 @@ const engineHandle = koffi.opaque('sharplight_engine');
 const modelHandle = koffi.opaque('sharplight_model');
 const cancellationHandle = koffi.opaque('sharplight_cancellation');
 
-export const LogCallback = koffi.proto('void sharplight_log_callback(void *user_data, int32_t level, const char *category, const char *message)');
+export const LogCallback = koffi.proto(
+  'void sharplight_log_callback(void *user_data, int32_t level, const char *category, const char *message)',
+);
 export const ProgressCallback = koffi.proto('void sharplight_progress_callback(void *user_data, void *progress)');
 export const TextCallback = koffi.proto('void sharplight_text_callback(void *user_data, const char *text)');
 export const AudioCallback = koffi.proto('void sharplight_audio_callback(void *user_data, void *chunk)');
+export const TranscriptCallback = koffi.proto('void sharplight_transcript_callback(void *user_data, void *update)');
+export const ConversationTextCallback = koffi.proto(
+  'void sharplight_conversation_text_callback(void *user_data, const char *text, double time_ms)',
+);
+export const GenerationCallback = koffi.proto('void sharplight_generation_callback(void *user_data, void *progress)');
+export const AudioProgressCallback = koffi.proto('void sharplight_audio_progress_callback(void *user_data, void *progress)');
+export const AllocateCallback = koffi.proto('void *sharplight_allocate_callback(void *user_data, size_t size, size_t alignment)');
 
 // Pointers inside argument structs are plain `void *` / `const char *` fields: the code that builds an argument encodes its arrays into
 // memory of its own (Arena below), so koffi copies no nested data and nothing moves while an asynchronous call runs.
@@ -450,6 +459,794 @@ export const SpeechResult = koffi.struct('sharplight_speech_result', {
   reserved: 'uint32_t',
 });
 
+// ---- Part 2 (#2118): video parts, sessions, generation, the other text tasks, time series, audio tasks, vision, output buffers ----
+// (fields as in sharplight.h; argument structs hold `void *` only, result structs `const char *` for their strings)
+
+export const OutputAllocator = koffi.struct('sharplight_output_allocator', {
+  struct_size: 'uint32_t',
+  reserved: 'uint32_t',
+  allocate: 'void *',
+  user_data: 'void *',
+});
+
+export const Image = koffi.struct('sharplight_image', {
+  struct_size: 'uint32_t',
+  width: 'int32_t',
+  height: 'int32_t',
+  stride: 'int32_t',
+  format: 'int32_t',
+  reserved: 'uint32_t',
+  pixels: 'void *',
+});
+
+export const ChatVideo = koffi.struct('sharplight_chat_video', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  frames: 'void *',
+  frame_count: 'size_t',
+  frames_per_second: 'double',
+});
+
+export const TranscriptUpdate = koffi.struct('sharplight_transcript_update', {
+  struct_size: 'uint32_t',
+  kind: 'int32_t',
+  start_ms: 'double',
+  end_ms: 'double',
+  received_ms: 'double',
+  text: 'const char *',
+  language: 'const char *',
+});
+
+export const LiveTranscriptionOptions = koffi.struct('sharplight_live_transcription_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  language: 'void *',
+  prompt: 'void *',
+  cancellation: 'void *',
+  on_update: 'void *',
+  user_data: 'void *',
+  update_interval_ms: 'uint32_t',
+  max_pending_audio_ms: 'uint32_t',
+  agreement_passes: 'int32_t',
+  reserved: 'uint32_t',
+});
+
+export const SpeechConversationOptions = koffi.struct('sharplight_speech_conversation_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  voice: 'void *',
+  cancellation: 'void *',
+  on_text: 'void *',
+  on_audio: 'void *',
+  user_data: 'void *',
+  seed: 'uint64_t',
+  listen_after_ms: 'uint32_t',
+  chunk_frames: 'uint32_t',
+  audio_temperature: 'float',
+  audio_top_k: 'int32_t',
+  audio_top_p: 'float',
+  text_temperature: 'float',
+  text_top_k: 'int32_t',
+  text_top_p: 'float',
+});
+
+export const GenerationProgress = koffi.struct('sharplight_generation_progress', {
+  struct_size: 'uint32_t',
+  phase: 'int32_t',
+  step: 'int32_t',
+  total_steps: 'int32_t',
+  fraction: 'double',
+  preview_count: 'size_t',
+  preview_size: 'uint32_t',
+  reserved: 'uint32_t',
+  previews: 'void *',
+});
+
+export const ImageControl = koffi.struct('sharplight_image_control', {
+  struct_size: 'uint32_t',
+  mode: 'int32_t',
+  scale: 'float',
+  start: 'float',
+  end: 'float',
+  encoding: 'uint32_t',
+  image: 'void *',
+});
+
+export const ImageGenerationOptions = koffi.struct('sharplight_image_generation_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  negative_prompt: 'void *',
+  sampler: 'void *',
+  image: 'void *',
+  mask: 'void *',
+  reference_images: 'void *',
+  reference_image_count: 'size_t',
+  controls: 'void *',
+  control_count: 'size_t',
+  cancellation: 'void *',
+  on_progress: 'void *',
+  user_data: 'void *',
+  seed: 'uint64_t',
+  width: 'int32_t',
+  height: 'int32_t',
+  steps: 'int32_t',
+  count: 'int32_t',
+  preview_interval: 'int32_t',
+  guidance_scale: 'float',
+  image_guidance_scale: 'float',
+  strength: 'float',
+  aesthetic_score: 'float',
+  negative_aesthetic_score: 'float',
+  refiner_start: 'float',
+  reserved: 'uint32_t',
+  output: 'void *',
+});
+
+export const ImageGenerationResult = koffi.struct('sharplight_image_generation_result', {
+  struct_size: 'uint32_t',
+  image_size: 'uint32_t',
+  image_count: 'size_t',
+  seed: 'uint64_t',
+  total_ms: 'double',
+  images: 'void *',
+});
+
+export const ImageGenerationInfo = koffi.struct('sharplight_image_generation_info', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  width: 'int32_t',
+  height: 'int32_t',
+  steps: 'int32_t',
+  guidance_scale: 'float',
+  image_guidance_scale: 'float',
+  aesthetic_score: 'float',
+  max_reference_images: 'int32_t',
+  control_nets: 'int32_t',
+  sampler: 'const char *',
+  control_mode_count: 'size_t',
+  control_modes: 'void *',
+});
+
+export const VideoGenerationOptions = koffi.struct('sharplight_video_generation_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  negative_prompt: 'void *',
+  sampler: 'void *',
+  image: 'void *',
+  last_image: 'void *',
+  cancellation: 'void *',
+  on_progress: 'void *',
+  user_data: 'void *',
+  seed: 'uint64_t',
+  frames_per_second: 'double',
+  width: 'int32_t',
+  height: 'int32_t',
+  frames: 'int32_t',
+  steps: 'int32_t',
+  preview_interval: 'int32_t',
+  guidance_scale: 'float',
+  guidance_scale_2: 'float',
+  reserved: 'uint32_t',
+  output: 'void *',
+});
+
+export const VideoResult = koffi.struct('sharplight_video_result', {
+  struct_size: 'uint32_t',
+  frame_size: 'uint32_t',
+  frame_count: 'size_t',
+  frames_per_second: 'double',
+  seed: 'uint64_t',
+  total_ms: 'double',
+  frames: 'void *',
+  audio_samples: 'void *',
+  audio_frames: 'size_t',
+  audio_sample_rate: 'uint32_t',
+  audio_channels: 'uint32_t',
+});
+
+export const VideoGenerationInfo = koffi.struct('sharplight_video_generation_info', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  width: 'int32_t',
+  height: 'int32_t',
+  frames: 'int32_t',
+  steps: 'int32_t',
+  frames_per_second: 'double',
+  guidance_scale: 'float',
+  size_multiple: 'int32_t',
+  frame_step: 'int32_t',
+  reserved: 'uint32_t',
+  sampler: 'const char *',
+  negative_prompt: 'const char *',
+});
+
+export const VideoEnhancementOptions = koffi.struct('sharplight_video_enhancement_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  on_progress: 'void *',
+  user_data: 'void *',
+  seed: 'uint64_t',
+  frames_per_second: 'double',
+  width: 'int32_t',
+  height: 'int32_t',
+  scale: 'float',
+  frames_per_batch: 'int32_t',
+  color_correction: 'int32_t',
+  reserved: 'uint32_t',
+  output: 'void *',
+});
+
+export const VideoEnhancementInfo = koffi.struct('sharplight_video_enhancement_info', {
+  struct_size: 'uint32_t',
+  color_correction: 'int32_t',
+  scale: 'float',
+  frames_per_batch: 'int32_t',
+  size_multiple: 'int32_t',
+  frame_multiple: 'int32_t',
+});
+
+export const MeshView = koffi.struct('sharplight_mesh_view', {
+  struct_size: 'uint32_t',
+  side: 'int32_t',
+  image: 'void *',
+  foreground: 'void *',
+});
+
+export const MeshGenerationOptions = koffi.struct('sharplight_mesh_generation_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  prompt: 'void *',
+  cancellation: 'void *',
+  on_progress: 'void *',
+  user_data: 'void *',
+  seed: 'uint64_t',
+  resolution: 'int32_t',
+  steps: 'int32_t',
+  guidance_scale: 'float',
+  foreground_ratio: 'float',
+  output: 'void *',
+});
+
+export const MeshResult = koffi.struct('sharplight_mesh_result', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  vertex_count: 'size_t',
+  triangle_count: 'size_t',
+  seed: 'uint64_t',
+  total_ms: 'double',
+  positions: 'void *',
+  normals: 'void *',
+  colors: 'void *',
+  indices: 'void *',
+  glb: 'void *',
+  glb_size: 'size_t',
+});
+
+export const MeshGenerationInfo = koffi.struct('sharplight_mesh_generation_info', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  max_images: 'int32_t',
+  steps: 'int32_t',
+  guidance_scale: 'float',
+  resolution: 'int32_t',
+});
+
+export const MultiVectorOptions = koffi.struct('sharplight_multi_vector_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  output: 'void *',
+});
+
+export const MultiVectorResult = koffi.struct('sharplight_multi_vector_result', {
+  struct_size: 'uint32_t',
+  dimensions: 'uint32_t',
+  count: 'size_t',
+  total_tokens: 'uint64_t',
+  total_ms: 'double',
+  offsets: 'void *',
+  vectors: 'void *',
+  token_ids: 'void *',
+  token_counts: 'void *',
+});
+
+export const SparseEmbeddingOptions = koffi.struct('sharplight_sparse_embedding_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  max_entries: 'int32_t',
+  reserved: 'uint32_t',
+});
+
+export const SparseEmbeddingResult = koffi.struct('sharplight_sparse_embedding_result', {
+  struct_size: 'uint32_t',
+  vocabulary_size: 'uint32_t',
+  count: 'size_t',
+  total_tokens: 'uint64_t',
+  total_ms: 'double',
+  offsets: 'void *',
+  indices: 'void *',
+  weights: 'void *',
+  token_counts: 'void *',
+});
+
+export const ZeroShotOptions = koffi.struct('sharplight_zero_shot_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  hypothesis_template: 'void *',
+  cancellation: 'void *',
+});
+
+export const Entity = koffi.struct('sharplight_entity', {
+  struct_size: 'uint32_t',
+  token_index: 'int32_t',
+  start: 'size_t',
+  end: 'size_t',
+  score: 'float',
+  reserved: 'uint32_t',
+  label: 'const char *',
+  text: 'const char *',
+});
+
+export const TextEntities = koffi.struct('sharplight_text_entities', {
+  struct_size: 'uint32_t',
+  entity_size: 'uint32_t',
+  entity_count: 'size_t',
+  entities: 'void *',
+  token_count: 'int32_t',
+  reserved: 'uint32_t',
+});
+
+export const EntityResult = koffi.struct('sharplight_entity_result', {
+  struct_size: 'uint32_t',
+  text_size: 'uint32_t',
+  text_count: 'size_t',
+  total_ms: 'double',
+  texts: 'void *',
+});
+
+export const TokenClassificationOptions = koffi.struct('sharplight_token_classification_options', {
+  struct_size: 'uint32_t',
+  aggregation: 'uint32_t',
+  cancellation: 'void *',
+  ignore_labels: 'void *',
+  ignore_label_count: 'size_t',
+});
+
+export const EntityOptions = koffi.struct('sharplight_entity_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  threshold: 'float',
+  reserved: 'uint32_t',
+});
+
+export const PromptSegment = koffi.struct('sharplight_prompt_segment', {
+  text: 'void *',
+  role: 'uint32_t',
+  kind: 'uint32_t',
+});
+
+export const SpanScoringOptions = koffi.struct('sharplight_span_scoring_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  images: 'void *',
+  image_count: 'size_t',
+});
+
+export const SpanScoringResult = koffi.struct('sharplight_span_scoring_result', {
+  struct_size: 'uint32_t',
+  question_count: 'uint32_t',
+  option_count: 'size_t',
+  total_ms: 'double',
+  scores: 'void *',
+  probabilities: 'void *',
+  option_questions: 'void *',
+  best_options: 'void *',
+  token_count: 'int32_t',
+  reserved: 'uint32_t',
+});
+
+export const DecisionOption = koffi.struct('sharplight_decision_option', {
+  key: 'void *',
+  description: 'void *',
+});
+
+export const DecisionQuestion = koffi.struct('sharplight_decision_question', {
+  id: 'void *',
+  kind: 'uint32_t',
+  reserved: 'uint32_t',
+  instructions: 'void *',
+  options: 'void *',
+  option_count: 'size_t',
+});
+
+export const DecisionOptions = koffi.struct('sharplight_decision_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  format: 'uint32_t',
+  reserved: 'uint32_t',
+  cancellation: 'void *',
+  images: 'void *',
+  image_count: 'size_t',
+});
+
+export const DecisionAnswer = koffi.struct('sharplight_decision_answer', {
+  struct_size: 'uint32_t',
+  kind: 'uint32_t',
+  id: 'const char *',
+  choice: 'const char *',
+  score: 'double',
+  confidence: 'double',
+  probability_true: 'double',
+  option_count: 'size_t',
+  option_keys: 'void *',
+  probabilities: 'void *',
+});
+
+export const DecisionResult = koffi.struct('sharplight_decision_result', {
+  struct_size: 'uint32_t',
+  answer_size: 'uint32_t',
+  answer_count: 'size_t',
+  total_ms: 'double',
+  answers: 'void *',
+  input_tokens: 'int32_t',
+  reserved: 'uint32_t',
+});
+
+export const Series = koffi.struct('sharplight_series', {
+  values: 'void *',
+  length: 'size_t',
+});
+
+export const Covariate = koffi.struct('sharplight_covariate', {
+  name: 'void *',
+  history: 'void *',
+  history_length: 'size_t',
+  future: 'void *',
+  future_length: 'size_t',
+});
+
+export const ForecastOptions = koffi.struct('sharplight_forecast_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  quantile_levels: 'void *',
+  quantile_level_count: 'size_t',
+  covariates: 'void *',
+  covariate_count: 'size_t',
+  seed: 'uint64_t',
+  horizon: 'int32_t',
+  samples: 'int32_t',
+  temperature: 'float',
+  top_k: 'int32_t',
+  patch_size: 'int32_t',
+  reserved: 'uint32_t',
+});
+
+export const Forecast = koffi.struct('sharplight_forecast', {
+  struct_size: 'uint32_t',
+  horizon: 'uint32_t',
+  quantile_count: 'size_t',
+  quantile_levels: 'void *',
+  quantiles: 'void *',
+  mean: 'void *',
+});
+
+export const ForecastResult = koffi.struct('sharplight_forecast_result', {
+  struct_size: 'uint32_t',
+  forecast_size: 'uint32_t',
+  count: 'size_t',
+  total_ms: 'double',
+  forecasts: 'void *',
+});
+
+export const AudioProgress = koffi.struct('sharplight_audio_progress', {
+  struct_size: 'uint32_t',
+  reserved: 'uint32_t',
+  step: 'uint64_t',
+  total_steps: 'uint64_t',
+  fraction: 'double',
+  elapsed_ms: 'double',
+});
+
+export const AudioResult = koffi.struct('sharplight_audio_result', {
+  struct_size: 'uint32_t',
+  channels: 'uint32_t',
+  frames: 'size_t',
+  duration_ms: 'double',
+  total_ms: 'double',
+  samples: 'void *',
+  sample_rate: 'uint32_t',
+  reserved: 'uint32_t',
+  seed: 'uint64_t',
+});
+
+export const VadOptions = koffi.struct('sharplight_vad_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  threshold: 'float',
+  negative_threshold: 'float',
+  min_speech_ms: 'uint32_t',
+  max_speech_ms: 'uint32_t',
+  min_silence_ms: 'uint32_t',
+  speech_pad_ms: 'uint32_t',
+});
+
+export const VoiceSegment = koffi.struct('sharplight_voice_segment', {
+  struct_size: 'uint32_t',
+  probability: 'float',
+  start_ms: 'double',
+  end_ms: 'double',
+  start_frame: 'uint64_t',
+  end_frame: 'uint64_t',
+});
+
+export const VadResult = koffi.struct('sharplight_vad_result', {
+  struct_size: 'uint32_t',
+  segment_size: 'uint32_t',
+  segment_count: 'size_t',
+  segments: 'void *',
+  probability_count: 'size_t',
+  probabilities: 'void *',
+  frame_ms: 'double',
+  duration_ms: 'double',
+  total_ms: 'double',
+});
+
+export const AudioEmbeddingOptions = koffi.struct('sharplight_audio_embedding_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  long_audio: 'int32_t',
+  reserved: 'uint32_t',
+  output: 'void *',
+});
+
+export const AudioClassificationOptions = koffi.struct('sharplight_audio_classification_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  top_k: 'int32_t',
+  long_audio: 'int32_t',
+});
+
+export const AudioClassificationResult = koffi.struct('sharplight_audio_classification_result', {
+  struct_size: 'uint32_t',
+  label_size: 'uint32_t',
+  label_count: 'size_t',
+  labels: 'void *',
+  total_ms: 'double',
+});
+
+export const SeparationOptions = koffi.struct('sharplight_separation_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  on_progress: 'void *',
+  user_data: 'void *',
+  overlap: 'float',
+  reserved: 'uint32_t',
+  output: 'void *',
+});
+
+export const AudioStem = koffi.struct('sharplight_audio_stem', {
+  struct_size: 'uint32_t',
+  channels: 'uint32_t',
+  frames: 'size_t',
+  name: 'const char *',
+  samples: 'void *',
+  sample_rate: 'uint32_t',
+  reserved: 'uint32_t',
+});
+
+export const SeparationResult = koffi.struct('sharplight_separation_result', {
+  struct_size: 'uint32_t',
+  stem_size: 'uint32_t',
+  stem_count: 'size_t',
+  stems: 'void *',
+  total_ms: 'double',
+});
+
+export const AudioCodecOptions = koffi.struct('sharplight_audio_codec_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  codebooks: 'int32_t',
+  reserved: 'uint32_t',
+  output: 'void *',
+});
+
+export const AudioCodes = koffi.struct('sharplight_audio_codes', {
+  struct_size: 'uint32_t',
+  codebooks: 'uint32_t',
+  frames: 'size_t',
+  codes: 'void *',
+  scale_count: 'size_t',
+  scales: 'void *',
+  frame_rate: 'double',
+  total_ms: 'double',
+  sample_rate: 'uint32_t',
+  channels: 'uint32_t',
+  codebook_count: 'uint32_t',
+  codebook_size: 'uint32_t',
+});
+
+export const MusicOptions = koffi.struct('sharplight_music_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  on_progress: 'void *',
+  on_audio: 'void *',
+  user_data: 'void *',
+  melody_samples: 'void *',
+  melody_frames: 'size_t',
+  seed: 'uint64_t',
+  melody_sample_rate: 'uint32_t',
+  melody_channels: 'uint32_t',
+  duration_ms: 'uint32_t',
+  guidance_scale: 'float',
+  temperature: 'float',
+  top_k: 'int32_t',
+  top_p: 'float',
+  reserved: 'uint32_t',
+  output: 'void *',
+});
+
+export const AudioGenerationOptions = koffi.struct('sharplight_audio_generation_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  on_progress: 'void *',
+  user_data: 'void *',
+  negative_prompt: 'void *',
+  lyrics: 'void *',
+  language: 'void *',
+  seed: 'uint64_t',
+  duration_ms: 'uint32_t',
+  steps: 'int32_t',
+  guidance_scale: 'float',
+  shift: 'float',
+  output: 'void *',
+});
+
+export const VisionOptions = koffi.struct('sharplight_vision_options', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  cancellation: 'void *',
+  mode: 'void *',
+  input: 'void *',
+  top_k: 'int32_t',
+  max_detections: 'int32_t',
+  score_threshold: 'float',
+  nms_iou: 'float',
+  max_tokens: 'int32_t',
+  tile_size: 'int32_t',
+  tile_padding: 'int32_t',
+  reserved: 'uint32_t',
+  output: 'void *',
+});
+
+export const ImageClassificationResult = koffi.struct('sharplight_image_classification_result', {
+  struct_size: 'uint32_t',
+  label_size: 'uint32_t',
+  label_count: 'size_t',
+  total_ms: 'double',
+  labels: 'void *',
+});
+
+export const DetectedObject = koffi.struct('sharplight_detected_object', {
+  struct_size: 'uint32_t',
+  class_index: 'int32_t',
+  score: 'float',
+  x: 'float',
+  y: 'float',
+  width: 'float',
+  height: 'float',
+  reading_order: 'int32_t',
+  label: 'const char *',
+  mask: Image,
+});
+
+export const DetectionResult = koffi.struct('sharplight_detection_result', {
+  struct_size: 'uint32_t',
+  object_size: 'uint32_t',
+  object_count: 'size_t',
+  total_ms: 'double',
+  objects: 'void *',
+});
+
+export const DepthResult = koffi.struct('sharplight_depth_result', {
+  struct_size: 'uint32_t',
+  width: 'int32_t',
+  height: 'int32_t',
+  min: 'float',
+  max: 'float',
+  reserved: 'uint32_t',
+  total_ms: 'double',
+  values: 'void *',
+});
+
+export const SegmentPoint = koffi.struct('sharplight_segment_point', {
+  x: 'float',
+  y: 'float',
+  positive: 'int32_t',
+  reserved: 'uint32_t',
+});
+
+export const SegmentPrompt = koffi.struct('sharplight_segment_prompt', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  points: 'void *',
+  point_count: 'size_t',
+  box_x1: 'float',
+  box_y1: 'float',
+  box_x2: 'float',
+  box_y2: 'float',
+});
+
+export const SegmentMask = koffi.struct('sharplight_segment_mask', {
+  struct_size: 'uint32_t',
+  score: 'float',
+  area: 'uint64_t',
+  mask: Image,
+});
+
+export const SegmentationResult = koffi.struct('sharplight_segmentation_result', {
+  struct_size: 'uint32_t',
+  mask_size: 'uint32_t',
+  mask_count: 'size_t',
+  total_ms: 'double',
+  object_score: 'float',
+  reserved: 'uint32_t',
+  masks: 'void *',
+});
+
+export const SemanticResult = koffi.struct('sharplight_semantic_result', {
+  struct_size: 'uint32_t',
+  width: 'int32_t',
+  height: 'int32_t',
+  class_count: 'int32_t',
+  total_ms: 'double',
+  classes: 'void *',
+  class_names: 'void *',
+  logits: 'void *',
+  logits_width: 'int32_t',
+  logits_height: 'int32_t',
+  alpha: 'void *',
+});
+
+export const TextRegion = koffi.struct('sharplight_text_region', {
+  struct_size: 'uint32_t',
+  flags: 'uint32_t',
+  x: 'float',
+  y: 'float',
+  width: 'float',
+  height: 'float',
+  confidence: 'float',
+  reserved: 'uint32_t',
+  text: 'const char *',
+});
+
+export const TextRecognitionResult = koffi.struct('sharplight_text_recognition_result', {
+  struct_size: 'uint32_t',
+  region_size: 'uint32_t',
+  region_count: 'size_t',
+  total_ms: 'double',
+  text: 'const char *',
+  regions: 'void *',
+});
+
+export const UpscaleResult = koffi.struct('sharplight_upscale_result', {
+  struct_size: 'uint32_t',
+  scale: 'int32_t',
+  total_ms: 'double',
+  image: Image,
+});
+
 /** Every struct of this file by its C name (the struct-size test compares them with sizeof in C). */
 export const STRUCTS = {
   sharplight_engine_options: EngineOptions,
@@ -486,6 +1283,77 @@ export const STRUCTS = {
   sharplight_classification_result: ClassificationResult,
   sharplight_speech_options: SpeechOptions,
   sharplight_speech_result: SpeechResult,
+  sharplight_output_allocator: OutputAllocator,
+  sharplight_image: Image,
+  sharplight_chat_video: ChatVideo,
+  sharplight_transcript_update: TranscriptUpdate,
+  sharplight_live_transcription_options: LiveTranscriptionOptions,
+  sharplight_speech_conversation_options: SpeechConversationOptions,
+  sharplight_generation_progress: GenerationProgress,
+  sharplight_image_control: ImageControl,
+  sharplight_image_generation_options: ImageGenerationOptions,
+  sharplight_image_generation_result: ImageGenerationResult,
+  sharplight_image_generation_info: ImageGenerationInfo,
+  sharplight_video_generation_options: VideoGenerationOptions,
+  sharplight_video_result: VideoResult,
+  sharplight_video_generation_info: VideoGenerationInfo,
+  sharplight_video_enhancement_options: VideoEnhancementOptions,
+  sharplight_video_enhancement_info: VideoEnhancementInfo,
+  sharplight_mesh_view: MeshView,
+  sharplight_mesh_generation_options: MeshGenerationOptions,
+  sharplight_mesh_result: MeshResult,
+  sharplight_mesh_generation_info: MeshGenerationInfo,
+  sharplight_multi_vector_options: MultiVectorOptions,
+  sharplight_multi_vector_result: MultiVectorResult,
+  sharplight_sparse_embedding_options: SparseEmbeddingOptions,
+  sharplight_sparse_embedding_result: SparseEmbeddingResult,
+  sharplight_zero_shot_options: ZeroShotOptions,
+  sharplight_entity: Entity,
+  sharplight_text_entities: TextEntities,
+  sharplight_entity_result: EntityResult,
+  sharplight_token_classification_options: TokenClassificationOptions,
+  sharplight_entity_options: EntityOptions,
+  sharplight_prompt_segment: PromptSegment,
+  sharplight_span_scoring_options: SpanScoringOptions,
+  sharplight_span_scoring_result: SpanScoringResult,
+  sharplight_decision_option: DecisionOption,
+  sharplight_decision_question: DecisionQuestion,
+  sharplight_decision_options: DecisionOptions,
+  sharplight_decision_answer: DecisionAnswer,
+  sharplight_decision_result: DecisionResult,
+  sharplight_series: Series,
+  sharplight_covariate: Covariate,
+  sharplight_forecast_options: ForecastOptions,
+  sharplight_forecast: Forecast,
+  sharplight_forecast_result: ForecastResult,
+  sharplight_audio_progress: AudioProgress,
+  sharplight_audio_result: AudioResult,
+  sharplight_vad_options: VadOptions,
+  sharplight_voice_segment: VoiceSegment,
+  sharplight_vad_result: VadResult,
+  sharplight_audio_embedding_options: AudioEmbeddingOptions,
+  sharplight_audio_classification_options: AudioClassificationOptions,
+  sharplight_audio_classification_result: AudioClassificationResult,
+  sharplight_separation_options: SeparationOptions,
+  sharplight_audio_stem: AudioStem,
+  sharplight_separation_result: SeparationResult,
+  sharplight_audio_codec_options: AudioCodecOptions,
+  sharplight_audio_codes: AudioCodes,
+  sharplight_music_options: MusicOptions,
+  sharplight_audio_generation_options: AudioGenerationOptions,
+  sharplight_vision_options: VisionOptions,
+  sharplight_image_classification_result: ImageClassificationResult,
+  sharplight_detected_object: DetectedObject,
+  sharplight_detection_result: DetectionResult,
+  sharplight_depth_result: DepthResult,
+  sharplight_segment_point: SegmentPoint,
+  sharplight_segment_prompt: SegmentPrompt,
+  sharplight_segment_mask: SegmentMask,
+  sharplight_segmentation_result: SegmentationResult,
+  sharplight_semantic_result: SemanticResult,
+  sharplight_text_region: TextRegion,
+  sharplight_text_recognition_result: TextRecognitionResult,
+  sharplight_upscale_result: UpscaleResult,
 };
 
 // ---- Functions ------------------------------------------------------------------------------------------------------------------
@@ -498,8 +1366,10 @@ const PROTOTYPES = {
   sharplight_engine_create: 'int32_t sharplight_engine_create(void *options, _Out_ void **engine, _Out_ void **error)',
   sharplight_engine_destroy: 'int32_t sharplight_engine_destroy(void *engine, _Out_ void **error)',
   sharplight_engine_get_devices: 'int32_t sharplight_engine_get_devices(void *engine, _Out_ void **devices, _Out_ void **error)',
-  sharplight_engine_select_device: 'int32_t sharplight_engine_select_device(void *engine, void *selection, _Out_ void **device, _Out_ void **error)',
-  sharplight_engine_get_restart_required: 'int32_t sharplight_engine_get_restart_required(void *engine, _Out_ void **result, _Out_ void **error)',
+  sharplight_engine_select_device:
+    'int32_t sharplight_engine_select_device(void *engine, void *selection, _Out_ void **device, _Out_ void **error)',
+  sharplight_engine_get_restart_required:
+    'int32_t sharplight_engine_get_restart_required(void *engine, _Out_ void **result, _Out_ void **error)',
   sharplight_engine_plan_fit: 'int32_t sharplight_engine_plan_fit(void *engine, void *options, _Out_ void **fit, _Out_ void **error)',
   sharplight_engine_precompile:
     'int32_t sharplight_engine_precompile(void *engine, void *model, void *options, _Out_ void **result, _Out_ void **error)',
@@ -507,7 +1377,8 @@ const PROTOTYPES = {
   sharplight_model_load: 'int32_t sharplight_model_load(void *model, void *options, _Out_ void **error)',
   sharplight_model_unload: 'int32_t sharplight_model_unload(void *model, uint32_t drain_ms, _Out_ void **error)',
   sharplight_model_get_info: 'int32_t sharplight_model_get_info(void *model, _Out_ void **info, _Out_ void **error)',
-  sharplight_model_get_load_statistics: 'int32_t sharplight_model_get_load_statistics(void *model, _Out_ void **statistics, _Out_ void **error)',
+  sharplight_model_get_load_statistics:
+    'int32_t sharplight_model_get_load_statistics(void *model, _Out_ void **statistics, _Out_ void **error)',
   sharplight_model_get_task_info: 'int32_t sharplight_model_get_task_info(void *model, _Out_ void **info, _Out_ void **error)',
   sharplight_model_destroy: 'int32_t sharplight_model_destroy(void *model, _Out_ void **error)',
   sharplight_cancellation_create: 'int32_t sharplight_cancellation_create(_Out_ void **cancellation, _Out_ void **error)',
@@ -525,25 +1396,92 @@ const PROTOTYPES = {
     'int32_t sharplight_model_classify_text(void *model, void *texts, void *pairs, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
   sharplight_model_synthesize_speech:
     'int32_t sharplight_model_synthesize_speech(void *model, void *text, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_live_transcription_start:
+    'int32_t sharplight_live_transcription_start(void *model, void *options, _Out_ void **live, _Out_ void **error)',
+  sharplight_live_transcription_push:
+    'int32_t sharplight_live_transcription_push(void *live, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, _Out_ void **error)',
+  sharplight_live_transcription_finish: 'int32_t sharplight_live_transcription_finish(void *live, _Out_ void **error)',
+  sharplight_speech_conversation_start:
+    'int32_t sharplight_speech_conversation_start(void *model, void *options, _Out_ void **conversation, _Out_ void **error)',
+  sharplight_speech_conversation_push:
+    'int32_t sharplight_speech_conversation_push(void *conversation, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, _Out_ void **error)',
+  sharplight_speech_conversation_finish: 'int32_t sharplight_speech_conversation_finish(void *conversation, _Out_ void **error)',
+  sharplight_model_get_image_generation_info:
+    'int32_t sharplight_model_get_image_generation_info(void *model, _Out_ void **info, _Out_ void **error)',
+  sharplight_model_generate_image:
+    'int32_t sharplight_model_generate_image(void *model, void *prompt, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_get_video_generation_info:
+    'int32_t sharplight_model_get_video_generation_info(void *model, _Out_ void **info, _Out_ void **error)',
+  sharplight_model_generate_video:
+    'int32_t sharplight_model_generate_video(void *model, void *prompt, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_get_video_enhancement_info:
+    'int32_t sharplight_model_get_video_enhancement_info(void *model, _Out_ void **info, _Out_ void **error)',
+  sharplight_model_enhance_video:
+    'int32_t sharplight_model_enhance_video(void *model, void *frames, size_t frame_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_get_mesh_generation_info:
+    'int32_t sharplight_model_get_mesh_generation_info(void *model, _Out_ void **info, _Out_ void **error)',
+  sharplight_model_generate_mesh:
+    'int32_t sharplight_model_generate_mesh(void *model, void *views, size_t view_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_embed_multi_vector:
+    'int32_t sharplight_model_embed_multi_vector(void *model, void *texts, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_embed_sparse:
+    'int32_t sharplight_model_embed_sparse(void *model, void *texts, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_classify_zero_shot:
+    'int32_t sharplight_model_classify_zero_shot(void *model, void *texts, size_t count, void *labels, size_t label_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_classify_tokens:
+    'int32_t sharplight_model_classify_tokens(void *model, void *texts, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_extract_entities:
+    'int32_t sharplight_model_extract_entities(void *model, void *texts, size_t count, void *labels, size_t label_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_score_spans:
+    'int32_t sharplight_model_score_spans(void *model, void *segments, size_t segment_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_decide:
+    'int32_t sharplight_model_decide(void *model, void *state, void *questions, size_t question_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_forecast:
+    'int32_t sharplight_model_forecast(void *model, void *series, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_detect_voice:
+    'int32_t sharplight_model_detect_voice(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_embed_audio:
+    'int32_t sharplight_model_embed_audio(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_embed_audio_text:
+    'int32_t sharplight_model_embed_audio_text(void *model, void *texts, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_classify_audio:
+    'int32_t sharplight_model_classify_audio(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *labels, size_t label_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_separate_audio:
+    'int32_t sharplight_model_separate_audio(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_encode_audio:
+    'int32_t sharplight_model_encode_audio(void *model, void *samples, size_t frames, uint32_t sample_rate, uint32_t channels, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_decode_audio:
+    'int32_t sharplight_model_decode_audio(void *model, void *codes, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_generate_music:
+    'int32_t sharplight_model_generate_music(void *model, void *prompt, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_generate_audio:
+    'int32_t sharplight_model_generate_audio(void *model, void *prompt, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_classify_image:
+    'int32_t sharplight_model_classify_image(void *model, void *image, void *candidates, size_t candidate_count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_embed_images:
+    'int32_t sharplight_model_embed_images(void *model, void *images, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_embed_image_texts:
+    'int32_t sharplight_model_embed_image_texts(void *model, void *texts, size_t count, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_detect_objects:
+    'int32_t sharplight_model_detect_objects(void *model, void *image, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_estimate_depth:
+    'int32_t sharplight_model_estimate_depth(void *model, void *image, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_segment_image:
+    'int32_t sharplight_model_segment_image(void *model, void *image, void *prompt, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_encode_image:
+    'int32_t sharplight_model_encode_image(void *model, void *image, void *options, _Out_ void **encoded, _Out_ void **error)',
+  sharplight_segmentation_image_segment:
+    'int32_t sharplight_segmentation_image_segment(void *encoded, void *prompt, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_segmentation_image_size:
+    'int32_t sharplight_segmentation_image_size(void *encoded, _Out_ int32_t *width, _Out_ int32_t *height, _Out_ void **error)',
+  sharplight_segmentation_image_destroy: 'int32_t sharplight_segmentation_image_destroy(void *encoded, _Out_ void **error)',
+  sharplight_model_segment_semantic:
+    'int32_t sharplight_model_segment_semantic(void *model, void *image, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_recognize_text:
+    'int32_t sharplight_model_recognize_text(void *model, void *image, void *options, _Out_ void **result, _Out_ void **error)',
+  sharplight_model_upscale_image:
+    'int32_t sharplight_model_upscale_image(void *model, void *image, void *options, _Out_ void **result, _Out_ void **error)',
 };
-
-/** Functions of the C API this package does not call yet (they are present in an ABI 2 library: the load checks them too). */
-const OTHER_FUNCTIONS = [
-  'sharplight_live_transcription_start',
-  'sharplight_live_transcription_push',
-  'sharplight_live_transcription_finish',
-  'sharplight_speech_conversation_start',
-  'sharplight_speech_conversation_push',
-  'sharplight_speech_conversation_finish',
-  'sharplight_model_generate_image',
-  'sharplight_model_embed_multi_vector',
-  'sharplight_model_embed_sparse',
-  'sharplight_model_classify_zero_shot',
-  'sharplight_model_classify_tokens',
-  'sharplight_model_extract_entities',
-  'sharplight_model_score_spans',
-  'sharplight_model_decide',
-];
 
 let loaded = null;
 let requestedPath = null;
@@ -621,13 +1559,6 @@ export function api() {
     const abi = fn.sharplight_abi_version();
     if (abi !== ABI_VERSION) {
       throw new SharplightError('abi_mismatch', `${candidate} has ABI ${abi}; these bindings need ABI ${ABI_VERSION}`);
-    }
-    for (const name of OTHER_FUNCTIONS) {
-      try {
-        library.func(`void ${name}()`);
-      } catch {
-        throw new SharplightError('abi_mismatch', `${candidate} has no ${name}: not an ABI ${ABI_VERSION} Sharplight library`);
-      }
     }
     loaded = { path: candidate, fn };
     return loaded;

@@ -33,13 +33,21 @@ tools, tool choice, JSON schema / object, thinking, seed, sampling, penalties, l
 reranking, text / zero-shot / token classification, entities, span scoring, decisions, speech synthesis; time series; voice activity, audio
 embeddings and classification, separation, codec, music and audio generation; vision (classification, embeddings, detection, depth,
 promptable and semantic segmentation, OCR, upscaling); image / video / 3D generation and video enhancement; output buffers; WAV helpers.
-Follow-up: #2117 (CI on every runtime with GCC / Clang / MSVC, the headers in the C API package).
 
 ## Design
 
 - **Linked, not loaded.** Unlike the Rust crates (run-time loading), the C++ bindings link `Sharplight.Native` like any C library: the
-  header's `SHARPLIGHT_API` is `dllimport` on Windows, and C++ consumers expect a link dependency. CMake finds the library through
-  `SHARPLIGHT_ROOT` (an unpacked C API package) or `SHARPLIGHT_LIBRARY` (its folder, as for Python and Rust).
+  header's `SHARPLIGHT_API` is `dllimport` on Windows, and C++ consumers expect a link dependency. `bindings/cpp/CMakeLists.txt` finds the
+  library through `SHARPLIGHT_ROOT` (an unpacked C API package) or `SHARPLIGHT_LIBRARY` (its folder, as for Python and Rust); on Windows
+  `find_library` finds the import library `lib/Sharplight.Native.lib` and the DLL next to it.
+- **Shipped in the C API package** (#2117): `include/sharplight/*.hpp` beside `sharplight.h`, and a CMake package config
+  `lib/cmake/Sharplight/SharplightConfig.cmake` (source: `bindings/cpp/cmake/`, copied by `packaging/c-api/package.sh`, which writes
+  `SharplightConfigVersion.cmake` from `SharplightConfigVersion.cmake.in`: the release's major.minor.patch, a request matches the same
+  major.minor at or below it). `find_package(Sharplight)` gives the imported targets `sharplight::native` (SHARED IMPORTED; Windows
+  `IMPORTED_IMPLIB`; Linux / Android `IMPORTED_NO_SONAME`, since the library has no SONAME and linking it by path would record the absolute path
+  in `DT_NEEDED`) and `sharplight::cpp`, plus `sharplight_copy_runtime(target)` (`lib/` without import libraries next to the target, a
+  global property so it works from any directory). The NuGet package `Sharplight.Native` carries the headers in `build/native/include/sharplight/`.
+  The checkout's CMakeLists defines the same targets and function, so tests and examples build the same way in both modes.
 - **Header-only.** No compiled part, so no ABI of its own: the bindings compile into the host with its compiler and standard library. Every
   function is `inline`; C callbacks are `inline` trampolines with `SHARPLIGHT_CALL`.
 - **Handles** are `std::shared_ptr`s of small state objects: `Engine` (engine handle + log callback, which the C library calls until
@@ -78,7 +86,18 @@ dotnet publish src/Sharplight.Native -c Release -r osx-arm64 -o out
 export SHARPLIGHT_LIBRARY=$PWD/out
 bindings/cpp/tools/test.sh                 # c++ -std=c++17 -Werror ...: tests/library_tests.cpp and examples/chat.cpp, then the tests
 # or CMake: cmake -S bindings/cpp -B build && cmake --build build && (cd build && ctest --output-on-failure)
+# against a release package: SHARPLIGHT_ROOT=<package> cmake ...; -DSHARPLIGHT_CPP_FROM_PACKAGE=ON takes the package's headers and config
+bindings/cpp/tools/ci-test.sh <package>     # what CI runs: every compiler of the platform, then the package mode
 ```
+
+CI (#2117): c-api.yml's build job runs `bindings/cpp/tools/ci-test.sh` against each runtime's package after its smoke tests (step "C++
+bindings", annotation `aot-step <rid> cpp`): GCC 13 and Clang 18 on linux-x64 / linux-arm64, Apple clang on osx-arm64, MSVC (`/W4 /WX
+/permissive- /utf-8`, Visual Studio generator, DLLs copied next to the tests) on win-x64 / win-arm64, each configuring the checkout with
+`SHARPLIGHT_ROOT=<package>` and then once with `SHARPLIGHT_CPP_FROM_PACKAGE=ON`; the smoke model SmolLM2-135M-Instruct Q8_0 and
+whisper-tiny.en on the CPU (speech synthesis and classification skip). Warning rules the headers follow for GCC / MSVC: constructor
+parameters never share a member's name (GCC `-Wshadow`, MSVC C4458; `role_`), flags are built with `detail::flag(on, SHARPLIGHT_X)` instead of
+`on ? SHARPLIGHT_X : 0u` (enum / int conditional, GCC `-Wextra`), environment variables through `detail::env` (`std::getenv` is C4996 on
+MSVC), and no deprecated CRT calls (`fopen`, `strcpy`, ...).
 
 Models: the `SHARPLIGHT_TEST_*` variables of the Rust tests (header of `tests/library_tests.cpp`; default `~/models` paths, missing ones
 skip; `SHARPLIGHT_TEST_DEVICE`, default `cpu`). `sharplight_tests <filter>` runs the tests whose name contains the filter.
@@ -88,4 +107,9 @@ Qwen3-0.6B Q4_K_M as chat / embedding model, nli-deberta-v3-xsmall as classifier
 models of `models/text-task-session-slm-issue-2104.tar.gz`, the vision models of `models/vision-slm-issue-2105.tar.gz` and the tiny task
 models of `models/python-task-models-issue-2046.tar.gz` (artifact store; extract into `~/models`). Skipped for lack of a model: audio
 embeddings, separation, music generation, OCR, upscaling, video enhancement, 3D generation. The headers compile without warnings at
-`-std=c++17` with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion`. GCC and MSVC are untested so far (#2117).
+`-std=c++17`, `c++20` and `c++23` with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion`, and on their own.
+On linux-x64 (#2117, 2026-12-07, library built from 0560bc05 and packaged with `package.sh`): GCC 13.3 and clang 22.1 at `c++17` / `c++20` /
+`c++23` without warnings; `ci-test.sh` with each compiler (checkout and package modes) 33 passed, 2 skipped (classifier, speech synthesis)
+with SmolLM2-135M Q8_0 and whisper-tiny.en (first part only). The headers' Windows branches compile with clang for x86_64-windows-gnu; MSVC
+itself first runs in CI.
+

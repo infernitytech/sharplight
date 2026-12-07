@@ -113,8 +113,7 @@ struct Register {
     void name()
 
 std::string env(const char *name) {
-    const char *value = std::getenv(name);
-    return value != nullptr ? std::string(value) : std::string();
+    return sl::detail::env(name);
 }
 
 fs::path home() {

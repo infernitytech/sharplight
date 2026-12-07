@@ -18,7 +18,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | Python (#2038) | the `sharplight` Python package over this API (`bindings/python`, [python.md](python.md)), wheels with the library per runtime | first part done |
 | Rust (#2089) | the `sharplight-sys` (bindgen, run-time loading) and safe `sharplight` crates over this API (`bindings/rust`, [rust.md](rust.md)) | first part done |
 | C++ (#2090, #2116) | header-only C++17 bindings over this API (`bindings/cpp`, CMake target `sharplight::cpp`, [cpp.md](cpp.md)) | complete |
-| Node.js, Bun, Deno (#2091, #2094) | the `sharplight` npm package over this API through koffi (`bindings/node`, [node.md](node.md)): promises, async-iterable streams, `AbortSignal` | first part done |
+| Node.js, Bun, Deno (#2091, #2094, #2118) | the `sharplight` npm package over this API through koffi (`bindings/node`, [node.md](node.md)): promises, async-iterable streams and sessions, `AbortSignal`, output buffers | the whole API (packaging: #2119) |
 
 ## Build and files
 
@@ -77,12 +77,14 @@ stay the library alone.
 The Linux builds link against an older sysroot than the runner's (below, #697). Each build is shipped two ways, with the same files:
 
 - **Release assets** (GitHub release `v<version>`, release branches only): `sharplight-c-<version>-<rid>.tar.gz` (`.zip` on Windows)
-  with `include/sharplight.h`, `lib/` (the table above), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses/` and a `README.md`; the debug
+  with `include/sharplight.h`, the header-only C++ bindings in `include/sharplight/*.hpp` ([cpp.md](cpp.md), #2117), `lib/` (the table
+  above), a CMake package config in `lib/cmake/Sharplight/` (`find_package(Sharplight)` on the unpacked folder: targets `sharplight::native`
+  and `sharplight::cpp`, `sharplight_copy_runtime(target)`), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses/` and a `README.md`; the debug
   information (`.dbg`, `.dSYM`, `.pdb`) in `sharplight-c-<version>-<rid>-symbols.*`. Every pushed commit has them as workflow artifacts
   `c-api-<rid>`.
 - **NuGet package `Sharplight.Native`** (nuget.org from release branches; from `main` a daily nuget.org alpha `0.X.0-alpha.<height>` and every
   green push on the GitHub Packages prerelease feed, docs/releasing.md "Prerelease feed"):
-  `runtimes/<rid>/native/` holds the library and Slang (Android: the library alone), `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` and
+  `runtimes/<rid>/native/` holds the library and Slang (Android: the library alone), `build/native/include/sharplight.h` the header, `build/native/include/sharplight/*.hpp` the C++ bindings, `build/native/lib/win-x64/` and
   `build/native/lib/win-arm64/` the import libraries (`Sharplight.Native.lib`: the linker writes it next to the DLL, the project's
   `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the seven packages (`packaging/c-api/pack-nuget.sh <archives> <out> [version]`); the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing, or an Android folder holds more than `libSharplight.Native.so`, and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).
   .NET for Android apps (`android-arm64` / `android-x64`) need no folder of their own: NuGet's RID graph takes `android-<arch>` to

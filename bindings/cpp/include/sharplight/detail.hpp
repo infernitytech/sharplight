@@ -4,7 +4,9 @@
 #include "error.hpp"
 
 #include <atomic>
+#include <cstdint>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -65,6 +67,23 @@ void check(Call &&call) {
     std::string message = error != nullptr ? std::string(error) : std::string(sharplight_status_name(status));
     sharplight_free(error);
     throw Error(static_cast<Status>(status), message);
+}
+
+/// An environment variable, "" when it is not set. MSVC deprecates std::getenv (C4996, an error under /W4 /WX): _dupenv_s there.
+inline std::string env(const char *name) {
+#if defined(_MSC_VER)
+    char *value = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
+        return std::string();
+    }
+    std::string result(value);
+    std::free(value);
+    return result;
+#else
+    const char *value = std::getenv(name);
+    return value != nullptr ? std::string(value) : std::string();
+#endif
 }
 
 /// A string from the library; "" for NULL.
