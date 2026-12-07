@@ -164,6 +164,28 @@ public sealed class MatMulTests
             what: $"N={n} K={k} T={t}");
     }
 
+    /// <summary>
+    /// A vocabulary-sized projection (160,000 outputs, as Qwen3's 151,936-token logits) at decode and prompt row counts: its matvec runs
+    /// 2 outputs per workgroup, 80,000 workgroups along X, which is above WebGPU's 65,535 per dimension, so the WebGPU provider folds the
+    /// grid into Y (#2132). The other providers dispatch it as it is.
+    /// </summary>
+    [Theory]
+    [InlineData("q8_0", 1)]
+    [InlineData("f16", 1)]
+    [InlineData("q8_0", 3)]
+    public void OutputsBeyondTheWorkgroupLimit(string fmt, int t)
+    {
+        Gpu.Require();
+        const int N = 160_000;
+        const int K = 64;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, N, K)));
+        var g = tg.B.Build();
+        var step = new Step(t, 0, (x, Rnd.ExactInt8((long)t * K, 17)));
+        Diff.Check($"MatMul.wide.{fmt}", g, step, atol: 2e-3, rtol: 1e-3, what: $"N={N} K={K} T={t}");
+    }
+
     public static IEnumerable<object[]> FewRowSiblingCases()
         => from fmt in new[] { "q4_k", "q6_k", "q8_0", "q4_0", "f16" } from t in new[] { 1, 3, 5, 8 } select new object[] { fmt, t };
 

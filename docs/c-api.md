@@ -301,8 +301,10 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - `storage_root` (required, absolute): the folder of everything the engine writes (compiled kernels in `cache/artifacts`, kernel sources
   in `cache/shaders`). `SHARPLIGHT_HOME`, `SHARPLIGHT_COMPILATION_CACHE`, a portable marker and the `storage.json` of an installed Studio
   have no influence. Several engines and processes may share a root.
-- `providers`: which of `metal`, `vulkan`, `cuda` and `cpu` to register, all by default (`cuda` only in the linux-x64 and win-x64
-  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). A provider without a driver is not an error: it lists no
+- `providers`: which of `metal`, `vulkan`, `cuda`, `webgpu` and `cpu` to register, all but `webgpu` by default (`cuda` only in the linux-x64 and win-x64
+  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). `webgpu` (#2132) is registered only when named: it needs a `webgpu.h`
+  library (wgpu-native or Dawn, `SHARPLIGHT_WEBGPU_LIBRARY` or next to the library; none ships) and lists the GPU Vulkan lists too, so select
+  `webgpu:0` for it ([notes/webgpu.md](notes/webgpu.md)). A provider without a driver is not an error: it lists no
   devices, and the reason is logged. The order is fixed (the one above), not the host's. On an NVIDIA GPU both Vulkan (`vulkan:N`) and
   CUDA (`cuda:N`, same `uuid`) list the device; `auto` and `gpu` choose Vulkan, as the CLI and Studio do ([cuda.md](cuda.md) "Provider
   selection"). Select `cuda:N` (or `cuda`) for CUDA, or register `cuda` without `vulkan`.

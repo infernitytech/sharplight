@@ -28,8 +28,14 @@ internal sealed class NativeEngine : IDisposable
         // library unless SHARPLIGHT_CUDA_RUNTIME_DIR names another folder.
         ["cuda"] = services => services.AddCudaProvider(options => options.RuntimeDirectory ??= NativeLibraries.CudaRuntimeDirectory),
 #endif
+        // Opt-in (#2132): only when the host names it. It needs a webgpu.h library (wgpu-native / Dawn: SHARPLIGHT_WEBGPU_LIBRARY or next to
+        // the library) and lists the same GPU as Vulkan; "auto" keeps choosing Vulkan.
+        ["webgpu"] = services => services.AddWebGpuProvider(),
         ["cpu"] = services => services.AddCpuProvider(),
     };
+
+    /// <summary>Providers registered only when the host names them (not by the empty list's "all").</summary>
+    private static readonly HashSet<string> s_namedOnly = new(StringComparer.Ordinal) { "webgpu" };
 
     private readonly ServiceProvider _services;
     private readonly LogSink _log;
@@ -110,7 +116,7 @@ internal sealed class NativeEngine : IDisposable
         // In the table's order, which is the order of preference.
         foreach (var (name, register) in s_providers)
         {
-            if (providers.Count == 0 || providers.Contains(name))
+            if (providers.Count == 0 ? !s_namedOnly.Contains(name) : providers.Contains(name))
             {
                 register(services);
             }
