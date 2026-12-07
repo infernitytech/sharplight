@@ -150,6 +150,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   FMA or packed int8 dots: a kernel whose only 128-bit path is NEON runs its scalar loop in WebAssembly (and on x86 below AVX2), so give
   new kernels a generic `Vector128` branch (`Simd.V128.cs`). The emitted symbol map (`WasmEmitSymbolMap`) covers the runtime only; profile
   with `-p:WasmNativeStrip=false` and `node --cpu-prof`.
+  Threads (#2125): `WASM_THREADS=N run.sh` (WasmEnableThreads) runs only in a browser — the threaded runtime refuses Node — so
+  `browser-run.mjs` serves `wwwroot` cross-origin isolated and drives headless Chrome over CDP (Node's WebSocket, no packages; page and
+  worker console lines; `WASM_CHECK_STACKS_AFTER_S=N` prints every worker's call stack for hangs, readable with `WasmNativeStrip=false`).
+  A thread only starts on a pre-started web worker (`pthreadPoolInitialSize`): too small a pool hangs in `Thread.Start` with no error, so
+  size it (2 × hardwareConcurrency + 8) and bound the thread pool. Every FS call (incl. the model's mmap) runs on the page's thread. Each
+  flavor (st / mt × interp / aot) has its own obj folder: an interpreter publish after an AOT one in the same obj failed to start.
 - Browser sample (#2126, docs/web.md): `samples/Sharplight.WebSample` + `test/run.sh MODEL` (publish + headless Chromium via Playwright;
   on 9031898e6dc8 Playwright's Chromium needs `LD_LIBRARY_PATH=~/.cache/sl-web/chromelibs` for libnss3 / libnspr4, and
   `CHROMIUM=~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`). Pitfalls met: an

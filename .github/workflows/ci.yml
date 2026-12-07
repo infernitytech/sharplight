@@ -141,6 +141,11 @@ jobs:
           dotnet workload install wasm-tools
           tools/wasm-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" 16
 
+      # The multithreaded WebAssembly build (WasmEnableThreads, #2125): the interpreter build in headless Chrome (preinstalled on the
+      # runner; the threaded runtime refuses Node) with 2 threads on web workers, same ids as the host.
+      - name: WebAssembly check (threads)
+        run: WASM_THREADS=2 tools/wasm-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" 16
+
       # The browser sample (docs/web.md, #2126) publishes without warnings and chats in headless Chromium: the model downloaded into OPFS
       # and copied once into WebAssembly memory, tokens streamed from the web worker while the page renders, Stop, a reload from OPFS.
       - name: Browser sample
