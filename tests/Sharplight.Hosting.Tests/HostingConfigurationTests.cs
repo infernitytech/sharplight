@@ -180,7 +180,7 @@ public sealed class HostingConfigurationTests
             Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, KvCacheTokens = 4096, KvCacheType = "q8_0",
             Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
-            Performance = new HostedPerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true },
+            Performance = new HostedPerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true, F16RerankerAttention = false },
             PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, WarmUp = false, OwnVoice = false, SpokenFirstAudioHold = TimeSpan.FromMilliseconds(250), IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
         };
         foreach (var property in typeof(HostedModelTuning).GetProperties())
@@ -201,7 +201,7 @@ public sealed class HostingConfigurationTests
             Assert.Equal((true, GiB, 4, 2), (experts.OnDisk, experts.CacheBytes, experts.ReadDepth, experts.PredictionLayers)));
         // Performance overrides merge member by member (HostedPerformanceOptions.Resolve) into the engine's PerformanceOptions.
         Assert.All(new[] { fromDefaults.Performance, fromModel.Performance }, performance =>
-            Assert.Equal(new PerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true }, performance));
+            Assert.Equal(new PerformanceOptions { Bf16ResidualStream = false, FusedAttentionGate = true, F16RerankerAttention = false }, performance));
         foreach (var property in typeof(HostedModelTuning).GetProperties()
             .Where(p => p.Name is not (nameof(HostedModelTuning.Experts) or nameof(HostedModelTuning.Performance))))
         {
@@ -216,10 +216,11 @@ public sealed class HostingConfigurationTests
     [Fact]
     public void PerformanceOverridesBindFromConfiguration()
     {
-        var bound = Bind(Json("""{ "defaults": { "performance": { "bf16ResidualStream": false, "bf16GatedActivations": true } } }"""));
+        var bound = Bind(Json("""{ "defaults": { "performance": { "bf16ResidualStream": false, "bf16GatedActivations": true, "f16RerankerAttention": false } } }"""));
         Assert.False(bound.Defaults.Performance!.Bf16ResidualStream);
         Assert.True(bound.Defaults.Performance!.Bf16GatedActivations);
         Assert.Null(bound.Defaults.Performance!.FusedAttentionGate);
+        Assert.False(bound.Defaults.Performance!.F16RerankerAttention);
         Assert.Throws<FormatException>(() => ModelHostingJson.Parse("""{ "defaults": { "performance": { "bf16Residual": false } } }"""));
     }
 

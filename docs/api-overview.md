@@ -1870,7 +1870,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   CUDA, #817, Metal, #1170, and discrete Vulkan GPUs, #1546), next to `DeviceReserveBytes`,
   `.Performance` (`PerformanceOptions`, #1966: per-load overrides of the speed / precision defaults of the vLLM comparisons, null = the
   engine's rule — `.Bf16ResidualStream` `SHARPLIGHT_RESIDUAL_BF16`, `.Bf16GatedActivations` `SHARPLIGHT_FP4_DUAL_BF16`,
-  `.Bf16ProjectionOutputs` `SHARPLIGHT_QKV_OUT_BF16`, `.FusedAttentionGate` `SHARPLIGHT_ATTN_GATE`; carried as `CompileOptions.Performance`),
+  `.Bf16ProjectionOutputs` `SHARPLIGHT_QKV_OUT_BF16`, `.FusedAttentionGate` `SHARPLIGHT_ATTN_GATE`, `.F16RerankerAttention` (#2059); carried as `CompileOptions.Performance`),
   `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling`, `ModelServiceOptions.SpokenFirstAudioHold` /
   `ChatSpokenAnswer.FirstAudioHold` (the longest a spoken answer's voice holds the generation for its first audio, default 1 s,
   `SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS`, #1969; hosting JSON `spokenFirstAudioHold`, serve `--model` key `first-audio-hold-ms`, #1978). The batching scheduler's switches (step floor, rows per sequence, tile-aware prompts, tile
@@ -1881,7 +1881,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `reduced`), `batchInvariant` (`LlmLoadOptions.BatchInvariant`, #1453), `performance` (`{ "bf16ResidualStream": false, ... }`, member by member over the defaults', #1966), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
   `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `warmUp` (`TaskLoadOptions.WarmUp`, #1463), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
   `cpuThreads`; the CLIs' `--matrix-precision`, `--batch-invariant on|off`, `--bf16-residual` / `--bf16-gated-activations` /
-  `--bf16-projection-outputs` / `--fused-attention-gate on|off` (serve `--model` keys of the same names), `--expert-read-depth`,
+  `--bf16-projection-outputs` / `--fused-attention-gate` / `--f16-reranker-attention on|off` (serve `--model` keys of the same names), `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features`, `--warm-up on|off` (both also `sharplight-transcribe`; `serve --model` keys `precision`,
   `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`, `first-audio-hold-ms`);
   Studio's load options (*Matrix precision*, *Performance overrides*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
