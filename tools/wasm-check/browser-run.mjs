@@ -62,14 +62,22 @@ const chrome = spawn(findChrome(), [
 let exitCode = 1;
 function finish(code) {
     exitCode = code;
-    chrome.kill('SIGKILL');
     server.close();
+    // Close Chrome through DevTools (a killed browser leaves helper processes that keep writing into the profile), then delete the
+    // profile; kill it when it does not exit within 5 s.
+    const kill = setTimeout(() => chrome.kill('SIGKILL'), 5000);
+    chrome.once('exit', () => {
+        clearTimeout(kill);
+        setTimeout(() => {
+            rmSync(profile, { recursive: true, force: true });
+            process.exit(exitCode);
+        }, 300);
+    });
     try {
-        rmSync(profile, { recursive: true, force: true });
+        ws.send(JSON.stringify({ id: nextId++, method: 'Browser.close' }));
     } catch {
-        // Chrome may still hold files for a moment
+        chrome.kill('SIGKILL');
     }
-    process.exit(exitCode);
 }
 const timer = setTimeout(() => {
     console.error(`wasm-check: browser run timed out after ${timeoutMs / 1000} s`);
