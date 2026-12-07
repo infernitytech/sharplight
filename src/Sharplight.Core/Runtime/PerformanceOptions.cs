@@ -38,9 +38,9 @@ public sealed record PerformanceOptions
     public bool? Bf16GatedActivations { get; init; }
 
     /// <summary>
-    /// Whether FP8 and f16 / bf16 weight GEMMs store the outputs that only an attention layer's fused q / k norm + RoPE + cache write and plain
-    /// elementwise groups read (the q / k / v projections, a gated attention's output gate) as bf16 at prompt sizes (#1373, #1558, #1914).
-    /// Null (default): FP8 GEMMs under every precision but <see cref="MatrixPrecision.Full"/>, f16 / bf16 GEMMs only under
+    /// Whether FP8, NVFP4 and f16 / bf16 weight GEMMs store the outputs that only an attention layer's fused q / k norm + RoPE + cache write and plain
+    /// elementwise groups read (the q / k / v projections, a gated attention's output gate) as bf16 at prompt sizes (#1373, #1558, #1914; NVFP4,
+    /// #1963: at every step). Null (default): FP8 and NVFP4 GEMMs under every precision but <see cref="MatrixPrecision.Full"/>, f16 / bf16 GEMMs only under
     /// <see cref="MatrixPrecision.Reduced"/>. True: every precision; false: f32 outputs.
     /// </summary>
     public bool? Bf16ProjectionOutputs { get; init; }
@@ -51,4 +51,13 @@ public sealed record PerformanceOptions
     /// Null (default) or true: fused where the kernel can; false: a separate elementwise launch at every step.
     /// </summary>
     public bool? FusedAttentionGate { get; init; }
+
+    /// <summary>
+    /// Whether a reranker's attention (<see cref="Embeddings.ITextReranker"/>: decoder rerankers such as Qwen3-Reranker and cross-encoders) takes one
+    /// f16 product per multiply-add (tensor-core flash attention) instead of the split-f16 products <see cref="MatrixPrecision.Strict"/> forms
+    /// over f32 queries and keys (#2059): 3.4x faster attention, 30 % of a 50-candidate Qwen3-Reranker-0.6B call on an RTX 4090, with the
+    /// reference logits as close as before (max error 5.0e-3 vs 6.2e-3). The rest of the graph keeps the load's precision.
+    /// Null (default): on under every precision but <see cref="MatrixPrecision.Full"/>. True: on under every precision; false: the precision's rule.
+    /// </summary>
+    public bool? F16RerankerAttention { get; init; }
 }

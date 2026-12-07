@@ -11,19 +11,19 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Node, LoweringUnit> _fusedUnitOf = [];
 
     /// <summary>
-    /// The readers of FP8 or (#1558, the hand-written f16 GEMM) bf16 matmul output <paramref name="y"/> when all of them can load it as a bf16 plane (#1373, <see cref="GemmOutputBf16MinRows"/>):
+    /// The readers of FP8, NVFP4 (#1963, the FP4 GEMM) or (#1558, the hand-written f16 GEMM) bf16 matmul output <paramref name="y"/> when all of them can load it as a bf16 plane (#1373, <see cref="GemmOutputBf16MinRows"/>):
     /// the merged q / k norm + rope + cache write launches of attention layers (<see cref="_ropeQkv"/>, <c>rope_qkv</c> <c>Q16_MIN</c> / <c>K16_MIN</c> /
     /// <c>V16_MIN</c>) reading a view of it as their query, key or value rows (by their key cache write node), and plain fused elementwise
     /// groups (no row norm, matmul or conv head; <c>LowerElementwise</c>'s last form) reading views of it (by their reading nodes): a gated
     /// attention layer's q / k / v projections (Qwen3.5 / 3.8: the query rows interleave the output gate, which the gate's Sigmoid · Mul reads).
     /// Null when another reader (or a segment output) sees it, or no such launch does. CUDA only (the merged launch is); under
     /// <see cref="MatrixPrecision.Reduced"/> or, for the hand-written FP8 GEMM (<paramref name="fp8"/>, #1914), every precision but
-    /// <see cref="MatrixPrecision.Full"/> (<see cref="ProjectionOutputsBf16"/>), unless <c>SHARPLIGHT_QKV_OUT_BF16</c> says otherwise (the
+    /// <see cref="MatrixPrecision.Full"/>, as for the FP4 GEMM (<paramref name="fp4"/>, #1963; <see cref="ProjectionOutputsBf16"/>), unless <c>SHARPLIGHT_QKV_OUT_BF16</c> says otherwise (the
     /// attention's q / k / v then enter with 8 significant bits, the KV cache with them).
     /// </summary>
-    private HashSet<Node>? AttentionInputBf16Readers(Value y, bool fp8)
+    private HashSet<Node>? AttentionInputBf16Readers(Value y, bool fp8, bool fp4 = false)
     {
-        if (_ropeQkv.Count == 0 || !(DiagnosticSwitches.QkvOutputBf16 ?? ProjectionOutputsBf16(fp8))
+        if (_ropeQkv.Count == 0 || !(DiagnosticSwitches.QkvOutputBf16 ?? ProjectionOutputsBf16(fp8, fp4))
             || !_compiler.CompilesCuda(_opt.Target))
         {
             return null;

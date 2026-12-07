@@ -5,7 +5,7 @@ namespace Sharplight.Hosting;
 /// <summary>
 /// The hosting form of <see cref="PerformanceOptions"/> (#1966): overrides of the engine's performance defaults for a model or, under
 /// <see cref="SharplightHostingOptions.Defaults"/>, for every model. A model's members override the defaults' member by member; a member
-/// unset in both keeps the engine's default. JSON: <c>"performance": { "bf16ResidualStream": false, "fusedAttentionGate": false }</c>.
+/// unset in both keeps the engine's default. JSON: <c>"performance": { "bf16ResidualStream": false, "fusedAttentionGate": false, "f16RerankerAttention": true }</c>.
 /// </summary>
 public sealed class HostedPerformanceOptions
 {
@@ -20,6 +20,9 @@ public sealed class HostedPerformanceOptions
 
     /// <summary>Gated attention output in the prompt attention's epilogue (<see cref="PerformanceOptions.FusedAttentionGate"/>).</summary>
     public bool? FusedAttentionGate { get; set; }
+
+    /// <summary>A reranker's attention in single f16 products (<see cref="PerformanceOptions.F16RerankerAttention"/>).</summary>
+    public bool? F16RerankerAttention { get; set; }
 
     /// <summary>The engine's options: each member of <paramref name="model"/>, else of <paramref name="defaults"/>, else unset (the engine's default).</summary>
     /// <param name="model">The model's own settings, or null.</param>
@@ -38,6 +41,7 @@ public sealed class HostedPerformanceOptions
             Bf16GatedActivations = model?.Bf16GatedActivations ?? defaults?.Bf16GatedActivations,
             Bf16ProjectionOutputs = model?.Bf16ProjectionOutputs ?? defaults?.Bf16ProjectionOutputs,
             FusedAttentionGate = model?.FusedAttentionGate ?? defaults?.FusedAttentionGate,
+            F16RerankerAttention = model?.F16RerankerAttention ?? defaults?.F16RerankerAttention,
         };
     }
 }

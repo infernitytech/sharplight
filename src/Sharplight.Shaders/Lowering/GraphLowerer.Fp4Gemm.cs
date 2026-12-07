@@ -223,10 +223,12 @@ internal sealed partial class GraphLowerer
         string label = MatMulLabel(p);
         var quantized = QuantizedActivations(label, [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, minRows, rowsMax, ActivationCode.Fp4);
         long yStride = long.Parse(p.Macros["Y_STRIDE"], CultureInfo.InvariantCulture);
-        var variants = NativeFp4Variants(p.W.Type, p.N, p.K, yStride, null, minRows, rowsMax, p.RowCount, [p.N]);
+        // #1963: an attention layer's q / k / v (read only by rope_qkv and plain elementwise groups) as bf16 planes from minRows on.
+        long y16Min = !hasEpilogue && residual is null ? GemmOutputBf16MinRows(p, minRows, fp4: true) : 0;
+        var variants = NativeFp4Bf16Variants(p.W.Type, p.N, p.K, yStride, minRows, rowsMax, p.RowCount, [p.N], null, y16Min);
         if (!hasEpilogue && p.RowsPerLead == 1 && DiagnosticSwitches.MultiGemmTall && _multiGemmOf.TryGetValue(p.Node, out var group)
             && group.Fp4Parts.TryAdd(p.Node, new MultiGemmTallPart(quantized, p.W, p.Y, null, null, p.RowCount, minRows, rowsMax,
-                TallCondition(minRows, p.RowCount), TokenArg(p.X, p.RowsPerLead))))
+                TallCondition(minRows, p.RowCount), TokenArg(p.X, p.RowsPerLead), Y16Min: y16Min)))
         {
             variants = Unless(variants, b => !(group.Fp4Serves?.Invoke(b) ?? false));
         }
@@ -266,6 +268,33 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// The FP4 GEMM variants (<see cref="NativeFp4Variants"/>, no dual epilogue) of rows [<paramref name="minRows"/>, <paramref name="maxRows"/>]
+    /// of a launch whose output is a bf16 plane from <paramref name="y16Min"/> rows on (#1963, <see cref="GemmOutputBf16MinRows"/>; 0: never):
+    /// the f32 store below those rows, <c>Y_BF16</c> from there, its kernels noted in <see cref="_bf16StoreKernels"/>. Both sets are planned for
+    /// the whole row range (the same tensor maps and stream-K arguments in every variant of the launch).
+    /// </summary>
+    private KernelVariant[] NativeFp4Bf16Variants(DataType type, long n, long k, long yStride, long minRows, long maxRows, Func<Bindings, long> rows,
+        long[] weightRows, IReadOnlyDictionary<string, string>? extra, long y16Min)
+    {
+        if (y16Min <= 0)
+        {
+            return NativeFp4Variants(type, n, k, yStride, null, minRows, maxRows, rows, weightRows, extra);
+        }
+
+        KernelVariant[] below = y16Min > minRows
+            ? [.. NativeFp4Variants(type, n, k, yStride, null, minRows, maxRows, rows, weightRows, extra).Select(v => v with { When = b => v.When(b) && rows(b) < y16Min })]
+            : [];
+        var store = new Dictionary<string, string>(extra ?? new Dictionary<string, string>()) { ["Y_BF16"] = "1" };
+        var bf16 = NativeFp4Variants(type, n, k, yStride, null, Math.Max(minRows, y16Min), maxRows, rows, weightRows, store);
+        foreach (var v in bf16)
+        {
+            _bf16StoreKernels.Add(v.Kernel);
+        }
+
+        return [.. below, .. bf16];
+    }
+
+    /// <summary>
     /// Rows from which the FP4 GEMM adds the residual rows of a fused <c>[Add]+RmsNorm</c> in its store (#1554, <c>F4_RES</c>). The GEMM then
     /// reads one f32 plane more and the norm two fewer (it reads the stored sum instead of the residual and the product and skips its own
     /// store), which pays once the planes no longer stay in L2 between the launches. RTX 5090, Qwen3-8B-FP4 (hidden 4096), the norm and the o /
@@ -278,7 +307,8 @@ internal sealed partial class GraphLowerer
     /// The multi-output form of the FP4 GEMM (<c>MULTI</c>) over the concatenated weight rows of a q / k / v group whose members all run
     /// on the FP4 GEMM from the same FP4 activation rows (<see cref="MultiGemmGroup.Fp4Parts"/>): one launch instead of one per member,
     /// each block's weight tile in one member's matrix. The short k / v matrices alone fill a fraction of the SMs at decode batches
-    /// (Qwen3-8B, 64 rows: k and v 12.6 µs each for 2.6 MB, q 19.7 µs).
+    /// (Qwen3-8B, 64 rows: k and v 12.6 µs each for 2.6 MB, q 19.7 µs). Members whose outputs are bf16 planes (#1963,
+    /// <see cref="MultiGemmTallPart.Y16Min"/>) store them as bf16 (<c>Y_BF16</c>, each member in rows of its own width) when all members do.
     /// </summary>
     private void EmitNativeFp4MultiGemm(MultiGemmGroup group)
     {
@@ -307,7 +337,15 @@ internal sealed partial class GraphLowerer
             ["MULTI_O1"] = widths[0].ToString(CultureInfo.InvariantCulture),
             ["MULTI_O2"] = (widths.Length > 2 ? widths[0] + widths[1] : n).ToString(CultureInfo.InvariantCulture),
         };
-        var variants = NativeFp4Variants(first.Weight.Type, n, k, n, null, first.MinRows, first.MaxRows, rowsOf, widths, multi);
+        // Members whose output is a bf16 plane (#1963: the q / k / v rope_qkv loads so) store it from their plane's rows on: all members alike
+        // (Y_BF16 covers the launch), else the members' own launches serve (each stores its own form).
+        long y16 = first.Y16Min;
+        if (parts.Any(pt => pt.Y16Min != y16))
+        {
+            return;
+        }
+
+        var variants = NativeFp4Bf16Variants(first.Weight.Type, n, k, n, first.MinRows, first.MaxRows, rowsOf, widths, multi, y16);
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         var outer = _launchCondition;
