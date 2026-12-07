@@ -58,6 +58,14 @@
 // so one accumulator over a long K drifts (a [2048 -> 128] router: 7x the rms error of gemm_cm2's split-K against exact sums); with
 // chunks of 4 the error is split-K's, and where split-K's K ranges are whole chunks the results are its results bit for bit.
 //
+// H_DKS (decode form, #1960): a K split of the decode form for products whose weight tiles fill few SMs (Gemma 4's per-layer-input
+// gate [2560 -> 256]: 8 tiles of 32 rows). Block z of the grid (gridDim.z == H_DKS) multiplies the K steps [z nk / H_DKS,
+// (z + 1) nk / H_DKS) of its tile (H_KCHUNK chunks still count from K step 0) and leaves its accumulators in its slot of part (one
+// slot of H_BM x H_BN floats per block of the tile, in the threads' register order), then counts itself in flags[tile] (zero before
+// the launch); the last block of the tile resets the count, adds the tile's slots in slice order, ((0 + s0) + s1) + ... (as
+// splitk_reduce adds the generated GEMM's partials), and runs the store (H_XRS, H_BIAS, H_EPI1, H_EPI_F16) on the totals: one launch
+// where the generated GEMMs launch the split GEMM, its reduction and, without a store epilogue, the row-scale undo.
+//
 // A token tile past the last row (the last tile of a batch that is not a multiple of H_BM rows) runs a partial main loop: a warp
 // multiplies only its 16-row fragments that hold rows of the batch, and no block copies x rows past the last such fragment. The
 // block still streams its whole weight tile, but its MMAs (what a full tile's time is) shrink with its rows, so a batch a few rows
@@ -92,8 +100,8 @@
 // bf16 products rounded to bf16, then to f16 to nearest even), so the products are those of the GEMM on the decoded panel bit for bit.
 //
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_RES, H_EPI1, H_EPI_ARGS, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2), H_CB (CB_S, CB_BF16, CB_SCALE). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
-// x = token tiles, y = weight tiles.
+// MULTI_O2, H_BIAS, H_RES, H_EPI1, H_EPI_ARGS, H_XRS, H_SK, H_DKS, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2), H_CB (CB_S, CB_BF16, CB_SCALE). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// x = token tiles, y = weight tiles (H_DKS: z = K slices).
 #ifndef DUAL
 #define DUAL 0
 #endif
@@ -163,6 +171,12 @@
 #endif
 #if H_SK && H_CFG == 2
 #error "gemm_f16_native: H_SK with the decode form"
+#endif
+#ifndef H_DKS
+#define H_DKS 1
+#endif
+#if H_DKS > 1 && (H_CFG != 2 || DUAL || MULTI || H_RES)
+#error "gemm_f16_native: H_DKS is for the decode form of single matrices without a residual"
 #endif
 #ifndef H_CB
 #define H_CB 0
@@ -305,7 +319,7 @@ struct HParams
 #endif
 #endif
 #endif
-#if H_SK
+#if H_SK || H_DKS > 1
     float* part;
     h_u32* flags;
 #endif
@@ -815,8 +829,15 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
     {
         const h_u32 id = blockIdx.y * gridDim.x + blockIdx.x, groupBlocks = H_GROUP * gridDim.y;
         const h_u32 first = id / groupBlocks * H_GROUP, groupRows = min(gridDim.x - first, (h_u32)H_GROUP);
+#if H_DKS > 1
+        // K slice blockIdx.z of the tile.
+        const h_u32 kbBegin = blockIdx.z * nk / H_DKS, kbEnd = (blockIdx.z + 1) * nk / H_DKS;
+#define H_KB0 kbBegin
+#define H_KB1 kbEnd
+#else
 #define H_KB0 0
 #define H_KB1 nk
+#endif
 #endif
         const h_u32 t0 = (first + id % groupBlocks % groupRows) * H_BM;
         h_u32 n0 = id % groupBlocks / groupRows * H_BOUT;
@@ -1239,6 +1260,65 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                         acc[i][j][2] += v.z;
                         acc[i][j][3] += v.w;
                     }
+                }
+            }
+        }
+#endif
+
+#if H_DKS > 1
+        {
+            // The K split's fix-up: every block leaves its slice's sums; the last of the tile to arrive adds them in slice order.
+            const h_u32 tileSlot = blockIdx.y * gridDim.x + blockIdx.x;
+            float4* slots = (float4*)p.part + (h_u64)tileSlot * H_DKS * (H_FM * H_FN * H_THREADS);
+            float4* own = slots + (h_u64)blockIdx.z * (H_FM * H_FN * H_THREADS);
+#pragma unroll
+            for (int i = 0; i < H_FM; i++)
+            {
+#pragma unroll
+                for (int j = 0; j < H_FN; j++)
+                {
+                    __stcg(own + (i * H_FN + j) * H_THREADS + tid, make_float4(acc[i][j][0], acc[i][j][1], acc[i][j][2], acc[i][j][3]));
+                }
+            }
+
+            __shared__ h_u32 hLast;
+            __threadfence();
+            __syncthreads();
+            if (tid == 0)
+            {
+                const bool last = atomicAdd(p.flags + tileSlot, 1u) + 1 == H_DKS;
+                if (last)
+                {
+                    p.flags[tileSlot] = 0;
+                }
+                hLast = last ? 1u : 0u;
+            }
+            __syncthreads();
+            if (hLast == 0)
+            {
+                return;
+            }
+
+            __threadfence();
+#pragma unroll
+            for (int i = 0; i < H_FM; i++)
+            {
+#pragma unroll
+                for (int j = 0; j < H_FN; j++)
+                {
+                    float4 sum = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+                    for (int z = 0; z < H_DKS; z++)
+                    {
+                        const float4 v = __ldcg(slots + (h_u64)z * (H_FM * H_FN * H_THREADS) + (i * H_FN + j) * H_THREADS + tid);
+                        sum.x = __fadd_rn(sum.x, v.x);
+                        sum.y = __fadd_rn(sum.y, v.y);
+                        sum.z = __fadd_rn(sum.z, v.z);
+                        sum.w = __fadd_rn(sum.w, v.w);
+                    }
+                    acc[i][j][0] = sum.x;
+                    acc[i][j][1] = sum.y;
+                    acc[i][j][2] = sum.z;
+                    acc[i][j][3] = sum.w;
                 }
             }
         }

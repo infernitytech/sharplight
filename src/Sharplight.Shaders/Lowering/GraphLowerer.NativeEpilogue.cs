@@ -127,41 +127,10 @@ internal sealed partial class GraphLowerer
         var refs = args.Select(a => AsDenseF32(Ref(a), "matmul-epilogue")).ToArray();
         var kinds = args.Select(a => MatMulEpilogueArgKind(a, p.Node.Output.Shape, p.Node.Inputs[1].Shape[0])).ToArray();
         var y = Produce(epilogue.Output);
-        var name = new Dictionary<Value, string> { [p.Node.Output] = "m0" };
-        var inv = CultureInfo.InvariantCulture;
-        var src = new StringBuilder();
-        src.AppendLine("static __device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.0f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }");
-        src.AppendLine("static __device__ __forceinline__ float gelu_erf(float x) { return 0.5f * x * (1.0f + erff(x * 0.7071067811865476f)); }");
-        var parameters = string.Concat(Enumerable.Range(0, args.Count).Select(i => $", const float* e{i}"));
-        src.AppendLine(inv, $"static __device__ __forceinline__ float sl_epi1(float m0, unsigned int t, unsigned int n{parameters})");
-        src.AppendLine("{");
-        src.AppendLine(inv, $"    const unsigned int c = n < {p.N}u ? n : {p.N - 1}u;");
-        for (int i = 0; i < args.Count; i++)
-        {
-            string at = kinds[i] switch
-            {
-                0 => "0",
-                1 => "c",
-                _ => $"(unsigned long long)t * {p.N}ull + c",
-            };
-            src.AppendLine(inv, $"    const float a{i} = e{i}[{at}];");
-            name[args[i]] = "a" + i;
-        }
-
-        foreach (var node in epilogue.Group)
-        {
-            var local = "v" + name.Count;
-            src.AppendLine(inv, $"    const float {local} = {CudaExpression(OpExpr(node, [.. node.Inputs.Select(i => name[i])]))};");
-            name[node.Output] = local;
-        }
-
-        src.AppendLine(inv, $"    return {name[epilogue.Output]};");
-        src.AppendLine("}");
-        var pointers = string.Concat(Enumerable.Range(0, args.Count).Select(i => $", p.e{i}"));
-        src.AppendLine(inv, $"#define H_EPI1(v, t, n) sl_epi1(v, t, n{pointers})");
+        string source = NativeEpilogueSource(p.Node, epilogue.Group, epilogue.Output, p.N, args, kinds, new Dictionary<Value, string>());
         long? ranges = _rangeScales.TryGetValue(x, out long xrs) ? xrs : null;
+        var inv = CultureInfo.InvariantCulture;
         var extra = new Dictionary<string, string> { ["H_EPI_ARGS"] = args.Count.ToString(inv) };
-        string source = src.ToString();
         var variants = new List<KernelVariant>();
         string fused = $"{label} native fused[{string.Join(",", epilogue.Group.Select(g => g.Op.Name))}]";
         Node[] nodes = [p.Node, .. epilogue.Group];
@@ -216,6 +185,85 @@ internal sealed partial class GraphLowerer
         }
 
         return served;
+    }
+
+    /// <summary>
+    /// The CUDA form of an elementwise group over matmul <paramref name="matmul"/>'s product for the hand-written f16 GEMM's store
+    /// (<c>H_EPI1</c>, gemm_f16_native.cu): <c>sl_epi1(m0, t, n, e0, ...)</c> reading <paramref name="args"/> (access kinds
+    /// <paramref name="kinds"/>: scalar, row over the <paramref name="n"/> outputs, rows of the output's shape) as <c>e0</c> .. and the
+    /// one-element constants of <paramref name="literals"/> as exact literals, and the <c>H_EPI1</c> macro calling it.
+    /// </summary>
+    private static string NativeEpilogueSource(Node matmul, IReadOnlyList<Node> group, Value output, long n, IReadOnlyList<Value> args,
+        IReadOnlyList<int> kinds, IReadOnlyDictionary<Value, string> literals)
+    {
+        var name = new Dictionary<Value, string>(literals) { [matmul.Output] = "m0" };
+        var inv = CultureInfo.InvariantCulture;
+        var src = new StringBuilder();
+        src.AppendLine("static __device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.0f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }");
+        src.AppendLine("static __device__ __forceinline__ float gelu_erf(float x) { return 0.5f * x * (1.0f + erff(x * 0.7071067811865476f)); }");
+        if (literals.Count > 0)
+        {
+            src.AppendLine("#define asfloat(bits) __uint_as_float(bits)");
+        }
+
+        var parameters = string.Concat(Enumerable.Range(0, args.Count).Select(i => $", const float* e{i}"));
+        src.AppendLine(inv, $"static __device__ __forceinline__ float sl_epi1(float m0, unsigned int t, unsigned int n{parameters})");
+        src.AppendLine("{");
+        src.AppendLine(inv, $"    const unsigned int c = n < {n}u ? n : {n - 1}u;");
+        for (int i = 0; i < args.Count; i++)
+        {
+            string at = kinds[i] switch
+            {
+                0 => "0",
+                1 => "c",
+                _ => $"(unsigned long long)t * {n}ull + c",
+            };
+            src.AppendLine(inv, $"    const float a{i} = e{i}[{at}];");
+            name[args[i]] = "a" + i;
+        }
+
+        foreach (var node in group)
+        {
+            var local = "v" + name.Count;
+            src.AppendLine(inv, $"    const float {local} = {CudaExpression(OpExpr(node, [.. node.Inputs.Select(i => name[i])]))};");
+            name[node.Output] = local;
+        }
+
+        src.AppendLine(inv, $"    return {name[output]};");
+        src.AppendLine("}");
+        var pointers = string.Concat(Enumerable.Range(0, args.Count).Select(i => $", p.e{i}"));
+        src.AppendLine(inv, $"#define H_EPI1(v, t, n) sl_epi1(v, t, n{pointers})");
+        return src.ToString();
+    }
+
+    /// <summary>
+    /// The CUDA form (<see cref="NativeEpilogueSource(Node, IReadOnlyList{Node}, Value, long, IReadOnlyList{Value}, IReadOnlyList{int}, IReadOnlyDictionary{Value, string})"/>) of the generated store epilogue <paramref name="code"/> of matmul
+    /// <paramref name="matmul"/> with <paramref name="n"/> outputs, its tensor arguments those of <paramref name="code"/> in order (one-element
+    /// constants as literals, as <see cref="MatMulEpilogueSource"/> has them), or null when an op of its group has no CUDA form.
+    /// </summary>
+    private static string? NativeEpilogueSource(Node matmul, MatMulEpilogueCode code, long n)
+    {
+        if (code.Group.Any(g => !s_nativeEpilogueOps.Contains(g.Op.Name)) || code.Kinds.Any(k => k < 0 || k > 2))
+        {
+            return null;
+        }
+
+        var inGroup = code.Group.Select(g => g.Output).ToHashSet();
+        var literals = new Dictionary<Value, string>();
+        var args = new List<Value>();
+        foreach (var v in code.Group.SelectMany(g => g.Inputs).Where(v => v != matmul.Output && !inGroup.Contains(v)).Distinct())
+        {
+            if (EpilogueLiteral(v) is { } literal)
+            {
+                literals[v] = literal;
+            }
+            else
+            {
+                args.Add(v);
+            }
+        }
+
+        return args.Count == code.Args.Length ? NativeEpilogueSource(matmul, code.Group, code.OutputValue, n, args, code.Kinds, literals) : null;
     }
 
     /// <summary>

@@ -1356,7 +1356,14 @@ internal sealed partial class GraphLowerer
                 return null;
             }
 
-            (var halfActivations, var halfMacros, unsplitEpilogue, reduceHalf) = EmitHalfActivationMatMul(plan, half, epilogue, elsewhere);
+            // #1960: the unsplit decode batches of products without an epilogue whose tiles the decode form leaves to gemm_cm2 (K too short
+            // to split) on the K-split decode form, which also undoes the ranged copy's row scales (no f16_range_unscale launch).
+            var unsplitPlan = plan;
+            Func<long, bool>? slicedRows = epilogue is null && NativeF16DecodeSlicesFor(plan, halfMacros: false) > 0 && DenseRowsOf(plan.Y, plan.N)
+                                           && plan.Y.ByteOffset % 8 == 0
+                ? rows => NativeF16SliceRows(unsplitPlan, rows) && unsplitPlan.SplitRows(rows) == 1
+                : null;
+            (var halfActivations, var halfMacros, unsplitEpilogue, reduceHalf) = EmitHalfActivationMatMul(plan, half, epilogue, elsewhere, slicedRows);
             activations = halfActivations;
             NoteMultiGemmDensePart(plan, halfActivations, halfMacros, epilogue, multiBias);
             plan = new MatMulPlan
@@ -1379,6 +1386,13 @@ internal sealed partial class GraphLowerer
                 SliceForcedTileRows = plan.SliceForcedTileRows,
                 SplitRows = plan.SplitRows,
             };
+            var slicedPlan = plan;
+            var outsideDense = OutsideMultiGemmDense(plan.Node);
+            if (slicedRows is not null
+                && EmitNativeF16SlicedDecode(plan, halfActivations, null, null, b => slicedRows(slicedPlan.RowCount(b)) && outsideDense(b)) is null)
+            {
+                throw new InvalidOperationException($"{MatMulLabel(plan)}: the K-split decode form planned for its unsplit batches does not apply.");
+            }
         }
         else if (plan.SplitHalf)
         {
@@ -1993,7 +2007,8 @@ internal sealed partial class GraphLowerer
     /// The copy is not written at the row counts <paramref name="elsewhere"/> holds for (other launches serve them, #1917).
     /// </summary>
     private (TensorRef Activations, Dictionary<string, string> Macros, Func<Bindings, bool>? EpilogueServed, ReduceHalfStore? ReduceHalf)
-        EmitHalfActivationMatMul(MatMulPlan p, TensorRef? shared, MatMulEpilogueCode? epilogue, Func<long, bool>? elsewhere = null)
+        EmitHalfActivationMatMul(MatMulPlan p, TensorRef? shared, MatMulEpilogueCode? epilogue, Func<long, bool>? elsewhere = null,
+            Func<long, bool>? sliced = null)
     {
         var x = p.X;
         long K = p.K;
@@ -2057,7 +2072,7 @@ internal sealed partial class GraphLowerer
         else
         {
             var notDense = OutsideMultiGemmDense(p.Node);
-            Func<Bindings, bool> gemmRows = b => p.RowCount(b) >= p.GemmMinRows && notDense(b);
+            Func<Bindings, bool> gemmRows = b => p.RowCount(b) >= p.GemmMinRows && notDense(b) && !(sliced?.Invoke(p.RowCount(b)) ?? false);
             // #1708: the unsplit store also writes the f16 copy of the group's output that the next f16 GEMM reads (MM_EPI_F16), from the
             // row count from which every reader takes it without the f32 values the range fixup does not read (MM_EPI_F16 2). Not for members
             // of a multi-output group, whose dense GEMM (no copy) may serve some bindings instead.
@@ -2119,7 +2134,7 @@ internal sealed partial class GraphLowerer
             // epilogue gemm_cm2 undoes them itself: every batch with a launch here is then served by it (a multi-output group's unsplit
             // GEMM, which the condition leaves out, takes no row-ranged copy).
             Emit($"{MatMulLabel(p)} f16 range", [p.Node],
-                [new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == 1,
+                [new KernelVariant(b => p.RowCount(b) >= p.GemmMinRows && p.Split(b) == 1 && !(sliced?.Invoke(p.RowCount(b)) ?? false),
                     Lib("data.slang", "f16_range_unscale", Macros(("N", p.N), ("Y_STRIDE", p.Macros["Y_STRIDE"]), ("X_RS", scales + "ull"))),
                     b => new Grid(Grid.Div(p.RowCount(b), 64)))],
                 [Pointer(half), Pointer(p.Y), TokenArg(x, rowsPerLead)],
@@ -2227,6 +2242,17 @@ internal sealed partial class GraphLowerer
         var decode = p.BatchInvariant ? null : EmitNativeF16DecodeGemm(p, activations, epilogue, b => notMultiAlone(b) && p.RowCount(b) >= p.GemmMinRows && p.Split(b) > 1);
         // K-quant projections likewise on the hand-written K-quant decode GEMM.
         decode ??= p.BatchInvariant ? null : EmitNativeKQuantDecodeGemm(p, activations, epilogue, b => notMultiAlone(b) && p.RowCount(b) >= p.GemmMinRows && p.Split(b) > 1);
+        // #1960: f16 products whose tiles the decode form leaves to gemm_cm2 on its K-split form, with the epilogue and the reduction's f16 copy.
+        var unclaimed = decode;
+        var sliced = blockStore is null && kvStore is null
+            ? EmitNativeF16SlicedDecode(p, activations, epilogue, reduceHalf,
+                b => notMultiAlone(b) && p.RowCount(b) >= p.GemmMinRows && p.Split(b) > 1 && !(unclaimed?.Invoke(b) ?? false))
+            : null;
+        if (sliced is not null)
+        {
+            decode = unclaimed is null ? sliced : b => unclaimed(b) || sliced(b);
+        }
+
         if (decode is not null)
         {
             notMulti = b => notMultiAlone(b) && !decode(b);
