@@ -9,52 +9,17 @@
 //!   SHARPLIGHT_TEST_CLASSIFIER_MODEL  a text classification .slm (no default: skips without it)
 //!   SHARPLIGHT_TEST_DEVICE            the device of every model (default cpu)
 use std::path::PathBuf;
+
+mod common;
+use common::{device, engine, home, model_path, storage};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 use sharplight::{
     ChatRequest, ClassificationOptions, EmbeddingOptions, Engine, EngineOptions, FinishReason, LoadOptions, Message, Model, ModelOptions,
-    ModelState, Phase, RerankOptions, SpeechOptions, Status, Tool, TranscriptionOptions,
+    ModelState, Output, Phase, RerankOptions, SpeechOptions, Status, Tool, TranscriptionOptions,
 };
-
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default())
-}
-
-fn model_path(variable: &str, default: Option<PathBuf>) -> Option<PathBuf> {
-    let path = std::env::var_os(variable).map(PathBuf::from).or(default)?;
-    if path.exists() {
-        Some(path)
-    } else {
-        eprintln!("skipped: {variable}: {} is missing", path.display());
-        None
-    }
-}
-
-fn device() -> String {
-    std::env::var("SHARPLIGHT_TEST_DEVICE").unwrap_or_else(|_| "cpu".into())
-}
-
-fn storage() -> PathBuf {
-    std::env::var_os("SHARPLIGHT_TEST_STORAGE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("sharplight-rust-tests-{}", std::process::id())))
-}
-
-/// The shared engine, `None` without a library.
-fn engine() -> Option<Engine> {
-    static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
-    ENGINE
-        .get_or_init(|| match sharplight::version() {
-            Ok(_) => Some(Engine::with_options(EngineOptions::new().storage_root(storage())).expect("engine")),
-            Err(e) => {
-                eprintln!("skipped: no Sharplight library (set SHARPLIGHT_LIBRARY): {e}");
-                None
-            }
-        })
-        .clone()
-}
 
 fn chat_model_path() -> Option<PathBuf> {
     model_path("SHARPLIGHT_TEST_CHAT_MODEL", Some(home().join("models/gguf/SmolLM2-135M/SmolLM2-135M.Q8_0.gguf")))
@@ -74,15 +39,6 @@ fn chat_model() -> Option<Model> {
             Some(engine.load_model(&chat_options(path)).expect("load the chat model"))
         })
         .clone()
-}
-
-macro_rules! need {
-    ($e:expr) => {
-        match $e {
-            Some(v) => v,
-            None => return,
-        }
-    };
 }
 
 #[test]
@@ -364,6 +320,45 @@ fn embed() {
     let e: Vec<&[f32]> = result.iter().collect();
     assert!(cosine(e[0], e[1]) > cosine(e[0], e[2]));
     assert_eq!(model.chat(&ChatRequest::user("Hi")).unwrap_err().status(), Status::ModelUnsupported);
+
+    // Output buffers: the values go into the caller's Vec, slice or closure buffers (#2105).
+    let texts = ["The cat sat on the mat.", "A cat was sitting on a mat.", "Stock markets fell sharply."];
+    let mut values = vec![1.0f32; 3];
+    let mut out = Output::vec(&mut values);
+    let placed = model.embed_into(&texts, &EmbeddingOptions::default(), &mut out).unwrap();
+    assert_eq!(out.placed(), [result.values.len()]);
+    drop(out);
+    assert!(placed.values.is_empty() && placed.len() == 3 && placed.token_counts == result.token_counts);
+    assert_eq!(values, result.values);
+    let mut buffer = vec![0f32; result.values.len() + 7];
+    model.embed_into(&texts, &EmbeddingOptions::default(), &mut Output::slice(&mut buffer)).unwrap();
+    assert_eq!(&buffer[..result.values.len()], &result.values[..]);
+    assert!(buffer[result.values.len()..].iter().all(|&v| v == 0.0));
+    let mut small = vec![0f32; 4];
+    let error = model.embed_into(&texts, &EmbeddingOptions::default(), &mut Output::slice(&mut small)).unwrap_err();
+    assert_eq!(error.status(), Status::InvalidArgument, "{error}");
+    let mut sizes = Vec::new();
+    {
+        let mut out = Output::with(|n| {
+            sizes.push(n);
+            None
+        });
+        let error = model.embed_into(&texts, &EmbeddingOptions::default(), &mut out).unwrap_err();
+        assert_eq!(error.status(), Status::OutOfMemory, "{error}");
+    }
+    assert_eq!(sizes, [result.values.len()]);
+    let mut storage = [vec![0f32; result.values.len()]];
+    {
+        let mut pool = storage.iter_mut();
+        let mut out = Output::with(move |n| pool.next().map(|b| &mut b[..n]));
+        model.embed_into(&texts, &EmbeddingOptions::default(), &mut out).unwrap();
+    }
+    assert_eq!(storage[0], result.values);
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut out = Output::with(|_| panic!("from the allocator"));
+        let _ = model.embed_into(&texts, &EmbeddingOptions::default(), &mut out);
+    }));
+    assert_eq!(*panicked.unwrap_err().downcast::<&str>().unwrap(), "from the allocator");
 }
 
 #[test]
@@ -430,4 +425,12 @@ fn synthesize_speech() {
     assert!(streamed.load(Ordering::Relaxed));
     assert_eq!(frames, speech.audio.frames());
     assert!(speech.audio.sample_rate > 0 && speech.audio.frames() > 1000);
+
+    // Into the caller's buffer (#2105): the same samples, none in the result.
+    let mut samples = Vec::new();
+    let placed = model
+        .synthesize_speech_into("Hello there.", &SpeechOptions { seed: Some(1), ..Default::default() }, &mut Output::vec(&mut samples))
+        .unwrap();
+    assert!(placed.audio.samples.is_empty() && placed.audio.sample_rate == speech.audio.sample_rate);
+    assert_eq!(samples.len(), speech.audio.samples.len());
 }

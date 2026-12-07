@@ -1,0 +1,5 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 91818 MiB, 89.54 W, 2280 MHz, 13365 MHz, 69, P1
+3766, kwin_wayland, 585 MiB
+12143, chrome
+1758581, code
+2373769, sharplight-serve-bench, 86560 MiB
