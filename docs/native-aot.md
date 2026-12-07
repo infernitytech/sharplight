@@ -373,9 +373,19 @@ token ids:
 
 Profile a build with `-p:RunAOTCompilation=true -p:WasmNativeStrip=false` (function names stay in the binary) and
 `node --cpu-prof main.mjs model.gguf`. After #2092 a decode step spends ~41 % in `Quant.Q8_0` (dequantizing weight rows) and ~28 % in
-`Dot4` / `Dot4x2`. Open work: int8 dot products on SIMD128 (#2124), several threads on web workers (#2125), a browser sample with
-a JavaScript API and model download (#2126), a WebGPU provider (#2093). Native code is reachable from the browser build through
+`Dot4` / `Dot4x2`. Open work: int8 dot products on SIMD128 (#2124), several threads on web workers (#2125), a WebGPU provider (#2093). Native code is reachable from the browser build through
 `DllImport` into C linked into `dotnet.native.wasm` (`NativeFileReference`, Emscripten) or through `[JSImport]`.
+
+### In a web page
+
+`samples/Sharplight.WebSample` (#2126, [web.md](web.md)) chats in the browser: the runtime in a web worker, a `[JSExport]` /
+`[JSImport]` API (`WebChat.cs`), the GGUF downloaded with `fetch` into the origin private file system and streamed tokens. Memory: a model
+lives in linear memory, at most 4 GiB on wasm32 — the prebuilt runtime declares 2 GiB, so the sample relinks it with
+`EmccMaximumHeapSize=4294967296` (`WasmBuildNative=true`); model, KV cache and runtime together must fit, about 3 GB of GGUF. There is no
+mmap: `MappedFile` / `MappedWeightSource` go through Emscripten's emulation, which copies the file into fresh linear memory unless the
+in-memory file's contents already are linear memory; the sample places the model there so it exists once (web.md, "Memory"). On WebAssembly
+`BackgroundCompute.StreamAsync` returns to the event loop (a 1 ms timer) after each streamed item, or a single-threaded runtime runs the
+whole generation before the consumer or the host's events get a turn.
 
 ## Rules for library code
 

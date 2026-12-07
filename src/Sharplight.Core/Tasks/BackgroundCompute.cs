@@ -55,8 +55,21 @@ internal static class BackgroundCompute
             await foreach (var item in source(token).ConfigureAwait(false))
             {
                 emit(item);
+                if (YieldsToEventLoop)
+                {
+                    // WebAssembly (#2126): no threads, so the producer, the consumer and the page's event loop share one thread, and queued
+                    // work items run back to back without returning to JavaScript. A timer does return: the consumer sees the item now and
+                    // the host's events (a stop button, messages to a worker) run between steps instead of after the last one.
+                    await Task.Delay(1, CancellationToken.None).ConfigureAwait(false);
+                }
             }
         }, cancellationToken);
+
+    /// <summary>
+    /// Whether streams return to the host's event loop after each item: on the single-threaded WebAssembly runtimes, where "a dedicated
+    /// thread" is a work item of the one thread (<see cref="TaskCreationOptions.LongRunning"/> starts no thread there).
+    /// </summary>
+    internal static bool YieldsToEventLoop { get; } = OperatingSystem.IsBrowser() || OperatingSystem.IsWasi();
 
     /// <summary>
     /// Runs the blocking <paramref name="produce"/> on a dedicated thread and hands every item it emits to the caller as soon as it is emitted

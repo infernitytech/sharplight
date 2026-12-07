@@ -150,3 +150,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   FMA or packed int8 dots: a kernel whose only 128-bit path is NEON runs its scalar loop in WebAssembly (and on x86 below AVX2), so give
   new kernels a generic `Vector128` branch (`Simd.V128.cs`). The emitted symbol map (`WasmEmitSymbolMap`) covers the runtime only; profile
   with `-p:WasmNativeStrip=false` and `node --cpu-prof`.
+- Browser sample (#2126, docs/web.md): `samples/Sharplight.WebSample` + `test/run.sh MODEL` (publish + headless Chromium via Playwright;
+  on 9031898e6dc8 Playwright's Chromium needs `LD_LIBRARY_PATH=~/.cache/sl-web/chromelibs` for libnss3 / libnspr4, and
+  `CHROMIUM=~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`). Pitfalls met: an
+  `unsafe` class can't hold `async` methods (CS8652 "updated memory safety rules") — keep `unsafe` blocks local; the worker imports
+  `_framework/dotnet.js` by name, so `WasmFingerprintAssets=false` (import maps don't reach workers); on single-threaded wasm queued work
+  items run back to back without returning to JavaScript, so a stream needs a timer (`Task.Delay`) per item to reach the page or let a
+  Stop message in (`Task.Yield` / `Task.Run` don't); MEMFS maps a file in place only for a shared mapping whose contents are a view of
+  the *current* `HEAP8.buffer` (use a getter on `node.contents`; memory growth replaces the buffer). Mono AOT failed on a `[JSExport]`
+  converting `double` ↔ `nuint` (LLVM "Invalid cast" compiling the app's `.bc`); pass addresses as `[JSMarshalAs<JSType.Number>] long`.
