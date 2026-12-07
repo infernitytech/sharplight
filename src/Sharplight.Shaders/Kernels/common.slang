@@ -12,6 +12,13 @@
 #define SG 32
 #endif
 
+// SL_UNIFORM(x): x, a value every invocation of the workgroup computes alike (row table / run table loads) that guards a return or
+// bounds a loop before a barrier. The identity here; on WGSL (wgsl_ptr.slang, #2146) a round trip through workgroupUniformLoad, so
+// Tint's uniformity analysis accepts the barrier. Call it in uniform control flow only.
+#ifndef SL_UNIFORM
+#define SL_UNIFORM(x) (x)
+#endif
+
 // CUDA C++ (SL_TARGET_CUDA): wave operations run over the lanes active when they execute (__activemask(), the semantics of
 // subgroup operations on SPIR-V and MSL). Without this Slang's CUDA backend tracks the active mask through every branch and
 // loop iteration of a kernel that has a wave operation (a __ballot_sync per branch), which made the decode attention 3.5x slower

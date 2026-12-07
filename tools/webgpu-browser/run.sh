@@ -6,8 +6,8 @@
 # Usage: run.sh MODEL [TOKENS]
 #   CHROME=<binary>   Chrome / Chrome for Testing 137+ (WebGPU and JSPI); default: google-chrome / chromium from PATH, or the macOS app
 #   GPU=1             use the real adapter instead of SwiftShader (Chrome's CPU WebGPU adapter, the default so no GPU is touched)
-#   UNIFORMITY=on     keep Tint's uniformity analysis (default off: WebGpuProviderOptions.DisableUniformityAnalysis, which Chrome accepts
-#                     only with --enable-unsafe-webgpu, passed here)
+#   UNIFORMITY=off    turn Tint's uniformity analysis off (WebGpuProviderOptions.DisableUniformityAnalysis, which Chrome accepts only with
+#                     --enable-unsafe-webgpu, passed here); default on, as end users' browsers run it: the kernels are uniform-provable (#2146)
 #   TIMEOUT=<s>       seconds per Chrome run (default 1800)
 #   WEBGPU_BROWSER_OUT=<dir>  keep the outputs there (default: a temporary folder)
 set -euo pipefail
@@ -73,8 +73,8 @@ browse() {
 browse profile "mode=profile" || { echo "webgpu-browser: FAIL, no WebGPU device profile" >&2; exit 1; }
 sed -n 's/^webgpu-browser: profile //p' "$out/profile.txt" > "$out/profile.json"
 dotnet "$out/host/Sharplight.WebGpuBrowser.Host.dll" prepare "$model" "$out/profile.json" "$out/model.slm"
-uniformity="&uniformity=off"
-if [[ "${UNIFORMITY:-off}" == on ]]; then uniformity=""; fi
+uniformity=""
+if [[ "${UNIFORMITY:-on}" == off ]]; then uniformity="&uniformity=off"; fi
 browse generate "mode=generate&model=model.slm&tokens=$tokens$uniformity" || { echo "webgpu-browser: FAIL, generation in Chrome failed" >&2; exit 1; }
 dotnet "$out/host/Sharplight.WebGpuBrowser.Host.dll" reference "$model" "$tokens" | tee "$out/host.txt"
 browser_ids="$(grep '^webgpu-browser: ids:' "$out/generate.txt")"

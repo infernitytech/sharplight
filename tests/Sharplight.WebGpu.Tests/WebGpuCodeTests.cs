@@ -51,6 +51,13 @@ public sealed class WebGpuCodeTests
             // Without subgroups no kernel may call a subgroup builtin.
             Assert.All(portable.Entries.Values, code => Assert.DoesNotContain("subgroup", System.Text.Encoding.UTF8.GetString(code.Span), StringComparison.Ordinal));
         }
+
+        if (graph is "attention" or "experts")
+        {
+            // The attention's key range and the grouped GEMM's routed tile count guard barriers: they reach WGSL through
+            // workgroupUniformLoad (SL_UNIFORM), or Tint's uniformity analysis rejects the barriers (#2146).
+            Assert.Contains(portable.Entries.Values, code => System.Text.Encoding.UTF8.GetString(code.Span).Contains("workgroupUniformLoad(", StringComparison.Ordinal));
+        }
     }
 
     [Theory]

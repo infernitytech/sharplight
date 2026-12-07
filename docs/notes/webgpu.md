@@ -89,9 +89,16 @@ A Mono `browser-wasm` app (`Microsoft.NET.Sdk.WebAssembly`, `wasm-tools` workloa
   on the host, code target `wgsl_sg<N>_s<slots>`); the load then finds every kernel in the package. The subgroup size and slot count must
   match the browser's adapter, so a package carries one set per target it should run on. Tint (Dawn) needs two things naga does not:
   `diagnostic(off, subgroup_uniformity);` (added by `WebGpuKernelSource` with the standard `subgroups` feature) and barriers in provably
-  uniform control flow — kernels that leave early on a value loaded through an emulated pointer (read-write storage, e.g. the decode
-  attention's row table) fail. `WebGpuProviderOptions.DisableUniformityAnalysis` adds `enable chromium_disable_uniformity_analysis;`,
-  which Chrome accepts only with `--enable-unsafe-webgpu` (#2146 makes the kernels uniform-provable).
+  uniform control flow (#2146). Every value loaded through an emulated pointer is non-uniform to Tint (read-write storage, atomic loads), so
+  a kernel that returns or bounds a loop on one before a barrier (the attention's key range from the row table, the grouped GEMM's routed
+  tile count) passes it through `SL_UNIFORM(x)` (common.slang: the identity; wgsl_ptr.slang: a workgroup atomic word read back with
+  `workgroupUniformLoad`, two barriers, so only in uniform control flow and for values the whole workgroup shares). Check WGSL with
+  `tools/webgpu-browser/check-wgsl.sh DIR` (Tint in headless Chrome, shader modules only; dump a model's kernels with
+  `SHARPLIGHT_DUMP_KERNELS=DIR` while precompiling, e.g. the browser host's `prepare`). 2026-12-07: SmolLM2-135M, Qwen3-0.6B and Gemma 4
+  E4B at `wgsl_sg4_s9`, `sg8v`, `sg32`, and the WebGpuCodeTests graphs pass, except the prefill attention at `sg1` (no subgroups: Tint's
+  parser depth on an unrolled 128-deep `max` chain, #2166). `WebGpuProviderOptions.DisableUniformityAnalysis`
+  (`enable chromium_disable_uniformity_analysis;`, Chrome accepts it only with `--enable-unsafe-webgpu`) is left as a diagnostic; run.sh
+  keeps the analysis on unless `UNIFORMITY=off`.
 - **SwiftShader** (Chrome's CPU adapter, `--use-webgpu-adapter=swiftshader --enable-unsafe-swiftshader`: subgroups, size 4, profile
   `wgsl_sg4_s9`) is the test adapter (no GPU touched), but its shader compiler is slow on the emulated-pointer kernels: every pointer
   access is a switch over the slots. With two switches per narrow store (`sl_wg_store_narrow`), `rope_row` compiled for ~45 s and the
