@@ -1,0 +1,25 @@
+# 27b9883c9 ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider cuda --batch 2048 
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 7 %, 5119 MiB, 89.58 W, 1447 MHz, 7001 MHz, 77, P3
+[N=512] # 3766, /usr/bin/kwin_wayland, 576 MiB
+[N=512] # 12143, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/r
+[N=512] # 6128, ./sharplight-server, 562 MiB
+[N=512] # loadavg: 3.18 3.98 5.10 2/4190 427329
+[N=512] prefill 512 tok: best 118 ms = 4327.3 tok/s | decode: best 74.08, median 72.18, mean 71.88 tok/s | GPU ms/step: best 13.36, median 13.63, wall best 13.50 | prefill median of 5: 121.9 ms = 4200.9 tok/s | per run: prefill 4221.9 ± 62.1 tok/s of 5, decode 71.88 ± 0.12 tok/s of 3 (71.95, 71.95, 71.74)
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 2 %, 5821 MiB, 159.70 W, 2340 MHz, 13365 MHz, 70, P1
+[N=4096] # 3766, /usr/bin/kwin_wayland, 577 MiB
+[N=4096] # 12143, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/r
+[N=4096] # 6128, ./sharplight-server, 562 MiB
+[N=4096] # loadavg: 8.04 5.32 5.44 4/4451 431601
+[N=4096] prefill 4096 tok: best 928 ms = 4415.4 tok/s | decode: best 73.01, median 69.28, mean 67.40 tok/s | GPU ms/step: best 13.34, median 14.13, wall best 13.70 | prefill median of 5: 941.1 ms = 4352.3 tok/s | per run: prefill 4309.5 ± 103.7 tok/s of 5, decode 67.40 ± 0.58 tok/s of 3 (68.07, 67.17, 66.97)
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 4 %, 5455 MiB, 155.80 W, 2340 MHz, 13365 MHz, 74, P1
+[N=16384] # 3766, /usr/bin/kwin_wayland, 576 MiB
+[N=16384] # 12143, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/r
+[N=16384] # 6128, ./sharplight-server, 562 MiB
+[N=16384] # loadavg: 17.68 8.15 6.36 7/4735 435196
+[N=16384] prefill 16384 tok: best 3987 ms = 4109.0 tok/s | decode: best 70.87, median 67.12, mean 64.47 tok/s | GPU ms/step: best 13.82, median 14.52, wall best 14.11 | prefill median of 5: 4016.0 ms = 4079.6 tok/s | per run: prefill 4065.4 ± 52.6 tok/s of 5, decode 64.52 ± 2.31 tok/s of 3 (66.64, 64.87, 62.06)
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 5543 MiB, 111.39 W, 2340 MHz, 13365 MHz, 82, P1
+[N=32768] # 3766, /usr/bin/kwin_wayland, 575 MiB
+[N=32768] # 12143, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/r
+[N=32768] # 6128, ./sharplight-server, 562 MiB
+[N=32768] # loadavg: 16.65 9.43 6.99 44/5011 444735
+[N=32768] prefill 32768 tok: best 8629 ms = 3797.6 tok/s | decode: best 65.73, median 63.57, mean 61.34 tok/s | GPU ms/step: best 15.00, median 15.50, wall best 15.21 | prefill median of 5: 8719.8 ms = 3757.9 tok/s | per run: prefill 3747.2 ± 49.7 tok/s of 5, decode 61.60 ± 4.82 tok/s of 3 (56.03, 64.38, 64.38)

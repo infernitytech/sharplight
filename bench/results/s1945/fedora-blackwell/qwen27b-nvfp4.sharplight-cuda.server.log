@@ -1,0 +1,6 @@
+[load] lower segment 0: 794 ms (1179 launches, 356 buffers)
+[load] upload segment 0: 406 ms, 0.92 GB; Runtime 0.0 MiB, Activations 462.7 MiB, Input 24.2 MiB, Output 20.0 MiB
+[load] kernels segment 0: waited 0 ms for 167 kernels; slang CompileStatistics { Compiled = 9, CompileTime = 00:00:03.5779261 }; nvrtc 40 kernels 10402 ms; 577 linked, 0 cubins cached, 12925 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'vision_encode': 30592 MiB available, 60777 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Model 'Qwen3' loaded in 26265 ms (estimated 62803 MiB, resident 60776 MiB).
+Serving ~/models/s1292/Qwen3.8-27B-NVFP4 with the batching engine on http://127.0.0.1:18452
