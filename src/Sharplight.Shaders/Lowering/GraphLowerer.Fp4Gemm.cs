@@ -992,6 +992,17 @@ internal sealed partial class GraphLowerer
                 {
                     macros["F4_EROWS"] = "1";
                 }
+
+                if (!DiagnosticSwitches.NativeFp4MoeRowOperands)
+                {
+                    macros["F4_EPIROW"] = "0";
+                }
+
+                // A lane's accumulators as consecutive columns of the bf16 rows, stored without the quad's transpose (F4_YT, #1954).
+                if (bf16Y && DiagnosticSwitches.NativeFp4Bf16Vector && DiagnosticSwitches.NativeFp4MoeLaneColumns > 0)
+                {
+                    macros["F4_YT"] = DiagnosticSwitches.NativeFp4MoeLaneColumns.ToString(CultureInfo.InvariantCulture);
+                }
             }
 
             if (!isDual && DiagnosticSwitches.NativeFp4MoeFragmentSkip)

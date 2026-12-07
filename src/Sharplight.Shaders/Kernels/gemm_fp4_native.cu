@@ -125,10 +125,12 @@
 // (with F4_ARES) runs two groups of computing warps in turn over those tiles. Each keeps the products and their sums: the same bits.
 // #1953 (docs/benchmarks/1953.md): F4_EROWS (with F4_ARES and F4_YV) keeps the epilogue's row metadata across the weight tiles of a
 // routing tile and computes all of a lane's rows (NM_EPI1's table loads) before the first store; the same bits.
+// #1954 (docs/benchmarks/1954.md): F4_YT permutes the B fragments' weight rows so a lane's accumulators are consecutive columns of the
+// bf16 rows (no quad transpose before the store), F4_EPIROW loads the epilogue's per-row operands (NM_EPI1R) once per routing tile.
 //
 // Specialization macros: K, N, Y_STRIDE, F4_BM, F4_BN, F4_WM, F4_WN, F4_STAGES, F4_GS, F4_WP, DUAL, F4N_EPI2 (DUAL), F4_MINB, F4_MOE (with
 // EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16, F4_RES, F4_KADD,
-// F4_WHINT, F4_YV, F4_FSKIP, F4_ARES, F4_PP, F4_EROWS. Grid: x = token tiles,
+// F4_WHINT, F4_YV, F4_FSKIP, F4_ARES, F4_PP, F4_EROWS, F4_EPIROW (NM_EPI_ROWS, NM_EPI_ROW, NM_EPI1R), F4_YT. Grid: x = token tiles,
 // y = weight tiles; F4_MOE: x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the
 // tiles); F4_TMA: (F4_WM x F4_WN x F4_PP + 1) warps.
 #define SL_FAMILY_ARCH 1
@@ -267,6 +269,9 @@ typedef unsigned long long f4n_u64;
 // same), and (2) computes the epilogue values of all the lane's rows before the first store, so NM_EPI1's table loads (the router
 // weight of each row) are issued together instead of each after the previous row's stores. Qwen3-30B-A3B's down projection at 2,048
 // tokens (harness of #1426, lognormal expert loads): 145 -> 130 µs per launch. The same operations: the same results bit for bit.
+// F4_EPIROW (#1954, with F4_EROWS): the generated single-product epilogue's per-row operands (router weights: tables indexed by token and
+// slot only) are loaded once per routing tile with the row metadata instead of once per weight tile: NM_EPI_ROWS operands NM_EPI_ROW(i,
+// t, s), applied by NM_EPI1R(m0, e, n, r) (r: the row's operands), which computes the same as NM_EPI1.
 #ifndef F4_EROWS
 #define F4_EROWS 0
 #endif
@@ -354,6 +359,39 @@ typedef unsigned long long f4n_u64;
 // Without resident rows or the 16-byte bf16 store, F4_EROWS has nothing to do.
 #undef F4_EROWS
 #define F4_EROWS 0
+#endif
+#ifndef F4_EPIROW
+#define F4_EPIROW 1
+#endif
+#if F4_EPIROW && !(F4_EROWS && defined(NM_EPI1R))
+#undef F4_EPIROW
+#define F4_EPIROW 0
+#endif
+// F4_YT (#1954, F4_YV with planar weights from tensor copies, single product): the B fragments' 8 weight rows are permuted so that a
+// lane's accumulators of the 4 fragments of a 32-column group are 8 consecutive columns (fragment j's local row x is column
+// 32 (j / 4) + 8 (x / 2) + 2 (j % 4) + x % 2 of the warp's slice): the 16-byte bf16 store then takes each lane's own words, without
+// the quad's word transpose (3 shuffles and ~13 selects per row). F4_YT = 2: 4 consecutive columns per pair of fragments (fragment j's
+// local row x is column 32 (j / 4) + 16 ((j % 4) / 2) + 4 (x / 2) + 2 (j % 2) + x % 2), two 8-byte stores per row: the weight rows a
+// fragment reads then fall into two of the 64-byte swizzle's four 16-byte columns instead of one (2-way instead of 4-way bank conflicts
+// of the ldmatrix). Every output is the same product of the same operands: the same bits.
+#ifndef F4_YT
+#define F4_YT 0
+#endif
+#if F4_YT && !(F4_YV && F4_WP && F4_TMA && !DUAL)
+// Without the 16-byte bf16 store, planar weights from tensor copies or with two products, F4_YT has nothing to do.
+#undef F4_YT
+#define F4_YT 0
+#endif
+#if F4_YT == 2
+#define F4_BR(j, x) (wn * F4_TN + ((j) / 4) * 32 + (((j) % 4) >> 1) * 16 + ((x) >> 1) * 4 + ((j) & 1) * 2 + ((x) & 1))
+#define F4_JC(j) (((j) / 4) * 32 + (((j) % 4) >> 1) * 16 + c4 * 4 + ((j) & 1) * 2)
+#elif F4_YT
+// Tile row of local row x of fragment j (the B side), and the column of the lane's first output of fragment j in the warp's slice.
+#define F4_BR(j, x) (wn * F4_TN + ((j) / 4) * 32 + ((x) >> 1) * 8 + ((j) % 4) * 2 + ((x) & 1))
+#define F4_JC(j) (((j) / 4) * 32 + c4 * 8 + ((j) % 4) * 2)
+#else
+#define F4_BR(j, x) (brow[j] + (x))
+#define F4_JC(j) ((j) * 8 + c4 * 2)
 #endif
 #if F4_ARES
 #define F4_SX 0
@@ -548,6 +586,12 @@ static __device__ __forceinline__ f4n_u32 f4n_bf16x2(float v0, float v1)
     f4n_u32 h;
     asm("cvt.rn.bf16x2.f32 %0, %2, %1;\n" : "=r"(h) : "f"(v0), "f"(v1));
     return h;
+}
+
+// A predicated 8-byte global store (8-byte aligned; F4_YT = 2), as f4n_st4.
+static __device__ __forceinline__ void f4n_st2w(void* a, f4n_u32 w0, f4n_u32 w1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %3, 0;\n @q st.global.v2.b32 [%0], {%1, %2};\n}\n" :: "l"(a), "r"(w0), "r"(w1), "r"((f4n_u32)live));
 }
 
 // A predicated 16-byte global store (16-byte aligned). No memory clobber: nothing in the kernel reads y, so the loads of later rows'
@@ -1688,7 +1732,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             for (int j = 0; j < F4_FN; j += 2)
             {
                 const int j1 = j + 1 < F4_FN ? j + 1 : j;
-                const f4n_u32 r = ((lane >> 4) ? brow[j1] : brow[j]) + (lane & 7), c = kk * 2 + ((lane >> 3) & 1);
+                const f4n_u32 r = (lane >> 4) ? F4_BR(j1, lane & 7) : F4_BR(j, lane & 7), c = kk * 2 + ((lane >> 3) & 1);
                 f4n_u32 q[4];
 #if F4_TMA
                 f4n_ldsm4(sb + r * 64 + ((c ^ ((r >> 1) & 3u)) << 4), q);
@@ -1697,12 +1741,12 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #endif
                 b[j][0] = q[0];
                 b[j][1] = q[1];
-                b[j][2] = f4n_lds(sbs + f4n_wsi(brow[j] + g) * 8 + (kk >> 1) * (F4_BN * 8) + (kk & 1) * 4);
+                b[j][2] = f4n_lds(sbs + f4n_wsi(F4_BR(j, g)) * 8 + (kk >> 1) * (F4_BN * 8) + (kk & 1) * 4);
                 if (j + 1 < F4_FN)
                 {
                     b[j1][0] = q[2];
                     b[j1][1] = q[3];
-                    b[j1][2] = f4n_lds(sbs + f4n_wsi(brow[j1] + g) * 8 + (kk >> 1) * (F4_BN * 8) + (kk & 1) * 4);
+                    b[j1][2] = f4n_lds(sbs + f4n_wsi(F4_BR(j1, g)) * 8 + (kk >> 1) * (F4_BN * 8) + (kk & 1) * 4);
                 }
             }
 #else
@@ -1766,7 +1810,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
                     for (int j = 0; j < F4_FN; j++)
                     {
-                        const f4n_u32 c = wn * F4_TN + j * 8 + c4 * 2;
+                        const f4n_u32 c = wn * F4_TN + F4_JC(j);
                         asm volatile("ld.shared.v2.f32 {%0, %1}, [%2];\n" : "=f"(wsr[j][0]), "=f"(wsr[j][1]) : "r"(sb + F4_BN * F4_BROW + c * 4));
                     }
                 }
@@ -1792,6 +1836,10 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     // F4_EROWS: the routing tile (its first sorted position) whose rows rt / rg hold.
     f4n_u32 metaOffset = ~0u;
 #endif
+#if F4_EPIROW
+    // F4_EPIROW: the epilogue's per-row operands (NM_EPI_ROW i of each of the lane's rows), loaded with the row metadata.
+    float rsc[F4_YR][NM_EPI_ROWS];
+#endif
     auto rowmeta = [&]() {
 #if F4_EROWS
         if (ct.offset == metaOffset)
@@ -1806,6 +1854,14 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             const f4n_u32 r = wm * F4_TM + (q / 2) * 16 + g + (q % 2) * 8;
             rt[q] = yrow(ct, r);
             rg[q] = f4n_xscale(p.x, xrow(ct, r));
+#if F4_EPIROW
+            const f4n_u32 t = rt[q] != ~0u ? rt[q] : 0u;
+#pragma unroll
+            for (int i = 0; i < NM_EPI_ROWS; i++)
+            {
+                rsc[q][i] = NM_EPI_ROW(i, t / S, t % S);
+            }
+#endif
         }
     };
 #endif
@@ -1820,7 +1876,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             f4n_u32 n = ct.n0 + (wn * F4_TN) / 2 + (j / 2) * 8 + c4 * 2;
             const f4n_u8* w = (j & 1) ? ct.wb2 : ct.wb;
 #else
-            f4n_u32 n = ct.n0 + wn * F4_TN + j * 8 + c4 * 2;
+            f4n_u32 n = ct.n0 + wn * F4_TN + F4_JC(j);
             const f4n_u8* w = ct.wb;
 #endif
 #if F4_EWS
@@ -1911,9 +1967,12 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
             for (int j = 0; j < F4_FN; j++)
             {
-                f4n_u32 n = ct.n0 + wn * F4_TN + j * 8 + c4 * 2;
+                f4n_u32 n = ct.n0 + wn * F4_TN + F4_JC(j);
                 float v0 = acc[i][j][h * 2] * (gx * ws[j][0]), v1 = acc[i][j][h * 2 + 1] * (gx * ws[j][1]);
-#ifdef NM_EPI1
+#if F4_EPIROW
+                v0 = NM_EPI1R(v0, ct.expert, min(n, ct.nb - 1), rsc[q]);
+                v1 = NM_EPI1R(v1, ct.expert, min(n + 1, ct.nb - 1), rsc[q]);
+#elif defined(NM_EPI1)
                 v0 = NM_EPI1(v0, ct.expert, min(n, ct.nb - 1), t / S, t % S);
                 v1 = NM_EPI1(v1, ct.expert, min(n + 1, ct.nb - 1), t / S, t % S);
 #endif
@@ -1943,9 +2002,16 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
             for (int gq = 0; gq < F4_FN / 4; gq++)
             {
+                f4n_u32 o[4];
+#if F4_YT
+                // F4_YT: the lane's words of fragments 4 gq .. 4 gq + 3 are its columns already (1: 32 gq + 8 c4 .. + 7).
+                o[0] = wv[4 * gq];
+                o[1] = wv[4 * gq + 1];
+                o[2] = wv[4 * gq + 2];
+                o[3] = wv[4 * gq + 3];
+#else
                 // Rotation k: lane c4 sends its word of fragment 4 gq + (c4 - k) % 4 and receives lane (c4 + k) % 4's word of fragment
                 // 4 gq + c4, i.e. columns 32 gq + 8 c4 + 2 ((c4 + k) % 4) of the warp's slice.
-                f4n_u32 o[4];
                 o[0] = o[1] = o[2] = o[3] = 0;
 #pragma unroll
                 for (int k = 0; k < 4; k++)
@@ -1958,8 +2024,17 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                     o[2] = src == 2 ? r : o[2];
                     o[3] = src == 3 ? r : o[3];
                 }
+#endif
+                const bool full = live && ct.n0 + wn * F4_TN + gq * 32 + 32 <= ct.nb;
+#if F4_YT == 2
+                // F4_YT = 2: columns 32 gq + 4 c4 .. + 3 (fragments 4 gq, 4 gq + 1) and 16 columns on (fragments 4 gq + 2, 4 gq + 3).
+                const f4n_u32 n = ct.n0 + wn * F4_TN + gq * 32 + c4 * 4;
+                f4n_st2w(yh + n, o[0], o[1], full);
+                f4n_st2w(yh + n + 16, o[2], o[3], full);
+#else
                 const f4n_u32 n = ct.n0 + wn * F4_TN + gq * 32 + c4 * 8;
-                f4n_st4(yh + n, o[0], o[1], o[2], o[3], live && ct.n0 + wn * F4_TN + gq * 32 + 32 <= ct.nb);
+                f4n_st4(yh + n, o[0], o[1], o[2], o[3], full);
+#endif
             }
         }
 #else

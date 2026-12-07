@@ -51,6 +51,29 @@ internal sealed class MoeEpilogueWriter(StringBuilder text, bool cuda)
     public void Single(string call)
         => text.AppendLine(CultureInfo.InvariantCulture, $"#define {(cuda ? "NM_EPI1" : "MOE_EPI1")}(m0, e, n, t, s) {Literals(call)}");
 
+    /// <summary>
+    /// The CUDA single-product epilogue's per-row form (#1954, <c>F4_EPIROW</c> of gemm_fp4_native.cu): <c>NM_EPI_ROWS</c> operands that depend
+    /// on the token and slot only (<paramref name="rowLoads"/>, as <c>NM_EPI_ROW(i, t, s)</c>), loaded once per routing tile, and
+    /// <c>NM_EPI1R(m0, e, n, r)</c>, the call <paramref name="call"/> over the loaded operands <c>(r)[i]</c>: the same value as <c>NM_EPI1</c>.
+    /// </summary>
+    public void SingleRows(IReadOnlyList<string> rowLoads, string call)
+    {
+        if (!cuda)
+        {
+            return;
+        }
+
+        text.AppendLine(CultureInfo.InvariantCulture, $"#define NM_EPI_ROWS {rowLoads.Count}");
+        var select = new StringBuilder();
+        for (int i = 0; i < rowLoads.Count - 1; i++)
+        {
+            select.Append(CultureInfo.InvariantCulture, $"(i) == {i} ? {rowLoads[i]} : ");
+        }
+
+        text.AppendLine(CultureInfo.InvariantCulture, $"#define NM_EPI_ROW(i, t, s) ({Literals($"{select}{rowLoads[^1]}")})");
+        text.AppendLine(CultureInfo.InvariantCulture, $"#define NM_EPI1R(m0, e, n, r) {Literals(call)}");
+    }
+
     /// <summary>The 64-bit index of <paramref name="value"/> in the epilogue's table subscripts.</summary>
     public string U64(string value) => cuda ? $"(unsigned long long)({value})" : $"uint64_t({value})";
 

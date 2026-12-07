@@ -652,9 +652,14 @@ internal sealed partial class GraphLowerer
 
         e.Return(name[output]);
         string rows = string.Concat(gathers.Select((_, i) => $", p.gt{i}[{e.U64("e")} * {n} + (n)]"));
-        string perSlot = string.Concat(scalars.Select((r, i) =>
-            $", p.sc{i}[{e.U64("t")} * {r.Strides[0]} + {e.U64("s")} * {r.Strides[1]}]"));
-        e.Single($"epi1(m0{rows}{perSlot})");
+        string[] rowLoads = [.. scalars.Select((r, i) => $"p.sc{i}[{e.U64("t")} * {r.Strides[0]} + {e.U64("s")} * {r.Strides[1]}]")];
+        e.Single($"epi1(m0{rows}{string.Concat(rowLoads.Select(l => ", " + l))})");
+        if (rowLoads.Length > 0)
+        {
+            // The per-slot scalars (router weights) once per routing tile in the resident-row forms of the grouped FP4 GEMM (#1954).
+            e.SingleRows(rowLoads, $"epi1(m0{rows}{string.Concat(rowLoads.Select((_, i) => $", (r)[{i}]"))})");
+        }
+
         e.Footer(library);
         return src.ToString();
     }

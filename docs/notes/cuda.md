@@ -265,6 +265,12 @@ Note (#1947): BatchBench, SpecBench, `InferenceEngine`, `MultiSequenceDecoder`'s
   brings the tile's weight global scales with its last stage (stages 76 bytes per row: `NativeFp4ResidentShared(weightScales)` must match). Tried without gain: mixed / even tile heights, cost-weighted
   block ranges, one copy cursor per ping-pong ring, L2 keep policies for multi-tile experts. Measure kernel ideas with `bench/results/s1426/harness`
   (`bench/results/s1953/harness` adds `ROUTE=balanced` / `TILEH` / `EVEN` / `DISTINCT` routings: the padding-free bound and tile costs).
+  #1954 (docs/benchmarks/1954.md): the resident-row store's quad transpose cost more than its stores. `F4_YT` permutes the weight rows of each
+  B fragment (`F4_BR` / `F4_JC`), so a lane's accumulators are consecutive columns. Any permutation of a fragment's B rows gives the same
+  bits; the price is ldmatrix bank conflicts, since a fragment's rows share swizzle bits (1: 4-way, 2: 2-way; 2 is the default). Generated
+  epilogues with per-slot tables also emit `NM_EPI1R` / `NM_EPI_ROW` (`MoeEpilogueWriter.SingleRows`), loaded once per routing tile
+  (`F4_EPIROW`). Shared memory (96.4 of 99 KB) leaves no room for a staged TMA store, and three groups or 64 × 64 warp tiles spill.
+  Harness: `bench/results/s1954/harness` (`EPIR=1` for the per-row form).
 
 - Slang kernels in their CUDA C++ form (#1711, docs/benchmarks/1711.md): read the SASS, not only the PTX (`SHARPLIGHT_CUDA_DUMP_SOURCE` with
   `SHARPLIGHT_COMPILATION_CACHE=off`, then `ptxas -arch=sm_89` / `cuobjdump -sass`; a pip `nvidia-cuda-nvcc` / triton wheel has them). Things the

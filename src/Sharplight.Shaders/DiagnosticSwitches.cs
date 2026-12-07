@@ -2415,6 +2415,21 @@ internal static class DiagnosticSwitches
     public static bool NativeFp4MoeEpilogueRows { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_EPILOGUE_ROWS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS=0</c> loads the generated epilogue's per-row operands (router weights) of the grouped single FP4
+    /// GEMM's resident-row forms once per weight tile (<c>F4_EPIROW=0</c> of gemm_fp4_native.cu; default on, #1954: once per routing tile with the
+    /// row metadata; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4MoeRowOperands { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_ROW_OPERANDS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS=0|1|2</c>: the bf16 store of the grouped single FP4 GEMM's resident-row forms (<c>F4_YT</c> of
+    /// gemm_fp4_native.cu, #1954). The B fragments' weight rows are permuted so a lane's accumulators are consecutive output columns, stored
+    /// without the quad's transpose: 2 (default) four columns per pair of fragments, two 8-byte stores per row; 1 eight columns, one 16-byte
+    /// store (twice the shared-memory bank conflicts of the weight reads); 0 the quad transpose of #1426. The same results bit for bit.
+    /// </summary>
+    public static int NativeFp4MoeLaneColumns { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_LANE_COLUMNS") is { } c and >= 0 and <= 2 ? c : 2;
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_BF16_VEC=0</c> keeps the FP4 GEMM's single-product bf16 rows on 4-byte stores (<c>F4_YV=0</c> of gemm_fp4_native.cu; default:
     /// 16-byte stores after a transpose within each quad, #1426; the same bf16 words).
     /// </summary>
