@@ -2,6 +2,11 @@
 #pragma once
 
 #include "tasks.hpp"
+#include "text_tasks.hpp"
+#include "time_series.hpp"
+#include "audio_tasks.hpp"
+#include "vision.hpp"
+#include "generation.hpp"
 
 #include <memory>
 #include <optional>
@@ -11,6 +16,10 @@
 namespace sharplight {
 
 class ChatStream;
+class LiveTranscription;
+class SpeechConversation;
+struct LiveTranscriptionOptions;
+struct SpeechConversationOptions;
 
 namespace detail {
 
@@ -302,6 +311,24 @@ public:
         out.total_ms = r->total_ms;
         return out;
     }
+
+    // ---- text tasks (text_tasks.hpp) ----
+    // ---- end text tasks ----
+
+    // ---- time series (time_series.hpp) ----
+    // ---- end time series ----
+
+    // ---- audio tasks (audio_tasks.hpp) ----
+    // ---- end audio tasks ----
+
+    // ---- vision (vision.hpp) ----
+    // ---- end vision ----
+
+    // ---- generation (generation.hpp) ----
+    // ---- end generation ----
+
+    // ---- sessions (sessions.hpp) ----
+    // ---- end sessions ----
 
     /// The engine the model belongs to.
     Engine engine() const {

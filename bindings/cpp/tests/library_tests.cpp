@@ -591,6 +591,12 @@ TEST(synthesize_speech) {
     CHECK(speech.audio.sample_rate > 0 && speech.audio.frames() > 1000);
 }
 
+#include "text_tasks_tests.inc"
+#include "audio_tasks_tests.inc"
+#include "vision_tests.inc"
+#include "generation_tests.inc"
+#include "sessions_tests.inc"
+
 } // namespace
 
 int main(int argc, char **argv) {

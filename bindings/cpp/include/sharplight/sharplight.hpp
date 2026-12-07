@@ -9,6 +9,8 @@
 
 #include "error.hpp"
 #include "engine.hpp"
+#include "output.hpp"
+#include "image.hpp"
 #include "chat.hpp"
 #include "tasks.hpp"
 #include "model.hpp"
