@@ -214,6 +214,11 @@ card (#1680: "device-local 97887 MiB, budget 4432.1 MiB, process usage 2096.1 Mi
 Several tests of one suite failing with the same message in one night (#1676 / #1677 / #1678: three MoshiTests, Moshi 7B "needs 14.22 GiB") point the
 same way; #1677 ran the whole MoshiTests class on an idle RTX 5090 (CUDA; Vulkan does not start there): 15 passed, 2 skipped, 17.6 GB peak VRAM.
 Agent sessions share fedora-blackwell's GPU with the nightly (vLLM benchmarks take ~90 % of it); since #1686 the runner records that.
+#2158 (9031898e6dc8, 2026-12-07, the first night the real video models ran there): BatchBench of an agent session held 14.4 / 19.3 GiB of
+the RTX 5090's 31.8 GiB during ImageGeneration's suite and probe, so LTX-Video 0.9.5 (needs 17.74 GiB) and HunyuanVideo did not fit, and in the
+probe neither did Wan 2.1 / 2.2 — the same shared-GPU case. The draft named only LTX because `results()` keyed failures by `type.method`
+and a theory's last failed case overwrote the others; since #2158 the cases of a theory share one entry (all names, every case counted
+in the report; the message is a case's non-OOM failure if there is one, so a shared-GPU OOM never hides a real failure of another case).
 #1679 (Qwen3-TTS 1.7B VoiceDesign, "needs 0.24 GiB, group 'input' (0.00 GiB) has no room") passed CPU + Vulkan on an idle RTX 4090; on fedora-ws
 its checkpoint came from ModelScope (`uvx modelscope download --model Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local_dir
 ~/models/tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign`) because Hugging Face answered "not found" for that repo on 2026-12-05.

@@ -269,19 +269,34 @@ def run_suite(worktree, suite, env, result_xml, log, timeout_minutes, filters=()
     return code, time.time() - started
 
 
+class Failures(dict):
+    """{test key: (display name, message)} of a result XML; cases counts the failed test cases (#2158: a theory's cases share a key)."""
+
+    cases = 0
+
+
 def results(result_xml):
-    """{test key: failure message} of the failed tests, and the count of all tests; None when there is no result file."""
+    """{test key: (display name, message)} of the failed tests (a Failures), and the count of all tests; None when there is no result
+    file. The key is type.method, the -method filter of the probes and the key of the state, so the failed cases of a theory share
+    one entry (#2158; before, the last case overwrote the others): its name lists them all, and its message is the first that is not
+    a GPU placement OOM (so a shared-GPU OOM of one case does not excuse another case's real failure), else all messages."""
     if not result_xml.exists():
         return None, 0
     root = ET.parse(result_xml).getroot()
-    failed = {}
+    cases = {}
     total = 0
     for test in root.iter("test"):
         total += 1
         if test.get("result") == "Fail":
             failure = test.find("failure")
             message = "".join(failure.itertext()).strip() if failure is not None else ""
-            failed[f"{test.get('type')}.{test.get('method')}"] = (test.get("name"), message)
+            cases.setdefault(f"{test.get('type')}.{test.get('method')}", []).append((test.get("name"), message))
+    failed = Failures()
+    for key, entries in cases.items():
+        names = "; ".join(name for name, _ in entries)
+        other = [message for _, message in entries if not gpu_occupancy.is_placement_oom(message)]
+        failed[key] = (names, other[0] if other else "\n\n".join(message for _, message in entries))
+        failed.cases += len(entries)
     return failed, total
 
 
@@ -588,7 +603,7 @@ def main():
         (code, seconds), occupancy = gpu.watched(suite, run) if gpu else (run(), None)
         failed, total = results(xml)
         suite_results[suite] = {"exit": code, "seconds": round(seconds), "total": total,
-                                "failed": None if failed is None else len(failed)}
+                                "failed": None if failed is None else getattr(failed, "cases", len(failed))}
         if occupancy:
             suite_results[suite]["gpu"] = occupancy
         for test, (name, message) in (failed or {}).items():

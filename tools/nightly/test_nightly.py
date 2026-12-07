@@ -592,6 +592,36 @@ def occupancy(foreign_percent, foreign_mib=None):
             "foreign": [{"pid": 4711, "name": "/home/x/.venvs/vllm/bin/python3", "mib": foreign_mib, "gpu": "0"}] if foreign_mib else []}
 
 
+class ResultsTests(unittest.TestCase):
+    """results() (#2158): the failed cases of a theory share the type.method key; none of them is dropped."""
+
+    OOM = "System.InsufficientMemoryException : Model does not fit: needs 17.74 GiB, group 'layers.23' (0.72 GiB) has no room"
+
+    def parse(self, *cases):
+        with tempfile.TemporaryDirectory() as folder:
+            xml = Path(folder) / "r.xml"
+            tests = "".join(
+                f'<test type="T" method="m" name="T.m(family: {family})" result="{"Fail" if message else "Pass"}">'
+                + (f"<failure><message>{message}</message></failure>" if message else "") + "</test>" for family, message in cases)
+            xml.write_text(f"<assemblies><assembly><collection>{tests}</collection></assembly></assemblies>")
+            return run.results(xml)
+
+    def test_every_failed_case_of_a_theory_is_kept(self):
+        failed, total = self.parse(("hunyuan", self.OOM.replace("17.74", "0.54")), ("ltx", self.OOM), ("wan", None))
+        self.assertEqual(total, 3)
+        self.assertEqual(list(failed), ["T.m"])
+        self.assertEqual(failed.cases, 2)
+        name, message = failed["T.m"]
+        self.assertEqual(name, "T.m(family: hunyuan); T.m(family: ltx)")
+        self.assertIn("0.54 GiB", message)
+        self.assertIn("17.74 GiB", message)
+
+    def test_a_real_failure_wins_over_a_placement_oom_of_another_case(self):
+        failed, _ = self.parse(("hunyuan", self.OOM), ("ltx", "Assert.True() Failure: preview tint"))
+        self.assertEqual(failed["T.m"][1], "Assert.True() Failure: preview tint")
+        self.assertFalse(run.gpu_occupancy.is_placement_oom(failed["T.m"][1]))
+
+
 class FakeWatch:
     def __init__(self, summary):
         self.value = summary
