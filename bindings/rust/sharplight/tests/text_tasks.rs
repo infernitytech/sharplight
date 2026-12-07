@@ -13,8 +13,8 @@
 use std::sync::OnceLock;
 
 use sharplight::{
-    Aggregation, DecisionOptions, EntityOptions, ForecastOptions, Model, ModelOptions, MultiVectorOptions, Question, QuestionKind, Segment,
-    SpanScoringOptions, SparseEmbeddingOptions, Status, TokenClassificationOptions, ZeroShotOptions,
+    Aggregation, DecisionOptions, EntityOptions, ForecastOptions, Model, ModelOptions, MultiVectorOptions, Output, Question, QuestionKind,
+    Segment, SpanScoringOptions, SparseEmbeddingOptions, Status, TokenClassificationOptions, ZeroShotOptions,
 };
 
 mod common;
@@ -46,6 +46,18 @@ fn embed_multi_vector() {
     assert!(query.max_sim(0, &documents, 0) > query.max_sim(0, &documents, 1));
     assert_eq!(query.max_sim(0, &documents, 0), sharplight::max_sim(query.get(0).unwrap(), documents.get(0).unwrap(), query.dimensions));
     assert!(documents.get(2).is_none());
+
+    // Into the caller's buffer (#2105).
+    let mut values = Vec::new();
+    let placed = model
+        .embed_multi_vector_into(
+            &["The cat sat on the mat.", "Stock markets fell sharply today."],
+            &MultiVectorOptions { document: true, ..Default::default() },
+            &mut Output::vec(&mut values),
+        )
+        .unwrap();
+    assert!(placed.values.is_empty() && placed.offsets == documents.offsets);
+    assert_eq!(values, documents.values);
 }
 
 #[test]

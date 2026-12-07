@@ -7,6 +7,7 @@ use sharplight_sys as sys;
 
 use crate::chat::{audio_trampoline_for, AudioSink};
 use crate::error::{check, Error, Result, Status};
+use crate::output::{Buffers, Output};
 use crate::util::{self, field, Arena, Owned, Panics};
 use crate::{Cancellation, Model};
 
@@ -70,7 +71,7 @@ impl Audio {
     }
 }
 
-fn frames_of(samples: &[f32], channels: u32) -> Result<usize> {
+pub(crate) fn frames_of(samples: &[f32], channels: u32) -> Result<usize> {
     if channels == 0 {
         return Err(Error::new(Status::InvalidArgument, "audio needs at least one channel"));
     }
@@ -334,45 +335,47 @@ impl Model {
 
     /// Embeds texts on a text embedding model (task "text-embedding"); the texts of one call are batched.
     pub fn embed<S: AsRef<str>>(&self, texts: &[S], options: &EmbeddingOptions) -> Result<Embeddings> {
+        let buffers = Buffers::default();
+        let output = buffers.raw();
+        let r = self.embed_raw(texts, options, &output)?;
+        Ok(read_embeddings(r, Some(&buffers)))
+    }
+
+    /// Embeds texts into `out` (see [`Output`]): the values go straight into the caller's buffer; the result's `values` stays empty.
+    pub fn embed_into<S: AsRef<str>>(&self, texts: &[S], options: &EmbeddingOptions, out: &mut Output<'_>) -> Result<Embeddings> {
+        let output = out.begin();
+        let r = out.end(self.embed_raw(texts, options, &output))?;
+        let p = r.ptr as *const sys::sharplight_embedding_result;
+        type T = sys::sharplight_embedding_result;
+        let count = field!(p, T, count) * field!(p, T, dimensions) as usize;
+        // SAFETY: the values of the result.
+        unsafe { out.settle(field!(p, T, embeddings, ptr::null()), count)? };
+        let mut e = read_embeddings_without_values(&r);
+        e.values = Vec::new();
+        Ok(e)
+    }
+
+    fn embed_raw<S: AsRef<str>>(
+        &self,
+        texts: &[S],
+        options: &EmbeddingOptions,
+        output: *const sys::sharplight_output_allocator,
+    ) -> Result<Owned<sys::sharplight_embedding_result>> {
         let lib = self.lib();
         let mut arena = Arena::default();
         let list = arena.strs(texts)?;
-        let mut flags = 0;
-        if options.query {
-            flags |= sys::SHARPLIGHT_EMBED_QUERY;
-        }
-        if options.document {
-            flags |= sys::SHARPLIGHT_EMBED_DOCUMENT;
-        }
-        if options.no_truncate {
-            flags |= sys::SHARPLIGHT_EMBED_NO_TRUNCATE;
-        }
         let raw = sys::sharplight_embedding_options {
             struct_size: std::mem::size_of::<sys::sharplight_embedding_options>() as u32,
-            flags,
+            flags: crate::text_tasks::embed_flags(options.query, options.document, options.no_truncate),
             prompt: arena.opt(options.prompt.as_deref())?,
             cancellation: cancel_ptr(&options.cancellation),
             dimensions: options.dimensions,
             reserved: 0,
-            output: ptr::null(),
+            output,
         };
         let mut result = ptr::null_mut();
         check(lib, |e| unsafe { lib.sharplight_model_embed(self.ptr(), list, texts.len(), &raw, &mut result, e) })?;
-        let r = Owned::new(lib, result)?;
-        let p = r.ptr as *const sys::sharplight_embedding_result;
-        type T = sys::sharplight_embedding_result;
-        let count = field!(p, T, count);
-        let dimensions = field!(p, T, dimensions) as usize;
-        // SAFETY: arrays of the result with their sizes.
-        unsafe {
-            Ok(Embeddings {
-                dimensions,
-                values: util::slice(field!(p, T, embeddings, ptr::null()), count * dimensions),
-                token_counts: util::slice(field!(p, T, token_counts, ptr::null()), count),
-                total_tokens: field!(p, T, total_tokens),
-                total_ms: field!(p, T, total_ms),
-            })
-        }
+        Owned::new(lib, result)
     }
 
     /// Scores how relevant each document is to `query` on a reranking model (task "text-reranking").
@@ -439,12 +442,33 @@ impl Model {
 
     /// Speaks `text` on a speech synthesis model (task "speech-synthesis"); blocks until the audio is complete.
     pub fn synthesize_speech(&self, text: &str, options: &SpeechOptions) -> Result<Speech> {
-        self.speech_raw(text, options, None)
+        let buffers = Buffers::default();
+        let output = buffers.raw();
+        let r = self.speech_raw(text, options, None, &output)?;
+        Ok(read_speech(&r, Some(&buffers)))
     }
 
     /// Speaks `text`, passing the audio to `on_audio` as it is generated (on this thread) as well.
     pub fn synthesize_speech_with(&self, text: &str, options: &SpeechOptions, mut on_audio: impl FnMut(&AudioChunk<'_>)) -> Result<Speech> {
-        self.speech_raw(text, options, Some(&mut on_audio))
+        let buffers = Buffers::default();
+        let output = buffers.raw();
+        let r = self.speech_raw(text, options, Some(&mut on_audio), &output)?;
+        Ok(read_speech(&r, Some(&buffers)))
+    }
+
+    /// Speaks `text` into `out` (see [`Output`]): the samples go straight into the caller's buffer; the result's `audio.samples` stays
+    /// empty (its rate and channels are set).
+    pub fn synthesize_speech_into(&self, text: &str, options: &SpeechOptions, out: &mut Output<'_>) -> Result<Speech> {
+        let output = out.begin();
+        let r = out.end(self.speech_raw(text, options, None, &output))?;
+        let p = r.ptr as *const sys::sharplight_speech_result;
+        type T = sys::sharplight_speech_result;
+        let count = field!(p, T, frames) * field!(p, T, channels) as usize;
+        // SAFETY: the samples of the result.
+        unsafe { out.settle(field!(p, T, samples, ptr::null()), count)? };
+        let mut speech = read_speech(&r, None);
+        speech.audio.samples = Vec::new();
+        Ok(speech)
     }
 
     fn speech_raw<'a>(
@@ -452,7 +476,8 @@ impl Model {
         text: &str,
         options: &SpeechOptions,
         on_audio: Option<&'a mut (dyn FnMut(&AudioChunk<'_>) + 'a)>,
-    ) -> Result<Speech> {
+        output: *const sys::sharplight_output_allocator,
+    ) -> Result<Owned<sys::sharplight_speech_result>> {
         let lib = self.lib();
         let mut arena = Arena::default();
         let t = arena.str(text)?;
@@ -478,30 +503,70 @@ impl Model {
             voice_channels,
             speed: options.speed,
             reserved: 0,
-            output: ptr::null(),
+            output,
         };
         let mut result = ptr::null_mut();
         let status = check(lib, |e| unsafe { lib.sharplight_model_synthesize_speech(self.ptr(), t, &raw, &mut result, e) });
         sink.panics.resume();
         status?;
-        let r = Owned::new(lib, result)?;
-        let p = r.ptr as *const sys::sharplight_speech_result;
-        type T = sys::sharplight_speech_result;
-        let channels = field!(p, T, channels);
-        let frames = field!(p, T, frames);
-        // SAFETY: the samples and strings of the result.
-        unsafe {
-            Ok(Speech {
-                audio: Audio {
-                    samples: util::slice(field!(p, T, samples, ptr::null()), frames * channels as usize),
-                    sample_rate: field!(p, T, sample_rate),
-                    channels,
+        Owned::new(lib, result)
+    }
+}
+
+/// The speech of a result, its samples from `buffers` (placed there) or copied (an [`Output`] call reads them only to copy them over).
+fn read_speech(r: &Owned<sys::sharplight_speech_result>, buffers: Option<&Buffers>) -> Speech {
+    let p = r.ptr as *const sys::sharplight_speech_result;
+    type T = sys::sharplight_speech_result;
+    let channels = field!(p, T, channels);
+    let frames = field!(p, T, frames);
+    let samples = field!(p, T, samples, ptr::null());
+    // SAFETY: the samples and strings of the result.
+    unsafe {
+        Speech {
+            audio: Audio {
+                samples: match buffers {
+                    Some(b) => b.take(samples, frames * channels as usize),
+                    None => Vec::new(),
                 },
-                voice: util::opt_string(field!(p, T, voice, ptr::null())),
-                duration_ms: field!(p, T, duration_ms),
-                total_ms: field!(p, T, total_ms),
-            })
+                sample_rate: field!(p, T, sample_rate),
+                channels,
+            },
+            voice: util::opt_string(field!(p, T, voice, ptr::null())),
+            duration_ms: field!(p, T, duration_ms),
+            total_ms: field!(p, T, total_ms),
         }
+    }
+}
+
+/// Copies an embedding result (text, image, image-text and audio embeddings), its values from `buffers` when they were placed there.
+pub(crate) fn read_embeddings(r: Owned<sys::sharplight_embedding_result>, buffers: Option<&Buffers>) -> Embeddings {
+    let mut e = read_embeddings_without_values(&r);
+    let p = r.ptr as *const sys::sharplight_embedding_result;
+    type T = sys::sharplight_embedding_result;
+    let values = field!(p, T, embeddings, ptr::null());
+    let count = e.len() * e.dimensions;
+    // SAFETY: count * dimensions floats.
+    e.values = unsafe {
+        match buffers {
+            Some(b) => b.take(values, count),
+            None => util::slice(values, count),
+        }
+    };
+    e
+}
+
+fn read_embeddings_without_values(r: &Owned<sys::sharplight_embedding_result>) -> Embeddings {
+    let p = r.ptr as *const sys::sharplight_embedding_result;
+    type T = sys::sharplight_embedding_result;
+    let count = field!(p, T, count);
+    let token_counts = field!(p, T, token_counts, ptr::null());
+    Embeddings {
+        dimensions: field!(p, T, dimensions) as usize,
+        values: Vec::new(),
+        // SAFETY: count token counts; image / audio embeddings may have none (zeros).
+        token_counts: if token_counts.is_null() { vec![0; count] } else { unsafe { util::slice(token_counts, count) } },
+        total_tokens: field!(p, T, total_tokens),
+        total_ms: field!(p, T, total_ms),
     }
 }
 
